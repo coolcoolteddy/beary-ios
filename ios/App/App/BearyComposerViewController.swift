@@ -1201,8 +1201,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
     let voiceToolButton = BearyComposerToolButton(type: .system)
     /// 文件附件钮：工具栏左组第 3 位（语音右边，见 buildToolbarRow）；
-    /// 点开系统文件选择器（见 didTapAddFile），只收文档（PDF/Word/表格等），
-    /// 图片走照片入口、音频走语音路。
+    /// 点开系统文件选择器（见 didTapAddFile），收文档（PDF/Word/表格等）
+    /// ＋音频＋视频，图片走照片入口、音频走语音路、视频走视频路。
     let fileToolButton = BearyComposerToolButton(type: .system)
     /// 文件附件列（内存态；草稿期随 BearyDraft.attachments 落盘，发布后随
     /// 日记 sidecar meta.json 走；编辑态原列见 originalAttachments）。

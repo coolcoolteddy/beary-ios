@@ -39,12 +39,14 @@ import AVFoundation
 enum BearyVoiceStore {
     /// 导入支持的扩展名（AVAudioPlayer 能播的常见音频格式；
     /// 文件选择器另有 UTType.audio 一道关）。
-    static let supportedExtensions: Set<String> = ["m4a", "mp3", "wav", "aac", "caf", "aiff", "flac"]
+    static let supportedExtensions: Set<String> = ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
 
-    /// 语音库目录（不存在即建；账号为 nil 时返回 nil）。
+    /// 语音库目录（不存在即建；单桶恒 beary_voice_-1，nil 账号
+    /// 同归本地桶——151 反馈游客导入录音恒失败即此守卫，与草稿
+    /// 保存失败同根，见 #4154 对草稿／图片目录的同款归一）。
     static func directory(forAccount accountId: Int?) -> URL? {
-        guard let accountId = accountId,
-              let base = BearyPaths.appSupport else { return nil }
+        _ = accountId
+        guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)

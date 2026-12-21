@@ -89,9 +89,9 @@ enum BearyDiaryAttachmentStore {
     static let draftDirectoryName = "beary_draft_attachments"
     static let entryDirectoryName = "beary_entry_attachments"
 
-    /// 草稿附件目录（按账号分桶；未登录为 nil，调用方按无操作降级）。
+    /// 草稿附件目录（单桶恒本地桶；nil 账号同归本地桶，不再恒失败）。
     static func draftDirectory(forAccount accountId: Int?) -> URL? {
-        guard let accountId = accountId else { return nil }
+        _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(draftDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
@@ -100,9 +100,9 @@ enum BearyDiaryAttachmentStore {
         return dir
     }
 
-    /// 日记附件根目录（按账号分桶；未登录为 nil）。
+    /// 日记附件根目录（单桶恒本地桶；nil 账号同归本地桶）。
     static func entryRootDirectory(forAccount accountId: Int?) -> URL? {
-        guard let accountId = accountId else { return nil }
+        _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
