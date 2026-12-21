@@ -325,6 +325,54 @@ enum BearyVideoDiary {
     }
 }
 
+/// 视频区共用渲染（时间线／卡片／详情三处同一口径，防再漏一处）：
+/// 上锁未揭示整区藏；本地字节（本人持久库／内容哈希媒体）优先播本地，
+/// 无本地才走签名链接并后台落盘；签名过期回调调用方重拉条目续播。
+/// 无 videoKey 或无本地字节且无签名链接时整区隐藏、不占位。
+func bearyRenderVideo(entry: Entry, into view: BearyVideoPlayerView,
+                      onSignedURLExpired: ((String) -> Void)?) {
+    if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+        view.clear()
+        return
+    }
+    BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
+    guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
+        view.clear()
+        return
+    }
+    let duration = entry.videoDuration.map { TimeInterval($0) }
+    let posterSize = bearyPosterSize(entry: entry)
+    if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
+        let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+        view.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration, posterSize: posterSize)
+        return
+    }
+    if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
+        let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
+        view.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: posterSize)
+        return
+    }
+    guard let videoURL = BearyImageURLs.allowedMediaURL(entry.videoUrl) else {
+        view.clear()
+        return
+    }
+    let posterURL: URL?
+    if let url = BearyImageURLs.allowedMediaURL(entry.videoPosterUrl) {
+        posterURL = url
+    } else if let posterKey = entry.videoPosterKey {
+        posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
+    } else {
+        posterURL = nil
+    }
+    view.configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: posterSize)
+    BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
+    let entryId = entry.id
+    view.onSignedURLExpired = {
+        guard let entryId = entryId, !entryId.isEmpty else { return }
+        onSignedURLExpired?(entryId)
+    }
+}
+
 /// 入库封面宽高（imgDims 以封面 key 索引）：首帧定封面容器比用；无记录回 nil 走 16:9。
 func bearyPosterSize(entry: Entry) -> CGSize? {
     guard let key = entry.videoPosterKey, let dims = entry.imgDims?[key],
@@ -344,6 +392,9 @@ final class BearyVideoPlayerView: UIView {
     /// 本地化批4支17：签名链接失效（播放失败）时回调调用方重拉条目
     /// 只刷新签名；本地文件播放失败不回调。只回调一次，防失败循环。
     var onSignedURLExpired: (() -> Void)?
+    /// 点按播放前守卫（时间线多选态只点选不播放，与图片条同口径）；
+    /// nil 即放行（卡片／详情）。
+    var shouldPlay: (() -> Bool)?
     private var signedRefreshAttempted = false
     private var itemStatusObservation: NSKeyValueObservation?
     private var player: AVPlayer?
@@ -465,20 +516,48 @@ final class BearyVideoPlayerView: UIView {
     func playNow() { didTapPlay() }
 
     override func accessibilityActivate() -> Bool {
-        guard videoURL != nil else { return false }
+        guard videoURL != nil, shouldPlay?() ?? true else { return false }
         didTapPlay()
         return true
     }
 
+    /// 本地视频字节按内容哈希／sha256 定址、文件名无扩展名，
+    /// AVPlayerItem(url:) 认不出容器直接失败（黑屏斜杠播放钮）。
+    /// 播放前按 ftyp 品牌嗅 mov/mp4，在 tmp 硬链接一份带扩展名
+    /// 的同字节文件（同卷零拷贝；源文件被替换后每次重链不吃旧
+    /// inode），并以 MIME 覆盖双保险；硬链接失败回落原文件＋
+    /// MIME 覆盖。远程签名链接有服务端 Content-Type，不动。
+    private static func playableAsset(for url: URL) -> AVURLAsset {
+        guard url.isFileURL, url.pathExtension.isEmpty else {
+            return AVURLAsset(url: url)
+        }
+        var isQuickTime = false
+        if let handle = try? FileHandle(forReadingFrom: url) {
+            let head = (try? handle.read(upToCount: 12)) ?? Data()
+            try? handle.close()
+            if head.count >= 12, head[4..<8] == Data("ftyp".utf8) {
+                isQuickTime = head[8..<12] == Data("qt  ".utf8)
+            }
+        }
+        let ext = isQuickTime ? "mov" : "mp4"
+        let mime = isQuickTime ? "video/quicktime" : "video/mp4"
+        let link = BearyPaths.temporary
+            .appendingPathComponent("beary-play-" + url.lastPathComponent)
+            .appendingPathExtension(ext)
+        try? FileManager.default.removeItem(at: link)
+        let playURL = (try? FileManager.default.linkItem(at: url, to: link)) != nil ? link : url
+        return AVURLAsset(url: playURL, options: [AVURLAssetOverrideMIMETypeKey: mime])
+    }
+
     @objc private func didTapPlay() {
-        guard let url = videoURL else { return }
+        guard let url = videoURL, shouldPlay?() ?? true else { return }
         var responder: UIResponder? = self
         while responder != nil, !(responder is UIViewController) {
             responder = responder?.next
         }
         guard let viewController = responder as? UIViewController else { return }
         stopPlayback()
-        let item = AVPlayerItem(url: url)
+        let item = AVPlayerItem(asset: Self.playableAsset(for: url))
         let player = AVPlayer(playerItem: item)
         self.player = player
         // 本地化批4支17：远程签名链接过期时播放项失败——回调调用方
@@ -517,6 +596,7 @@ final class BearyVideoPlayerView: UIView {
     func clear() {
         stopPlayback()
         onSignedURLExpired = nil
+        shouldPlay = nil
         videoURL = nil
         posterImageView.bearySetImage(url: nil)
         durationBadge.isHidden = true
