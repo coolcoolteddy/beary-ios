@@ -157,6 +157,7 @@ final class BearyEmailLoginViewController: UIViewController {
     private func buildLayout() {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         view.addSubview(scrollView)
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical

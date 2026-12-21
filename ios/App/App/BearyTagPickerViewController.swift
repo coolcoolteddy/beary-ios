@@ -141,6 +141,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
         tagsTableView.translatesAutoresizingMaskIntoConstraints = false
         tagsTableView.dataSource = self
+        tagsTableView.keyboardDismissMode = .interactive
         tagsTableView.delegate = self
         tagsTableView.rowHeight = Self.rowHeight
         tagsTableView.separatorStyle = .none

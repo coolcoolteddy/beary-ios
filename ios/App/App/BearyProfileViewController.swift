@@ -895,6 +895,7 @@ class BearyProfileViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
+        view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
         // 给明年的自己：回前台或系统时间显著变化（跨日 / 改时间）时复核送达日，
         // 刚到期的那句滑入「已送达」（见 pastSelfRecheckDue，不走全量重建）。
@@ -1068,6 +1069,7 @@ class BearyProfileViewController: UIViewController {
         scroll.contentInsetAdjustmentBehavior = .never
         scroll.delaysContentTouches = false
         scroll.scrollsToTop = false
+        scroll.keyboardDismissMode = .interactive
         scroll.delegate = self
         scroll.addSubview(moduleContentView)
         return scroll

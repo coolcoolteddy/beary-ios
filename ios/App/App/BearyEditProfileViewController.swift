@@ -400,11 +400,12 @@ class BearyEditProfileViewController: UIViewController {
         // UID（2026-12-17 Li 定）：10 位随机数字、唯一、不可更改，
         // 只读展示在设置页底部，编辑资料不设输入行。
         nameField.returnKeyType = .next
-        signatureField.returnKeyType = .next
+        signatureField.returnKeyType = .done
         // 改昵称防抖预检（数据同步审阅 #10）：与签名行的 editingChanged 同款接线。
         nameField.addTarget(self, action: #selector(nameFieldChanged), for: .editingChanged)
         signatureField.addTarget(self, action: #selector(signatureFieldChanged), for: .editingChanged)
         scrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(editKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)

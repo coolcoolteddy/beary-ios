@@ -157,6 +157,7 @@ class BearySettingsSubpageViewController: UIViewController {
         // 2026-12-14 键盘批：子页壳统一键盘避让（WebDAV 三输入框等含输入
         // 子页此前无避让，键盘盖住密码框/测试钮）；交互下拉收键盘。
         contentScrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         view.addSubview(contentScrollView)
         NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(subpageKeyboardWillShow(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)

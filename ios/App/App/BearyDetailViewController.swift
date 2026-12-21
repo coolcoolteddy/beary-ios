@@ -156,6 +156,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let scrollView: UIScrollView = {
         let scroll = UIScrollView()
         scroll.scrollsToTop = true
+        scroll.keyboardDismissMode = .interactive
         return scroll
     }()
     let contentColumnView = UIView()
@@ -608,6 +609,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 渲染之后，日志里有 rendered。埋点只写日志，不改 UI 与业务。
         DiagFile.mark("detail.viewDidLoad id=\(entry.id ?? "?")")
         view.backgroundColor = BearyColors.bg
+        view.bearyInstallTapToDismissKeyboard()
         buildLayout()
         if entry.placeholder == true {
             showPlaceholder(visibility: entry.visibility)

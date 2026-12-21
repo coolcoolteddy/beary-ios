@@ -161,6 +161,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         tableView.separatorStyle = .none
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 120
+        tableView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(BearyWishWallCell.self, forCellReuseIdentifier: "BearyWishWallCell")

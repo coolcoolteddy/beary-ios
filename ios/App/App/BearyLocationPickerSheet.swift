@@ -193,6 +193,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         listAreaView.translatesAutoresizingMaskIntoConstraints = false
         listTableView.translatesAutoresizingMaskIntoConstraints = false
         listTableView.dataSource = self
+        listTableView.keyboardDismissMode = .interactive
         listTableView.delegate = self
         listTableView.rowHeight = Self.rowHeight
         listTableView.separatorStyle = .none

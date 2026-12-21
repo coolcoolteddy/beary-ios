@@ -397,6 +397,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
         scrollView.keyboardDismissMode = .interactive
+        view.bearyInstallTapToDismissKeyboard()
         view.addSubview(scrollView)
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
@@ -1054,6 +1055,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         config.preferredAssetRepresentationMode = .current
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
+        view.endEditing(true)
         present(picker, animated: BearyMotion.animated(true))
     }
 
@@ -1266,6 +1268,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         for attachment in batch {
             composer.addAttachmentData(attachment.data, mimeType: attachment.mimeType, fileName: attachment.fileName)
         }
+        view.endEditing(true)
         present(composer, animated: BearyMotion.animated(true))
     }
 
@@ -1301,6 +1304,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         if let zipData = zipData {
             composer.addAttachmentData(zipData, mimeType: "application/zip", fileName: "beary-feedback-logs.zip")
         }
+        view.endEditing(true)
         present(composer, animated: BearyMotion.animated(true))
     }
 

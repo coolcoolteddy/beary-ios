@@ -29,10 +29,14 @@ extension BearyComposerViewController {
         scrollView.delegate = self
         scrollView.delaysContentTouches = false
         scrollView.keyboardDismissMode = .onDrag
+        // 收键盘手势挂整页 view（2026-12-21 Li 反馈）：meta 行/工具栏/
+        // 顶栏都在 scrollView 之外，挂 scrollView 时点地点/天气/标签/
+        // 工具钮都收不了键盘；挂 view 后全页空白与入口都收，排除项
+        // 见 gestureRecognizer shouldReceive（正文/标题/标签浮条）。
         let dismissTap = UITapGestureRecognizer(target: self, action: #selector(dismissKeyboardTap))
         dismissTap.cancelsTouchesInView = false
         dismissTap.delegate = self
-        scrollView.addGestureRecognizer(dismissTap)
+        view.addGestureRecognizer(dismissTap)
         contentView.translatesAutoresizingMaskIntoConstraints = false
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical

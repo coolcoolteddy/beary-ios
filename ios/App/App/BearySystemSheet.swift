@@ -111,6 +111,11 @@ enum BearySystemSheet {
             sheet.preferredContentSize.width = sheetWidth
         }
         configure(sheet, dismissable: dismissable, windowSafeBottom: isPhoneWidth ? windowSafeBottom : nil)
+        // 打开 sheet 先收呈现页键盘（2026-12-21 Li 反馈：编辑器点地点/
+        // 标签等入口键盘不自动收）；sheet 内自带输入框的页会在出现时
+        // 自己聚焦，不受影响。卡内点空白收键盘一并挂上。
+        presenter.view.endEditing(true)
+        sheet.view.bearyInstallTapToDismissKeyboard()
         installAccessibilityFocusHandoff(for: sheet, presenter: presenter)
         if !dismissable {
             sheet.isModalInPresentation = true

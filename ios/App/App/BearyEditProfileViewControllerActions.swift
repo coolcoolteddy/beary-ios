@@ -119,6 +119,7 @@ extension BearyEditProfileViewController {
         config.filter = .images
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
+        view.endEditing(true)
         present(picker, animated: BearyMotion.animated(true), completion: nil)
     }
 }
