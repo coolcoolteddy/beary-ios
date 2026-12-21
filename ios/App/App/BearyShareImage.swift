@@ -876,7 +876,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 全部回包或超时后复查：补齐直接分享，仍缺才警告、再点按缺图版分享。
     private func downloadMissingPhotos(_ urls: [URL]) {
         isRendering = true
-        shareButton.isEnabled = false
+        shareButton.setEnabledVisual(false)
         BearyToast.show(in: view, message: NSLocalizedString("share_image.generating", comment: ""))
         var remaining = urls.count
         var finished = false
@@ -884,7 +884,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
             guard let self = self, !finished else { return }
             finished = true
             self.isRendering = false
-            self.shareButton.isEnabled = true
+            self.shareButton.setEnabledVisual(true)
             let missing = BearyShareImageRenderer.missingPhotoCount(for: self.entry)
             if missing > 0 {
                 self.missingPhotosWarned = true
@@ -909,7 +909,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     private func beginShareRender() {
         isRendering = true
-        shareButton.isEnabled = false
+        shareButton.setEnabledVisual(false)
         let entry = self.entry
         let nickname = self.nickname
         let dateString = self.dateString

@@ -649,8 +649,12 @@ final class BearyPillSegmentedControl: UIView {
     }
 
     /// 整组禁用／启用（购买在途切档守卫的视觉侧，调用方 applyBusyState 驱动）。
+    /// 禁用同步降透明：整控件（含 surface1 轨道）dim 到 0.6，与 Plus 页
+    /// applyBusyState 其余 7 钮的忙碌 dim 口径一致，看得出不可点；
+    /// animateAlpha 自带同值守卫，忙碌态频繁重入不重播动画。
     func setButtonsEnabled(_ enabled: Bool) {
         for button in segmentButtons { button.isEnabled = enabled }
+        BearyMotion.animateAlpha(self, to: enabled ? 1 : 0.6)
     }
 
     @objc private func segmentTapped(_ sender: UIButton) {

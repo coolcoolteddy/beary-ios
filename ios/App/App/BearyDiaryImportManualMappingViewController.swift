@@ -285,7 +285,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
                 row.container.accessibilityLabel = roleTitle + "，" + NSLocalizedString("settings.import.manual_none", comment: "")
             }
         }
-        confirmButton.isEnabled = selections[.date] != nil && selections[.body] != nil
+        confirmButton.setEnabledVisual(selections[.date] != nil && selections[.body] != nil)
         // 缺选胶囊明说缺哪项；都选了就收起（栈自动塌陷）。
         if selections[.date] == nil && selections[.body] == nil {
             missingLabel.text = NSLocalizedString("settings.import.manual_missing_both", comment: "")
