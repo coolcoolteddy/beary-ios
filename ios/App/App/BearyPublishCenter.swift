@@ -1479,11 +1479,10 @@ final class BearyPublishCenter {
     /// 状态表里的篇目短名：标题优先，无标题取正文前 10 字（去空白换行），再无取“这篇日记”。
     private static func previewText(for snapshot: PublishSnapshot) -> String {
         let title = (snapshot.title ?? "").trimmed
-        if !title.isEmpty { return String(title.prefix(12)) }
+        if !title.isEmpty { return title.truncated(to: 12) }
         let body = snapshot.content.trimmed
         if body.isEmpty { return NSLocalizedString("trash.recheck.this_entry", comment: "") }
-        let prefix = String(body.prefix(10))
-        return body.count > 10 ? prefix + "…" : prefix
+        return body.truncated(to: 10)
     }
 
     /// key window 根视图（toast／重试 pill 无 hostView 时的落点；后台／无窗口时 nil）。

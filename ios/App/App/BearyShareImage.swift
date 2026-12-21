@@ -227,7 +227,7 @@ enum BearyShareImageRenderer {
                 } else {
                 ctx.setFillColor(ink.cgColor)
                 ctx.fillEllipse(in: avatarRect)
-                let initial = String(nickname.prefix(1))
+                let initial = String(nickname.prefix(1)).uppercased()
                 let initialFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.initialFontSize) // polish-p2-18
                 let initialAttrs: [NSAttributedString.Key: Any] = [.font: initialFont, .foregroundColor: bg]
                 let initialSize = (initial as NSString).size(withAttributes: initialAttrs)

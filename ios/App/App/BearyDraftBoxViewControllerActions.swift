@@ -219,8 +219,8 @@ extension BearyDraftBoxViewController {
             ? NSLocalizedString("common.retry", comment: "")
             : NSLocalizedString("draftbox.open", comment: "")
         // 菜单标题只取摘要首行前段，长正文不撑高 sheet。
-        let menuTitle = String(summaryText(for: draftValue).split(separator: "\n").first ?? "").prefix(30)
-        BearyConfirmSheet.show(from: self, title: String(menuTitle), message: nil, actions: [
+        let menuTitle = String(summaryText(for: draftValue).split(separator: "\n").first ?? "").truncated(to: 30)
+        BearyConfirmSheet.show(from: self, title: menuTitle, message: nil, actions: [
             BearyConfirmSheet.Action(title: openTitle) { [weak self] in
                 guard let strongSelf = self,
                       let currentCard = strongSelf.cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button else { return }
