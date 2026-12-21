@@ -4,7 +4,7 @@ import SQLite3
 /// 本人日记设备 FTS 索引（第十二轮 02：搜索「我的」组走设备索引）。
 ///
 /// 架构变更（上线顺序铁律：先 App 侧 FTS 落地，再改服务端；本支只做 App 侧）：
-/// - 索引只覆盖本人的本地已同步日记（标题＋正文），源头是既有本地归档
+/// - 索引只覆盖本人的本地已同步日记（标题＋标签＋正文，评论不进索引），源头是既有本地归档
 ///   `BearyEntrySyncStore.loadAllEntries`（按日落盘的 JSON，不新造同步机制）；
 ///   他人日记不在本地归档里，进不了索引——私密正文不出设备。
 /// - 服务端仍回「我的」组时，调用方（SearchVC）按 entry id 去重合并，两边
@@ -17,12 +17,12 @@ import SQLite3
 ///   无可读日时返回空并清旧索引防幽灵命中。
 /// - 实现用系统 SQLite FTS5（`import SQLite3`，无需新依赖）；中文按 trigram
 ///   分词（建 3 字子串索引，子串可搜；2 字及以下查询没有 trigram 可匹配，
-///   走 LIKE 兜底查 title/body），与服务端 LIKE“整串子串匹配”的口径对齐。
+///   走 LIKE 兜底查 title/tags/body），与服务端 LIKE“整串子串匹配”的口径对齐。
 /// - 索引文件按账号分放 Application Support：
 ///   `beary_mine_search_<accountId>.sqlite3`；归档修订号
 ///   （BearyEntrySyncStore.archiveRevision，活盘日内容每变一次 +1）
 ///   不变时不读全量、不算指纹，只查 FTS + 按 id 取命中；变了才读全量、
-///   算指纹（FNV-1a，覆盖 id／created_at／标题／正文）重建。
+///   算指纹（FNV-1a，覆盖 id／created_at／标题／标签／正文）重建。
 /// - 同步调用，调用方须在后台队列调（搜索回包线程即可）；内部串行队列
 ///   串起全部 SQLite 访问。FTS5 不可用或打开失败时返回 []。
 final class BearyMineSearchIndex {
@@ -34,9 +34,11 @@ final class BearyMineSearchIndex {
     /// 版本时按 nil 处理），"2" = trigram，"3" = trigram＋转录进正文列，
     /// "4" = 同 "3" 但强制删表重建一次（2026-12-16 搜索恒空：单桶后索引
     /// 文件切到 -1 桶，存量索引可能与活盘对不上却凭修订号相等跳过重建，
-    /// 查空表恒无结果；升版清指纹/修订号/篇数，下次搜索全量重建自愈）。
+    /// 查空表恒无结果；升版清指纹/修订号/篇数，下次搜索全量重建自愈），
+    /// "5" = trigram＋标签列（2026-12-20 D8：标签进索引，评论不进；
+    /// 旧表无 tags 列，升版删表重建一次回填存量标签）。
     /// 指纹不覆盖分词器，方案变了旧索引必须删表重建（见 openIfNeeded）。
-    private let currentSchemaVersion = "4"
+    private let currentSchemaVersion = "5"
 
     private var db: OpaquePointer?
     private var openAccountId: Int?
@@ -49,7 +51,8 @@ final class BearyMineSearchIndex {
         }
     }
 
-    /// 搜本人日记（标题＋正文），按 created_at DESC、id DESC 返回（与服务端序一致）。
+    /// 搜本人日记（标题＋标签＋正文＋转写，评论不搜）：标题命中排前，
+    /// 其余按 created_at DESC、id DESC 返回。
     /// 同步调用，调用方须在后台队列调。未登录搜游客/本地桶（-1），
     /// FTS 不可用时返回空结果。
     /// 三态：完整归档正常搜；部分归档（标记在且账号相符、但全量读盘失败
@@ -172,10 +175,12 @@ final class BearyMineSearchIndex {
                 return ([], true)
             }
         }
-        // 只搜已索引列（title/body）；entry_id 与 created_at 为 UNINDEXED 存量列，
-        // 不进倒排、只用于取 id 与排序。
+        // 只搜已索引列（title/tags/body）；entry_id 与 created_at 为 UNINDEXED
+        // 存量列，不进倒排、只用于取 id 与排序。评论从不入索引、不搜。
         // 2 字及以下查询没有 trigram 可匹配（trigram 只建 3 字子串），走 LIKE
-        // 兜底查 title/body；其余走 FTS 短语匹配。排序、过期过滤、页大小不变。
+        // 兜底查 title/tags/body；其余走 FTS 短语匹配（MATCH 覆盖三列）。
+        // 标题命中加权（2026-12-20 D8）：标题含查询串的排在仅标签/正文
+        // 命中的前面，同档内仍按日期新到旧；过期过滤、页大小不变。
         let trimmed = query.trimmed
             .replacingOccurrences(of: "\0", with: "")
         let shortQuery = trimmed.unicodeScalars.count < 3 || phrase == nil
@@ -183,30 +188,34 @@ final class BearyMineSearchIndex {
         // 过滤放截取之前：按页取（LIMIT 20 OFFSET k），每页先滤掉过期篇，
         // 凑够 20 条有效结果或取不到行为止——首批 20 条全过期也不丢后面的有效匹配。
         let sql = shortQuery
-            ? "SELECT entry_id FROM mine_fts WHERE title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' ORDER BY created_at DESC, entry_id DESC LIMIT ? OFFSET ?"
-            : "SELECT entry_id FROM mine_fts WHERE mine_fts MATCH ? ORDER BY created_at DESC, entry_id DESC LIMIT ? OFFSET ?"
+            ? "SELECT entry_id FROM mine_fts WHERE title LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\' ORDER BY (title LIKE ? ESCAPE '\\') DESC, created_at DESC, entry_id DESC LIMIT ? OFFSET ?"
+            : "SELECT entry_id FROM mine_fts WHERE mine_fts MATCH ? ORDER BY (title LIKE ? ESCAPE '\\') DESC, created_at DESC, entry_id DESC LIMIT ? OFFSET ?"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return ([], false) }
         defer { sqlite3_finalize(stmt) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        // 参数位：短查询 pattern×4（title/tags/body 命中＋标题加权）＋LIMIT，
+        // FTS phrase＋pattern（标题加权）＋LIMIT；OFFSET 恒在末位。
+        let pattern = "%" + escapeLike(trimmed) + "%"
         if shortQuery {
-            let pattern = "%" + escapeLike(trimmed) + "%"
-            pattern.withCString { ptr in
+            for index in 1...4 {
+                pattern.withCString { ptr in
+                    sqlite3_bind_text(stmt, Int32(index), ptr, -1, transient)
+                }
+            }
+            sqlite3_bind_int(stmt, 5, Int32(pageSize))
+        } else if let phrase = phrase {
+            phrase.withCString { ptr in
                 sqlite3_bind_text(stmt, 1, ptr, -1, transient)
             }
             pattern.withCString { ptr in
                 sqlite3_bind_text(stmt, 2, ptr, -1, transient)
             }
             sqlite3_bind_int(stmt, 3, Int32(pageSize))
-        } else if let phrase = phrase {
-            phrase.withCString { ptr in
-                sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-            }
-            sqlite3_bind_int(stmt, 2, Int32(pageSize))
         }
-        // 短查询 OFFSET 在第 4 位、FTS 查询在第 3 位；其余绑定在循环外一次绑好，
+        // 短查询 OFFSET 在第 6 位、FTS 查询在第 4 位；其余绑定在循环外一次绑好，
         // sqlite3_reset 不清绑定，循环内只需重绑 offset。
-        let offsetParam = shortQuery ? 4 : 3
+        let offsetParam = shortQuery ? 6 : 4
         var results: [Entry] = []
         // 搜索去重（issue 7）：FTS5 表对 entry_id 无唯一约束，索引行重复时
         // 同一篇会多次命中；结果集按 id 去重（首个为准），重复命中不占
@@ -287,9 +296,20 @@ final class BearyMineSearchIndex {
                 }
             }
             if let visible = scanVisible {
+                // 直扫口径与索引一致：标题/标签/正文（含转写）命中，评论不搜；
+                // 排序同索引查询（标题命中排前，其余新到旧）。
                 let hits = visible.filter { entry in
                     (entry.title ?? "").localizedCaseInsensitiveContains(trimmed)
+                        || (entry.tags ?? []).contains { $0.localizedCaseInsensitiveContains(trimmed) }
                         || searchableBody(for: entry).localizedCaseInsensitiveContains(trimmed)
+                }.sorted { lhs, rhs in
+                    let lhsTitle = (lhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
+                    let rhsTitle = (rhs.title ?? "").localizedCaseInsensitiveContains(trimmed)
+                    if lhsTitle != rhsTitle { return lhsTitle }
+                    if (lhs.createdAt ?? 0) != (rhs.createdAt ?? 0) {
+                        return (lhs.createdAt ?? 0) > (rhs.createdAt ?? 0)
+                    }
+                    return (lhs.id ?? "") > (rhs.id ?? "")
                 }
                 if !hits.isEmpty {
                     // 指纹可能与活盘一致但表内容已脱节（同篇数 stale）：
@@ -360,7 +380,7 @@ final class BearyMineSearchIndex {
         openAccountId = accountId
         let schema = """
             CREATE VIRTUAL TABLE IF NOT EXISTS mine_fts \
-            USING fts5(entry_id UNINDEXED, title, body, created_at UNINDEXED, tokenize='trigram');
+            USING fts5(entry_id UNINDEXED, title, tags, body, created_at UNINDEXED, tokenize='trigram');
             CREATE TABLE IF NOT EXISTS mine_meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS mine_entry_fp(entry_id TEXT PRIMARY KEY, fp TEXT);
             """
@@ -386,7 +406,7 @@ final class BearyMineSearchIndex {
         // 删建，无害）。
         if storedSchemaVersion() != currentSchemaVersion {
             let dropped = sqlite3_exec(db, "DROP TABLE IF EXISTS mine_fts", nil, nil, nil) == SQLITE_OK
-            let created = dropped && sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK
+            let created = dropped && sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, tags, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK
             if created {
                 sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil)
                 sqlite3_exec(db, "DELETE FROM mine_meta WHERE key IN ('fingerprint', 'revision', 'partial_archive', 'indexed_count')", nil, nil, nil)
@@ -397,7 +417,7 @@ final class BearyMineSearchIndex {
         return true
     }
 
-    /// 指纹覆盖 id／created_at／标题／正文／转录：任一改动都触发重建；指纹不变不重建。
+    /// 指纹覆盖 id／created_at／标题／标签／正文／转录：任一改动都触发重建；指纹不变不重建。
     /// 转录取 Entry.transcriptText，缺失时读语音库 sidecar 兜底
     /// （发布 adopt 后 Entry 镜像可能还没写回，sidecar 先有）。
     private func fingerprint(entries: [Entry]) -> String {
@@ -408,7 +428,7 @@ final class BearyMineSearchIndex {
         }
         for entry in entries {
             guard let id = entry.id else { continue }
-            for scalar in (id + "\u{1F}" + String(entry.createdAt ?? 0) + "\u{1F}" + (entry.title ?? "") + "\u{1F}" + (entry.content ?? "") + "\u{1F}" + transcriptText(for: entry)).unicodeScalars {
+            for scalar in (id + "\u{1F}" + String(entry.createdAt ?? 0) + "\u{1F}" + (entry.title ?? "") + "\u{1F}" + searchableTags(for: entry) + "\u{1F}" + (entry.content ?? "") + "\u{1F}" + transcriptText(for: entry)).unicodeScalars {
                 mix(UInt64(scalar.value))
             }
             mix(0x1E)
@@ -540,7 +560,7 @@ final class BearyMineSearchIndex {
         return Int(sqlite3_column_int64(stmt, 0)) != stored
     }
 
-    /// 单篇指纹（增量索引比对用）：覆盖 id/created_at/标题/正文/转录。
+    /// 单篇指纹（增量索引比对用）：覆盖 id/created_at/标题/标签/正文/转录。
     private func entryFingerprint(_ entry: Entry) -> String {
         fingerprint(entries: [entry])
     }
@@ -560,7 +580,7 @@ final class BearyMineSearchIndex {
         return result
     }
 
-    /// 指纹覆盖 id／created_at／标题／正文：任一改动都触发更新；
+    /// 指纹覆盖 id／created_at／标题／标签／正文／转录：任一改动都触发更新；
     /// 指纹不变不更新。增量化（10 主要 3）：存量索引有逐篇指纹时
     /// 只删/插变化篇，不再整表删建；无逐篇指纹（旧版索引）或行数
     /// 对不上时全量重建一次并补逐篇指纹。
@@ -617,7 +637,7 @@ final class BearyMineSearchIndex {
         }
         // 插：新篇或指纹变化的篇，并记逐篇指纹。
         if ok,
-           let insertStmt = prepare("INSERT INTO mine_fts(entry_id, title, body, created_at) VALUES (?, ?, ?, ?)"),
+           let insertStmt = prepare("INSERT INTO mine_fts(entry_id, title, tags, body, created_at) VALUES (?, ?, ?, ?, ?)"),
            let fpStmt = prepare("INSERT OR REPLACE INTO mine_entry_fp(entry_id, fp) VALUES (?, ?)") {
             for (id, fp) in newFingerprints where fullRebuild || stored[id] != fp {
                 guard let entry = entryById[id] else { continue }
@@ -625,8 +645,9 @@ final class BearyMineSearchIndex {
                 sqlite3_clear_bindings(insertStmt)
                 bindText(insertStmt, 1, id)
                 bindText(insertStmt, 2, entry.title ?? "")
-                bindText(insertStmt, 3, searchableBody(for: entry))
-                sqlite3_bind_int64(insertStmt, 4, Int64(entry.createdAt ?? 0))
+                bindText(insertStmt, 3, searchableTags(for: entry))
+                bindText(insertStmt, 4, searchableBody(for: entry))
+                sqlite3_bind_int64(insertStmt, 5, Int64(entry.createdAt ?? 0))
                 if sqlite3_step(insertStmt) != SQLITE_DONE { ok = false; break }
                 sqlite3_reset(fpStmt)
                 sqlite3_clear_bindings(fpStmt)
@@ -655,6 +676,12 @@ final class BearyMineSearchIndex {
         if let text = entry.transcriptText, !text.isEmpty { return text }
         guard let id = entry.id, let accountId = openAccountId else { return "" }
         return BearyTranscriptStore.text(forKey: id, accountId: accountId) ?? ""
+    }
+
+    /// 索引标签列 = 标签名换行拼接（换行隔开防跨标签拼串误命中；
+    /// 指纹同走此串，改标签即触发重建）。评论不进索引。
+    private func searchableTags(for entry: Entry) -> String {
+        (entry.tags ?? []).filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     /// 索引正文列 = 正文 + 转录（转录可搜；字数统计仍只算正文，

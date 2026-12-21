@@ -192,7 +192,9 @@ extension BearySearchViewController {
     }
 
     func showInitialState() {
-        showState(title: nil, sub: nil, showRetry: false, loading: false)
+        // D8 范围说明一句：初始态副文说清搜什么、不搜什么（评论不进
+        // 索引）；登录与否同显，不再只给登录用户（03-08 残留一并收）。
+        showState(title: nil, sub: NSLocalizedString("search.scope_hint", comment: ""), showRetry: false, loading: false)
         // Q9：初始态补最近搜索（无记录时整区隐藏）。
         renderRecentSearches()
         // 开发者模式强制态（仅内存）：初始态即按强制态渲染。
