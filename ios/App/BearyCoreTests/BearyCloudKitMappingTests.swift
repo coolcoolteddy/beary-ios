@@ -101,6 +101,85 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(back.faceLockedAt, 1735691000000)
     }
 
+    // 摆设审计第 3 条：置顶/回应/转录进 iCloud 映射往返；
+    // 显式 0/空列表照写（取消靠显式值传播），缺字段回 nil。
+    func testEntryPinnedEmotesTranscriptRoundTrip() {
+        let entry = makeEntry([
+            "id": "entry-pin", "content": "Body",
+            "createdAt": 1735689600000,
+            "pinned": 1, "pinnedAt": 1735690000000,
+            "emotes": [["emote": "bear", "count": 1, "mine": true]],
+            "transcriptText": "hello transcript",
+        ])
+        guard let record = BearyCloudKitRecord.record(for: entry),
+              let back = BearyCloudKitRecord.entry(from: record) else {
+            return XCTFail("entry should round trip")
+        }
+        XCTAssertEqual(back.pinned, 1)
+        XCTAssertEqual(back.pinnedAt, 1735690000000)
+        XCTAssertEqual(back.emotes?.first?.emote, "bear")
+        XCTAssertEqual(back.emotes?.first?.mine, true)
+        XCTAssertEqual(back.transcriptText, "hello transcript")
+
+        let cleared = makeEntry([
+            "id": "entry-pin", "content": "Body",
+            "createdAt": 1735689600000,
+            "pinned": 0, "emotes": [[String: Any]](),
+            "transcriptText": "",
+        ])
+        guard let clearedRecord = BearyCloudKitRecord.record(for: cleared),
+              let clearedBack = BearyCloudKitRecord.entry(from: clearedRecord) else {
+            return XCTFail("cleared entry should round trip")
+        }
+        XCTAssertEqual(clearedBack.pinned, 0)
+        XCTAssertEqual(clearedBack.emotes?.count, 0)
+        XCTAssertEqual(clearedBack.transcriptText, "")
+    }
+
+    // 摆设审计第 6 条：回收站快照随 iCloud payload 走，纯
+    // 本地标记剥掉；快照 id 对不上摘掉不冒充。
+    func testTrashSnapshotRoundTrip() {
+        let snapshot = makeEntry([
+            "id": "entry-trash", "content": "Body", "title": "T",
+            "createdAt": 1735689600000, "tags": ["daily"],
+            "weather": "Sunny", "pinned": 1,
+            "deviceOnly": true, "localOrigin": true,
+        ])
+        let item = TrashItem(
+            id: "entry-trash", content: "Body", createdAt: 1735689600000,
+            publishAt: nil, deletedAt: 1735690000000, daysLeft: 30,
+            entrySnapshot: snapshot)
+        guard let record = BearyCloudKitRecord.record(forTrash: item),
+              let back = BearyCloudKitRecord.trashItem(from: record) else {
+            return XCTFail("trash item should round trip")
+        }
+        XCTAssertEqual(back.entrySnapshot?.tags, ["daily"])
+        XCTAssertEqual(back.entrySnapshot?.weather, "Sunny")
+        XCTAssertEqual(back.entrySnapshot?.pinned, 1)
+        XCTAssertNil(back.entrySnapshot?.deviceOnly)
+        XCTAssertNil(back.entrySnapshot?.localOrigin)
+    }
+
+    // 摆设审计第 9 条：模板记录映射往返（含墓碑）。
+    func testTemplateRecordRoundTrip() {
+        let template = BearyDiaryTemplate(
+            id: "tpl-1", name: "Morning", body: "Today",
+            createdAt: 100, updatedAt: 200)
+        guard let syncRecord = BearyTemplateSync.record(for: template) else {
+            return XCTFail("template should map to sync record")
+        }
+        let record = BearyCloudKitRecord.record(forTemplateRecord: syncRecord)
+        XCTAssertEqual(record.recordType, "DiaryTemplate")
+        XCTAssertEqual(record.recordID.recordName, "template-tpl-1")
+        guard let back = BearyCloudKitRecord.templateRecord(from: record),
+              let restored = BearyTemplateSync.template(from: back) else {
+            return XCTFail("template record should round trip")
+        }
+        XCTAssertEqual(restored.name, "Morning")
+        XCTAssertEqual(restored.body, "Today")
+        XCTAssertEqual(back.deleted, 0)
+    }
+
     func testEntryWithoutFaceLockedOmitsFaceLockedFields() {
         let entry = makeEntry(["id": "entry-plain", "content": "Body", "createdAt": 1735689600000])
         guard let record = BearyCloudKitRecord.record(for: entry) else {

@@ -490,14 +490,170 @@ extension BearyLANSync {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncDrafts local records do not encode")))))
             return
         }
-        sendRequest(op: Self.opSyncDrafts, payload: ["drafts": dicts]) { result in
+        // 两阶段（草稿媒体字节，摆设审计第 4 条）：negotiate
+        // 算 want/offer，字节补齐（推走媒体会话、拉逐份 fetch）
+        // 后 commit 正式合并。旧对端忽略 phase 直接合并、回包
+        // 无 want/offer，按旧路收尾（字节下轮新版对端再补）。
+        let present = Array(Set(local.filter { $0.deleted == 0 }
+            .flatMap { BearyDraftSync.mediaHashes(inPayload: $0.payload) }
+            .filter { BearyCloudKitSync.localMediaFileURL(forKey: $0) != nil }
+        )).sorted()
+        sendRequest(op: Self.opSyncDrafts, payload: [
+            "drafts": dicts, "phase": "negotiate",
+            "presentHashes": present,
+        ]) { [weak self] result in
+            guard let self else { return }
             switch result {
+            case .failure(let error):
+                completion(.failure(error))
             case .success(let reply):
                 guard let list = reply.decodePayload(BearyDraftSyncList.self) else {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncDrafts reply does not decode")))))
                     return
                 }
+                guard let want = reply.payload?["wantHashes"] as? [String],
+                      let offer = reply.payload?["offerHashes"] as? [String]
+                else {
+                    completion(.success(list.drafts))
+                    return
+                }
+                self.pushDraftMediaBytes(hashes: want, index: 0) { pushResult in
+                    switch pushResult {
+                    case .failure(let error):
+                        completion(.failure(error))
+                    case .success:
+                        self.pullDraftMediaBytes(hashes: offer, index: 0) {
+                            self.commitDrafts(
+                                local: local, dicts: dicts,
+                                completion: completion)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func commitDrafts(
+        local: [BearyDraftSyncRecord], dicts: [[String: Any]],
+        completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void
+    ) {
+        sendRequest(op: Self.opSyncDrafts, payload: [
+            "drafts": dicts, "phase": "commit",
+        ]) { result in
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let reply):
+                guard let list = reply.decodePayload(BearyDraftSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncDrafts commit reply does not decode")))))
+                    return
+                }
+                // 假成功堵漏（同附件腿）：合并集引用的字节仍缺
+                // （本机引用且对端 offer 过的）整腿报失败下轮
+                // 重拉，不记已同步；已装字节保留。只查 offer
+                // 范围外的缺失不算本腿失败（对端也没有字节，
+                // 等有字节设备补齐）。
+                let missing = Set(list.drafts.filter { $0.deleted == 0 }
+                    .flatMap { BearyDraftSync.mediaHashes(inPayload: $0.payload) })
+                    .filter { BearyCloudKitSync.localMediaFileURL(forKey: $0) == nil }
+                let localHashes = Set(local.filter { $0.deleted == 0 }
+                    .flatMap { BearyDraftSync.mediaHashes(inPayload: $0.payload) })
+                guard missing.subtracting(localHashes).isEmpty else {
+                    completion(.failure(.network(NSError(domain: "BearyLANSync", code: 8, userInfo: [NSLocalizedDescriptionKey: "draft media bytes still missing after commit"]))))
+                    return
+                }
                 completion(.success(list.drafts))
+            }
+        }
+    }
+
+    /// 逐份推草稿媒体字节：媒体会话分块读媒体缓存文件。
+    private func pushDraftMediaBytes(
+        hashes: [String], index: Int,
+        completion: @escaping (Result<Void, APIError>) -> Void
+    ) {
+        guard index < hashes.count else {
+            completion(.success(()))
+            return
+        }
+        let hash = hashes[index]
+        guard let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: hash),
+              let handle = try? FileHandle(forReadingFrom: fileURL),
+              let size = try? FileManager.default.attributesOfItem(
+                atPath: fileURL.path)[.size] as? NSNumber
+        else {
+            pushDraftMediaBytes(hashes: hashes, index: index + 1,
+                                completion: completion)
+            return
+        }
+        runMediaSession(
+            totalSize: size.intValue,
+            mimeType: "application/octet-stream",
+            width: 0, height: 0,
+            fingerprint: hash, previewData: nil,
+            readChunk: { offset, length in
+                do {
+                    try handle.seek(toOffset: UInt64(offset))
+                    return try handle.read(upToCount: length)
+                } catch {
+                    return nil
+                }
+            },
+            resume: BearyMediaResumeState(), progress: nil,
+            onResumeState: nil, isCancelled: { false }
+        ) { [weak self] result in
+            try? handle.close()
+            guard let self else { return }
+            switch result {
+            case .failure(let error):
+                completion(.failure(error))
+            case .success(let uploaded):
+                guard uploaded.key == hash else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN draft media key mismatch")))))
+                    return
+                }
+                self.pushDraftMediaBytes(
+                    hashes: hashes, index: index + 1,
+                    completion: completion)
+            }
+        }
+    }
+
+    /// 逐份拉草稿媒体字节：请对端走媒体会话推回；单份失败
+    /// 继续拉其余份，commit 后复算缺字节整腿报失败。
+    private func pullDraftMediaBytes(
+        hashes: [String], index: Int, completion: @escaping () -> Void
+    ) {
+        guard index < hashes.count else {
+            completion()
+            return
+        }
+        sendRequest(op: Self.opFetchMediaBytes,
+                    payload: ["hash": hashes[index]]) { [weak self] _ in
+            guard let self else {
+                completion()
+                return
+            }
+            self.pullDraftMediaBytes(
+                hashes: hashes, index: index + 1, completion: completion)
+        }
+    }
+
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+        guard let dicts = BearyLANJSON.array(from: local) else {
+            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncTemplates local records do not encode")))))
+            return
+        }
+        // 旧对端不识 opSyncTemplates 回 unknown-op 失败，本腿
+        // 记失败重试，绝不凭空集清本地模板。
+        sendRequest(op: Self.opSyncTemplates, payload: ["templates": dicts]) { result in
+            switch result {
+            case .success(let reply):
+                guard let list = reply.decodePayload(BearyTemplateSyncList.self) else {
+                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncTemplates reply does not decode")))))
+                    return
+                }
+                completion(.success(list.templates))
             case .failure(let error):
                 completion(.failure(error))
             }

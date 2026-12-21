@@ -282,7 +282,9 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
             guard let self = self else { return }
             let name = raw.trimmed
             guard !name.isEmpty else { return }
-            _ = BearyDiaryTemplateStore.renameTemplate(accountId: self.accountId, templateId: template.id, name: name)
+            if BearyDiaryTemplateStore.renameTemplate(accountId: self.accountId, templateId: template.id, name: name) {
+                BearyTemplateSync.shared.noteLocalChange(accountId: self.accountId)
+            }
             self.reloadCustomRows()
         })
     }
@@ -293,7 +295,9 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("template.picker.delete_title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("template.picker.delete_title", comment: ""), style: .destructive) { [weak self] in
                 guard let self = self else { return }
-                _ = BearyDiaryTemplateStore.deleteTemplate(accountId: self.accountId, templateId: template.id)
+                if BearyDiaryTemplateStore.deleteTemplate(accountId: self.accountId, templateId: template.id) {
+                    BearyTemplateSync.shared.noteLocalChange(accountId: self.accountId)
+                }
                 self.reloadCustomRows()
             },
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),

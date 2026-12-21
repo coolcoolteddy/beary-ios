@@ -339,6 +339,33 @@ final class BearyDraftSyncTests: XCTestCase {
             BearyDraftSync.mergedSet(local: [rec("aaa")], remote: [rec("bbb")]).first?.content, "bbb")
     }
 
+    // 摆设审计第 4 条：payload 带 mediaHashes 清单（只认
+    // 内容哈希 key），mediaHashes(inPayload:) 读回同清单。
+    func testPayloadMediaHashes() {
+        let hash = String(repeating: "a", count: 64)
+        let liveHash = String(repeating: "b", count: 64)
+        var draft = BearyDraft(
+            draftId: "d1", content: "Body",
+            images: [BearyDraftImageItem(
+                localFile: nil, serverKey: hash, state: .uploaded,
+                liveVideoKey: liveHash)],
+            clientReq: "req", updatedAt: 100,
+            weather: nil, recipientId: nil, recipientName: nil,
+            recipientAvatar: nil, quoteId: nil, quoteAuthorName: nil,
+            quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: ["beary/old.jpg"],
+            quoteIsPublic: nil, quoteDeleted: false)
+        draft.voice = BearyDraftVoiceItem(voiceId: "v1", duration: 3)
+        let voiceHash = String(repeating: "c", count: 64)
+        guard let payload = BearyDraftSync.payloadJSON(
+            for: draft, voiceHash: voiceHash) else {
+            return XCTFail("payload should encode")
+        }
+        XCTAssertEqual(
+            BearyDraftSync.mediaHashes(inPayload: payload),
+            [hash, liveHash, voiceHash])
+    }
+
     func testMergedSetLWWAndTombstoneTie() {
         func rec(_ id: String, _ at: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
             BearyDraftSyncRecord(draftId: id, title: nil, content: "c", payload: "{}",

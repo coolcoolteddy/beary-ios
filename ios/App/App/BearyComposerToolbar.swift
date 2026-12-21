@@ -453,6 +453,7 @@ extension BearyComposerViewController {
             }
             let accountId = SessionManager.shared.currentUser?.id ?? -1
             if BearyDiaryTemplateStore.saveTemplate(accountId: accountId, name: name, body: body) != nil {
+                BearyTemplateSync.shared.noteLocalChange(accountId: accountId)
                 self.showToast(message: NSLocalizedString("template.saved.toast", comment: ""))
             } else {
                 self.showToast(message: NSLocalizedString("template.picker.save_failed", comment: ""))

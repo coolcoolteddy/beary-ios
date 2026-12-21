@@ -1,10 +1,13 @@
 import Foundation
 
 // ===== 草稿同步 v1（2026-12-07，sync-additions item 1/5）=====
-// 只同步文字与元数据：标题/正文 + payload JSON（图片服务端 key、标签、天气、
-// 位置、可见性、时区、引用快照、视频 key）。媒体字节不同步——草稿图在编辑器里
-// 已走既有上传路先行上传（serverKey 落盘后才随 payload 同步）；未上传的图只留
-// 本地文件，不进 payload（服务端也会剥掉本机文件名字段，见 sanitizeDraftPayload）。
+// 同步文字、元数据与媒体字节（摆设审计第 4 条补字节腿）：标题/正文 +
+// payload JSON（图片 key、标签、天气、位置、可见性、时区、引用快照、
+// 视频 key、mediaHashes 清单）；字节按内容哈希走既有媒体腿——iCloud
+// Draft 记录 mediaHashes/mediaAssets 平行列表、LAN negotiate/commit
+// + 媒体会话。未上传的本地文件在出集时物化进内容寻址媒体缓存并补
+// key（只改出集副本，不改本地草稿）；只留本机草稿整条不进集，
+// 字节同样不外发。失败整腿重试，本地草稿与字节不动。
 // 合并 last-write-wins 按 updatedAt（毫秒），同毫秒按 BearySyncTieBreak
 // 内容键字典序定胜负（墓碑 tie 仍胜活记录）；删除走墓碑（deleted=1），供其他
 // 设备传播删除；upsert 会清掉墓碑（复活）。
@@ -104,6 +107,14 @@ struct BearyDraftSyncPayload: Codable {
     var voice: BearyDraftVoiceItem? = nil
     var attachments: [BearyDiaryAttachment]? = nil
     var diaryDate: String? = nil
+    /// 媒体字节清单（摆设审计第 4 条）：本草稿引用的全部内容
+    /// 哈希（图/实况/视频/海报/引用图/附件/语音），字节腿按
+    /// 此清单搬运；老 payload 缺键按 nil 解码（字节腿无清单
+    /// 可搬，元数据照常合并，下轮出集补齐）。
+    var mediaHashes: [String]? = nil
+    /// 语音字节内容哈希（voiceId 不是哈希，单列；字节落
+    /// 媒体缓存后对端装回语音库）。老 payload 缺键 nil。
+    var voiceHash: String? = nil
 }
 
 // MARK: - 合并结果
@@ -197,8 +208,43 @@ final class BearyDraftSync {
         return draft.updatedAt.clampedMsFromSeconds
     }
 
+    /// 草稿引用的媒体内容哈希清单（只认 64 位十六进制哈希
+    /// key，服务端旧 key 不进字节腿）。voiceHash 由出集物化
+    /// 传入（语音文件不在媒体缓存时现算现装）。
+    static func mediaHashes(for draft: BearyDraft, voiceHash: String? = nil) -> [String] {
+        var hashes: [String] = []
+        func add(_ key: String?) {
+            guard let key, BearyCloudKitSync.isContentHash(key),
+                  !hashes.contains(key) else { return }
+            hashes.append(key)
+        }
+        for item in draft.images {
+            add(item.serverKey)
+            add(item.liveVideoKey)
+        }
+        add(draft.video?.serverKey)
+        add(draft.video?.posterKey)
+        for key in draft.quoteImages { add(key) }
+        for attachment in draft.attachments ?? [] {
+            add(attachment.contentHash)
+        }
+        add(voiceHash)
+        return hashes
+    }
+
+    /// payload JSON 里的媒体清单（iCloud 映射/LAN 协商用；
+    /// 解不出回空，不拦元数据腿）。
+    static func mediaHashes(inPayload payload: String) -> [String] {
+        guard let data = payload.data(using: .utf8),
+              let decoded = try? BearyJSON.decoder.decode(
+                BearyDraftSyncPayload.self, from: data) else { return [] }
+        return (decoded.mediaHashes ?? []).filter {
+            BearyCloudKitSync.isContentHash($0)
+        }
+    }
+
     /// 草稿 → payload JSON（本机文件名字段不进 payload）。
-    static func payloadJSON(for draft: BearyDraft) -> String? {
+    static func payloadJSON(for draft: BearyDraft, voiceHash: String? = nil) -> String? {
         let payload = BearyDraftSyncPayload(
             images: draft.images.map { item in
                 BearyDraftSyncImage(
@@ -247,7 +293,9 @@ final class BearyDraftSync {
             clientReq: draft.clientReq,
             voice: draft.voice,
             attachments: draft.attachments,
-            diaryDate: draft.diaryDate)
+            diaryDate: draft.diaryDate,
+            mediaHashes: mediaHashes(for: draft, voiceHash: voiceHash),
+            voiceHash: voiceHash)
         guard let data = try? BearyJSON.encoder.encode(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -460,14 +508,145 @@ final class BearyDraftSync {
     }
 
     /// 本地草稿 -> 同步记录（payload 编不出回 nil，该篇本轮不进腿）。
-    static func record(for draft: BearyDraft) -> BearyDraftSyncRecord? {
+    static func record(for draft: BearyDraft, voiceHash: String? = nil) -> BearyDraftSyncRecord? {
         // 只留本机草稿绝不进同步集（20 主要3 共享门）：此前
         // localSnapshot 全量取草稿，只留本机正文照样外发。
         guard !draft.deviceOnly,
-              let payload = payloadJSON(for: draft) else { return nil }
+              let payload = payloadJSON(for: draft, voiceHash: voiceHash) else { return nil }
         return BearyDraftSyncRecord(
             draftId: draft.draftId, title: draft.title, content: draft.content,
             payload: payload, updatedAt: updatedAtMs(of: draft), deleted: 0)
+    }
+
+    /// 出集物化（摆设审计第 4 条）：未上传的本地媒体文件读
+    /// 字节进内容寻址媒体缓存、给副本补哈希 key，语音/附件
+    /// 同样装入缓存并算哈希。只改出集副本，本地草稿与原
+    /// 文件不动；读不到字节的项原样出集（元数据先行，字节
+    /// 下轮重试，不因一份坏文件拦整条草稿）。大文件流式装入
+    /// （installMediaFile），不整份进内存。
+    static func materializedForSync(
+        _ draft: BearyDraft, accountId: Int
+    ) -> (draft: BearyDraft, voiceHash: String?) {
+        var out = draft
+        func cacheFile(_ url: URL?) -> String? {
+            guard let url, FileManager.default.fileExists(atPath: url.path),
+                  let hash = BearyDiaryAttachmentStore.fileHash(at: url)
+            else { return nil }
+            if BearyCloudKitSync.localMediaFileURL(forKey: hash) == nil {
+                _ = BearyCloudKitSync.installMediaFile(
+                    from: url, expectedHash: hash)
+            }
+            return BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil
+                ? hash : nil
+        }
+        for index in out.images.indices {
+            if out.images[index].serverKey == nil,
+               let name = out.images[index].localFile,
+               let hash = cacheFile(BearyDraftImageStore.fileURL(
+                   for: name, accountId: accountId)) {
+                out.images[index].serverKey = hash
+                out.images[index].state = .uploaded
+            }
+            if out.images[index].liveVideoKey == nil,
+               let name = out.images[index].liveVideoFile,
+               let hash = cacheFile(BearyDraftImageStore.fileURL(
+                   for: name, accountId: accountId)) {
+                out.images[index].liveVideoKey = hash
+            }
+        }
+        if var video = out.video {
+            if video.serverKey == nil, let name = video.localFile,
+               let hash = cacheFile(BearyDraftImageStore.fileURL(
+                   for: name, accountId: accountId)) {
+                video.serverKey = hash
+                video.state = .uploaded
+            }
+            if video.posterKey == nil, let name = video.posterFile,
+               let hash = cacheFile(BearyDraftImageStore.fileURL(
+                   for: name, accountId: accountId)) {
+                video.posterKey = hash
+            }
+            out.video = video
+        }
+        if var attachments = out.attachments {
+            for index in attachments.indices {
+                let dir = BearyDiaryAttachmentStore.draftDirectory(
+                    forAccount: accountId)
+                guard let dir,
+                      BearyDiaryAttachmentStore.isAllowedStoredName(
+                        attachments[index].storedName, in: dir)
+                else { continue }
+                let url = dir.appendingPathComponent(
+                    attachments[index].storedName)
+                if let hash = cacheFile(url) {
+                    attachments[index].contentHash = hash
+                }
+            }
+            out.attachments = attachments
+        }
+        var voiceHash: String? = nil
+        if let voice = out.voice,
+           BearyDiaryAttachmentStore.isValidSyncId(voice.voiceId) {
+            let ext = voice.fileExtension.lowercased()
+            if ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
+                .contains(ext),
+               let base = BearyPaths.appSupport {
+                let url = base.appendingPathComponent(
+                    "beary_voice_-1", isDirectory: true)
+                    .appendingPathComponent("\(voice.voiceId).\(ext)")
+                voiceHash = cacheFile(url)
+            }
+        }
+        return (out, voiceHash)
+    }
+
+    /// 字节落位（交换回集后）：媒体缓存里的语音/附件字节装
+    /// 回各自目录（图/视频/引用图按哈希 key 直读缓存，不用
+    /// 装）。装不上不回滚草稿合并——引用保留，下轮字节腿
+    /// 重试；已有文件不覆盖。
+    static func installDraftMediaBytes(
+        records: [BearyDraftSyncRecord], accountId: Int
+    ) {
+        for record in records where record.deleted == 0 {
+            guard let data = record.payload.data(using: .utf8),
+                  let payload = try? BearyJSON.decoder.decode(
+                    BearyDraftSyncPayload.self, from: data) else { continue }
+            if let voice = payload.voice, let hash = payload.voiceHash,
+               BearyCloudKitSync.isContentHash(hash),
+               BearyDiaryAttachmentStore.isValidSyncId(voice.voiceId),
+               let cached = BearyCloudKitSync.localMediaFileURL(forKey: hash),
+               let base = BearyPaths.appSupport {
+                let ext = voice.fileExtension.lowercased()
+                if ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
+                    .contains(ext) {
+                    let dir = base.appendingPathComponent(
+                        "beary_voice_-1", isDirectory: true)
+                    try? FileManager.ensureDirectory(at: dir)
+                    let dest = dir.appendingPathComponent(
+                        "\(voice.voiceId).\(ext)")
+                    if !FileManager.default.fileExists(atPath: dest.path),
+                       BearyDiaryAttachmentStore.fileHash(at: cached) == hash {
+                        try? FileManager.default.copyItem(at: cached, to: dest)
+                    }
+                }
+            }
+            for attachment in payload.attachments ?? [] {
+                guard let hash = attachment.contentHash,
+                      BearyCloudKitSync.isContentHash(hash),
+                      let cached = BearyCloudKitSync.localMediaFileURL(
+                        forKey: hash),
+                      let dir = BearyDiaryAttachmentStore.draftDirectory(
+                        forAccount: accountId),
+                      BearyDiaryAttachmentStore.isAllowedStoredName(
+                        attachment.storedName, in: dir)
+                else { continue }
+                let dest = dir.appendingPathComponent(attachment.storedName)
+                if !FileManager.default.fileExists(atPath: dest.path),
+                   BearyDiaryAttachmentStore.fileHash(at: cached) == hash {
+                    try? FileManager.default.copyItem(at: cached, to: dest)
+                }
+            }
+        }
     }
 
     /// 本地全集快照：全部草稿记录 + 待删墓碑（同 id 墓碑替代
@@ -477,7 +656,13 @@ final class BearyDraftSync {
             return nil
         }
         let state = loadState(accountId: accountId)
-        var records = drafts.compactMap { Self.record(for: $0) }
+        var records = drafts.compactMap { draft -> BearyDraftSyncRecord? in
+            guard !draft.deviceOnly else { return nil }
+            let materialized = Self.materializedForSync(
+                draft, accountId: accountId)
+            return Self.record(
+                for: materialized.draft, voiceHash: materialized.voiceHash)
+        }
         let tombstoneIds = Set(state.pendingDeletes)
         records.removeAll { tombstoneIds.contains($0.draftId) }
         for draftId in state.pendingDeletes {
@@ -487,6 +672,38 @@ final class BearyDraftSync {
                 updatedAt: ms, deleted: 1))
         }
         return records
+    }
+
+    /// LAN negotiate（摆设审计第 4 条）：只算合并预览与字节
+    /// want/offer，不落盘——字节补齐后 commit 才正式交换。
+    /// want=对端集引用、本机媒体缓存缺的哈希；offer=合并集
+    /// 引用、对端 present 清单缺且本机有字节的哈希。
+    func serveNegotiate(
+        remote: [BearyDraftSyncRecord], presentHashes: [String],
+        accountId: Int
+    ) -> (merged: [BearyDraftSyncRecord], wantHashes: [String],
+          offerHashes: [String])? {
+        queue.sync {
+            guard let local = localSnapshot(accountId: accountId) else {
+                return nil
+            }
+            let remote = remote.map { BearyClockClamp.draftRecord($0) }
+            let merged = Self.mergedSet(local: local, remote: remote)
+                .map { BearyClockClamp.draftRecord($0) }
+            func hashes(of records: [BearyDraftSyncRecord]) -> Set<String> {
+                Set(records.filter { $0.deleted == 0 }
+                    .flatMap { Self.mediaHashes(inPayload: $0.payload) })
+            }
+            let present = Set(presentHashes)
+            let want = hashes(of: remote).filter {
+                BearyCloudKitSync.localMediaFileURL(forKey: $0) == nil
+            }.sorted()
+            let offer = hashes(of: merged).filter {
+                !present.contains($0)
+                    && BearyCloudKitSync.localMediaFileURL(forKey: $0) != nil
+            }.sorted()
+            return (merged, want, offer)
+        }
     }
 
     /// LAN peer 草稿交换：对端全集与本机快照合并落盘，回合并集。
@@ -533,6 +750,9 @@ final class BearyDraftSync {
             upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId) else {
             return false
         }
+        // 字节落位：语音/附件从媒体缓存装回各自目录（图/视频
+        // 按哈希直读缓存）。装不上保留引用下轮重试。
+        Self.installDraftMediaBytes(records: records, accountId: accountId)
         var state = loadState(accountId: accountId)
         let mergedIds = Set(records.map { $0.draftId })
         state.pendingDeletes.removeAll { mergedIds.contains($0) }

@@ -157,12 +157,34 @@ schema 按清理口径建到 11；建议另开支给 attach 加上限（或确�
   recordName `attach-<attachmentId>`。明文身份 attachmentId/entryId/
   contentHash/size/updatedAt/deleted，fileName/storedName/mimeType 整包加密。
 
+## 2026-12-21 新增（摆设审计第 3/4/9 条同步补腿，待部署 Production）
+
+部署后应为 12 类型（现行生产 11 类型含 PastSelfMessage，本批只加）。
+顺序：先导入 Development 验证、部署 Production 并回读，再发写新
+字段的包；未部署时带新字段的保存被生产环境拒（日记/草稿/模板腿
+失败重试，本地数据不丢，LAN 不受影响）。旧客户端不写不读新字段；
+旧版写回会清掉新字段，靠本机保值（saveDay pinned/emotes）与有
+字节设备补挂兜底，不丢本地。
+
+- DiaryEntry 补四字段：`pinned INT64`、`pinnedAt INT64`（毫秒）、
+  `emotes STRING`（EmoteCount JSON）、`transcriptText STRING`。
+  经 writeFields 整包加密，未开启 E2E 时明文同正文口径。
+- Draft 补两字段：`mediaHashes LIST<STRING>`（明文身份，引擎判定
+  挂接）、`mediaAssets LIST<ASSET>`（平行列表同序同长，E2E 时
+  字节加密容器）。
+- DiaryTemplate（5 字段）：`templateId STRING`、`updatedAt INT64`
+  （毫秒）、`deleted INT64`（删除墓碑）、`payload STRING`、
+  `encPayload BYTES`。recordName `template-<templateId>`。
+- PastSelfMessage 补记：2026-12-21 已部署 Production（11 类型
+  回读核实），仓库 schema.ckdb 此前漏记本批补上。
+
 ## 部署记录
 
 | 日期 | 变更 | 回读验证 |
 |---|---|---|
 | 2026-12-20 09:48 | 新增 EntryPurge／EntryAttachment 两类型、DiaryBook 补封面四字段（只加不改） | Production 10 类型回读核实 |
-| （下次部署在此追加一行：日期、加了什么、回读结果） | | |
+| 2026-12-21 | 新增 PastSelfMessage 类型（只加不改） | Production 11 类型回读核实 |
+| （待部署） | DiaryEntry 补 pinned/pinnedAt/emotes/transcriptText、Draft 补 mediaHashes/mediaAssets、新增 DiaryTemplate 类型 | 部署后回读 12 类型并在此追加 |
 
 规矩：schema 只加不改不删（生产已部署字段改名／改类型会拒旧客户端写入）；
 新字段先入本文件与 schema.ckdb、再导入 Development 验证、最后部署

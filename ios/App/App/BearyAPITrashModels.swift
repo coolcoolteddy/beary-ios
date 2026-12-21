@@ -47,10 +47,10 @@ struct TrashItem: Codable {
     /// 走，与只留本机不同）。纯本地标记，服务端 trash 列表
     /// 不带；旧缓存缺键按 false 解码。
     var isLocalOrigin: Bool = false
-    /// 只留本机篇的完整 Entry 快照：删帖进桶时存下，本地恢复靠它还原
-    /// 标签／地点／天气／视频等 TrashItem 本身没有的字段。只随
-    /// isDeviceOnly 条目落本机 trash.json，永不进同步腿（下发侧整条
-    /// 过滤），不会把正文带出境。
+    /// 原篇的完整 Entry 快照：删帖进桶时一律存下，恢复靠它还原
+    /// 标签／地点／天气／视频等 TrashItem 本身没有的字段。随
+    /// 同步腿走（iCloud payload／LAN 下发，纯本地标记先剥）；
+    /// 只留本机条目整条不进同步腿，快照不出境。
     var entrySnapshot: Entry? = nil
 
     /// 与 Entry 同名谓词（收口 2026-12-20）：暗格判定同 Entry.isArchived

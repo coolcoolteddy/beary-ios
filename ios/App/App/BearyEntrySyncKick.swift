@@ -54,6 +54,8 @@ extension BearyEntrySync {
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyPastSelfSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
         }
+        // 模板单桶：游客 LAN 与登录 iCloud 都跑（摆设审计第 9 条）。
+        BearyTemplateSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
         if let settingsAccountId = settingsAccountId {
             BearyEntrySync.onKickSettingsLeg?(settingsAccountId, road)
         }
@@ -66,6 +68,7 @@ extension BearyEntrySync {
         BearyDraftSync.shared.noteLoggedOut()
         BearyBookSync.shared.noteLoggedOut()
         BearyPastSelfSync.shared.noteLoggedOut()
+        BearyTemplateSync.shared.noteLoggedOut()
     }
 
     /// Manual "立即同步" (user-tapped, settings page): forces a fresh round

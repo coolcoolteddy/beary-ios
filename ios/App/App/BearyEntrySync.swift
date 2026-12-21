@@ -141,6 +141,7 @@ enum BearySyncLeg: String, CaseIterable {
     case profileAssets
     case attachments
     case pastSelf
+    case templates
 
     var title: String {
         switch self {
@@ -151,6 +152,7 @@ enum BearySyncLeg: String, CaseIterable {
         case .profileAssets: return NSLocalizedString("profile.page_title", comment: "")
         case .attachments: return NSLocalizedString("attachment.title", comment: "")
         case .pastSelf: return NSLocalizedString("pastself.conversation_title", comment: "")
+        case .templates: return NSLocalizedString("template.picker.title", comment: "")
         }
     }
 }
