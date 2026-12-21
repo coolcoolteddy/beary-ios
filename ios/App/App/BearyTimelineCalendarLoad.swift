@@ -667,15 +667,15 @@ extension BearyTimelineViewController {
         var targetDisplayed = calendarDisplayedMonth
         switch calendarMode {
         case .week:
-            // 翻周锚点 = 点选日 + 7 天（网页 calFlip 以 calAnchor 为基；
-            // 点选已同步 calendarAnchor，见 selectDay，但直接赋值选区/
-            // 守卫路径可能让两者脱节，故翻周以点选日为准，点选缺失
-            // 时才回落 calendarAnchor）。
+            // 翻周基准 = 当前显示周的锚点 calendarAnchor（renderCalendar
+            // 按它画周），锚点缺失时才回落点选日。不能以点选日为基准：
+            // 翻进无篇的空周时选区跟随保留原选中日（tryStepFollowSelection
+            // 全无有篇日不清选区），再左滑会拿旧选中日重复算出同一周，
+            // 永远翻不过去（2026-12-21 151 真机：选中 11月4日、周条停在
+            // 11月8–14日，左滑一直这几天）。
             var base = calendarAnchor
-            if let selected = selectedDayKey {
-                if let parsed = BearyBeijingDay.parseDayKey(selected) {
-                    base = parsed
-                }
+            if base == nil, let selected = selectedDayKey {
+                base = BearyBeijingDay.parseDayKey(selected)
             }
             guard let base = base else { return nil }
             // 下一周不许翻进未来：已是本周时 next 按钮本身已禁用，此处再拦一道。
