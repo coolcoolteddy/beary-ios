@@ -60,8 +60,10 @@ enum BearyHDRGainMap {
     /// 带增益图的解码（图片加载路专用，BearyImageLoader.decodedImage 的 HDR 分支）。
     /// UIImage(data:) + preparingThumbnail(of:) 是 WWDC 2023 给的 HDR 缩略图正路：
     /// preparingThumbnail 会保留增益图，ImageIO 缩略图不会。
-    /// downsampleToWidth 非 nil 时最长边即该宽（与旧缩略图的 ThumbnailMaxPixelSize
-    /// 同口径）；为 nil 时按原图最长边即时解码，不回主线程懒解（与旧路 H2 同口径）。
+    /// downsampleToWidth 非 nil 时该值是目标像素宽（不是最长边）：目标框
+    /// 按原图宽高比算高，竖图高度不被压到槽宽（2026-12-21 原图发糊同修，
+    /// 与 SDR 路同口径，长图高封顶 4096）；为 nil 时按原图最长边即时
+    /// 解码，不回主线程懒解（与旧路 H2 同口径）。
     /// 无增益图或解码失败返 nil，调用方走旧缩略图路，SDR 行为一字不动。
     /// 注意：.high 是 UIImageView 的属性（iOS 17+），不在 UIImage 上——
     /// 调用方（bearySetImage／bearySetImageWithBlurUp／灯箱）在 view 上开 .high，
@@ -71,7 +73,8 @@ enum BearyHDRGainMap {
         guard let image = UIImage(data: data) else { return nil }
         let target: CGSize
         if let width = downsampleToWidth {
-            target = CGSize(width: width, height: width)
+            let aspect = image.size.width > 0 ? image.size.height / image.size.width : 1
+            target = CGSize(width: width, height: min(4096, max(1, ceil(width * aspect))))
         } else {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

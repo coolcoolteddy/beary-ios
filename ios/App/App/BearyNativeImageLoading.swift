@@ -1035,7 +1035,10 @@ final class BearyImageLoader {
 
     /// S10 下采样解码：downsampleToWidth 非 nil 时走 ImageIO 缩略图路径
     ///（CGImageSourceCreateWithData + CGImageSourceCreateThumbnailAtIndex，
-    /// 最大像素边 = downsampleToWidth，带方向变换），绝不整图全解码；
+    /// 带方向变换），绝不整图全解码；该值是目标像素宽、不是最长边——
+    /// 竖图须按宽高比换算最长边，否则高度被压到槽宽、屏上放大发糊，
+    /// 选了原图也看不出原图（2026-12-21 Li 反馈）。长图最长边封顶
+    /// 4096 防整图进内存，普通竖图高度远低于此、不受影响。
     /// 缩略图创建失败时直接返回 nil，不回退完整解码。
     /// 88 包 H2：为 nil 时同样走 ImageIO 原尺寸立即解码（缩略图最大边取原图
     /// 最长边 + 方向变换 + 立即缓存），不再直接返回懒解码的 UIImage(data:)——
@@ -1056,10 +1059,22 @@ final class BearyImageLoader {
         }
         if let width = downsampleToWidth {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            // 目标宽换算最长边：读原像素宽高，orientation 5–8 时显示
+            // 宽高互换；读不到尺寸时回退旧口径（最长边=目标宽）。
+            var maxPixelSize = Int(width)
+            if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+               let pw = props[kCGImagePropertyPixelWidth] as? Int,
+               let ph = props[kCGImagePropertyPixelHeight] as? Int, pw > 0, ph > 0 {
+                let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+                let displayWidth = (5...8).contains(orientation) ? ph : pw
+                let displayHeight = (5...8).contains(orientation) ? pw : ph
+                let scaled = ceil(width * CGFloat(max(displayWidth, displayHeight)) / CGFloat(displayWidth))
+                maxPixelSize = min(max(pw, ph), 4096, max(Int(width), Int(scaled)))
+            }
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: Int(width),
+                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                 // 第十轮 07：下采样分支也显式立即解码，与完整图片分支同口径——
                 // 像素在后台解完再交付，首帧绘制不回主线程解压。两处调用点
                 //（网络回调、diskAndDecodeQueue）都不在主线程。
