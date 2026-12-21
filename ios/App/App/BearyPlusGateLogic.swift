@@ -87,6 +87,18 @@ enum BearyPlusGateLogic {
         return pinnedCountExcludingTarget >= maxPinnedCount
     }
 
+    /// Plus 来源文案 key（2026-12-21 Li 定分来源）：服务端 plus_source
+    /// 四值各一句；未知／缺失回 nil，页面不显、不编造来源。
+    static func plusSourceMessageKey(source: String?) -> String? {
+        switch source {
+        case "testflight": return "plus.source.testflight"
+        case "redeem_code": return "plus.source.redeem_code"
+        case "purchase": return "plus.source.purchase"
+        case "gift": return "plus.source.gift"
+        default: return nil
+        }
+    }
+
     /// 年度报告门：页数超过免费页数且非 Plus 才锁；页数不足
     /// 免费页数（无篇年份）全免费，不设门。免费页数现行 4 页
     /// （BearyAnnualReportViewController.freePageCount）。

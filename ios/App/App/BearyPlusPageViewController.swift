@@ -1459,17 +1459,24 @@ final class BearyPlusPageViewController: UIViewController {
             // 写一次付清，不写取消提示。
             let expiryText = subscribedExpiryText()
             let needsCancelHint = showsLifetimeEntry || keepCancelHintAfterLifetime
+            // 来源文案（2026-12-21 Li 定分来源）：TF 早期支持／兑换码／
+            // 购买／赠送各一句，领在到期行前；来源未知不显、不编造。
+            let sourceText = BearyPlusGateLogic.plusSourceMessageKey(
+                source: SessionManager.shared.currentUser?.plusSource)
+                .map { NSLocalizedString($0, comment: "") }
+            var lines: [String] = []
+            if let sourceText { lines.append(sourceText) }
             if let expiryText {
-                renewNoteLabel.text = needsCancelHint
-                    ? expiryText + "\n" + NSLocalizedString("plus.lifetime_cancel_hint", comment: "")
-                    : expiryText
-            } else if needsCancelHint {
-                renewNoteLabel.text = NSLocalizedString("plus.lifetime_cancel_hint", comment: "")
-            } else {
-                renewNoteLabel.text = NSLocalizedString(
-                    isLifetimeValue ? "plus.paywall.lifetime_once" : "plus.cancel_note", comment: "")
+                lines.append(expiryText)
+            } else if !needsCancelHint, sourceText == nil {
+                lines.append(NSLocalizedString(
+                    isLifetimeValue ? "plus.paywall.lifetime_once" : "plus.cancel_note", comment: ""))
             }
-            let isDefinite = expiryText != nil || (isLifetimeValue && !needsCancelHint)
+            if needsCancelHint {
+                lines.append(NSLocalizedString("plus.lifetime_cancel_hint", comment: ""))
+            }
+            renewNoteLabel.text = lines.joined(separator: "\n")
+            let isDefinite = expiryText != nil || sourceText != nil || (isLifetimeValue && !needsCancelHint)
             renewNoteLabel.font = isDefinite
                 ? BearyDynamicType.secondarySemiboldFont()
                 : BearyDynamicType.secondaryFont()
@@ -1857,6 +1864,7 @@ final class BearyPlusPageViewController: UIViewController {
             updateLifetimeEntry()
             updatePriceCard()
             updateRenewNote()
+            showPurchaseToast(key: "plus.source.purchase_success")
             return
         }
         // 幂等：重查回调与广播同时到账只演一次解锁。
@@ -1890,6 +1898,10 @@ final class BearyPlusPageViewController: UIViewController {
         updateRenewNote()
         if purchasedPlan == nil { refreshOwnedSubscriptionPlan() }
         if !isLifetimeValue { refreshLifetimeState() }
+        // 购买来源文案：刚买完才报开通成功；恢复不报（不是新开通）。
+        if purchasedPlan != nil {
+            showPurchaseToast(key: "plus.source.purchase_success")
+        }
         playUnlockAnimation()
     }
 

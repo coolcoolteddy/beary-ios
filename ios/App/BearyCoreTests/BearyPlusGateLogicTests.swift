@@ -120,6 +120,20 @@ final class BearyPlusGateLogicTests: XCTestCase {
             pinnedCountExcludingTarget: 2, maxPinnedCount: 3, canUsePlus: false))
     }
 
+    func testPlusSourceMessageKey() {
+        XCTAssertEqual(BearyPlusGateLogic.plusSourceMessageKey(source: "testflight"),
+                       "plus.source.testflight")
+        XCTAssertEqual(BearyPlusGateLogic.plusSourceMessageKey(source: "redeem_code"),
+                       "plus.source.redeem_code")
+        XCTAssertEqual(BearyPlusGateLogic.plusSourceMessageKey(source: "purchase"),
+                       "plus.source.purchase")
+        XCTAssertEqual(BearyPlusGateLogic.plusSourceMessageKey(source: "gift"),
+                       "plus.source.gift")
+        XCTAssertNil(BearyPlusGateLogic.plusSourceMessageKey(source: nil))
+        XCTAssertNil(BearyPlusGateLogic.plusSourceMessageKey(source: "admin"))
+        XCTAssertNil(BearyPlusGateLogic.plusSourceMessageKey(source: ""))
+    }
+
     func testAnnualReportGate() {
         XCTAssertTrue(BearyPlusGateLogic.isAnnualReportLocked(
             pageCount: 10, freePageCount: 4, canUsePlus: false))

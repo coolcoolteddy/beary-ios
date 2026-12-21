@@ -109,6 +109,13 @@ final class SessionManager {
 
     private let api = BearyAPI.shared
 
+    /// TF 早期支持认领终局标记（按账号）：服务端回 granted／already／
+    /// ineligible／claimed_by_other／closed 任一终局即落标记，本机
+    /// 不再重复认领；网络失败／服务端未上线不落，下次启动再试。
+    private static let testFlightClaimDoneKey = "beary_tf_lifetime_claim_done_user_ids"
+    /// 本进程已尝试认领的账号，防 refreshMe 高频调用重复发请求。
+    private var testFlightClaimAttempted: Set<Int> = []
+
     /// 账号隔离 3 号：登录代际。每次权威登录态变迁（显式退出、401 清态、
     /// refreshMe 成功且用户 id 变化）+1；refreshMe 回包与 BearyAPI 的 401
     /// 回调只认当前代际，过期回包一律丢弃，不得覆盖当前态。
@@ -295,6 +302,34 @@ final class SessionManager {
         BearyRevenueCat.shared.syncIdentity(userId: currentUser?.id)
     }
 
+    /// TF 早期支持永久 Plus 认领（2026-12-21 Li 定）：已登录且
+    /// 来源还不是 testflight、本机未落终局标记时，交 AppTransaction
+    /// JWS 给服务端验签判定（TF 期 environment=Sandbox；直升商店
+    /// 版靠 originalPurchaseDate 早于认领截止）。资格由服务端定，
+    /// App 不自报渠道。认领成功后刷一次 /me，Plus 态与来源文案
+    /// 以服务端回包为准；失败静默，下次启动再试，不打扰用户。
+    private func claimTestFlightLifetimeIfNeeded(user: MeUser) {
+        guard let userId = user.id, user.plusSource != "testflight" else { return }
+        let done = UserDefaults.standard.array(forKey: Self.testFlightClaimDoneKey) as? [Int] ?? []
+        guard !done.contains(userId), !testFlightClaimAttempted.contains(userId) else { return }
+        testFlightClaimAttempted.insert(userId)
+        api.claimTestFlightLifetime { [weak self] resp in
+            DispatchQueue.main.async {
+                guard let self, let status = resp?.status else { return }
+                let terminal = ["granted", "already", "ineligible", "claimed_by_other", "closed"]
+                guard terminal.contains(status) else { return }
+                var ids = UserDefaults.standard.array(forKey: Self.testFlightClaimDoneKey) as? [Int] ?? []
+                if !ids.contains(userId) {
+                    ids.append(userId)
+                    UserDefaults.standard.set(ids, forKey: Self.testFlightClaimDoneKey)
+                }
+                if status == "granted" || status == "already" {
+                    self.refreshMe()
+                }
+            }
+        }
+    }
+
     /// 两页取态收口（Plus 状态判定共享入口）：走已有 refreshMe
     ///（在途合并，不另发 /me），回包按统一门 BearyPlusGate 并集口径派生
     /// isPlus（RevenueCat 权益或服务端 plus／plusFree／plusUntil 三字段，
@@ -398,6 +433,7 @@ final class SessionManager {
                     BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": newPlus])
                 }
                 completion?(.success(user))
+                if let user { self.claimTestFlightLifetimeIfNeeded(user: user) }
             case .failure(let e):
                 switch e {
                 case .network:
@@ -800,7 +836,7 @@ final class SessionManager {
             restoredPlusFree = nil
             restoredPlusUntil = nil
         }
-        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: restoredPlus, plusUntil: restoredPlusUntil, plusFree: restoredPlusFree, isAdmin: nil, serialId: nil)
+        let user = MeUser(id: account.userId, email: account.email, displayName: account.displayName, handle: account.handle, avatar: account.avatarURL, coverVer: nil, createdAt: nil, plus: restoredPlus, plusUntil: restoredPlusUntil, plusFree: restoredPlusFree, plusSource: account.plusSource, isAdmin: nil, serialId: nil)
         self.currentUser = user
         self.authUnknown = false
         self.api.setAuthAccountId(user.id)

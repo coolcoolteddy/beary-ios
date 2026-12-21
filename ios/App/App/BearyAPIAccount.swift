@@ -1,4 +1,5 @@
 import Foundation
+import StoreKit
 import UIKit
 
 // O-2 拆分：账户与会话（验证码／登录／Apple 登录）（自 BearyAPI.swift 纯搬移，零行为变化）
@@ -15,6 +16,45 @@ extension BearyAPI {
         perform("/api/account/me", method: "GET") { [weak self] data, status, error in
             guard let self = self else { return }
             self.handleMeResponse(data: data, status: status, error: error, completion: completion)
+        }
+    }
+
+    /// TF 早期支持认领：取 AppTransaction 的 JWS 交服务端验签，
+    /// 服务端按 environment／originalPurchaseDate 判资格、发永久
+    /// Plus 并记来源 testflight。App 不自报渠道（商店包改不出
+    /// sandbox 签名）；取不到交易／验不过回 nil，调用方下次再试。
+    /// 回包不走 ok 信封：ineligible 等终局以 ok=false 带 status 回，
+    /// 须原样透传给调用方落本地终局标记。完成回调不在主线程发。
+    func claimTestFlightLifetime(completion: @escaping (TestFlightClaimResponse?) -> Void) {
+        Task {
+            let jws: String?
+            do {
+                // jwsRepresentation 在 VerificationResult 上，不在
+                // AppTransaction 值上（后者无此成员）；只发已验证的
+                // JWS，unverified 不发、下次再试，资格仍服务端验签判。
+                let result = try await AppTransaction.shared
+                if case .verified = result {
+                    jws = result.jwsRepresentation
+                } else {
+                    jws = nil
+                }
+            } catch {
+                jws = nil
+            }
+            guard let jws, !jws.isEmpty else {
+                completion(nil)
+                return
+            }
+            perform("/api/account/plus-testflight-claim", method: "POST",
+                    jsonBody: ["jws": jws]) { [weak self] data, status, error in
+                guard let self, error == nil, let data,
+                      let resp = try? self.decoder.decode(TestFlightClaimResponse.self, from: data),
+                      resp.status != nil else {
+                    completion(nil)
+                    return
+                }
+                completion(resp)
+            }
         }
     }
 
