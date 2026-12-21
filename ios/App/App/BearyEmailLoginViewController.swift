@@ -31,7 +31,6 @@ final class BearyEmailLoginViewController: UIViewController {
     private let contentStack = UIStackView()
     /// C7（完整复查）：栏宽断点——仅 iPad 且栏宽 ≥464（432＋两侧各 16）时内容列 432 居中（登录表单列，2026-12-17 Li 定）；432 上限只在此激活。
     private var contentWidthCap: NSLayoutConstraint?
-    private var actionButtonWidthCap: NSLayoutConstraint?
     private var emailColumnIsWide = false
     private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let mailCircleView = UIView()
@@ -61,17 +60,9 @@ final class BearyEmailLoginViewController: UIViewController {
     private let passwordContainer: BearyInputContainer
     private let passwordField = UITextField()
     private let passwordErrorLabel = UILabel()
-    /// 错误行两行最小高约束（布局补修，见 reserveErrorRow）；字号变化时
-    /// 在 viewDidLayoutSubviews 按 caption 行高同步。
-    private var errorRowMinHeightConstraints: [UILabel: NSLayoutConstraint] = [:]
-
     private let actionButton = BearyHit44Button()
-    /// E3：贴底主按钮的底部约束（预览 v3 底 44；键盘弹出时再上抬遮挡高度，收起时回 −44）。
-    private var actionButtonBottomConstraint: NSLayoutConstraint?
     private let changeEmailButton = BearyHit44Button()
     private let passwordToggleButton = BearyHit44Button()
-    /// E3：栈底空白块（56 按钮＋44 底隙＋16 呼吸＝116），防小字行滚到固定按钮底下被盖住。
-    private let bottomSpacerView = UIView()
 
     private lazy var codeAccessoryToolbar: UIToolbar = {
         let toolbar = UIToolbar()
@@ -136,12 +127,6 @@ final class BearyEmailLoginViewController: UIViewController {
         if wide != emailColumnIsWide {
             emailColumnIsWide = wide
             contentWidthCap?.isActive = wide
-            actionButtonWidthCap?.isActive = wide
-        }
-        // 错误行两行预留高随 Dynamic Type 同步（同值不重设、不成布局环）。
-        let errorRowMinHeight = emailErrorLabel.font.lineHeight * 2
-        for constraint in errorRowMinHeightConstraints.values where constraint.constant != errorRowMinHeight {
-            constraint.constant = errorRowMinHeight
         }
     }
 
@@ -176,9 +161,10 @@ final class BearyEmailLoginViewController: UIViewController {
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // 信封顶边距 sheet 顶 63（预览：14 抓手区＋5 抓手＋44 间距）。
-            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 63),
-            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            // 整组收紧（2026-12-21 Li 定预览）：图标距安全区顶 xxl，
+            // 不再顶 63 把整页拉散；栈底留 xxxl 呼吸，下半屏留给键盘。
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.xxl),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.xxxl),
             contentStack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
             contentStack.leadingAnchor.constraint(greaterThanOrEqualTo: scrollView.frameLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             contentStack.trailingAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
@@ -259,7 +245,7 @@ final class BearyEmailLoginViewController: UIViewController {
         emailErrorLabel.textColor = BearyColors.loginErrorText
         emailErrorLabel.numberOfLines = 0
         emailErrorLabel.adjustsFontForContentSizeCategory = true
-        emailErrorLabel.text = " " // 空格占位＋两行最小高（布局补修，见 reserveErrorRow）
+        emailErrorLabel.isHidden = true // 无错不占位，勾选行紧贴输入框（2026-12-21 预览定版）
         contentStack.addArrangedSubview(emailErrorLabel)
 
         // 验证码框＋发送状态行（绿字＋重发钮）＋行内错误。
@@ -305,8 +291,9 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordErrorLabel.isHidden = true
         contentStack.addArrangedSubview(passwordErrorLabel)
 
-        // E3：主按钮（墨底、圆角 single 12）改贴底固定：第一步「下一步」，第二步／密码模式「登录」。
-        // 左右 26、底 44、高 56（登录钮定版）；键盘弹出时底部约束再上抬遮挡高度（见键盘处理）。
+        // 主按钮（墨底、圆角 single 12）：第一步「下一步」，第二步／密码模式「登录」。
+        // 2026-12-21 Li 定预览：不再贴底固定，入栈紧跟勾选行，与表单收成一组；
+        // 宽随内容列（iPad 432 上限由内容列统一管），高 ≥56。
         actionButton.translatesAutoresizingMaskIntoConstraints = false
         actionButton.titleLabel?.font = BearyDynamicType.buttonFont()
         // UI 审查二轮 A3：竖向内边距让 intrinsic 随字号长（默认约 44＜56，视觉不变）。
@@ -315,22 +302,7 @@ final class BearyEmailLoginViewController: UIViewController {
         actionButton.clipsToBounds = true
         actionButton.bearyAddPressFeedback()
         actionButton.addTarget(self, action: #selector(actionButtonTapped), for: .touchUpInside)
-        view.addSubview(actionButton)
-        let actionButtonBottom = actionButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -44)
-        actionButtonBottomConstraint = actionButtonBottom
-        // iPad 栏宽 ≥464 主钮同走 432 居中列（与表单列对齐）；窄屏左右 26 全宽。
-        let actionWidthEquality = actionButton.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -52)
-        actionWidthEquality.priority = UILayoutPriority(999)
-        actionButtonWidthCap = actionButton.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.loginColumnWidth)
-        actionButtonWidthCap?.isActive = false
-        NSLayoutConstraint.activate([
-            actionButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            actionButton.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 26),
-            actionButton.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -26),
-            actionWidthEquality,
-            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
-            actionButtonBottom,
-        ])
+        actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 56).isActive = true
 
         // 明示勾选（文案册 §八）：未勾选点主钮出红字提示，不发请求。
         agreeRow.translatesAutoresizingMaskIntoConstraints = false
@@ -376,17 +348,12 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeErrorLabel.textColor = BearyColors.destructiveText
         agreeErrorLabel.numberOfLines = 0
         agreeErrorLabel.adjustsFontForContentSizeCategory = true
-        agreeErrorLabel.text = " " // 空格占位＋两行最小高（布局补修，见 reserveErrorRow）
+        agreeErrorLabel.isHidden = true // 无错不占位，主按钮紧跟勾选行（2026-12-21 预览定版）
         contentStack.addArrangedSubview(agreeErrorLabel)
 
-        // 更换邮箱（第二步）与密码模式切换（底部小字）。
-        changeEmailButton.translatesAutoresizingMaskIntoConstraints = false
-        changeEmailButton.setTitle(NSLocalizedString("login.email.change_email", comment: ""), for: .normal)
-        changeEmailButton.setTitleColor(BearyColors.gray, for: .normal)
-        changeEmailButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-        changeEmailButton.addTarget(self, action: #selector(changeEmailTapped), for: .touchUpInside)
-        changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        contentStack.addArrangedSubview(changeEmailButton)
+        // 主按钮紧跟勾选行入栈（2026-12-21 预览定版）；密码切换在按钮下，
+        // 更换邮箱（仅验证码步）最后，次要操作下沉。
+        contentStack.addArrangedSubview(actionButton)
 
         passwordToggleButton.translatesAutoresizingMaskIntoConstraints = false
         passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
@@ -395,31 +362,20 @@ final class BearyEmailLoginViewController: UIViewController {
         passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(passwordToggleButton)
 
-        // E3：栈底留 116pt 空白，防小字行滚到固定按钮底下被盖住。
-        bottomSpacerView.translatesAutoresizingMaskIntoConstraints = false
-        contentStack.addArrangedSubview(bottomSpacerView)
-        NSLayoutConstraint.activate([
-            bottomSpacerView.heightAnchor.constraint(equalToConstant: 116),
-        ])
+        changeEmailButton.translatesAutoresizingMaskIntoConstraints = false
+        changeEmailButton.setTitle(NSLocalizedString("login.email.change_email", comment: ""), for: .normal)
+        changeEmailButton.setTitleColor(BearyColors.gray, for: .normal)
+        changeEmailButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
+        changeEmailButton.addTarget(self, action: #selector(changeEmailTapped), for: .touchUpInside)
+        changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        contentStack.addArrangedSubview(changeEmailButton)
 
-        // mail→标题间距按预览 v3 改为 24（原 sm 8；预览 CSS margin-top 24）。
-        contentStack.setCustomSpacing(BearySpace.xxl, after: mailWrap)
-        contentStack.setCustomSpacing(BearySpace.xxl, after: titleLabel)
-        contentStack.setCustomSpacing(BearySpace.xxl, after: emailErrorLabel)
-        contentStack.setCustomSpacing(BearySpace.xxl, after: codeErrorLabel)
-        contentStack.setCustomSpacing(BearySpace.xxl, after: passwordErrorLabel)
-        contentStack.setCustomSpacing(BearySpace.sm, after: changeEmailButton)
-        // 布局补修：四处错误行恒预留两行高——长错误（英文/大字号换行到
-        // 两行）只在预留高内换字，不顶下方行；一行错误也不塌回一行。
-        // 最小高按 caption 行高算、随字号同步（viewDidLayoutSubviews），
-        // 不写死 pt；超两行的极长错误仍长高保全文可读，不截断。
-        for label in [emailErrorLabel, codeErrorLabel, passwordErrorLabel, agreeErrorLabel] {
-            let minHeight = label.heightAnchor.constraint(greaterThanOrEqualToConstant: label.font.lineHeight * 2)
-            // 非当前步骤的错误行隐藏时最小高须停用，否则隐藏行仍占两行高
-            // （reserveErrorRow 随步骤开关同步，见下）。
-            minHeight.isActive = !label.isHidden
-            errorRowMinHeightConstraints[label] = minHeight
-        }
+        // 整组纵向节奏（2026-12-21 预览定版）：图标→标题 md、标题→说明 sm，
+        // 其余走栈默认 md；错误行无错隐藏不占位，有错展开顶动下方行。
+        contentStack.setCustomSpacing(BearySpace.md, after: mailWrap)
+        contentStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
+        contentStack.setCustomSpacing(BearySpace.sm, after: actionButton)
+        contentStack.setCustomSpacing(BearySpace.sm, after: passwordToggleButton)
     }
 
     private func configureFields() {
@@ -469,30 +425,16 @@ final class BearyEmailLoginViewController: UIViewController {
 
     /// 按步骤／模式显隐各组：第一步只邮箱框；第二步验证码框＋状态行；
     /// 密码模式只邮箱框＋密码框。切模式时清旧行内文案。
-    /// 布局跳动批 15＋补修：错误行预留两行高度（最小高约束，见
-    /// buildLayout 末尾）——当前步骤的错误 label 恒占位（无错误时空格
-    /// 占位），长错误换行到两行只换字、不顶下方行；非当前步骤
-    /// 的错误行随其输入框一并收起。空格占位对读屏不可见（无文本内容）。
-    private func reserveErrorRow(_ label: UILabel, active: Bool) {
-        errorRowMinHeightConstraints[label]?.isActive = active
-        if active {
-            if label.text?.isEmpty ?? true { label.text = " " }
-            label.isHidden = false
-        } else {
-            label.isHidden = true
-        }
-    }
-
+    /// 错误行无错隐藏不占位（2026-12-21 预览定版，整组收紧优先于
+    /// 此前两行预留防跳动）；非当前步骤的错误行随其输入框一并收起。
     private func updateStepUI() {
         let isCodeStep = step == .code && !isPasswordMode
         emailContainer.isHidden = false
-        reserveErrorRow(emailErrorLabel, active: true)
         BearyMotion.setHidden(!isCodeStep, on: codeContainer)
         BearyMotion.setHidden(!isCodeStep, on: codeStatusRow)
-        reserveErrorRow(codeErrorLabel, active: isCodeStep)
+        if !isCodeStep { codeErrorLabel.isHidden = true }
         BearyMotion.setHidden(!isPasswordMode, on: passwordContainer)
-        reserveErrorRow(passwordErrorLabel, active: isPasswordMode)
-        reserveErrorRow(agreeErrorLabel, active: true)
+        if !isPasswordMode { passwordErrorLabel.isHidden = true }
         BearyMotion.setHidden(!isCodeStep, on: changeEmailButton)
         passwordToggleButton.setTitle(
             NSLocalizedString(isPasswordMode ? "login.email.use_code" : "login.email.use_password", comment: ""),
@@ -557,15 +499,18 @@ final class BearyEmailLoginViewController: UIViewController {
         // 改哪一格清哪一格的错误（改对了旧红字不留着）；其余格错误不动。
         switch sender {
         case emailField:
-            emailErrorLabel.text = " "
+            emailErrorLabel.text = nil
+            emailErrorLabel.isHidden = true
             emailContainer.isError = false
             emailField.accessibilityHint = nil
         case codeField:
-            codeErrorLabel.text = " "
+            codeErrorLabel.text = nil
+            codeErrorLabel.isHidden = true
             codeContainer.isError = false
             codeField.accessibilityHint = nil
         case passwordField:
-            passwordErrorLabel.text = " "
+            passwordErrorLabel.text = nil
+            passwordErrorLabel.isHidden = true
             passwordContainer.isError = false
             passwordField.accessibilityHint = nil
         default:
@@ -585,7 +530,8 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeCheckboxBox.layer.bearyDynamicBorderColor = hasAgreedToLegal ? BearyColors.orange : BearyColors.gray
         agreeCheckboxButton.accessibilityTraits = hasAgreedToLegal ? [.button, .selected] : [.button]
         if hasAgreedToLegal {
-            agreeErrorLabel.text = " "
+            agreeErrorLabel.text = nil
+            agreeErrorLabel.isHidden = true
         }
     }
 
@@ -955,11 +901,14 @@ final class BearyEmailLoginViewController: UIViewController {
     }
 
     private func clearErrors() {
-        emailErrorLabel.text = " "
+        emailErrorLabel.text = nil
+        emailErrorLabel.isHidden = true
         emailContainer.isError = false
-        codeErrorLabel.text = " "
+        codeErrorLabel.text = nil
+        codeErrorLabel.isHidden = true
         codeContainer.isError = false
-        passwordErrorLabel.text = " "
+        passwordErrorLabel.text = nil
+        passwordErrorLabel.isHidden = true
         passwordContainer.isError = false
         emailField.accessibilityHint = nil
         codeField.accessibilityHint = nil
@@ -974,28 +923,18 @@ final class BearyEmailLoginViewController: UIViewController {
         guard let value = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue else { return }
         let frameInView = view.convert(value.cgRectValue, from: nil)
         // 2026-12-14 键盘批统一口径：inset = 遮挡 + 12（KeyboardInset 内算），
-        // 贴底主钮距键盘顶 8（原悬空 44）；焦点框滚到距键盘顶 ≥24。
-        // 浮动键盘遮挡计 0，主钮回底隙 44 定版位，不被浮动键盘顶走。
-        let occlusion = KeyboardInset.occlusionAboveSafeArea(forKeyboardFrame: frameInView, in: view)
+        // 焦点框滚到距键盘顶 ≥24。主按钮已入栈（2026-12-21 预览定版），
+        // 下半屏留给键盘：键盘在时 return 键提交，收键盘或滚动可达主按钮。
         view.layoutIfNeeded()
         let focusedField = [emailField, codeField, passwordField].first { $0.isFirstResponder }
-        // 焦点矩形向下扩 52：贴底主钮高 56、距键盘顶 8，钮顶在键盘顶上
-        // 64；扩后滚距 = 24 + 52，字段底落在钮顶上方 12，不被主钮盖住。
-        let focusedRect = focusedField.map { field -> CGRect in
-            var rect = view.convert(field.bounds, from: field)
-            rect.size.height += 52
-            return rect
-        }
+        let focusedRect = focusedField.map { field in view.convert(field.bounds, from: field) }
         KeyboardInset.apply(to: scrollView, keyboardFrame: frameInView, focusedRect: focusedRect, in: view, note: notification) { [weak self] in
-            self?.actionButtonBottomConstraint?.constant = occlusion > 0 ? -(occlusion + KeyboardInset.inputBarTopGap) : -44
             self?.view.layoutIfNeeded()
         }
     }
 
     @objc private func keyboardWillHide(_ notification: Notification) {
         KeyboardInset.reset(scrollView, note: notification) { [weak self] in
-            // E3：键盘收起，主按钮回到底隙 44。
-            self?.actionButtonBottomConstraint?.constant = -44
             self?.view.layoutIfNeeded()
         }
     }
