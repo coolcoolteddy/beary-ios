@@ -746,14 +746,15 @@ extension BearyDetailViewController {
     }
 
     /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
-    /// 弱网只取缩略图时 thumb 优先，否则原图优先；无签名链接时退回 key 现算
+    /// 只在低数据模式／离线时 thumb 优先（蜂窝不算弱网，与日记图同口径，
+    /// 评论图槽整行宽×216pt，480px 缩略图在蜂窝下必糊），否则原图优先；无签名链接时退回 key 现算
     ///（BearyImageURLs.imageURL，同日记图口径）。本地评论图走哈希伪 URL。
     private func commentImageURL(for item: BearyCommentDisplayItem) -> URL? {
         if let hash = item.imageHash {
             return BearyCommentLocal.imageURL(hash: hash)
         }
         guard let note = item.legacyNote else { return nil }
-        if BearyConnectivity.shouldLoadThumbnailOnly {
+        if BearyConnectivity.isConstrained || BearyConnectivity.isOffline {
             if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
             if let full = note.imageUrl, let url = URL(string: full) { return url }
         } else {
@@ -761,7 +762,7 @@ extension BearyDetailViewController {
             if let thumb = note.thumbUrl, let url = URL(string: thumb) { return url }
         }
         guard let key = note.imageKey, !key.isEmpty else { return nil }
-        return BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly)
+        return BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key))
     }
 
     fileprivate func makeCommentRow(item: BearyCommentDisplayItem, index: Int) -> UIView {
@@ -862,7 +863,7 @@ extension BearyDetailViewController {
                     retryButton.centerXAnchor.constraint(equalTo: imageView.centerXAnchor),
                     retryButton.centerYAnchor.constraint(equalTo: imageView.centerYAnchor),
                 ])
-                bearyFeedLoadImage(into: imageView, url: url, retryButton: retryButton, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
+                bearyFeedLoadImage(into: imageView, url: url, retryButton: retryButton, blurUp: !(BearyConnectivity.isConstrained || BearyConnectivity.isOffline))
             }
             imageView.configureAccessibility(retryButton: commentRetryButton)
         }

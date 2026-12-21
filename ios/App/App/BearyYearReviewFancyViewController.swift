@@ -1814,7 +1814,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         monthLabel.textAlignment = .center
         monthLabel.text = monthName(month)
 
-        if let photo = photo, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: true) {
+        if let photo = photo, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
             let button = UIButton(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.backgroundColor = FancyV12.card
@@ -1846,7 +1846,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 retry.widthAnchor.constraint(equalToConstant: 28),
                 retry.heightAnchor.constraint(equalToConstant: 28),
             ])
-            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 160)
+            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360)
             cell.addArrangedSubview(button)
         } else {
             // v12：空月是卡片底＋虚线框（mockup 的 2 月格），不是实线描边。
