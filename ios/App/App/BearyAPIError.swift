@@ -79,3 +79,98 @@ struct ServerErrorBody: Decodable {
     /// /me 401 体带 reason（expired/kicked/banned）；其余接口无此字段时为 nil。
     var reason: String?
 }
+
+// MARK: - 同步失败统一分类（iCloud／局域网共用）
+
+/// 同步路失败的统一分类：此前 iCloud 除未登录／删区／冲突外
+/// 全归 .network，空间满、限流、附件缺失都当断网重试，用户
+/// 看不到真原因；局域网 wire 码同样只剩 failed。四类新分类
+/// （限流／空间满／附件缺失／部分失败）加断网与暂停确认，
+/// 两条路共用同一套，失败文案与 outbox 退避都认这一层。
+enum BearySyncFailureKind: String, Equatable {
+    /// 限流／服务忙（CK requestRateLimited／zoneBusy／
+    /// serviceUnavailable，LAN rate-limited）：按 retryAfter 退避。
+    case throttled
+    /// 存储空间满（CK quotaExceeded，LAN storage-full）：
+    /// 停自动重试，提示清理空间后手动重试。
+    case storageFull
+    /// 附件文件缺失（CK assetFileNotFound／assetFileModified，
+    /// LAN asset-missing）：单条失败，查本地源重传，不当网络。
+    case assetMissing
+    /// 部分失败（CK partialFailure，LAN partial）：逐条落
+    /// 失败队列，其余条目不受牵连。
+    case partial
+    /// 真断网（CK networkUnavailable／networkFailure）：
+    /// 与上面四类分开，文案说检查网络。
+    case unreachable
+    /// 同步暂停等用户确认（iCloud 账号指纹门）：不重试，
+    /// 确认弹窗是主入口，同步条只说明暂停。
+    case paused
+}
+
+/// 一次分类后的同步失败：kind 定文案与退避口径，
+/// retryAfterSeconds 是对端给的最小等待（限流），
+/// failedEntryIds 是逐条失败的日记 id（部分失败／附件缺失
+/// 只记这几条，不牵连全表），alreadyRecordedInOutbox 表示
+/// 发送 delegate 已逐条记账，收尾层不再重复记。
+struct BearySyncFailure: Equatable {
+    var kind: BearySyncFailureKind
+    var retryAfterSeconds: Double? = nil
+    var failedEntryIds: [String] = []
+    var alreadyRecordedInOutbox: Bool = false
+
+    /// 空间满／暂停确认停自动重试：重试只会再撞同一堵墙，
+    /// 等用户清理空间或确认后再手动跑。
+    var stopsAutomaticRetry: Bool {
+        kind == .storageFull || kind == .paused
+    }
+
+    /// 本次失败的退避秒数（纯函数）：限流认对端 retryAfter
+    /// 与本地指数退避取大者、封顶 6 小时防对端给天文数字；
+    /// 停重试类回 nil；其余走本地退避原样。
+    func retryDelaySeconds(backoffSeconds: Double) -> Double? {
+        if stopsAutomaticRetry { return nil }
+        guard kind == .throttled, let retryAfterSeconds else {
+            return backoffSeconds
+        }
+        return min(max(backoffSeconds, retryAfterSeconds), 6 * 3600)
+    }
+}
+
+extension APIError {
+    /// 分类失败的载体：仍走 .network（不新增 enum case，
+    /// 全仓 exhaustive switch 不受影响），分类信息装在
+    /// NSError 的 domain／userInfo 里，读侧只认 syncFailure。
+    static func syncFailure(_ failure: BearySyncFailure,
+                            underlying: Error? = nil) -> APIError {
+        var userInfo: [String: Any] = [
+            "bearySyncFailureKind": failure.kind.rawValue,
+            "bearySyncFailedEntryIds": failure.failedEntryIds,
+            "bearySyncAlreadyRecorded": failure.alreadyRecordedInOutbox,
+            NSLocalizedDescriptionKey: "sync failure: \(failure.kind.rawValue)",
+        ]
+        if let retryAfterSeconds = failure.retryAfterSeconds {
+            userInfo["bearySyncRetryAfterSeconds"] = retryAfterSeconds
+        }
+        if let underlying {
+            userInfo[NSUnderlyingErrorKey] = underlying as NSError
+        }
+        return .network(NSError(domain: "BearySyncFailure", code: 0,
+                                userInfo: userInfo))
+    }
+
+    /// 从 APIError 里读回分类；非分类失败回 nil，调用方
+    /// 走原有口径（断网／鉴权／通用）。
+    var syncFailure: BearySyncFailure? {
+        guard case .network(let underlying) = self else { return nil }
+        let nsError = underlying as NSError
+        guard nsError.domain == "BearySyncFailure",
+              let raw = nsError.userInfo["bearySyncFailureKind"] as? String,
+              let kind = BearySyncFailureKind(rawValue: raw) else { return nil }
+        return BearySyncFailure(
+            kind: kind,
+            retryAfterSeconds: (nsError.userInfo["bearySyncRetryAfterSeconds"] as? NSNumber)?.doubleValue,
+            failedEntryIds: nsError.userInfo["bearySyncFailedEntryIds"] as? [String] ?? [],
+            alreadyRecordedInOutbox: nsError.userInfo["bearySyncAlreadyRecorded"] as? Bool ?? false)
+    }
+}

@@ -128,20 +128,45 @@ final class BearyLANSync: BearySyncTransport {
 
     // MARK: Error mapping (wire error codes <-> APIError)
 
+    /// wire 错误码与统一分类互译（与 iCloud 共用
+    /// BearySyncFailure）：此前对端什么错都只回 failed、
+    /// 本端全归 network unknown，空间满／限流／附件缺失
+    /// 与断网分不开。旧版本对端不认新码时走 default
+    /// failed，本端旧码表也不变，向后兼容。
     static func apiError(for errorCode: String) -> APIError {
         switch errorCode {
         case "not-found": return .notFound
         case "unknown-upload": return .http(404, nil)
         case "mismatch", "unknown-op": return .http(400, nil)
+        case "storage-full":
+            return .syncFailure(BearySyncFailure(kind: .storageFull))
+        case "rate-limited":
+            return .syncFailure(BearySyncFailure(kind: .throttled))
+        case "asset-missing":
+            return .syncFailure(BearySyncFailure(kind: .assetMissing))
+        case "partial":
+            return .syncFailure(BearySyncFailure(kind: .partial))
+        case "auth":
+            return .authFailure(reason: "lan-pairing", message: nil)
         default: return .network(URLError(.unknown))
         }
     }
 
     static func errorCode(for error: APIError) -> String {
+        if let failure = error.syncFailure {
+            switch failure.kind {
+            case .storageFull: return "storage-full"
+            case .throttled: return "rate-limited"
+            case .assetMissing: return "asset-missing"
+            case .partial: return "partial"
+            case .unreachable, .paused: return "failed"
+            }
+        }
         switch error {
         case .notFound: return "not-found"
         case .http(let status, _): return status == 404 ? "unknown-upload" : "failed"
         case .decoding: return "mismatch"
+        case .unauthorized, .authFailure: return "auth"
         default: return "failed"
         }
     }

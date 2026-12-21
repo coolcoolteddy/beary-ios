@@ -148,6 +148,27 @@ extension BearyEntrySync {
         let authReason = kind == .lan
             ? NSLocalizedString("settings.sync.failure_reason_pairing", comment: "")
             : NSLocalizedString("settings.sync.failure_reason_auth", comment: "")
+        // 统一分类先行：限流／空间满／附件缺失／部分失败各说
+        // 各的，不再全落「无法连接」；空间满按路分 iCloud 与
+        // 对方设备，清理对象不同。
+        if let failure = error.syncFailure {
+            switch failure.kind {
+            case .throttled:
+                return NSLocalizedString("settings.sync.failure_reason_throttled", comment: "")
+            case .storageFull:
+                return kind == .lan
+                    ? NSLocalizedString("settings.sync.failure_reason_storage_full_peer", comment: "")
+                    : NSLocalizedString("settings.sync.failure_reason_storage_full_icloud", comment: "")
+            case .assetMissing:
+                return NSLocalizedString("settings.sync.failure_reason_asset_missing", comment: "")
+            case .partial:
+                return NSLocalizedString("settings.sync.failure_reason_partial", comment: "")
+            case .unreachable:
+                return NSLocalizedString("settings.sync.failure_reason_unreachable", comment: "")
+            case .paused:
+                return NSLocalizedString("settings.sync.failure_reason_paused", comment: "")
+            }
+        }
         switch error {
         case .network(let underlying):
             if let urlError = underlying as? URLError {
