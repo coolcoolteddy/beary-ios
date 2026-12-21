@@ -178,6 +178,14 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         contentStack.addArrangedSubview(lanSection.sectionView)
         renderEncryptionGroup()
         renderPreferencesCard()
+        // 同步去向两行实话（第25项）：一行说清同步到哪、正文不经
+        // Beary 服务器，一行说清只留本机不走；与上方 iCloud 关闭/
+        // 不可用脚注分工不同（那两句说当前状态，这两句说去向）。
+        for key in ["settings.sync.footnote", "settings.sync.device_only_footnote"] {
+            let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+            label.text = NSLocalizedString(key, comment: "")
+            contentStack.addArrangedSubview(label)
+        }
     }
 
     /// 加密组（片 4，预览定版）：端到端加密行看状态（未开启／已开启／
