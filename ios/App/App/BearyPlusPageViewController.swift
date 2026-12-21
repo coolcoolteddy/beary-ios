@@ -8,7 +8,7 @@ import UIKit
 // 大价＋日均行＋省钱行，右虚线分隔＋自动续费）→ 6 格权益 →
 // “全部 15 项权益 ›”（进展开页）→ 恢复没找到 Plus 时的结果条（默认藏，
 // 2026-12-19 Li 定轻版）→ “把这一年，好好留下来。” →
-// 橙色 CTA（价格跟档位）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款。
+// 橙色 CTA（价格跟档位）→ 游客登录提示行（先登录账号，Plus 跟着账号走）→ 续费行 → 隐私政策 · Apple 使用条款（EULA）· 恢复购买 · 管理订阅 · 申请退款。
 // 免费版那行按 Li 2026-12-11 决定去掉（截图里有，本页不要）。
 // 来源明细区与包月升级行随截图版去掉（前者 2026-11-22 曾定放 Plus 页，
 // 以最新截图为准；后者功能被 CTA 覆盖）。价格无划线原价（Li 2026-12-13 定）。
@@ -100,6 +100,10 @@ final class BearyPlusPageViewController: UIViewController {
     private weak var restoreNoneBarWrap: UIView?
     /// 最近一次「恢复成功、没找到 Plus」的时刻，诊断里的时间取它。
     private var restoreNoneDate: Date?
+    /// 游客登录提示行（第 7 项）：未登录时显「先登录账号，Plus
+    /// 跟着账号走」，已登录／已开通藏并塌高，不占位。
+    private weak var guestHintLabel: UILabel?
+    private var guestHintZeroHeightConstraint: NSLayoutConstraint?
 
     init(isPlus: Bool, sharedLoad: BearySharedLoad<BearyPlusDetailResponse>? = nil) {
         self.isPlusValue = isPlus
@@ -1212,6 +1216,17 @@ final class BearyPlusPageViewController: UIViewController {
         foot.addSubview(mainButton)
         foot.addSubview(lifetimeEntry)
         foot.addSubview(renewNoteLabel)
+        let guestHint = UILabel()
+        guestHint.translatesAutoresizingMaskIntoConstraints = false
+        guestHint.font = BearyDynamicType.secondaryFont()
+        guestHint.adjustsFontForContentSizeCategory = true
+        guestHint.textColor = BearyColors.gray
+        guestHint.textAlignment = .center
+        guestHint.numberOfLines = 0
+        guestHint.text = NSLocalizedString("plus.restore.login_first_hint", comment: "")
+        foot.addSubview(guestHint)
+        guestHintLabel = guestHint
+        guestHintZeroHeightConstraint = guestHint.heightAnchor.constraint(equalToConstant: 0)
         foot.addSubview(legalLinksStack)
         // 入口行显隐时高度与上下间距一并塌掉，不显时页尾与现行一致。
         let entryTop = lifetimeEntry.topAnchor.constraint(equalTo: mainButton.bottomAnchor, constant: 0)
@@ -1235,7 +1250,11 @@ final class BearyPlusPageViewController: UIViewController {
             renewNoteLabel.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             renewNoteLabel.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
             renewNoteLabel.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
-            legalLinksStack.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
+            guestHint.topAnchor.constraint(equalTo: renewNoteLabel.bottomAnchor, constant: BearySpace.sm),
+            guestHint.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
+            guestHint.leadingAnchor.constraint(greaterThanOrEqualTo: foot.leadingAnchor, constant: pageMargin),
+            guestHint.trailingAnchor.constraint(lessThanOrEqualTo: foot.trailingAnchor, constant: -pageMargin),
+            legalLinksStack.topAnchor.constraint(equalTo: guestHint.bottomAnchor, constant: BearySpace.sm),
             legalLinksStack.centerXAnchor.constraint(equalTo: foot.centerXAnchor),
             // polish-p3-16：法律行加左右界，大字号／长语言不溢出页边；
             // 长的条款钮允许多行换行，短链接单行不压缩（见下）。
@@ -1388,6 +1407,11 @@ final class BearyPlusPageViewController: UIViewController {
     }
 
     private func applyMainButtonState() {
+        // 游客提示行：未登录才显（恢复／购买都先登录，Plus 跟账号
+        // 走）；已登录藏并塌高，页尾与现行一致。
+        let showsGuestHint = !SessionManager.shared.isLoggedIn && !isPlusValue
+        guestHintLabel?.isHidden = !showsGuestHint
+        guestHintZeroHeightConstraint?.isActive = !showsGuestHint
         // 先显隐、后忙碌：setHidden 会把控件 isEnabled 强制写成
         // !hidden 并把 alpha 动画回 1，排在忙碌态之后会把恢复钮
         // 的禁用与降透明冲掉（忙碌中看起来可点、还会闪一下）。
@@ -1669,7 +1693,8 @@ final class BearyPlusPageViewController: UIViewController {
         }
     }
 
-    /// 游客先登录再续购/恢复（opt-B16），不走完购买才报未登录。
+    /// 游客先登录再续购/恢复（opt-B16；第 7 项选 B）：Plus 跟着
+    /// Beary 账号走，恢复也必须先登录，页尾提示行已写清。
     private func requireLogin(then action: @escaping () -> Void) -> Bool {
         if SessionManager.shared.isLoggedIn { return true }
         guard presentedViewController == nil else { return false }
