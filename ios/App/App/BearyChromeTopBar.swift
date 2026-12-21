@@ -455,6 +455,26 @@ extension BearyChromeViewController {
         // 不拦截触摸。显隐（2026-12-20 分栏收口）：分栏且右栏
         // 有内嵌内容且抽屉关着才显，见 refreshSplitDivider；
         // 首建右栏无内容，先藏。
+        // 右栏空态一行字（2026-12-21 第16项，从简）：居中于
+        // 右区，不拦截触摸，显隐见 refreshSplitDivider。
+        let emptyLabel = UILabel()
+        emptyLabel.text = NSLocalizedString("split.empty_hint", comment: "")
+        emptyLabel.font = BearyDynamicType.secondaryFont()
+        emptyLabel.adjustsFontForContentSizeCategory = true
+        emptyLabel.textColor = BearyColors.gray
+        emptyLabel.textAlignment = .center
+        emptyLabel.isUserInteractionEnabled = false
+        emptyLabel.isHidden = true
+        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyLabel)
+        splitEmptyLabel = emptyLabel
+        NSLayoutConstraint.activate([
+            emptyLabel.leadingAnchor.constraint(
+                equalTo: view.leadingAnchor,
+                constant: BearyDesktop.splitListWidth),
+            emptyLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+        ])
         let divider = BearyDividerView.makeVertical()
         divider.isUserInteractionEnabled = false
         divider.isHidden = true
@@ -1634,7 +1654,8 @@ extension BearyChromeViewController {
         // 52 批：header 只在时间线显示（他页 setChromeHidden(false)
         // 只恢复底栏，不恢复 header）。目标与当前 headerVisible
         // 一致时跳过，进度动画继续走完。
-        let headerTarget = visible && currentPage == .timeline
+        let headerTarget = visible
+            && (currentPage == .timeline || splitActive)
         if headerTarget != headerVisible {
             setHeaderVisible(headerTarget, animated: animated)
         }
