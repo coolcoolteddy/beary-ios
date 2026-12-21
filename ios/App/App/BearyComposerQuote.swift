@@ -663,24 +663,15 @@ extension BearyComposerViewController {
         let selfId = editingEntry?.id
         let cachedAll = quotePanelAllEntries
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let all = cachedAll ?? (BearyEntrySyncStore.loadReadableEntries(
-                accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [])
-                .filter { $0.isContentVisible && $0.id != selfId }
+            let all = cachedAll ?? BearyQuoteSearchLogic.candidates(
+                from: BearyEntrySyncStore.loadReadableEntries(
+                    accountId: SessionManager.localAccountId, requireCompletionMarker: false) ?? [],
+                excludingId: selfId)
             // 标题／正文／标签同口径命中（过滤与高亮同为大小写＋去音符，
             // 搜得到就高亮得到；评论不搜）；标签命中在行内显标签名，见
             // renderQuotePanelRows。标题命中加权（D8）排前，同档显式
-            // 新到旧排序，不依赖加载序。
-            let hits = all.filter { entry in
-                let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
-                return (entry.title ?? "").range(of: query, options: options) != nil
-                    || (entry.content ?? "").range(of: query, options: options) != nil
-                    || (entry.tags ?? []).contains { $0.range(of: query, options: options) != nil }
-            }.sorted { lhs, rhs in
-                let lhsTitle = (lhs.title ?? "").range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                let rhsTitle = (rhs.title ?? "").range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                if lhsTitle != rhsTitle { return lhsTitle }
-                return (lhs.createdAt ?? 0) > (rhs.createdAt ?? 0)
-            }
+            // 新到旧排序，不依赖加载序（07 一般 8／轻微 12）。判定在纯逻辑里。
+            let hits = BearyQuoteSearchLogic.hits(in: all, query: query)
             DispatchQueue.main.async {
                 guard let self = self, seq == self.quotePanelSeq,
                       self.quotePanelOpen, self.quotePanelSearchQuery == query else { return }

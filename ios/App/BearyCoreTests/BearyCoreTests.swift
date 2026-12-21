@@ -1738,4 +1738,37 @@ final class BearyDiaryImportDesensitizeTests: XCTestCase {
         XCTAssertEqual(samples.count, 3)
         XCTAssertTrue(samples.allSatisfy { $0.count == 200 })
     }
+
+    func testDateAndTimeLinesDoNotLeakTrailingBody() {
+        // 日期／时间行只留结构 token：行尾正文与无 token 的
+        // 前缀行都不得原样发给服务端（专家审计 15 主要 4 变体）。
+        let result = BearyDiaryImportDesensitize.desensitize(lines: [
+            "2026/12/9 看海的秘密",
+            "date: 2026-12-09 秘密标题",
+            "时间：21:33 秘密备注",
+            "time: 秘密内容",
+            "2026年12月9日 秘密正文",
+            "正文里提到 2026/12/9 也不算结构行",
+        ])
+        XCTAssertEqual(result.desensitizedLines, [
+            "2026/12/9",
+            "date: 2026-12-09",
+            "时间：21:33",
+            "[正文]",
+            "2026年12月9日",
+            "[正文]",
+        ])
+        let joined = result.sentLines.joined(separator: "\n")
+        XCTAssertFalse(joined.contains("秘密"))
+    }
+
+    func testLongBodyTruncatesStructureAndSamplesStayMasked() {
+        let lines = (0..<1000).map { "第\($0)行秘密正文内容填充填充填充" }
+        let result = BearyDiaryImportDesensitize.desensitize(lines: lines)
+        XCTAssertEqual(result.lineCount, 1000)
+        XCTAssertEqual(result.desensitizedLines.count, 1000)
+        XCTAssertTrue(result.wasTruncated)
+        XCTAssertFalse(result.sentLines.joined().contains("秘密"))
+        XCTAssertFalse(result.samples.joined().contains("秘密"))
+    }
 }

@@ -663,9 +663,9 @@ enum BearyMCPCommandExecutor {
     /// MCP 出口一律过滤，查／改／删／评论／快照全走本入口，
     /// 计数类（books／tags／stats）同样不含。
     private static func visibleEntries(accountId: Int) -> [Entry] {
-        BearyDiaryBookStore.localEntries(accountId: accountId)
-            .filter { !$0.isDeviceOnly && $0.isContentVisible && !$0.isSample }
-            .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        BearyMCPEntryVisibility.visibleEntries(
+            from: BearyDiaryBookStore.localEntries(accountId: accountId),
+            sampleEntryIds: Entry.sampleEntryIds)
     }
 
     private static func visibleEntry(id: String, accountId: Int) -> Entry? {
