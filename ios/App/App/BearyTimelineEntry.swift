@@ -17,9 +17,15 @@ extension BearyTimelineViewController {
         // 自定义下拉刷新进行中不改写（消息页同款守卫）：刷新中内边距是基线 +84，
         // 容器重发顶距会打断指示器。
         guard !isCustomPullRefreshing else { return }
-        // 同步缝线覆盖式浮层（Li 2026-12-18 点头，覆盖 12-17
-        // 不恒占推挤）：顶距恒为顶栏高，缝线显隐不推内容。
-        let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        // 同步条不浮层（Li 2026-12-21 改回，覆盖 12-18 覆盖式）：
+        // 缝线显时顶距多留缝线高把内容推开、藏时收回；下拉中
+        // 暂缓落位（手势已拉开空间），松手由宿主 show/hide 落。
+        if let chrome = SceneDelegate.chrome, !chrome.syncSeamPullActive {
+            syncSeamReserved = chrome.syncSeamWantsVisible
+        }
+        let top = view.safeAreaInsets.top + (visible ? 60 : 0)
+            + BearyDeveloperMode.shared.devBannerInset
+            + (syncSeamReserved ? BearyChromeMetrics.syncSeamHeight : 0)
         refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
@@ -41,6 +47,34 @@ extension BearyTimelineViewController {
             delta: tableView.contentOffset.y + tableView.contentInset.top)
         // 开发者横幅开关改变顶距口径时，吸顶顶边同步对齐（无变化不动作）。
         refreshStickyHeaderTop()
+    }
+
+    /// 同步条占位落位（Li 2026-12-21 不浮层）：显时顶距加
+    /// 缝线高、藏时减回，与缝线淡入淡出同速 0.25 推开／收回
+    /// 内容。停在顶部时偏移同步跟到新顶（内容被推开／收回）；
+    /// 已滚深时只改顶距、偏移不动，内容不跳，滑回顶部缝线
+    /// 占位已在。下拉中宿主不调本函数，松手才落。
+    func setSyncSeamReserved(_ reserved: Bool) {
+        guard syncSeamReserved != reserved else { return }
+        syncSeamReserved = reserved
+        let delta = (reserved ? 1 : -1) * BearyChromeMetrics.syncSeamHeight
+        let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
+        let apply = {
+            self.tableView.contentInset.top += delta
+            self.tableView.scrollIndicatorInsets.top += delta
+            if wasAtTop {
+                self.tableView.contentOffset.y -= delta
+            }
+        }
+        if UIAccessibility.isReduceMotionEnabled {
+            apply()
+        } else {
+            UIView.animate(withDuration: 0.25, delay: 0, // beary-lint: allow
+                           options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction],
+                           animations: apply)
+        }
+        SceneDelegate.chrome?.updateSyncSeamScroll(
+            delta: tableView.contentOffset.y + tableView.contentInset.top)
     }
 
     /// keepSelectedDay=true 时保留当前选中日：跳过“重置为今天 + 拉今天当日”，
