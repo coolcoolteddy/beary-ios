@@ -744,6 +744,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 80 包 A4/A2-3④：错峰改 cell.alpha/transform，对称复位，防复用残留。
         alpha = 1
         transform = .identity
+        // 多选右移在内层（见 BearyBatchShiftable），复用同步复位，
+        // 防选中行右移串到下一行。
+        cardView.transform = .identity
+        dividerView.transform = .identity
         setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
         currentEntry = nil
         titleLabel.text = nil
@@ -1718,6 +1722,12 @@ extension BearyTimelineCell {
     }
 }
 
+
+extension BearyTimelineCell: BearyBatchShiftable {
+    /// 多选右移落内层：内容列＋分割线同移（与旧整 cell 右移同视觉），
+    /// 表格重写 cell.frame 不再抵消。
+    var batchShiftViews: [UIView] { [cardView, dividerView] }
+}
 
 extension BearyTimelineCell: UIScrollViewDelegate {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
