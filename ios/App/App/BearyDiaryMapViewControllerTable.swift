@@ -69,6 +69,7 @@ extension BearyDiaryMapViewController {
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if let selected = selectedGroup {
             let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapCell", for: indexPath)
+            cell.selectionStyle = .none
             let entry = selected.entries[indexPath.row]
             var config = cell.defaultContentConfiguration()
             if entry.isFaceLocked {
@@ -144,6 +145,7 @@ extension BearyDiaryMapViewController {
         // 编码失败的行留在原位，行内标出状态：暂时失败可点按重试，
         // 未定位仍可点进日记；行不搬组，异步回包不再推走下方内容。
         let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapGroupCell", for: indexPath)
+        cell.selectionStyle = .none
         let group = listedGroups[indexPath.row]
         var config = cell.defaultContentConfiguration()
         // 2026-11-14 存经纬度：有坐标的组按当前语言重取过展示名时用它，否则用组键（存量文本）。

@@ -351,6 +351,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.isHidden = true
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
+        retryButton.bearyAddPressFeedback()
         view.addSubview(retryButton)
         counterLabel.textColor = .white
         // ①-10：会变的序号走等宽数字（规范 §11 tabularDigitsFont，现成入口，14 不变）。

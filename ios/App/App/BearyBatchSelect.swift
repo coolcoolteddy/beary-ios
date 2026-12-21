@@ -375,6 +375,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         selectAllButton.translatesAutoresizingMaskIntoConstraints = false
         selectAllButton.removeTarget(nil, action: nil, for: .allEvents)
         selectAllButton.addTarget(self, action: #selector(selectAllTapped), for: .touchUpInside)
+        // removeTarget 会一并清掉按压挂载，每次 build 在其后重挂。
+        selectAllButton.bearyAddPressFeedback()
         selectAllButton.isHidden = !config.allowsSelectAll
         topBar.addSubview(selectAllButton)
         selectAllIcon.isUserInteractionEnabled = false

@@ -1077,6 +1077,7 @@ extension BearyComposerViewController {
                 separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
             ])
             rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)
+            rowButton.bearyAddPressFeedback()
             // 候选行无障碍名按「标题、正文摘要、图片数量」组成；
             // 选中态同步读屏（isSelected + .selected 特征）。
             rowButton.isSelected = isSelectedRow
