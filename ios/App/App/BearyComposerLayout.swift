@@ -189,8 +189,20 @@ extension BearyComposerViewController {
         let targetSize = CGSize(width: fittingWidth, height: UIView.layoutFittingCompressedSize.height)
         let fitted = contentStack.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
         // meta 行已移出内容栈固定工具栏上方（2026-12-17），高度另加：
-        // 行高下限 32＋上下间距，未搭建时计 0。
-        let metaHeight: CGFloat = metaRowStack.superview == nil ? 0 : max(32, metaRowStack.bounds.height) + BearySpace.sm * 2 // beary-lint: allow（chip 最小高 32 与 buildMetaRow 同值）
+        // 容器拟合高（按实际宽流式排布实测，2026-12-21 重做：不再读
+        // bounds.height，布局前读旧高正是天气/标签被裁的来源之一）
+        // ＋上下间距，未搭建时计 0。拟合宽认容器实宽；首帧实宽为 0
+        // 时按列宽估（居中 600 列扣左右 lg，窄屏扣左右 lg）。
+        let metaHeight: CGFloat
+        if metaFlowView.superview == nil {
+            metaHeight = 0
+        } else {
+            let metaWidth = metaFlowView.bounds.width > 0
+                ? metaFlowView.bounds.width
+                : max(0, (BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: fittingWidth)
+                    ? BearyDesktop.columnWidth : fittingWidth) - BearySpace.lg * 2)
+            metaHeight = metaFlowView.fittingHeight(forWidth: metaWidth) + BearySpace.sm * 2
+        }
         let total = fitted.height + BearyTopBar.defaultHeight + toolbarHeight + metaHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {
             return
