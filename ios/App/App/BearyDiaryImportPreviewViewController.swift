@@ -305,13 +305,13 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         if forecast.photosNotImported > 0 {
             forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_media", comment: ""), forecast.photos, forecast.photosNotImported))
         } else {
-            forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_photos_only", comment: ""), forecast.photos))
+            forecastLines.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_forecast_photos_only", comment: "") as NSString, forecast.photos) as String)
         }
         forecastLabel.text = forecastLines.joined(separator: "\n")
         // 明细行：最早一篇日期、带图篇数、标签／地点是否已对应。
         detailEarliestValue.text = startText
         let withPhotos = entries.filter { !$0.photos.isEmpty }.count
-        detailPhotosValue.text = String(format: NSLocalizedString("settings.import.preview_detail_photos_value", comment: ""), withPhotos)
+        detailPhotosValue.text = NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_detail_photos_value", comment: "") as NSString, withPhotos) as String
         let hasTagsOrLocation = entries.contains {
             !$0.tags.isEmpty || $0.locationName != nil || $0.latitude != nil
         }
@@ -323,7 +323,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         // 确认钮写明实际将导入篇数（重复跳过不算）；0 篇禁用，
         // 不让用户点一个导不了的钮。
         confirmButton.setTitle(
-            String(format: NSLocalizedString("settings.import.confirm_count", comment: ""), forecast.willImport),
+            NSString.localizedStringWithFormat(NSLocalizedString("settings.import.confirm_count", comment: "") as NSString, forecast.willImport) as String,
             for: .normal)
         if forecast.willImport == 0 {
             // 将导入 0 篇（全是重复）：藏样例卡，不拿一篇不会导的当样例。

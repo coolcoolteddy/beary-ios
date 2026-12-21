@@ -460,11 +460,11 @@ extension BearySettingsViewController {
         case .syncing:
             base = NSLocalizedString("settings.sync_status.syncing", comment: "")
         case .failed:
-            let legs = failedLegs.joined(separator: "、")
+            let legs = failedLegs.joined(separator: NSLocalizedString("common.parallel_separator", comment: ""))
             if legs.isEmpty {
                 base = state.displayText
             } else {
-                base = String(format: NSLocalizedString("settings.sync_status.failed", comment: ""), legs)
+                base = String(format: NSLocalizedString("settings.sync_status.failed", comment: ""), state.displayText, legs)
             }
         case .synced:
             let roadName: String? = {

@@ -255,7 +255,7 @@ struct BearyWidgetEntryView: View {
         if let streak = displayStreak(snapshot: snapshot), streak > 0 {
             return String(format: NSLocalizedString("widget.streak.format", comment: ""), streak)
         }
-        return String(format: NSLocalizedString("widget.longest_streak.format", comment: ""), snapshot.longestStreak)
+        return NSString.localizedStringWithFormat(NSLocalizedString("widget.longest_streak.format", comment: "") as NSString, snapshot.longestStreak) as String
     }
 
     private func smallFooter(snapshot: BearyWidgetSnapshot) -> String {

@@ -254,8 +254,8 @@ enum BearyDiaryBookStore {
             var merged = book
             if target.books.contains(where: { $0.name == merged.name }) {
                 var suffix = 2
-                while target.books.contains(where: { $0.name == "\(book.name)（\(suffix)）" }) { suffix += 1 }
-                merged.name = "\(book.name)（\(suffix)）"
+                while target.books.contains(where: { $0.name == duplicateBookName(book.name, suffix: suffix) }) { suffix += 1 }
+                merged.name = duplicateBookName(book.name, suffix: suffix)
             }
             merged.sortOrder = target.books.count
             // 封面文件先拷（目标同名优先），拷失败整项判负保留源重试。
@@ -365,6 +365,16 @@ enum BearyDiaryBookStore {
         // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
     }
 
+    /// 重名后缀名：走 catalog 格式（zh「名（2）」／en「Name (2)」）。
+    /// 本文件编进无宿主单测 target、catalog 不在测试包内，NSLocalizedString
+    /// 取不到值时回 key 本身——key 没有数字占位，后缀怎么递增候选名都不
+    /// 变，两处 while 都会死循环。value 给旧硬编码格式作缺省，取不到
+    /// catalog 时回落它，保证候选名随 suffix 变化在任何 bundle 下成立。
+    static func duplicateBookName(_ name: String, suffix: Int) -> String {
+        let format = NSLocalizedString("common.duplicate_name_format", value: "%@（%d）", comment: "")
+        return String(format: format, name, suffix)
+    }
+
     /// 同名后缀：name 未被占用（排除 excludingId 本身）原样回；
     /// 被占用依次试「name（2）」「name（3）」…（与旧桶合并
     /// 同名后缀同款写法）。
@@ -372,8 +382,8 @@ enum BearyDiaryBookStore {
         let taken = Set(books.filter { $0.id != excludingId }.map { $0.name })
         guard taken.contains(name) else { return name }
         var suffix = 2
-        while taken.contains("\(name)（\(suffix)）") { suffix += 1 }
-        return "\(name)（\(suffix)）"
+        while taken.contains(duplicateBookName(name, suffix: suffix)) { suffix += 1 }
+        return duplicateBookName(name, suffix: suffix)
     }
 
     @discardableResult

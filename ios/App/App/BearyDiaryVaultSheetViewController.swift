@@ -549,7 +549,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                 case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
                 case .server: return NSLocalizedString("vault.device_only.road_server", comment: "")
                 }
-            }.joined(separator: ", ")
+            }.joined(separator: NSLocalizedString("common.list_separator", comment: ""))
             pendingLabel.text = String(
                 format: NSLocalizedString("vault.device_only.remote_copy_pending", comment: ""), names)
         }

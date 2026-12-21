@@ -276,18 +276,18 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
             ? NSLocalizedString("settings.repair.done.index_suffix", comment: "")
             : ""
         if result.repairedEntryCount > 0 {
-            lines.append(String(
-                format: NSLocalizedString("settings.repair.done.repaired", comment: ""),
+            lines.append((NSString.localizedStringWithFormat(
+                NSLocalizedString("settings.repair.done.repaired", comment: "") as NSString,
                 result.repairedEntryCount
-            ) + indexSuffix)
+            ) as String) + indexSuffix)
         } else if result.markerHealed {
             lines.append(NSLocalizedString("settings.repair.done.marker", comment: "") + indexSuffix)
         }
         if result.unrecoverableDayCount > 0 {
-            lines.append(String(
-                format: NSLocalizedString("settings.repair.done.unrecoverable", comment: ""),
+            lines.append(NSString.localizedStringWithFormat(
+                NSLocalizedString("settings.repair.done.unrecoverable", comment: "") as NSString,
                 result.unrecoverableDayCount
-            ))
+            ) as String)
         }
         if result.archiveIncomplete {
             lines.append(NSLocalizedString("settings.repair.done.incomplete", comment: ""))

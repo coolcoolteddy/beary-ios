@@ -125,10 +125,10 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 同步进度／失败重试不在本页（首页同步条管）。
         let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId).snapshots.count
         if conflictCount > 0 {
-            let title = String(
-                format: NSLocalizedString("settings.sync.conflicts_title", comment: ""),
+            let title = NSString.localizedStringWithFormat(
+                NSLocalizedString("settings.sync.conflicts_title", comment: "") as NSString,
                 conflictCount
-            )
+            ) as String
             let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.deepOrangeText, lines: 0)
             titleLabel.text = title
             let actionLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)

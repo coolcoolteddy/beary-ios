@@ -519,8 +519,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                     format: NSLocalizedString("settings.import.failed_count", comment: ""),
                     report.failed))
             }
-            BearyDevLastTransfer.record(parts.joined(separator: ", "))
-            self.presenter?.showToast(message: parts.joined(separator: ", "))
+            BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
+            self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
         }
     }
 
@@ -758,8 +758,8 @@ final class BearyDiaryImportCoordinator: NSObject {
             if mediaSkipped > 0 {
                 parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, mediaSkipped) as String)
             }
-            BearyDevLastTransfer.record(parts.joined(separator: "，"))
-            self.presenter?.showToast(message: parts.joined(separator: "，"))
+            BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
+            self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
         })
     }
 }

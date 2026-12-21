@@ -102,13 +102,45 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary needs access to the camera to take photos for your diary."
+            "value": "Beary needs access to the camera to take photos for your diary and scan pairing codes."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Beary 需要使用相机，以便为日记拍摄图片。"
+            "value": "Beary 需要使用相机，以便为日记拍摄图片和扫描配对码。"
+          }
+        }
+      }
+    },
+    "ZIP archive": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZIP archive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ZIP 压缩包"
+          }
+        }
+      }
+    },
+    "Markdown document": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown 文档"
           }
         }
       }

@@ -767,7 +767,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             }
         }
         presentDevText(title: NSLocalizedString("devmode.diag.pending_queue", comment: ""),
-                       text: String(format: NSLocalizedString("devmode.diag.pending_count_format", comment: ""), items.count)
+                       text: (NSString.localizedStringWithFormat(NSLocalizedString("devmode.diag.pending_count_format", comment: "") as NSString, items.count) as String)
                            + "\n\n" + lines.joined(separator: "\n\n"))
     }
 
