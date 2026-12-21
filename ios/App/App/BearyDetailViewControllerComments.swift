@@ -1055,7 +1055,7 @@ extension BearyDetailViewController {
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.comments.delete", comment: ""),
-            message: summary.isEmpty ? nil : String(summary.prefix(60)),
+            message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.comments.delete", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
@@ -2129,7 +2129,7 @@ extension BearyDetailViewController {
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.annotation.delete", comment: ""),
-            message: summary.isEmpty ? nil : String(summary.prefix(60)),
+            message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.annotation.delete", comment: ""), style: .destructive) { [weak self] in
                     self?.deleteLocalComment(record)

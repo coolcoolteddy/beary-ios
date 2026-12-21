@@ -81,8 +81,19 @@ extension BearySettingsViewController {
         avatarImageView.contentMode = .scaleAspectFill
         avatarImageView.clipsToBounds = true
         let avatarInitialLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.smallActionFont(), color: BearyColors.ink, alignment: .center, lineBreakMode: .byTruncatingTail)
-        let title = user.displayName ?? user.email ?? "ID \(user.id ?? 0)"
-        avatarInitialLabel.text = String(title.prefix(1))
+        // 展示名回退同 displayTitle 口径：显示名（trimmed 判空）→
+        // 邮箱前缀 → @handle → ID；不显全邮箱与副文案打码重复。
+        let title: String = {
+            if let name = user.displayName?.trimmed, !name.isEmpty { return name }
+            if let email = user.email?.trimmed, !email.isEmpty {
+                let prefix = email.components(separatedBy: "@").first ?? ""
+                if !prefix.isEmpty { return prefix }
+            }
+            if let handle = user.handle?.trimmed, !handle.isEmpty { return "@" + handle }
+            return "ID \(user.id ?? 0)"
+        }()
+        // @handle 回退时首字母取 handle 首字，不取 @。
+        avatarInitialLabel.text = String(title.drop(while: { $0 == "@" }).prefix(1)).uppercased()
         avatarContainer.addSubview(avatarImageView)
         // 黄脸动态层（Li 2026-12-18）：本人已选黄脸时盖静态图播。
         let animatedAvatarView = BearyWinkfoldAnimatedAvatarView()

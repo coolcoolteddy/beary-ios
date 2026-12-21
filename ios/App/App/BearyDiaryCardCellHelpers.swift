@@ -105,7 +105,7 @@ extension BearyDiaryCardCell {
     func displayAuthorName(_ rawName: String?) -> String {
         // 32 注销口径：后端 author_name 下发“已注销用户”，卡片与引用卡统一显“已注销用户”
         // （原样返回，下行非空即返回原名）。
-        if let rawName = rawName, !rawName.isEmpty {
+        if let rawName = rawName?.trimmed, !rawName.isEmpty {
             return rawName
         }
         return NSLocalizedString("emote.posters.fallback_display_name", comment: "")
