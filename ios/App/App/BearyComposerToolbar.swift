@@ -305,9 +305,9 @@ extension BearyComposerViewController {
             // 窄屏保全逻辑（applyDraftStatusToolbarFit）只切文案显隐，间距只在装不下时自适应收窄（见 D4）。
             toolRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        // 编辑模式：无草稿流，但 pill 可见（DF-3：网页 openDraftBox 在 editingId 时
-        // 直接 return，pill 可见但点开无动作；didTapDraftBox 编辑态已直接 return，
-        // 故这里不再隐藏 pill）；引用钮保留（C6：编辑模式引用可改可删）。
+        // 编辑模式：无草稿流，草稿 pill 与日记本钮同口径隐藏＋宽收 0
+        // （见 buildTopBar／refreshDraftPillWidth；旧「可见但点开只
+        // toast」是半摆设，已改）；引用钮保留（C6：编辑模式引用可改可删）。
         // 工具栏已不在内容栈里，不再设栈间距（旧 setCustomSpacing 已删）。
     }
 
@@ -321,7 +321,9 @@ extension BearyComposerViewController {
     /// 草稿钮显式宽度（v6 纯图标版）：固定 44，与图标热区一致；旧“按标题算宽”
     /// 口径随文字 pill 一并作废（标题算宽曾把 pill 压成“...”的历史教训不再适用）。
     func refreshDraftPillWidth() {
-        draftPillWidthConstraint?.constant = 44
+        // 编辑态 pill 隐藏，宽度一并收 0 不留空档（标题锚 pill 左缘，
+        // 收 0 后标题右缘伸到保存钮边）；新建态固定 44。
+        draftPillWidthConstraint?.constant = isEditMode ? 0 : 44
     }
 
     /// C1：引用入口之一（工具栏引用钮）开关 qp-mode 面板（C6：编辑模式也可改引用，不再早退）。

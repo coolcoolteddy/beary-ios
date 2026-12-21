@@ -9,7 +9,8 @@ import WidgetKit
 /// - /me 回包（SceneDelegate.onUserChanged 内调，含登录／切号／Plus 变化）；
 /// - Plus 权益翻转广播（bearyPlusStatusChanged，RevenueCat 购买／恢复／过期）；
 /// - 同步完成（本文件 startObserving 注册 bearySyncStateDidChange，.synced 才重算）；
-/// - 发布／编辑保存／删除／改暗格／上锁／批量操作成功（容器与批量回调内调）；
+/// - 本地活盘变迁广播 bearyLocalEntriesDidChange（bumpRevision 收口：
+///   发布／编辑／删除／改暗格／上锁／批量／导入，同步关也刷，去抖合并）；
 /// - 摘录开关变化（设置 → 隐私，立即重写并 reload）。
 /// 全程后台队列读盘（loadAllEntries 是同步读盘，调用方须在后台队列调）；写盘后
 /// 内容变了才调 WidgetCenter.reloadAllTimelines，避免无谓刷新。
@@ -22,6 +23,9 @@ enum BearyWidgetSnapshotWriter {
     private static var observing = false
     private static var syncObserver: NSObjectProtocol?
     private static var plusObserver: NSObjectProtocol?
+    private static var localEntriesObserver: NSObjectProtocol?
+    private static var pendingRefresh: DispatchWorkItem?
+    private static let pendingLock = NSLock()
     private static var lastWritten: BearyWidgetSnapshot?
     /// 缩略图异步拉取已尝试集（entryId＋图片 key）：失败不重试，防 refresh 自激循环；
     /// 切号时清空。只在 queue 上读写。
@@ -40,6 +44,12 @@ enum BearyWidgetSnapshotWriter {
         plusObserver = NotificationCenter.default.addObserver(
             forName: .bearyPlusStatusChanged, object: nil, queue: nil) { _ in
             // Plus 开通／到期即重写：开通补付费字段，到期剥离并清缩略图。
+            refresh()
+        }
+        localEntriesObserver = NotificationCenter.default.addObserver(
+            forName: .bearyLocalEntriesDidChange, object: nil, queue: nil) { _ in
+            // 本地发布／删除／上锁／进暗格：同步关或状态未变也重算，
+            // 不只靠容器回调逐个记得调 refresh（漏一处小组件就留旧图）。
             refresh()
         }
     }
@@ -87,7 +97,18 @@ enum BearyWidgetSnapshotWriter {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    /// 合并刷新：全量写盘逐日广播时只在尾巴重算一次（0.4s 去抖），
+    /// 不逐次 loadAllEntries＋reloadAllTimelines。
     static func refresh() {
+        pendingLock.lock()
+        pendingRefresh?.cancel()
+        let work = DispatchWorkItem { performRefresh() }
+        pendingRefresh = work
+        pendingLock.unlock()
+        queue.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private static func performRefresh() {
         queue.async {
             let user = SessionManager.shared.currentUser
             let accountId = user?.id ?? SessionManager.localAccountId

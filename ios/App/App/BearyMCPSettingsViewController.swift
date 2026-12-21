@@ -363,12 +363,25 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         BearySystemSheet.present(sheet, from: self)
     }
 
-    private func createKey(name: String?, scope: String) {
+    private func createKey(name: String?, scope: String, didRetryAfter403: Bool = false) {
         guard !isCreatingKey else { return }
         isCreatingKey = true
         BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                // 刚买 Plus 的时序窗：客户端认 RevenueCat 已放行，服务端
+                // 只认 plus_until 靠 webhook 落库，未到时回 403 not_plus。
+                // 先 refreshMe 对齐权益再重试一次（只一次，不循环）；
+                // isCreatingKey 全程不放开，防重试期间连点重复建 key。
+                if case .failure(let error) = result, error.isPermissionDenied,
+                   !didRetryAfter403 {
+                    SessionManager.shared.refreshMe { [weak self] _ in
+                        guard let self = self else { return }
+                        self.isCreatingKey = false
+                        self.createKey(name: name, scope: scope, didRetryAfter403: true)
+                    }
+                    return
+                }
                 self.isCreatingKey = false
                 switch result {
                 case .success(let resp):

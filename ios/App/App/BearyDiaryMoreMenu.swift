@@ -5,8 +5,8 @@ import UIKit
 // 都调 BearyDiaryMoreMenu.actions，不按页面开关行。
 // 8 行 5 组（2026-12-14 Li 定语义版）：[编辑内容]／[置顶、收藏]／
 // [保存为图片、快照]／[暗格、上锁]／[删除]，危险单独最后。
-// 各行回调由调用方给；回调为 nil 的行不显示（上锁两边都没接线、行开关
-// 留着等上锁支；保存为图片详情页已接（#3213 已合入 main），时间线未接）。
+// 各行回调由调用方给；回调为 nil 的行不显示（四处调用方现均接齐
+// 8 行：时间线／详情／日记本／标签，含上锁与保存为图片）。
 // 暗格行按状态写移入／移出暗格（2026-12-13 Li 定，不再叫隐私）：
 // 未进暗格点开即选同步范围，已在暗格移出或改同步范围；编辑页无开关。
 // 文案统一成「编辑内容」（2026-12-10 卡片菜单定版用语；详情页原「编辑」
@@ -20,13 +20,9 @@ import UIKit
 // 未收藏空心＋ink 不着色（见 BearyBookmarkStore.menuAction）。
 // 置顶图标按态着色：已置顶 deepOrangeText（同卡片置顶标识色），未置顶 ink
 // 不着色——图标表状态，不只靠行文案。
-// 上锁行（日记上锁支 fix/diary-lock-faceid 接线用）：onLockToggle 为 nil 时
-// 不显示；该支合入后把它的上锁／取消上锁回调与 isLocked 接进来，
-// 不要另拼一份菜单；行文案走 diary.lock／diary.unlock（本支新建 key，
-// 该支复用，不要另建）。
-// 保存为图片行：onSaveAsImage 为 nil 时不显示；详情页已接
-// presentShareImageOptions（#3213 已合入 main），时间线未接、接时走同一
-// 回调，不要另拼一份菜单；行文案走 diary.save_image。
+// 上锁行：onLockToggle 为 nil 时不显示；行文案走 diary.lock／
+// diary.unlock。保存为图片行：onSaveAsImage 为 nil 时不显示；
+// 四处均接 presentShareImageOptions 同款开关页，行文案 diary.save_image。
 
 enum BearyDiaryMoreMenu {
 
@@ -41,12 +37,12 @@ enum BearyDiaryMoreMenu {
         var onSnapshot: (() -> Void)?
         /// 进暗格页（移入选同步范围／移出／改同步范围）。
         var onVaultSheet: (() -> Void)?
-        /// 上锁行（日记上锁支接线用）：onLockToggle 为 nil 时不显示；
+        /// 上锁行：onLockToggle 为 nil 时不显示；
         /// isLocked 为 true 时显「取消上锁」＋ icon_lock（关着的锁，表状态），
         /// 否则显「上锁」＋ icon_lock_open（开着的锁）。
         var isLocked: Bool = false
         var onLockToggle: (() -> Void)?
-        /// 保存为图片行（详情页已接，时间线未接）：onSaveAsImage 为 nil 时不显示。
+        /// 保存为图片行：onSaveAsImage 为 nil 时不显示。
         var onSaveAsImage: (() -> Void)?
         /// 删除回调。
         var onDelete: (() -> Void)?

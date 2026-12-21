@@ -667,13 +667,24 @@ extension BearyTimelineViewController {
         return NSLocalizedString("diary.archive.failed", comment: "")
     }
 
-    /// 快照列表（与详情页同款入口）：暗格篇不进（白名单）；恢复到编辑器时
+    /// 快照列表（与详情页同款入口）：暗格篇照常用快照（2026-12-10
+    /// Li 定），但列表入口没过过暗格门——暗格篇先过 VaultGate
+    /// Face ID（查盘 fail-closed），再按上锁门验；恢复到编辑器时
     /// 先关快照列表再经 onRestoreSnapshotToEditor 交容器开编辑器
     /// （快照文字预填、手动保存；详情页同款“先关再弹”口径）。
     func presentSnapshotList(entry: Entry) {
-        // 暗格篇不进快照（2026-12-09 白名单）：暗格篇不得打开快照列表。
-        guard !entry.isArchived else { return }
         guard entry.id?.isEmpty == false else { return }
+        if BearyDiaryVaultGate.isArchived(entry: entry) {
+            BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                guard granted, let self = self else { return }
+                self.presentSnapshotListAfterVaultGate(entry: entry)
+            }
+            return
+        }
+        presentSnapshotListAfterVaultGate(entry: entry)
+    }
+
+    private func presentSnapshotListAfterVaultGate(entry: Entry) {
         // 日记上锁（2026-12-11）：已上锁的篇看快照先过 Face ID，与详情页
         // presentSnapshotList 同款门；取消／失败不打开。
         if entry.isFaceLocked {
@@ -718,7 +729,7 @@ extension BearyTimelineViewController {
         let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
             onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
             onEdit: { [weak self] in self?.onEditEntry?(entry) },
-            showSnapshot: !entry.isArchived,
+            showSnapshot: true, // 暗格篇照常用快照（2026-12-10 Li 定，与详情一致；打开前过暗格 Face ID 门，见 presentSnapshotList）
             onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
             onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
             isLocked: entry.isFaceLocked,

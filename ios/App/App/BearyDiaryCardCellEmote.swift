@@ -125,163 +125,38 @@ extension BearyDiaryCardCell {
     /// animatedLayout：用户动作（先行贴/摘、回滚）时 + 钮与已存 chip 随新布局平滑移位
     /// （flow 帧动画，只动位置，不重播已有 chip）；服务端对齐与初始渲染走瞬时。
     func renderEmotes(animatedLayout: Bool = false) {
-        // 2026-12-11 Li 定砍回应：入口与回应行不再渲染（样式代码已存档
-        // tmp-checks/emote-response-archive，历史数据服务端保留）。
+        // 单贴口径（2026-12-15 Li 定，与时间线卡／详情一致）：没贴只
+        // 显示 +，贴好只显示熊脸 chip（无 +），点按开弹窗换一个或点
+        // 已贴的取消。旧多 chip 渲染（2026-12-11 砍回应时入口 return
+        // 后整段不可达）已删，日记本／标签等通用卡页面与时间线同行。
         for sub in emoteFlowView.subviews { sub.removeFromSuperview() }
-        emoteFlowView.isHidden = true
-        emoteRowHeightConstraint?.constant = 0
-        return
-        // 2026-12-06 本地优先收窄：回应留着给自己用——自己的日记也显示
-        // 回应行（时间线卡片保持原来样式，只加回应行；自己给自己的日记贴熊脸）。
-        let list = (currentEntry?.emotes ?? []).sorted(by: { ($0.count ?? 0) > ($1.count ?? 0) })
-        let newSignature = BearyEmoteOrder.signature(list.filter { ($0.emote ?? "").isEmpty == false })
-        if cellEmoteSignatureValid && newSignature == cellEmoteSignature {
-            // 签名一致：chip 行内容无变化，跳过拆建。连续点按/回包对齐时
-            // 第二次渲染若在 0.26s 位移动画中途拆掉在场 chip 再重建，
-            // 第一个 chip 就会先消失再出现；此处只刷新互动启用态
-            // （busy 等状态可能已变，内容未变），行高与 + 钮均不受影响。
-            updateEmoteInteractivity()
-            return
-        }
-        // 卡片重排位移（与详情页 #1415 同款）：记下本轮在场 chip 与 + 钮重排前的中心，
-        // 重排落位后对位移者用 transform 平移回旧位再滑到新位（见下 animatedLayout 分支）。
-        // 新 chip（本轮刚建）不在此列，入场关键帧自理；复用 chip 以对象为准。
-        var reorderPreviousCenters: [ObjectIdentifier: CGPoint] = [:]
-        for sub in emoteFlowView.subviews {
-            reorderPreviousCenters[ObjectIdentifier(sub)] = sub.center
-        }
-        for sub in emoteFlowView.subviews {
-            sub.removeFromSuperview()
-        }
-        currentEmoteList = list
+        currentEmoteList = currentEntry?.emotes ?? []
         chipKeys = []
-        var chipIndex = 0
-        var seenKeys = Set<String>()
-        for item in list {
-            guard let key = item.emote, !key.isEmpty,
-                  BearyEmoteKeys.bearFaceKeys.contains(key) else {
-                // 个人主页原口径：空 key 不建 chip；首页原口径不设防，此处两页
-                // 统一跳过空 key（空 key 的 BearyEmoteView 本就无图可播）。
-                // 非熊脸兜底（与详情/回应墙同口径）：库里已清存量非熊脸行，
-                // 卡片仍过滤一次，旧缓存里残留的非熊脸也不会再画出来。
-                continue
-            }
-            // 同 key 只留首个：按 key 复用下同一节点不能同时占两个槽位，
-            // 否则第二次上树会把第一次的位置挤掉；模型侧本就按 key 去重，
-            // 此处只作防重复建 chip 的兜底（详情页同口径）。
-            guard seenKeys.insert(key).inserted else { continue }
-            let mine = item.mine ?? false
-            let count = item.count ?? 0
-            chipKeys.append(key)
-            let chip: BearyEmoteChipView
-            if let reused = emoteChipPoolByKey[key] {
-                chip = reused
-                // 圆角长方形根治：复用 chip 须先复位 transform（chip-out 残留 0.5
-                // 会使 flow 设 frame 时 bounds 翻倍、圆角与内容同缩一半）；
-                // alpha 同复位，防 chip-out 残留 0 的 chip 被无入场动画的
-                // 渲染路径（计数/排序/服务端对齐）复用后一直不可见。
-                // 后续若调用方播 playChipIn，会自行重设起态，不受此次复位影响。
-                chip.transform = .identity
-                chip.alpha = 1.0
-                chip.render(key: key, count: count, mine: mine)
-                chip.overlayButton.tag = chipIndex
-            } else {
-                let made = BearyEmoteChipView()
-                made.render(key: key, count: count, mine: mine)
-                made.overlayButton.tag = chipIndex
-                made.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
-                made.overlayButton.bearyAddPressFeedback()
-                emoteChipPoolByKey[key] = made
-                chip = made
-            }
+        if let entry = currentEntry, let key = BearyBearResponse.currentKey(entry: entry) {
+            let chip = BearyEmoteChipView()
+            chip.render(key: key, count: 1, mine: true)
+            chip.overlayButton.tag = 0
+            chip.overlayButton.addTarget(self, action: #selector(emoteChipTapped(_:)), for: .touchUpInside)
+            chip.overlayButton.bearyAddPressFeedback()
             emoteFlowView.addSubview(chip)
-            chipIndex += 1
-        }
-        // 就地同步判等用（个人主页模式）：本轮实际渲染的 chip 签名。
-        cellEmoteSignature = newSignature
-        cellEmoteSignatureValid = true
-        var emoteHeightChanged = false
-        if cardMode == .feed {
-            let addButton: BearyDiaryCardDashedAddButton
-            if let reused = feedAddButton {
-                addButton = reused
-            } else {
-                let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
-                made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
-                feedAddButton = made
-                addButton = made
-            }
-            emoteFlowView.addSubview(addButton)
-            emoteHeightChanged = updateEmoteRowHeight()
+            chipKeys = [key]
+            if animatedLayout { BearyBearResponse.popIn(chip) }
         } else {
-            let addButton: BearyDiaryCardDashedAddButton
-            if let reused = profileAddButton {
-                addButton = reused
-            } else {
-                let made = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
-                made.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
-                profileAddButton = made
-                addButton = made
-            }
-            emoteFlowView.addSubview(addButton)
-            emoteHeightChanged = updateEmoteRowHeight()
+            let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+            add.addTarget(self, action: #selector(emoteAddTapped), for: .touchUpInside)
+            if cardMode == .feed { feedAddButton = add } else { profileAddButton = add }
+            emoteFlowView.addSubview(add)
+            if animatedLayout { BearyBearResponse.popIn(add) }
         }
+        cellEmoteSignature = BearyEmoteOrder.signature(currentEmoteList.filter { ($0.emote ?? "").isEmpty == false })
+        cellEmoteSignatureValid = true
+        emoteFlowView.isHidden = false
+        _ = updateEmoteRowHeight()
         updateEmoteInteractivity()
-        // 卡片重排位移（与详情页 #1415 同款）：控制器接线后 cell 内原有 flow
-        // 位移动画被 batch 回调取代，但 batch（performBatchUpdates(nil)）只动
-        // 行高、同行重排时无物可动，且重建是先拆后建、chip 新帧落在动画块外，
-        // 所以数量变化引起的重排一直直接跳位。改后：先把 flow 按新顺序落位
-        // （行高变化先结算），再把位移的在场 chip／+ 钮用 transform 平移回旧位、
-        // 0.26s（§6 normal）滑到新位；只走 transform，不重播已有 chip 的入场
-        // 动效；新 chip 入场关键帧不动；减动效、行宽为 0 时直落终值。
-        // 行高变化仍走控制器 batch 回调（折叠同款口径），与本位移动画各管一端，
-        // 不叠加：落位已在 batch 前结算，batch 内 chip 帧不再变化。
-        if animatedLayout, UIAccessibility.isReduceMotionEnabled == false, emoteFlowView.bounds.width > 0 {
-            emoteFlowView.layoutIfNeeded()
-            var sliding: [UIView] = []
-            for sub in emoteFlowView.subviews {
-                guard let oldCenter = reorderPreviousCenters[ObjectIdentifier(sub)],
-                      sub.transform == .identity else { continue }
-                let newCenter = sub.center
-                if oldCenter != newCenter {
-                    sub.transform = CGAffineTransform(translationX: oldCenter.x - newCenter.x, y: oldCenter.y - newCenter.y)
-                    sliding.append(sub)
-                }
-            }
-            if !sliding.isEmpty {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
-                    for view in sliding { view.transform = .identity }
-                }
-            }
-            if let batchAnimation = onNeedsEmoteRowAnimation {
-                batchAnimation()
-            } else {
-                emoteFlowView.setNeedsLayout()
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut]) {
-                    self.emoteFlowView.layoutIfNeeded()
-                }
-            }
-        } else if emoteHeightChanged, UIAccessibility.isReduceMotionEnabled == false,
-                  let entryIdValue = cellEntryId,
-                  let settledHeight = emoteRowHeightConstraint?.constant {
-            // 非用户动作的渲染（服务端对齐、失败复原）也改了行高：表内缓存行高
-            // 仍是旧值，下次批更新才纠正，页面随之无故滑动（位置变化后再点回应
-            // 时下滑即此因）。此处异步通知一次，让表立即取新高；复核 entryId
-            // 与高度，防复用／又变高后过期通知误触发（个人主页布局通知同款口径）。
-            // 异步发：防 configure／reloadRows 的更新块内嵌套批更新。
-            // 去重（与个人主页布局通知同款 lastEmoteHeightNotified）：同一
-            // (entry, 高度) 只通知一次——离屏行 reloadRows → configure →
-            // 复位 0 → 再报 0→H 变化 → 再通知 → 再 reloadRows 是无终止
-            // 循环，行高缓存翻转会让内容抖动、顶栏反复滑入滑出（广场抽搐）。
-            let key = (entryId: entryIdValue, height: settledHeight)
-            if lastEmoteHeightNotified?.entryId != key.entryId || lastEmoteHeightNotified?.height != key.height {
-                lastEmoteHeightNotified = key
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self, self.cellEntryId == entryIdValue,
-                          self.emoteRowHeightConstraint?.constant == settledHeight else { return }
-                    self.onNeedsEmoteRowAnimation?()
-                }
-            }
+        if animatedLayout {
+            // 行高可能变（+ 34 与 chip 高不同）：通知控制器重算该行，
+            // 与旧渲染同口径走 onNeedsEmoteRowAnimation。
+            onNeedsEmoteRowAnimation?()
         }
     }
 
@@ -313,118 +188,58 @@ extension BearyDiaryCardCell {
     }
 
     @objc func emoteChipTapped(_ sender: UIButton) {
-        if cardMode == .profile {
-            // 纵深守卫：无 id 的行不转发（chip 不可贴时本已禁用，点按无事件）。
-            if !canPostEmoteForCurrentEntry { return }
-            let index = sender.tag
-            guard index >= 0, index < chipKeys.count else { return }
-            onEmoteTap?(chipKeys[index])
-            return
+        guard canPostEmoteForCurrentEntry else { return }
+        // 上锁未揭示先验锁，揭示后才开回应弹窗（时间线卡同口径）。
+        guardLockAccessThen { [weak self] in
+            guard let self = self else { return }
+            if self.cardMode == .profile, let key = self.chipKeys.first {
+                self.onEmoteTap?(key)
+            } else {
+                self.onEmoteAddRequested?()
+            }
         }
-        if !canPostEmoteForCurrentEntry { return }
-        let index = sender.tag
-        if index < 0 || index >= chipKeys.count { return }
-        let tappedKey = chipKeys[index]
-        if tappedKey.isEmpty { return }
-        chooseEmote(key: tappedKey)
     }
 
     @objc func emoteAddTapped() {
-        if cardMode == .profile {
-            // 2026-12-06 本地优先收窄：自己的私密日记也能贴回应，“公开后才能回应”
-            // 的提示与 onEmoteAddNotPublic 回调一并删掉；可贴卡片原样走 onEmoteAdd。
-            if !canPostEmoteForCurrentEntry { return }
-            onEmoteAdd?()
-            return
+        guard canPostEmoteForCurrentEntry else { return }
+        guardLockAccessThen { [weak self] in
+            guard let self = self else { return }
+            if self.cardMode == .profile {
+                self.onEmoteAdd?()
+            } else {
+                self.onEmoteAddRequested?()
+            }
         }
-        if !canPostEmoteForCurrentEntry { return }
-        onEmoteAddRequested?()
     }
 
-    /// Picker entry (feed mode): validate entry id (cell may be
-    /// reused while the sheet is up); 140ms lock only drops a
-    /// double-delivered same-key pick. No login gate: own diary
-    /// responses are local first.
+    /// 弹窗选定入口（日记本／标签页开 BearyEmotePickerSheet 后回调用）：
+    /// 复用换篇守卫（弹窗期间 cell 已复用到别篇则丢弃）。
     func handleEmoteSheetPick(entryIdValue: String, key: String) {
-        if cellEntryId != entryIdValue { return }
-        if key.isEmpty { return }
-        if emotePickLocked, emotePickLockedKey == key { return }
-        emotePickLocked = true
-        emotePickLockedKey = key
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
-            guard let strongSelf = self else { return }
-            if strongSelf.emotePickLockedKey == key {
-                strongSelf.emotePickLocked = false
-                strongSelf.emotePickLockedKey = nil
-            }
-            if strongSelf.cellEntryId != entryIdValue { return }
-            strongSelf.chooseEmote(key: key)
-        }
+        guard cellEntryId == entryIdValue, !key.isEmpty else { return }
+        chooseEmote(key: key)
     }
 
-    /// Single entry for add/remove (feed mode, chip and picker):
-    /// tapping a mine key removes it, a new key adds without
-    /// removing others. Local first: persist and render at once,
-    /// server alignment queues behind it and never rolls back.
+    /// 单贴选定（与详情 chooseEmote 同口径）：点新替换、点已贴的
+    /// 同一个取消；先行渲染＋本地落盘，服务端切换后台串行发，
+    /// 失败回滚到选之前。游客／只留本机篇只落本地（submit 内分流）。
     func chooseEmote(key: String) {
-        if key.isEmpty { return }
-        guard let entryIdValue = cellEntryId, !entryIdValue.isEmpty else { return }
-        if !canPostEmoteForCurrentEntry { return }
-        var tappedMine = false
-        for item in currentEntry?.emotes ?? [] {
-            guard let itemKey = item.emote, !itemKey.isEmpty else { continue }
-            if itemKey == key && item.mine == true {
-                tappedMine = true
-            }
-        }
-        // Exit animation still running: model still holds the
-        // pre-removal value, so re-tapping the same key re-adds
-        // it (target stays the current list, no count bump).
-        let restagingSameKey = emoteStagedRemovals.contains(key)
-        if restagingSameKey {
-            tappedMine = false
-            emoteStagedRemovals.remove(key)
-        }
-        // Local first: compute the target list, persist it to the
-        // local bucket immediately and show it; server alignment
-        // (logged in + cloud route only) queues in the offline
-        // outbox and never rolls the local copy back. Guests and
-        // non-cloud routes stay purely local, no login prompt.
-        let target = restagingSameKey ? (currentEntry?.emotes ?? []) : BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: !tappedMine)
-        if var updated = currentEntry {
-            updated.emotes = target
-            BearyBearResponse.persist(entry: updated)
-            BearyBearResponse.queueServerSyncIfAllowed(entry: updated)
-            // 小熊回应选定/取消 selection（时间线/详情同口径）：本地落地后震一次。
-            BearyHaptics.selection()
-        }
-        if tappedMine {
-            // Removal: play the exit animation first, then leave
-            // the row; the local copy already holds the target.
-            emoteStagedRemovals.insert(key)
-            animateEmoteChipOut(key: key) { [weak self] in
-                guard let strongSelf = self, strongSelf.cellEntryId == entryIdValue,
-                      strongSelf.emoteStagedRemovals.contains(key) else { return }
-                strongSelf.emoteStagedRemovalCompleted(entryIdValue: entryIdValue, key: key)
-            }
-        } else {
-            currentEntry?.emotes = target
-            renderEmotes(animatedLayout: true)
-            playChipIn(forKey: key)
-            onEmoteChanged?(entryIdValue, target)
-        }
-    }
-
-    /// Removal exit animation finished: apply the persisted
-    /// target list to the row (newer taps already persisted
-    /// their own target; only apply if this key is still staged).
-    func emoteStagedRemovalCompleted(entryIdValue: String, key: String) {
-        emoteStagedRemovals.remove(key)
-        // A newer tap on another key may have updated the model
-        // meanwhile: remove only this key from the current list.
-        let removal = BearyEmoteOrder.delta((currentEntry?.emotes ?? []), key: key, added: false)
-        currentEntry?.emotes = removal
+        guard !key.isEmpty, canPostEmoteForCurrentEntry,
+              let previous = currentEntry, let entryIdValue = cellEntryId else { return }
+        let updated = BearyBearResponse.applying(key: key, to: previous)
+        currentEntry = updated
         renderEmotes(animatedLayout: true)
-        onEmoteChanged?(entryIdValue, removal)
+        BearyBearResponse.persist(entry: updated)
+        // 小熊回应选定/取消 selection（时间线/详情同口径）：本地落地后震一次。
+        BearyHaptics.selection()
+        onEmoteChanged?(entryIdValue, updated.emotes)
+        BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
+            guard let self = self, let rollback = rollback,
+                  self.cellEntryId == entryIdValue else { return }
+            self.currentEntry?.emotes = rollback.emotes
+            self.renderEmotes(animatedLayout: true)
+            BearyBearResponse.persist(entry: rollback)
+            self.onEmoteChanged?(entryIdValue, rollback.emotes)
+            self.onEmoteFailed?()
+        }
     }
 }

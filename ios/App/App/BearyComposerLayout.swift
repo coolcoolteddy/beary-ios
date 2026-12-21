@@ -299,8 +299,10 @@ extension BearyComposerViewController {
         // v6-3：草稿 pill 文字 → 纯图标：官方 icon_tray 托盘形 24pt 墨色（深色反白），
         // 2026-12-14 Li 定去玻璃圆底裸图标（玻璃只留返回/保存），
         // 无文字、无数量角标、44pt 热区，位置仍在发布钮左边；行为全保留（点开草稿箱、
-        // 编辑态点它 toast 拦截、引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，
-        // 见 didTapDraftBox 与 setQuotePanelOpen）；数量只在草稿箱内可见，不再画在钮上。
+        // 引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，见 didTapDraftBox
+        // 与 setQuotePanelOpen）；数量只在草稿箱内可见，不再画在钮上。
+        // 编辑态与日记本钮同口径隐藏（编辑不切草稿，点了只 toast 是半摆设）：
+        // 隐藏且宽度收 0（refreshDraftPillWidth），标题右缘随之伸到保存钮边。
         draftPillButton.setTitle(nil, for: .normal)
         draftPillButton.setAttributedTitle(nil, for: .normal)
         draftPillButton.setImage(BearyIconImages.image(named: "icon_tray", pointSize: 24), for: .normal)
@@ -310,6 +312,7 @@ extension BearyComposerViewController {
         draftPillButton.contentEdgeInsets = .zero
         draftPillButton.addTarget(self, action: #selector(didTapDraftBox), for: .touchUpInside)
         draftPillButton.bearyAddPressFeedback()
+        BearyMotion.setHidden(isEditMode, on: draftPillButton)
         draftPillButton.translatesAutoresizingMaskIntoConstraints = false
         topBar.addSubview(draftPillButton)
         // 顶栏日记本钮：纯图标 24pt 墨色、44pt 热区，紧贴发布钮左侧（间距 8，

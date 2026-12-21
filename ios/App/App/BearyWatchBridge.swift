@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 import WatchConnectivity
 
 /// 手表桥（只在 App target 编）：WatchConnectivity 双向通路。
@@ -12,6 +13,8 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private var lastAckDraftId: String?
     private var lastDeletedDraftId: String?
     private var observing = false
+    private var pendingRefresh: DispatchWorkItem?
+    private let pendingLock = NSLock()
 
     func start() {
         guard WCSession.isSupported() else { return }
@@ -19,16 +22,41 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
         WCSession.default.activate()
         if !observing {
             observing = true
-            NotificationCenter.default.addObserver(
-                forName: .bearySyncStateDidChange, object: nil, queue: nil) { [weak self] _ in
-                self?.refresh()
+            // 同步状态、本地活盘变迁（发布／删除／上锁／进暗格，同步关
+            // 也发）、回前台（跨日／切号后日期与篇数对齐）都刷新；
+            // App 锁变化由 BearyAppLock 直调 refresh(immediate:) 遮蔽。
+            for name in [Notification.Name.bearySyncStateDidChange,
+                         .bearyLocalEntriesDidChange,
+                         UIApplication.didBecomeActiveNotification] {
+                NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: nil) { [weak self] _ in
+                    self?.refresh()
+                }
             }
         }
         refresh()
     }
 
-    func refresh() {
+    /// 合并刷新：全量同步／批量操作逐日 bumpRevision 时只在尾巴刷
+    /// 一次，不逐次重建快照刷爆 WatchConnectivity。immediate 用于
+    /// App 锁挂上／解锁／进后台，遮蔽不等去抖。
+    func refresh(immediate: Bool = false) {
         guard WCSession.isSupported() else { return }
+        pendingLock.lock()
+        pendingRefresh?.cancel()
+        if immediate {
+            pendingRefresh = nil
+            pendingLock.unlock()
+            performRefresh()
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in self?.performRefresh() }
+        pendingRefresh = work
+        pendingLock.unlock()
+        queue.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func performRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
             let snapshot = self.buildSnapshot()
@@ -39,7 +67,12 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
 
     private func buildSnapshot() -> BearyWatchSnapshot {
         let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-        if BearyAppLockManager.shared.isLocked {
+        // 锁屏挂着、或进后台已过免验时刻（立即档进后台即到点）都遮蔽；
+        // 15 分钟档后台到期无唤醒点，靠回前台重锁即时遮蔽（小组件有
+        // 时间线预生成占位，手表 applicationContext 无未来投递）。
+        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
+        if BearyAppLockManager.shared.isLocked
+            || (redactAfterMs != nil && redactAfterMs! <= nowMs) {
             return BearyWatchSnapshot(
                 version: BearyWatchShared.snapshotVersion, updatedAtMs: nowMs,
                 redacted: true, wroteToday: false, weekCount: 0, items: [],

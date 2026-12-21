@@ -98,10 +98,10 @@ final class BearyPlusBenefitsStore {
 
     /// 后台拉一次服务端配置；成功且有变化时写缓存并发通知；失败静默留旧值。
     func refresh() {
-        // 游客不拉权益配置（16 轻微10）：端点要登录，游客必
-        // 401；缓存/内置默认足够展示，登录后再刷新。
-        guard SessionManager.shared.currentUser != nil,
-              let endpoint else { return }
+        // 端点公开不用登录（服务端注释「Plus 页未登录也能看」，已实测
+        // 无登录 GET 200）：游客同样拉，admin 改清单游客 Plus 页也跟；
+        // 旧注释「端点要登录、游客必 401」与服务端不符，已纠正。
+        guard let endpoint else { return }
         if let at = UserDefaults.standard.object(forKey: cacheAtKey) as? Date,
            Date().timeIntervalSince(at) < Self.refreshTTL { return }
         Task {
