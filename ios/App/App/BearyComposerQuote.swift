@@ -1073,7 +1073,7 @@ extension BearyComposerViewController {
                 // 2026-10-29 第 26 项：行间分隔线按详情页口径用 2pt（原 1pt）；
                 // leading/trailing 不动。
                 // 第二轮增量审计第 10 项：统一为 1pt（Li 点选）；只改高度，其余不动。
-                // 2026-12-19 全站分隔线统一 1pt divider（Li 定照 Threads），此行随之。
+                // 全站分隔线统一 dividerHeight 0.5pt（2026-12-20 Li 定），此行随之。
                 separator.bottomAnchor.constraint(equalTo: rowButton.bottomAnchor),
             ])
             rowButton.addTarget(self, action: #selector(didTapQuotePanelRow(_:)), for: .touchUpInside)

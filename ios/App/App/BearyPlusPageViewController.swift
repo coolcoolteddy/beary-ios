@@ -620,7 +620,7 @@ final class BearyPlusPageViewController: UIViewController {
         priceRenewBottomLabel = cancelLabel
     }
 
-    /// 套餐价行（主价＋小字后缀）：主价 22 加粗墨色，后缀 13 灰（票根例外字）
+    /// 套餐价行（主价＋小字后缀）：主价 36 bold 墨色、¥ 20 bold，后缀 13 灰（票根例外字）
     /// （“/月”“/年”）；主价不带颜色属性，走 label 的墨色。
     private func planPriceAttributed(main: String, suffix: String) -> NSAttributedString {
         // 截图款：¥ 小一号、数字大价、后缀小灰字，基线对齐。

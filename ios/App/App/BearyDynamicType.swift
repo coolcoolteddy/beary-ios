@@ -121,7 +121,7 @@ enum BearyDynamicType {
 //   buttonRegularFont / buttonSmallFont / heroNameFont /
 //   smallSemiboldFont），
 //   均为 scaled；设置页 12 处迁入。
-// 数值角色已于 2026-11-04 定版（12 semibold scaled，见 numberFont），
+// 数值角色已于 2026-11-04 定版（13 semibold scaled，见 numberFont），
 // 此前混用的 11 regular / 12 bold / 13 semibold 按页分批迁入本入口。
 // diaryBodyFont（正文）与 cardTitleFont（卡片标题）本身已是按角色命名，
 // 直接列入语义清单，不重复造入口。
