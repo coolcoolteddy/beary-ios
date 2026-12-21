@@ -1566,13 +1566,11 @@ final class BearyPlusPageViewController: UIViewController {
         return nil
     }
 
-    /// 到期日文案（年月日，跟系统语言走；中文「2027年1月5日」）。
+    /// 到期日文案（年月日，跟 App 语言档走；中文「2027年1月5日」）。
     private func expiryDateText(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.timeZone = TimeZone.current
-        formatter.setLocalizedDateFormatFromTemplate("yMMMd")
-        return formatter.string(from: date)
+        BearyLocalizedDate.formatter(
+            template: "yMMMd", zhFormat: "yyyy年M月d日", timeZone: TimeZone.current
+        ).string(from: date)
     }
 
     /// 进页已开通时刷一次权益快照（缓存可能还是冷启动旧值，

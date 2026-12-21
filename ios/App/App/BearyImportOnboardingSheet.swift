@@ -108,8 +108,14 @@ enum BearyImportOnboarding {
         let vc = BearyFeedbackViewController(
             prefillText: NSLocalizedString("onboarding.import.contact_prefill", comment: ""),
             isSuggestion: true)
-        vc.modalPresentationStyle = .fullScreen
-        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        // 与设置路同形：全屏＋左缘右滑返回，有内容时拒绝滑走（UI133 N42）。
+        bearyAttachFullscreenEdgeDismiss(to: vc) { edgeDismiss in
+            edgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
+                guard let vc = vc else { return true }
+                guard vc.guardZipInFlightForExit() else { return false }
+                return !vc.hasFeedbackContent
+            }
+        }
         presenter.present(vc, animated: BearyMotion.animated(true))
     }
 }

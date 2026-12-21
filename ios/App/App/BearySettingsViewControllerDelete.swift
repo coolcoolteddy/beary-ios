@@ -95,6 +95,7 @@ extension BearySettingsViewController {
                              placeholder: NSLocalizedString("login.email.code_placeholder", comment: ""),
                              initialText: nil,
                              keyboardType: .numberPad,
+                             textContentType: .oneTimeCode,
                              emptyTextMessage: NSLocalizedString("login.email.empty_code", comment: "")) { [weak self] text in
             let code = text.trimmed
             guard code.count == 6, code.allSatisfy({ $0.isNumber }) else {

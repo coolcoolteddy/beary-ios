@@ -46,6 +46,7 @@ enum BearySearchField {
         ])
         field.returnKeyType = .search
         field.autocorrectionType = .no
+        field.autocapitalizationType = .none
         field.contentVerticalAlignment = .center
         field.delegate = delegate
         field.addTarget(changeTarget, action: changeAction, for: .editingChanged)
