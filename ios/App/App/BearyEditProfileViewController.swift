@@ -430,7 +430,18 @@ class BearyEditProfileViewController: UIViewController {
             } else if let avatarURLValue = BearyImageURLs.avatarURL(avatarPath) {
                 applyAvatarFrame(isDefaultAvatar: false)
                 setAnimatedAvatar(slug: nil)
-                avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil)
+                // N91：远程加载失败落默认黄脸，与空路径同口径，不留空白圆。
+                avatarImageView.bearySetImage(url: avatarURLValue, placeholder: nil, onFailure: { [weak self] _ in
+                    guard let self = self else { return }
+                    self.applyAvatarFrame(isDefaultAvatar: true)
+                    self.avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
+                    self.setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
+                })
+            } else {
+                // N91：路径非空但解码失败/URL 被拒，同样落默认黄脸。
+                applyAvatarFrame(isDefaultAvatar: true)
+                avatarImageView.image = BearyWinkfoldAvatars.defaultImage(accountId: BearyAvatarLocal.accountId)
+                setAnimatedAvatar(slug: BearyWinkfoldAvatars.defaultSlug(accountId: BearyAvatarLocal.accountId))
             }
         } else {
             applyAvatarFrame(isDefaultAvatar: true)

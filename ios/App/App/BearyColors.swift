@@ -598,6 +598,75 @@ extension StringProtocol {
     var trimmedWhitespace: String {
         trimmingCharacters(in: .whitespaces)
     }
+
+    /// 去空白后非空才有值：服务端/同步字段空串与纯空白同等对待，
+    /// 显示回退与入库过滤统一走这里，不再各写 isEmpty 漏纯空格。
+    /// 只用于显示/边界判断，不写回同步原值。
+    var nonBlank: String? {
+        let t = trimmed
+        return t.isEmpty ? nil : t
+    }
+}
+
+extension String {
+    /// 标签归一唯一入口：去空白、剥开头 #、1–20 字，不合格回 nil。
+    /// 本地新建/导入/MCP 入库与卡面显示共用，脏标签不显「##」chip。
+    var normalizedTag: String? {
+        let t = trimmed
+            .replacingOccurrences(of: "^#+", with: "", options: .regularExpression)
+            .trimmed
+        guard !t.isEmpty, t.count <= 20 else { return nil }
+        return t
+    }
+}
+
+extension Array where Element == String {
+    /// 标签列归一：逐个 normalizedTag 后按小写去重（保首现序与原大小写）。
+    var normalizedTags: [String] {
+        var seen = Set<String>()
+        return compactMap { $0.normalizedTag }.filter { seen.insert($0.lowercased()).inserted }
+    }
+}
+
+extension Optional where Wrapped == String {
+    /// 可选串的 nonBlank：nil/空串/纯空白一律回 nil。
+    var nonBlank: String? { self?.nonBlank }
+}
+
+extension Double {
+    /// 秒→毫秒安全换算：非有限/负数归 0，上限钳到 2100 年毫秒。
+    var clampedMsFromSeconds: Int64 {
+        guard isFinite else { return 0 }
+        return Int64(min(max(self * 1000, 0), 4_102_444_800_000))
+    }
+
+    /// Double→Int64 安全换算：非有限/超域回 nil。
+    var safeInt64: Int64? {
+        guard isFinite, self >= Double(Int64.min), self < Double(Int64.max) else { return nil }
+        return Int64(self)
+    }
+}
+
+extension Int64 {
+    /// 秒级时间戳放大到毫秒：<=0 回 nil（无效），秒级才 ×1000 不溢出。
+    var normalizedMsFromSecondsIfNeeded: Int64? {
+        guard self > 0 else { return nil }
+        return self < 100_000_000_000 ? self * 1000 : self
+    }
+}
+
+extension Int {
+    /// 饱和加减：外部计数（服务端/同步）极值下乐观 ±1 不崩。
+    func saturatingAdd(_ other: Int) -> Int {
+        let (v, overflow) = addingReportingOverflow(other)
+        return overflow ? (other >= 0 ? Int.max : Int.min) : v
+    }
+
+    /// 饱和减：外部计数极值乐观减一不溢出崩（钳在 Int.min）。
+    func saturatingSubtract(_ other: Int) -> Int {
+        let (v, overflow) = subtractingReportingOverflow(other)
+        return overflow ? (other >= 0 ? Int.min : Int.max) : v
+    }
 }
 
 extension UserDefaults {

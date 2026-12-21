@@ -160,9 +160,8 @@ final class BearyLANSyncSectionController: NSObject {
     /// 左滑取消配对不变。没配对过就不出行（组里只剩开关＋配对）。
     private func makeDeviceRows() -> [UIView] {
         viewModel.pairedDevices.map { device in
-            let name = device.peerDeviceName?.isEmpty == false
-                ? device.peerDeviceName!
-                : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+            let name = device.peerDeviceName.nonBlank
+                ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
             let online = viewModel.onlinePeerIDs.contains(device.peerDeviceId)
             let row = BearyLANDeviceRowView(
                 deviceName: name,
@@ -415,9 +414,8 @@ final class BearyLANSyncSectionController: NSObject {
             }
             return
         }
-        let name = request.peerDeviceName.isEmpty
-            ? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
-            : request.peerDeviceName
+        let name = request.peerDeviceName.nonBlank
+            ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
         BearyConfirmSheet.show(
             from: hostViewController ?? UIViewController(),
             title: NSLocalizedString("settings.lan_sync.same_account_confirm_title", comment: ""),
@@ -480,9 +478,8 @@ final class BearyLANSyncSectionController: NSObject {
     /// the sheet counts as not now. When this page is not in the
     /// foreground the question is skipped and a toast is shown instead.
     private func askAutoSync(result: BearyLANPairingResult, attempts: Int) {
-        let name = result.peerDeviceName?.isEmpty == false
-            ? result.peerDeviceName!
-            : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+        let name = result.peerDeviceName.nonBlank
+            ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
         guard isPageVisible, hostViewController?.viewIfLoaded?.window != nil else {
             BearyToast.show(
                 in: hostViewController?.view ?? UIView(),
@@ -612,9 +609,8 @@ final class BearyLANSyncSectionController: NSObject {
             guard let self else { return }
             switch event {
             case .paired(let deviceName):
-                let name = deviceName?.isEmpty == false
-                    ? deviceName!
-                    : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                let name = deviceName.nonBlank
+                    ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
                 // 开关关着也能配对，但配完不会自动同步：明说，别让用户
                 // 以为配完就已经在同步。
                 let pairedKey = BearyLANSyncEnabled.isEnabled
@@ -644,9 +640,8 @@ final class BearyLANSyncSectionController: NSObject {
     }
 
     private func confirmUnpair(device: BearyLANPairedDevice) {
-        let name = device.peerDeviceName?.isEmpty == false
-            ? device.peerDeviceName!
-            : NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+        let name = device.peerDeviceName.nonBlank
+            ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
         BearyConfirmSheet.show(
             from: hostViewController ?? UIViewController(),
             title: String(
@@ -1159,7 +1154,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                 statusLabel.isHidden = false
                 statusLabel.text = String(
                     format: NSLocalizedString("settings.lan_sync.pair_found_device", comment: ""),
-                    selected.deviceName ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
+                    selected.deviceName.nonBlank ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
                 )
             } else if endpoints.count > 1 {
                 statusLabel.isHidden = false
@@ -1228,7 +1223,7 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         endpointStack.isHidden = endpoints.count <= 1
         guard endpoints.count > 1 else { return }
         for endpoint in endpoints {
-            let name = endpoint.deviceName
+            let name = endpoint.deviceName.nonBlank
                 ?? NSLocalizedString("settings.lan_sync.unknown_device", comment: "")
             let isSelected = viewModel.selectedJoinEndpoint == endpoint
             let row = bearySettingsTappableRow(

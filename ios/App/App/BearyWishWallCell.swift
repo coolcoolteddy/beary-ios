@@ -188,7 +188,7 @@ final class BearyWishWallCell: UITableViewCell {
 
     /// tableWidth：列表宽（cell 满宽），用来算详情是否溢出 3 行。
     func configure(with wish: BearyWish, isExpanded: Bool, isVoteBusy: Bool, tableWidth: CGFloat) {
-        titleLabel.text = wish.title
+        titleLabel.text = wish.title.nonBlank ?? wish.detail.nonBlank ?? NSLocalizedString("wishwall.anonymous", comment: "")
         // 自己的愿望不给举报／拉黑入口（认不出时服务端兜底拦自举报）。
         moreButton.isHidden = wish.isMine
 
@@ -197,14 +197,14 @@ final class BearyWishWallCell: UITableViewCell {
             resultLabel.isHidden = false
             resultLabel.text = String(
                 format: NSLocalizedString("wishwall.done_result_format", comment: ""),
-                wish.upCount, wish.downCount, signedNet(wish.netVotes)
+                max(0, wish.upCount), max(0, wish.downCount), signedNet(wish.netVotes)
             )
         } else {
             resultLabel.isHidden = true
             resultLabel.text = nil
         }
 
-        if let detail = wish.detail, !detail.isEmpty {
+        if let detail = wish.detail.nonBlank, wish.title.nonBlank != nil {
             detailLabel.isHidden = false
             detailLabel.text = detail
             detailLabel.numberOfLines = isExpanded ? 0 : Self.detailMaxLines
@@ -214,15 +214,16 @@ final class BearyWishWallCell: UITableViewCell {
         }
         // 溢出判定（网页版 scrollHeight 对比同款）：详情放得下 3 行就不出展开钮。
         let textWidth = tableWidth - Self.cardMargin * 2 - Self.cardPadding * 2
-        expandButton.isHidden = !detailOverflows(wish.detail, textWidth: textWidth)
+        expandButton.isHidden = wish.title.nonBlank == nil || !detailOverflows(wish.detail.nonBlank, textWidth: textWidth)
         expandButton.setTitle(
             NSLocalizedString(isExpanded ? "wishwall.collapse" : "wishwall.expand", comment: ""),
             for: .normal
         )
 
-        let date = Date(millisecondsSince1970: wish.createdAt)
-        metaLabel.text = NSLocalizedString("wishwall.anonymous", comment: "")
-            + " · " + BearyLocalizedDate.yearMonthDayTimeString(from: date)
+        metaLabel.text = wish.createdAt > 0
+            ? NSLocalizedString("wishwall.anonymous", comment: "")
+                + " · " + BearyLocalizedDate.yearMonthDayTimeString(from: Date(millisecondsSince1970: wish.createdAt))
+            : NSLocalizedString("wishwall.anonymous", comment: "")
 
         // done 态无投票行（网页版同款）；投票行只在未完成时出现。
         let showVoteRow = !wish.isDone
@@ -230,8 +231,8 @@ final class BearyWishWallCell: UITableViewCell {
         downButton.isHidden = !showVoteRow
         netLabel.isHidden = !showVoteRow
         if showVoteRow {
-            upButton.setTitle(String(format: NSLocalizedString("wishwall.upvote_format", comment: ""), wish.upCount), for: .normal)
-            downButton.setTitle(String(format: NSLocalizedString("wishwall.downvote_format", comment: ""), wish.downCount), for: .normal)
+            upButton.setTitle(String(format: NSLocalizedString("wishwall.upvote_format", comment: ""), max(0, wish.upCount)), for: .normal)
+            downButton.setTitle(String(format: NSLocalizedString("wishwall.downvote_format", comment: ""), max(0, wish.downCount)), for: .normal)
             upButton.applyVoteSelected(wish.myVote == 1)
             downButton.applyVoteSelected(wish.myVote == -1)
             upButton.accessibilityTraits = wish.myVote == 1 ? [.button, .selected] : [.button]

@@ -79,7 +79,7 @@ struct BearyLANDiscoveryResponse: Decodable {
     /// must be present, and every kept key must be exactly 32 bytes.
     /// Only the current and previous epochs are kept.
     func bundle() -> BearyLANDiscoveryKeyBundle? {
-        guard ok != false, let epoch, let keys else { return nil }
+        guard ok != false, let epoch, epoch >= 1, let keys else { return nil }
         var byEpoch: [Int: Data] = [:]
         for entry in keys {
             guard let entryEpoch = entry.epoch,

@@ -731,7 +731,7 @@ final class BearyQuoteCardView: UIView {
         // 审计-广场：注释原写“圆角 7”与代码 8 不一致，只改注释统一为 8，
         // 圆角数值不动（圆角属样式 token，须对照表定版后才能改）。
         // 条带宽按 flex:1 在布局时分配（见 layoutSubviews），不封顶；超出横向滚动。
-        let keys = images.filter { !$0.isEmpty }
+        let keys = Array(images.filter { $0.nonBlank != nil }.prefix(9))
         if keys.isEmpty || allowThumbs == false {
             thumbsScrollView.isHidden = true
             thumbsHeightConstraint?.constant = 0

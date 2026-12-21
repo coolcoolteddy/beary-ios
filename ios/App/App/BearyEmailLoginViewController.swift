@@ -774,7 +774,7 @@ final class BearyEmailLoginViewController: UIViewController {
                         strongSelf.onLoggedIn?(nil)
                         BearySoundPlayer.play(.loginChime)
                     } else {
-                        strongSelf.showError(resp.message ?? resp.error ?? NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
+                        strongSelf.showError(resp.message.nonBlank ?? resp.error.nonBlank ?? NSLocalizedString("login.email.verify_failed", comment: ""), field: .code)
                     }
                 case .failure(.cancelled):
                     break
@@ -830,12 +830,12 @@ final class BearyEmailLoginViewController: UIViewController {
                         strongSelf.didConclude = true
                         strongSelf.onLoggedIn?(nil)
                     } else {
-                        strongSelf.showError(resp.message ?? resp.error ?? NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
+                        strongSelf.showError(resp.message.nonBlank ?? resp.error.nonBlank ?? NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
                     }
                 case .failure(.cancelled):
                     break
                 case .failure(.server(let message, _)):
-                    strongSelf.showError(message.isEmpty ? NSLocalizedString("login.password.incorrect", comment: "") : message, field: .password)
+                    strongSelf.showError(message.nonBlank ?? NSLocalizedString("login.password.incorrect", comment: ""), field: .password)
                 case .failure(.network):
                     strongSelf.showError(NSLocalizedString("common.network_unstable", comment: ""), field: .password)
                 case .failure:
@@ -872,6 +872,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
     /// 字段级错误：只标对应框下方的红字＋红边，其余框清掉。
     private func showError(_ message: String, field: Field) {
+        let message = message.nonBlank ?? NSLocalizedString("common.network_unstable", comment: "")
         BearyHaptics.rejectionWarning()
         clearErrors()
         switch field {

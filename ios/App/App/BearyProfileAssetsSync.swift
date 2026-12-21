@@ -317,7 +317,7 @@ struct BearyAnnotationAnchor: Codable, Equatable {
     /// 全失效回 nil。
     func resolve(in text: String) -> NSRange? {
         let ns = text as NSString
-        guard !selectedText.isEmpty, ns.length > 0 else { return nil }
+        guard !selectedText.isEmpty, ns.length > 0, paragraphIndex >= 0, startOffset >= 0 else { return nil }
         let paragraphs = Self.paragraphRanges(in: ns)
         let selectedLength = (selectedText as NSString).length
 
@@ -325,12 +325,14 @@ struct BearyAnnotationAnchor: Codable, Equatable {
         let fingerprintMatches = paragraphs.enumerated().filter {
             Self.fingerprint(of: ns.substring(with: $0.element)) == paragraphFingerprint
         }
+        let clampedParagraphIndex = min(paragraphIndex, paragraphs.count)
         if let match = fingerprintMatches.min(by: {
-            abs($0.offset - paragraphIndex) < abs($1.offset - paragraphIndex)
+            abs($0.offset - clampedParagraphIndex) < abs($1.offset - clampedParagraphIndex)
         }) {
             let candidate = NSRange(
                 location: match.element.location + startOffset, length: selectedLength)
-            if candidate.location + candidate.length <= ns.length,
+            if candidate.location >= 0, candidate.location <= ns.length,
+               candidate.length <= ns.length - candidate.location,
                ns.substring(with: candidate) == selectedText {
                 return candidate
             }
@@ -358,7 +360,7 @@ struct BearyAnnotationAnchor: Codable, Equatable {
                 $0.offset == paragraphIndexOfFound
             }
             if sameParagraph { score += 64 }
-            score -= abs(paragraphIndexOfFound - paragraphIndex)
+            score -= abs(paragraphIndexOfFound - clampedParagraphIndex)
             if best == nil || score > best!.score {
                 best = (found, score, sameParagraph || context >= 3)
             }
@@ -1495,10 +1497,10 @@ enum BearyExportCollections {
             // D24：导入本时间戳（秒）入库前钳，未来本不永久胜出。
             var imported = imported
             imported.createdAt = Double(BearyClockClamp.clampMs(
-                Int64(imported.createdAt * 1000), kind: "book",
+                imported.createdAt.clampedMsFromSeconds, kind: "book",
                 id: imported.id, field: "createdAt")) / 1000
             imported.updatedAt = Double(BearyClockClamp.clampMs(
-                Int64(imported.updatedAt * 1000), kind: "book",
+                imported.updatedAt.clampedMsFromSeconds, kind: "book",
                 id: imported.id, field: "updatedAt")) / 1000
             let coverData = payload.bookCoverImageData[imported.id]
                 .flatMap { Data(base64Encoded: $0) }

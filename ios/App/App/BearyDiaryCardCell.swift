@@ -1254,7 +1254,7 @@ extension BearyDiaryCardCell {
         let hasTitle = !(entry.title ?? "").trimmed.isEmpty
         let hasQuote = entry.quote != nil || entry.quoteId != nil
         let hasLocation = !(entry.locationName ?? "").isEmpty || !(entry.locationDistrict ?? "").isEmpty
-        let hasTags = !(entry.tags ?? []).isEmpty
+        let hasTags = !(entry.tags?.normalizedTags ?? []).isEmpty
 
         var height: CGFloat = (mode == .profile && firstRow) ? 30 : 16  // 顶距（个人页首卡 30）
         if mode == .profile && entry.isPinned { height += BearyDynamicType.captionSemiboldFont().lineHeight + 10 } // 置顶行行高 + 间距 10

@@ -177,11 +177,11 @@ enum BearyEmoteOrder {
             if itemKey == key {
                 found = true
                 if added {
-                    item.count = (item.count ?? 0) + 1
+                    item.count = max(0, item.count ?? 0).saturatingAdd(1)
                     item.mine = true
                     out.append(item)
                 } else {
-                    let next = (item.count ?? 0) - 1
+                    let next = max(0, item.count ?? 0).saturatingSubtract(1)
                     if next > 0 {
                         item.count = next
                         item.mine = false
@@ -352,11 +352,11 @@ final class BearyEmoteSerialSubmitter {
             if itemKey == key {
                 found = true
                 if mine {
-                    item.count = (item.count ?? 0) + 1
+                    item.count = max(0, item.count ?? 0).saturatingAdd(1)
                     item.mine = true
                     out.append(item)
                 } else {
-                    let next = (item.count ?? 0) - 1
+                    let next = max(0, item.count ?? 0).saturatingSubtract(1)
                     if next > 0 {
                         item.count = next
                         item.mine = false
@@ -777,9 +777,9 @@ extension BearyAPI {
             }
             let temp: Int?
             if let t = json["temp"] as? Int {
-                temp = t
-            } else if let t = json["temp"] as? Double {
-                temp = Int(t.rounded())
+                temp = BearyText.validatedTemperatureC(t)
+            } else if let t = json["temp"] as? Double, t.isFinite {
+                temp = BearyText.validatedTemperatureC(Int(t.rounded()))
             } else {
                 temp = nil
             }

@@ -52,14 +52,16 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
         scrollContentView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(scrollContentView)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.text = announcement.title
+        titleLabel.text = announcement.title.nonBlank
+        titleLabel.isHidden = announcement.title.nonBlank == nil
         // 公告标题是内容本身，保留 15 semibold 墨色小标题（去大标题例外）。
         BearySheetChrome.configureConsequenceTitle(titleLabel)
         titleLabel.numberOfLines = 0
         scrollContentView.addSubview(titleLabel)
 
         bodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        bodyLabel.text = announcement.content
+        bodyLabel.text = announcement.content.nonBlank
+        bodyLabel.isHidden = announcement.content.nonBlank == nil
         bodyLabel.font = BearyDynamicType.secondaryFont()
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.textColor = BearyColors.gray

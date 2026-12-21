@@ -387,7 +387,7 @@ extension BearyDetailViewController {
             contentStack.accessibilityTraits = .button
             contentStack.accessibilityLabel = String(
                 format: NSLocalizedString("attachment.preview.accessibility_label", comment: ""),
-                item.fileName,
+                item.displayName,
                 BearyStorageMeter.formatted(bytes: Int64(item.size))
             )
             contentStack.onActivate = { [weak self] in
@@ -399,7 +399,7 @@ extension BearyDetailViewController {
             icon.widthAnchor.constraint(equalToConstant: 20).isActive = true
             icon.heightAnchor.constraint(equalToConstant: 20).isActive = true
             let nameLabel = UILabel()
-            nameLabel.text = item.fileName
+            nameLabel.text = item.displayName
             nameLabel.font = BearyDynamicType.diaryBodyFont()
             nameLabel.adjustsFontForContentSizeCategory = true
             nameLabel.textColor = BearyColors.ink
@@ -424,7 +424,7 @@ extension BearyDetailViewController {
                     iconName: "icon_close", pointSize: 15, tintColor: BearyColors.gray,
                     accessibilityLabel: String(
                         format: NSLocalizedString("attachment.delete.accessibility_label", comment: ""),
-                        item.fileName
+                        item.displayName
                     ))
                 removeButton.tag = index
                 removeButton.addTarget(self, action: #selector(detailAttachmentDeleteTapped(_:)), for: .touchUpInside)
@@ -461,7 +461,7 @@ extension BearyDetailViewController {
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("attachment.delete_confirm_title", comment: ""),
-            message: item.fileName,
+            message: item.displayName,
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("attachment.delete", comment: ""), style: .destructive) { [weak self] in
                     guard let self = self else { return }
@@ -608,7 +608,7 @@ extension BearyDetailViewController {
             detailTagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        guard let tags = entry.tags, !tags.isEmpty else {
+        guard let tags = entry.tags?.normalizedTags, !tags.isEmpty else {
             detailTagsScrollView.isHidden = true
             detailTagsScrollViewHeightConstraint.isActive = false
             bodyStack.setCustomSpacing(0, after: detailTagsScrollView)

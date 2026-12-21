@@ -346,7 +346,7 @@ final class BearyTimelineCell: UITableViewCell {
         view.onCellTapped = { [weak self] index, frame, thumbnail in
             guard let self = self, let entry = self.currentEntry else { return }
             // 与 didTapThumb 同口径重算 keys（去空、去内联图），下标才对得上。
-            let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+            let keys = (entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
             guard index >= 0 && index < keys.count else { return }
             // 日记上锁：九宫格点格先验锁，泡沫消散后才开灯箱。
             self.guardLockAccessThen { [weak self] in
@@ -850,7 +850,7 @@ final class BearyTimelineCell: UITableViewCell {
             timelineTagsStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        guard let tags = entry.tags, !tags.isEmpty else {
+        guard let tags = entry.tags?.normalizedTags, !tags.isEmpty else {
             timelineTagsScrollView.isHidden = true
             timelineTagsScrollViewHeightConstraint.isActive = false
             cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
@@ -1009,14 +1009,14 @@ final class BearyTimelineCell: UITableViewCell {
             // rain/snow/cloudy 再查名、取图，整组不因原 key 查不到名消失。
             // 显隐以归一化后的图标／天气名为准；只有气温（无天气 key 或
             // 图标取不到）时气温单独显，图标藏起不占宽。
-            let weatherKey = entry.weather?.isEmpty == false ? entry.weather : nil
+            let weatherKey = entry.weather.nonBlank
             let weatherName = weatherKey.flatMap {
                 BearyText.weatherNames[BearyText.weatherStaticKey(for: $0)]
             }
             let weatherImage = weatherKey.flatMap {
                 BearyIconImages.image(named: "icon_wx_\(BearyText.weatherStaticKey(for: $0))", pointSize: 14)
             }
-            weatherLabel.text = entry.temperatureC.map { "\($0)°" } ?? weatherName
+            weatherLabel.text = BearyText.validatedTemperatureC(entry.temperatureC).map { "\($0)°" } ?? weatherName
             weatherLabel.isHidden = weatherLabel.text == nil
             metaWeatherIconView.image = weatherImage
             metaWeatherIconView.isHidden = weatherImage == nil
@@ -1107,7 +1107,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardStackReference?.setCustomSpacing(videoPlayerView.isHidden ? 0 : 12, after: videoPlayerView)
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
-        let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+        let imageKeys = Array((entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }.prefix(9))
         resetImageStripPinch()
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
@@ -1188,7 +1188,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 实况覆盖层＋长按播放（上锁未揭示不挂：泡沫下不播不漏角标；
             // 多选入口凭覆盖层避让，见 BearyBatchSelect）。
             let lockedNow = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
-            if let liveKey = entry.liveVideos?[key], !liveKey.isEmpty, !lockedNow {
+            if let liveKey = entry.liveVideos?[key].nonBlank, !lockedNow {
                 let liveView = BearyLivePhotoView(contentMode: (useCarousel || fitSingle) ? .aspectFit : .aspectFill)
                 imageView.addSubview(liveView)
                 NSLayoutConstraint.activate([
@@ -1634,7 +1634,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// （去空、去内联图）重算，复用后不残留跨条目回调。
     private func openThumb(at index: Int, sourceView: UIImageView) {
         guard let entry = currentEntry else { return }
-        let keys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
+        let keys = (entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         guard index >= 0 && index < keys.count else { return }
         // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
         let frame = sourceView.convert(sourceView.bounds, to: nil)

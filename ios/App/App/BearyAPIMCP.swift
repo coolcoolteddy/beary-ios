@@ -203,11 +203,11 @@ struct MCPCallItem: Decodable {
         tool = try container.decodeIfPresent(String.self, forKey: .tool)
         status = try container.decodeIfPresent(String.self, forKey: .status)
         if let ms = (try? container.decodeIfPresent(Int64.self, forKey: .time)) ?? nil {
-            time = ms < 100_000_000_000 ? ms * 1000 : ms
+            time = ms.normalizedMsFromSecondsIfNeeded
         } else if let text = (try? container.decodeIfPresent(String.self, forKey: .time)) ?? nil {
             time = Self.parseTime(text)
         } else if let ms = (try? container.decodeIfPresent(Int64.self, forKey: .createdAt)) ?? nil {
-            time = ms < 100_000_000_000 ? ms * 1000 : ms
+            time = ms.normalizedMsFromSecondsIfNeeded
         } else {
             time = nil
         }
@@ -215,7 +215,7 @@ struct MCPCallItem: Decodable {
 
     private static func parseTime(_ text: String) -> Int64? {
         if let number = Int64(text) {
-            return number < 100_000_000_000 ? number * 1000 : number
+            return number.normalizedMsFromSecondsIfNeeded
         }
         guard let date = BearyFormatters.iso8601Date(from: text, fractionalSeconds: true) else {
             return nil

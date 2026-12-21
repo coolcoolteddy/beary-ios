@@ -499,7 +499,7 @@ extension BearyTimelineViewController {
         // P1-8：先于模型/分区处理加计数——即使模型里已无该篇而走下方
         // refreshAfterDetailChange 回落，删帖成功进回收站的事实不变；
         // 回落的首拉成功后 trashCountValue 会被服务端值覆盖校准，不会累加。
-        trashCountValue += 1
+        trashCountValue = max(0, trashCountValue).saturatingAdd(1)
         let oldSections = currentSections()
         var occurrences: [(section: Int, row: Int)] = []
         for (section, sec) in oldSections.enumerated() {
@@ -638,11 +638,11 @@ extension BearyTimelineViewController {
                 }
             }
             if removal.countsDecremented, var counts = countsValue {
-                counts.total = (counts.total ?? 0) + 1
+                counts.total = max(0, counts.total ?? 0).saturatingAdd(1)
                 if entry.isPublic == true {
-                    counts.pub = (counts.pub ?? 0) + 1
+                    counts.pub = max(0, counts.pub ?? 0).saturatingAdd(1)
                 } else {
-                    counts.priv = (counts.priv ?? 0) + 1
+                    counts.priv = max(0, counts.priv ?? 0).saturatingAdd(1)
                 }
                 countsValue = counts
                 updateCountsLabel()
@@ -770,11 +770,11 @@ extension BearyTimelineViewController {
             }
         }
         if var counts = countsValue {
-            counts.total = (counts.total ?? 0) + 1
+            counts.total = max(0, counts.total ?? 0).saturatingAdd(1)
             if entry.isPublic == true {
-                counts.pub = (counts.pub ?? 0) + 1
+                counts.pub = max(0, counts.pub ?? 0).saturatingAdd(1)
             } else {
-                counts.priv = (counts.priv ?? 0) + 1
+                counts.priv = max(0, counts.priv ?? 0).saturatingAdd(1)
             }
             countsValue = counts
             updateCountsLabel()
@@ -878,11 +878,11 @@ extension BearyTimelineViewController {
         let newPublic = entry.isPublic == true
         if oldPublic != newPublic, var counts = countsValue {
             if newPublic {
-                counts.pub = (counts.pub ?? 0) + 1
+                counts.pub = max(0, counts.pub ?? 0).saturatingAdd(1)
                 counts.priv = max(0, (counts.priv ?? 0) - 1)
             } else {
                 counts.pub = max(0, (counts.pub ?? 0) - 1)
-                counts.priv = (counts.priv ?? 0) + 1
+                counts.priv = max(0, counts.priv ?? 0).saturatingAdd(1)
             }
             countsValue = counts
             updateCountsLabel()

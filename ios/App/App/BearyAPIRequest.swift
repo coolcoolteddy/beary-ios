@@ -170,7 +170,7 @@ extension BearyAPI {
             if status == 401 { completion(.failure(.unauthorized)); return }
             if status == 404 { completion(.failure(.notFound)); return }
             if !(200...299).contains(status) {
-                if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error {
+                if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error.nonBlank {
                     completion(.failure(.server(code, status))); return
                 }
                 completion(.failure(.http(status, self.errorSnippet(from: data)))); return
@@ -263,14 +263,14 @@ extension BearyAPI {
         if status == 401 {
             if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data),
                let reason = eb.reason, !reason.isEmpty {
-                completion(.failure(.authFailure(reason: reason, message: eb.message)))
+                completion(.failure(.authFailure(reason: reason, message: eb.message.nonBlank)))
             } else {
                 completion(.success(nil))
             }
             return
         }
         guard (200...299).contains(status), let data = data else {
-            if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error {
+            if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error.nonBlank {
                 completion(.failure(.server(code, status)))
             } else {
                 completion(.failure(.http(status, self.errorSnippet(from: data))))
@@ -305,7 +305,7 @@ extension BearyAPI {
             if let e = error { completion(.failure(.network(e))); return }
             if status == 401 { completion(.success(())); return }
             if !(200...299).contains(status) {
-                if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error {
+                if let data = data, let eb = try? self.decoder.decode(ServerErrorBody.self, from: data), let code = eb.error.nonBlank {
                     completion(.failure(.server(code, status))); return
                 }
                 completion(.failure(.http(status, self.errorSnippet(from: data)))); return
@@ -389,7 +389,7 @@ extension BearyAPI {
                     completion(.success(transform(self, resp)))
                     return
                 }
-                let message = resp.message ?? resp.error ?? fallback
+                let message = resp.message.nonBlank ?? resp.error.nonBlank ?? fallback
                 completion(.failure(.server(message, nil)))
                 return
             }
@@ -435,10 +435,10 @@ extension BearyAPI {
         if let data = data, let eb = try? decoder.decode(ServerErrorBody.self, from: data) {
             switch serverValue {
             case .codeFirst:
-                if let code = eb.error { return .server(code, status) }
+                if let code = eb.error.nonBlank { return .server(code, status) }
             case .messageFirst:
-                if let message = eb.message, !message.isEmpty { return .server(message, nil) }
-                if let code = eb.error, !code.isEmpty { return .server(code, status) }
+                if let message = eb.message.nonBlank { return .server(message, nil) }
+                if let code = eb.error.nonBlank { return .server(code, status) }
             }
         }
         return .http(status, errorSnippet(from: data))

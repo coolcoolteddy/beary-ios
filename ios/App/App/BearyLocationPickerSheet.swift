@@ -394,7 +394,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
                 self.nearbyLoading = false
                 let items = response?.mapItems ?? []
                 let userLocation = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                let sorted = items.filter { $0.name != nil }.sorted { a, b in
+                let sorted = items.filter { $0.name.nonBlank != nil }.sorted { a, b in
                     let da = userLocation.distance(from: CLLocation(latitude: a.placemark.coordinate.latitude, longitude: a.placemark.coordinate.longitude))
                     let db = userLocation.distance(from: CLLocation(latitude: b.placemark.coordinate.latitude, longitude: b.placemark.coordinate.longitude))
                     return da < db
@@ -426,7 +426,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
                 guard let self = self, self.nearbyGeneration == generation else { return }
                 let items = response?.mapItems ?? []
                 let userLocation = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                let sorted = items.filter { $0.name != nil }.sorted { a, b in
+                let sorted = items.filter { $0.name.nonBlank != nil }.sorted { a, b in
                     let da = userLocation.distance(from: CLLocation(latitude: a.placemark.coordinate.latitude, longitude: a.placemark.coordinate.longitude))
                     let db = userLocation.distance(from: CLLocation(latitude: b.placemark.coordinate.latitude, longitude: b.placemark.coordinate.longitude))
                     return da < db
@@ -457,14 +457,14 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
             ]
         }
         if let current = currentLocation, !current.isEmpty {
-            currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(current.name ?? current.district ?? "")
+            currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(current.name.nonBlank ?? current.district.nonBlank ?? "")
             currentSublineLabel.text = currentSubline(for: current, isCurrentPosition: false)
             BearyMotion.setHidden(false, on: currentClearButton)
             currentNameTrailingToCard?.isActive = false
             currentNameTrailingToClear?.isActive = true
             BearyMotion.setHidden(false, on: currentCard)
         } else if let place = gpsPlace {
-            currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(place.name ?? place.district ?? "")
+            currentNameLabel.text = BearyLocationDisplay.dedupedAddressName(place.name.nonBlank ?? place.district.nonBlank ?? "")
             currentSublineLabel.text = currentSubline(for: place, isCurrentPosition: true)
             BearyMotion.setHidden(true, on: currentClearButton)
             currentNameTrailingToCard?.isActive = true
@@ -717,11 +717,11 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
             cell.detailTextLabel?.text = nil
             cell.accessibilityLabel = String(format: NSLocalizedString("location_picker.use_query_as_place", comment: ""), query)
         case .completion(let completion):
-            cell.textLabel?.text = completion.title
-            cell.detailTextLabel?.text = completion.subtitle.nilIfEmpty
-            cell.accessibilityLabel = completion.title + (completion.subtitle.isEmpty ? "" : "，" + completion.subtitle)
+            cell.textLabel?.text = completion.title.nonBlank ?? completion.subtitle.nonBlank
+            cell.detailTextLabel?.text = completion.title.nonBlank == nil ? nil : completion.subtitle.nonBlank
+            cell.accessibilityLabel = [completion.title.nonBlank, completion.subtitle.nonBlank].compactMap { $0 }.joined(separator: "，")
         case .nearby(let item):
-            cell.textLabel?.text = item.name
+            cell.textLabel?.text = item.name.nonBlank
             var parts: [String] = []
             if let user = userCoordinate {
                 let distance = CLLocation(latitude: user.latitude, longitude: user.longitude).distance(from: CLLocation(latitude: item.placemark.coordinate.latitude, longitude: item.placemark.coordinate.longitude))
@@ -732,7 +732,7 @@ extension BearyLocationPickerViewController: UITableViewDataSource, UITableViewD
             }
             let subline = parts.isEmpty ? nil : parts.joined(separator: " · ")
             cell.detailTextLabel?.text = subline
-            cell.accessibilityLabel = (item.name ?? "") + (subline == nil ? "" : "，" + subline!)
+            cell.accessibilityLabel = [item.name.nonBlank, subline].compactMap { $0 }.joined(separator: "，")
         }
         cell.textLabel?.font = BearyDynamicType.titleBoldFont()
         cell.textLabel?.adjustsFontForContentSizeCategory = true

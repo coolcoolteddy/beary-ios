@@ -637,7 +637,10 @@ enum BearyBackup {
         }
         func remapEntry(_ entry: Entry) -> Entry {
             var copy = entry
-            copy.images = entry.images?.map { keyMap[$0] ?? $0 }
+            copy.images = entry.images?.compactMap { ($0.nonBlank).map { keyMap[$0] ?? $0 }?.nonBlank }
+            copy.tags = entry.tags?.normalizedTags
+            if !BearyText.isValidWeatherKey(copy.weather) { copy.weather = nil }
+            copy.temperatureC = BearyText.validatedTemperatureC(copy.temperatureC)
             if let live = entry.liveVideos {
                 var mapped: [String: String] = [:]
                 for (still, liveKey) in live {
@@ -665,10 +668,12 @@ enum BearyBackup {
             if let id = entry.id, !id.isEmpty { existingById[id] = entry }
         }
         var restoredEntryIds = Set<String>()
-        for entry in payload.diaries {
+        for var entry in payload.diaries {
             guard shouldContinue() else { return report }
-            guard !entry.isArchived, let id = entry.id, !id.isEmpty,
-                  entry.createdAt != nil else {
+            // N112：createdAt 缺失/<=0 补恢复时刻保内容，不显 1970 分组。
+            if (entry.createdAt ?? 0) <= 0 { entry.createdAt = Date.nowMs }
+            if (entry.updatedAt ?? 0) <= 0 { entry.updatedAt = entry.createdAt }
+            guard !entry.isArchived, let id = entry.id, !id.isEmpty else {
                 report.failed += 1
                 continue
             }
@@ -712,7 +717,12 @@ enum BearyBackup {
                     try FileManager.default.removeItem(at: dest)
                 }
                 try FileManager.default.copyItem(at: source, to: dest)
-                attachmentsByEntry[ref.entryId, default: []].append(ref.item)
+                // N120：size 按拷贝后实测重写，不信任包内值。
+                var item = ref.item
+                if let measured = (try? FileManager.default.attributesOfItem(atPath: dest.path))?[.size] as? NSNumber {
+                    item.size = measured.intValue
+                }
+                attachmentsByEntry[ref.entryId, default: []].append(item)
                 report.attachments += 1
             } catch {
                 report.missingMedia += 1
@@ -771,6 +781,20 @@ enum BearyBackup {
         for draft in localDrafts { draftsById[draft.draftId] = draft }
         var winningDraftIds = Set<String>()
         for var draft in payload.drafts {
+            // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
+            if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
+                draft.updatedAt = Date().timeIntervalSince1970
+            }
+            if var attachments = draft.attachments {
+                for index in attachments.indices {
+                    if let ref = payload.draftFiles.first(where: { $0.kind == "draft-attachment" && $0.name == attachments[index].storedName }),
+                       let source = package.filesOnDisk[ref.path],
+                       let measured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber {
+                        attachments[index].size = measured.intValue
+                    }
+                }
+                draft.attachments = attachments
+            }
             if let local = draftsById[draft.draftId],
                local.updatedAt >= draft.updatedAt { continue }
             for index in draft.images.indices {
@@ -804,7 +828,10 @@ enum BearyBackup {
         var trashById: [String: TrashItem] = [:]
         for item in localTrash { trashById[item.id] = item }
         for var item in payload.trash where !item.isVaulted {
-            item.imageKeys = item.imageKeys?.map { keyMap[$0] ?? $0 }
+            item.imageKeys = item.imageKeys?.compactMap { ($0.nonBlank).map { keyMap[$0] ?? $0 }?.nonBlank }
+            if let days = item.daysLeft { item.daysLeft = max(0, days) }
+            if (item.createdAt ?? 1) <= 0 { item.createdAt = nil }
+            if (item.deletedAt ?? 1) <= 0 { item.deletedAt = nil }
             if let snapshot = item.entrySnapshot {
                 item.entrySnapshot = snapshot.isArchived ? nil : remapEntry(snapshot)
             }
@@ -823,8 +850,14 @@ enum BearyBackup {
         if let state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) {
             var templatesById: [String: BearyDiaryTemplate] = [:]
             for template in state.templates { templatesById[template.id] = template }
-            for template in payload.templates
+            for var template in payload.templates
             where !template.id.hasPrefix("preset-") {
+                // N107：空白名/正文模板不恢复，存 trimmed 值与本地口径一致。
+                guard let name = template.name.nonBlank, let body = template.body.nonBlank else { continue }
+                template.name = name
+                template.body = body
+                if !template.createdAt.isFinite || template.createdAt <= 0 { template.createdAt = Date().timeIntervalSince1970 }
+                if !template.updatedAt.isFinite || template.updatedAt < 0 { template.updatedAt = 0 }
                 if let local = templatesById[template.id],
                    max(local.updatedAt, local.createdAt)
                        >= max(template.updatedAt, template.createdAt) { continue }

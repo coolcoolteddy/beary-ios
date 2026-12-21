@@ -12,11 +12,7 @@ enum BearyTagPicker {
     /// 标签归一化（与后端 normalizeEntryTags 同口径）：去空白、去开头的 #、
     /// 1–20 字；不合格回 nil（调用方 toast，不静默截断）。
     static func normalizeTag(_ raw: String) -> String? {
-        let t = raw.trimmed
-            .replacingOccurrences(of: "^#+", with: "", options: .regularExpression)
-            .trimmed
-        guard !t.isEmpty, t.count <= 20 else { return nil }
-        return t
+        raw.normalizedTag
     }
 
     /// 从 presenter 弹出标签选择器（presenter 已 present 另一弹窗时跳过，不叠弹）。

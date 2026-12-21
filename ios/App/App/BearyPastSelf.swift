@@ -161,7 +161,7 @@ enum PastSelfLogic {
 
     /// 同一链的未撤回留话（createdAt 升序；同毫秒按 id 稳定）。
     static func liveChainMessages(_ messages: [PastSelfMessage], chainId: String) -> [PastSelfMessage] {
-        messages.filter { $0.chainId == chainId && $0.revokedAtMs == nil }.sorted {
+        messages.filter { $0.chainId == chainId && $0.revokedAtMs == nil && $0.body.nonBlank != nil }.sorted {
             if $0.createdAtMs != $1.createdAtMs { return $0.createdAtMs < $1.createdAtMs }
             return $0.id < $1.id
         }

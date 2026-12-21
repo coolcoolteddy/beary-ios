@@ -652,7 +652,7 @@ final class BearyWelcomeViewController: UIViewController {
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.concludeLoggedIn(nil)
                     } else {
-                        strongSelf.showGoogleError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.google_failed", comment: ""))
+                        strongSelf.showGoogleError(resp.message.nonBlank ?? resp.error.nonBlank ?? NSLocalizedString("login.welcome.google_failed", comment: ""))
                     }
                 case .failure(.cancelled):
                     break
@@ -829,7 +829,7 @@ final class BearyWelcomeViewController: UIViewController {
                         BearySoundPlayer.play(.loginChime)
                         strongSelf.concludeLoggedIn(nil)
                     } else {
-                        strongSelf.showAppleError(resp.message ?? resp.error ?? NSLocalizedString("login.welcome.apple_failed", comment: ""))
+                        strongSelf.showAppleError(resp.message.nonBlank ?? resp.error.nonBlank ?? NSLocalizedString("login.welcome.apple_failed", comment: ""))
                     }
                 case .failure(.cancelled):
                     break
@@ -883,7 +883,7 @@ extension BearyWelcomeViewController: ASAuthorizationControllerDelegate {
                             BearySoundPlayer.play(.loginChime)
                             strongSelf.concludeLoggedIn(nil)
                         } else {
-                            strongSelf.finishPasskey(error: resp.message ?? resp.error ?? NSLocalizedString("login.welcome.passkey_failed", comment: ""))
+                            strongSelf.finishPasskey(error: resp.message.nonBlank ?? resp.error.nonBlank ?? NSLocalizedString("login.welcome.passkey_failed", comment: ""))
                         }
                     case .failure(.cancelled):
                         strongSelf.finishPasskey(error: nil)

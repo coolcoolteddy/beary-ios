@@ -36,7 +36,7 @@ enum BearyAccountText {
 
     /// 毫秒转 ISO（网页导出 toMs + toISOString 同口径：秒级值先 ×1000）。
     static func isoString(ms: Int?) -> String? {
-        guard let value = ms, value != 0 else { return nil }
+        guard let value = ms, value > 0 else { return nil }
         let msValue = value < 1000000000000 ? value * 1000 : value
         let date = Date(millisecondsSince1970: msValue)
         return isoFormatter.string(from: date)
@@ -44,7 +44,7 @@ enum BearyAccountText {
 
     /// 网页 loadSessions 同款设备名回退：服务端 device 为空时按 UA 推断。
     static func deviceName(session: BearyAccountSession) -> String {
-        if let dev = session.device, !dev.isEmpty { return dev }
+        if let dev = session.device.nonBlank { return dev }
         let ua = session.ua ?? ""
         if ua.contains("iPhone") { return "iPhone" }
         if ua.contains("iPad") { return "iPad" }

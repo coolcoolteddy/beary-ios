@@ -34,6 +34,9 @@ struct BearyDiaryAttachment: Codable, Equatable {
     var contentHash: String? = nil
     /// 最后改动毫秒（同步 LWW；旧 meta 缺失，播种取文件 mtime）。
     var updatedAt: Int64? = nil
+
+    /// 显示名：fileName 空白时回退磁盘名，不显空白行（N103）。
+    var displayName: String { fileName.nonBlank ?? storedName.nonBlank ?? id }
 }
 
 enum BearyDiaryAttachmentStore {

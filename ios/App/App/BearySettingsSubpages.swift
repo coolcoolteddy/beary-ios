@@ -479,7 +479,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         lineRow.axis = .horizontal
         lineRow.spacing = BearySpace.sm
         lineRow.alignment = .center
-        let region = (session.region ?? "").isEmpty ? NSLocalizedString("settings.devices.unknown_region", comment: "") : (session.region ?? "")
+        let region = session.region.nonBlank ?? NSLocalizedString("settings.devices.unknown_region", comment: "")
         let meta = String(format: NSLocalizedString("settings.devices.last_active_format", comment: ""), region, BearyAccountText.dateTimeString(ms: session.lastActive))
         let metaLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
         metaLabel.text = meta

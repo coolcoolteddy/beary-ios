@@ -109,7 +109,7 @@ extension BearyComposerViewController {
         // PUT 虽经服务端 ownImages 去重不落库，但条里重复项本身即错，去重后
         // 回填幂等，重复调用也不再多项。
         var seenImageKeys = Set(imageItems.compactMap { $0.key })
-        for key in entry.images ?? [] {
+        for key in entry.images ?? [] where key.nonBlank != nil {
             // 内联图不进图片条（只进 inlineGifKeys，见上），否则条里会多一张静态图。
             guard BearyGIF.isInlineImageKey(key, content: entry.content ?? "", title: entry.title ?? "") == false else { continue }
             guard !seenImageKeys.contains(key) else { continue }
@@ -844,7 +844,7 @@ extension BearyComposerViewController {
                 // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
                 // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
                 // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
-                self.inlineGifKeys = draft.images.compactMap { $0.serverKey }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
+                self.inlineGifKeys = draft.images.compactMap { $0.serverKey.nonBlank }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
                 for key in self.inlineGifKeys { self.prefetchGIFFirstFrame(key: key) }
                 self.setBodyAttributedText(draft.content)
                 self.applyBodyLineHeight()
@@ -857,9 +857,9 @@ extension BearyComposerViewController {
                 }
                 // 109：草稿标题回填进新输入框。
                 self.setHeadlineText(draft.title)
-                self.selectedWeather = draft.weather
-                self.selectedTemperature = draft.temperature
-                self.selectedTags = draft.tags ?? []
+                self.selectedWeather = BearyText.isValidWeatherKey(draft.weather) ? draft.weather : nil
+                self.selectedTemperature = BearyText.validatedTemperatureC(draft.temperature)
+                self.selectedTags = (draft.tags ?? []).normalizedTags
                 // 草稿恢复先赋值后刷新：先刷新时天气还是旧值（nil），步进器与
                 // 天气 chip 会被刷成隐藏、随后赋值却不再刷新（与草稿箱打开路径一致）。
                 self.refreshSelectedChips()
@@ -885,11 +885,13 @@ extension BearyComposerViewController {
                 for img in draft.images {
                     // 内联图不进图片条（只进 inlineGifKeys，见上）。
                     guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
+                    // N119：空 serverKey 且无本地文件是无效项，跳过不堵保存；有本地文件按待传恢复。
+                    guard img.serverKey.nonBlank != nil || img.localFile != nil || img.originalFile != nil else { continue }
                     // 媒体迁移片4：旧版 failed 项（预上传失败态）有
                     // 本地文件即归一化为闲置——保存／发布时统一
                     // 组装；无本地文件才是真失败。
-                    let failed = img.state == .failed && img.localFile == nil && img.serverKey == nil
-                    let item = self.createImageItem(localImage: nil, key: img.serverKey, uploading: false, localFile: img.localFile, failed: failed)
+                    let failed = img.state == .failed && img.localFile == nil && img.serverKey.nonBlank == nil
+                    let item = self.createImageItem(localImage: nil, key: img.serverKey.nonBlank, uploading: false, localFile: img.localFile, failed: failed)
                     item.liveVideoKey = img.liveVideoKey
                     // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
                     // 视频已在服务端，不再读本地 mov）；pending/failed 项按
@@ -917,7 +919,7 @@ extension BearyComposerViewController {
                     }
                     self.insertImageItem(item)
                     // 只有 key 的老项（v1 迁移而来）走远程缩略图；有本地文件的项等后台解码后填图。
-                    if img.localFile == nil, let key = img.serverKey,
+                    if img.localFile == nil, let key = img.serverKey.nonBlank,
                        let url = BearyImageURLs.imageURL(key: key, thumb: true) {
                         item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
                     }
@@ -1386,15 +1388,15 @@ extension BearyComposerViewController {
         // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
         // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
         // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
-        inlineGifKeys = draft.images.compactMap { $0.serverKey }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
+        inlineGifKeys = draft.images.compactMap { $0.serverKey.nonBlank }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
         for key in inlineGifKeys { prefetchGIFFirstFrame(key: key) }
         setBodyAttributedText(draft.content)
         applyBodyLineHeight()
         // 草稿续写：标题回填进新输入框。
         setHeadlineText(draft.title)
-        selectedTags = draft.tags ?? []
-        selectedWeather = draft.weather
-        selectedTemperature = draft.temperature
+        selectedTags = (draft.tags ?? []).normalizedTags
+        selectedWeather = BearyText.isValidWeatherKey(draft.weather) ? draft.weather : nil
+        selectedTemperature = BearyText.validatedTemperatureC(draft.temperature)
         // 切草稿：上一篇在途自动填天气回包即过期作废，不覆盖新篇天气（见 weatherFetchGeneration）。
         weatherFetchGeneration += 1
         refreshSelectedChips()
@@ -1418,10 +1420,12 @@ extension BearyComposerViewController {
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
             guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
+            // N119：空 serverKey 且无本地文件是无效项，跳过不堵保存；有本地文件按待传恢复。
+            guard img.serverKey.nonBlank != nil || img.localFile != nil || img.originalFile != nil else { continue }
             // 媒体迁移片4：旧版 failed 项有本地文件即归一化为
             // 闲置（同 restoreDraft 口径）；无本地文件才真失败。
-            let failed = img.state == .failed && img.localFile == nil && img.serverKey == nil
-            let item = createImageItem(localImage: nil, key: img.serverKey, uploading: false, localFile: img.localFile, failed: failed)
+            let failed = img.state == .failed && img.localFile == nil && img.serverKey.nonBlank == nil
+            let item = createImageItem(localImage: nil, key: img.serverKey.nonBlank, uploading: false, localFile: img.localFile, failed: failed)
             item.liveVideoKey = img.liveVideoKey
             // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
             // 视频已在服务端，不再读本地 mov）；pending/failed 项按
@@ -1447,7 +1451,7 @@ extension BearyComposerViewController {
             }
             insertImageItem(item)
             // 只有 key 的老项走远程缩略图；有本地文件的项等后台解码后填图。
-            if img.localFile == nil, let key = img.serverKey,
+            if img.localFile == nil, let key = img.serverKey.nonBlank,
                let url = BearyImageURLs.imageURL(key: key, thumb: true) {
                 item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
             }

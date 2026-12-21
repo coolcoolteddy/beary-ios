@@ -207,8 +207,8 @@ extension BearyDiaryImport {
 
     private static func intValue(_ value: Any?) -> Int64? {
         if let number = value as? Int64 { return number }
-        if let number = value as? Double { return Int64(number) }
-        if let text = value as? String { return Int64(text) ?? Double(text).map { Int64($0) } }
+        if let number = value as? Double { return number.safeInt64 }
+        if let text = value as? String { return Int64(text) ?? Double(text)?.safeInt64 }
         return nil
     }
 
@@ -216,14 +216,13 @@ extension BearyDiaryImport {
     private static func stringValue(_ value: Any?) -> String? {
         if let text = value as? String { return text }
         if let number = value as? Int64 { return String(number) }
-        if let number = value as? Double { return String(Int64(number)) }
+        if let number = value as? Double { return number.safeInt64.map(String.init) }
         return nil
     }
 
     /// create_time 毫秒为主；量级像秒（< 10^11）时按秒放大，不猜微秒。
     private static func normalizedMs(_ value: Int64?) -> Int64? {
-        guard let value = value, value > 0 else { return nil }
-        return value < 100_000_000_000 ? value * 1000 : value
+        return value?.normalizedMsFromSecondsIfNeeded
     }
 
     /// Quill delta JSON 抽纯文本：ops 里 insert 为字符串的段顺序拼接。

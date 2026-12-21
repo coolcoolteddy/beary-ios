@@ -27,7 +27,7 @@ extension BearyChromeViewController {
         SessionManager.shared.refreshMe { [weak self] result in
             guard case .failure(.authFailure(let reason, let message)) = result else { return }
             let text: String
-            if let m = message, !m.isEmpty {
+            if let m = message.nonBlank {
                 text = m
             } else if reason == "banned" {
                 text = NSLocalizedString("account.switch.banned", comment: "")

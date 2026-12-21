@@ -145,7 +145,7 @@ extension BearyDetailViewController {
         }
         // 气温跟天气图标走同一处（卡片同款门：有气温且有天气类型才显）。
         // #427 的气温显示保留。
-        if let temp = entry.temperatureC, entry.weather != nil, !entry.weather!.isEmpty {
+        if let temp = BearyText.validatedTemperatureC(entry.temperatureC) {
             weatherTempLabel.text = String(temp) + "°"
             BearyMotion.setHidden(false, on: weatherTempLabel)
         } else {

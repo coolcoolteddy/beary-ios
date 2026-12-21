@@ -44,9 +44,11 @@ continue
 }
 guard inSection, let entry = parseEntry(line) else { continue}
 if entry.isIncome {
-summary.incomeCents += entry.cents
+let (v, overflow) = summary.incomeCents.addingReportingOverflow(entry.cents)
+summary.incomeCents = overflow ? Int.max : v
 } else {
-summary.expenseCents += entry.cents
+let (v, overflow) = summary.expenseCents.addingReportingOverflow(entry.cents)
+summary.expenseCents = overflow ? Int.max : v
 }
 summary.entryCount += 1
 }
@@ -87,9 +89,12 @@ let intPart = match.range(at: 1).location != NSNotFound
 : ns.substring(with: match.range(at: 3))
 let fracRange = match.range(at: 1).location != NSNotFound ? match.range(at: 2) : match.range(at: 4)
 let fracPart = fracRange.location != NSNotFound ? ns.substring(with: fracRange) : ""
-let yuan = Int(intPart.replacingOccurrences(of: ",", with: "")) ?? 0
+guard let yuan = Int(intPart.replacingOccurrences(of: ",", with: "")) else { return [0, 0] }
 let fen = Int((fracPart + "00").prefix(2)) ?? 0
-results.append(yuan * 100 + fen)
+let (cents, mulOverflow) = yuan.multipliedReportingOverflow(by: 100)
+let (total, addOverflow) = cents.addingReportingOverflow(fen)
+guard !mulOverflow, !addOverflow else { return [0, 0] }
+results.append(total)
 }
 // 有 ¥/元 标记却没解析出金额（如 ¥____、¥1.234、¥-5）：
 // 若同时还有合规金额，说明行内混着残缺金额，整行跳过。
@@ -124,7 +129,7 @@ return out
 /// 金额展示：整数元不带小数，有分带两位；千分位分组。
 static func formatCents(_ cents: Int) -> String {
 let sign = cents < 0 ? "-" : ""
-let absCents = abs(cents)
+let absCents = cents.magnitude
 let yuan = absCents / 100
 let fen = absCents % 100
 // 不走 BearyFormatters：此处写死 groupingSeparator ","，

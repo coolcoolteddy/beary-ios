@@ -194,7 +194,7 @@ final class BearyDraftSync {
 
     /// 草稿 updatedAt（秒）转线路毫秒。
     static func updatedAtMs(of draft: BearyDraft) -> Int64 {
-        return Int64((draft.updatedAt * 1000).rounded())
+        return draft.updatedAt.clampedMsFromSeconds
     }
 
     /// 草稿 → payload JSON（本机文件名字段不进 payload）。
