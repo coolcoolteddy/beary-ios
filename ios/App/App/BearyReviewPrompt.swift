@@ -8,6 +8,9 @@ import StoreKit
 // 满 10 篇且跨至少 2 个自然日后，回到时间线、无弹层无键盘时
 // requestReview 一次；置位后永不再请求，系统不显示也算用掉。
 // 不做自制好评筛选页；计数只存本机 UserDefaults，不上报、不进同步。
+// 渠道门（第三轮第 13 项）：仅显式 appstore 渠道且非 TestFlight
+// 收据才置位／请求；beta／渠道缺失／TF 只计数不请求、不置位，
+// 资格保留到商店版（见 canRequestReview）。
 
 enum BearyReviewPrompt {
 
@@ -50,6 +53,23 @@ enum BearyReviewPrompt {
             && defaults.bool(forKey: secondDayKey)
     }
 
+    /// 渠道门：是否允许真正请求评分。复用 #4021 的渠道判定
+    /// （BearyDistributionChannel），只认显式 appstore——beta、
+    /// 缺失、拼错一律 fail-closed 不请求。另 appstore 渠道含经
+    /// ASC 上传的 TestFlight 包（见 BearyPlusGate 渠道注），单靠
+    /// 渠道仍会在 TF 期烧掉一生一次，故再认收据：TF 是
+    /// sandboxReceipt、商店是 receipt；判的是收据 URL 的末段名、
+    /// 不是文件是否存在，名不符或 URL 为空同样不请求。
+    /// 不请求时不置位、计数照常累积，装商店版后下次新建保存
+    /// 回时间线即请求。
+    static func canRequestReview(
+        channel: String? = BearyDistributionChannel.current,
+        receiptName: String? = Bundle.main.appStoreReceiptURL?.lastPathComponent
+    ) -> Bool {
+        BearyDistributionChannel.isAppStore(channel: channel)
+            && receiptName == "receipt"
+    }
+
     /// 本地自然日键（yyyy-MM-dd，Calendar.current 时区）。
     static func dayKey(of date: Date) -> String {
         let parts = Calendar.current.dateComponents([.year, .month, .day], from: date)
@@ -67,11 +87,11 @@ enum BearyReviewPrompt {
     /// requestReview 前先置位，系统不显示也算用掉，永不再请求。
     static func requestIfEligible(from presenter: UIViewController,
                                   stillOnTimeline: @escaping () -> Bool) {
-        guard savedThisProcess, isEligible(), !requestScheduled else { return }
+        guard savedThisProcess, isEligible(), canRequestReview(), !requestScheduled else { return }
         requestScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak presenter] in
             requestScheduled = false
-            guard let presenter = presenter, isEligible(),
+            guard let presenter = presenter, isEligible(), canRequestReview(),
                   UIApplication.shared.applicationState == .active,
                   stillOnTimeline(),
                   presenter.presentedViewController == nil,
