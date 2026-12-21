@@ -70,7 +70,8 @@ enum BearyLocalizedDate {
     /// 首日（美国 1=周日，欧洲多数地区 2=周一）。只影响时间线周条／
     /// 月历的列对齐，不动时区口径。
     static var firstWeekday: Int {
-        Calendar.current.firstWeekday
+        // 与月历格对齐同一入口（含异常值钳制），表头与格子不许各算各的。
+        BearyBeijingDay.localeFirstWeekday
     }
 
     /// 星期单字头（veryShortWeekdaySymbols），按首日起排，供月历表头用：

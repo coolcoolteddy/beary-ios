@@ -856,7 +856,10 @@ final class BearyCalendarDatePickerSheetViewController: UIViewController, BearyS
         datePicker.preferredDatePickerStyle = .wheels
         var pickerCalendar = BearyBeijingDay.calendar
         pickerCalendar.timeZone = timeZone
+        pickerCalendar.locale = BearyLocalizedDate.locale
         datePicker.calendar = pickerCalendar
+        // 滚轮年月跟 App 语言档（标题/完成钮已跟），不走系统语言。
+        datePicker.locale = BearyLocalizedDate.locale
         datePicker.timeZone = timeZone
         datePicker.maximumDate = maximumDate
         datePicker.date = initialDate

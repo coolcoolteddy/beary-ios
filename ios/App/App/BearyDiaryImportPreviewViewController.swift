@@ -340,20 +340,18 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         sampleDateLabel.text = Self.dateTimeString(ms: first.createdAtMs, tzName: first.tzName)
     }
 
+    // 日期走 App 语言统一入口（不自建系统 locale 的 DateFormatter，
+    // 免得英文句子里嵌中文日期）；时区仍取条目时区。
     private static func dayString(ms: Int, tzName: String) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
-        return formatter.string(from: Date(millisecondsSince1970: ms))
+        BearyLocalizedDate.yearMonthDayString(
+            from: Date(millisecondsSince1970: ms),
+            timeZone: BearyBeijingDay.timeZone(tzName: tzName))
     }
 
     private static func dateTimeString(ms: Int, tzName: String) -> String {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        formatter.timeZone = BearyBeijingDay.timeZone(tzName: tzName)
-        return formatter.string(from: Date(millisecondsSince1970: ms))
+        BearyLocalizedDate.yearMonthDayTimeString(
+            from: Date(millisecondsSince1970: ms),
+            timeZone: BearyBeijingDay.timeZone(tzName: tzName))
     }
 
     @objc private func closeButtonTapped() {
