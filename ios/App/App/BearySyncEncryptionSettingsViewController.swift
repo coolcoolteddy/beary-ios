@@ -745,6 +745,10 @@ final class BearySyncRecoveryCodeInputViewController: BearySettingsSubpageViewCo
         if let descriptor = field.font?.fontDescriptor.withDesign(.monospaced) {
             field.font = UIFont(descriptor: descriptor, size: field.font?.pointSize ?? 15)
         }
+        field.adjustsFontForContentSizeCategory = true
+        // 内边距与全部多行输入框同档（12），文字不贴圆角边。
+        field.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: BearySpace.md, bottom: BearySpace.md, right: BearySpace.md)
+        field.textContainer.lineFragmentPadding = 0
         field.autocapitalizationType = .allCharacters
         field.autocorrectionType = .no
         field.spellCheckingType = .no

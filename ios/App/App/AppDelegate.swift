@@ -6,6 +6,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // 输入光标/选中色全 App 深橙（与批注选中同档），不走系统蓝；
+        // appearance 作用本进程输入框（含 App 内系统弹窗的输入框，同色一致），
+        // 分享单/自动填充等系统进程界面不受影响。
+        UITextField.appearance().tintColor = BearyColors.deepOrangeText
+        UITextView.appearance().tintColor = BearyColors.deepOrangeText
         // 第三轮审计 ④：注册 BGAppRefreshTask 后台刷新（此前全仓 0 命中，
         // 系统从不会在后台唤醒 App）；标识须在 Info.plist 的
         // BGTaskSchedulerPermittedIdentifiers 里，否则注册返回 false。

@@ -59,6 +59,7 @@ final class BearyEmailLoginViewController: UIViewController {
 
     private let passwordContainer: BearyInputContainer
     private let passwordField = UITextField()
+    private let passwordVisibilityButton = BearyHit44Button(type: .custom)
     private let passwordErrorLabel = UILabel()
     private let actionButton = BearyHit44Button()
     private let changeEmailButton = BearyHit44Button()
@@ -426,6 +427,7 @@ final class BearyEmailLoginViewController: UIViewController {
         codeField.accessibilityLabel = NSLocalizedString("login.email.code_placeholder", comment: "")
         passwordField.accessibilityLabel = NSLocalizedString("login.password.label", comment: "")
         passwordField.isSecureTextEntry = true
+        configurePasswordVisibilityButton()
     }
 
     // MARK: - 步骤与模式切换
@@ -489,6 +491,46 @@ final class BearyEmailLoginViewController: UIViewController {
         countdownTimer = nil
         updateStepUI()
         emailField.becomeFirstResponder()
+    }
+
+    /// 密码显隐眼睛钮（官方 icon_eye/icon_eye_off）：默认隐藏，
+    /// 点按切换 isSecureTextEntry 并保住光标位置。
+    private func configurePasswordVisibilityButton() {
+        passwordVisibilityButton.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        passwordVisibilityButton.tintColor = BearyColors.gray
+        passwordVisibilityButton.addTarget(self, action: #selector(passwordVisibilityTapped), for: .touchUpInside)
+        passwordVisibilityButton.bearyAddPressFeedback()
+        updatePasswordVisibilityButton()
+        passwordField.rightView = passwordVisibilityButton
+        passwordField.rightViewMode = .always
+    }
+
+    private func updatePasswordVisibilityButton() {
+        let isHidden = passwordField.isSecureTextEntry
+        passwordVisibilityButton.setImage(
+            BearyIconImages.image(named: isHidden ? "icon_eye" : "icon_eye_off", pointSize: 20),
+            for: .normal)
+        passwordVisibilityButton.accessibilityLabel = NSLocalizedString(
+            isHidden ? "login.password.show" : "login.password.hide", comment: "")
+    }
+
+    @objc private func passwordVisibilityTapped() {
+        // 切换 isSecureTextEntry 可能清掉已输文本：先存文本与光标偏移，
+        // 切换后回填再恢复选区。
+        let savedText = passwordField.text
+        let selectedRange = passwordField.selectedTextRange
+        let startOffset = selectedRange.map { passwordField.offset(from: passwordField.beginningOfDocument, to: $0.start) }
+        let endOffset = selectedRange.map { passwordField.offset(from: passwordField.beginningOfDocument, to: $0.end) }
+        passwordField.isSecureTextEntry.toggle()
+        updatePasswordVisibilityButton()
+        if passwordField.text != savedText {
+            passwordField.text = savedText
+        }
+        if let startOffset, let endOffset,
+           let start = passwordField.position(from: passwordField.beginningOfDocument, offset: startOffset),
+           let end = passwordField.position(from: passwordField.beginningOfDocument, offset: endOffset) {
+            passwordField.selectedTextRange = passwordField.textRange(from: start, to: end)
+        }
     }
 
     @objc private func passwordToggleTapped() {

@@ -416,4 +416,6 @@
 "plus.restore.login_first_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Log in first. Plus follows your Beary account."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"先登录账号，Plus 跟着账号走"}}}},
 "settings.sync.device_only_footnote":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Entries kept only on this phone won't sync. Export a backup before switching phones."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"只留在这台手机的日记不会同步，换机前请先导出备份。"}}}},
 "settings.media_group":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Media"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"媒体"}}}},
-"split.empty_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Pick an entry to read it here"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"选一篇日记，在这里看"}}}}},"version":"1.0"}
+"split.empty_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Pick an entry to read it here"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"选一篇日记，在这里看"}}}},
+"login.password.hide":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Hide password"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"隐藏密码"}}}},
+"login.password.show":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Show password"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"显示密码"}}}}},"version":"1.0"}

@@ -169,6 +169,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             placeholder: NSLocalizedString("books.name_placeholder", comment: ""),
             font: BearyDynamicType.diaryBodyFont(),
             returnKeyType: .done,
+            clearButtonMode: .whileEditing,
             delegate: self,
             changeTarget: self,
             changeAction: #selector(nameChanged))
@@ -179,7 +180,8 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         nameField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
         nameField.leftViewMode = .always
         nameField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
-        nameField.rightViewMode = .always
+        // 右垫片只在非编辑态占位，编辑态让位系统清除钮。
+        nameField.rightViewMode = .unlessEditing
 
         coverLabel.translatesAutoresizingMaskIntoConstraints = false
         coverLabel.font = BearyDynamicType.secondaryFont()

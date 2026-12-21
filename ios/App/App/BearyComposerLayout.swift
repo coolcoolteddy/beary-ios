@@ -453,8 +453,12 @@ extension BearyComposerViewController {
         // 窄屏 5 项之 5：标题清除钮改官方 beary-ui icon_close（16pt，与位置
         // 清除钮同口径），不再混用 SF Symbol xmark.circle.fill——本文件内
         // 关闭类图标至此一律 icon_close，不补新资产、不自绘。
-        headlineClearButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        // 清除钮形制与主搜索同款：26 圆 surface2 底＋icon_close 13 灰。
+        headlineClearButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 13), for: .normal)
         headlineClearButton.tintColor = BearyColors.gray
+        headlineClearButton.backgroundColor = BearyColors.surface2
+        headlineClearButton.layer.cornerRadius = 13 // beary-lint: allow（26 圆半高，与主搜索清除钮同值）
+        headlineClearButton.clipsToBounds = true
         headlineClearButton.isHidden = true
         headlineClearButton.addTarget(self, action: #selector(clearHeadline), for: .touchUpInside)
         headlineWrap.addSubview(headlineField)
@@ -473,8 +477,8 @@ extension BearyComposerViewController {
             headlinePlaceholderLabel.trailingAnchor.constraint(lessThanOrEqualTo: headlineWrap.trailingAnchor),
             headlineClearButton.trailingAnchor.constraint(equalTo: headlineWrap.trailingAnchor),
             headlineClearButton.topAnchor.constraint(equalTo: headlineField.topAnchor, constant: 2),
-            headlineClearButton.widthAnchor.constraint(equalToConstant: 22),
-            headlineClearButton.heightAnchor.constraint(equalToConstant: 22),
+            headlineClearButton.widthAnchor.constraint(equalToConstant: 26),
+            headlineClearButton.heightAnchor.constraint(equalToConstant: 26),
             headlineRule.topAnchor.constraint(equalTo: headlineField.bottomAnchor, constant: BearySpace.tightGap),
             headlineRule.leadingAnchor.constraint(equalTo: headlineWrap.leadingAnchor),
             headlineRule.trailingAnchor.constraint(equalTo: headlineWrap.trailingAnchor),

@@ -808,6 +808,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         textView.textColor = BearyColors.ink
         textView.backgroundColor = .clear
         textView.text = text
+        textView.textContainer.lineFragmentPadding = 0
         textView.translatesAutoresizingMaskIntoConstraints = false
         page.view.addSubview(titleLabel)
         page.view.addSubview(textView)
@@ -816,8 +817,8 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             titleLabel.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.lg),
             titleLabel.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.lg),
             textView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.md),
-            textView.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.sm),
-            textView.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.sm),
+            textView.leadingAnchor.constraint(equalTo: page.view.leadingAnchor, constant: BearySpace.lg),
+            textView.trailingAnchor.constraint(equalTo: page.view.trailingAnchor, constant: -BearySpace.lg),
             textView.bottomAnchor.constraint(equalTo: page.view.safeAreaLayoutGuide.bottomAnchor),
         ])
         BearySystemSheet.present(page, from: self)

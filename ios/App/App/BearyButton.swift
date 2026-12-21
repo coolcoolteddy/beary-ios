@@ -248,12 +248,16 @@ class BearyButton: BearyHit44Button {
         return button
     }
 
-    // audit batch3 H: compact plain clear (location card spec, unchanged values)
+    /// 紧凑清除钮：与主搜索清除钮同款 26 圆 surface2 底＋icon_close 13 灰，
+    /// 热区由 BearyHit44Button 扩到 44。调用方须给 26×26 视觉框。
     static func compactPlainClear() -> BearyHit44Button {
         let button = BearyHit44Button(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
+        button.setImage(BearyIconImages.image(named: "icon_close", pointSize: 13), for: .normal)
         button.tintColor = BearyColors.gray
+        button.backgroundColor = BearyColors.surface2
+        button.layer.cornerRadius = 13 // beary-lint: allow（26 圆半高，与主搜索清除钮同值）
+        button.clipsToBounds = true
         return button
     }
 

@@ -85,7 +85,10 @@ final class BearyDiagnosticsViewController: UIViewController {
         textView.adjustsFontForContentSizeCategory = true
         textView.textColor = BearyColors.ink
         textView.backgroundColor = .clear
-        textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: BearySpace.lg, bottom: BearySpace.md, right: BearySpace.lg)
+        // 清默认 5pt padding，左右内边距 20 与上方操作行左缘对齐。
+        textView.textContainer.lineFragmentPadding = 0
+        let textInset: CGFloat = 20
+        textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: textInset, bottom: BearySpace.md, right: textInset)
 
         view.addSubview(topBar)
         view.addSubview(actionRow)
