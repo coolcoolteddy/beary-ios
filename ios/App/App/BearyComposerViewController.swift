@@ -1226,30 +1226,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 标签行上方（2026-11-27 起 @ 与标签行挪到内容栈最末）：定位钮（图钉＋地名，点按重开选地点面板）＋天气 chip
     /// （图标＋天气名＋气温，仅展示、不可点）。无地点时天气 chip 在左下角；
     /// 有地点时天气 chip 在定位右边（见 refreshMetaRow）。
-    let metaRowStack = UIStackView()
-    /// meta 流式换行两行容器（2026-12-20 Li 定）：放得下同排，放不下整项换第二行。
-    let metaRowFirstStack = UIStackView()
-    let metaRowSecondStack = UIStackView()
-    let metaRowSecondSpacer = UIView()
-    let metaRowThirdStack = UIStackView()
-    let metaRowThirdSpacer = UIView()
+    /// meta 流式容器（2026-12-21 重做）：单个自计算高度容器按实际宽
+    /// 流式排日期/地点/天气/标签四项，行数不限；旧 3 固定行 stack＋
+    /// 999 定宽＋手算贪心整套删除（见 BearyComposerMetaFlowView）。
+    let metaFlowView = BearyComposerMetaFlowView()
     let locationMetaButton = BearyHit44Control()
     /// 定位容器内自钉的图钉＋地址标签：地址完整显示、长地址换行。
-    /// 不用 UIButton：其 intrinsic 不算自钉子视图，stack 里宽塌陷逐字竖排。
+    /// 不用 UIButton：其 intrinsic 不算自钉子视图，宽塌陷逐字竖排。
     let locationMetaIconView = UIImageView()
     let locationMetaLabel = UILabel()
-    let metaRowSpacer = UIView()
-    /// meta 行三项定宽约束（2026-12-18 Li 真机天气/标签仍不显示）：
-    /// 地址容器无 intrinsic、行高与滚动区高二分欠定，fill 栈里三项
-    /// 宽度全靠 solver 猜，猜错 chip 就被挤出可视区。buildMetaRow
-    /// 建约束、refreshMetaRow 按实测文案宽更新常量，几何不再欠定。
-    var locationMetaWidthConstraint: NSLayoutConstraint?
     /// 图钉 centerY 锚地址首行中心（2026-12-20 图钉偏上修）：
     /// 常量＝标签行高一半，refreshMetaRow 随动态字号更新。
     var locationMetaIconCenterYConstraint: NSLayoutConstraint?
-    var weatherChipWidthConstraint: NSLayoutConstraint?
-    var tagMetaWidthConstraint: NSLayoutConstraint?
-    var dateMetaWidthConstraint: NSLayoutConstraint?
     // C1：已选中项轻量 Chip 行（内容栈底部，定位行下方）：写给一枚，点 chip 打开对应选择条；
     // 天气已移到底部元信息行（见 buildMetaRow），只展示、不可点。
     let selectedChipsRow = UIStackView()
@@ -1444,9 +1432,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             topTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold)) // beary-lint: allow
             refreshPublishButtonWidth()
-            // meta 行定宽/图钉首行中心按字号实测，字号档变了须重算，
-            // 否则 chip 宽与图钉常量过期（2026-12-20 三方复核）。
-            if metaRowStack.superview != nil { refreshMetaRow() }
+            // meta 图钉首行中心按字号实测，字号档变了须重算，
+            // 否则图钉常量过期；容器自身 trait 变化也会重排。
+            if metaFlowView.superview != nil { refreshMetaRow() }
             updatePreferredContentSize()
         }
         // 动态字号变化时标题字号跟随（原 UITextField 靠
@@ -1501,10 +1489,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         lastLayoutWidth = w
         lastLayoutHeight = h
         updateColumnConstraints()
-        // meta 行定宽按真实行宽重算（首帧 buildMetaRow 时行宽为 0 走
-        // 回退宽，布局落位/旋转/分屏后须按实宽纠正，防地址定宽过期
-        // 把天气/标签挤出可视区）。
-        if metaRowStack.superview != nil { refreshMetaRow() }
+        // meta 容器按实际宽自排（旋转/分屏/居中列切换后宽度变化，
+        // layoutSubviews 按新宽流式重排、高度变化 invalidate），
+        // 这里只刷文案终值，不再按行宽手算定宽。
+        if metaFlowView.superview != nil { refreshMetaRow() }
         updateHeadlineHeight()
         // P1-18：宽变化时先同步正文区高度再算 sheet 高（updateTextViewHeight 自带
         // 0.5pt 防抖门限，高度不变不赋值，不会与布局轮次成环）。

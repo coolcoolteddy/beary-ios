@@ -80,6 +80,25 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertTrue(false, "目标未在 \(timeout)s 内可点", file: file, line: line)
     }
 
+    /// meta 流式行四项几何断言（2026-12-21 重做）：四项全部完整在
+    /// 窗口内、宽达热区下限、互不重叠——旧实现天气/标签被藏掉或
+    /// 日期被压截时，frame 或出窗、或塌窄、或与邻项重叠，此断言
+    /// 任一都会红。AX3 下四项必然多行排布，同断言覆盖换行场景。
+    private func assertMetaFlowGeometry(app: XCUIApplication, items: [XCUIElement], name: String) {
+        for item in items {
+            XCTAssertTrue(app.frame.contains(item.frame),
+                          "\(name) meta 项须完整在窗口内，frame=\(item.frame) window=\(app.frame)")
+            XCTAssertTrue(item.frame.width >= 44 && item.frame.height > 0,
+                          "\(name) meta 项不得塌窄，frame=\(item.frame)")
+        }
+        for i in items.indices {
+            for j in items.indices where j > i {
+                XCTAssertFalse(items[i].frame.intersects(items[j].frame),
+                               "\(name) meta 项不得重叠，\(items[i].frame) vs \(items[j].frame)")
+            }
+        }
+    }
+
     /// 通用心跳等待（test07 的 waitForProfileSeed 通用化）：不要单次
     /// waitForExistence——应用崩溃／主线程卡住时它直接记一次测试失败，
     /// continueAfterFailure=false 时测试当场中止，diagnose() 跑不到。
@@ -201,12 +220,18 @@ final class BearyScreenshotTests: XCTestCase {
         let dateItem = app.buttons.matching(NSPredicate(format: "label CONTAINS '月' AND label CONTAINS '日'")).firstMatch
         waitForHittable(app, dateItem, name: "16-composer-date", timeout: 30)
         XCTAssertTrue(app.frame.contains(dateItem.frame), "日期须完整在窗口内，frame=\(dateItem.frame)")
+        XCTAssertTrue(dateItem.frame.height >= 32 && weatherChip.frame.height >= 32 && tagChip.frame.height >= 32,
+                      "日期/天气/标签高须达 32 下限，date=\(dateItem.frame) weather=\(weatherChip.frame) tag=\(tagChip.frame)")
+        assertMetaFlowGeometry(app: app,
+                               items: [dateItem, app.buttons["添加位置"], weatherChip, tagChip],
+                               name: "16-composer")
         capture(app, name: "16-composer")
     }
 
     func test57ComposerAX3Meta() {
         let app = launch(page: "composer", seeded: true, ax3: true)
         waitFor(app, textContaining(app, "写一点，留一点"), name: "57-composer-ax3", timeout: 60)
+        let tagChipAX3 = app.buttons["添加标签"]
         for label in ["添加位置", "添加标签"] {
             let item = app.buttons[label]
             waitForHittable(app, item, name: "57-composer-ax3-meta", timeout: 30)
@@ -218,6 +243,11 @@ final class BearyScreenshotTests: XCTestCase {
         let dateItem = app.buttons.matching(NSPredicate(format: "label CONTAINS '月' AND label CONTAINS '日'")).firstMatch
         waitForHittable(app, dateItem, name: "57-composer-ax3-date", timeout: 30)
         XCTAssertTrue(app.frame.contains(dateItem.frame), "大字号日期须完整在窗口内，frame=\(dateItem.frame)")
+        // AX3 四项必然换行多排：全在窗内＋互不重叠即换行不丢项、
+        // 不压截的证据（长地名同走整项换行/标签内换行路径）。
+        assertMetaFlowGeometry(app: app,
+                               items: [dateItem, app.buttons["添加位置"], weatherChip, tagChipAX3],
+                               name: "57-composer-ax3")
         capture(app, name: "57-composer-ax3")
     }
 

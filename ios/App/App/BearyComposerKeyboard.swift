@@ -154,7 +154,7 @@ extension BearyComposerViewController {
         // 图片条与底部元信息行（地点/天气/标签 chip）点按不收键盘：
         // 点图进裁剪、点 chip 开选择器/重试时键盘保持，回来接着写。
         if let touchedView = touch.view,
-           touchedView.isDescendant(of: imageStackView) || touchedView.isDescendant(of: metaRowStack) {
+           touchedView.isDescendant(of: imageStackView) || touchedView.isDescendant(of: metaFlowView) {
             return false
         }
         return true
