@@ -566,6 +566,26 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.localOrigin, false)
     }
 
+    func testFingerprintIgnoresVisibilityAndMergeClearsLocalOrigin() {
+        // 2026-12-21 真机死锁：本地存量篇 visibility 非空、
+        // iCloud 拉回版恒 nil，指纹恒不同使同 updatedAt 的篇
+        // 约一半本地胜、localOrigin 永不清、待同步计数不变。
+        var local = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        local.visibility = "private"
+        local.isPublic = false
+        local.localOrigin = true
+        var pulled = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000, updatedAtMs: 2000)
+        pulled.visibility = nil
+        pulled.isPublic = nil
+        XCTAssertEqual(BearyEntrySyncStore.contentFingerprint(local),
+                       BearyEntrySyncStore.contentFingerprint(pulled))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [local]))
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: testAccountId, grouped: ["2025-01-01": [pulled]]))
+        let stored = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(stored?.localOrigin, false)
+        XCTAssertEqual(stored?.visibility, "private")
+    }
+
     func testFinalizeAndCleanupKeepLocalOnlyEntriesAndMarkerCountsThem() {
         var localOnly = BearySyncTestHelpers.makeEntry(id: "local1", createdAtMs: 1735689600000)
         localOnly.localOrigin = true

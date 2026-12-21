@@ -240,7 +240,10 @@ extension BearyEntrySync {
                 var deletes = Set((BearyTrashSyncStore.loadAll(accountId: userId) ?? []).map { $0.id })
                 for entry in localOnly {
                     guard let entryId = entry.id, !entryId.isEmpty else { continue }
-                    if entry.isDeviceOnly { deletes.insert(entryId) } else { saves.insert(entryId) }
+                    // 示例篇永不外发（recordForPublish 拦推），
+                    // 不播种 save，否则恒 unconfirmed 空转重试。
+                    if entry.isDeviceOnly { deletes.insert(entryId) }
+                    else if !entry.isSample { saves.insert(entryId) }
                 }
                 let nowMs = Date.nowMs
                 let items = BearySyncOutbox.reconcile(accountId: userId, saves: saves, deletes: deletes, nowMs: nowMs)

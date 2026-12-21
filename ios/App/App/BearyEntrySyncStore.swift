@@ -1375,6 +1375,12 @@ enum BearyEntrySyncStore {
                 // 不受此处影响。
                 var pulled = entry
                 pulled.localOrigin = false
+                // visibility／isPublic 不随 iCloud 同步（映射不带），
+                // 拉回版恒 nil：以本地为准保留，不被整篇覆盖洗掉。
+                if let local = byId[id] {
+                    if pulled.visibility == nil { pulled.visibility = local.visibility }
+                    if pulled.isPublic == nil { pulled.isPublic = local.isPublic }
+                }
                 byId[id] = pulled
             }
             var merged = Array(byId.values)
@@ -1583,8 +1589,9 @@ enum BearyEntrySyncStore {
 
     // MARK: - MCP 止血：版本指纹基线判定
 
-    /// 内容指纹：只算内容字段（正文／标题／媒体引用／标签／天气／
-    /// 位置／引用／可见性），不算 updatedAt 与置顶／暗格／上锁／
+    /// 内容指纹：只算同步往返保得住的内容字段（正文／标题／媒体
+    /// 引用／标签／天气／位置／引用），不算 visibility／isPublic、
+    /// updatedAt 与置顶／暗格／上锁／
     /// localOrigin 等元标记——上锁、收藏落本地只动元标记，指纹
     /// 不变，服务端之后真更新仍能判出。标签排序后算（编辑器回写
     /// 顺序漂移不算改内容），图片顺序即内容、原样算。字段带长度
@@ -1615,8 +1622,12 @@ enum BearyEntrySyncStore {
             entry.locationCity ?? "",
             entry.locationStreet ?? "",
             entry.quoteId ?? "",
-            entry.visibility ?? "",
-            entry.isPublic == true ? "1" : "0",
+            // visibility／isPublic 不进指纹：iCloud 映射不写不读
+            // 这两项（服务端旧字段），本地存量篇 visibility 非空、
+            // 拉回版恒 nil，指纹恒不同会让同 updatedAt 的篇约
+            // 一半本地胜、localOrigin 永不清、推判定相等不重推，
+            // 待同步计数死锁不变（2026-12-21 真机）。指纹只算
+            // 同步往返保得住的字段。
         ]
         let canonical = fields.map { "\($0.count):\($0)" }.joined(separator: "|")
         return SHA256.hash(data: Data(canonical.utf8))
