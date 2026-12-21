@@ -926,18 +926,24 @@ enum BearyEntrySyncStore {
     /// （2026-12-16 搜索恒空）。毫秒底保证重置后也严格大于任何旧值。
     private static func bumpRevision(accountId: Int) {
         revisionLock.lock()
-        defer { revisionLock.unlock() }
         let next = max(archiveRevision(accountId: accountId) + 1, Date.nowMs)
-        guard let url = revisionMarkerURL(accountId: accountId),
-              BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(
-                ArchiveRevision(revision: next), encoder: sharedPlainEncoder) else { return }
-        try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
-        do {
-            try data.writeAtomically(to: url)
-        } catch {
-            NSLog("[BearyEntrySync] bumpRevision write failed: revision=%d error=%@", next, String(describing: error))
+        if let url = revisionMarkerURL(accountId: accountId),
+           BearyStoreSchema.mayWrite(to: url),
+           let data = BearyStoreSchema.encodeObject(
+               ArchiveRevision(revision: next), encoder: sharedPlainEncoder) {
+            try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            do {
+                try data.writeAtomically(to: url)
+            } catch {
+                NSLog("[BearyEntrySync] bumpRevision write failed: revision=%d error=%@", next, String(describing: error))
+            }
         }
+        revisionLock.unlock()
+        // 活盘已变才走到这里（标记写失败也算变了）：解锁后广播，
+        // 手表／小组件合并刷新（接收方去抖，全量写盘不逐次刷）。
+        BearyBroadcast.post(
+            name: .bearyLocalEntriesDidChange, object: nil,
+            userInfo: ["accountId": accountId])
     }
 
     /// 按北京日分组的结果。skippedCount = 无法归日的条目数（缺 createdAt、

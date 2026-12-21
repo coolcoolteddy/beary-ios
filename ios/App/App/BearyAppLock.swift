@@ -64,6 +64,8 @@ enum BearyAppLockSettings {
         // 并全量重算恢复内容），不等回前台。
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
         BearyWidgetSnapshotWriter.refresh()
+        // 手表同口径：关锁恢复摘要、开锁按当前锁态重算，不等同步广播。
+        BearyWatchBridge.shared.refresh(immediate: true)
     }
 
     // 隐私遮罩开关（2026-11-04 Li 定，独立于锁开关）：默认开；
@@ -223,6 +225,9 @@ final class BearyAppLockManager {
         // 到点占位条目；立即验证档遮蔽时刻即当下，后台即占位。
         // 同步补丁不等后台队列，防进程挂起前写不落盘。
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
+        // 立即验证档进后台即遮蔽手表快照；15 分钟档此刻未到点，
+        // 快照照常（与小组件宽限同口径），回前台重锁时再遮蔽。
+        BearyWatchBridge.shared.refresh(immediate: true)
     }
 
     /// 回前台重锁判定（SceneDelegate sceneWillEnterForeground 调）：
@@ -255,6 +260,8 @@ final class BearyAppLockManager {
         // 隐私 b：锁屏挂上即同步剥离小组件快照（内容剥离＋遮蔽
         // 时刻为过去时刻＋清缩略图＋reload），桌面不残留解锁前渲染。
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
+        // 手表 20 篇摘要同刻遮蔽，不等下一次同步／启动刷新。
+        BearyWatchBridge.shared.refresh(immediate: true)
         // VoiceOver：锁屏出现即聚焦“解锁”。下一 runloop 再发，等布局落位；
         // 若期间已解锁（lockOverlay 已置 nil）则不发。未开 VoiceOver 时 post 为空操作。
         DispatchQueue.main.async { [weak self] in
@@ -399,6 +406,7 @@ final class BearyAppLockManager {
         backgroundedAtDate = nil
         // 隐私 b：解锁即重算小组件快照恢复内容（遮蔽时刻清 nil）。
         BearyWidgetSnapshotWriter.refresh()
+        BearyWatchBridge.shared.refresh(immediate: true)
         lockStatusLabel = nil
         lockUnlockButton = nil
         let previousFocusedElement = lockPreviousFocusedElement

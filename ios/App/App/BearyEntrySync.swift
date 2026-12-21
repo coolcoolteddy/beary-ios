@@ -123,6 +123,11 @@ extension Notification.Name {
     /// 发布后单篇补拉落盘广播（主线程发出；本地通知据此撤掉该日 21:00 提醒）。
     /// userInfo: ["accountId": Int, "dayKey": String]——dayKey 是本篇的本地日（与每晚提醒标识同口径）。
     static let bearyPublishedEntryDidLand = Notification.Name("bearyPublishedEntryDidLand")
+    /// 本地活盘日内容变迁广播（主线程发出）：bumpRevision 收口发出，
+    /// 发布／编辑／删除／上锁／进暗格／批量／导入／同步落盘全覆盖——
+    /// 同步关或同步状态未变时手表／小组件也靠它刷新，不等同步广播。
+    /// userInfo: ["accountId": Int]
+    static let bearyLocalEntriesDidChange = Notification.Name("bearyLocalEntriesDidChange")
 }
 
 /// 日记／回收站之外的五条腿：各自在自己的单例／文件里跑数据面，

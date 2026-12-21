@@ -802,7 +802,7 @@ final class BearyTagEntriesViewController: UIViewController {
             let actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
-                showSnapshot: !entry.isArchived,
+                showSnapshot: true, // 暗格篇照常用快照（2026-12-10 Li 定，与详情一致；打开前过暗格 Face ID 门，见 presentSnapshotList）
                 onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
                 onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
                 isLocked: entry.isFaceLocked,
@@ -825,7 +825,7 @@ final class BearyTagEntriesViewController: UIViewController {
             visible.syncInteraction(entryId: changedEntryId, emotes: emotes)
         }
         cell.onEmoteAddRequested = { [weak self] in
-            self?.onOpenEntry?(entry)
+            self?.presentEmotePicker(entry: entry)
         }
         cell.onEmoteFailed = { [weak self] in
             guard let self = self else { return }
@@ -850,6 +850,40 @@ final class BearyTagEntriesViewController: UIViewController {
             next.onVaultChanged = self.onVaultChanged
             self.navigationController?.pushViewController(next, animated: BearyMotion.animated(true))
         }
+    }
+
+    /// 小熊回应弹窗（与时间线／详情同口径）：单贴，点新替换、点已贴
+    /// 的取消；选定回 cell.chooseEmote 先行渲染＋落盘，模型经
+    /// onEmoteChanged 回写本页。弹窗期间行已复用／滑走时按 id 找回
+    /// 可见 cell，找不到只落盘不渲染（滑回 configure 取新值）。
+    private func presentEmotePicker(entry: Entry) {
+        guard presentedViewController == nil, let entryId = entry.id, !entryId.isEmpty else { return }
+        let sheet = BearyEmotePickerSheetViewController()
+        sheet.selectedKey = BearyBearResponse.currentKey(entry: entry)
+        sheet.onPick = { [weak self] pickedKey in
+            guard let self = self else { return }
+            self.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                guard let self = self else { return }
+                if let index = self.entries.firstIndex(where: { $0.id == entryId }),
+                   let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell {
+                    visible.handleEmoteSheetPick(entryIdValue: entryId, key: pickedKey)
+                } else if let index = self.entries.firstIndex(where: { $0.id == entryId }) {
+                    let previous = self.entries[index]
+                    let updated = BearyBearResponse.applying(key: pickedKey, to: previous)
+                    self.entries[index] = updated
+                    BearyBearResponse.persist(entry: updated)
+                    BearyHaptics.selection()
+                    BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
+                        guard let self = self, let rollback = rollback,
+                              let index = self.entries.firstIndex(where: { $0.id == entryId }) else { return }
+                        self.entries[index].emotes = rollback.emotes
+                        BearyBearResponse.persist(entry: rollback)
+                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                    }
+                }
+            }
+        }
+        BearySystemSheet.present(sheet, from: self)
     }
 
     /// 菜单置顶入口（时间线 handlePinToggle 同款：只对本人篇；已满 3 篇时
@@ -1093,12 +1127,24 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
-    /// 快照列表（时间线 presentSnapshotList 同款）：暗格篇不进（白名单）；
-    /// 已上锁的篇先过 Face ID；恢复时先关列表再经 onRestoreSnapshotToEditor
-    /// 交容器开编辑器（快照文字预填、手动保存）。
+    /// 快照列表（时间线 presentSnapshotList 同款）：暗格篇照常用
+    /// 快照（2026-12-10 Li 定，与详情一致），列表入口先过暗格
+    /// Face ID 门（查盘 fail-closed），已上锁的篇再过 Face ID；
+    /// 恢复时先关列表再经 onRestoreSnapshotToEditor 交容器开编辑器
+    /// （快照文字预填、手动保存）。
     private func presentSnapshotList(entry: Entry) {
-        guard !entry.isArchived else { return }
         guard entry.id?.isEmpty == false else { return }
+        if BearyDiaryVaultGate.isArchived(entry: entry) {
+            BearyDiaryVaultGate.requestAccess { [weak self] granted in
+                guard granted, let self = self else { return }
+                self.presentSnapshotListAfterVaultGate(entry: entry)
+            }
+            return
+        }
+        presentSnapshotListAfterVaultGate(entry: entry)
+    }
+
+    private func presentSnapshotListAfterVaultGate(entry: Entry) {
         if entry.isFaceLocked {
             BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
                 guard let self = self else { return }

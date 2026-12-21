@@ -1121,11 +1121,9 @@ extension BearyComposerViewController {
 
 
     @objc func didTapDraftBox() {
-        // P3-5：编辑态草稿 pill 仍不开箱（行为不变），给提示不再静默 return。
-        if isEditMode {
-            showToast(message: NSLocalizedString("composer.draft_box_unavailable_while_editing", comment: ""))
-            return
-        }
+        // 编辑态 pill 已隐藏（与日记本钮同口径），此处只作防御守卫：
+        // 其他路径误调也不开箱、不 toast。
+        if isEditMode { return }
         // P1-14：发布在途时不开箱（冻结已禁 pill，此为第二道守卫），
         // 否则切草稿会把在途发布的那篇换掉/删错篇。
         if isPublishing {

@@ -1282,6 +1282,7 @@ extension BearyDiaryCardCell {
         if hasQuote { height += 72 + 12 }                                // 引用卡（近似）+ 间距
         if hasLocation { height += 18 + 14 }                             // 位置行 + 间距
         if hasTags { height += 28 + 14 }                                 // 标签行 28 + 标签行→回应行间距 14
+        height += 34 + 10   // 小熊回应行（单贴 +／chip 34）+ 行上间距估算
         height += 18   // 底线 17 + 1
         return height
     }
