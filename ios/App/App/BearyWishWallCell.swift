@@ -17,6 +17,8 @@ final class BearyWishWallCell: UITableViewCell {
     /// 点赞成／反对（传 1／-1；再点同票由调用方算成取消 0）。
     var onVote: ((Int) -> Void)?
     var onToggleExpand: (() -> Void)?
+    /// 点右上 •••（举报／拉黑菜单；自己的愿望不显 •••）。
+    var onMore: (() -> Void)?
 
     private let cardView = UIView()
     private let titleLabel = UILabel()
@@ -33,6 +35,8 @@ final class BearyWishWallCell: UITableViewCell {
     private let upButton = BearyButton(style: .secondaryOutline(.regular))
     private let downButton = BearyButton(style: .secondaryOutline(.regular))
     private let netLabel = UILabel()
+    /// 右上 ••• 菜单钮（日记卡片同款：icon_more 24pt 灰、28 帧、44 热区）。
+    private let moreButton = BearyHit44Button(type: .custom)
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -95,6 +99,14 @@ final class BearyWishWallCell: UITableViewCell {
         netLabel.setContentHuggingPriority(.required, for: .horizontal)
         cardView.addSubview(netLabel)
 
+        moreButton.translatesAutoresizingMaskIntoConstraints = false
+        moreButton.setImage(BearyFeedIconCache.image(named: "icon_more", pointSize: 24), for: .normal)
+        moreButton.tintColor = BearyColors.gray
+        moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
+        moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
+        moreButton.bearyAddPressFeedback()
+        cardView.addSubview(moreButton)
+
         NSLayoutConstraint.activate([
             cardView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.sm),
             cardView.leadingAnchor.constraint(equalTo: contentView.safeAreaLayoutGuide.leadingAnchor, constant: Self.cardMargin),
@@ -103,7 +115,12 @@ final class BearyWishWallCell: UITableViewCell {
 
             titleLabel.topAnchor.constraint(equalTo: cardView.topAnchor, constant: Self.cardPadding),
             titleLabel.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: Self.cardPadding),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -Self.cardPadding),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -BearySpace.sm),
+
+            moreButton.topAnchor.constraint(equalTo: cardView.topAnchor, constant: BearySpace.md),
+            moreButton.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -BearySpace.sm),
+            moreButton.widthAnchor.constraint(equalToConstant: 28),
+            moreButton.heightAnchor.constraint(equalToConstant: 28),
 
             // donePill 约束单独存组（见 updateDonePillConstraints）：隐藏时整组禁用，
             // 标题拿回整行宽，不被隐藏 pill 的固有宽挤窄（UI 审查二轮第 23 项）。
@@ -143,6 +160,7 @@ final class BearyWishWallCell: UITableViewCell {
         super.prepareForReuse()
         onVote = nil
         onToggleExpand = nil
+        onMore = nil
         detailLabel.numberOfLines = Self.detailMaxLines
         // 复用重置：pill 回隐藏态且约束组禁用，configure 再按 done 态开关。
         updateDonePillConstraints(isDone: false)
@@ -158,7 +176,7 @@ final class BearyWishWallCell: UITableViewCell {
             donePillConstraints = [
                 donePill.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
                 donePill.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: BearySpace.sm),
-                donePill.trailingAnchor.constraint(lessThanOrEqualTo: cardView.trailingAnchor, constant: -Self.cardPadding),
+                donePill.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -BearySpace.sm),
             ]
         }
         if isDone {
@@ -171,6 +189,8 @@ final class BearyWishWallCell: UITableViewCell {
     /// tableWidth：列表宽（cell 满宽），用来算详情是否溢出 3 行。
     func configure(with wish: BearyWish, isExpanded: Bool, isVoteBusy: Bool, tableWidth: CGFloat) {
         titleLabel.text = wish.title
+        // 自己的愿望不给举报／拉黑入口（认不出时服务端兜底拦自举报）。
+        moreButton.isHidden = wish.isMine
 
         updateDonePillConstraints(isDone: wish.isDone)
         if wish.isDone {
@@ -278,6 +298,7 @@ final class BearyWishWallCell: UITableViewCell {
         cardBottomConstraint = constraint
     }
 
+    @objc private func moreTapped() { onMore?() }
     @objc private func upTapped() { onVote?(1) }
     @objc private func downTapped() { onVote?(-1) }
     @objc private func expandTapped() { onToggleExpand?() }

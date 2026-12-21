@@ -287,7 +287,9 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 switch result {
                 case .success(let wishes):
                     self.loadFailed = false
-                    self.wishes = wishes
+                    // 本地治理过滤：已举报隐藏／已拉黑作者的愿望不再出现
+                    // （服务端同口径排除，双保险；服务端未部署时本地先行）。
+                    self.wishes = wishes.filter { BearyWishWallModeration.isVisible($0) }
                 case .failure(let error):
                     // 断网降级：已有列表不清空（发愿后重拉失败不
                     // 把整墙抹掉），保留＋toast 明示已过期；首次
@@ -367,6 +369,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                         self.formView.showError(NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
                     case .badWish:
                         self.formView.showError(NSLocalizedString("wishwall.error_length", comment: ""))
+                    case .contentBlocked:
+                        self.formView.showError(NSLocalizedString("wishwall.error_content_blocked", comment: ""))
                     default:
                         self.formView.showError(NSLocalizedString("wishwall.error_publish_failed", comment: ""))
                     }
@@ -432,6 +436,123 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         wishes[row].myVote = next == 0 ? nil : next
     }
 
+    // MARK: - 举报／拉黑（UGC 治理，2026-12-20）
+
+    /// ••• 菜单：举报这条愿望／拉黑作者（底 sheet 分组行，日记菜单同款）。
+    private func presentWishMenu(for wish: BearyWish) {
+        let report = BearyConfirmSheet.Action(
+            title: NSLocalizedString("wishwall.report", comment: ""),
+            style: .default,
+            handler: { [weak self] in self?.presentReportReasons(for: wish) },
+            iconName: "icon_flag"
+        )
+        let block = BearyConfirmSheet.Action(
+            title: NSLocalizedString("wishwall.block_author", comment: ""),
+            style: .destructive,
+            handler: { [weak self] in self?.confirmBlockAuthor(of: wish) },
+            iconName: "icon_ban"
+        )
+        let cancel = BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel)
+        BearyConfirmSheet.showGrouped(
+            from: self,
+            title: NSLocalizedString("detail.more_actions", comment: ""),
+            message: nil,
+            groups: [[report, block], [cancel]]
+        )
+    }
+
+    /// 举报理由：界面文案走 catalog，wire 值是英文枚举码（服务端新表自有枚举）。
+    private func presentReportReasons(for wish: BearyWish) {
+        let reasons: [(key: String, code: String)] = [
+            ("wishwall.report_reason_violation", "violation"),
+            ("wishwall.report_reason_spam", "spam"),
+            ("wishwall.report_reason_harassment", "harassment"),
+            ("wishwall.report_reason_other", "other"),
+        ]
+        var actions = reasons.map { reason in
+            BearyConfirmSheet.Action(
+                title: NSLocalizedString(reason.key, comment: ""),
+                style: .default,
+                handler: { [weak self] in self?.report(wish: wish, reason: reason.code) }
+            )
+        }
+        actions.append(BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("wishwall.report", comment: ""),
+            message: NSLocalizedString("wishwall.report_reason_message", comment: ""),
+            actions: actions
+        )
+    }
+
+    /// 举报成功才本地隐藏（失败保留可见、可重试，不假装已举报）。
+    private func report(wish: BearyWish, reason: String) {
+        BearyWishWallAPI.reportWish(wishId: wish.id, reason: reason) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                switch result {
+                case .success:
+                    BearyWishWallModeration.hideWish(id: wish.id)
+                    self.removeWishes { $0.id == wish.id }
+                    BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_reported", comment: ""))
+                case .failure(let error):
+                    if case .cannotReportOwn = error {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_own_wish", comment: ""))
+                    } else {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_report_failed", comment: ""))
+                    }
+                }
+            }
+        }
+    }
+
+    private func confirmBlockAuthor(of wish: BearyWish) {
+        let block = BearyConfirmSheet.Action(
+            title: NSLocalizedString("wishwall.block_author", comment: ""),
+            style: .destructive,
+            handler: { [weak self] in self?.blockAuthor(of: wish) }
+        )
+        let cancel = BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel)
+        BearyConfirmSheet.show(
+            from: self,
+            title: NSLocalizedString("wishwall.block_author", comment: ""),
+            message: NSLocalizedString("wishwall.block_confirm_message", comment: ""),
+            actions: [block, cancel]
+        )
+    }
+
+    /// 拉黑本地先行生效（过滤该作者全部愿望），服务端记账随后；
+    /// 无作者键（服务端未部署的匿名愿望）退化为只隐藏这一条，文案如实区分。
+    private func blockAuthor(of wish: BearyWish) {
+        if let key = wish.blockKey {
+            BearyWishWallModeration.blockAuthor(key: key)
+            removeWishes { $0.blockKey == key }
+            BearyToast.show(in: view, message: NSLocalizedString("wishwall.toast_blocked", comment: ""))
+        } else {
+            BearyWishWallModeration.hideWish(id: wish.id)
+            removeWishes { $0.id == wish.id }
+            BearyToast.show(in: view, message: NSLocalizedString("wishwall.toast_hidden", comment: ""))
+        }
+        BearyWishWallAPI.blockAuthor(wishId: wish.id) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                // 服务端回了作者键且本地还没有：补存并再过滤一遍（匿名作者全量拉黑）。
+                if case .success(let key) = result, let key, wish.blockKey == nil {
+                    BearyWishWallModeration.blockAuthor(key: key)
+                    self.removeWishes { $0.blockKey == key }
+                }
+            }
+        }
+    }
+
+    private func removeWishes(where predicate: (BearyWish) -> Bool) {
+        wishes.removeAll(where: predicate)
+        refreshEmptyState()
+        tableView.reloadData()
+        tableView.layoutIfNeeded()
+        updatePreferredContentSize()
+    }
+
     /// 停靠键盘顶升：只改滚动区底边距（BearySheetKeyboardAvoidance 口径），
     /// 表单被键盘盖住时把表滚上去，让发布钮露出来。overlap 是 view 底到
     /// 键盘顶的全量（含安全区那截，contentInset 口径），与回调回传的 lift
@@ -473,6 +594,10 @@ extension BearyWishWallViewController: UITableViewDataSource, UITableViewDelegat
             isVoteBusy: voteBusyWishIds.contains(wish.id),
             tableWidth: tableView.bounds.width
         )
+        cell.onMore = { [weak self] in
+            guard let self else { return }
+            self.presentWishMenu(for: wish)
+        }
         cell.onVote = { [weak self] target in
             guard let self else { return }
             self.vote(wish: wish, target: target)
