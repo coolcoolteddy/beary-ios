@@ -33,14 +33,20 @@ enum BearyStorageMeter {
     }
 
     /// 递归统计目录大小（符号链接不跟随，读不到的文件跳过不报错）。
+    /// 口径用实际占用（totalFileAllocatedSize，取不到退逻辑大小）：
+    /// APFS 克隆／硬链接的逻辑大小会把同一份块重复计（2026-12-21
+    /// 「其他 8.7GB」：CloudKit 暂存与持久副本克隆双计放大数字），
+    /// 实际占用与 iOS 设置里的 App 占用对得上。
     static func directorySize(_ url: URL) -> Int64 {
         var total: Int64 = 0
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey,
+        ]
         guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return 0 }
         for case let fileURL as URL in enumerator {
             guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
                   values.isRegularFile == true else { continue }
-            total += Int64(values.fileSize ?? 0)
+            total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
         }
         return total
     }
@@ -57,20 +63,38 @@ enum BearyStorageMeter {
         ].map {
             caches.appendingPathComponent($0).path + "/"
         }
-        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+        let keys: [URLResourceKey] = [
+            .isRegularFileKey, .fileSizeKey, .totalFileAllocatedSizeKey,
+        ]
+        var otherByTopLevel: [String: Int64] = [:]
         if let enumerator = fileManager.enumerator(
             at: caches, includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles]) {
             for case let fileURL as URL in enumerator {
                 guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
                       values.isRegularFile == true else { continue }
-                let size = Int64(values.fileSize ?? 0)
+                let size = Int64(
+                    values.totalFileAllocatedSize ?? values.fileSize ?? 0)
                 if mediaPrefixes.contains(where: { fileURL.path.hasPrefix($0) }) {
                     result.media += size
                 } else {
                     result.other += size
+                    // 其他按 Caches 顶层目录分桶记账（只进日志）：
+                    // 8.7GB 那次只看得到总数、看不出长在哪个目录。
+                    let relative = String(
+                        fileURL.path.dropFirst(caches.path.count + 1))
+                    let top = relative.split(separator: "/").first
+                        .map(String.init) ?? relative
+                    otherByTopLevel[top, default: 0] += size
                 }
             }
+        }
+        if result.other > 100 * 1024 * 1024 {
+            let breakdown = otherByTopLevel
+                .sorted { $0.value > $1.value }
+                .map { "\($0.key)=\(formatted(bytes: $0.value))" }
+                .joined(separator: ", ")
+            BearyLog.debug(tag: "BearyStorageMeter", message: "other \(formatted(bytes: result.other)): \(breakdown)")
         }
         // 数据：应用支持目录＋文稿目录＋偏好设置（用户数据，只量不清除）。
         // 持久媒体目录在应用支持目录内：单列计 media，数据里扣除防双计。
@@ -114,7 +138,13 @@ enum BearyStorageMeter {
                 ]
                 if let contents = try? fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
                     for item in contents where !protectedNames.contains(item.lastPathComponent) {
-                        try? fileManager.removeItem(at: item)
+                        // 删除失败落日志不静默：清完数字不降时能查
+                        // 是哪一项删不掉（系统暂存目录等）。
+                        do {
+                            try fileManager.removeItem(at: item)
+                        } catch {
+                            BearyLog.debug(tag: "BearyStorageMeter", message: "clear failed \(item.lastPathComponent): \(error.localizedDescription)")
+                        }
                     }
                 }
             }
