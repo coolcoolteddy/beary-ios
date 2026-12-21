@@ -565,6 +565,8 @@ extension BearyEntrySync {
             BearyBookSync.shared.abandonStuckRun(runId: runId)
         case .pastSelf:
             BearyPastSelfSync.shared.abandonStuckRun(runId: runId)
+        case .templates:
+            BearyTemplateSync.shared.abandonStuckRun(runId: runId)
         case .settings:
             BearyEntrySync.onAbandonStuckSettingsLeg?(runId)
         case .attachments:

@@ -289,7 +289,35 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            peerServer.serveSyncDrafts(list.drafts) { [weak self] result in
+            // 两阶段（草稿媒体字节，摆设审计第 4 条）：negotiate
+            // 算 want/offer，字节走媒体会话补齐后 commit 合并。
+            // 旧对端不带 phase 按 commit 走（元数据照常交换）。
+            let draftPhase = payload["phase"] as? String ?? "commit"
+            let draftPresent = payload["presentHashes"] as? [String] ?? []
+            peerServer.serveSyncDrafts(list.drafts, phase: draftPhase, presentHashes: draftPresent) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let outcome):
+                    guard let dicts = BearyLANJSON.array(from: outcome.merged) else {
+                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                        return
+                    }
+                    self.reply(to: message, payload: [
+                        "drafts": dicts,
+                        "wantHashes": outcome.wantHashes,
+                        "offerHashes": outcome.offerHashes,
+                    ], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opSyncTemplates:
+            guard let dicts = payload["templates"] as? [[String: Any]],
+                  let list = BearyLANJSON.decode(BearyTemplateSyncList.self, from: ["templates": dicts]) else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveSyncTemplates(list.templates) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let merged):
@@ -297,9 +325,58 @@ extension BearyLANSync {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
-                    self.reply(to: message, payload: ["drafts": dicts], errorCode: nil, on: connection)
+                    self.reply(to: message, payload: ["templates": dicts], errorCode: nil, on: connection)
                 case .failure(let error):
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
+        case Self.opFetchMediaBytes:
+            // 对端按哈希拉草稿媒体字节：只放行本机可同步草稿
+            // 引用的哈希（只留本机草稿不进集、其字节不外发），
+            // 本机走媒体会话把字节推回去，complete 后才回包。
+            guard let hash = payload["hash"] as? String,
+                  BearyCloudKitSync.isContentHash(hash),
+                  let localDrafts = BearyDraftSync.shared.localSnapshot(
+                    accountId: accountId),
+                  localDrafts.contains(where: {
+                      $0.deleted == 0
+                          && BearyDraftSync.mediaHashes(
+                            inPayload: $0.payload).contains(hash)
+                  }),
+                  let fileURL = BearyCloudKitSync.localMediaFileURL(
+                    forKey: hash),
+                  let handle = try? FileHandle(forReadingFrom: fileURL),
+                  let size = try? FileManager.default.attributesOfItem(
+                    atPath: fileURL.path)[.size] as? NSNumber
+            else {
+                reply(to: message, payload: nil, errorCode: "not-found", on: connection)
+                return
+            }
+            runMediaSession(
+                totalSize: size.intValue,
+                mimeType: "application/octet-stream",
+                width: 0, height: 0,
+                fingerprint: hash, previewData: nil,
+                readChunk: { offset, length in
+                    do {
+                        try handle.seek(toOffset: UInt64(offset))
+                        return try handle.read(upToCount: length)
+                    } catch {
+                        return nil
+                    }
+                },
+                resume: BearyMediaResumeState(), progress: nil,
+                onResumeState: nil, isCancelled: { false }
+            ) { [weak self] result in
+                try? handle.close()
+                guard let self else { return }
+                switch result {
+                case .success(let uploaded) where uploaded.key == hash:
+                    self.reply(to: message, payload: ["hash": hash],
+                               errorCode: nil, on: connection)
+                default:
+                    self.reply(to: message, payload: nil,
+                               errorCode: "failed", on: connection)
                 }
             }
         case Self.opSyncPastSelf:

@@ -54,6 +54,7 @@ enum BearyCloudKitRecord {
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
         "purgedAt", "attachmentId", "contentHash", "size", "messageId",
+        "templateId", "mediaHashes",
         "updatedAt",
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
@@ -252,6 +253,7 @@ enum BearyCloudKitRecord {
         static let purge = "EntryPurge"
         static let attachment = "EntryAttachment"
         static let pastSelf = "PastSelfMessage"
+        static let template = "DiaryTemplate"
     }
 
     /// 同步 zone ID（当前 iCloud 账号的私有数据库）。
@@ -270,6 +272,7 @@ enum BearyCloudKitRecord {
     static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
     static func attachmentRecordName(attachmentId: String) -> String { "attach-\(attachmentId)" }
     static func pastSelfRecordName(messageId: String) -> String { "pastself-\(messageId)" }
+    static func templateRecordName(templateId: String) -> String { "template-\(templateId)" }
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
     static let profileAssetsRecordName = "profile-assets"
@@ -304,7 +307,8 @@ enum BearyCloudKitRecord {
                     "quoteId", "tzName", "images", "imageDims", "liveVideos",
                     "videoKey", "videoPosterHash", "videoDuration",
                     "voiceKey", "voiceDuration", "voiceFileExtension",
-                    "archived", "archivedAt", "faceLocked", "faceLockedAt", "originalPending"] {
+                    "archived", "archivedAt", "faceLocked", "faceLockedAt", "originalPending",
+                    "pinned", "pinnedAt", "emotes", "transcriptText"] {
             record[key] = nil
         }
         for index in 0..<12 {
@@ -370,6 +374,26 @@ enum BearyCloudKitRecord {
         // 原图视频 1.0 不同步：videoKey 在即原图待补；Entry 没有这个字段，
         // entry(from:) 不读它，标记只供别的设备识别。
         if entry.videoKey != nil { fields["originalPending"] = Int64(1) }
+        // 置顶／小熊回应／语音转录随篇同步（摆设审计第 3 条）：
+        // 非 nil 才写，显式 0／空列表／空串照写——取消置顶、取消
+        // 回应、清空转录靠显式值传播，缺字段只表示旧版没带。
+        // 注意：生产 schema 须先部署 DiaryEntry 的 pinned／
+        // pinnedAt／emotes／transcriptText 四字段（只加不改），
+        // 未部署时带这些字段的保存会被生产环境拒（同 PastSelf
+        // 口径，见 PR 说明）；旧版读到新字段忽略、写回时清掉，
+        // 本机保值（saveDay）兜底不丢。
+        if let pinned = entry.pinned { fields["pinned"] = Int64(pinned) }
+        // 取消置顶原子清 pinnedAt：pinned==0 时不带旧时刻，
+        // 对端读回 pinnedAt=nil，不残留脏排序键。
+        if entry.pinned != 0, let pinnedAt = entry.pinnedAt {
+            fields["pinnedAt"] = Int64(pinnedAt)
+        }
+        if let emotes = entry.emotes, let json = jsonString(for: emotes) {
+            fields["emotes"] = json
+        }
+        if let transcriptText = entry.transcriptText {
+            fields["transcriptText"] = transcriptText
+        }
         writeFields(fields, into: record)
     }
 
@@ -433,6 +457,20 @@ enum BearyCloudKitRecord {
         if let archivedAt = int64(record, "archivedAt") { dict["archivedAt"] = archivedAt }
         if let faceLocked = int64(record, "faceLocked") { dict["faceLocked"] = faceLocked }
         if let faceLockedAt = int64(record, "faceLockedAt") { dict["faceLockedAt"] = faceLockedAt }
+        if let pinned = int64(record, "pinned") { dict["pinned"] = pinned }
+        if let pinnedAt = int64(record, "pinnedAt") { dict["pinnedAt"] = pinnedAt }
+        if let emotesJSON = string(record, "emotes"),
+           let emotes = decodeJSONDictionary(emotesJSON, as: [EmoteCount].self) {
+            // 经 JSON 往返进 dict：EmoteCount 不是 JSONSerialization
+            // 原生类型，先编回字典数组再塞。
+            if let data = try? JSONEncoder().encode(emotes),
+               let objects = try? JSONSerialization.jsonObject(with: data) {
+                dict["emotes"] = objects
+            }
+        }
+        if let transcriptText = string(record, "transcriptText") {
+            dict["transcriptText"] = transcriptText
+        }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               let entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
         return BearyClockClamp.entry(entry)
@@ -450,6 +488,14 @@ enum BearyCloudKitRecord {
         record["draftId"] = draft.draftId as CKRecordValue
         record["updatedAt"] = BearyDraftSync.updatedAtMs(of: draft) as CKRecordValue
         record["deleted"] = 0 as CKRecordValue
+        // 草稿媒体字节腿（摆设审计第 4 条）：mediaHashes 明文
+        // 身份字段供引擎判定挂 mediaAssets 平行列表（同
+        // commentHashes 口径）；生产 schema 须先部署 Draft 的
+        // mediaHashes／mediaAssets 两字段，未部署保存被拒、
+        // 草稿腿失败重试，本地草稿不丢。
+        let mediaHashes = BearyDraftSync.mediaHashes(inPayload: payload)
+        record["mediaHashes"] = mediaHashes.isEmpty
+            ? nil : mediaHashes as CKRecordValue
         var fields: [String: Any] = ["content": draft.content, "payload": payload]
         if let title = draft.title { fields["title"] = title }
         writeFields(fields, into: record)
@@ -478,6 +524,11 @@ enum BearyCloudKitRecord {
         record["draftId"] = draft.draftId as CKRecordValue
         record["updatedAt"] = draft.updatedAt as CKRecordValue
         record["deleted"] = Int64(draft.deleted) as CKRecordValue
+        let mediaHashes = draft.deleted != 0
+            ? [] : BearyDraftSync.mediaHashes(inPayload: draft.payload)
+        record["mediaHashes"] = mediaHashes.isEmpty
+            ? nil : mediaHashes as CKRecordValue
+        if draft.deleted != 0 { record["mediaAssets"] = nil }
         var fields: [String: Any] = ["content": draft.content, "payload": draft.payload]
         if let title = draft.title { fields["title"] = title }
         writeFields(fields, into: record)
@@ -538,6 +589,44 @@ enum BearyCloudKitRecord {
               let payload = string(record, "payload") else { return nil }
         return BearyPastSelfSyncRecord(
             messageId: messageId,
+            updatedAt: updatedAt,
+            deleted: int64(record, "deleted").map(Int.init) ?? 0,
+            payload: payload)
+    }
+
+    // MARK: - 自定义模板 DiaryTemplate（摆设审计第 9 条）
+
+    /// 模板同步记录 -> CKRecord（含删除墓碑：deleted=1、
+    /// payload 内正文已剥空；payload 经 writeFields 整包加密
+    /// 同正文口径）。注意：生产 CloudKit schema 须先部署
+    /// DiaryTemplate 类型（templateId/updatedAt/deleted/
+    /// payload/encPayload），否则保存会被生产环境拒、模板腿
+    /// 失败重试（本地模板不丢，LAN 不受影响）。
+    static func record(forTemplateRecord template: BearyTemplateSyncRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
+        let record = CKRecord(
+            recordType: RecordType.template,
+            recordID: CKRecord.ID(recordName: templateRecordName(templateId: template.templateId), zoneID: zoneID))
+        update(record, withTemplateRecord: template)
+        return record
+    }
+
+    static func update(_ record: CKRecord, withTemplateRecord template: BearyTemplateSyncRecord) {
+        guard record.recordType == RecordType.template else { return }
+        record["templateId"] = template.templateId as CKRecordValue
+        record["updatedAt"] = template.updatedAt as CKRecordValue
+        record["deleted"] = Int64(template.deleted) as CKRecordValue
+        writeFields(["payload": template.payload], into: record)
+    }
+
+    /// CKRecord -> 模板同步记录（payload 缺失即坏条目，墓碑
+    /// 亦然：墓碑 payload 含 id/时刻，缺了无法判胜负）。
+    static func templateRecord(from record: CKRecord) -> BearyTemplateSyncRecord? {
+        guard record.recordType == RecordType.template,
+              let templateId = string(record, "templateId"),
+              let updatedAt = int64(record, "updatedAt"),
+              let payload = string(record, "payload") else { return nil }
+        return BearyTemplateSyncRecord(
+            templateId: templateId,
             updatedAt: updatedAt,
             deleted: int64(record, "deleted").map(Int.init) ?? 0,
             payload: payload)
@@ -773,13 +862,17 @@ enum BearyCloudKitRecord {
     // MARK: - 回收站 TrashEntry（本地化批3 D）
 
     /// 回收站条目 -> CKRecord：整条 TrashItem 编 JSON 进 payload
-    /// （字段增减靠 TrashItem 容缺解码）；只留本机标记与完整
-    /// entrySnapshot 永不进同步腿，编码前剥掉。deletedAt 单独
-    /// 存一份供排序/比对。
+    /// （字段增减靠 TrashItem 容缺解码）。完整 entrySnapshot
+    /// 随同步腿走（摆设审计第 6 条：跨设备恢复靠它还原标签／
+    /// 天气／地点／视频／语音／引用／置顶／回应／转录；E2E 时
+    /// payload 整包进 encPayload）。只留本机条目整条不进腿
+    /// （isSyncable 门）；快照里的 deviceOnly／localOrigin
+    /// 纯本地标记剥掉，暗格／上锁标记保留（与日记腿同口径，
+    /// 恢复后仍是暗格／上锁）。deletedAt 单独存一份供排序/比对。
     static func record(forTrash item: TrashItem, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord? {
         guard !item.id.isEmpty, item.isSyncable else { return nil }
         var stripped = item
-        stripped.entrySnapshot = nil
+        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
         stripped.isDeviceOnly = false
         guard let payload = jsonString(for: stripped) else { return nil }
         let record = CKRecord(
@@ -791,10 +884,33 @@ enum BearyCloudKitRecord {
         return record
     }
 
+    /// 同步用快照清洗：纯本地标记不外发，其余全字段保留。
+    private static func sanitizedSnapshot(_ snapshot: Entry?) -> Entry? {
+        guard var snapshot = snapshot else { return nil }
+        snapshot.deviceOnly = nil
+        snapshot.localOrigin = nil
+        snapshot.serverBaselineFingerprint = nil
+        // 已删社交残留不借快照侧信道外发/复活。
+        snapshot.visibility = nil
+        snapshot.isPublic = nil
+        snapshot.mentionedUserId = nil
+        snapshot.mentionedName = nil
+        snapshot.authorId = nil
+        snapshot.authorName = nil
+        snapshot.authorAvatar = nil
+        snapshot.authorHandle = nil
+        snapshot.snippet = nil
+        snapshot.authorCover = nil
+        snapshot.videoUrl = nil
+        snapshot.videoPosterUrl = nil
+        snapshot.publishedAt = nil
+        return snapshot
+    }
+
     static func update(_ record: CKRecord, withTrash item: TrashItem) {
         guard record.recordType == RecordType.trash, item.isSyncable else { return }
         var stripped = item
-        stripped.entrySnapshot = nil
+        stripped.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
         stripped.isDeviceOnly = false
         guard let payload = jsonString(for: stripped) else { return }
         record["entryId"] = item.id as CKRecordValue
@@ -811,7 +927,14 @@ enum BearyCloudKitRecord {
         let decoder = BearyJSON.decoder
         guard var item = try? decoder.decode(TrashItem.self, from: data),
               !item.id.isEmpty else { return nil }
-        item.entrySnapshot = nil
+        // 快照 id 与条目 id 对不上即毒记录：摘掉快照按残篇走，
+        // 不让对端快照冒充另一篇恢复。旧版 payload 无快照，
+        // 解出 nil 照常（恢复走残篇拼装，存量不崩）。
+        if item.entrySnapshot?.id != item.id {
+            item.entrySnapshot = nil
+        } else {
+            item.entrySnapshot = sanitizedSnapshot(item.entrySnapshot)
+        }
         item.isDeviceOnly = false
         return BearyClockClamp.trashItem(item)
     }

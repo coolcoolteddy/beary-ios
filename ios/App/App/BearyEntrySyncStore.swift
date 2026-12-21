@@ -643,6 +643,23 @@ enum BearyEntrySyncStore {
                     resolved[index].transcriptText = oldById[id]?.transcriptText
                 }
             }
+            // 置顶／小熊回应保值（摆设审计第 3 条）：入盘版为 nil
+            // 即“调用方没带”（旧版对端／服务端回包），沿用旧盘；
+            // 显式 0／空列表才覆盖（取消置顶／取消回应靠显式值
+            // 传播）。否则旧版设备整篇推回就把置顶与回应洗掉。
+            for index in resolved.indices {
+                guard let id = resolved[index].id, let old = oldById[id] else { continue }
+                if resolved[index].pinned == nil {
+                    resolved[index].pinned = old.pinned
+                    resolved[index].pinnedAt = old.pinnedAt
+                } else if resolved[index].pinned == 0 {
+                    // 显式取消置顶原子清时刻，不残留旧 pinnedAt。
+                    resolved[index].pinnedAt = nil
+                }
+                if resolved[index].emotes == nil {
+                    resolved[index].emotes = old.emotes
+                }
+            }
             // 语音哈希引用保值＋删除传播（本地化批4支16）：入盘版
             // voiceKey 为 nil 且不比旧盘严格更新（服务端回包／旧
             // 路条目没带本字段）时沿用旧盘，不洗掉引用；严格更新
@@ -3615,14 +3632,11 @@ enum BearyTrashSyncStore {
             var copy = item
             if local.isVaulted { copy.isVaulted = true }
             if local.isFaceLocked { copy.isFaceLocked = true }
-            if local.isDeviceOnly {
-                copy.isDeviceOnly = true
-                if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
-            }
-            if local.isLocalOrigin {
-                copy.isLocalOrigin = true
-                if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
-            }
+            if local.isDeviceOnly { copy.isDeviceOnly = true }
+            if local.isLocalOrigin { copy.isLocalOrigin = true }
+            // 快照保值：入参版没带快照（旧版对端）时沿用本地，
+            // 不把全字段恢复依据洗掉（摆设审计第 6 条）。
+            if copy.entrySnapshot == nil { copy.entrySnapshot = local.entrySnapshot }
             return copy
         }
         let incomingIds = Set(items.map { $0.id })
@@ -3681,13 +3695,10 @@ enum BearyTrashSyncStore {
             if let local = byId[item.id] {
                 if local.isVaulted { merged.isVaulted = true }
                 if local.isFaceLocked { merged.isFaceLocked = true }
-                if local.isDeviceOnly {
-                    merged.isDeviceOnly = true
-                    if merged.entrySnapshot == nil { merged.entrySnapshot = local.entrySnapshot }
-                }
-                if local.isLocalOrigin {
-                    merged.isLocalOrigin = true
-                    if merged.entrySnapshot == nil { merged.entrySnapshot = local.entrySnapshot }
+                if local.isDeviceOnly { merged.isDeviceOnly = true }
+                if local.isLocalOrigin { merged.isLocalOrigin = true }
+                if merged.entrySnapshot == nil {
+                    merged.entrySnapshot = local.entrySnapshot
                 }
             }
             byId[item.id] = merged
@@ -4009,8 +4020,9 @@ enum BearyTrashSyncStore {
         // 即便编码补齐也无从恢复；质保三轮 T3-C1：published 取 isPublic
         //（nil 按私密 0，fail-closed），恢复文案走 visibility。
         // 隐私标记透传：传入副本可能是服务端回包（archived 有、faceLocked／
-        // deviceOnly 为 nil），再查一次本机日文件取真实标记；只留本机篇
-        // 连完整 Entry 快照一起进桶，本地恢复靠它还原。
+        // deviceOnly 为 nil），再查一次本机日文件取真实标记；完整 Entry
+        // 快照一律进桶（摆设审计第 6 条：同机与跨设备恢复都靠它还原
+        // 全字段，只留本机条目整条不进同步腿、快照不出境）。
         let stored = (BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
             ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: [entryId]))?
             .first(where: { $0.id == entryId })
@@ -4019,7 +4031,7 @@ enum BearyTrashSyncStore {
         // 不打标记会被云端回收站收尾当已恢复清掉（游客并入篇
         // 删除后同此洞）；快照一并存，本地恢复靠它还原全字段。
         let localOrigin = entry.isLocalOrigin || (stored?.isLocalOrigin ?? false)
-        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: retentionDays, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin, entrySnapshot: (deviceOnly || localOrigin || forceLocalSnapshot) ? (stored ?? entry) : nil)
+        let item = TrashItem(id: entryId, content: entry.content, createdAt: entry.createdAt, publishAt: entry.publishAt, deletedAt: nowMs, daysLeft: retentionDays, published: entry.isPublic == true ? 1 : 0, visibility: entry.visibility, title: entry.title, imageKeys: entry.images, tzName: entry.tzName, isVaulted: entry.isArchived || (stored?.isArchived ?? false), isFaceLocked: entry.isFaceLocked || (stored?.isFaceLocked ?? false), isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin, entrySnapshot: stored ?? entry)
         items.insert(item, at: 0)
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)

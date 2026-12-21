@@ -41,6 +41,10 @@ DEFINE SCHEMA
         faceLocked INT64,
         faceLockedAt INT64,
         originalPending INT64,
+        pinned INT64,
+        pinnedAt INT64,
+        emotes STRING,
+        transcriptText STRING,
         encPayload BYTES,
         image0 ASSET,
         image1 ASSET,
@@ -78,6 +82,8 @@ DEFINE SCHEMA
         content STRING,
         payload STRING,
         title STRING,
+        mediaHashes LIST<STRING>,
+        mediaAssets LIST<ASSET>,
         encPayload BYTES
     );
 
@@ -163,5 +169,32 @@ DEFINE SCHEMA
         updatedAt INT64,
         deleted INT64,
         asset ASSET,
+        encPayload BYTES
+    );
+
+    // 2026-12-21 留话同步新增（已部署 Production，仓库文件此前漏记）：
+    // PastSelfMessage 留话整集交换（撤回墓碑 deleted=1）。
+    // 明文身份 messageId/updatedAt/deleted，payload 整包加密。
+
+    RECORD TYPE PastSelfMessage (
+        messageId STRING,
+        updatedAt INT64,
+        deleted INT64,
+        payload STRING,
+        encPayload BYTES
+    );
+
+    // 2026-12-21 摆设审计第 3/4/9 条同步补腿新增（待部署 Production，
+    // 部署前写新字段的包勿发：DiaryEntry pinned/pinnedAt/emotes/
+    // transcriptText、Draft mediaHashes/mediaAssets 见上；
+    // DiaryTemplate 自定义模板整集交换（删除墓碑 deleted=1）。
+    // 明文身份 templateId/updatedAt/deleted，payload 整包加密；
+    // mediaHashes 明文身份供引擎挂 mediaAssets 平行列表。
+
+    RECORD TYPE DiaryTemplate (
+        templateId STRING,
+        updatedAt INT64,
+        deleted INT64,
+        payload STRING,
         encPayload BYTES
     );

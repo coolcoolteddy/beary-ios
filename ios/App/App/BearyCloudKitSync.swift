@@ -596,6 +596,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.purgeMirror = [:]
             self.attachmentMirror = [:]
             self.pastSelfMirror = [:]
+            self.templateMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
@@ -1133,6 +1134,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var attachmentMirror: [String: CKRecord] = [:]
     /// 留话镜像：message id -> 最新 zone 留话记录（含撤回墓碑）。
     private var pastSelfMirror: [String: CKRecord] = [:]
+    /// 模板镜像：template id -> 最新 zone 模板记录（含删除墓碑）。
+    private var templateMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
@@ -1268,6 +1271,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return String(name.dropFirst("pastself-".count))
     }
 
+    private func templateId(from recordID: CKRecord.ID) -> String? {
+        let name = recordID.recordName
+        guard name.hasPrefix("template-") else { return nil }
+        return String(name.dropFirst("template-".count))
+    }
+
     private func isProfileAssetsRecord(_ recordID: CKRecord.ID) -> Bool {
         recordID.recordName == BearyCloudKitRecord.profileAssetsRecordName
     }
@@ -1344,6 +1353,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 purgeMirror = restoredMirrors["purge"] ?? [:]
                 attachmentMirror = restoredMirrors["attachment"] ?? [:]
                 pastSelfMirror = restoredMirrors["pastSelf"] ?? [:]
+                templateMirror = restoredMirrors["template"] ?? [:]
                 profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
                 checkpointMirrorData = restoredMirrorData
                 committedMirrorGeneration = restoredGeneration
@@ -1514,6 +1524,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if let id = purgeId(from: recordID) { return ("purge", id) }
         if let id = attachmentId(from: recordID) { return ("attachment", id) }
         if let id = pastSelfId(from: recordID) { return ("pastSelf", id) }
+        if let id = templateId(from: recordID) { return ("template", id) }
         if isProfileAssetsRecord(recordID) {
             return ("profileAssets", recordID.recordName)
         }
@@ -1533,6 +1544,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "purge": purgeMirror[id] = record
         case "attachment": attachmentMirror[id] = record
         case "pastSelf": pastSelfMirror[id] = record
+        case "template": templateMirror[id] = record
         case "profileAssets": profileAssetsMirror = record
         default: break
         }
@@ -1551,6 +1563,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "purge": purgeMirror.removeValue(forKey: id)
         case "attachment": attachmentMirror.removeValue(forKey: id)
         case "pastSelf": pastSelfMirror.removeValue(forKey: id)
+        case "template": templateMirror.removeValue(forKey: id)
         case "profileAssets": profileAssetsMirror = nil
         default: break
         }
@@ -2090,6 +2103,67 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 complete = false
             }
         }
+        // 草稿媒体（摆设审计第 4 条）：mediaHashes/mediaAssets
+        // 平行列表逐份进内容寻址媒体缓存（E2E 密文先解密，
+        // 逻辑路径与挂接同口径）；哈希对不上不落盘。记录上
+        // 无 asset 列表算落稳（云端无字节可丢，有字节设备
+        // 下轮补挂）；asset 在但文件死/解不开不推进检查点。
+        for record in stateLock.withLock({ Array(draftMirror.values) }) {
+            guard let hashes = BearyCloudKitRecord.stringArray(
+                    record, "mediaHashes"), !hashes.isEmpty else { continue }
+            guard let assets = record["mediaAssets"] as? [CKAsset] else {
+                continue
+            }
+            guard hashes.count == assets.count else {
+                complete = false
+                continue
+            }
+            let tag = record.recordChangeTag ?? ""
+            if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
+                continue
+            }
+            var recordComplete = true
+            for (hash, asset) in zip(hashes, assets) {
+                guard Self.isContentHash(hash) else {
+                    recordComplete = false
+                    continue
+                }
+                if Self.localMediaFileURL(forKey: hash) != nil { continue }
+                guard let fileURL = asset.fileURL,
+                      FileManager.default.fileExists(atPath: fileURL.path)
+                else {
+                    recordComplete = false
+                    continue
+                }
+                if BearySyncEncryption.isEncryptedFile(at: fileURL) {
+                    let plainURL = BearyPaths.temporary
+                        .appendingPathComponent("beary-enc-\(UUID().uuidString)")
+                    defer { try? FileManager.default.removeItem(at: plainURL) }
+                    let logicalPath = "icloud/\(record.recordID.recordName)/mediaAssets/\(hash)"
+                    guard (try? BearySyncEncryption.decryptFileIfEncrypted(
+                        at: fileURL, to: plainURL,
+                        logicalPath: logicalPath)) != nil else {
+                        recordComplete = false
+                        continue
+                    }
+                    _ = Self.installMediaFile(
+                        from: plainURL, expectedHash: hash)
+                } else {
+                    _ = Self.installMediaFile(
+                        from: fileURL, expectedHash: hash)
+                }
+                if Self.localMediaFileURL(forKey: hash) == nil {
+                    recordComplete = false
+                }
+            }
+            if recordComplete {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+            } else {
+                complete = false
+            }
+        }
         // 附件：只留本机／本地独有／已 purge 篇的字节不暂存
         // （与附件腿同排除口径）；排除集算不出时不推进检查点，
         // 不把排除篇字节落进暂存区。
@@ -2211,6 +2285,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             records += trashMirror.values
             records += purgeMirror.values
             records += attachmentMirror.values
+            // 留话/模板同入 D21 对账集（此前留话漏在集外，
+            // 存量明文重写扫不到它——同类遗漏一并补）。
+            records += pastSelfMirror.values
+            records += templateMirror.values
             if let profileAssetsMirror { records.append(profileAssetsMirror) }
             return records
         }
@@ -2694,6 +2772,40 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             messages.append(message)
         }
         return messages
+    }
+
+    /// 模板镜像逐条校验：同留话腿隔离口径（坏记录前 3 轮
+    /// 整腿失败、第 4 轮隔离不回显本地副本）。
+    static func validatedTemplates(records: [CKRecord],
+                                   accountId: Int) throws -> [BearyTemplateSyncRecord] {
+        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
+        func expectedId(of record: CKRecord) -> String {
+            let name = record.recordID.recordName
+            return name.hasPrefix("template-") ? String(name.dropFirst("template-".count)) : name
+        }
+        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "template",
+                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
+        var templates: [BearyTemplateSyncRecord] = []
+        for record in sortedRecords {
+            let id = expectedId(of: record)
+            guard let template = BearyCloudKitRecord.templateRecord(from: record),
+                  template.templateId == id,
+                  BearyTemplateSync.template(from: template) != nil else {
+                let quarantined = BearySyncDecodeQuarantine.recordFailure(
+                    accountId: accountId, road: "icloud", leg: "template",
+                    id: id, fingerprint: record.recordChangeTag ?? "")
+                guard quarantined else {
+                    throw BearySyncDecodeQuarantine.decodingError(
+                        road: "icloud", leg: "template", id: id)
+                }
+                BearyLog.debug(tag: "BearyCloudKitSync", "template item %@ undecodable, quarantined", id)
+                continue
+            }
+            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
+                                            leg: "template", id: id)
+            templates.append(template)
+        }
+        return templates
     }
 
     private func mirrorRecord(for entryId: String) -> CKRecord? {
@@ -3494,17 +3606,119 @@ extension BearyCloudKitSync {
             let existing = stateLock.withLock { draftMirror[draft.draftId] }
             let remote = existing.flatMap { BearyCloudKitRecord.draftRecord(from: $0) }
             if existing != nil && remote == nil { continue }
+            // 媒体字节补挂（摆设审计第 4 条）：记录已对齐但
+            // 镜像 mediaHashes 缺本机有字节的哈希时也要推一轮
+            // （首推设备当时没字节/旧版没挂，靠有字节设备收尾，
+            // 同评论图口径）。
+            let localHashes = draft.deleted != 0 ? []
+                : BearyDraftSync.mediaHashes(inPayload: draft.payload)
+            let mirrorHashes = existing.flatMap {
+                BearyCloudKitRecord.stringArray($0, "mediaHashes")
+            } ?? []
+            let needsMediaAssets = localHashes.contains { hash in
+                !mirrorHashes.contains(hash)
+                    && Self.localMediaFileURL(forKey: hash) != nil
+            }
             if let remote {
                 let localWins = draft.updatedAt > remote.updatedAt
                     || (draft.updatedAt == remote.updatedAt
                         && draft.deleted != 0 && remote.deleted == 0)
-                guard localWins else { continue }
+                guard localWins || (needsMediaAssets && draft.updatedAt == remote.updatedAt) else { continue }
             }
             if let existing {
                 BearyCloudKitRecord.update(existing, withDraftRecord: draft)
+                attachDraftMediaAssets(to: existing, hashes: localHashes)
                 enqueueSave(existing)
             } else {
-                enqueueSave(BearyCloudKitRecord.record(forDraftRecord: draft))
+                let record = BearyCloudKitRecord.record(forDraftRecord: draft)
+                attachDraftMediaAssets(to: record, hashes: localHashes)
+                enqueueSave(record)
+            }
+        }
+        try await sendPending()
+        try await pullLatest()
+    }
+}
+
+extension BearyCloudKitSync {
+
+    /// 挂草稿媒体 asset 平行列表：本机有字节才挂新份；本机
+    /// 没有字节的哈希保留镜像已有 asset 对（不因本机未同步
+    /// 到冲掉云端字节）；清单为空清两字段。E2E 时字节加密
+    /// 容器逻辑路径 icloud/<record>/mediaAssets/<hash>，
+    /// 与读侧/存量重写同口径。
+    private func attachDraftMediaAssets(to record: CKRecord, hashes: [String]) {
+        var assetByHash: [String: CKAsset] = [:]
+        if let existingHashes = BearyCloudKitRecord.stringArray(
+                record, "mediaHashes"),
+           let assets = record["mediaAssets"] as? [CKAsset],
+           existingHashes.count == assets.count {
+            for (hash, asset) in zip(existingHashes, assets) {
+                assetByHash[hash] = asset
+            }
+        }
+        var keptHashes: [String] = []
+        var keptAssets: [CKAsset] = []
+        for hash in hashes {
+            if let fileURL = Self.localMediaFileURL(forKey: hash),
+               let uploadURL = assetUploadURL(
+                   plaintextAt: fileURL,
+                   logicalPath: "icloud/\(record.recordID.recordName)/mediaAssets/\(hash)") {
+                keptHashes.append(hash)
+                keptAssets.append(CKAsset(fileURL: uploadURL))
+            } else if let existing = assetByHash[hash] {
+                keptHashes.append(hash)
+                keptAssets.append(existing)
+            }
+        }
+        if keptHashes.isEmpty {
+            record["mediaHashes"] = nil
+            record["mediaAssets"] = nil
+        } else {
+            record["mediaHashes"] = keptHashes as CKRecordValue
+            record["mediaAssets"] = keptAssets as CKRecordValue
+        }
+    }
+}
+
+// MARK: - BearySyncTransport: 自定义模板（摆设审计第 9 条）
+
+extension BearyCloudKitSync {
+
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+        Task {
+            do {
+                try await pushThenPullTemplates(local)
+                let records = stateLock.withLock { Array(templateMirror.values) }
+                let remote = try Self.validatedTemplates(records: records,
+                                                         accountId: accountId)
+                completion(.success(remote))
+            } catch {
+                completion(.failure(Self.apiError(from: error)))
+            }
+        }
+    }
+
+    /// 模板版先拉后推再拉：同留话腿判定。schema 未部署时
+    /// 保存被拒、整腿失败，本地模板不丢，下轮重试。
+    private func pushThenPullTemplates(_ local: [BearyTemplateSyncRecord]) async throws {
+        try await ensureEngine()
+        try await pullLatest()
+        for template in local {
+            let existing = stateLock.withLock { templateMirror[template.templateId] }
+            let remote = existing.flatMap { BearyCloudKitRecord.templateRecord(from: $0) }
+            if existing != nil && remote == nil { continue }
+            if let remote {
+                let localWins = template.updatedAt > remote.updatedAt
+                    || (template.updatedAt == remote.updatedAt
+                        && template.deleted != 0 && remote.deleted == 0)
+                guard localWins else { continue }
+            }
+            if let existing {
+                BearyCloudKitRecord.update(existing, withTemplateRecord: template)
+                enqueueSave(existing)
+            } else {
+                enqueueSave(BearyCloudKitRecord.record(forTemplateRecord: template))
             }
         }
         try await sendPending()

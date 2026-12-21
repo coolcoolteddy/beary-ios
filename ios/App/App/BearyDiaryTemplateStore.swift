@@ -5,7 +5,9 @@ import Foundation
 // 译法）；自定义模板存本地：账号桶单文件 Application Support/
 // beary_diary_templates_<uid>.json，{templates:[...]}；Entry 模型与
 // 服务端字段一律不动。
-// 同步：本支不同步——设置同步服务端有同款白名单，新键需服务端改动，另开支做。
+// 同步：自定义模板走 iCloud+LAN 同步腿（摆设审计第 9 条，
+// BearyTemplateSync 整集交换 per-id LWW）；删除记墓碑随集传播，
+// 墓碑不清理（清了长期离线设备会复活已删模板）。
 // 测试 target 只编本文件：本文件只认字符串与调用方传入的 accountId，不碰
 // SessionManager／BearyAPI（两者都不在测试 target 里）。
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
@@ -20,8 +22,16 @@ struct BearyDiaryTemplate: Codable, Equatable {
 
 enum BearyDiaryTemplateStore {
 
+    /// 删除墓碑（同步传播用）：id + 删除时刻（秒）。
+    struct Tombstone: Codable, Equatable {
+        var id: String
+        var deletedAt: Double
+    }
+
     struct State: Codable, Equatable {
         var templates: [BearyDiaryTemplate] = []
+        /// 老文件缺键按空解码（合成 Codable 认默认值）。
+        var tombstones: [Tombstone] = []
     }
 
     static func fileURL(accountId: Int) -> URL? {
@@ -94,13 +104,28 @@ enum BearyDiaryTemplateStore {
         return saveState(accountId: accountId, state: state)
     }
 
-    /// 删模板：只删模板本身，不动日记。
+    /// 删模板：只删模板本身，不动日记；记墓碑随同步腿传播
+    /// 删除（同 id 旧墓碑刷新时刻，不重复记）。
     @discardableResult
     static func deleteTemplate(accountId: Int, templateId: String) -> Bool {
         guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard state.templates.contains(where: { $0.id == templateId }) else { return false }
         state.templates.removeAll(where: { $0.id == templateId })
+        let now = Date().timeIntervalSince1970
+        if let index = state.tombstones.firstIndex(where: { $0.id == templateId }) {
+            state.tombstones[index].deletedAt = max(
+                state.tombstones[index].deletedAt, now)
+        } else {
+            state.tombstones.append(Tombstone(id: templateId, deletedAt: now))
+        }
         return saveState(accountId: accountId, state: state)
+    }
+
+    /// 同步回集落盘（BearyTemplateSync 调用）：合并后全集
+    /// 整表写（活模板 + 墓碑），写盘守卫同 saveState。
+    @discardableResult
+    static func applySyncedState(accountId: Int, state: State) -> Bool {
+        saveState(accountId: accountId, state: state)
     }
 
     /// 严格读状态：文件不存在回空状态；文件在却解不出来时先
@@ -140,8 +165,25 @@ enum BearyDiaryTemplateStore {
         guard let data = try? Data(contentsOf: sourceURL),
               let source = try? JSONDecoder().decode(State.self, from: data),
               var target = loadStateStrict(accountId: -1) else { return false }
-        let incoming = source.templates.filter { !$0.id.hasPrefix("preset-") }
-        if incoming.isEmpty { return true }
+        // 墓碑并入 + 已删模板不复活（删除时刻不早于模板
+        // 更新时刻的入参整条跳过）。
+        let tombstoneCountBefore = target.tombstones.count
+        for tombstone in source.tombstones
+        where !target.tombstones.contains(where: { $0.id == tombstone.id }) {
+            target.tombstones.append(tombstone)
+        }
+        let incoming = source.templates.filter { template in
+            !template.id.hasPrefix("preset-")
+                && !target.tombstones.contains(where: {
+                    $0.id == template.id
+                        && $0.deletedAt >= max(template.updatedAt, template.createdAt)
+                })
+        }
+        if incoming.isEmpty {
+            // 只有墓碑并入也要落盘，否则删除不传播。
+            return target.tombstones.count == tombstoneCountBefore
+                || saveState(accountId: -1, state: target)
+        }
         for template in incoming {
             guard let index = target.templates.firstIndex(where: { $0.id == template.id }) else {
                 target.templates.append(template)
@@ -170,8 +212,24 @@ enum BearyDiaryTemplateStore {
         guard accountId != guestAccountId,
               let guest = loadStateStrict(accountId: guestAccountId),
               var target = loadStateStrict(accountId: accountId) else { return false }
-        let incoming = guest.templates.filter { !$0.id.hasPrefix("preset-") }
-        if incoming.isEmpty { return true }
+        // 墓碑并入 + 已删模板不复活（删除时刻不早于模板
+        // 更新时刻的入参整条跳过）。
+        let tombstoneCountBefore = target.tombstones.count
+        for tombstone in guest.tombstones
+        where !target.tombstones.contains(where: { $0.id == tombstone.id }) {
+            target.tombstones.append(tombstone)
+        }
+        let incoming = guest.templates.filter { template in
+            !template.id.hasPrefix("preset-")
+                && !target.tombstones.contains(where: {
+                    $0.id == template.id
+                        && $0.deletedAt >= max(template.updatedAt, template.createdAt)
+                })
+        }
+        if incoming.isEmpty {
+            return target.tombstones.count == tombstoneCountBefore
+                || saveState(accountId: accountId, state: target)
+        }
         for template in incoming {
             guard let index = target.templates.firstIndex(where: { $0.id == template.id }) else {
                 target.templates.append(template)

@@ -148,6 +148,26 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: dir.appendingPathComponent(quarantined[0])), corrupt)
     }
 
+    // 摆设审计第 9 条：删除记墓碑、合并集墓碑胜同毫秒活
+    // 记录、回集落盘后模板消失墓碑保留。
+    func testTemplateTombstoneSyncMerge() throws {
+        let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Morning", body: "Today"))
+        XCTAssertTrue(BearyDiaryTemplateStore.deleteTemplate(
+            accountId: testAccountId, templateId: template.id))
+        let state = BearyDiaryTemplateStore.loadState(accountId: testAccountId)
+        XCTAssertTrue(state.templates.isEmpty)
+        XCTAssertEqual(state.tombstones.map { $0.id }, [template.id])
+
+        let live = try XCTUnwrap(BearyTemplateSync.record(for: template))
+        let tombstone = BearyTemplateSyncRecord(
+            templateId: template.id, updatedAt: live.updatedAt,
+            deleted: 1, payload: live.payload)
+        let merged = BearyTemplateSync.mergedSet(
+            local: [live], remote: [tombstone])
+        XCTAssertEqual(merged.first?.deleted, 1)
+    }
+
     func testCorruptTemplatesFileHealsFromLastGood() throws {
         let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(
             accountId: testAccountId, name: "Morning", body: "Today"))

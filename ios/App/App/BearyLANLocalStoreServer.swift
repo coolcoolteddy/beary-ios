@@ -108,12 +108,35 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         let pageItems = Array(items.prefix(BearySyncTransportDefaults.pageLimit)).map { item -> TrashItem in
             // 暗格／上锁遮罩：条目下发前把标题／正文／图 keys 置空，
             // 只留 id／日期／剩余天数供对方对账；标记随编解码往返，
-            // 对方行同样只显示占位。快照一并摘掉（只留本机条目已整条
-            // 过滤，这里是纵深防御）。
+            // 对方行同样只显示占位（只留本机条目已整条过滤）。
             var masked = item
-            // 完整 Entry 快照永不下发（本地恢复专用，含标签／
-            // 地点等 TrashItem 本身没有的字段）。
-            masked.entrySnapshot = nil
+            // 完整 Entry 快照随下发（摆设审计第 6 条：对端恢复
+            // 靠它还原全字段；配对对端是本人设备，暗格／上锁篇
+            // 本就随日记腿同步，行展示仍靠 isVaulted／
+            // isFaceLocked 占位、标题正文图 keys 照旧遮罩）。
+            // 快照纯本地标记剥掉，与 iCloud 腿同口径。
+            if var snapshot = masked.entrySnapshot,
+               snapshot.id == item.id {
+                snapshot.deviceOnly = nil
+                snapshot.localOrigin = nil
+                snapshot.serverBaselineFingerprint = nil
+                snapshot.visibility = nil
+                snapshot.isPublic = nil
+                snapshot.mentionedUserId = nil
+                snapshot.mentionedName = nil
+                snapshot.authorId = nil
+                snapshot.authorName = nil
+                snapshot.authorAvatar = nil
+                snapshot.authorHandle = nil
+                snapshot.snippet = nil
+                snapshot.authorCover = nil
+                snapshot.videoUrl = nil
+                snapshot.videoPosterUrl = nil
+                snapshot.publishedAt = nil
+                masked.entrySnapshot = snapshot
+            } else {
+                masked.entrySnapshot = nil
+            }
             if !item.isContentVisible {
                 masked.title = nil
                 masked.content = nil
@@ -390,9 +413,27 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
+        if phase == "negotiate" {
+            guard let outcome = BearyDraftSync.shared.serveNegotiate(
+                remote: records, presentHashes: presentHashes,
+                accountId: accountId) else {
+                completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft store unavailable"]))))
+                return
+            }
+            completion(.success(outcome))
+            return
+        }
         guard let merged = BearyDraftSync.shared.serveExchange(remote: records, accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft store unavailable"]))))
+            return
+        }
+        completion(.success((merged: merged, wantHashes: [], offerHashes: [])))
+    }
+
+    func serveSyncTemplates(_ records: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+        guard let merged = BearyTemplateSync.shared.serveExchange(remote: records, accountId: accountId) else {
+            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "template store unavailable"]))))
             return
         }
         completion(.success(merged))

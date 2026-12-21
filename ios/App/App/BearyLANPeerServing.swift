@@ -45,9 +45,17 @@ protocol BearyLANPeerServing: AnyObject {
     /// this peer's settings and return the merged full set.
     func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void)
 
-    /// One draft exchange: merge the caller's full set (live +
-    /// tombstones) into this peer's draft store, return merged set.
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+    /// One draft exchange phase: negotiate returns the merged
+    /// preview plus media want/offer hash lists (bytes move over
+    /// media sessions between phases); commit merges the
+    /// caller's full set (live + tombstones) into this peer's
+    /// draft store and returns the merged set.
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void)
+
+    /// One custom-template exchange: merge the caller's full
+    /// set (live + delete tombstones) into this peer's template
+    /// store, return the merged set.
+    func serveSyncTemplates(_ records: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void)
 
     /// One diary-book exchange: merge the caller's full set into
     /// this peer's book store, return the merged set.
@@ -98,8 +106,14 @@ extension BearyLANPeerServing {
 
     /// Default for peers that do not sync drafts (test fakes):
     /// fail loudly instead of silently dropping the set.
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this peer"]))))
+    }
+
+    /// Default for peers that do not sync templates (test
+    /// fakes): fail loudly instead of dropping the set.
+    func serveSyncTemplates(_ records: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+        completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "template sync is not supported by this peer"]))))
     }
 
     /// Default for peers that do not sync diary books (test fakes):
