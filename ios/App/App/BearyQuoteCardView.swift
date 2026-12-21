@@ -51,14 +51,16 @@ enum BearyQuoteExpandState {
     }
 }
 
-final class BearyQuoteCardView: UIView {
+final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
 
     /// F2：引用卡点按（gone/locked 时首页 cell 侧不动作；加载失败时走 onRetryTapped）。
     var onTapped: (() -> Void)?
     var onRetryTapped: (() -> Void)?
-    /// 展开时通知宿主更新行高（审计第十轮第 4 项）：卡片只改自身状态
-    /// （行数放开），行高归宿主的表/滚动容器重算，卡片不猜外层高度。
-    var onExpansionChanged: (() -> Void)?
+    /// 高度变化时通知宿主重算（审计第十轮第 4 项）：卡片只改自身状态，
+    /// 行高归宿主的表/滚动容器，卡片不猜外层高度。animated=true 只用于
+    /// 用户点展开，宿主把行高/布局与卡内展开收进同一次 motion.normal 事务；
+    /// 展开钮显隐翻转传 false，滚动/复用期间只落终高、不播动画。
+    var onExpansionChanged: ((_ animated: Bool) -> Void)?
     /// 个人主页口径：gone 卡点按仍透传给控制器（弹“已删除/还没公开”提示），
     /// 首页保持 false（gone 卡点按无动作）。
     var allowGoneTap = false
@@ -84,6 +86,10 @@ final class BearyQuoteCardView: UIView {
     private let contentLabel: UILabel = {
         // P3-3：引用正文同款长串断行（字号行高不动）。
         let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 3, alignment: .natural, lineBreakMode: .byCharWrapping)
+        // 展开钮显隐翻转后宿主行高重算前的一帧里，正文不被 textStack
+        // 压扁（2026-12-22 真机：两行正文被展开钮压住截断）；999 低于
+        // 卡内上下边距的 required 链，不与零高隐藏态冲突。
+        lb.setContentCompressionResistancePriority(UILayoutPriority(999), for: .vertical)
         return lb
     }()
 
@@ -174,6 +180,10 @@ final class BearyQuoteCardView: UIView {
     }()
 
     private var quoteExpanded = false
+    /// 展开瞬间展开钮的淡出快照：真实钮立即 hidden 退出 textStack 布局，
+    /// 目标卡高一次定终；快照不占位、不拦截触摸，只随高度动画淡出，
+    /// 避免 completion 再 hidden 造成第二次塌高。clear() 负责摘除复位。
+    private var expandButtonSnapshot: UIView?
 
     /// 审计十轮第 5 项：VoiceOver 读屏文案的输入快照——作者名、
     /// 显示中的缩略图数、是否超 3 行；refreshQuoteAccessibility() 由三者
@@ -315,10 +325,21 @@ final class BearyQuoteCardView: UIView {
         if visible { contentGIFOverlay.update() }
     }
 
-    /// 审计-编辑器详情：3 行截断判定——全文实测高超过当前 3 行框高
+    /// 展开钮显隐翻转后通知宿主重算高度的去抖标记：layoutSubviews 内
+    /// 不能同步回调宿主（begin/endUpdates 会重入布局），合并到下一
+    /// runloop 只发一次；发完复位，后续真翻转仍可再通知。
+    private var expandVisibilityNotifyScheduled = false
+
+    /// 审计-编辑器详情：3 行截断判定——全文实测高超过 3 行封顶高
     /// 2pt 以上才显展开钮；已展开、占位态、正文隐藏时一律藏钮。
-    /// 只改按钮显隐，不写约束、不触发布局循环（显隐翻转后的下一轮
-    /// layout 会再算一次，结果稳定）。
+    /// 封顶高按 sizeThatFits（numberOfLines=3 的固有高）算，不读
+    /// contentLabel.bounds.height：bounds 是当前布局分配到的高，
+    /// 宿主行高未含展开钮时它已被压扁，拿它当基准会把两行正文
+    /// 误判超限、显钮后又因高度没增继续压扁自锁（2026-12-22
+    /// 真机：展开压住第二行、卡底截断）。显隐真翻转时异步通知
+    /// 宿主重算行高（与 expandTapped 同一 onExpansionChanged 路），
+    /// 按钮的 6pt 间距＋钮高才进得了卡高；判定基准与 bounds 脱钩
+    /// 后翻转只由宽/字号/内容变化驱动，不会来回抖。
     private func refreshExpandButtonVisibility() {
         if quoteExpanded || rowStack.isHidden || contentLabel.isHidden {
             expandButton.isHidden = true
@@ -329,43 +350,70 @@ final class BearyQuoteCardView: UIView {
             return
         }
         let width = contentLabel.bounds.width
-        guard width > 0, contentLabel.bounds.height > 0 else { return }
+        guard width > 0 else { return }
         let fullHeight = text.boundingRect(
             with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).height
-        let overflows = fullHeight > contentLabel.bounds.height + 2
-        expandButton.isHidden = overflows == false
+        let threeLineHeight = contentLabel.sizeThatFits(
+            CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        ).height
+        let overflows = fullHeight > threeLineHeight + 2
+        if expandButton.isHidden == overflows {
+            expandButton.isHidden = overflows == false
+            scheduleExpandVisibilityNotify()
+        }
         quoteOverflowsThreeLines = overflows
         // 审计十轮第 5 项：布局算出超 3 行后，读屏 label 补“可展开”并挂展开操作。
         refreshQuoteAccessibility()
     }
 
+    private func scheduleExpandVisibilityNotify() {
+        guard expandVisibilityNotifyScheduled == false else { return }
+        expandVisibilityNotifyScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.expandVisibilityNotifyScheduled = false
+            // 不按 window 守卫：翻转后卡滑出屏再滑回，表行高缓存仍是
+            // 旧值且布局不再翻转，丢了这次通知就一直压扁；宿主找不到
+            // 表（已复用离树/编辑器无回调）时自会 no-op。
+            self.onExpansionChanged?(false)
+        }
+    }
+
     @objc private func expandTapped() {
+        guard quoteExpanded == false else { return }
         quoteExpanded = true
         // A2：展开记到视图外存储——换 cell 实例、异步重拉后仍按键恢复。
         BearyQuoteExpandState.markExpanded(key: currentExpandKey)
-        // A8：展开补 0.26s 过渡——正文交叉淡入（opacity）、展开钮淡出（opacity），
-        // 行高伸缩由 onExpansionChanged 通知宿主（#1473）走同款 0.26s；减动效时直接展开。
-        if BearyMotion.animated(true) {
-            UIView.transition(with: contentLabel, duration: BearyMotion.normal, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
-                self.contentLabel.numberOfLines = 0
-            })
-            UIView.animate(withDuration: BearyMotion.normal, animations: {
-                self.expandButton.alpha = 0
-            }, completion: { _ in
-                // 复用/重配已重置展开态时不藏钮，下一轮布局会按需再显。
-                if self.quoteExpanded {
-                    self.expandButton.isHidden = true
-                }
-                self.expandButton.alpha = 1
-            })
-        } else {
-            contentLabel.numberOfLines = 0
-            expandButton.isHidden = true
+        // 展开动效与目标高度同一次事务：正文放开行数、真实展开钮立即
+        // hidden 退出布局，宿主按最终高做 motion.normal 行高/布局动画，正文随
+        // 卡高逐行露出来；钮的视觉淡出走不占位快照，completion 不再改
+        // 布局。旧 crossDissolve 只换正文快照、钮 completion 才 hidden，
+        // 与宿主先结算的高度分轨，观感是跳高后钮位再塌一次。
+        let animated = BearyMotion.animated(true)
+        expandButton.isUserInteractionEnabled = false
+        if animated, let snapshot = expandButton.snapshotView(afterScreenUpdates: false) {
+            snapshot.frame = expandButton.convert(expandButton.bounds, to: self)
+            snapshot.isUserInteractionEnabled = false
+            addSubview(snapshot)
+            expandButtonSnapshot = snapshot
         }
-        onExpansionChanged?()
+        contentLabel.numberOfLines = 0
+        expandButton.isHidden = true
+        onExpansionChanged?(animated)
+        if let snapshot = expandButtonSnapshot {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                snapshot.alpha = 0
+                snapshot.transform = CGAffineTransform(translationX: 0, y: 4)
+            }, completion: { [weak self] _ in
+                snapshot.removeFromSuperview()
+                if self?.expandButtonSnapshot === snapshot {
+                    self?.expandButtonSnapshot = nil
+                }
+            })
+        }
         // 审计十轮第 5 项：展开后读屏 label 刷成“已展开”，撤掉展开操作。
         refreshQuoteAccessibility()
     }
@@ -374,7 +422,9 @@ final class BearyQuoteCardView: UIView {
         super.init(frame: frame)
         // F2：引用卡可点（此前 isUserInteractionEnabled=false 导致点按全被行导航吞掉）。
         isUserInteractionEnabled = true
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(quoteTapped(_:))))
+        let cardTapGesture = UITapGestureRecognizer(target: self, action: #selector(quoteTapped(_:)))
+        cardTapGesture.delegate = self
+        addGestureRecognizer(cardTapGesture)
         bearyAddRowPressFeedback()
         sourceButton.addTarget(self, action: #selector(sourceTapped), for: .touchUpInside)
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
@@ -428,21 +478,39 @@ final class BearyQuoteCardView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// 卡内按钮的触摸不进整卡手势：展开/来源钮是 BearyHit44Button，
+    /// point(inside:) 把高约 17 的 frame 热区扩到 44，扩区内 hitTest
+    /// 命中钮、touch.view 即钮（或其子视图）。旧守卫只查 bounds，
+    /// 点在扩区但 frame 外时展开与整卡导航会同时触发，进了详情。
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var view = touch.view
+        while let current = view {
+            if current === expandButton || current === sourceButton {
+                return false
+            }
+            if current === self {
+                break
+            }
+            view = current.superview
+        }
+        return true
+    }
+
     /// F2：gone 态（showGone）首页不触发 onTapped（cell 侧同样守卫，双保险），
     /// 个人主页 allowGoneTap 时透传给控制器弹提示；加载失败态点按走重试；正常卡点按走 onTapped。
-    /// 来源行点按由 sourceButton 自处理：卡片手势落在来源行内时直接返回，防一次点按
-    /// 触发按钮与卡片两次导航（按钮未命中时手势照常走卡片路径）。
+    /// 来源行/展开钮由按钮自处理；守卫按 point(inside:) 的 44 热区兜底
+    /// （来源钮禁用时 hitTest 跳过它、touch.view 不是钮，仍靠这里拦住
+    /// 占位态误导航），不能退回 bounds.contains 的可见框口径。
     @objc private func quoteTapped(_ gesture: UITapGestureRecognizer) {
         if sourceButton.isHidden == false {
             let location = gesture.location(in: sourceButton)
-            if sourceButton.bounds.contains(location) {
+            if sourceButton.point(inside: location, with: nil) {
                 return
             }
         }
-        // 审计-编辑器详情：展开钮点按只展开，不触发卡片导航（与来源行同款防双触发）。
         if expandButton.isHidden == false {
             let location = gesture.location(in: expandButton)
-            if expandButton.bounds.contains(location) {
+            if expandButton.point(inside: location, with: nil) {
                 return
             }
         }
@@ -582,6 +650,10 @@ final class BearyQuoteCardView: UIView {
         quoteOverflowsThreeLines = false
         accessibilityCustomActions = nil
         contentLabel.numberOfLines = 3
+        expandButtonSnapshot?.removeFromSuperview()
+        expandButtonSnapshot = nil
+        expandButton.alpha = 1
+        expandButton.isUserInteractionEnabled = true
         expandButton.isHidden = true
         isAccessibilityElement = false
         accessibilityTraits = []

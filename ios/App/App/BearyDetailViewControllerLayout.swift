@@ -573,7 +573,7 @@ extension BearyDetailViewController {
         // 引用卡点按走共享卡 onTapped（卡片内手势 + 来源行按钮同一路，见 BearyQuoteCardView）；
         // gone/locked 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
         quoteView.onTapped = { [weak self] in self?.quoteTapped() }
-        quoteView.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
+        quoteView.onExpansionChanged = { [weak self] animated in self?.notifyQuoteExpanded(animated: animated) }
         bodyStack.addArrangedSubview(quoteView)
     }
 
