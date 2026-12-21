@@ -93,6 +93,9 @@ extension BearyDetailViewController {
         updateImageStripBleedConstraints()
         inlineGridView.isHidden = !useGrid
         if useGrid {
+            // 九宫格无页码／偏移，待定位置直接作废，不留到切档后误用。
+            pendingInitialImagePage = nil
+            pendingInitialImageStripOffset = nil
             imageStripShouldShow = false
             imagesScrollView.isHidden = true
             imageHeightConstraint?.constant = 0
@@ -202,7 +205,11 @@ extension BearyDetailViewController {
             setLiveOverlay(index: retryIndex, staticKey: nil, liveKey: nil)
         }
         if useCarousel {
-            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView) { [weak self] width in
+            // 时间线当前页定详情首显页（消费后清，重渲染 keepPage 保用户页）。
+            let initialPage = pendingInitialImagePage
+            pendingInitialImagePage = nil
+            pendingInitialImageStripOffset = nil
+            imageCarousel.activate(scrollView: imagesScrollView, pageCount: keys.count, dotsView: carouselDotsView, initialPage: initialPage) { [weak self] width in
                 guard let self = self else { return }
                 for index in 0..<keys.count where index < self.imageSlotWidthConstraints.count {
                     self.imageSlotWidthConstraints[index].constant = width
@@ -216,7 +223,23 @@ extension BearyDetailViewController {
             }
         } else {
             imageCarousel.deactivate(scrollView: imagesScrollView)
+            // 横列档：时间线横滚偏移定详情首显位置。内容尺寸未落位时
+            // 不消费 pending（此刻定偏移会被系统钳回首图），留到
+            // viewDidLayoutSubviews 内容尺寸落位后再钳制落位。
+            if let pendingOffset = pendingInitialImageStripOffset,
+               imagesScrollView.bounds.width > 0, imagesScrollView.contentSize.width > 0 {
+                pendingInitialImageStripOffset = nil
+                pendingInitialImagePage = nil
+                let maxOffset = max(0, imagesScrollView.contentSize.width - imagesScrollView.bounds.width)
+                imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
+            }
         }
+    }
+
+    /// 当前图片位置（轮播页码＋横列偏移）：退场前兜底同步回时间线卡用。
+    var currentImageStripPosition: (page: Int, offset: CGFloat) {
+        (page: imageCarousel.isActive ? imageCarousel.currentPage : 0,
+         offset: imagesScrollView.contentOffset.x)
     }
 
     /// 共享转场目标元素（2026-12-13 Li 定全做）：详情在顶部、未占位、
@@ -271,7 +294,10 @@ extension BearyDetailViewController {
             if frame.width > 0, frame.height > 0, visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(frame) {
                 targets.append(BearySharedHeroTarget(key: "image-0", frameInDetailView: frame, hideViews: [BearyWeakViewBox(poster)]))
             }
-        } else if !imagesScrollView.isHidden, inlineGridView.isHidden {
+        } else if !inlineGridView.isHidden {
+            // 九宫格整片作一个目标（与源端 image-grid 配对快照交叉淡化）。
+            add(key: "image-grid", view: inlineGridView)
+        } else if !imagesScrollView.isHidden {
             let stripVisible = imagesScrollView.convert(imagesScrollView.bounds, to: view)
             for (index, slot) in imageSlots.enumerated() where index < imageKeys.count {
                 guard !slot.isHidden else { continue }
@@ -279,7 +305,22 @@ extension BearyDetailViewController {
                 guard frame.width > 0, frame.height > 0,
                       stripVisible.insetBy(dx: -0.5, dy: -0.5).contains(frame),
                       visibleRect.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { continue }
-                targets.append(BearySharedHeroTarget(key: "image-\(index)", frameInDetailView: frame, hideViews: [BearyWeakViewBox(slot)]))
+                // 目标飞层跟目标槽样式走（fit＋暖底／fill），与源飞层
+                // 中段交叉淡化：两端填充方式不同也不跳裁。图未到时
+                // 飞行组装垫源图（见 bearyMakeSharedFlight）。
+                let slotImage = slot.image
+                let slotContentMode = slot.contentMode
+                let slotBackground = slot.backgroundColor
+                let slotRadius = slot.layer.cornerRadius
+                targets.append(BearySharedHeroTarget(key: "image-\(index)", frameInDetailView: frame, hideViews: [BearyWeakViewBox(slot)], makeFlyView: {
+                    let fly = UIImageView(image: slotImage)
+                    fly.contentMode = slotContentMode
+                    fly.backgroundColor = slotBackground
+                    fly.clipsToBounds = true
+                    fly.layer.cornerRadius = slotRadius
+                    fly.isUserInteractionEnabled = false
+                    return fly
+                }))
             }
             if !carouselDotsView.isHidden {
                 add(key: "dots", view: carouselDotsView)

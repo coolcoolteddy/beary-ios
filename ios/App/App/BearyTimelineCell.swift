@@ -1493,6 +1493,29 @@ final class BearyTimelineCell: UITableViewCell {
         return (frame: frame, element: thumb)
     }
 
+    /// 图片条当前位置（轮播页码＋横列偏移）：进详情时传给详情定页／定偏移，
+    /// 共享转场源／目标同图同位才飞得起来；九宫格无位置、非本篇回 nil。
+    func imageStripPosition(entryId: String) -> (page: Int, offset: CGFloat)? {
+        guard let entry = currentEntry, entry.id == entryId, inlineGridView.isHidden else { return nil }
+        return (page: imageCarousel.isActive ? imageCarousel.currentPage : 0,
+                offset: thumbsScrollView.contentOffset.x)
+    }
+
+    /// 详情图片位置同步回卡（详情滑到哪张、返回就落哪张，共享转场
+    /// 返程源／目标同 key）；非本篇／九宫格不动，横列偏移钳到可滚范围。
+    func syncImageStripPosition(entryId: String, page: Int, offset: CGFloat) {
+        guard let entry = currentEntry, entry.id == entryId, inlineGridView.isHidden else { return }
+        if imageCarousel.isActive {
+            if imageCarousel.currentPage != page { imageCarousel.setPage(page) }
+        } else if thumbsScrollView.bounds.width > 0, thumbsScrollView.contentSize.width > 0 {
+            let maxOffset = max(0, thumbsScrollView.contentSize.width - thumbsScrollView.bounds.width)
+            let target = max(0, min(maxOffset, offset))
+            if abs(thumbsScrollView.contentOffset.x - target) > 0.5 {
+                thumbsScrollView.setContentOffset(CGPoint(x: target, y: 0), animated: false)
+            }
+        }
+    }
+
     /// 共享转场源元素（2026-12-13 Li 定全做）：卡片上有的元素逐个捕获
     /// （时间／天气／⋯／标题／正文／图片／引用／位置／标签／圆点），
     /// 未上锁、元素可见且与 window 相交才成立，逐元素降级、绝不飞错卡。
@@ -1534,16 +1557,24 @@ final class BearyTimelineCell: UITableViewCell {
             let clone = bearySharedLabelClone(of: contentLabel)
             add(key: "body", view: contentLabel, makeFlyView: { clone })
         }
-        // 图片逐张飞（横列／轮播档；九宫格档格子在网格内不逐格捕获，
-        // 该元素降级随页）。图条可见区外的图不飞。
-        if inlineGridView.isHidden {
+        // 图片逐张飞（横列／轮播档）。图条可见区外的图不飞。
+        // 九宫格档整片网格作一个元素飞（快照交叉淡化），与另两档一致，
+        // 不再只有标题正文飞、网格随页硬切。
+        if !inlineGridView.isHidden {
+            let snapshot = bearySharedSnapshot(of: inlineGridView)
+            add(key: "image-grid", view: inlineGridView, makeFlyView: { snapshot })
+        } else {
             let stripVisible = thumbsScrollView.convert(thumbsScrollView.bounds, to: nil)
             for (index, thumb) in thumbImageViews.enumerated() {
                 guard let image = thumb.image else { continue }
                 let frame = thumb.convert(thumb.bounds, to: nil)
                 guard stripVisible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { continue }
+                // 飞图样式跟源槽走（轮播／单图 fit＋暖底、横列 fill）：
+                // 硬编码 fill 会让 fit 档起飞瞬间裁满、暖底消失，落地跳变。
+                // 目标端另有目标飞层交叉淡化（见详情 sharedElementTargets）。
                 let fly = UIImageView(image: image)
-                fly.contentMode = .scaleAspectFill
+                fly.contentMode = thumb.contentMode
+                fly.backgroundColor = thumb.backgroundColor
                 fly.clipsToBounds = true
                 fly.layer.cornerRadius = thumb.layer.cornerRadius
                 fly.isUserInteractionEnabled = false

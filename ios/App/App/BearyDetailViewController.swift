@@ -586,6 +586,15 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     var imageKeys: [String] = []
 
+    /// 进详情时时间线卡的图片位置（轮播页码／横列偏移）：容器 present 前填，
+    /// renderImages 首轮消费后清（重渲染不回跳用户已滑到的页）；
+    /// 非时间线来源不填，详情照旧从首图打开。
+    var pendingInitialImagePage: Int?
+    var pendingInitialImageStripOffset: CGFloat?
+    /// 详情图片位置变化上报（轮播切页／横列横滚）：容器接回同步时间线卡，
+    /// 返回时源／目标同图、共享转场飞得起来，落点也是同一张。
+    var onImageStripPositionChanged: ((Int, CGFloat) -> Void)?
+
     init(entry: Entry) {
         self.entry = entry
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
@@ -769,6 +778,16 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         if !columnSwitched { imageCarousel.syncLayout() }
+        // 横列档首显偏移待落位：renderImages 时内容尺寸未落位留下的
+        // pending，在此内容尺寸就绪后钳制落位一次（消费后清）。
+        if !imageCarousel.isActive, inlineGridView.isHidden,
+           let pendingOffset = pendingInitialImageStripOffset,
+           imagesScrollView.bounds.width > 0, imagesScrollView.contentSize.width > 0 {
+            pendingInitialImageStripOffset = nil
+            pendingInitialImagePage = nil
+            let maxOffset = max(0, imagesScrollView.contentSize.width - imagesScrollView.bounds.width)
+            imagesScrollView.setContentOffset(CGPoint(x: max(0, min(maxOffset, pendingOffset)), y: 0), animated: false)
+        }
         // 单图完整显示档无轮播控制器：条宽变时槽宽／统一高同公式跟走。
         if !columnSwitched, imageStripFitDisplay, !imageCarousel.isActive, imagesScrollView.bounds.width > 0 {
             let width = imagesScrollView.bounds.width

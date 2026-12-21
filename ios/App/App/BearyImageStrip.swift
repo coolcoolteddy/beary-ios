@@ -274,20 +274,27 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     private weak var scrollView: UIScrollView?
     private weak var dotsView: BearyImageCarouselDotsView?
     private var pageCount = 0
-    private var currentPage = 0
+    private(set) var currentPage = 0
     private var panStartPage = 0
     private var lastPageWidth: CGFloat = 0
     private var applyPageWidth: ((CGFloat) -> Void)?
     private var reduceMotionPan: UIPanGestureRecognizer?
 
     /// 开启轮播：条改整页滚动、圆点显；同条同页数时保持当前页，其余置 0。
-    func activate(scrollView: UIScrollView, pageCount: Int, dotsView: BearyImageCarouselDotsView, showDots: Bool = true, applyPageWidth: @escaping (CGFloat) -> Void) {
+    /// initialPage 非空时以它定页（时间线当前页传进详情，共享转场源／目标
+    /// 同 key 才飞得起来）；条宽未落位时只记页码，syncLayout 宽落位后
+    /// 按 currentPage 定偏移，不丢页。
+    func activate(scrollView: UIScrollView, pageCount: Int, dotsView: BearyImageCarouselDotsView, showDots: Bool = true, initialPage: Int? = nil, applyPageWidth: @escaping (CGFloat) -> Void) {
         let keepPage = isActive && self.scrollView === scrollView && self.pageCount == pageCount
         self.scrollView = scrollView
         self.dotsView = dotsView
         self.pageCount = pageCount
         self.applyPageWidth = applyPageWidth
-        if !keepPage { currentPage = 0 }
+        if let initialPage = initialPage {
+            currentPage = max(0, min(pageCount - 1, initialPage))
+        } else if !keepPage {
+            currentPage = 0
+        }
         isActive = true
         scrollView.isPagingEnabled = pageCount > 1
         dotsView.isHidden = !showDots
@@ -295,6 +302,22 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         installReduceMotionPan(on: scrollView)
         refreshMotionMode()
         syncLayout()
+        // 宽已落位且未变时 syncLayout 不动偏移，initialPage 定页须当场落偏移；
+        // 无 initialPage 的重渲染不碰偏移，不与进行中的拖拽打架。
+        if initialPage != nil, scrollView.bounds.width > 0 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(currentPage), y: 0), animated: false)
+        }
+    }
+
+    /// 外部定页（详情当前页同步回时间线卡）：页码、圆点、偏移同帧落位；
+    /// 条宽未落位时只记页码，syncLayout 宽落位后按页定偏移。
+    func setPage(_ page: Int) {
+        guard isActive, pageCount > 0 else { return }
+        currentPage = max(0, min(pageCount - 1, page))
+        dotsView?.configure(count: pageCount, current: currentPage)
+        if let scrollView = scrollView, scrollView.bounds.width > 0 {
+            scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(currentPage), y: 0), animated: false)
+        }
     }
 
     /// 关闭轮播：条回横向自由滚动、圆点藏、页码归零。
@@ -369,9 +392,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func goToPage(_ page: Int, in scrollView: UIScrollView) {
-        currentPage = page
-        dotsView?.configure(count: pageCount, current: currentPage)
-        scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(page), y: 0), animated: false)
+        setPage(page)
     }
 
     // MARK: - UIGestureRecognizerDelegate
