@@ -32,8 +32,10 @@ enum BearyChromeMetrics {
     }
     static let fabSize: CGFloat = 56
     static let bannerHeight: CGFloat = 36
-    /// 同步条高（Li 2026-12-21 改回不浮层：显时占位推开列表）。
-    static let syncSeamHeight: CGFloat = 36
+    /// 同步条最小高（Li 2026-12-21 改回不浮层：显时占位推开列表）；
+    /// 实际高随字号长（见 BearySyncSeamView.intrinsicContentSize），
+    /// 大字号下不低于此值，字与手绘线不被固定高挤压。
+    static let syncSeamMinHeight: CGFloat = 36
     static let topIconButtonSize: CGFloat = 40
 }
 
@@ -441,12 +443,13 @@ extension BearyChromeViewController {
         tabSnow.alpha = 0
         fabSnow.alpha = 0
         christmasSnowCaps = [tabSnow, fabSnow]
-        // 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版）：顶栏下方
-        // 手绘横线嵌状态字，慢同步／待同步／失败才浮现，见 buildSyncSeam。
+        // 顶部统一容器（同步条槽位／开发者横幅／离线横幅同栈排布，
+        // 见 buildSyncSeam）：谁显谁占高、后者自动被推下去，不再各贴
+        // 顶栏底靠手算偏移联动（旧版开发者横幅与同步条重叠、离线横幅
+        // 按同步条恒显写死位置，同步条藏时留空）。建造序即栈序：
+        // 同步条槽位在最上（贴顶栏底、与内容顶对齐），横幅依次在下。
         buildSyncSeam()
-        // 开发者模式横幅（2026-11-08 新增）：36pt 橙条，平时隐藏；见 buildDevBanner。
         buildDevBanner()
-        // P0-3：离线横幅与开发者横幅同挂点，见 buildOfflineBanner。
         buildOfflineBanner()
         // 两栏分界线（2026-12-18）：贴左栏右缘通高 1pt divider，
         // 不拦截触摸。显隐（2026-12-20 分栏收口）：分栏且右栏
@@ -469,11 +472,15 @@ extension BearyChromeViewController {
     // MARK: - 同步状态缝线（Li 2026-12-14 定 Gemini 手绘缝线版，
     // 2026-12-15 确认实施，替代顶栏云图标 #3526）
 
-    /// 建缝线：内容区最顶端（Li 2026-12-21 改回不浮层）——
-    /// 顶边贴顶栏底边，显时时间线顶距多留缝线高推开内容、
-    /// 藏时收回，长在内容里不覆盖（占位落位见时间线侧）；
-    /// 左右各留 16pt 与内容列对齐，热区高 36pt 以线为中心，
-    /// 可读性靠缝线自带 bg 渐变衬底（见 BearySyncSeamView）。
+    /// 建缝线＋顶部统一容器：内容区最顶端（Li 2026-12-21 改回
+    /// 不浮层）——顶边贴顶栏底边，显时时间线顶距多留缝线实际高
+    /// 推开内容、藏时收回，长在内容里不覆盖（占位落位见时间线
+    /// 侧）；左右各留 16pt 与内容列对齐，高随字号长（最小 36pt，
+    /// 以线为中心），可读性靠缝线自带 bg 渐变衬底（见
+    /// BearySyncSeamView）。缝线本体仍在裁剪容器里随内容滚动，
+    /// 容器栈里只放等高槽位替它占位推挤横幅——槽位显隐与缝线
+    /// 目标态同拍（show/hideSyncSeam），横幅位置全由栈排布，
+    /// 不再手算联动偏移。
     /// 随日记滚动：位移由 updateSyncSeamScroll 按列表偏移驱动，
     /// 上滑跟着内容走、滑到顶栏下被顶栏盖住；下拉过顶时位置
     /// 锚定在内容区最顶端不跟手指走（Li 2026-12-18：同一个
@@ -485,6 +492,10 @@ extension BearyChromeViewController {
         seam.isHidden = true
         seam.alpha = 0
         seam.isUserInteractionEnabled = false
+        // 高度只认 intrinsic（随字号长）：槽位／裁剪容器的等高
+        // 约束都从它派生，不许反过来把缝线拉长或压扁。
+        seam.setContentHuggingPriority(.required, for: .vertical)
+        seam.setContentCompressionResistancePriority(.required, for: .vertical)
         seam.accessibilityElementsHidden = true
         seam.translatesAutoresizingMaskIntoConstraints = false
         // 层级在顶栏之下＋裁剪容器（Li 2026-12-16 真机：顶栏透明，
@@ -498,15 +509,47 @@ extension BearyChromeViewController {
         view.insertSubview(clip, belowSubview: topGlass)
         clip.addSubview(seam)
         syncSeamView = seam
+        // 顶部统一容器栈：顶贴顶栏底边，槽位／开发者／离线依次
+        // 排布（后两者在各自 build 里入栈）。层级在裁剪容器之上、
+        // 顶栏之下：缝线衬底尾巴不盖横幅，横幅收起时随栈上移
+        // 到安全区顶、顶栏淡出后仍可见可点（顶栏此时关触摸）。
+        let stack = BearyTopBannerStackView()
+        stack.axis = .vertical
+        stack.alignment = .fill
+        stack.spacing = 0
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(stack, belowSubview: topGlass)
+        topBannerStackView = stack
+        // 同步条槽位：透明等高占位，intrinsic 高恒等于缝线实际高
+        // （随字号长），藏时栈自动塌高、横幅上移接上，不留空档。
+        // 不用等高约束：藏着的 arranged 子视图被栈强制塌到 0，
+        // 必满足等高约束会与之冲突报约束错误。
+        let slot = BearySyncSeamSlotView()
+        slot.seam = seam
+        slot.isHidden = true
+        slot.isUserInteractionEnabled = false
+        slot.setContentHuggingPriority(UILayoutPriority(999), for: .vertical)
+        slot.setContentCompressionResistancePriority(UILayoutPriority(999), for: .vertical)
+        slot.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(slot)
+        syncSeamSlotView = slot
         NSLayoutConstraint.activate([
             clip.topAnchor.constraint(equalTo: topGlass.bottomAnchor),
             clip.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             clip.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            clip.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight + 160),
+            clip.heightAnchor.constraint(equalTo: seam.heightAnchor, constant: 160),
             seam.topAnchor.constraint(equalTo: clip.topAnchor),
             seam.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg),
-            seam.heightAnchor.constraint(equalToConstant: BearyChromeMetrics.syncSeamHeight),
+            seam.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.syncSeamMinHeight),
+            stack.topAnchor.constraint(equalTo: topGlass.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
         ])
+        // 容器栈右缘两态（与顶栏同口径）：常规整宽；分栏收进
+        // 左栏贴左栏右缘，横幅不横跨右栏。
+        registerSplitChromeConstraints(
+            regular: stack.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            split: stack.trailingAnchor.constraint(
+                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
         // 缝线右缘两态（2026-12-20 分栏收口）：常规贴安全区右缘
         // 留 lg；分栏收进左栏贴左栏右缘留同边距，不横跨右栏。
         // 裁剪容器透明且触摸只透传缝线本身，保持整宽，抽屉
@@ -523,6 +566,55 @@ extension BearyChromeViewController {
         refreshSyncSeam()
     }
 
+    /// 同步条实际高（随字号长，最小 syncSeamMinHeight）：占位
+    /// 顶距／槽位推挤／滑出判定全认此值，不再写死 36。首帧未
+    /// 布局时以 intrinsic 兜底。
+    var syncSeamCurrentHeight: CGFloat {
+        guard let seam = syncSeamView else { return BearyChromeMetrics.syncSeamMinHeight }
+        // 认 intrinsic 不认 bounds：字号档刚变、布局未落时 bounds
+        // 还是旧高，intrinsic 已按新字算好。
+        return max(BearyChromeMetrics.syncSeamMinHeight, seam.intrinsicContentSize.height)
+    }
+
+    /// 开发者横幅实际占高（关着为 0，开着为栈内实测高、最小
+    /// bannerHeight）：各页顶距／吸顶顶边认此值，大字号横幅
+    /// 长高后内容不被压住；首帧未布局时以最小高兜底，布局后
+    /// viewDidLayoutSubviews 重发顶距自纠。
+    var devBannerReservedHeight: CGFloat {
+        guard BearyDeveloperMode.shared.isEnabled else { return 0 }
+        return max(BearyChromeMetrics.bannerHeight, devBannerView?.bounds.height ?? 0)
+    }
+
+    /// 顶部容器统一落位：栈随抽屉 X 位移＋统一收起进度上移
+    /// 60pt（顶栏行程）到安全区顶；横幅再叠一档同步条槽位高
+    /// 的收回量——展开时横幅在槽位下方，收满时槽位空间让出、
+    /// 横幅正好贴安全区顶（开发者）／其下（离线），与旧终态
+    /// 一致。滚动逐帧与抽屉位移都走这里，不各写 transform。
+    func applyTopBannerStackTransform() {
+        let topProgress = chromeTopHideProgress
+        topBannerStackView?.transform = CGAffineTransform(
+            translationX: drawerSlideOffsetX, y: -60 * topProgress)
+        let slotTravel = syncSeamWantsVisible ? syncSeamCurrentHeight : 0
+        let bannerTransform = CGAffineTransform(
+            translationX: 0, y: -slotTravel * topProgress)
+        devBannerView?.transform = bannerTransform
+        offlineBannerView?.transform = bannerTransform
+    }
+
+    /// 槽位显隐与缝线目标态同拍：顶栏展开时走栈塌高动画推挤
+    /// 横幅；顶栏已收起（滚动深处／他页）时瞬时切换——此时
+    /// 横幅靠 transform 补偿槽位高，动画展开会让横幅先跳一档
+    /// 再滑回，瞬时切换横幅纹丝不动，缝线本身也正淡出不可见。
+    private func setSyncSeamSlotVisible(_ visible: Bool) {
+        guard let slot = syncSeamSlotView else { return }
+        if chromeTopHideProgress >= 0.5 {
+            slot.isHidden = !visible
+        } else {
+            BearyMotion.setHidden(!visible, on: slot, duration: BearySyncSeamTiming.fade)
+        }
+        applyTopBannerStackTransform()
+    }
+
     /// 缝线随内容滚动（Li 2026-12-16 定，12-18 改下拉锚定）：
     /// delta 为列表离开顶部的距离（contentOffset.y +
     /// contentInset.top，顶部为 0、下拉为负），上滑缝线同量上移
@@ -534,7 +626,7 @@ extension BearyChromeViewController {
         guard let seam = syncSeamView else { return }
         // 不浮层占位：顶距含缝线高时 delta 口径不变，位移照旧。
         seam.contentScrollDelta = delta
-        let onContentTop = delta < BearyChromeMetrics.syncSeamHeight
+        let onContentTop = delta < syncSeamCurrentHeight
         let seamUsable = syncSeamWantsVisible && chromeTopHideProgress < 0.5 && onContentTop
         seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = !seamUsable
@@ -903,6 +995,8 @@ extension BearyChromeViewController {
         // 失败首次出现轻抖一次（Gemini 版）；已在失败态重复广播不抖。
         let wasFailed = wasVisible && seam.currentKind == .failed
         syncSeamWantsVisible = true
+        // 槽位与目标态同拍展开，横幅被栈推下去。
+        setSyncSeamSlotVisible(true)
         // 不浮层占位（Li 2026-12-21）：非下拉态显时推开内容；
         // 下拉中手势已拉开空间，暂缓到松手 begin/finish 落位。
         if !syncSeamPullActive {
@@ -938,7 +1032,7 @@ extension BearyChromeViewController {
         }
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
-        let onContentTop = seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
+        let onContentTop = seam.contentScrollDelta < syncSeamCurrentHeight
         seam.isUserInteractionEnabled = false
         seam.accessibilityElementsHidden = !(chromeTopHideProgress < 0.5 && onContentTop)
         let target: CGFloat = 1 - chromeTopHideProgress
@@ -983,6 +1077,8 @@ extension BearyChromeViewController {
             syncSeamCooldownUntil = Date().addingTimeInterval(BearySyncSeamTiming.cooldown)
         }
         syncSeamWantsVisible = false
+        // 槽位同拍塌高，横幅上移接上不留空档。
+        setSyncSeamSlotVisible(false)
         // 不浮层占位收回（Li 2026-12-21）：内容随淡出收回。
         timelineVC?.setSyncSeamReserved(false)
         seam.isUserInteractionEnabled = false
@@ -1152,7 +1248,7 @@ extension BearyChromeViewController {
             deadline: .now() + BearySyncSeamTiming.syncedLinger, execute: linger)
     }
 
-    /// 离线横幅（P0-3）：36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
+    /// 离线横幅（P0-3）：最小 36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
     ///（联网后自动重拉一次，见 BearyFeedViewController 失败首拉重试，
     /// 不用人手点）。样式复用广场失败条（BearyFeedViewController
     /// refreshFailedBanner）：红底 12%＋墨字 14pt，非弹框、非 toast；
@@ -1163,7 +1259,10 @@ extension BearyChromeViewController {
         banner.backgroundColor = BearyColors.alpha(BearyColors.red, 0.12)
         banner.isHidden = true
         banner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(banner)
+        // 入顶部统一容器栈（同步条槽位／开发者横幅之下）：显隐
+        // 塌高由栈排布，同步条与开发者横幅谁显谁把它推下去，
+        // 藏时自动上移接上，不再手算 108pt 偏移留空／重叠。
+        topBannerStackView?.addArrangedSubview(banner)
         offlineBannerView = banner
 
         let label = UILabel()
@@ -1177,43 +1276,21 @@ extension BearyChromeViewController {
         banner.isAccessibilityElement = true
         banner.accessibilityLabel = NSLocalizedString("offline.banner_showing_cached", comment: "")
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + 108 + BearyDeveloperMode.shared.devBannerInset)
-        offlineBannerTopConstraint = top
+        // 最小高优先级 999：藏着时栈强制塌高到 0，必满足约束会冲突。
+        let minHeight = banner.heightAnchor.constraint(
+            greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight)
+        minHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            top,
-            banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            minHeight,
             // UI 审查二轮第 21 项：最小 36 + 右约束 + 多行，大字号随字长高。
-            banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
             label.trailingAnchor.constraint(lessThanOrEqualTo: banner.trailingAnchor, constant: -16),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
             label.topAnchor.constraint(greaterThanOrEqualTo: banner.topAnchor, constant: BearySpace.sm),
             label.bottomAnchor.constraint(lessThanOrEqualTo: banner.bottomAnchor, constant: -BearySpace.sm),
         ])
-        // 横幅右缘两态（2026-12-20 分栏收口，与开发者横幅同口径）：
-        // 常规整宽；分栏收进左栏贴左栏右缘，不横跨右栏。文案
-        // 右约束锚横幅自身，随宽自适应。
-        registerSplitChromeConstraints(
-            regular: banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            split: banner.trailingAnchor.constraint(
-                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
-    }
-
-    /// 离线横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶；开发者横幅
-    /// 开着时再往下叠 36pt（与各页 devBannerInset 同值，不与橙条重叠）。
-    func updateOfflineBannerPosition(animated: Bool = false) {
-        guard let top = offlineBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + 108 + BearyDeveloperMode.shared.devBannerInset
-        guard top.constant != offset else { return }
-        if animated && !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                top.constant = offset
-                self.view.layoutIfNeeded()
-            }
-        } else {
-            top.constant = offset
-            view.layoutIfNeeded()
-        }
+        // 右缘随容器栈（分栏收进左栏，见 buildSyncSeam 栈约束），
+        // 文案右约束锚横幅自身，随宽自适应。
     }
 
     /// 离线横幅显隐（P0-3）：只由 handleReachabilityChanged 按 isOnline 驱动。
@@ -1235,16 +1312,17 @@ extension BearyChromeViewController {
         refreshSyncSeam()
     }
 
-    /// 开发者模式横幅：36pt 全宽橙条，文案「开发者模式已开启」＋「进入」按钮＋关闭 ×。
+    /// 开发者模式横幅：最小 36pt 全宽橙条，文案「开发者模式已开启」＋「进入」按钮＋关闭 ×。
     /// 「进入」打开开发者模式页；× 直接退出开发者模式（清模拟态、恢复外观）。
-    /// 显隐与位置由 handleDevModeChanged / setHeaderVisible / viewDidLayoutSubviews 驱动；
+    /// 入顶部统一容器栈（同步条槽位之下、离线横幅之上），显隐由
+    /// handleDevModeChanged 驱动、位置全由栈排布；
     /// 全屏 modal（如设置页）会盖住它，可接受（开发者模式页内自显开关态）。
     func buildDevBanner() {
         let banner = UIView()
         banner.backgroundColor = BearyColors.orange
         banner.isHidden = !BearyDeveloperMode.shared.isEnabled
         banner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(banner)
+        topBannerStackView?.addArrangedSubview(banner)
         devBannerView = banner
 
         let label = UILabel()
@@ -1260,6 +1338,8 @@ extension BearyChromeViewController {
         enterButton.setTitle(NSLocalizedString("devmode.enter", comment: ""), for: .normal)
         enterButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         enterButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        // 大字号下「进入」可换行长高，不截断（横幅高随之长）。
+        enterButton.titleLabel?.numberOfLines = 0
         enterButton.setTitleColor(BearyColors.onBrand, for: .normal)
         enterButton.addTarget(self, action: #selector(devBannerEnterTapped), for: .touchUpInside)
         enterButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1273,13 +1353,13 @@ extension BearyChromeViewController {
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         banner.addSubview(closeButton)
 
-        let top = banner.topAnchor.constraint(equalTo: view.topAnchor, constant: view.safeAreaInsets.top + BearyTopBar.defaultHeight)
-        devBannerTopConstraint = top
+        // 最小高优先级 999：藏着时栈强制塌高到 0，必满足约束会冲突。
+        let minHeight = banner.heightAnchor.constraint(
+            greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight)
+        minHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            top,
-            banner.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            minHeight,
             // UI 审查二轮第 22 项：最小 36，文案右避让「进入」钮、多行随字长高。
-            banner.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyChromeMetrics.bannerHeight),
             label.leadingAnchor.constraint(equalTo: banner.leadingAnchor, constant: 16),
             label.trailingAnchor.constraint(lessThanOrEqualTo: enterButton.leadingAnchor, constant: -BearySpace.sm),
             label.centerYAnchor.constraint(equalTo: banner.centerYAnchor),
@@ -1294,38 +1374,17 @@ extension BearyChromeViewController {
             closeButton.widthAnchor.constraint(equalToConstant: 36),
             closeButton.heightAnchor.constraint(equalToConstant: 36),
         ])
-        // 横幅右缘两态（2026-12-20 分栏收口，与离线横幅同口径）：
-        // 常规整宽；分栏收进左栏贴左栏右缘，不横跨右栏。进入／
-        // 关闭钮右约束锚横幅自身，随宽自适应。
-        registerSplitChromeConstraints(
-            regular: banner.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            split: banner.trailingAnchor.constraint(
-                equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth))
+        // 右缘随容器栈（分栏收进左栏，见 buildSyncSeam 栈约束），
+        // 进入／关闭钮右约束锚横幅自身，随宽自适应。
     }
 
-    /// 开发者模式变化：横幅显隐＋位置＋各页内边距同步（各页的 devBannerInset 跟总开关走）。
+    /// 开发者模式变化：横幅显隐（栈内塌高／展开，离线横幅自动
+    /// 让位）＋各页内边距同步（认横幅实际高 devBannerReservedHeight）。
     @objc func handleDevModeChanged(_ note: Notification) {
         devBannerView?.isHidden = !BearyDeveloperMode.shared.isEnabled
-        updateDevBannerPosition()
-        updateOfflineBannerPosition()
+        // 先落一拍布局拿到横幅实际高，顶距一次到位不跳两段。
+        view.layoutIfNeeded()
         applyHeaderTopInsets()
-    }
-
-
-    /// 开发者模式横幅位置：顶栏显示时贴顶栏下方，收起时贴安全区顶。
-    func updateDevBannerPosition(animated: Bool = false) {
-        guard let top = devBannerTopConstraint else { return }
-        let offset = view.safeAreaInsets.top + BearyTopBar.defaultHeight
-        guard top.constant != offset else { return }
-        if animated && !UIAccessibility.isReduceMotionEnabled {
-            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
-                top.constant = offset
-                self.view.layoutIfNeeded()
-            }
-        } else {
-            top.constant = offset
-            view.layoutIfNeeded()
-        }
     }
 
     @objc func devBannerEnterTapped() {
@@ -1350,14 +1409,12 @@ extension BearyChromeViewController {
     /// L3：挂页后把栏覆盖层一次提齐——页 view 在栏之后加入会盖住栏，
     /// 顺序须为：页 < 顶栏 < 模糊垫 < 底栏 < FAB < 提亮层。
     func bringChromeToFront() {
-        // 缝线在裁剪容器内：提容器且恒在顶栏之下、页面之上。
+        // 缝线在裁剪容器内：提容器且恒在顶栏之下、页面之上；
+        // 顶部容器栈（槽位／开发者／离线横幅）在裁剪容器之上、
+        // 顶栏之下，整栈一次提齐，横幅不被后挂的页盖住。
         if let clip = syncSeamView?.superview { view.bringSubviewToFront(clip) }
+        if let stack = topBannerStackView { view.bringSubviewToFront(stack) }
         if let top = topGlass { view.bringSubviewToFront(top) }
-        if let banner = devBannerView { view.bringSubviewToFront(banner) }
-        // 离线横幅与开发者横幅同挂点同层序（建造序 dev 在前、
-        // offline 在后，提层同序）；此前只提 dev，offline 会被
-        // 后挂的页盖住。
-        if let banner = offlineBannerView { view.bringSubviewToFront(banner) }
         if let pad = bottomBlurPad { view.bringSubviewToFront(pad) }
         if let tabBar = bottomTabBar { view.bringSubviewToFront(tabBar) }
         if let fab = composeFabButton { view.bringSubviewToFront(fab) }
@@ -1508,18 +1565,18 @@ extension BearyChromeViewController {
                 cap.transform = bottomTransform
                 cap.alpha = bottomAlpha
             }
-            // 横幅与顶栏同属顶部整体：开发者横幅贴顶栏底边同走 60pt，
-            // 离线横幅在其下 48pt 处同比例收回安全区顶，终态与旧版一致。
-            self.devBannerView?.transform = CGAffineTransform(
-                translationX: self.drawerSlideOffsetX, y: -60 * topProgress)
-            self.offlineBannerView?.transform = CGAffineTransform(
-                translationX: self.drawerSlideOffsetX, y: -108 * topProgress)
+            // 顶部容器栈与顶栏同属顶部整体：栈同走 60pt 行程、
+            // 横幅叠槽位收回量，终态与旧版一致（见
+            // applyTopBannerStackTransform）。
+            self.applyTopBannerStackTransform()
             if let seam = self.syncSeamView, self.syncSeamWantsVisible {
                 seam.isHidden = false
                 seam.alpha = 1 - topProgress
                 let usable = topProgress < 0.5
-                    && seam.contentScrollDelta < BearyChromeMetrics.syncSeamHeight
-                seam.isUserInteractionEnabled = usable
+                    && seam.contentScrollDelta < self.syncSeamCurrentHeight
+                // 不点按（Li 2026-12-21）：收起进度落位也不开触摸，
+                // 只管读屏可用性。
+                seam.isUserInteractionEnabled = false
                 seam.accessibilityElementsHidden = !usable
             }
             self.timelineVC?.applyStickyChromeProgress(topProgress)
@@ -1546,8 +1603,6 @@ extension BearyChromeViewController {
     /// 重新落位，顶栏与吸顶条／横幅／缝线同拍，不再单独动画。
     func setHeaderVisible(_ visible: Bool, animated: Bool) {
         headerVisible = visible
-        updateDevBannerPosition()
-        updateOfflineBannerPosition()
         applyChromeHideProgress(chromeHideProgress, animated: animated)
     }
 
@@ -1805,7 +1860,7 @@ extension BearyChromeViewController {
 }
 
 /// 同步状态缝线视图（Gemini 手绘缝线规格，2026-12-16 逐项落地）：
-/// 36pt 容器永不折叠，左线 — 8pt — 状态字 — 8pt — 右线，字两侧
+/// 最小 36pt 容器永不折叠、大字号随字长高，左线 — 8pt — 状态字 — 8pt — 右线，字两侧
 /// 断开。左右线不对称三次贝塞尔（原型 SVG 120×6 换算，X 按宽
 /// 等比、Y 起伏保绝对值），圆头；底线 2.0、橙墨 2.2 盖底不露边。
 /// 色值全暖纸调（见下方常量，深浅两套），不用系统冷灰/纯红。
@@ -1814,6 +1869,27 @@ private final class BearySyncSeamClipView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
+    }
+}
+
+/// 顶部统一容器栈（同步条槽位／开发者横幅／离线横幅）：只排布
+/// 不挡触摸——槽位与栈自身透传，横幅及其按钮照常命中，内容
+/// 在槽位下方的滚动手势不受影响。
+private final class BearyTopBannerStackView: UIStackView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}
+
+/// 同步条槽位：intrinsic 高恒等于缝线实际高，替缝线在顶部
+/// 容器栈里占位推挤横幅（缝线本体在裁剪容器随内容滚动）。
+private final class BearySyncSeamSlotView: UIView {
+    weak var seam: BearySyncSeamView?
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric,
+               height: seam?.intrinsicContentSize.height
+                   ?? BearyChromeMetrics.syncSeamMinHeight)
     }
 }
 
@@ -1978,6 +2054,9 @@ final class BearySyncSeamView: UIView {
         label.adjustsFontForContentSizeCategory = true
         label.textAlignment = .center
         label.numberOfLines = 1
+        // 大字号窄屏字宽超容器时截断收尾，不溢出裁剪容器硬切。
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         label.translatesAutoresizingMaskIntoConstraints = false
         for line in [leftBase, rightBase] {
             line.fillColor = nil
@@ -1996,6 +2075,8 @@ final class BearySyncSeamView: UIView {
         NSLayoutConstraint.activate([
             label.centerXAnchor.constraint(equalTo: centerXAnchor),
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            label.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
         ])
     }
 
@@ -2157,8 +2238,24 @@ final class BearySyncSeamView: UIView {
         rightInk.strokeColor = ink.cgColor
     }
 
+    /// 实际高随字号长：字行高＋上下各一档 sm 留白，最小
+    /// syncSeamMinHeight（默认字号下仍为 36，定版不变）；AX
+    /// 大字号下容器与字一起长，线在新中线重画不压字。
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric,
+               height: max(BearyChromeMetrics.syncSeamMinHeight,
+                           ceil(label.font.lineHeight) + BearySpace.sm * 2))
+    }
+
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.preferredContentSizeCategory
+            != previousTraitCollection?.preferredContentSizeCategory {
+            // 字号档变化：label 字已自动缩放，高与线形按新字重算；
+            // 占位顶距由宿主布局拍 applyHeaderTopInsets 同步。
+            invalidateIntrinsicContentSize()
+            setNeedsLayout()
+        }
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             refreshLineColors()
             refreshBackdropColors()

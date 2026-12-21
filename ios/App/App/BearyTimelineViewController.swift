@@ -619,6 +619,9 @@ class BearyTimelineViewController: UIViewController {
     /// 多留缝线高推开内容、藏时收回，长在内容里不覆盖；
     /// 落位走 BearyTimelineEntry.setSyncSeamReserved。
     var syncSeamReserved = false
+    /// 已落进顶距的同步条占位量：字号变化后占位量跟着变，
+    /// 收回时按实际落过的量减，不留新旧高差残差。
+    var syncSeamReservedHeight: CGFloat = 0
 
     /// 已有内容刷新失败条（RefreshFailedBanner）：已有内容时首拉失败不 toast、
     /// 不清列表，内容顶下方出“未能刷新 · 重试”常驻条；成功或下次刷新时收起。
@@ -698,7 +701,7 @@ class BearyTimelineViewController: UIViewController {
         // 只重拉，不改列表与滚动位置。
         refreshFailedBanner.onRetry = { [weak self] in self?.reloadTimeline(keepSelectedDay: true) }
         view.addSubview(refreshFailedBanner)
-        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset)
+        refreshFailedBannerTopConstraint = refreshFailedBanner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: (headerTopInsetVisible ? 60 : 0) + (SceneDelegate.chrome?.devBannerReservedHeight ?? BearyDeveloperMode.shared.devBannerInset))
         refreshFailedBannerTopConstraint?.isActive = true
         // 表顶恒贴 view 顶：失败条是覆盖浮层（不透明底），显隐不改表框。
         tableView.topAnchor.constraint(equalTo: view.topAnchor).isActive = true
@@ -891,7 +894,9 @@ class BearyTimelineViewController: UIViewController {
             }
             return
         }
-        let topBarBottom = view.safeAreaInsets.top + 60 + BearyDeveloperMode.shared.devBannerInset
+        let topBarBottom = view.safeAreaInsets.top + 60
+            + (SceneDelegate.chrome?.devBannerReservedHeight
+                ?? BearyDeveloperMode.shared.devBannerInset)
         let overlay = BearyFestivalFall.showIfNeeded(in: view, topBarBottom: topBarBottom)
         festivalFallOverlay = overlay
         overlay?.onFinished = { [weak self] in

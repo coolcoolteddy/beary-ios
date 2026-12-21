@@ -768,17 +768,20 @@ final class BearyChromeViewController: UIViewController {
     /// 收起 Y 下移时读它，与 headerVisible 同口径，免得两处直写互相盖掉。
     var barsVisible = true
     var topHeightConstraint: NSLayoutConstraint?
-    /// 开发者模式横幅（2026-11-08 新增）：开着时顶上挂一条 36pt 橙条防忘关；
-    /// 顶栏显示时贴顶栏下方（安全区顶 + 60），收起时贴安全区顶；位置跟 headerVisible 走。
+    /// 顶部统一容器栈：同步条槽位／开发者横幅／离线横幅同栈
+    /// 排布（建造与落位见 BearyChromeTopBar.buildSyncSeam /
+    /// applyTopBannerStackTransform），谁显谁占高、后者自动
+    /// 被推下去，不再各贴顶栏底手算偏移。
+    var topBannerStackView: UIStackView?
+    /// 同步条在栈内的等高槽位（缝线本体在裁剪容器随内容滚动，
+    /// 槽位只替它占位推挤横幅，显隐与缝线目标态同拍）。
+    var syncSeamSlotView: UIView?
+    /// 开发者模式横幅（2026-11-08 新增）：开着时顶上挂一条橙条防忘关，
+    /// 在容器栈内同步条槽位之下。
     var devBannerView: UIView?
-    var devBannerTopConstraint: NSLayoutConstraint?
-    /// 离线横幅（P0-3）：App 级轻横幅，文案“当前离线，显示缓存”，与 P0-2
-    /// 广场离线横幅同款式样（红底 12%＋墨字 14pt，见 BearyFeedViewController
-    /// refreshFailedBanner）；P0-2 未合入时本支先按同款实现占位，合流时
-    /// 以后合者为准。挂点与开发者横幅同款（buildDevBanner）：顶栏显示时贴
-    /// 顶栏下方，收起时贴安全区顶；开发者横幅开着时再往下叠 36pt。
+    /// 离线横幅（P0-3）：App 级轻横幅，文案“当前离线，显示缓存”，
+    /// 在容器栈内开发者横幅之下。
     var offlineBannerView: UIView?
-    var offlineBannerTopConstraint: NSLayoutConstraint?
     /// 顶栏玻璃顶边推出屏外的量（见上）：只推顶边，不动 tint、高度内容区与 Plan A 显隐。
     let topGlassTopOvershoot: CGFloat = 12
     var topTopConstraint: NSLayoutConstraint?
@@ -1227,6 +1230,12 @@ final class BearyChromeViewController: UIViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.preferredContentSizeCategory
+            != previousTraitCollection?.preferredContentSizeCategory {
+            // 字号档变化：同步条槽位高随缝线新字重算，横幅让位；
+            // 顶距由随后布局拍 applyHeaderTopInsets 同步。
+            syncSeamSlotView?.invalidateIntrinsicContentSize()
+        }
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
             updateStatusBarFromTrait()
             // 底栏未选图标灰烘在图里，深浅切换重烘（选中墨色走
@@ -1250,15 +1259,13 @@ final class BearyChromeViewController: UIViewController {
             // 按当前进度重落位，不再整高上移。
             topGlass.transform = chromeTopBarTransform()
         }
-        // 开发者模式横幅：安全区顶变了（旋转/分屏），位置跟变。
-        updateDevBannerPosition()
+        // 顶部容器栈锚顶栏底边，安全区变化随顶栏高纠正自动跟随，
+        // 横幅位置由栈排布，不再逐条改偏移。
         // 悬浮写日记钮：56 固定尺寸，圆角取半高（布局后 bounds 已定，不写字面量；
         // 官方玻璃靠 cornerConfiguration 定形，此圆角只作低版本／减透明度回退）。
         if let fab = composeFabButton {
             fab.layer.cornerRadius = fab.bounds.height / 2
         }
-        // P0-3：离线横幅位置同上。
-        updateOfflineBannerPosition()
         // 顶栏透度批：安全区顶变了，Feed/时间线的属性内边距（含安全区顶）必须跟变；
         // 各页收敛到各自恒定态（首页显示态、他页收起态），与当前选中页无关；
         // 各页 helper 自带“值不变跳过”，故此处全量重发是无害 no-op（消息页下拉刷新中被守卫挡下，见其 helper）。
