@@ -285,7 +285,7 @@ extension BearyComposerViewController {
             BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
         }
         draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
-        draftStatusLabel.textColor = BearyColors.blue
+        draftStatusLabel.textColor = BearyColors.deepBlueText
         draftTimer?.invalidate()
         // 网页 queueSaveDraft 防抖 400ms（原先 500ms）。
         // R14 P1-7：发火即清引用——此前一次性计时器发火后引用仍非空，
@@ -424,7 +424,7 @@ extension BearyComposerViewController {
             draftStatusIcon.isHidden = false
             BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
             draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
-            draftStatusLabel.textColor = BearyColors.blue
+            draftStatusLabel.textColor = BearyColors.deepBlueText
         } else {
             BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
             updateDraftStatusLabel()

@@ -323,7 +323,7 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeCheckboxBox.isUserInteractionEnabled = false
         agreeCheckboxCheck.translatesAutoresizingMaskIntoConstraints = false
         agreeCheckboxCheck.image = BearyIconImages.image(named: "icon_check", pointSize: 16)
-        agreeCheckboxCheck.tintColor = BearyColors.bg
+        agreeCheckboxCheck.tintColor = BearyColors.onBrand
         agreeCheckboxCheck.contentMode = .scaleAspectFit
         agreeCheckboxCheck.isHidden = true
         agreeCheckboxBox.addSubview(agreeCheckboxCheck)

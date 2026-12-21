@@ -378,14 +378,20 @@ final class BearyDiaryBookCoverView: UIView {
         setNeedsLayout()
     }
 
-    /// 纯色明暗：感知亮度过半算浅色，配黑字；深色配白字。
+    /// 纯色明暗：按 WCAG 相对亮度选对比更高的一边配字。黑白对比
+    /// 交叉点相对亮度约 0.179，过线配黑字、未过配白字；旧感知亮度
+    /// 0.65 阈值让中调预置色白字对比不到 4.5:1（UI133 N36）。
     private static func isLightColor(_ color: UIColor) -> Bool {
         var red: CGFloat = 0
         var green: CGFloat = 0
         var blue: CGFloat = 0
         var alpha: CGFloat = 0
         guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return true }
-        return 0.299 * red + 0.587 * green + 0.114 * blue > 0.65
+        func linear(_ component: CGFloat) -> CGFloat {
+            return component <= 0.03928 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+        return luminance > 0.179
     }
 
     override func layoutSubviews() {

@@ -120,7 +120,7 @@ final class BearyGuestBackupCardView: UIView {
 
         let iconView = UIImageView(image: BearyIconImages.image(named: "icon_cloud", pointSize: 24))
         iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.tintColor = BearyColors.orange
+        iconView.tintColor = BearyColors.deepOrangeText
         iconView.contentMode = .scaleAspectFit
         iconView.isAccessibilityElement = false
 

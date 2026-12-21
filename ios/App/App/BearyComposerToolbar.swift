@@ -1316,7 +1316,7 @@ extension BearyComposerViewController {
         // 规范 §11）＋跟随系统字号，宽度不足时换行、不截尾。
         draftStatusLabel.font = BearyDynamicType.captionFont()
         draftStatusLabel.adjustsFontForContentSizeCategory = true
-        draftStatusLabel.textColor = BearyColors.blue
+        draftStatusLabel.textColor = BearyColors.deepBlueText
         // 单行不换行：旧版 numberOfLines=0 允许换行，工具行一挤就把
         // 「已保存」挤成竖排三行（2026-12-13 Li 真机实测），且挤窄后
         // intrinsicContentSize 跟着缩水、宽度适配误判装得下永不恢复。
@@ -1406,11 +1406,11 @@ extension BearyComposerViewController {
             // 109：文案缩短为「已保存」（对勾图标已在左侧，合起来即「✓ 已保存」，意思不变），
             // 压缩阻力拉到 required，优先保全文案、不再被左侧图标组与字数圆环挤成「草…」。
             draftStatusLabel.text = NSLocalizedString("composer.voice.saved", comment: "")
-            draftStatusLabel.textColor = BearyColors.blue
+            draftStatusLabel.textColor = BearyColors.deepBlueText
             draftStatusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         } else if level == 1 {
             draftStatusLabel.text = NSLocalizedString("composer.draft_saved_image_uploading", comment: "")
-            draftStatusLabel.textColor = BearyColors.blue
+            draftStatusLabel.textColor = BearyColors.deepBlueText
             draftStatusLabel.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
         } else {
             draftStatusLabel.text = NSLocalizedString("composer.draft_save_failed", comment: "")
