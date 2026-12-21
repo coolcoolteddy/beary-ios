@@ -220,7 +220,7 @@ extension BearyComposerViewController {
         draftStatusBanner.spacing = BearySpace.sm // beary-lint: allow
         draftStatusBanner.alignment = .center
         draftStatusBanner.translatesAutoresizingMaskIntoConstraints = false
-        // P2-12：说明行跟随系统字号（captionFont = 12 regular scaled，规范 §11），
+        // P2-12：说明行跟随系统字号（captionFont = 13 regular scaled，规范 §11），
         // 宽度不足时换行、不截尾；横向抗压降到 749（与 draftStatusLabel 同款），
         // 大字号下说明先让宽换行、重试钮（required）另排保全——两者同为 required
         // 时超宽无解、系统任意破一条。横幅高约束显示时即停用（见
@@ -1313,7 +1313,7 @@ extension BearyComposerViewController {
 
 
     func buildStatusRow() {
-        // P2-12：工具栏内联状态行同缺陷一并改——captionFont（12 regular scaled，
+        // P2-12：工具栏内联状态行同缺陷一并改——captionFont（13 regular scaled，
         // 规范 §11）＋跟随系统字号，宽度不足时换行、不截尾。
         draftStatusLabel.font = BearyDynamicType.captionFont()
         draftStatusLabel.adjustsFontForContentSizeCategory = true

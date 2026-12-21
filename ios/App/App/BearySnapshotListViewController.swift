@@ -6,7 +6,7 @@ import UIKit
 // 行：首行绝对时间（yyyy-MM-dd HH:mm:ss，等宽数字）＋星标（官方图标），次行正文首句
 // （开头与上一版本相同时取本版第一句有变化的那一句；正文为空沿用旧固定文案
 // 「纯文本 · 保存成功」）；点行进预览层。右上「清空快照」删全部（含已加星标），先弹确认、不可撤销。
-// 字号照截图实测：标题 pageTitleFont 17 粗体、说明与副行 captionFont 12、行时间 17 半粗。
+// 字号照截图实测：标题 pageTitleFont 20 粗体、说明与副行 captionFont 13、行时间 17 半粗。
 
 final class BearySnapshotListViewController: UIViewController, BearySystemSheetSizing {
     /// 恢复到编辑器：预览层点「恢复到编辑器」后经本层透传给详情页

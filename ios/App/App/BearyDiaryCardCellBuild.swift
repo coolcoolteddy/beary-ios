@@ -8,7 +8,7 @@ extension BearyDiaryCardCell {
         selectionStyle = .none
         backgroundColor = BearyColors.bg
         contentView.backgroundColor = BearyColors.bg
-        // @ 行字号各保各的：首页 12 粗体、个人主页 13 常规；文案由 configure 按 mentionedName 写“@名”。
+        // @ 行字号各保各的：首页 12 粗体、个人主页 15 常规；文案由 configure 按 mentionedName 写“@名”。
         // 113：底数不动，只加 scaledFont + adjusts（#322/#324 时间线 @ 行同款做法）。
         recipientLabel.font = cardMode == .feed ? BearyDynamicType.smallBoldFont() : BearyDynamicType.secondaryFont()
         recipientLabel.adjustsFontForContentSizeCategory = true

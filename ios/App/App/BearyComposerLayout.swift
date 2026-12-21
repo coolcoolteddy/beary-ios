@@ -351,7 +351,7 @@ extension BearyComposerViewController {
             topSeparator.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             topSeparator.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             topSeparator.bottomAnchor.constraint(equalTo: topBar.bottomAnchor),
-            // 全站分隔线统一 1pt divider（2026-12-19 Li 定照 Threads），顶栏线与行间线同档。
+            // 全站分隔线统一 dividerHeight 0.5pt（2026-12-20 Li 定），顶栏线与行间线同档。
         ])
         // 清单第 15 项：发布钮显式宽度约束（初值由 refreshPublishButtonWidth 按当前标题算出，
         // 此后标题/图标/边距每次变化都经 refreshPublishBusyState 重算，见该函数末尾）。

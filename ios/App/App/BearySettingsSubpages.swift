@@ -455,7 +455,7 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
 
     /// 设置页 rebuildSessions 同款行格式：设备名 15 墨 + 状态 pill
     /// （「当前」11/700 绿字绿边、「已过期」11/700 灰字灰边，内边距 1/7、
-    /// 圆角 8）+ 副文案 13 灰「地区 · 上次活跃 dateTime」；过期行不再
+    /// 圆角 8）+ 副文案 15 灰「地区 · 上次活跃 dateTime」；过期行不再
     /// 整行降透明度，设备名／地区／上次活跃时间保持正常对比度。
     private func sessionRow(session: BearyAccountSession) -> UIView {
         let devLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)

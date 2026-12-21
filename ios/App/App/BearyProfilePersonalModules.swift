@@ -813,7 +813,7 @@ final class BearyMonthlyCharsChartView: UIView {
         selectMonth(month)
     }
 
-    /// 点选浮层：选中月完整数值，numberFont 12pt 半粗（审计 ② 的可展开数值展示）；
+    /// 点选浮层：选中月完整数值，numberFont 13pt 半粗（审计 ② 的可展开数值展示）；
     /// 浮层锚在选中月柱顶上方、横向夹在图表内，读屏激活时同步播报完整数值。
     private func showValuePopover(for month: Int) {
         guard month >= 1, month <= monthColumns.count, month <= monthValues.count else { return }
@@ -876,13 +876,13 @@ final class BearyMonthlyCharsChartView: UIView {
         titleRow.spacing = BearySpace.sm
         titleRow.alignment = .center
         let maxLabel = UILabel()
-        // 「最高 N 字」走 captionFont（12 regular scaled，审计 ②）。
+        // 「最高 N 字」走 captionFont（13 regular scaled，审计 ②）。
         maxLabel.font = BearyDynamicType.captionFont()
         maxLabel.adjustsFontForContentSizeCategory = true
         maxLabel.textColor = BearyColors.gray
         maxLabel.text = maxValue > 0 ? String(format: NSLocalizedString("year_review.chart_max", comment: ""), "\(maxValue)") : NSLocalizedString("year_review.chart_empty", comment: "")
         titleRow.addArrangedSubview(maxLabel)
-        // R7-5：选中月完整数值行（与最高字同款 12pt 灰字），无选中月时隐藏。
+        // R7-5：选中月完整数值行（与最高字同款 13pt 灰字），无选中月时隐藏。
         let selectedLabel = UILabel()
         selectedLabel.font = BearyDynamicType.captionFont()
         selectedLabel.adjustsFontForContentSizeCategory = true

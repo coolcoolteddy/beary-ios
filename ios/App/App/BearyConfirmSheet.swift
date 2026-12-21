@@ -10,8 +10,9 @@ import UIKit
 // 的回调（如可见性切换的 busy 清理，见 r16-16 引用门禁），传
 // onDismissWithoutAction：未点任何按钮就关闭时调一次，且只调一次。
 // 危险操作仍走二次确认（调用方原语义不动），本 sheet 只换呈现容器。
-// 字号走规范语义入口：标题 sheet 档 15 bold（smallActionFont），
-// 说明 15 regular（secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。
+// 字号走规范语义入口：标题小灰字 15 regular 左对齐（危险确认后果
+// 15 semibold 墨，有说明非危险时标题折叠），说明 15 regular
+// （secondaryFont）；按钮走 BearyButton 工厂（常规 16 semibold）。无 ×。
 // 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 enum BearyConfirmSheet {
@@ -27,9 +28,9 @@ enum BearyConfirmSheet {
         /// 禁用态（默认 true）：详情页更多菜单的过期编辑／已举报两项置灰用；
         /// 后续菜单支（Timeline/Feed/Profile 卡片菜单）复用本扩展。
         let isEnabled: Bool
-        /// 选中态（默认 false）：仅档位选择器这类“当前档”用，选中钮左侧挂
-        /// 官方 icon_check 图标＋标题加粗（r21-A13：文字勾号“✓”改官方图标，
-        /// 文字与选中状态分别表达）；其余确认弹窗不受影响。
+        /// 选中态（默认 false）：仅档位选择器这类“当前档”用，选中行挂
+        /// 官方 icon_check 图标（分组行不加粗、单操作分支加粗）；
+        /// 其余确认弹窗不受影响。
         let isSelected: Bool
         /// 行首图标名（默认 nil）：菜单项用，收藏项传 icon_bookmark／
         /// icon_bookmark_fill（21pt，ink 色）；与 isSelected 的行尾
@@ -67,7 +68,7 @@ enum BearyConfirmSheet {
     }
 
     /// 从 presenter 弹出确认底 sheet（presenter 即原 alert 的 present 方）。
-    /// - Parameter onDismissWithoutAction: 未点任何按钮就关闭（叉叉/遮罩/下滑）
+    /// - Parameter onDismissWithoutAction: 未点任何按钮就关闭（遮罩/下滑，无 ×）
     ///   时调一次；点过按钮后关闭不调；不传则关闭时什么都不做。
     static func show(from presenter: UIViewController, title: String, message: String?, actions: [Action], toggle: Toggle? = nil, onDismissWithoutAction: (() -> Void)? = nil) {
         // 有在途弹窗时不叠弹：presenter 已 present 另一弹窗时再 present 会被
@@ -271,7 +272,8 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 操作钮（2026-11-30 Li 定：底部弹窗分组卡片口径）：
         // 只有一个操作时保持单独主按钮（Threads 式「完成」口径，sheetPrimary
         // 带 1pt ink 25% 描边）；两个及以上时全部进一张分组卡，原顺序、原样式
-        // 区分（default／取消 ink 字、destructive 红字、选中行加粗＋右侧 ✓ 图标，
+        // 区分（default／取消 ink 字、destructive 红字、选中行右侧官方
+        // icon_check 图标不加粗（单操作分支才加粗），
         // 取消仍垫底）。
         if !forceGroupedCards, orderedActions.count == 1, let only = orderedActions.first {
             let button: BearyButton
