@@ -62,6 +62,19 @@ final class BearyReviewPromptTests: XCTestCase {
         XCTAssertFalse(BearyReviewPrompt.isEligible(defaults: defaults))
     }
 
+    func testChannelGateOnlyExplicitAppStoreWithStoreReceipt() {
+        // 商店版：显式 appstore + 商店收据才可请求。
+        XCTAssertTrue(BearyReviewPrompt.canRequestReview(channel: "appstore", receiptName: "receipt"))
+        // TF：beta 渠道不请求；经 ASC 上传的 TF 包渠道是 appstore，
+        // 靠 sandboxReceipt 挡下，同样不请求、不烧一生一次。
+        XCTAssertFalse(BearyReviewPrompt.canRequestReview(channel: "beta", receiptName: "receipt"))
+        XCTAssertFalse(BearyReviewPrompt.canRequestReview(channel: "appstore", receiptName: "sandboxReceipt"))
+        // 渠道缺失／拼错／收据缺失：fail-closed 不请求。
+        XCTAssertFalse(BearyReviewPrompt.canRequestReview(channel: nil, receiptName: "receipt"))
+        XCTAssertFalse(BearyReviewPrompt.canRequestReview(channel: "appstor", receiptName: "receipt"))
+        XCTAssertFalse(BearyReviewPrompt.canRequestReview(channel: "appstore", receiptName: nil))
+    }
+
     func testRequestedStopsCountingAndEligibility() {
         for _ in 0..<10 {
             BearyReviewPrompt.recordNewEntrySaved(defaults: defaults, now: day(0))

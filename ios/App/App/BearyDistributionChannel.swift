@@ -25,6 +25,15 @@ enum BearyDistributionChannel {
         return false
     }
 
+    /// 显式 appstore 才算商店渠道（评分弹窗等不可逆动作专用，
+    /// 第三轮第 13 项）：与 isTestFlight 的 fail-closed 方向相反
+    /// ——那里缺失按商店版是为关掉开发者解锁，这里缺失／拼错
+    /// 一律不算商店渠道，宁可不触发，也不把一生一次的机会
+    /// 烧在渠道不明的包上。
+    static func isAppStore(channel: String?) -> Bool {
+        channel == "appstore"
+    }
+
     /// 当前包的渠道原值（缺失回 nil）。
     static var current: String? {
         Bundle.main.object(forInfoDictionaryKey: infoPlistKey) as? String
@@ -36,4 +45,5 @@ enum BearyDistributionChannel {
             channel: current,
             receiptFileName: Bundle.main.appStoreReceiptURL?.lastPathComponent)
     }
+
 }
