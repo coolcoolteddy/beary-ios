@@ -57,7 +57,10 @@ enum BearyAccountText {
     /// 网页 pdGrants 同款来源文案；未知来源一律“系统赠送”，不编造新来源名。
     static func grantSourceName(_ source: String?) -> String {
         switch source {
-        case "admin": return NSLocalizedString("plus.grant.admin", comment: "")
+        case "admin", "gift": return NSLocalizedString("plus.grant.admin", comment: "")
+        case "testflight": return NSLocalizedString("plus.grant.testflight", comment: "")
+        case "redeem_code": return NSLocalizedString("plus.grant.redeem_code", comment: "")
+        case "purchase": return NSLocalizedString("plus.grant.purchase", comment: "")
         case "referral_inviter": return NSLocalizedString("plus.grant.referral_inviter", comment: "")
         case "referral_invitee": return NSLocalizedString("plus.grant.referral_invitee", comment: "")
         case "iap_monthly": return NSLocalizedString("plus.grant.iap_monthly", comment: "")

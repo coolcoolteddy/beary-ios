@@ -32,6 +32,9 @@ struct BearyStoredAccount: Codable {
     var plus: Bool? = nil
     var plusUntil: Int? = nil
     var plusFree: Bool? = nil
+    /// Plus 来源快照（与三字段同组保存／回填）：冷启动 Plus 页
+    /// 来源文案不闪；旧记录无此键按 nil 兼容。
+    var plusSource: String? = nil
     /// Plus 快照保存时刻（毫秒）：只在三字段有新值落盘时刷新，
     /// 三字段全 nil 的未知态 save 不覆盖旧快照、也不刷新本值。
     var plusSavedAtMs: Double? = nil
@@ -71,6 +74,7 @@ extension BearyStoredAccount {
         plus = try container.decodeIfPresent(Bool.self, forKey: .plus)
         plusUntil = try container.decodeIfPresent(Int.self, forKey: .plusUntil)
         plusFree = try container.decodeIfPresent(Bool.self, forKey: .plusFree)
+        plusSource = try container.decodeIfPresent(String.self, forKey: .plusSource)
         plusSavedAtMs = try container.decodeIfPresent(Double.self, forKey: .plusSavedAtMs)
         unrecoverable = try container.decodeIfPresent(Bool.self, forKey: .unrecoverable) ?? false
     }
@@ -113,6 +117,7 @@ final class BearyAccountVault {
             plus: user.plus,
             plusUntil: user.plusUntil,
             plusFree: user.plusFree,
+            plusSource: user.plusSource,
             plusSavedAtMs: (user.plus == nil && user.plusUntil == nil && user.plusFree == nil) ? nil : nowMs
         )
         var existingStored: BearyStoredAccount?
@@ -128,10 +133,12 @@ final class BearyAccountVault {
                 stored.plus = existing.plus
                 stored.plusUntil = existing.plusUntil
                 stored.plusFree = existing.plusFree
+                stored.plusSource = existing.plusSource
                 stored.plusSavedAtMs = existing.plusSavedAtMs
             } else if existing.plus == stored.plus,
                       existing.plusUntil == stored.plusUntil,
-                      existing.plusFree == stored.plusFree {
+                      existing.plusFree == stored.plusFree,
+                      existing.plusSource == stored.plusSource {
                 // 三字段未变：保存时刻不刷新，与下方跳过写盘口径对齐。
                 stored.plusSavedAtMs = existing.plusSavedAtMs
             }
@@ -151,6 +158,7 @@ final class BearyAccountVault {
            existing.plus == stored.plus,
            existing.plusUntil == stored.plusUntil,
            existing.plusFree == stored.plusFree,
+           existing.plusSource == stored.plusSource,
            existing.plusSavedAtMs == stored.plusSavedAtMs,
            existing.unrecoverable == stored.unrecoverable {
             return true

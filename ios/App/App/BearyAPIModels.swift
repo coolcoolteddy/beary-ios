@@ -399,6 +399,11 @@ struct MeUser: Decodable {
     var plus: Bool?
     var plusUntil: Int?
     var plusFree: Bool?
+    /// Plus 来源（服务端 /me 下发 plus_source）：testflight 早期支持／
+    /// redeem_code 兑换码／purchase 购买／gift 赠送；旧服务端不下发
+    /// 时为 nil，Plus 页不显来源文案、不编造。带默认值，保管库恢复等
+    /// 成员逐项构造可省略。
+    var plusSource: String? = nil
     var isAdmin: Bool?
     /// F 批账号页补充（模型字段补充，BearyAPI.swift 不新增方法）：服务端旧版 /me 曾下发
     /// serial_id（TD-000001 式），现行 /me 不再下发；字段留作可选，服务端将来恢复下发时
@@ -416,6 +421,21 @@ struct MeUser: Decodable {
 
 struct MeResponse: Decodable {
     var user: MeUser?
+}
+
+/// TF 早期支持永久 Plus 认领回包（POST /api/account/plus-testflight-claim）。
+/// status：granted 已发永久／already 本账号已认领／ineligible 不合资格／
+/// claimed_by_other 该 App 交易已绑其他账号／closed 认领已截止。
+/// ineligible 与 claimed_by_other 以 ok=false 回，调用方按 status 判终局，
+/// 不按 ok 一刀切。unsupported（Xcode 环境／认领截止未设）非终局，
+/// 调用方不落标记、下次再试。
+struct TestFlightClaimResponse: Decodable {
+    var ok: Bool?
+    var status: String?
+    var plusUntil: Int?
+    var plusSource: String?
+    var error: String?
+    var message: String?
 }
 
 
