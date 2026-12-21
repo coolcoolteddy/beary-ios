@@ -52,6 +52,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 本地化批4支16：启动扫孤儿录音（语音库引用 sidecar＋旧
         // tmp 残留），未被草稿引用的有效录音恢复成草稿。
         BearyVoiceRecovery.runInBackground()
+        BearyWatchBridge.shared.start()
         return true
     }
 

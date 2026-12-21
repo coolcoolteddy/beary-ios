@@ -1183,6 +1183,13 @@
 		A12207030000000000000002 /* BearyEntryVisibilityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */; };
 		A12207030000000000000003 /* BearyEntryVisibilityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */; };
 		A12207030000000000000005 /* BearyEntryVisibilityLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */; };
+		A12212210000000000000017 /* BearyWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000004 /* BearyWatchApp.swift */; };
+		A12212210000000000000018 /* BearyWatchShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000005 /* BearyWatchShared.swift */; };
+		A12212210000000000000019 /* BearyWatchShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000005 /* BearyWatchShared.swift */; };
+		A12212210000000000000020 /* BearyWatchBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000006 /* BearyWatchBridge.swift */; };
+		A12212210000000000000021 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000008 /* Assets.xcassets */; };
+		A12212210000000000000022 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000009 /* Localizable.xcstrings */; };
+		A12212210000000000000014 /* BearyWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A12212210000000000000002 /* BearyWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -1200,6 +1207,13 @@
 			remoteGlobalIDString = 504EC3031FED79650016851F;
 			remoteInfo = App;
 		};
+		A12212210000000000000015 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 504EC2FC1FED79650016851F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A12212210000000000000001;
+			remoteInfo = BearyWatch;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -1212,6 +1226,17 @@
 				2C888AE2C2115A6B18D05C7E /* BearyWidget.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A12212210000000000000013 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				A12212210000000000000014 /* BearyWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -2288,6 +2313,13 @@
 		A12207020000000000000004 /* BearyPlusGateLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogicTests.swift; sourceTree = "<group>"; };
 		A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryVisibilityLogic.swift; sourceTree = "<group>"; };
 		A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryVisibilityLogicTests.swift; sourceTree = "<group>"; };
+		A12212210000000000000004 /* BearyWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchApp.swift; sourceTree = "<group>"; };
+		A12212210000000000000005 /* BearyWatchShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchShared.swift; sourceTree = "<group>"; };
+		A12212210000000000000006 /* BearyWatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchBridge.swift; sourceTree = "<group>"; };
+		A12212210000000000000007 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A12212210000000000000008 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A12212210000000000000009 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		A12212210000000000000002 /* BearyWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BearyWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -2322,6 +2354,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A12212210000000000000011 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -2333,6 +2372,7 @@
 				2324CDCBEB354EC6ABA3EDB5 /* BearyScreenshotTests */,
 				504EC3061FED79650016851F /* App */,
 				7DD0D03E0A4DA70AB22BADEC /* BearyWidget */,
+				A12212210000000000000003 /* BearyWatch */,
 				504EC3051FED79650016851F /* Products */,
 			);
 			sourceTree = "<group>";
@@ -2342,6 +2382,7 @@
 			children = (
 				504EC3041FED79650016851F /* App.app */,
 				D337B057B64881D42849F6C7 /* BearyWidget.appex */,
+				A12212210000000000000002 /* BearyWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -2349,6 +2390,7 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
+				A12212210000000000000006 /* BearyWatchBridge.swift */,
 				073AE0417A7BFF6FD0034CE0 /* BearyEmotePlayer.swift */,
 				5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */,
 				9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */,
@@ -3438,6 +3480,18 @@
 			path = BearyScreenshotTests;
 			sourceTree = "<group>";
 		};
+		A12212210000000000000003 /* BearyWatch */ = {
+			isa = PBXGroup;
+			children = (
+				A12212210000000000000004 /* BearyWatchApp.swift */,
+				A12212210000000000000005 /* BearyWatchShared.swift */,
+				A12212210000000000000007 /* Info.plist */,
+				A12212210000000000000008 /* Assets.xcassets */,
+				A12212210000000000000009 /* Localizable.xcstrings */,
+			);
+			path = BearyWatch;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -3449,11 +3503,13 @@
 				504EC3011FED79650016851F /* Frameworks */,
 				504EC3021FED79650016851F /* Resources */,
 				1A1291D07D0B8990CE568EE6 /* Embed App Extensions */,
+				A12212210000000000000013 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				643E74598E1A331B15ED2F4E /* PBXTargetDependency */,
+				A12212210000000000000016 /* PBXTargetDependency */,
 			);
 			name = App;
 			packageProductDependencies = (
@@ -3517,6 +3573,23 @@
 			productReference = 5A464AE9C1C1446DB2B594BF /* BearyScreenshotTests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		A12212210000000000000001 /* BearyWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A12212210000000000000025 /* Build configuration list for PBXNativeTarget "BearyWatch" */;
+			buildPhases = (
+				A12212210000000000000010 /* Sources */,
+				A12212210000000000000011 /* Frameworks */,
+				A12212210000000000000012 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BearyWatch;
+			productName = BearyWatch;
+			productReference = A12212210000000000000002 /* BearyWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -3569,6 +3642,7 @@
 				504EC3031FED79650016851F /* App */,
 				A75694F49222660D62797F41 /* BearyWidget */,
 				B004B5545C6B4789A85E4C98 /* BearyScreenshotTests */,
+				A12212210000000000000001 /* BearyWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -4176,6 +4250,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A12212210000000000000012 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A12212210000000000000021 /* Assets.xcassets in Resources */,
+				A12212210000000000000022 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -4183,6 +4266,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A12212210000000000000020 /* BearyWatchBridge.swift in Sources */,
+				A12212210000000000000019 /* BearyWatchShared.swift in Sources */,
 				79F247252364A4DF73EEBDA2 /* BearyEmotePlayer.swift in Sources */,
 				99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */,
 				47261F1FCD8BA97360E911B9 /* BearyEntryImageViewerZoomAnimator.swift in Sources */,
@@ -4798,6 +4883,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A12212210000000000000010 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A12212210000000000000017 /* BearyWatchApp.swift in Sources */,
+				A12212210000000000000018 /* BearyWatchShared.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -4810,6 +4904,11 @@
 			isa = PBXTargetDependency;
 			target = 504EC3031FED79650016851F /* App */;
 			targetProxy = 71052899A59F4E4E82CF978A /* PBXContainerItemProxy */;
+		};
+		A12212210000000000000016 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A12212210000000000000001 /* BearyWatch */;
+			targetProxy = A12212210000000000000015 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -5093,6 +5192,44 @@
 			};
 			name = Release;
 		};
+		A12212210000000000000023 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 152;
+				INFOPLIST_FILE = BearyWatch/Info.plist;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		A12212210000000000000024 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 152;
+				INFOPLIST_FILE = BearyWatch/Info.plist;
+				MARKETING_VERSION = 0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.teddyhn.beary.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -5137,6 +5274,15 @@
 			buildConfigurations = (
 				F5BAFE36EE764E87B9C1F809 /* Debug */,
 				5C91F5E841714678890C3FB9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A12212210000000000000025 /* Build configuration list for PBXNativeTarget "BearyWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A12212210000000000000023 /* Debug */,
+				A12212210000000000000024 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

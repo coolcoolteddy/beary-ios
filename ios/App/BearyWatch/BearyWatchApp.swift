@@ -1,0 +1,166 @@
+import SwiftUI
+import WatchConnectivity
+
+/// Beary 手表版第一片（预览 v2 定版）：时间线／记一句／回顾。
+/// 数据只走 WatchConnectivity：手机下发过滤后快照，手表听写回传草稿，
+/// 手机落草稿箱后回执才显示已保存。暗格与上锁不在手表上。
+@main
+struct BearyWatchApp: App {
+    @StateObject private var store = BearyWatchStore()
+    var body: some Scene {
+        WindowGroup {
+            TabView {
+                BearyWatchTimelineView()
+                BearyWatchReviewView()
+            }
+            .tabViewStyle(.verticalPage)
+            .environmentObject(store)
+            .onAppear { store.activate() }
+        }
+    }
+}
+
+final class BearyWatchStore: NSObject, ObservableObject, WCSessionDelegate {
+    @Published var snapshot: BearyWatchSnapshot?
+    @Published var pendingDraftId: String?
+    @Published var savedDraftId: String?
+
+    func activate() {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        session.delegate = self
+        session.activate()
+        apply(session.receivedApplicationContext)
+    }
+
+    func sendDraft(id: String, content: String) {
+        pendingDraftId = id
+        savedDraftId = nil
+        WCSession.default.transferUserInfo([BearyWatchShared.draftKey: ["id": id, "content": content]])
+    }
+
+    func undoSavedDraft() {
+        guard let id = savedDraftId ?? pendingDraftId else { return }
+        WCSession.default.transferUserInfo([BearyWatchShared.deleteDraftKey: id])
+        savedDraftId = nil
+        pendingDraftId = nil
+    }
+
+    private func apply(_ context: [String: Any]) {
+        guard let data = context[BearyWatchShared.snapshotKey] as? Data,
+              let decoded = try? JSONDecoder().decode(BearyWatchSnapshot.self, from: data),
+              decoded.version == BearyWatchShared.snapshotVersion else { return }
+        DispatchQueue.main.async {
+            self.snapshot = decoded.redacted ? nil : decoded
+            if let ack = decoded.lastAckDraftId, ack == self.pendingDraftId {
+                self.savedDraftId = ack
+                self.pendingDraftId = nil
+            }
+            if let deleted = decoded.lastDeletedDraftId, deleted == self.savedDraftId {
+                self.savedDraftId = nil
+            }
+        }
+    }
+
+    func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        apply(session.receivedApplicationContext)
+    }
+
+    func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {
+        apply(applicationContext)
+    }
+}
+
+struct BearyWatchTimelineView: View {
+    @EnvironmentObject private var store: BearyWatchStore
+    var body: some View {
+        NavigationStack {
+            List {
+                NavigationLink {
+                    BearyWatchRecordView()
+                } label: {
+                    Label("watch.record", systemImage: "mic.fill")
+                        .font(.headline)
+                }
+                .listRowBackground(Color.orange)
+                if let snapshot = store.snapshot {
+                    if snapshot.items.isEmpty {
+                        Text(snapshot.wroteToday ? "watch.today_done" : "watch.today_empty")
+                            .foregroundStyle(.secondary)
+                    }
+                    ForEach(snapshot.items) { item in
+                        VStack(alignment: .leading) {
+                            Text(item.summary).font(.body)
+                            Text("\(item.dayLabel) \(item.timeLabel)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    Text("watch.waiting_phone").foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("watch.timeline")
+        }
+    }
+}
+
+struct BearyWatchRecordView: View {
+    @EnvironmentObject private var store: BearyWatchStore
+    @State private var text = ""
+    @State private var draftId = UUID().uuidString
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading) {
+                TextField("watch.record_hint", text: $text, axis: .vertical)
+                if store.savedDraftId == draftId {
+                    Label("watch.saved", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Button("watch.undo", role: .destructive) { store.undoSavedDraft() }
+                } else if store.pendingDraftId == draftId {
+                    Label("watch.pending", systemImage: "clock")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button("watch.save") {
+                        let content = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !content.isEmpty else { return }
+                        store.sendDraft(id: draftId, content: content)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("watch.record")
+    }
+}
+
+struct BearyWatchReviewView: View {
+    @EnvironmentObject private var store: BearyWatchStore
+    var body: some View {
+        NavigationStack {
+            List {
+                if let snapshot = store.snapshot {
+                    if let summary = snapshot.historySummary {
+                        VStack(alignment: .leading) {
+                            Text("watch.history").font(.caption).foregroundStyle(.secondary)
+                            Text(summary).font(.body)
+                            if let day = snapshot.historyDayLabel {
+                                Text(day).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    LabeledContent("watch.week_count", value: "\(snapshot.weekCount)")
+                } else {
+                    Text("watch.waiting_phone").foregroundStyle(.secondary)
+                }
+                Text("watch.privacy_note")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .navigationTitle("watch.review")
+        }
+    }
+}
