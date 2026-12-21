@@ -82,7 +82,9 @@ final class BearyDeveloperMode {
         }
     }
 
-    /// 横幅条高度（开着 36pt，关着 0）；各页 applyHeaderTopInset 叠加此值。
+    /// 横幅最小占高（开着 36pt，关着 0）；实际高随字号长，各页
+    /// applyHeaderTopInset 认容器实测 devBannerReservedHeight，
+    /// 本值只作容器未建时的兜底。
     var devBannerInset: CGFloat { isEnabled ? 36 : 0 }
 
     /// 外观一键切之前存下的窗口样式，退出时恢复（内存，不持久化）。

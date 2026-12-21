@@ -94,7 +94,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     /// 容器统一广播时走到这里，收起值即本页恒定态；底内边距按含 FAB 口径
     /// （FAB 悬在右下角，末行须清出它），与时间线同值。
     func applyHeaderTopInset(visible: Bool) {
-        let top = view.safeAreaInsets.top + (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+        let top = view.safeAreaInsets.top + (visible ? 60 : 0)
+            + (SceneDelegate.chrome?.devBannerReservedHeight
+                ?? BearyDeveloperMode.shared.devBannerInset)
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         skeletonTopConstraint?.constant = top + BearySpace.md
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {

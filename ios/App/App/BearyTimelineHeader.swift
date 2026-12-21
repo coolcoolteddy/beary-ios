@@ -338,7 +338,8 @@ extension BearyTimelineViewController {
             let bannerTop = (refreshFailedBannerTopConstraint?.constant ?? 0)
             return bannerTop + bannerHeight
         }
-        return 60 + BearyDeveloperMode.shared.devBannerInset
+        return 60 + (SceneDelegate.chrome?.devBannerReservedHeight
+            ?? BearyDeveloperMode.shared.devBannerInset)
     }
 
     /// 统一收起进度落位（容器 applyChromeHideProgress 同拍调用）：

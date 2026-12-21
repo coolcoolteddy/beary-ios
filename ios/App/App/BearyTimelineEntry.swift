@@ -23,10 +23,20 @@ extension BearyTimelineViewController {
         if let chrome = SceneDelegate.chrome, !chrome.syncSeamPullActive {
             syncSeamReserved = chrome.syncSeamWantsVisible
         }
+        // 开发者横幅与同步条都认实际高（大字号随字长）：横幅高
+        // 以容器栈实测为准，缝线高以缝线本体为准，不再写死 36。
+        let devHeight = SceneDelegate.chrome?.devBannerReservedHeight
+            ?? BearyDeveloperMode.shared.devBannerInset
+        let seamHeight = SceneDelegate.chrome?.syncSeamCurrentHeight
+            ?? BearyChromeMetrics.syncSeamMinHeight
+        if syncSeamReserved { syncSeamReservedHeight = seamHeight }
         let top = view.safeAreaInsets.top + (visible ? 60 : 0)
-            + BearyDeveloperMode.shared.devBannerInset
-            + (syncSeamReserved ? BearyChromeMetrics.syncSeamHeight : 0)
-        refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + BearyDeveloperMode.shared.devBannerInset
+            + devHeight
+            + (syncSeamReserved ? syncSeamReservedHeight : 0)
+        // 失败条贴开发者横幅底边：横幅在栈内同步条槽位之下，
+        // 缝线占位时失败条再下移一个缝线高，不被横幅盖住。
+        refreshFailedBannerTopConstraint?.constant = (visible ? 60 : 0) + devHeight
+            + (syncSeamReserved ? seamHeight : 0)
         let bottom = BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom)
         if tableView.contentInset.top != top || tableView.contentInset.bottom != bottom {
             // 冷启动/首进回顶：内边距变大时偏移不动，标题行会顶进状态栏区
@@ -57,7 +67,12 @@ extension BearyTimelineViewController {
     func setSyncSeamReserved(_ reserved: Bool) {
         guard syncSeamReserved != reserved else { return }
         syncSeamReserved = reserved
-        let delta = (reserved ? 1 : -1) * BearyChromeMetrics.syncSeamHeight
+        let targetHeight = reserved
+            ? (SceneDelegate.chrome?.syncSeamCurrentHeight
+                ?? BearyChromeMetrics.syncSeamMinHeight)
+            : 0
+        let delta = targetHeight - syncSeamReservedHeight
+        syncSeamReservedHeight = targetHeight
         let wasAtTop = tableView.contentOffset.y <= -tableView.contentInset.top + 1 // beary-lint: allow
         let apply = {
             self.tableView.contentInset.top += delta
