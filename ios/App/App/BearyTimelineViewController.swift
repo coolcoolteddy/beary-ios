@@ -262,6 +262,10 @@ class BearyTimelineViewController: UIViewController {
     /// 用户手动切日（非定位触发的 selectDay）即作废，避免之后无故跳转。
     var pendingLocateEntryId: String?
     var pendingLocateDayKey: String?
+    /// 定位滚动落定后才闪的高亮挂起：滚动动画结束（或兜底确认静止）
+    /// 时消费一次；用户拖动/新定位即作废。generation 防旧兜底误消费。
+    var pendingLocateHighlight: (path: IndexPath, entryId: String, generation: Int)?
+    var locateHighlightGeneration = 0
     /// 6A：本次 selectDay 是否由定位触发（是则保留 pending，否则清掉）。
     var locateDaySelection = false
 

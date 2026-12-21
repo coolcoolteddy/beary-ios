@@ -1091,10 +1091,12 @@ extension BearyDetailViewController {
         let hasImage = commentPendingImage != nil
         let canSend = hasText || hasImage
         let sendVisibilityChanged = commentSendButton.isHidden == canSend
-        BearyMotion.setHidden(!canSend, on: commentSendButton)
         // opt-A13：带图上传在途时发送钮禁用降透明，忙碌态可见、连点无效。
+        // 忙碌透明度并入 setHidden 的 baseAlpha 单写手：显隐淡化与忙碌
+        // alpha 同走一条动画，不再 animateAlpha 同写竞争（藏时 →0 与 →1 打架）。
         commentSendButton.isEnabled = !commentSending
-        BearyMotion.animateAlpha(commentSendButton, to: commentSending ? 0.4 : 1)
+        BearyMotion.setHidden(!canSend, on: commentSendButton,
+                              baseAlpha: commentSending ? 0.4 : 1)
         BearyMotion.setHidden(hasText, on: commentPlaceholderLabel)
         if sendVisibilityChanged, BearyMotion.animated(true), view.window != nil {
             if canSend {

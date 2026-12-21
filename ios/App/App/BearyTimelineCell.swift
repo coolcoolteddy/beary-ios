@@ -364,6 +364,8 @@ final class BearyTimelineCell: UITableViewCell {
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
     private var currentEntry: Entry?
+    /// 当前展示篇 id（定位高亮消费前核对，防复用错行）。
+    var displayedEntryId: String? { currentEntry?.id }
     /// 本地回填到的引用体（quoteTapped 导航判定用，不写回 entry 防快照落盘）。
     private var resolvedQuote: Quote?
     /// 当前回应 chip／+ 钮（configure 每轮新建）：回应变更后单行

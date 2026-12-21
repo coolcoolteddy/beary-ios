@@ -751,7 +751,7 @@ extension BearyChromeViewController {
     /// 久未同步只留灰字「当前无网络」（Li 2026-12-19），联网
     /// 恢复自动退回。不点按（Li 2026-12-21）；冲突副本入口仍
     /// 只在同步页（设置里进）。
-    func refreshSyncSeam() {
+    func refreshSyncSeam(morphText: Bool = true) {
         // 下拉进行中缝线归手势（「下拉同步／松手同步」），状态机
         // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
         guard !syncSeamPullActive, let seam = syncSeamView else { return }
@@ -938,7 +938,8 @@ extension BearyChromeViewController {
                 let text = syncSeamPendingCount > 0
                     ? String(format: NSLocalizedString("settings.sync_seam.pending_count", comment: ""), syncSeamPendingCount)
                     : NSLocalizedString("settings.sync_seam.pending", comment: "")
-                showSyncSeam(seam, kind: .pending, text: text, showsDot: true)
+                showSyncSeam(seam, kind: .pending, text: text, showsDot: true,
+                             morphText: morphText)
                 refreshSyncSeamPendingCount()
             } else {
                 hideSyncSeam(seam)
@@ -962,11 +963,14 @@ extension BearyChromeViewController {
                 guard let self, self.syncSeamPendingCount != count else { return }
                 let hadCount = self.syncSeamPendingCount > 0
                 self.syncSeamPendingCount = count
-                self.refreshSyncSeam()
-                // 计数涨落橙点轻弹（流程规格），首显不弹；
-                // 下拉中不弹，免得跟手形变打架。
-                if hadCount, !self.syncSeamPullActive, self.syncSeamWantsVisible,
-                   self.syncSeamView?.currentKind == .pending {
+                // 计数涨落只弹不 morph：同一 label 文案 morph 与弹跳
+                // 必现叠加，二选一留弹跳，文案直换。首显（0→N）不弹，
+                // 照常 morph；下拉中不弹，免得跟手形变打架。
+                let willBounce = hadCount && !self.syncSeamPullActive
+                    && self.syncSeamWantsVisible
+                    && self.syncSeamView?.currentKind == .pending
+                self.refreshSyncSeam(morphText: !willBounce)
+                if willBounce {
                     self.syncSeamView?.bounceLabel()
                 }
             }
@@ -1019,7 +1023,8 @@ extension BearyChromeViewController {
     /// 顶栏恢复时由 setHeaderVisible 按目标态淡回。
     private func showSyncSeam(_ seam: BearySyncSeamView, kind: BearySyncSeamView.Kind,
                               text: String, showsDot: Bool = false,
-                              forceCompact: Bool = false) {
+                              forceCompact: Bool = false,
+                              morphText: Bool = true) {
         cancelSyncSeamLinger()
         // 收小字口径：待同步／失败先全线、到时收小字；已收且
         // 同文案保持小字；文案变重新展开并重计时；其余态清掉。
@@ -1093,10 +1098,11 @@ extension BearyChromeViewController {
             updateSyncSeamInteractivity()
             return
         }
-        if wasVisible, headerVisible, !UIAccessibility.isReduceMotionEnabled {
+        if wasVisible, headerVisible, morphText, !UIAccessibility.isReduceMotionEnabled {
             // 换字过渡：同一个组件自己变——字淡下、原地换字、
             // 淡回（morphConfigure），不生成快照视图冒充过渡；
-            // alpha 本体不动（模型值已是 1）。
+            // alpha 本体不动（模型值已是 1）。计数弹跳时 morphText
+            // 为 false 走下面直换字，只弹不 morph。
             seam.morphConfigure(kind: kind, text: text, showsDot: showsDot, compact: compact)
             // morph 换字在动画回调里才 configure，compact 终值
             // 尚未落；先按目标形态预判触摸，回调落定后同值。
@@ -2112,7 +2118,7 @@ final class BearySyncSeamView: UIView {
                        completion: { _ in
                            guard generation == self.textMorphGeneration else { return }
                            self.configure(kind: kind, text: text, showsDot: showsDot,
-                                          compact: compact)
+                                          compact: compact, morphing: true)
                            UIView.animate(withDuration: BearySyncSeamTiming.textMorphIn, delay: 0,
                                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
                                self.label.alpha = 1
@@ -2196,7 +2202,15 @@ final class BearySyncSeamView: UIView {
     /// 线型、橙墨填色。返回是否真变了。
     @discardableResult
     func configure(kind: Kind, text: String, showsDot: Bool = false,
-                   compact: Bool = false) -> Bool {
+                   compact: Bool = false, morphing: Bool = false) -> Bool {
+        if !morphing {
+            // 直换字作废在途 morph：旧完成回调代次失效不回滚文案，
+            // 摘掉在途 opacity 动画并落终值，不让 label 先沉到 0.2 再跳回。
+            // morph 完成路径传 morphing:true，alpha 留给随后的淡回动画。
+            textMorphGeneration += 1
+            BearyMotion.cancelAnimations(on: label, keyPaths: ["opacity"])
+            label.alpha = 1
+        }
         let changed = self.kind != kind || label.text != text || isCompact != compact
         self.kind = kind
         isCompact = compact
