@@ -361,6 +361,8 @@ final class BearyTimelineCell: UITableViewCell {
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
     private var currentEntry: Entry?
+    /// 本地回填到的引用体（quoteTapped 导航判定用，不写回 entry 防快照落盘）。
+    private var resolvedQuote: Quote?
     /// 当前回应 chip／+ 钮（configure 每轮新建）：回应变更后单行
     /// reload 再对它播 popIn，见 popInResponseChip。
     private weak var responseChipView: UIView?
@@ -762,6 +764,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.borderWidth = 0
         quoteCard.clear()
         quoteCard.isHidden = true
+        resolvedQuote = nil
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
@@ -1072,49 +1075,7 @@ final class BearyTimelineCell: UITableViewCell {
         // （点按由公共卡 isGoneState 拦住，allowGoneTap 保持 false，与旧禁用按钮
         // 等价）；正常态走 configure（来源行 12、正文 13.5 限 3 行可展开、图标 15、
         // 缩略图池化，均为公共卡口径）。占位文案一字不动。
-        quoteCard.clear()
-        quoteCard.isHidden = true
-        // 日记上锁（2026-12-11）：被引日记在本机已上锁时不露引用正文——引用
-        // 内容是发布时嵌进宿主篇的快照，锁后仍会残留；以本机锁态为准。
-        // 占位卡不导航（quoteTapped 的 gone/locked 守卫），点按不进详情。
-        if locked {
-            quoteCard.clear()
-            quoteCard.isHidden = true
-        } else if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
-            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
-            quoteCard.isHidden = false
-        } else if entry.quote == nil, entry.quoteId != nil {
-            quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
-            quoteCard.isHidden = false
-        } else if let quote = entry.quote {
-            // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
-            let quoteBody = (quote.content ?? "").trimmed
-            switch BearyQuoteGate.quoteVisibility(quote: quote) {
-            case .deleted:
-                quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
-                quoteCard.isHidden = false
-            case .lockedPlaceholder(let locked):
-                let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-                quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
-                quoteCard.isHidden = false
-            case .full:
-                // 正常态：缩略图门控与旧自绘卡 F2 一致——仅当前有效公开引用或 viewer
-                // 是被引作者时出图（allowThumbs），无图不占位；池化由公共卡内做。
-                quoteCard.configure(
-                    authorName: quote.authorName ?? "",
-                    authorAvatar: quote.authorAvatar,
-                    content: quoteBody,
-                    images: quote.images ?? [],
-                    dims: quote.imgDims,
-                    createdAt: quote.createdAt,
-                    allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
-                    authorHandle: quote.authorHandle,
-                    sourceTappable: true,
-                    quoteId: quote.id
-                )
-                quoteCard.isHidden = false
-            }
-        }
+        renderTimelineQuote(entry: entry, locked: locked)
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
@@ -1633,10 +1594,81 @@ final class BearyTimelineCell: UITableViewCell {
         BearyIconMotion.playDenyShake(on: moreButton, key: "bearyDenyShake")
     }
 
+    /// 引用卡渲染（判定顺序与旧内联块一致）：宿主上锁藏卡；被引篇上锁
+    /// 占位；有引用体走共享判定表；只有 quoteId 时按 id 查本地回填
+    /// （2026-12-21，纯本地后引用不存内容快照），查到落正常卡，
+    /// 查不到／暗格上锁才落已删除占位，不再一律判已删除。
+    private func renderTimelineQuote(entry: Entry, locked: Bool) {
+        quoteCard.clear()
+        quoteCard.isHidden = true
+        resolvedQuote = entry.quote
+        if locked {
+            return
+        }
+        if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
+            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
+            quoteCard.isHidden = false
+            return
+        }
+        if let quote = entry.quote
+            ?? entry.quoteId.flatMap({ BearyQuoteLocalResolver.cachedEntry(for: $0) }).flatMap(Quote.init(localEntry:)) {
+            resolvedQuote = quote
+            renderTimelineQuoteCard(quote: quote)
+            return
+        }
+        guard let quoteId = entry.quoteId, !quoteId.isEmpty else { return }
+        quoteCard.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
+        quoteCard.isHidden = false
+        let hostId = entry.id
+        BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
+            guard let self = self, self.currentEntry?.id == hostId,
+                  self.currentEntry?.quoteId == quoteId else { return }
+            if case .found(let local) = result, let filled = Quote(localEntry: local) {
+                self.resolvedQuote = filled
+                self.renderTimelineQuoteCard(quote: filled)
+            } else {
+                self.quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                self.quoteCard.isHidden = false
+            }
+            self.notifyQuoteExpanded()
+        }
+    }
+
+    private func renderTimelineQuoteCard(quote: Quote) {
+        // 引用判定走 BearyQuoteGate 共享判定表（详情／卡片同一份顺序）。
+        let quoteBody = (quote.content ?? "").trimmed
+        switch BearyQuoteGate.quoteVisibility(quote: quote) {
+        case .deleted:
+            quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+            quoteCard.isHidden = false
+        case .lockedPlaceholder(let locked):
+            let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
+            quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
+            quoteCard.isHidden = false
+        case .full:
+            // 正常态：缩略图门控与旧自绘卡 F2 一致——仅当前有效公开引用或 viewer
+            // 是被引作者时出图（allowThumbs），无图不占位；池化由公共卡内做。
+            quoteCard.configure(
+                authorName: quote.authorName ?? "",
+                authorAvatar: quote.authorAvatar,
+                content: quoteBody,
+                images: quote.images ?? [],
+                dims: quote.imgDims,
+                createdAt: quote.createdAt,
+                allowThumbs: quote.isEffectivelyPublic || BearyQuoteGate.sourceIsMine(quote: quote),
+                authorHandle: quote.authorHandle,
+                sourceTappable: true,
+                quoteId: quote.id
+            )
+            quoteCard.isHidden = false
+        }
+    }
+
     @objc private func quoteTapped() {
-        guard let entry = currentEntry, let quoteId = entry.quote?.id else { return }
+        guard let entry = currentEntry,
+              let quoteId = resolvedQuote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
         // iCity：gone/locked 卡不导航；其余一律转发 id，容器先 fetchEntry 校验再放行。
-        if entry.quote?.gone == true || entry.quote?.locked == true { return }
+        if resolvedQuote?.gone == true || resolvedQuote?.locked == true { return }
         onQuoteEntry?(quoteId)
     }
 

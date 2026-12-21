@@ -44,6 +44,26 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         XCTAssertTrue(BearyMCPEntryVisibility.isVisible(e, sampleEntryIds: []))
     }
 
+    func testLocalQuoteFillFromEntry() {
+        var source = entry(id: "src", content: "quoted body", createdAt: 42)
+        source.images = ["img1"]
+        source.isPublic = false
+        let quote = Quote(localEntry: source)
+        XCTAssertEqual(quote?.id, "src")
+        XCTAssertEqual(quote?.content, "quoted body")
+        XCTAssertEqual(quote?.images, ["img1"])
+        XCTAssertEqual(quote?.createdAt, 42)
+        // 本地桶自引：isMine 缺失按本人计，私密篇引用门才显全文。
+        XCTAssertEqual(quote?.isMine, true)
+        // 暗格／上锁篇不回填，不借引用露原文。
+        XCTAssertNil(Quote(localEntry: entry(id: "v", content: "vault", createdAt: 1, archived: 1)))
+        XCTAssertNil(Quote(localEntry: entry(id: "l", content: "locked", createdAt: 1, faceLocked: 1)))
+        // 显式非本人尊重原值。
+        var other = entry(id: "o", content: "other", createdAt: 1)
+        other.isMine = false
+        XCTAssertEqual(Quote(localEntry: other)?.isMine, false)
+    }
+
     func testQuoteSearchFiltersVaultLockedAndSelf() {
         let entries = [
             entry(id: "self", content: "needle self", createdAt: 5),

@@ -409,9 +409,30 @@ extension BearyDetailViewController {
     /// 作者本人或当前有效公开才显全文，否则占位；gone → 已删除，
     /// locked／未公开 → 引用规则简化占位文案（曾公开“该日记已设为私密”＋提醒句，
     /// 从未公开“该日记未公开”，见 BearyQuoteGate.placeholderText）。
-    func renderQuote() {
-        guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else {
+    func renderQuote(resolvedQuote: Quote? = nil) {
+        // 纯本地后引用只存 quoteId（2026-12-21）：无引用体时按 id 查
+        // 本地回填，查到落正常卡，查不到／暗格上锁落已删除占位，
+        // 不再整块藏掉。回填体只走参数，不写回 entry 防快照落盘。
+        guard let quoteId = entry.quote?.id ?? entry.quoteId, !quoteId.isEmpty else {
             quoteView.isHidden = true
+            return
+        }
+        guard let quote = entry.quote ?? resolvedQuote
+            ?? BearyQuoteLocalResolver.cachedEntry(for: quoteId).flatMap(Quote.init(localEntry:)) else {
+            quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
+            quoteView.isHidden = false
+            let hostId = entry.id
+            BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
+                guard let self = self, self.entry.id == hostId,
+                      (self.entry.quote?.id ?? self.entry.quoteId) == quoteId else { return }
+                if case .found(let local) = result, let filled = Quote(localEntry: local) {
+                    self.renderQuote(resolvedQuote: filled)
+                } else {
+                    BearyQuoteExpandState.forget(key: BearyQuoteExpandState.key(hostId: hostId, quoteId: quoteId))
+                    self.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                    self.quoteView.isHidden = false
+                }
+            }
             return
         }
         // A2：与广场卡片共用同一份视图外展开键（宿主 + 引用）。

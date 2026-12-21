@@ -417,6 +417,70 @@ extension BearyQuoteGate {
 }
 
 
+// MARK: - 引用本地回填（2026-12-21）
+// 纯本地后引用只存 quoteId：时间线／详情／卡片三处渲染共用本解析器
+// 按 id 查本地桶回填，不再各判已删除／藏卡。查盘在后台队列，缓存与
+// 回调都在主线程（调用方须在主线程调）。只缓存命中篇；未命中不缓存，
+// 被引篇之后同步进来下次渲染还能查到。暗格／上锁篇回 .hidden，
+// 调用方显已删除占位且不走服务器绕过滤镜（与卡片旧本地先行同口径）。
+enum BearyQuoteLocalResolver {
+    enum Result {
+        case found(Entry)
+        case hidden
+        case missing
+    }
+
+    private static var cache: [String: Entry] = [:]
+    private static var inFlight: [String: [(Result) -> Void]] = [:]
+
+    /// 同步读缓存（渲染首帧用，命中直接落卡不闪占位）。
+    static func cachedEntry(for quoteId: String) -> Entry? {
+        cache[quoteId]
+    }
+
+    static func resolve(quoteId: String, completion: @escaping (Result) -> Void) {
+        if let cached = cache[quoteId] {
+            completion(.found(cached))
+            return
+        }
+        if inFlight[quoteId] != nil {
+            inFlight[quoteId]?.append(completion)
+            return
+        }
+        inFlight[quoteId] = [completion]
+        DispatchQueue.global(qos: .userInitiated).async {
+            let local = BearyEntrySyncStore.loadEntries(
+                accountId: SessionManager.localAccountId, byIds: [quoteId])?
+                .first(where: { $0.id == quoteId })
+            DispatchQueue.main.async {
+                let callbacks = inFlight.removeValue(forKey: quoteId) ?? []
+                let result: Result
+                if let local = local {
+                    if local.isContentVisible {
+                        cache[quoteId] = local
+                        result = .found(local)
+                    } else {
+                        result = .hidden
+                    }
+                } else {
+                    result = .missing
+                }
+                callbacks.forEach { $0(result) }
+            }
+        }
+    }
+
+    /// 被引篇删除／转非公开／编辑时定向失效（卡片引用缓存失效入口同调）。
+    static func invalidate(quoteId: String) {
+        cache.removeValue(forKey: quoteId)
+    }
+
+    static func invalidateAll() {
+        cache = [:]
+    }
+}
+
+
 // MARK: - 折叠行高批更新（收起锚定）
 
 extension UITableView {
