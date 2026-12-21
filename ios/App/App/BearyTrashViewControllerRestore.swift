@@ -458,9 +458,9 @@ extension BearyTrashViewController {
                 if failedCount > 0 {
                     self.showToast(message: BearyRepeatedCopy.deleteFailedRetry)
                 } else {
-                    self.showToast(message: String(
-                        format: NSLocalizedString("trash.empty_all_done_format", comment: ""),
-                        succeededIds.count))
+                    self.showToast(message: NSString.localizedStringWithFormat(
+                        NSLocalizedString("trash.empty_all_done_format", comment: "") as NSString,
+                        succeededIds.count) as String)
                 }
             }
         }

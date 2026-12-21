@@ -776,7 +776,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             submitHintLabel.text = NSLocalizedString("feedback.hint_send", comment: "") + "\n" + noRecoveryCode
             return
         }
-        submitHintLabel.text = String(format: NSLocalizedString("feedback.hint_send_attachments", comment: ""), parts.joined(separator: "＋")) + "\n" + noRecoveryCode
+        submitHintLabel.text = String(format: NSLocalizedString("feedback.hint_send_attachments", comment: ""), parts.joined(separator: NSLocalizedString("common.plus_separator", comment: ""))) + "\n" + noRecoveryCode
     }
 
     /// 「诊断信息」折叠翻转——体显隐 + 箭头旋转 π 同在局部状态 0.18s 内
@@ -1460,7 +1460,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                         if budgetRejected > 0 {
                             parts.append(String(format: NSLocalizedString("feedback.attachments_over_budget", comment: ""), budgetRejected))
                         }
-                        BearyToast.show(in: self.view, message: parts.joined(separator: "；"))
+                        BearyToast.show(in: self.view, message: parts.joined(separator: NSLocalizedString("common.semicolon_separator", comment: "")))
                     }
                     // B6：提交点按时本批未就绪，现已就绪——用刚定格的这批附件继续提交。
                     if self.pendingSubmitAfterAttachments {

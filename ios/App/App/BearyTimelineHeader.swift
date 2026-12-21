@@ -179,7 +179,7 @@ final class BearyGuestBackupCardView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(entryCount: Int) {
-        bodyLabel.text = String(format: NSLocalizedString("timeline.guest_backup.body", comment: ""), entryCount)
+        bodyLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("timeline.guest_backup.body", comment: "") as NSString, entryCount) as String
     }
 
     @objc private func openTapped() { onOpenSync?() }

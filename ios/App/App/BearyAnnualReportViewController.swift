@@ -4134,7 +4134,8 @@ private extension BearyAnnualReportViewController {
         cityRow.translatesAutoresizingMaskIntoConstraints = false
         cityRow.axis = .horizontal
         cityRow.alignment = .lastBaseline
-        cityRow.spacing = BearySpace.xs
+        // 单位模板自带点前空格（「 · N 篇」），行距归零防双份间距。
+        cityRow.spacing = 0
         let cityLabel = UILabel()
         cityLabel.translatesAutoresizingMaskIntoConstraints = false
         cityLabel.font = BearyDynamicType.annualReportCityFont()

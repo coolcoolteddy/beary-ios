@@ -1159,10 +1159,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             codeLabel.accessibilityLabel = NSLocalizedString("settings.lan_sync.code_title", comment: "") + ", " + grouped
             failuresLabel.isHidden = failures == 0
             if failures > 0 {
-                failuresLabel.text = String(
-                    format: NSLocalizedString("settings.lan_sync.code_failures", comment: ""),
+                failuresLabel.text = NSString.localizedStringWithFormat(
+                    NSLocalizedString("settings.lan_sync.code_failures", comment: "") as NSString,
                     failures
-                )
+                ) as String
             }
             statusLabel.isHidden = true
             fieldContainer?.isHidden = true
@@ -1191,10 +1191,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                 )
             } else if endpoints.count > 1 {
                 statusLabel.isHidden = false
-                statusLabel.text = String(
-                    format: NSLocalizedString("settings.lan_sync.pair_found_count", comment: ""),
+                statusLabel.text = NSString.localizedStringWithFormat(
+                    NSLocalizedString("settings.lan_sync.pair_found_count", comment: "") as NSString,
                     endpoints.count
-                )
+                ) as String
             } else {
                 statusLabel.isHidden = true
             }

@@ -416,7 +416,7 @@ extension BearySettingsViewController {
                     BearyConfirmSheet.show(
                         from: self,
                         title: NSLocalizedString("settings.export.partial_title", comment: ""),
-                        message: parts.joined(separator: ", "),
+                        message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")),
                         actions: [
                             BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { share() }),
                             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: {
@@ -882,7 +882,7 @@ extension BearySettingsViewController {
                 self.isExporting = false
                 self.exportRowButton.isEnabled = true
                 self.setExportProgress(nil)
-                BearyDevLastTransfer.record(String(format: NSLocalizedString("devmode.diag.export_json_done_format", comment: ""), mineEntries.count))
+                BearyDevLastTransfer.record(NSString.localizedStringWithFormat(NSLocalizedString("devmode.diag.export_json_done_format", comment: "") as NSString, mineEntries.count) as String)
                 let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
                 // S3：分享结束即删本次临时文件——完成、取消、失败路径都清，
                 // 不留导出 JSON 在 tmp 里；完成回调在分享面板收起后才跑，活动方已读完文件。

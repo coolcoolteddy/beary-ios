@@ -670,15 +670,15 @@ final class BearyPlusPageViewController: UIViewController {
         let period = offer.period
         switch period.unit {
         case .day:
-            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value)
+            return NSString.localizedStringWithFormat(NSLocalizedString("plus.paywall.trial_days", comment: "") as NSString, period.value) as String
         case .week:
-            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value * 7)
+            return NSString.localizedStringWithFormat(NSLocalizedString("plus.paywall.trial_days", comment: "") as NSString, period.value * 7) as String
         case .month:
-            return String(format: NSLocalizedString("plus.paywall.trial_months", comment: ""), period.value)
+            return NSString.localizedStringWithFormat(NSLocalizedString("plus.paywall.trial_months", comment: "") as NSString, period.value) as String
         case .year:
-            return String(format: NSLocalizedString("plus.paywall.trial_years", comment: ""), period.value)
+            return NSString.localizedStringWithFormat(NSLocalizedString("plus.paywall.trial_years", comment: "") as NSString, period.value) as String
         @unknown default:
-            return String(format: NSLocalizedString("plus.paywall.trial_days", comment: ""), period.value)
+            return NSString.localizedStringWithFormat(NSLocalizedString("plus.paywall.trial_days", comment: "") as NSString, period.value) as String
         }
     }
 
