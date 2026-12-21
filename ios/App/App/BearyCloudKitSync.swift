@@ -1682,6 +1682,68 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 checkpointStateDirty = false
             }
         }
+        pruneCloudKitAssetStaging()
+    }
+
+    /// 清 CloudKit 的 CKAsset 暂存区（Caches/CloudKit）：fetch／
+    /// send 时框架把 asset 字节放进暂存，App 装入持久目录是
+    /// 复制、暂存原件一直留着，系统回收不及时——2026-12-21
+    /// 存储页「其他 8.7GB」即此（媒体只有 15.6MB，暂存里大
+    /// 部分是重复拉取的副本与已删篇残留，清缓存后同步一跑
+    /// 又长回来）。检查点推进成功（资产已落稳）后清：镜像
+    /// 记录仍引用的暂存文件保留，未引用且超过一天的删掉；
+    /// 一天内的不动，防撞在途 fetch／send 的暂存。后台跑，
+    /// 失败只落日志不拖垮同步。
+    private func pruneCloudKitAssetStaging() {
+        guard let caches = BearyPaths.caches else { return }
+        let staging = caches.appendingPathComponent(
+            "CloudKit", isDirectory: true)
+        guard FileManager.default.fileExists(atPath: staging.path)
+        else { return }
+        var referenced: Set<String> = []
+        for record in allMirrorRecords() {
+            for key in record.allKeys() {
+                if let asset = record[key] as? CKAsset,
+                   let fileURL = asset.fileURL {
+                    referenced.insert(fileURL.standardizedFileURL.path)
+                }
+            }
+        }
+        DispatchQueue.global(qos: .utility).async {
+            let fileManager = FileManager.default
+            let cutoff = Date().addingTimeInterval(-24 * 3600)
+            let keys: [URLResourceKey] = [
+                .isRegularFileKey, .contentModificationDateKey,
+                .totalFileAllocatedSizeKey, .fileSizeKey,
+            ]
+            guard let enumerator = fileManager.enumerator(
+                at: staging, includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles]) else { return }
+            var removed = 0
+            var freed: Int64 = 0
+            var failed = 0
+            for case let fileURL as URL in enumerator {
+                guard let values = try? fileURL.resourceValues(
+                        forKeys: Set(keys)),
+                      values.isRegularFile == true,
+                      let modified = values.contentModificationDate,
+                      modified < cutoff,
+                      !referenced.contains(
+                        fileURL.standardizedFileURL.path)
+                else { continue }
+                do {
+                    try fileManager.removeItem(at: fileURL)
+                    removed += 1
+                    freed += Int64(values.totalFileAllocatedSize
+                        ?? values.fileSize ?? 0)
+                } catch {
+                    failed += 1
+                }
+            }
+            if removed > 0 || failed > 0 {
+                BearyLog.debug(tag: "BearyCloudKitSync", message: "asset staging pruned \(removed) files, freed \(freed) bytes, failed \(failed)")
+            }
+        }
     }
 
     /// token 过期判定：与 zone 缺失分开——过期是丢弃检查点
@@ -2116,6 +2178,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             } else {
                 complete = false
             }
+        }
+        if !complete {
+            // 落稳失败整轮不推进检查点、下一轮重拉全部变更，
+            // 是暂存重复累积的放大器；落日志可查是否反复发生。
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "mirror assets not secured, checkpoint held (excludedNil=\(excluded == nil))")
         }
         // 暂存区清理：镜像已不引用的暂存字节删掉，不无限涨。
         // 排除集算不出时 referenced 不完整，跳过清理防误删。
