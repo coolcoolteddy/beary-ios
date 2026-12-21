@@ -157,15 +157,26 @@ final class BearyWelcomeViewController: UIViewController {
         NotificationCenter.default.removeObserver(self)
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        stackView.startAnimationIfNeeded()
-        // 邮箱页左边缘右滑关闭不走 onCancelled 回调：回到本页时
-        // 复位在途标志，否则登录钮被永久禁用（成功收页除外）。
+    /// 邮箱页关闭后复位在途标志（兜底多路共用）：左边缘右滑关闭不走
+    /// onCancelled，靠回到本页的 appearance 回调复位；成功收页
+    /// （isEmailLoginConcluding）不许抢跑。标志不复位则全部登录入口
+    /// 被 refreshLoginControls 永久禁用，就是「点了没反应／整页卡死」。
+    private func resetEmailLoginPresentedIfNeeded() {
         if isEmailLoginPresented, !isEmailLoginConcluding, presentedViewController == nil {
             isEmailLoginPresented = false
             refreshLoginControls()
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        resetEmailLoginPresentedIfNeeded()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        stackView.startAnimationIfNeeded()
+        resetEmailLoginPresentedIfNeeded()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -526,7 +537,13 @@ final class BearyWelcomeViewController: UIViewController {
                 self?.refreshLoginControls()
             }
         }
-        present(vc, animated: BearyMotion.animated(true))
+        present(vc, animated: BearyMotion.animated(true)) { [weak self, weak vc] in
+            // 呈现没落成（转场被打断等）时 presentedViewController 为空，
+            // 在途标志必须复位，否则整页登录入口被永久禁用。
+            if vc?.presentingViewController == nil {
+                self?.resetEmailLoginPresentedIfNeeded()
+            }
+        }
     }
 
     /// Passkey 登录：先取 login-options（不传邮箱，走可发现凭证，

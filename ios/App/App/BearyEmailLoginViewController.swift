@@ -98,14 +98,11 @@ final class BearyEmailLoginViewController: UIViewController {
     /// 本次验证码发给了哪个邮箱（重发／校验都用它，不重读输入框）。
     private var submittedEmail = ""
 
-    // E1：本页按预览 v3 固定为 sheet 形态。呈现方（BearyWelcomeViewController）
-    // 在 present 前把本页设为 .fullScreen；这里用计算属性 override 把形态钉回
-    // .pageSheet，抓手＋× 的 sheet 形态不依赖调用点。只改本文件，不碰欢迎页
-    //（欢迎页另有 W1–W11 一批改动在修，避开同文件冲突）。
-    override var modalPresentationStyle: UIModalPresentationStyle {
-        get { .pageSheet }
-        set { super.modalPresentationStyle = .pageSheet }
-    }
+    // 形态统一全屏（2026-12-21 修卡死）：呈现方欢迎页走
+    // bearyAttachFullscreenEdgeDismiss（.fullScreen＋EdgeDismiss 自定义转场）。
+    // 此前本页用计算属性把形态钉回 .pageSheet，sheet 呈现控制器与全屏
+    // 自定义转场打架，点「使用邮箱继续」整页卡死、欢迎页控件又被在途标志
+    // 全禁用。不要再 override modalPresentationStyle 钉形态。
 
     override init(nibName nibNameOrNil: String?, bundle nibBundleOrNil: Bundle?) {
         emailContainer = BearyInputContainer(content: emailField, cornerRadius: 16) // beary-lint: allow（预览 v3 输入框圆角 16，BearyCorners 只有 12 入口）
@@ -123,11 +120,6 @@ final class BearyEmailLoginViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        // E1：sheet 配置（预览 v3：带抓手、.large() 单档）。
-        if let sheet = sheetPresentationController {
-            sheet.prefersGrabberVisible = true
-            sheet.detents = [.large()]
-        }
         buildLayout()
         configureFields()
         updateStepUI()
@@ -203,8 +195,10 @@ final class BearyEmailLoginViewController: UIViewController {
         closeButton.addTarget(self, action: #selector(closeButtonTapped), for: .touchUpInside)
         view.addSubview(closeButton)
         NSLayoutConstraint.activate([
-            closeButton.topAnchor.constraint(equalTo: view.topAnchor, constant: 26),
-            closeButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -22),
+            // 全屏形态锚安全区（原 sheet 形态锚 view.top 26；全屏下
+            // view.top 是屏顶，26 会压进状态栏／灵动岛）。
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
+            closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -22),
             closeButton.widthAnchor.constraint(equalToConstant: 38),
             closeButton.heightAnchor.constraint(equalToConstant: 38),
         ])
