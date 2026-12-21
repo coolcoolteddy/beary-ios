@@ -1188,6 +1188,21 @@ final class BearyImageLoader {
         return true
     }
 
+    /// 日记图是否只用 480px 缩略图（2026-12-21 首页糊根因）：
+    /// 降档只为省流量——本机已有原图字节（本地内容哈希／本人
+    /// 持久库／磁盘缓存）时不降，按槽宽下采样原图；蜂窝本身
+    /// 不算弱网。只剩真要下载的旧图在低数据模式或离线时
+    /// 才走缩略图（离线优先命中已缓存的缩略图，不白屏）。
+    func shouldUseThumbnailOnly(forKey key: String) -> Bool {
+        guard BearyConnectivity.isConstrained || BearyConnectivity.isOffline else { return false }
+        guard let full = BearyImageURLs.imageURL(key: key, thumb: false) else { return true }
+        if BearyCloudKitSync.contentHashKey(forImageURL: full) != nil { return false }
+        if BearyOwnMediaStore.hasImage(forImageURL: full, accountId: currentAccountId) { return false }
+        if let file = diskFileURL(for: full, bucket: currentAccountId),
+           FileManager.default.fileExists(atPath: file.path) { return false }
+        return true
+    }
+
     /// 审计三轮 23 项：在途合并表。键 = memoryKey（已含账号桶与下采样宽度，
     /// 同 URL 不同桶/不同下采样宽度绝不合并）；一条在途记录只建一个网络任务、
     /// 只做一次磁盘读与写盘，结果分发给全部订阅者。订阅者表只在 inFlightLock

@@ -192,7 +192,7 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
             updateAccessibility()
             return
         }
-        guard let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) else {
+        guard let url = BearyImageURLs.imageURL(key: imageKey, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: imageKey)) else {
             // 地址无效也是失败态：不直接 return 留淡色空白，显失败占位、可点按重试。
             isFailed = true
             failedLabel.isHidden = false

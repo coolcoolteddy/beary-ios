@@ -37,8 +37,17 @@ enum BearyConnectivity {
         return offline || !pathKnown || !onWiFi || constrained
     }
 
-    /// 列表/详情是否只拉缩略图：当前网络是弱网档时只拉缩略图，
-    /// 点开大图仍拉原图。
+    /// 低数据模式（系统明确省流信号）：图片降档只认它，
+    /// 蜂窝本身不再算弱网（2026-12-21 Li 反馈首页缩略图糊：
+    /// 5G 下恒走 480px 缩略图、点开才清晰）。
+    static var isConstrained: Bool {
+        startIfNeeded()
+        return pathKnown && constrained
+    }
+
+    /// 列表/详情是否只拉缩略图：旧口径保留给评论旧图等
+    /// 无 key 的远程图；日记图走加载器按本机字节判定
+    /// （BearyImageLoader.shouldUseThumbnailOnly）。
     static var shouldLoadThumbnailOnly: Bool {
         isWeakNetwork
     }

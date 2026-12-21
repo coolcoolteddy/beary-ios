@@ -1206,14 +1206,17 @@ final class BearyTimelineCell: UITableViewCell {
                 thumbLiveViews.append(nil)
             }
             // 卡片糊同款：时间线条也是 216 高，直接走全尺寸图（缩略图 480px 在 3× 机上要拉大到 1438px）。
-            // 当前网络是弱网档时只加载缩略图；blurUp 也随之关掉（否则
-            // blurUp 会接着拉原图），点开大图才拉原图。
+            // 降档只为省流量：本机已有原图字节或蜂窝时走原图；
+            // 真要下载的旧图在低数据模式／离线才走缩略图。
             if locked {
                 imageView.image = nil
                 thumbRetry.isHidden = true
                 thumbRetry.retryURL = nil
-            } else if let url = BearyImageURLs.imageURL(key: key, thumb: BearyConnectivity.shouldLoadThumbnailOnly) {
-                bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !BearyConnectivity.shouldLoadThumbnailOnly)
+            } else {
+                let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)
+                if let url = BearyImageURLs.imageURL(key: key, thumb: thumbOnly) {
+                    bearyFeedLoadImage(into: imageView, url: url, retryButton: thumbRetry, downsampleToWidth: slotWidth * UIScreen.main.scale, blurUp: !thumbOnly)
+                }
             }
         }
         // 轮播档：条改整页滚动、槽间距 0；横列档：整页滚动关（间距 8 由顶部
