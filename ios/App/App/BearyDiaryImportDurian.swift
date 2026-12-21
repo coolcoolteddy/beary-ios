@@ -14,8 +14,10 @@ import SQLite3
 /// - image 表：diary_id＋name，name 与 ZIP 内 image/ 文件名一一对应
 ///   （实测 46/46 命中），按 create_time 排序取前 9 张。
 /// - tag 表＋relation_diary_tag：标签按篇挂上（超 20 字丢弃，PR-A 同款）。
-/// - weather／mood：榴莲的 weather 是未公开映射的整型代码、mood 全 -1，
-///   不猜映射，不导；comment／attachment 两表本包为空，不导。
+/// - weather／mood：榴莲的 weather 是未公开映射的整型代码、mood
+///   样本全 -1，不猜映射；有非默认值的篇计未导明说（条10）。
+/// - book_id：book 表有名字且不止默认一本时经集合映射日记本；
+///   comment／attachment 两表非空按行计未导（条10）。
 /// - images_grid 不是 JSON，不用；image 表是图片的唯一依据。
 ///
 /// 时区口径（2026-12-10 对真实导出文件核实，见 verify_durian.py）：
@@ -104,7 +106,6 @@ extension BearyDiaryImport {
             diaryPhotos[diaryId, default: []].append(photo)
         }
         var entries: [ImportEntry] = []
-        var skippedMedia = 0
         var skippedEntries = 0
         // schema 容错：先读 diary 表列名再拼 SELECT。旧写法把
         // create_time／quill_json 等列名写死，新版改名（created_at
@@ -131,6 +132,9 @@ extension BearyDiaryImport {
             (pick(["address"]), "address"),
             (pick(["location", "place"]), "location"),
             (pick(["deleted", "is_deleted", "isDeleted"]), "deleted"),
+            (pick(["book_id", "bookId"]), "book_id"),
+            (pick(["weather"]), "weather"),
+            (pick(["mood"]), "mood"),
         ]
         let selectList = aliasMap.compactMap { item -> String? in
             guard let column = item.column else { return nil }
@@ -140,6 +144,35 @@ extension BearyDiaryImport {
         // 兜底，不报「库里没可导的篇」误导。
         guard let diaryRows = database.query(
             "SELECT " + selectList + " FROM diary") else { return nil }
+        // 日记本映射（条10）：book 表读 id→名字。只有默认一本
+        // （单本且名字是默认类）不映射、不计数（没有损失）；
+        // 多本或名字非默认才建本＋指派，sourceEntryId 对回。
+        var bookNames: [String: String] = [:]
+        for row in database.query("SELECT id, name FROM book")
+            ?? database.query("SELECT id, title AS name FROM book") ?? [] {
+            if let id = stringValue(row["id"]),
+               let name = (row["name"] as? String)?.trimmed, !name.isEmpty {
+                bookNames[id] = name
+            }
+        }
+        let defaultBookNames: Set<String> = [
+            "\u{9ed8}\u{8ba4}", "\u{9ed8}\u{8ba4}\u{65e5}\u{8bb0}\u{672c}",
+            "\u{751f}\u{6d3b}", "default", "Default",
+        ]
+        let shouldMapBooks = bookNames.count > 1
+            || (bookNames.count == 1
+                && !defaultBookNames.contains(bookNames.values.first ?? ""))
+        var bookAssignments: [BearyExportCollections.BookAssignment] = []
+        var usedBookIds = Set<String>()
+        var unmappedBookEntries = 0
+        // comment／attachment 表非空按行计未导（批次级）。
+        var batchSkipped = 0
+        for table in ["comment", "attachment"] {
+            if let rows = database.query("SELECT COUNT(*) AS n FROM " + table),
+               let count = rows.first.flatMap({ intValue($0["n"]) }) {
+                batchSkipped += Int(count)
+            }
+        }
         for (rowIndex, row) in diaryRows.enumerated() {
             if isDeleted(row["deleted"]) { continue }
             guard let createdAtMs = durianDateMs(row["create_time"]) else {
@@ -175,15 +208,54 @@ extension BearyDiaryImport {
             } else {
                 locationName = nil
             }
-            entries.append(ImportEntry(
+            // weather／mood 非默认值计未导（条10）：映射未公开，
+            // 不猜键；-1／0 是样本默认，不计。
+            if let weather = intValue(row["weather"]),
+               weather != -1, weather != 0 {
+                entrySkipped += 1
+            }
+            if let mood = intValue(row["mood"]), mood != -1 {
+                entrySkipped += 1
+            }
+            var entry = ImportEntry(
                 createdAtMs: Int(createdAtMs), tzName: "Asia/Shanghai", title: title, content: content,
                 tags: tags, locationName: locationName, locationDistrict: nil, locationRegion: nil,
                 locationCountry: nil, latitude: nil, longitude: nil,
-                photos: diaryPhotos[id] ?? [], skippedMedia: entrySkipped))
-            skippedMedia += entrySkipped
+                photos: diaryPhotos[id] ?? [], skippedMedia: entrySkipped)
+            if shouldMapBooks, let bookId = stringValue(row["book_id"]) {
+                if bookNames[bookId] != nil {
+                    entry.sourceEntryId = id
+                    usedBookIds.insert(bookId)
+                    bookAssignments.append(
+                        BearyExportCollections.BookAssignment(
+                            entryId: id, bookId: "durian-book-" + bookId,
+                            updatedAt: Int64(createdAtMs)))
+                } else {
+                    unmappedBookEntries += 1
+                }
+            }
+            entries.append(entry)
         }
         entries.sort { $0.createdAtMs < $1.createdAtMs }
-        return ParseResult(kind: .durian, entries: entries, skippedEntries: skippedEntries, skippedMedia: skippedMedia)
+        var result = ParseResult(
+            kind: .durian, entries: entries,
+            skippedEntries: skippedEntries,
+            skippedMedia: batchSkipped + unmappedBookEntries)
+        if shouldMapBooks, !bookAssignments.isEmpty {
+            var payload = BearyExportCollections.Payload()
+            payload.books = usedBookIds.sorted().compactMap { bookId in
+                guard let name = bookNames[bookId] else { return nil }
+                return BearyDiaryBook(
+                    id: "durian-book-" + bookId, name: name,
+                    coverTheme: "none",
+                    createdAt: Double(entries.first?.createdAtMs ?? 0) / 1000,
+                    updatedAt: Double(entries.first?.createdAtMs ?? 0) / 1000,
+                    sortOrder: 0)
+            }
+            payload.bookAssignments = bookAssignments
+            result.collections = payload
+        }
+        return result
     }
 
     private static func isDeleted(_ value: Any?) -> Bool {

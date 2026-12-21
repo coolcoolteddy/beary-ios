@@ -92,6 +92,24 @@ enum BearyDiaryImport {
         /// 已有篇 id，评论／快照／日记本指派／收藏靠原 id → 实际
         /// id 映射挂回，不成孤儿。第三方来源无此字段。
         var sourceEntryId: String? = nil
+        /// 按 key 恢复的媒体候选（自家 JSON／Markdown frontmatter）：
+        /// 文件里只有 key／URL、没有字节，本机媒体缓存里有字节才
+        /// 恢复引用，没有的在预告／结果里计未导，不静默丢。
+        /// 解析阶段不判定、不计数，forecast 与 runImport 同口径
+        /// 查本地字节（unrecoverableMediaCount）。
+        var imageKeys: [String] = []
+        var imgDims: [String: [Int]] = [:]
+        /// 实况配对：静图 key → 视频 key。
+        var liveVideoPairs: [String: String] = [:]
+        var videoKey: String? = nil
+        var videoPosterKey: String? = nil
+        var videoDuration: Int? = nil
+        var voiceKey: String? = nil
+        var voiceDuration: Int? = nil
+        var voiceFileExtension: String? = nil
+        /// 引用快照（quote.images 已过滤为候选 key，字节判定同上）。
+        var quote: Quote? = nil
+        var emotes: [EmoteCount] = []
     }
 
     struct ParseResult {
@@ -99,7 +117,10 @@ enum BearyDiaryImport {
         var entries: [ImportEntry]
         /// 解析时跳过的篇数（无日期／日期非法）。
         var skippedEntries: Int
-        /// 解析时未导的媒体总数。
+        /// 批次级未导数（不属于任何一篇：手动／AI 路包内图片、
+        /// 榴莲 comment／attachment 表行等）。篇内未导记在各篇
+        /// skippedMedia，两处不重叠、禁止把篇内数再汇总进这里，
+        /// 预告与结果各加一次（防双计）。
         var skippedMedia: Int
         /// ZIP 流式解压的临时目录（照片与文本都在里面，entries 只记
         /// 路径）；导入完成／取消预览后调用方 cleanupTempFiles 删掉。
@@ -292,7 +313,7 @@ enum BearyDiaryImport {
             if !parsed.entries.isEmpty {
                 return ParseResult(kind: .markdown, entries: parsed.entries,
                                    skippedEntries: parsed.skippedDrafts,
-                                   skippedMedia: parsed.entries.reduce(0) { $0 + $1.skippedMedia })
+                                   skippedMedia: 0)
             }
             return ParseResult(kind: .markdown, entries: [],
                                skippedEntries: max(1, parsed.skippedDrafts), skippedMedia: 0)
@@ -420,7 +441,6 @@ enum BearyDiaryImport {
                 uniquingKeysWith: { first, _ in first })
             var entries: [ImportEntry] = []
             var skipped = sidecarFailed ? 1 : 0
-            var skippedMedia = 0
             for file in mdFiles {
                 guard let fileData = file.loadData(), let text = decodeText(fileData) else {
                     skipped += 1
@@ -446,7 +466,6 @@ enum BearyDiaryImport {
                                 (file.name as NSString).lastPathComponent]
                         }
                         entries.append(entry)
-                        skippedMedia += entry.skippedMedia
                     }
                 }
             }
@@ -454,7 +473,7 @@ enum BearyDiaryImport {
             // 全不中返回 nil，落到 inspectUnrecognized 的手动／AI 兜底，
             // 不在此把多篇未知格式 .md 的包判死（流程断点 D11-4）。
             if !entries.isEmpty {
-                var result = ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+                var result = ParseResult(kind: .markdown, entries: entries, skippedEntries: skipped, skippedMedia: 0)
                 result.collections = sidecar
                 return result
             }
@@ -469,7 +488,6 @@ enum BearyDiaryImport {
         if !htmlFiles.isEmpty {
             var entries: [ImportEntry] = []
             var skipped = 0
-            var skippedMedia = 0
             for file in htmlFiles {
                 guard let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8) else {
                     skipped += 1
@@ -477,7 +495,6 @@ enum BearyDiaryImport {
                 }
                 if let entry = parseHTML(text: text, fileName: file.name, imageFiles: imageFiles) {
                     entries.append(entry)
-                    skippedMedia += entry.skippedMedia
                 } else {
                     skipped += 1
                 }
@@ -485,7 +502,7 @@ enum BearyDiaryImport {
             // 同上：一篇都认不出不判死，继续试 CSV／JSON，全不中返回
             // nil 落手动／AI 兜底（D11-4）。
             if !entries.isEmpty {
-                return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+                return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
             }
         }
         // 3a. 通用猜 CSV：含日期列与正文列。
@@ -546,7 +563,6 @@ enum BearyDiaryImport {
     private static func parseDayOne(_ rawEntries: [[String: Any]], imageFiles: [String: PhotoSource]) -> ParseResult {
         var entries: [ImportEntry] = []
         var skipped = 0
-        var skippedMedia = 0
         for raw in rawEntries {
             guard let dateString = raw["creationDate"] as? String,
                   let date = parseDate(dateString, timeZone: .current) else {
@@ -593,7 +609,10 @@ enum BearyDiaryImport {
             var photos: [PhotoSource] = []
             if let rawPhotos = raw["photos"] as? [[String: Any]] {
                 for (index, photo) in rawPhotos.enumerated() {
-                    guard let md5 = photo["md5"] as? String else { continue }
+                    guard let md5 = photo["md5"] as? String else {
+                        entrySkippedMedia += 1
+                        continue
+                    }
                     if index >= maxPhotosPerEntry {
                         entrySkippedMedia += 1
                         continue
@@ -611,16 +630,51 @@ enum BearyDiaryImport {
                     entrySkippedMedia += list.count
                 }
             }
-            entries.append(ImportEntry(
+            var entry = ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName, title: title, content: body, tags: tags,
                 locationName: locationName, locationDistrict: locationDistrict,
                 locationRegion: locationRegion, locationCountry: locationCountry,
                 latitude: latitude, longitude: longitude, photos: photos,
-                skippedMedia: entrySkippedMedia))
-            skippedMedia += entrySkippedMedia
+                skippedMedia: entrySkippedMedia)
+            // Day One weather（条10）：conditionsDescription 映射
+            // Beary 天气键＋气温；映射不出计未导，不静默丢。
+            if let weather = raw["weather"] as? [String: Any] {
+                let mapped = dayOneWeather(weather)
+                entry.weather = mapped.key
+                entry.temperatureC = mapped.temperatureC
+                if mapped.key == nil && mapped.temperatureC == nil {
+                    entry.skippedMedia += 1
+                }
+            }
+            entries.append(entry)
         }
-        return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: skippedMedia)
+        return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+    }
+
+    /// Day One weather → Beary 天气键＋气温（摄氏优先，华氏换算）。
+    private static func dayOneWeather(
+        _ weather: [String: Any]
+    ) -> (key: String?, temperatureC: Int?) {
+        var temperatureC: Int?
+        if let celsius = (weather["temperatureCelsius"] as? NSNumber)?.doubleValue {
+            temperatureC = Int(celsius.rounded())
+        } else if let fahrenheit = (weather["temperatureFahrenheit"] as? NSNumber)?.doubleValue {
+            temperatureC = Int(((fahrenheit - 32) * 5 / 9).rounded())
+        }
+        let description = ((weather["conditionsDescription"] as? String) ?? "")
+            .lowercased()
+        let table: [(String, String)] = [
+            ("thunder", "thunder"), ("drizzle", "drizzle"),
+            ("rain", "rain"), ("shower", "rain"), ("hail", "hail"),
+            ("snow", "snow"), ("sleet", "snow"), ("fog", "fog"),
+            ("mist", "fog"), ("haze", "fog"), ("overcast", "overcast"),
+            ("mostly cloudy", "cloudy"), ("partly cloudy", "cloud"),
+            ("cloud", "cloudy"), ("wind", "wind"), ("clear", "sun"),
+            ("sunny", "sun"), ("fair", "sun"),
+        ]
+        let key = table.first { description.contains($0.0) }?.1
+        return (key, BearyText.validatedTemperatureC(temperatureC))
     }
 
     private static func lookupDayOnePhoto(md5: String, type: String, imageFiles: [String: PhotoSource]) -> PhotoSource? {
@@ -659,6 +713,15 @@ enum BearyDiaryImport {
         }
         if single == nil {
             single = parseBearyMarkdown(lines: lines, fileName: fileName, imageFiles: imageFiles)
+        }
+        // 自家 frontmatter 篇强制单篇：自动分篇会把标记行当正文
+        // 切走、上锁等标记全丢（条2）。
+        if let single, let first = firstNonEmpty,
+           lines[first].trimmedWhitespace == "---",
+           lines.dropFirst(first + 1).prefix(40).contains(where: {
+               $0 == "beary: 1"
+           }) {
+            return ([single], 0)
         }
         let drafts = BearyDiaryImportAutoSplit.split(text: text, fileName: fileName)
         if preferSingle {
@@ -711,6 +774,19 @@ enum BearyDiaryImport {
             let value = String(line[line.index(after: colon)...]).trimmedWhitespace
             fields[key] = value
         }
+        let bodyLinesAll = Array(lines[(closeIndex + 1)...])
+        // 自家导出 frontmatter（条2）：正文仍是 B 写法，标记
+        // overlay 回篇上；旧文件无 frontmatter 走原路兼容。
+        if fields["beary"] == "1" {
+            let fmTzName = fields["timezone"]
+                .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
+            if var entry = parseBearyMarkdown(
+                lines: bodyLinesAll, fileName: fileName,
+                imageFiles: imageFiles, tzName: fmTzName) {
+                applyFrontMatterMarkers(fields, to: &entry)
+                return entry
+            }
+        }
         guard let dateRaw = fields["date"] else { return nil }
         let tzName = fields["timezone"].flatMap { TimeZone(identifier: $0) != nil ? $0 : nil } ?? TimeZone.current.identifier
         let tz = TimeZone(identifier: tzName) ?? .current
@@ -736,20 +812,129 @@ enum BearyDiaryImport {
         let extracted = extractImages(from: bodyLines, fileName: fileName, imageFiles: imageFiles)
         skippedMedia += extracted.skippedMedia
         let content = extracted.bodyLines.joined(separator: "\n").trimmed
-        return ImportEntry(
+        var entry = ImportEntry(
             createdAtMs: Int(date.timeIntervalSince1970 * 1000),
             tzName: tzName, title: fields["title"] ?? "", content: content, tags: tags,
             locationName: fields["location"], locationDistrict: nil, locationRegion: nil,
             locationCountry: nil, latitude: nil, longitude: nil,
             photos: extracted.photos, skippedMedia: skippedMedia)
+        applyFrontMatterMarkers(fields, to: &entry)
+        return entry
+    }
+
+    /// frontmatter 值解码：导出侧字符串值 JSON 转义（双引号），
+    /// 裸值原样；布尔认 true/1。
+    private static func frontMatterString(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmedWhitespace, !raw.isEmpty else { return nil }
+        if raw.hasPrefix("\""), let data = raw.data(using: .utf8),
+           let value = try? JSONSerialization.jsonObject(
+               with: data, options: [.fragmentsAllowed]) as? String {
+            return value
+        }
+        return raw
+    }
+
+    private static func frontMatterBool(_ raw: String?) -> Bool {
+        let value = (raw ?? "").trimmedWhitespace.lowercased()
+        return value == "true" || value == "1"
+    }
+
+    /// 标记 overlay（条2）：上锁／只留本机／置顶／天气／地点／
+    /// 引用／转录／回应认回。只升不降：frontmatter 写 false
+    /// 不取消已有标记（去重命中时同理，落盘只补不降）。
+    private static func applyFrontMatterMarkers(
+        _ fields: [String: String], to entry: inout ImportEntry
+    ) {
+        if frontMatterBool(fields["face_locked"]) { entry.faceLocked = true }
+        if frontMatterBool(fields["device_only"]) { entry.deviceOnly = true }
+        if frontMatterBool(fields["pinned"]) { entry.pinned = true }
+        let tz = TimeZone(identifier: entry.tzName) ?? .current
+        if let raw = fields["face_locked_at"] {
+            entry.faceLockedAtMs = parseDate(raw, timeZone: tz)
+                .map { Int($0.timeIntervalSince1970 * 1000) }
+        }
+        if let raw = fields["pinned_at"] {
+            entry.pinnedAtMs = parseDate(raw, timeZone: tz)
+                .map { Int($0.timeIntervalSince1970 * 1000) }
+        }
+        if let weather = frontMatterString(fields["weather"]),
+           BearyText.isValidWeatherKey(weather) {
+            entry.weather = weather
+        }
+        if let raw = fields["temperature_c"], let value = Int(raw) {
+            entry.temperatureC = BearyText.validatedTemperatureC(value)
+        }
+        if let value = frontMatterString(fields["location_name"]) {
+            entry.locationName = value
+        }
+        if let value = frontMatterString(fields["location_district"]) {
+            entry.locationDistrict = value
+        }
+        if let value = frontMatterString(fields["location_region"]) {
+            entry.locationRegion = value
+        }
+        if let value = frontMatterString(fields["location_country"]) {
+            entry.locationCountry = value
+        }
+        if let value = frontMatterString(fields["location_city"]) {
+            entry.locationCity = value
+        }
+        if let value = frontMatterString(fields["location_street"]) {
+            entry.locationStreet = value
+        }
+        if let raw = fields["location_latitude"] {
+            entry.latitude = Double(raw)
+        }
+        if let raw = fields["location_longitude"] {
+            entry.longitude = Double(raw)
+        }
+        if let value = frontMatterString(fields["transcript_text"]) {
+            entry.transcriptText = value
+        }
+        if fields["quote_id"] != nil || fields["quote_content"] != nil {
+            var quote = Quote(
+                id: nil, content: nil, images: nil, imgDims: nil,
+                createdAt: nil, isPublic: nil, gone: nil, locked: nil,
+                authorName: nil, authorAvatar: nil)
+            quote.id = frontMatterString(fields["quote_id"])
+            quote.content = frontMatterString(fields["quote_content"])
+            quote.images = (fields["quote_image_keys"] ?? "")
+                .components(separatedBy: ",")
+                .compactMap { mediaKey(fromReference: $0) }
+            if let raw = fields["quote_created_at"] {
+                quote.createdAt = parseDate(raw, timeZone: tz)
+                    .map { Int($0.timeIntervalSince1970 * 1000) }
+            }
+            quote.locked = fields["quote_locked"].map { frontMatterBool($0) }
+            quote.gone = fields["quote_gone"].map { frontMatterBool($0) }
+            quote.isPublic = fields["quote_is_public"].map { frontMatterBool($0) }
+            quote.authorName = frontMatterString(fields["quote_author_name"])
+            quote.authorHandle = frontMatterString(fields["quote_author_handle"])
+            quote.tzName = frontMatterString(fields["quote_tz_name"])
+            entry.quote = quote
+        }
+        if let raw = fields["emotes"] {
+            entry.emotes = raw.components(separatedBy: ",").compactMap { part in
+                let pieces = part.components(separatedBy: ":")
+                guard pieces.count >= 2, !pieces[0].isEmpty else { return nil }
+                return EmoteCount(
+                    emote: pieces[0], count: Int(pieces[1]),
+                    mine: pieces.count >= 3 ? pieces[2] == "1" : nil)
+            }
+        }
     }
 
     /// B 写法（Beary 导出）：首行 `# 标题`（无标题时首行即日期行）、日期行、
     /// 正文、图片行、末行 `#标签1 #标签2`。无 front matter、无地点行。
-    private static func parseBearyMarkdown(lines: [String], fileName: String, imageFiles: [String: PhotoSource]) -> ImportEntry? {
+    private static func parseBearyMarkdown(
+        lines: [String], fileName: String,
+        imageFiles: [String: PhotoSource], tzName: String? = nil
+    ) -> ImportEntry? {
         let nonEmpty = lines.enumerated().filter { !$0.element.trimmedWhitespace.isEmpty }
         guard let first = nonEmpty.first else { return nil }
-        let tz = TimeZone.current
+        // frontmatter 带回的时区优先于当前时区（条2）：日期行是
+        // 写下时区的墙钟，按当前时区解会跨时区偏移。
+        let tz = tzName.flatMap { TimeZone(identifier: $0) } ?? .current
         var title = ""
         var date: Date?
         var bodyStartIndex = first.offset + 1
@@ -872,12 +1057,24 @@ enum BearyDiaryImport {
                           let fullRange = Range(match.range, in: cleaned)
                     else { continue }
                     let path = mediaPath(from: String(cleaned[pathRange]))
-                    let ext = (path.lowercased() as NSString).pathExtension
-                    let mediaExtensions: Set<String> = [
+                    let lowerPath = path.lowercased()
+                    // 相对文件链接（附件 .txt/.png 等）不导、计数；
+                    // 网页链接与锚点是正文内容，不计（条2）。
+                    guard !lowerPath.hasPrefix("http://"),
+                          !lowerPath.hasPrefix("https://"),
+                          !lowerPath.hasPrefix("mailto:"),
+                          !lowerPath.hasPrefix("#") else { continue }
+                    let ext = (lowerPath as NSString).pathExtension
+                    // 普通相对链接（note.md 等）是正文，不计不剥；
+                    // attachments/ 下任意文件与媒体／文档扩展名才计。
+                    let fileExtensions: Set<String> = [
                         "mp4", "mov", "m4v", "mp3", "m4a", "wav", "aac",
-                        "pdf", "zip", "doc", "docx",
+                        "pdf", "zip", "doc", "docx", "txt", "png", "jpg",
+                        "jpeg", "gif", "heic", "heif", "webp", "xls",
+                        "xlsx", "ppt", "pptx", "csv", "json",
                     ]
-                    guard mediaExtensions.contains(ext) else { continue }
+                    guard lowerPath.contains("attachments/")
+                            || fileExtensions.contains(ext) else { continue }
                     skippedMedia += 1
                     cleaned.replaceSubrange(
                         fullRange, with: String(cleaned[textRange]))
@@ -1213,6 +1410,13 @@ enum BearyDiaryImport {
                     }
                 }
             }
+            for (index, column) in header.enumerated()
+            where index < row.count
+                && ["image", "photo", "video", "voice", "audio", "attachment"]
+                    .contains(where: { column.contains($0) })
+                && !row[index].trimmedWhitespace.isEmpty {
+                skippedMedia += 1
+            }
             entries.append(ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tz.identifier,
@@ -1284,6 +1488,143 @@ enum BearyDiaryImport {
         return rows.filter { !$0.allSatisfy { $0.trimmedWhitespace.isEmpty } }
     }
 
+
+    // MARK: - 按 key 恢复媒体（自家 JSON／frontmatter）
+
+    /// 媒体引用串 → 候选 key：裸 key 原样；URL 取末段（自家导出
+    /// images 是 .../beary/api/images/<key>）；百分号转义还原。
+    /// 字符集外的不认（防把任意字符串当 key 引用悬空）。
+    static func mediaKey(fromReference raw: String) -> String? {
+        var value = raw.trimmedWhitespace
+        guard !value.isEmpty else { return nil }
+        if value.contains("://") {
+            // URL：取 /images/ 之后整段（key 本身可含斜杠，
+            // 如 <uid>/<ts>_<rand>.jpg，只取末段会对不上本地字节）。
+            let path = value.components(separatedBy: "?").first ?? value
+            if let range = path.range(of: "/images/") {
+                value = String(path[range.upperBound...])
+            } else {
+                value = (path as NSString).lastPathComponent
+            }
+        }
+        value = value.removingPercentEncoding ?? value
+        guard value.count >= 4, !value.hasPrefix("/"),
+              !value.contains(".."), !value.contains("//"),
+              value.allSatisfy({
+                  $0.isLetter || $0.isNumber || "._-/".contains($0)
+              })
+        else { return nil }
+        return value
+    }
+
+    /// 本机媒体缓存里有字节才可恢复引用；没有字节的引用落盘即
+    /// 悬空（图永远转圈），宁可计未导也不写假引用。
+    static func hasLocalMediaBytes(key: String) -> Bool {
+        guard let url = BearyCloudKitSync.localMediaFileURL(forKey: key)
+        else { return false }
+        return (FileManager.default.fileSize(at: url) ?? 0) > 0
+    }
+
+    /// 一篇候选媒体里恢复不了的个数（预告与结果同口径）：
+    /// 图片 key 本机无字节、超 9 张上限、实况视频字节缺、
+    /// 视频／封面／语音字节缺、引用图字节缺，各计 1。
+    /// existing 是去重命中的盘上篇：已在盘上篇里的不重复计，
+    /// 盘上篇已有视频／语音／引用时对应候选不计（没丢）。
+    static func unrecoverableMediaCount(
+        _ parsed: ImportEntry, existing: Entry? = nil,
+        photoCount: Int? = nil
+    ) -> Int {
+        var count = 0
+        let existingImages = Set(existing?.images ?? [])
+        let basePhotos = photoCount ?? parsed.photos.count
+        var slots = max(0, maxPhotosPerEntry - basePhotos)
+        var restoredImages = existingImages
+        for key in parsed.imageKeys {
+            if existingImages.contains(key) { continue }
+            guard hasLocalMediaBytes(key: key), slots > 0 else {
+                count += 1
+                continue
+            }
+            slots -= 1
+            restoredImages.insert(key)
+        }
+        for (still, video) in parsed.liveVideoPairs {
+            if existing?.liveVideos?[still] == video { continue }
+            if !restoredImages.contains(still) || !hasLocalMediaBytes(key: video) {
+                count += 1
+            }
+        }
+        if let videoKey = parsed.videoKey, existing?.videoKey != videoKey {
+            if existing?.videoKey != nil {
+                // 盘上篇已有别的视频：候选不覆盖，也不算丢。
+            } else if !hasLocalMediaBytes(key: videoKey) {
+                count += 1
+            } else if let poster = parsed.videoPosterKey,
+                      !hasLocalMediaBytes(key: poster) {
+                count += 1
+            }
+        }
+        if let voiceKey = parsed.voiceKey, existing?.voiceKey != voiceKey,
+           existing?.voiceKey == nil, !hasLocalMediaBytes(key: voiceKey) {
+            count += 1
+        }
+        if let quote = parsed.quote, existing?.quote == nil {
+            for key in quote.images ?? [] where !hasLocalMediaBytes(key: key) {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    /// 候选媒体落到 Entry：只写本机有字节的引用（与
+    /// unrecoverableMediaCount 同判定），其余不写、由计数明说。
+    /// imageKeys 已含照片上传 key 时合并去重、封顶 9 张。
+    static func applyRecoveredMedia(_ parsed: ImportEntry, to entry: inout Entry) {
+        var images = entry.images ?? []
+        for key in parsed.imageKeys where !images.contains(key) {
+            guard images.count < maxPhotosPerEntry,
+                  hasLocalMediaBytes(key: key) else { continue }
+            images.append(key)
+        }
+        entry.images = images.isEmpty ? nil : images
+        var dims = entry.imgDims ?? [:]
+        for (key, value) in parsed.imgDims where images.contains(key) {
+            dims[key] = value
+        }
+        entry.imgDims = dims.filter { images.contains($0.key) }.nilIfEmpty
+        var live = entry.liveVideos ?? [:]
+        for (still, video) in parsed.liveVideoPairs
+        where images.contains(still) && hasLocalMediaBytes(key: video) {
+            live[still] = video
+        }
+        entry.liveVideos = live.isEmpty ? nil : live
+        if entry.videoKey == nil, let videoKey = parsed.videoKey,
+           hasLocalMediaBytes(key: videoKey) {
+            entry.videoKey = videoKey
+            entry.videoDuration = parsed.videoDuration
+            if let poster = parsed.videoPosterKey,
+               hasLocalMediaBytes(key: poster) {
+                entry.videoPosterKey = poster
+            }
+        }
+        if entry.voiceKey == nil, let voiceKey = parsed.voiceKey,
+           hasLocalMediaBytes(key: voiceKey) {
+            entry.voiceKey = voiceKey
+            entry.voiceDuration = parsed.voiceDuration
+            entry.voiceFileExtension = parsed.voiceFileExtension
+        }
+        if entry.quote == nil, var quote = parsed.quote {
+            let quoteImages = (quote.images ?? [])
+                .filter { hasLocalMediaBytes(key: $0) }
+            quote.images = quoteImages.isEmpty ? nil : quoteImages
+            entry.quote = quote
+            if entry.quoteId == nil { entry.quoteId = quote.id }
+        }
+        if (entry.emotes ?? []).isEmpty, !parsed.emotes.isEmpty {
+            entry.emotes = parsed.emotes
+        }
+    }
+
     // MARK: - 通用猜：JSON
 
     private static func parseGenericJSON(_ object: Any) -> ParseResult? {
@@ -1343,7 +1684,7 @@ enum BearyDiaryImport {
             }
             let tzName = (["timeZone", "timezone", "tz", "tzName", "tz_name"].compactMap { item[$0] as? String }.first)
                 ?? tz.identifier
-            entries.append(ImportEntry(
+            var entry = ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName,
                 title: (item["title"] as? String ?? "").trimmedWhitespace,
@@ -1367,7 +1708,117 @@ enum BearyDiaryImport {
                 archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
                 faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
                 pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
-                sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }))
+                sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+            // 媒体候选（条1）：自家 JSON 的 images URL／image_keys、
+            // live_videos、video、voice_key、quote、emotes 全认回；
+            // 字节判定在预告／落盘时做。附件只有元数据、无字节，
+            // 解析时计未导明说。第三方同名字段同口径，不静默丢。
+            var imageRefs: [String] = []
+            if let keys = item["image_keys"] as? [String] {
+                imageRefs += keys
+            } else if let images = item["images"] as? [String] {
+                imageRefs += images
+            } else if let photos = item["photos"] as? [String] {
+                imageRefs += photos
+            } else if let image = item["image"] as? String {
+                imageRefs.append(image)
+            }
+            for ref in imageRefs {
+                if let key = mediaKey(fromReference: ref) {
+                    if !entry.imageKeys.contains(key) {
+                        entry.imageKeys.append(key)
+                    }
+                } else {
+                    entry.skippedMedia += 1
+                }
+            }
+            if let dims = item["img_dims"] as? [String: [NSNumber]] {
+                for (key, value) in dims where value.count >= 2 {
+                    entry.imgDims[key] = [value[0].intValue, value[1].intValue]
+                }
+            }
+            if let live = item["live_videos"] as? [[String: Any]] {
+                for pair in live {
+                    let still = (pair["image"] as? String)
+                        .flatMap { mediaKey(fromReference: $0) }
+                    let video = (pair["video"] as? String)
+                        .flatMap { mediaKey(fromReference: $0) }
+                    if let still, let video {
+                        entry.liveVideoPairs[still] = video
+                        if !entry.imageKeys.contains(still) {
+                            entry.imageKeys.append(still)
+                        }
+                    } else {
+                        entry.skippedMedia += 1
+                    }
+                }
+            } else if let live = item["live_videos"] as? [String: String] {
+                for (still, video) in live {
+                    entry.liveVideoPairs[still] = video
+                }
+            }
+            if let video = item["video"] as? [String: Any] {
+                entry.videoKey = (video["key"] as? String)
+                    .flatMap { mediaKey(fromReference: $0) }
+                entry.videoPosterKey = (video["poster_key"] as? String)
+                    .flatMap { mediaKey(fromReference: $0) }
+                entry.videoDuration = (video["duration"] as? NSNumber)?.intValue
+                if entry.videoKey == nil { entry.skippedMedia += 1 }
+            } else if let videoKey = item["video_key"] as? String {
+                entry.videoKey = mediaKey(fromReference: videoKey)
+                entry.videoPosterKey = (item["video_poster_key"] as? String)
+                    .flatMap { mediaKey(fromReference: $0) }
+                entry.videoDuration = (item["video_duration"] as? NSNumber)?.intValue
+            }
+            if let voiceKey = item["voice_key"] as? String, !voiceKey.isEmpty {
+                entry.voiceKey = mediaKey(fromReference: voiceKey)
+                entry.voiceDuration = (item["voice_duration"] as? NSNumber)?.intValue
+                entry.voiceFileExtension = item["voice_file_extension"] as? String
+                if entry.voiceKey == nil { entry.skippedMedia += 1 }
+            }
+            if let attachments = item["attachments"] as? [Any] {
+                entry.skippedMedia += attachments.count
+            }
+            for key in ["audios", "videos", "pdfs"] {
+                if let list = item[key] as? [Any] {
+                    entry.skippedMedia += list.count
+                }
+            }
+            if let quoteDict = item["quote"] as? [String: Any] {
+                var quote = Quote(
+                    id: nil, content: nil, images: nil, imgDims: nil,
+                    createdAt: nil, isPublic: nil, gone: nil, locked: nil,
+                    authorName: nil, authorAvatar: nil)
+                quote.id = quoteDict["id"] as? String
+                quote.content = quoteDict["content"] as? String
+                let quoteRefs = (quoteDict["image_keys"] as? [String])
+                    ?? (quoteDict["images"] as? [String]) ?? []
+                quote.images = quoteRefs.compactMap { mediaKey(fromReference: $0) }
+                entry.skippedMedia += quoteRefs.count - (quote.images?.count ?? 0)
+                quote.createdAt = parseDateValue(
+                    quoteDict["created_at"] ?? "", timeZone: tz)
+                    .map { Int($0.timeIntervalSince1970 * 1000) }
+                quote.isPublic = quoteDict["is_public"] as? Bool
+                quote.gone = quoteDict["gone"] as? Bool
+                quote.locked = quoteDict["locked"] as? Bool
+                quote.authorId = (quoteDict["author_id"] as? NSNumber)?.intValue
+                quote.authorName = quoteDict["author_name"] as? String
+                quote.authorHandle = quoteDict["author_handle"] as? String
+                quote.visibility = quoteDict["visibility"] as? String
+                quote.tzName = quoteDict["tz_name"] as? String
+                entry.quote = quote
+            }
+            if let emotes = item["emotes"] as? [[String: Any]] {
+                entry.emotes = emotes.compactMap { dict in
+                    guard let emote = dict["emote"] as? String else { return nil }
+                    return EmoteCount(
+                        emote: emote,
+                        count: (dict["count"] as? NSNumber)?.intValue,
+                        mine: dict["mine"] as? Bool)
+                }
+                entry.skippedMedia += emotes.count - entry.emotes.count
+            }
+            entries.append(entry)
         }
         var result = ParseResult(kind: .generic, entries: entries, skippedEntries: skipped, skippedMedia: 0)
         result.collections = collections
@@ -1457,12 +1908,12 @@ enum BearyDiaryImport {
             }
             let content = parsed.content.trimmed
             let title = parsed.title.trimmed
-            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
+            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty && parsed.imageKeys.isEmpty {
                 outcome.skipped += 1
                 reportProgress()
                 continue
             }
-            let fingerprint = attachmentFingerprint(parsed.photos)
+            let fingerprint = attachmentFingerprint(parsed)
             let key = dedupeKey(dayKey: dayKey, title: title, content: content,
                                 createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
             let id = entryId(dayKey: dayKey, title: title, content: content,
@@ -1475,27 +1926,49 @@ enum BearyDiaryImport {
                    let existingId = existing.id, !existingId.isEmpty {
                     sourceIdMap[sourceEntryId] = existingId
                 }
-                // 去重命中：无照片可补直接跳过；有照片尝试合并补图。
-                guard !parsed.photos.isEmpty else {
+                // 去重命中：无照片也无候选媒体可补直接跳过（恢复
+                // 不了的候选计未导明说）；有则合并补齐，只补缺失、
+                // 不降保护级别（上锁／只留本机只升不降）。
+                let hasCandidates = !parsed.imageKeys.isEmpty
+                    || parsed.videoKey != nil || parsed.voiceKey != nil
+                    || parsed.quote != nil || !parsed.emotes.isEmpty
+                    || !parsed.liveVideoPairs.isEmpty
+                guard !parsed.photos.isEmpty || hasCandidates else {
                     outcome.skipped += 1
                     reportProgress()
                     continue
                 }
                 outcome.photosSkipped += parsed.skippedMedia
+                outcome.photosSkipped += unrecoverableMediaCount(
+                    parsed, existing: existing,
+                    photoCount: (existing.images ?? []).count
+                        + parsed.photos.count)
                 let existingKeys = existing.images ?? []
                 let uploaded = uploadPhotos(
                     parsed.photos, accountId: accountId,
                     existingKeys: Set(existingKeys),
                     maxNewKeys: maxPhotosPerEntry - existingKeys.count)
                 outcome.photosSkipped += uploaded.skipped
-                guard !uploaded.keys.isEmpty else {
-                    // 图已全在或全失败：跳过且不改盘上篇，重导仍可补。
+                var patched = existing
+                patched.images = existingKeys + uploaded.keys
+                applyRecoveredMedia(parsed, to: &patched)
+                if parsed.faceLocked { patched.faceLocked = 1 }
+                if parsed.deviceOnly { patched.deviceOnly = true }
+                if parsed.pinned, patched.pinned != 1 { patched.pinned = 1 }
+                guard patched.images != existing.images
+                        || patched.liveVideos != existing.liveVideos
+                        || patched.videoKey != existing.videoKey
+                        || patched.voiceKey != existing.voiceKey
+                        || patched.quote?.id != existing.quote?.id
+                        || (patched.emotes ?? []).count != (existing.emotes ?? []).count
+                        || patched.faceLocked != existing.faceLocked
+                        || patched.deviceOnly != existing.deviceOnly
+                        || patched.pinned != existing.pinned else {
+                    // 已全在或全恢复不了：跳过且不改盘上篇，重导仍可补。
                     outcome.skipped += 1
                     reportProgress()
                     continue
                 }
-                var patched = existing
-                patched.images = existingKeys + uploaded.keys
                 // 入库 dims（补修组C）：补图实测尺寸并入 imgDims，
                 // 只留终态 images 内的 key。
                 var dims = patched.imgDims ?? [:]
@@ -1533,10 +2006,13 @@ enum BearyDiaryImport {
                 parsed.photos, accountId: accountId,
                 existingKeys: [], maxNewKeys: maxPhotosPerEntry)
             outcome.photosSkipped += uploaded.skipped
+            outcome.photosSkipped += unrecoverableMediaCount(
+                parsed, photoCount: uploaded.keys.count)
             // 空正文空标题且照片全失败：不导入空篇占去重键（旧行为落
             // 空篇后重导被去重跳过、图永远补不回）；计 skipped，重导
             // 时照片能读了再整篇导入。
-            if content.isEmpty && title.isEmpty && uploaded.keys.isEmpty {
+            if content.isEmpty && title.isEmpty && uploaded.keys.isEmpty
+                && !parsed.imageKeys.contains(where: { hasLocalMediaBytes(key: $0) }) {
                 outcome.skipped += 1
                 reportProgress()
                 continue
@@ -1643,8 +2119,12 @@ enum BearyDiaryImport {
     /// 一致：键含正文哈希，另查导入 id 防重导覆盖已编辑版；去重命中
     /// 但盘上篇图数少于本篇时按将补图计 willImport（图数是预告近似，
     /// 实际补图按内容哈希去重，运行时存图失败不在预告内）。
-    static func previewForecast(entries: [ImportEntry], accountId: Int) -> PreviewForecast {
-        var forecast = PreviewForecast(willImport: 0, duplicateSkipped: 0, otherSkipped: 0, photos: 0, photosNotImported: 0)
+    static func previewForecast(
+        entries: [ImportEntry], accountId: Int, batchSkippedMedia: Int = 0
+    ) -> PreviewForecast {
+        var forecast = PreviewForecast(
+            willImport: 0, duplicateSkipped: 0, otherSkipped: 0,
+            photos: 0, photosNotImported: batchSkippedMedia)
         var existingByKey: [String: Entry] = [:]
         var existingByLegacyKey: [String: Entry] = [:]
         var existingById: [String: Entry] = [:]
@@ -1656,11 +2136,11 @@ enum BearyDiaryImport {
             }
             let content = parsed.content.trimmed
             let title = parsed.title.trimmed
-            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty {
+            if content.isEmpty && title.isEmpty && parsed.photos.isEmpty && parsed.imageKeys.isEmpty {
                 forecast.otherSkipped += 1
                 continue
             }
-            let fingerprint = attachmentFingerprint(parsed.photos)
+            let fingerprint = attachmentFingerprint(parsed)
             let key = dedupeKey(dayKey: dayKey, title: title, content: content,
                                 createdAtMs: parsed.createdAtMs, fingerprint: fingerprint)
             let id = entryId(dayKey: dayKey, title: title, content: content,
@@ -1670,7 +2150,16 @@ enum BearyDiaryImport {
                                             parsed: parsed, fingerprint: fingerprint)
             if let existing = existingById[id] ?? existingByKey[key] ?? legacyHit {
                 let existingPhotoCount = (existing.images ?? []).count
-                let targetPhotoCount = min(maxPhotosPerEntry, parsed.photos.count)
+                let recoverableKeys = parsed.imageKeys.filter {
+                    !(existing.images ?? []).contains($0)
+                        && hasLocalMediaBytes(key: $0)
+                }.count
+                let targetPhotoCount = min(
+                    maxPhotosPerEntry,
+                    existingPhotoCount + parsed.photos.count + recoverableKeys)
+                forecast.photosNotImported += unrecoverableMediaCount(
+                    parsed, existing: existing,
+                    photoCount: existingPhotoCount + parsed.photos.count)
                 guard targetPhotoCount > existingPhotoCount else {
                     forecast.duplicateSkipped += 1
                     continue
@@ -1698,8 +2187,14 @@ enum BearyDiaryImport {
                 continue
             }
             forecast.willImport += 1
-            forecast.photos += parsed.photos.count
+            forecast.photos += min(
+                maxPhotosPerEntry,
+                parsed.photos.count + parsed.imageKeys.filter {
+                    hasLocalMediaBytes(key: $0)
+                }.count)
             forecast.photosNotImported += parsed.skippedMedia
+            forecast.photosNotImported += unrecoverableMediaCount(
+                parsed, photoCount: parsed.photos.count)
             existingByKey[key] = placeholder
             existingById[id] = placeholder
         }
@@ -1746,7 +2241,7 @@ enum BearyDiaryImport {
         guard let existing = existingById[legacyId] ?? existingByLegacyKey[legacyKey],
               existing.createdAt == parsed.createdAtMs else { return nil }
         let existingImages = Set(existing.images ?? [])
-        if existingImages.isEmpty || parsed.photos.isEmpty { return existing }
+        if existingImages.isEmpty || (parsed.photos.isEmpty && parsed.imageKeys.isEmpty) { return existing }
         let parsedKeys = Set(fingerprint.split(separator: ",").map(String.init))
         return parsedKeys.isSubset(of: existingImages) || existingImages.isSubset(of: parsedKeys) ? existing : nil
     }
@@ -1754,11 +2249,24 @@ enum BearyDiaryImport {
     /// 附件指纹：各照片字节 SHA-256 hex（与媒体缓存内容哈希 key
     /// 同口径）排序拼接；读不到的照片以 unreadable 占位（重导补图
     /// 靠 legacyDuplicate 回落，不靠指纹命中）。
-    private static func attachmentFingerprint(_ photos: [PhotoSource]) -> String {
-        photos.map { photo in
+    private static func attachmentFingerprint(_ parsed: ImportEntry) -> String {
+        // 照片字节哈希与按 key 候选同口径合并（内容哈希 key 本
+        // 就是字节哈希）：自家 JSON 重导时与盘上篇 images 指纹
+        // 对得上、去重命中补齐而不是重复建篇。无候选时与旧口径
+        // 逐字一致，老导入 id 不变。
+        let photoKeys = parsed.photos.map { photo in
             guard let data = photo.loadData() else { return "unreadable" }
             return BearyCrypto.sha256Hex(data)
-        }.sorted().joined(separator: ",")
+        }
+        var parts = Set(photoKeys + parsed.imageKeys)
+        // 视频／语音／实况参与身份：同正文不同视频不误合并；
+        // 无这些候选时与旧口径逐字一致。
+        if let videoKey = parsed.videoKey { parts.insert("v:" + videoKey) }
+        if let voiceKey = parsed.voiceKey { parts.insert("a:" + voiceKey) }
+        for (still, video) in parsed.liveVideoPairs {
+            parts.insert("l:" + still + ">" + video)
+        }
+        return parts.sorted().joined(separator: ",")
     }
 
     private static func dedupeKey(dayKey: String, title: String, content: String,
@@ -1831,6 +2339,7 @@ enum BearyDiaryImport {
         // 本地独有标记（片5）：导入篇只存在于本机，同步收尾凭它
         // 保留不删；游客导入后登录并入同样靠它。
         entry.localOrigin = true
+        applyRecoveredMedia(parsed, to: &entry)
         return entry
     }
 
@@ -2253,6 +2762,9 @@ enum BearyDiaryImport {
 
         var fileKind: String
         var kind: Kind
+        /// ZIP 包内图片文件数（条10）：手动／AI 路只导文字，包内
+        /// 图片整类不导，批次级计数明说，不摊到某一篇。
+        var skippedImageCount: Int = 0
 
         /// 文本结构才为真：一个行种类可同时承担两个角色（标题行既是日期
         /// 又是标题），手动页不隐藏已被占用的字段；CSV/JSON 仍一行一列。
@@ -2360,17 +2872,29 @@ enum BearyDiaryImport {
             let sorted = files
                 .filter { !$0.name.lowercased().hasSuffix("/") && !$0.name.lowercased().hasPrefix("__macosx/") }
                 .sorted { $0.name < $1.name }
+            let zipImageCount = sorted.filter {
+                isImageFile($0.name.lowercased())
+                    && !($0.name as NSString).lastPathComponent
+                        .hasPrefix(".")
+            }.count
+            func withImageCount(
+                _ structure: UnrecognizedStructure?
+            ) -> UnrecognizedStructure? {
+                guard var structure else { return nil }
+                structure.skippedImageCount = zipImageCount
+                return structure
+            }
             for file in sorted where file.name.lowercased().hasSuffix(".csv") {
                 if let fileData = file.loadData(), let text = String(data: fileData, encoding: .utf8),
                    let structure = csvStructure(text: text) {
-                    return structure
+                    return withImageCount(structure)
                 }
             }
             for file in sorted where file.name.lowercased().hasSuffix(".json") {
                 if let fileData = file.loadData(),
                    let object = try? JSONSerialization.jsonObject(with: fileData),
                    let structure = jsonStructure(object) {
-                    return structure
+                    return withImageCount(structure)
                 }
             }
             // 多篇未知格式 .md：按文件名序拼接成一份文本结构，空行分隔，
@@ -2389,7 +2913,7 @@ enum BearyDiaryImport {
                     return text
                 }
                 if !texts.isEmpty, let structure = textStructure(text: texts.joined(separator: "\n\n")) {
-                    return structure
+                    return withImageCount(structure)
                 }
             }
             // HTML 归档（Apple 日记等）日期认不出：去标签取纯文本拼接，
@@ -2407,7 +2931,7 @@ enum BearyDiaryImport {
                 }
                 if !texts.isEmpty,
                    let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "html") {
-                    return structure
+                    return withImageCount(structure)
                 }
             }
             // 其他 app 专用文本格式（.txt／.xml／.enex／.jsonl）：去标签
@@ -2425,7 +2949,7 @@ enum BearyDiaryImport {
                 }
                 if !texts.isEmpty,
                    let structure = textStructure(text: texts.joined(separator: "\n\n"), fileKind: "txt") {
-                    return structure
+                    return withImageCount(structure)
                 }
             }
             return nil
@@ -2534,6 +3058,14 @@ enum BearyDiaryImport {
                     tags = parsed.tags
                     skippedMedia = parsed.skipped
                 }
+                // 媒体列有值计未导（条10 同类）：手动映射不导媒体。
+                for (index, column) in columns.enumerated()
+                where index < row.count
+                    && ["image", "photo", "video", "voice", "audio", "attachment"]
+                        .contains(where: { column.lowercased().contains($0) })
+                    && !row[index].trimmedWhitespace.isEmpty {
+                    skippedMedia += 1
+                }
                 entries.append(ImportEntry(
                     createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                     tzName: tz.identifier,
@@ -2567,6 +3099,17 @@ enum BearyDiaryImport {
                 }
                 let tzName = (["timeZone", "timezone", "tz", "tzName"].compactMap { stringValue(item[$0]) }.first)
                     ?? tz.identifier
+                // 未映射的媒体字段（条10）：手动映射只有日期／正文／
+                // 标题／标签／地点，媒体字段有值计未导，不静默丢。
+                for mediaKey in ["images", "image_keys", "photos", "attachments",
+                                 "audios", "videos", "live_videos"] {
+                    if let list = item[mediaKey] as? [Any] {
+                        skippedMedia += list.count
+                    }
+                }
+                for mediaKey in ["video", "video_key", "voice_key"] {
+                    if item[mediaKey] != nil { skippedMedia += 1 }
+                }
                 entries.append(ImportEntry(
                     createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                     tzName: tzName,
@@ -2748,6 +3291,10 @@ enum BearyDiaryImport {
                     }
                 }
             }
+        }
+        // 正文行里的图片／媒体引用不导、计数（条10 同类）。
+        for line in lines {
+            skippedMedia += line.components(separatedBy: "![").count - 1
         }
         var locationName: String?
         if let locationKind = kindFor(mapping.locationField) {

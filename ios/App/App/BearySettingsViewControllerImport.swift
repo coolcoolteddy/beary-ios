@@ -528,7 +528,9 @@ final class BearyDiaryImportCoordinator: NSObject {
         // 预告要读本机全量日记算重复，走后台算完再弹预览，首帧数字即准；
         // 顺序传 result.entries 原序，与 runImport 实际导入顺序一致。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let forecast = BearyDiaryImport.previewForecast(entries: result.entries, accountId: accountId)
+            let forecast = BearyDiaryImport.previewForecast(
+                entries: result.entries, accountId: accountId,
+                batchSkippedMedia: result.skippedMedia)
             DispatchQueue.main.async {
                 guard let self = self else {
                     result.cleanupTempFiles()
@@ -636,7 +638,8 @@ final class BearyDiaryImportCoordinator: NSObject {
                     } else {
                         let result = BearyDiaryImport.ParseResult(
                             kind: .generic, entries: built.entries,
-                            skippedEntries: built.skipped, skippedMedia: 0)
+                            skippedEntries: built.skipped,
+                            skippedMedia: structure.skippedImageCount)
                         self.presentImportPreview(result: result, accountId: accountId)
                     }
                 case .success(let segment):
@@ -710,7 +713,8 @@ final class BearyDiaryImportCoordinator: NSObject {
         }
         let result = BearyDiaryImport.ParseResult(
             kind: .generic, entries: built.entries,
-            skippedEntries: built.skipped, skippedMedia: 0)
+            skippedEntries: built.skipped,
+            skippedMedia: structure.skippedImageCount)
         presentImportPreview(result: result, accountId: accountId)
     }
 
@@ -750,8 +754,9 @@ final class BearyDiaryImportCoordinator: NSObject {
             if outcome.failed > 0 {
                 parts.append(String(format: NSLocalizedString("settings.import.failed_count", comment: ""), outcome.failed))
             }
-            if outcome.photosSkipped > 0 {
-                parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, outcome.photosSkipped) as String)
+            let mediaSkipped = outcome.photosSkipped + result.skippedMedia
+            if mediaSkipped > 0 {
+                parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, mediaSkipped) as String)
             }
             BearyDevLastTransfer.record(parts.joined(separator: "，"))
             self.presenter?.showToast(message: parts.joined(separator: "，"))

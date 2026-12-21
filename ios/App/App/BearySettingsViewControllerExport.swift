@@ -397,6 +397,9 @@ extension BearySettingsViewController {
                 if report.missingAttachments > 0 {
                     parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.markdown_export.missing_attachments", comment: "") as NSString, report.missingAttachments) as String)
                 }
+                if report.collectionsMissing {
+                    parts.append(NSLocalizedString("settings.markdown_export.collections_missing", comment: ""))
+                }
                 let share: () -> Void = { [weak self] in
                     guard let self = self else {
                         try? FileManager.default.removeItem(at: report.zipURL)
@@ -1024,10 +1027,16 @@ extension BearySettingsViewController {
         if let value = entry.content { dict["content"] = value }
         if let value = entry.title { dict["title"] = value }
         if let images = entry.images {
+            // 明文 key 与 URL 并存（条1）：导回按 key 恢复引用，
+            // 旧文件只有 URL 时导入从末段取 key 兼容。
+            dict["image_keys"] = images
             dict["images"] = images.map { key in
                 BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
                     ?? (BearyImageURLs.base + "/beary/api/images/" + (key.urlPathEscaped))
             }
+        }
+        if let imgDims = entry.imgDims, !imgDims.isEmpty {
+            dict["img_dims"] = imgDims
         }
         if let liveVideos = entry.liveVideos, !liveVideos.isEmpty {
             // 实况：静图 key → 视频 key 的配对须原样保留，两边都按 images 同款拼完整 URL。
@@ -1099,6 +1108,7 @@ extension BearySettingsViewController {
             if let value = quote.id { quoteDict["id"] = value }
             if let value = quote.content { quoteDict["content"] = value }
             if let images = quote.images {
+                quoteDict["image_keys"] = images
                 quoteDict["images"] = images.map { key in
                     BearyImageURLs.imageURL(key: key, thumb: false)?.absoluteString
                         ?? (BearyImageURLs.base + "/beary/api/images/" + (key.urlPathEscaped))
