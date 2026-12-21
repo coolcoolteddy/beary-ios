@@ -75,6 +75,73 @@ final class BearySheetSizingProbeTests: XCTestCase {
         XCTAssertEqual(preferred, 66 + 88 + bottomBlank, accuracy: 2)
     }
 
+    /// 卡片菜单形态（2026-12-21 Li 真机：编辑内容单行卡约 75pt）：
+    /// 五组卡（1/2/2/2/1 行）纵栈＋下方弹性余高出口，宿主比内容
+    /// 高 32 时余高全进出口、第一卡仍一行高；逐卡量高只剩行高
+    /// 与组间距，不把已拉伸的栈高自锁进量高。
+    func testGroupedMenuStackOutletAndPerCardMeasure() {
+        func groupedCard(rows: Int) -> UIView {
+            let card = UIView()
+            card.translatesAutoresizingMaskIntoConstraints = false
+            card.setContentHuggingPriority(.required, for: .vertical)
+            let stack = UIStackView()
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.axis = .vertical
+            stack.distribution = .fill
+            card.addSubview(stack)
+            let spacer = UIView()
+            spacer.translatesAutoresizingMaskIntoConstraints = false
+            spacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+            spacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+            spacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+            BearySheetSizing.pinSpacerHeightToZeroForFitting(spacer)
+            for _ in 0..<rows {
+                stack.addArrangedSubview(fixedRow(height: 44))
+            }
+            stack.addArrangedSubview(spacer)
+            NSLayoutConstraint.activate([
+                stack.topAnchor.constraint(equalTo: card.topAnchor),
+                stack.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                stack.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            ])
+            return card
+        }
+        let cards = [1, 2, 2, 2, 1].map(groupedCard)
+        let buttonStack = UIStackView(arrangedSubviews: cards)
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.axis = .vertical
+        buttonStack.spacing = 16 // beary-lint: allow（探针结构间距，模拟确认弹窗组间距 lg）
+        buttonStack.distribution = .fill
+        let outlet = UIView()
+        outlet.translatesAutoresizingMaskIntoConstraints = false
+        outlet.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        outlet.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        outlet.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        // 内容高：行 8×44＋组间距 4×16＝416；宿主多给 32。
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 416 + 32 + bottomBlank))
+        host.addSubview(buttonStack)
+        host.addSubview(outlet)
+        NSLayoutConstraint.activate([
+            buttonStack.topAnchor.constraint(equalTo: host.topAnchor),
+            buttonStack.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 16),
+            buttonStack.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -16),
+            outlet.topAnchor.constraint(equalTo: buttonStack.bottomAnchor),
+            outlet.leadingAnchor.constraint(equalTo: buttonStack.leadingAnchor),
+            outlet.trailingAnchor.constraint(equalTo: buttonStack.trailingAnchor),
+            outlet.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -bottomBlank),
+        ])
+        host.layoutIfNeeded()
+        XCTAssertEqual(cards[0].bounds.height, 44, accuracy: 2, "extra height must not enter first card")
+        XCTAssertEqual(outlet.bounds.height, 32, accuracy: 2, "extra height should land in outlet")
+        let measured = BearySheetSizing.stackedFittingHeight(
+            arrangedSubviews: buttonStack.arrangedSubviews,
+            spacing: buttonStack.spacing,
+            width: width - 32
+        )
+        XCTAssertEqual(measured, 416, accuracy: 2, "per-card measure must not self-lock stretched stack")
+    }
+
     /// 单操作／纯菜单形态：滚动内容段＋单钮段，底空白 24。
     func testSingleActionAndPureMenuHeights() {
         let single = BearySheetSizing.composedHeight(

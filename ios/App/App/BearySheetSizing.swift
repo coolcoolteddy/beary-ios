@@ -57,12 +57,36 @@ enum BearySheetSizing {
             - safeBottom
     }
 
+    /// 纵栈逐子视图量高：每段单独 fitting 后加段间距，不整栈
+    /// 在位 fitting。整栈在位时已被宿主拉伸（present 预排宿主
+    /// 800 高），第一段的弹性 spacer 已吃满余高，整栈 fitting
+    /// 会把拉伸自锁进结果（确认弹窗多约 32pt，2026-12-21 Li
+    /// 真机编辑内容卡过高）；逐段 fitting 时每段 spacer 归零钉
+    /// 生效。隐藏段不占高、间距只算可见段之间。
+    static func stackedFittingHeight(
+        arrangedSubviews: [UIView],
+        spacing: CGFloat,
+        width: CGFloat
+    ) -> CGFloat {
+        let visible = arrangedSubviews.filter { !$0.isHidden }
+        guard !visible.isEmpty else { return 0 }
+        let heights = visible.reduce(CGFloat(0)) { sum, subview in
+            sum + ceil(subview.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            ).height)
+        }
+        return heights + spacing * CGFloat(visible.count - 1)
+    }
+
     /// 弹性 spacer 量高归零（高度扫查 A 类消欠定核心）：spacer
     /// hugging=1 本应被 fitting 优先级 50 压到 0，但卡无固有高、
     /// 在位 fitting 时余高全进 spacer 且自锁。加 height==0
     /// 优先级 200——高于 fitting 50，量高时 spacer 必为 0；
-    /// 低于行内容与底锚等式（900），detent 真偏高时先断本条、
-    /// 余高仍进 spacer，行高与组间隙不动。
+    /// 低于行内容，detent 真偏高时余高先走卡外弹性出口（确认
+    /// 弹窗 bottomSpacer／MCP 密钥卡同款），出口缺席时才断本条
+    /// 进 spacer，行高与组间隙不动。
     static func pinSpacerHeightToZeroForFitting(_ spacer: UIView) {
         let zeroHeight = spacer.heightAnchor.constraint(equalToConstant: 0)
         zeroHeight.priority = UILayoutPriority(rawValue: 200)
