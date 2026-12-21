@@ -618,6 +618,140 @@ final class BearyCloudKitSyncTests: XCTestCase {
         }
     }
 
+    // MARK: - Engine checkpoint (incremental sync, pure file logic)
+
+    private func makeCheckpointDirectory() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("beary-checkpoint-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func saveCheckpointPair(
+        directory: URL, fingerprint: String = "fp-a",
+        zoneName: String = "BearySync",
+        mirrorGeneration: Int64 = 100, stateMirrorGeneration: Int64 = 100
+    ) {
+        let mirror = BearyCloudKitCheckpointStore.MirrorEnvelope(
+            version: BearyCloudKitCheckpointStore.currentVersion,
+            fingerprint: fingerprint, zoneName: zoneName,
+            generation: mirrorGeneration,
+            recordsByKind: ["entry": ["entry-e1": Data([1, 2, 3])]],
+            savedAtMs: 1000)
+        let state = BearyCloudKitCheckpointStore.StateEnvelope(
+            version: BearyCloudKitCheckpointStore.currentVersion,
+            fingerprint: fingerprint, zoneName: zoneName,
+            mirrorGeneration: stateMirrorGeneration,
+            stateData: Data([4, 5, 6]), savedAtMs: 1000)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.saveMirror(
+            mirror, directory: directory))
+        XCTAssertTrue(BearyCloudKitCheckpointStore.saveState(
+            state, directory: directory))
+    }
+
+    func testCheckpointRoundTripAndFingerprintIsolation() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let loaded = BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir)
+        XCTAssertEqual(loaded?.mirror.recordsByKind["entry"]?["entry-e1"],
+                       Data([1, 2, 3]))
+        XCTAssertEqual(loaded?.state.stateData, Data([4, 5, 6]))
+        // 换 Apple ID：指纹对不上整份丢弃并清文件，不半恢复。
+        saveCheckpointPair(directory: dir)
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-b", zoneName: "BearySync", directory: dir))
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+        // zone 对不上同口径丢弃。
+        saveCheckpointPair(directory: dir)
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "OtherZone", directory: dir))
+    }
+
+    func testCheckpointGenerationOrder() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 崩在先镜像后 token 两写之间：镜像比 token 新，合法，
+        // 下次增量重拉幂等。
+        saveCheckpointPair(directory: dir, mirrorGeneration: 200,
+                           stateMirrorGeneration: 100)
+        XCTAssertNotNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+        // 镜像比 token 旧是写序破坏：整份丢弃全量重建。
+        saveCheckpointPair(directory: dir, mirrorGeneration: 100,
+                           stateMirrorGeneration: 200)
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+    }
+
+    func testCheckpointCorruptFallsBackToFullSync() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // 两文件都不在：首次同步常态，回 nil 不崩。
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+        saveCheckpointPair(directory: dir)
+        // 镜像文件损坏：回 nil 并清残文件，下次全量重建。
+        let mirrorURL = dir.appendingPathComponent("icloud-engine-mirror.json")
+        try Data("not json".utf8).write(to: mirrorURL)
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: mirrorURL.path))
+        // 只剩一个文件（半份检查点）：同样丢弃。
+        saveCheckpointPair(directory: dir)
+        try FileManager.default.removeItem(
+            at: dir.appendingPathComponent("icloud-engine-state.json"))
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+    }
+
+    func testCheckpointClearAndPurgeScope() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertNil(BearyCloudKitCheckpointStore.load(
+            fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
+    }
+
+    // MARK: - Quiet probe (no-change sync bar suppression)
+
+    func testHoldSyncingPublicationMatrix() {
+        typealias Hold = BearyEntrySync
+        // iCloud 自动轮次、无变化：抑制正在同步。
+        XCTAssertTrue(Hold.shouldHoldSyncingPublication(
+            state: .syncing, roadKind: .iCloud,
+            manual: false, observedChanges: false))
+        // 真有变化／手动同步：照常显。
+        XCTAssertFalse(Hold.shouldHoldSyncingPublication(
+            state: .syncing, roadKind: .iCloud,
+            manual: false, observedChanges: true))
+        XCTAssertFalse(Hold.shouldHoldSyncingPublication(
+            state: .syncing, roadKind: .iCloud,
+            manual: true, observedChanges: false))
+        // LAN 路不抑制；失败／已同步终态永远照常发布。
+        XCTAssertFalse(Hold.shouldHoldSyncingPublication(
+            state: .syncing, roadKind: .lan,
+            manual: false, observedChanges: false))
+        XCTAssertFalse(Hold.shouldHoldSyncingPublication(
+            state: .failed, roadKind: .iCloud,
+            manual: false, observedChanges: false))
+        XCTAssertFalse(Hold.shouldHoldSyncingPublication(
+            state: .synced, roadKind: .iCloud,
+            manual: false, observedChanges: false))
+    }
+
+    func testICloudSyncActivityResetAndNote() {
+        BearyICloudSyncActivity.reset()
+        XCTAssertFalse(BearyICloudSyncActivity.hasObservedChanges)
+        BearyICloudSyncActivity.noteChanges(accountId: accountId)
+        XCTAssertTrue(BearyICloudSyncActivity.hasObservedChanges)
+        BearyICloudSyncActivity.reset()
+        XCTAssertFalse(BearyICloudSyncActivity.hasObservedChanges)
+    }
     func testRemainingSaveDisposition() {
         let disposition = BearySyncOutbox.remainingSaveDisposition(
             remainingSaveIds: ["a", "b", "c"], localPendingIds: ["b", "d"])

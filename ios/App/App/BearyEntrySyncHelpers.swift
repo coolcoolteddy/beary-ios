@@ -252,6 +252,20 @@ extension BearyEntrySync {
         return .usingLocal
     }
 
+    /// iCloud 无变化轻探抑制（2026-12-21 Li 定：没新内容只
+    /// 轻探，同步条不显正在同步）：增量拉取还没观察到任何
+    /// 修改／删除／待发时，正在同步不发布到展示层；真有
+    /// 变化时活动标记触发重发布照常显。手动同步不抑制，
+    /// 失败／已同步等终态永远照常发布。LAN 路不抑制（无
+    /// 推送，交换本身就是探活，节流会看不到别台新写）。
+    static func shouldHoldSyncingPublication(
+        state: BearySyncState, roadKind: BearySyncTransportKind,
+        manual: Bool, observedChanges: Bool
+    ) -> Bool {
+        state == .syncing && roadKind == .iCloud
+            && !manual && !observedChanges
+    }
+
     /// 按当前账号算组合状态并推到主线程快照＋广播。
     /// 在同步串行队列上调用；切号后到达的旧账号状态不覆盖新账号快照。
     func publishCombinedSyncState(for accountId: Int) {
@@ -352,6 +366,15 @@ extension BearyEntrySync {
             if lastCombinedSyncState == .syncing {
                 syncRoundEndedAtByAccount[accountId] = Date()
             }
+        }
+        // 无变化轻探：内部组合态照常记同步中（轮次记录／
+        // 同步完成广播口径不变），只不把正在同步发布到
+        // 展示层；真有变化时活动标记触发重发布。
+        if Self.shouldHoldSyncingPublication(
+            state: state, roadKind: roadKind(for: accountId),
+            manual: manualSyncAccounts.contains(accountId),
+            observedChanges: BearyICloudSyncActivity.hasObservedChanges) {
+            return
         }
         let roundStartedAt = syncRoundStartedAtByAccount[accountId]
         let failedLegTitles: [String] = [
