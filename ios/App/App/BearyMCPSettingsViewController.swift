@@ -484,6 +484,9 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
     private let titleLabel = UILabel()
     private let nameField = UITextField()
     private let scopeCard = BearyGroupedSheetCardView()
+    /// 卡下方弹性余高出口（同 BearyConfirmSheet bottomSpacer）：
+    /// 键盘升档／detent 偏高时余高落这里，不撑 scope 卡。
+    private let bottomSpacer = UIView()
 
     init(onCreate: @escaping (String?, String) -> Void) {
         self.onCreate = onCreate
@@ -540,20 +543,26 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
         // 卡高由行数定，不吃键盘升档多出的高度（2026-12-18 Li
         // 真机：两行被 fillEqually 拉成巨大行高）。同
         // BearyConfirmSheet 去拉伸口径：卡 hugging required、
-        // 底锚等式 900 先断、多余高度落卡下方。
+        // 余高走卡下方弹性出口（旧底锚等式 900 比卡内 spacer
+        // 归零钉 200 贵，余高会撑卡，2026-12-21 同源修）。
         scopeCard.setContentHuggingPriority(.required, for: .vertical)
         view.addSubview(scopeCard)
+        bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
+        bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        bottomSpacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        view.addSubview(bottomSpacer)
 
-        let cardBottom = scopeCard.bottomAnchor.constraint(
+        // 键盘顶升改的是出口底锚常数，卡随出口顶上移、卡高不动。
+        let cardBottom = bottomSpacer.bottomAnchor.constraint(
             equalTo: view.safeAreaLayoutGuide.bottomAnchor,
             constant: -BearySystemSheet.contentBottomPadding)
-        cardBottom.priority = UILayoutPriority(rawValue: 900)
         cardBottomConstraint = cardBottom
         let scrollBottom = scrollView.bottomAnchor.constraint(equalTo: scopeCard.topAnchor)
         scrollBottom.priority = UILayoutPriority(rawValue: 999)
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 950 同 BearyConfirmSheet：键盘升档 detent 高于内容时
-        // 先断本条与底锚等式，多余高度不进选项卡行高。
+        // 先断本条，多余高度进卡下方弹性出口、不进选项卡行高。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
         scrollHeight.priority = UILayoutPriority(rawValue: 950)
         scrollHeight.isActive = true
@@ -567,9 +576,9 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             container.bottomAnchor.constraint(equalTo: scrollContentView.bottomAnchor, constant: -BearySpace.lg),
             scopeCard.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             scopeCard.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            scopeCard.bottomAnchor.constraint(
-                lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor,
-                constant: -BearySystemSheet.contentBottomPadding),
+            bottomSpacer.topAnchor.constraint(equalTo: scopeCard.bottomAnchor),
+            bottomSpacer.leadingAnchor.constraint(equalTo: scopeCard.leadingAnchor),
+            bottomSpacer.trailingAnchor.constraint(equalTo: scopeCard.trailingAnchor),
             cardBottom,
         ])
 

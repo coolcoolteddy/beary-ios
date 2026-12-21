@@ -119,6 +119,10 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
     private let buttonStack = UIStackView()
+    /// 按钮组下方弹性余高出口：detent 比内容高时余高落这里，
+    /// 不进第一张分组卡的 spacer（2026-12-21 Li 真机：编辑内容
+    /// 单行卡被余高撑到约 75pt）。量高不计本段，常态高为 0。
+    private let bottomSpacer = UIView()
     /// 2026-12-14 键盘/减动效批（C-59）：标题/说明/勾选卡走滚动区，
     /// 按钮组固定贴底——长说明/大字号下内容在滚动区内纵滚，操作钮
     /// 不再被封顶高度挤出或裁掉（公告 sheet 同款结构）。
@@ -255,7 +259,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 不收紧）。此前实测间隙约 24 是被拉伸放大：#3618 滚动区
         // 贴内容高后，detent 多出的高度无处去、被 .equalSpacing
         // 均分进组间隙。只修根因去拉伸：distribution 回 .fill
-        // 固定间距，底锚降优先级（见下），多余高度落到按钮组下方、
+        // 固定间距，余高走按钮组下方弹性出口（见下 bottomSpacer）、
         // 不再进组间隙，间隙回定版 16；136/138 末行被拉高同源，
         // 多余高度不进栈即解。
         buttonStack.spacing = BearySpace.lg
@@ -306,9 +310,9 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             button.alpha = only.isEnabled ? 1.0 : 0.4
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
             button.bearyAddPressFeedback()
-            // 单钮不吃栈的多余高度（去拉伸，见上）：统一规则自带
-            // hugging 960 高于底锚等式 900，detent 偏高先断底锚、
-            // 钮高不动；最小高与内边距同由组件自带，大字号随字长高。
+            // 单钮不吃栈的多余高度（去拉伸，见上）：余高走按钮组
+            // 下方弹性出口，钮高不动；最小高与内边距同由组件自带，
+            // 大字号随字长高。
             buttonStack.addArrangedSubview(button)
         } else {
             // 微明度分组（2026-12-14 Li 定）：一组一张卡，组间距走
@@ -333,6 +337,11 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
             }
         }
         view.addSubview(buttonStack)
+        bottomSpacer.translatesAutoresizingMaskIntoConstraints = false
+        bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        bottomSpacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
+        view.addSubview(bottomSpacer)
 
         // 顶距 30（抓手顶 10＋高 4＋间距 16）：标题在时标题贴此距，标题空时
         // 首行（说明／勾选行）直接贴此距。滚动内容底留 16 与按钮组隔开；
@@ -379,24 +388,27 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         SheetScrollPin.pin(scrollView: scrollView, contentView: scrollContentView, in: view, bottom: scrollBottom)
         // 滚动区高贴内容高（2026-12-16 Li 真机：说明与选项卡中间
         // 空一大块）：detent 若比内容高一截，多出的高度原先全堆进
-        // 滚动区成空隙。贴住后多余高度改落按钮组下方（底锚等式
-        // 900 先断，见下），组间隙固定定版 16 不再被均分拉大
+        // 滚动区成空隙。贴住后多余高度改落按钮组下方弹性出口
+        // （见下），组间隙固定定版 16 不再被均分拉大
         // （2026-12-17 实测间隙约 24 即此源）。封顶压短时本条
-        // 950 断、滚动区塌短纵滚，按钮组仍贴底不溢出（底锚
-        // 不等式 required 兜底），长内容口径不变。
+        // 950 断、滚动区塌短纵滚，按钮组仍贴底不溢出，长内容
+        // 口径不变。
         let scrollHeight = scrollView.heightAnchor.constraint(equalTo: scrollContentView.heightAnchor)
         scrollHeight.priority = UILayoutPriority(rawValue: 950)
         scrollHeight.isActive = true
-        // 按钮组贴底：等式 900（detent 偏高时先断，多余高度落到
-        // 按钮组下方，不进组间隙）；不等式 required 保证封顶压短
-        // 时按钮组永不溢出底边，短缺改由滚动区塌短吸收。
-        let stackBottom = buttonStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding)
-        stackBottom.priority = UILayoutPriority(rawValue: 900)
-        stackBottom.isActive = true
+        // 按钮组贴底走弹性出口：出口底钉安全区底减底边距、顶贴
+        // 按钮组底，常态高 0。detent 偏高时余高全进出口（hugging
+        // 1、无归零钉，比分组卡 spacer 的归零钉 200 便宜），不进
+        // 第一张卡；旧底锚等式 900 比归零钉贵，余高宁可撑卡也
+        // 不断底锚，即 2026-12-21 编辑内容卡过高根因。封顶压短
+        // 时出口塌到 0、按钮组贴底不溢出，短缺由滚动区塌短吸收。
         NSLayoutConstraint.activate([
             buttonStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             buttonStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            buttonStack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            bottomSpacer.topAnchor.constraint(equalTo: buttonStack.bottomAnchor),
+            bottomSpacer.leadingAnchor.constraint(equalTo: buttonStack.leadingAnchor),
+            bottomSpacer.trailingAnchor.constraint(equalTo: buttonStack.trailingAnchor),
+            bottomSpacer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
     }
 
@@ -416,10 +428,24 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 滚动区无固有高，整体系 fitting 算不出高：滚动内容高（已含底
         // 16 留白）＋按钮组高＋底边距＋安全区分别相加（公告 sheet 同款）；
         // 封顶 0.88 由容器做，超高时标题/说明/勾选在滚动区内纵滚、
-        // 按钮组贴底不动，大字号不裁。
-        BearySystemSheet.applyFittingContentSize(
+        // 按钮组贴底不动，大字号不裁。按钮组逐卡量高再加组间距，
+        // 不整栈在位 fitting：预排时栈已被 800 高宿主拉伸，整栈
+        // fitting 会把已拉伸的第一卡 spacer 自锁进量高（多约 32pt，
+        // 2026-12-21 Li 真机）；逐卡 fitting 时每卡 spacer 归零钉
+        // 生效，量高只剩行高。栈宽为 sheet 宽减左右边距各 16。
+        let width = BearySystemSheet.sheetWidth(for: self)
+        let scrollHeight = BearySystemSheet.fittingHeights(
+            for: [BearySystemSheet.FittingSegment(scrollContentView)],
+            sheetWidth: width
+        )
+        let stackHeight = BearySheetSizing.stackedFittingHeight(
+            arrangedSubviews: buttonStack.arrangedSubviews,
+            spacing: buttonStack.spacing,
+            width: max(width - 32, 0)
+        )
+        BearySystemSheet.applyComposedContentSize(
             for: self,
-            contentViews: [scrollContentView, buttonStack],
+            fittingHeights: scrollHeight + [stackHeight],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
