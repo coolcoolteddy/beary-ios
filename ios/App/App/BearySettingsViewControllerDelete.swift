@@ -14,17 +14,16 @@ extension BearySettingsViewController {
     // MARK: - 注销账户（2026-12-20 Li 定：首 sheet 带导出入口，继续后
     // 先再验证、再二次确认，取代 2026-12-09 一次确认；单桶后只删服务器）
 
-    /// 流程照同文件清除本机数据同款：确认（可先导出）→ 再验证
+    /// 流程照同文件清除本机数据同款：确认（可先备份）→ 再验证
     /// （生物识别或设备密码；都没设时回落邮箱验证码，2026-12-20 D19）
     /// → 二次确认 → 注销。老会话服务端仍会要求邮箱验证码（生物识别
     /// 只在本地、服务端无从核验），被拦下时自动转验证码步。
-    /// 导出行复用账号折叠组同一入口 exportButtonTapped（自带验证与
-    /// 防重入），折叠组内原行保留不动。
+    /// 注销前给真备份（可恢复，D25），不给分享格式。
     @objc func deleteButtonTapped() {
         guard !isDeleting else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("account.delete_confirm_title", comment: ""), message: NSLocalizedString("account.delete_confirm_message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.export_account_data.title", comment: ""), style: .default, handler: { [weak self] in
-                self?.exportButtonTapped()
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), style: .default, handler: { [weak self] in
+                self?.backupButtonTapped()
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("account.delete.continue_action", comment: ""), style: .destructive, handler: { [weak self] in
                 self?.verifyThenConfirmDeleteAccount()

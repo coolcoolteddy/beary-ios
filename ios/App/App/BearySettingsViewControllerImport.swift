@@ -271,7 +271,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.budgetExceeded != true && result?.extractionIncomplete != true) {
+            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -304,6 +304,19 @@ final class BearyDiaryImportCoordinator: NSObject {
                 }
                 guard self.diaryImportAccountStillCurrent(accountId) else {
                     result?.cleanupTempFiles()
+                    return
+                }
+                // 真备份包：校验没过整包拒绝明说；校验过先明说
+                // 范围与计数、确认后合并恢复（不进导入预览）。
+                if let result = result, result.backupInvalid {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    presenter.showToast(message: NSLocalizedString("settings.backup.invalid", comment: ""))
+                    return
+                }
+                if let result = result, let package = result.backup {
+                    self.presentBackupRestoreConfirm(
+                        result: result, package: package, accountId: accountId)
                     return
                 }
                 if let result = result, !result.entries.isEmpty {
@@ -417,6 +430,87 @@ final class BearyDiaryImportCoordinator: NSObject {
                 }
                 }
             }
+        }
+    }
+
+    /// 备份恢复确认：清单计数＋范围明说（不含暗格、本机更新
+    /// 的篇保留、包内缺媒体数），确认才合并恢复。
+    private func presentBackupRestoreConfirm(
+        result: BearyDiaryImport.ParseResult,
+        package: BearyBackup.RestorePackage,
+        accountId: Int
+    ) {
+        guard let presenter = presenter, presenter.presentedViewController == nil else {
+            result.cleanupTempFiles()
+            resetDiaryImportState()
+            return
+        }
+        let counts = package.manifest.counts
+        var message = String(
+            format: NSLocalizedString("settings.backup.restore_message", comment: ""),
+            counts.diaries, counts.drafts, counts.trash, counts.mediaFiles)
+        if package.manifest.missingMedia > 0 {
+            message += " " + (NSString.localizedStringWithFormat(
+                NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
+                package.manifest.missingMedia) as String)
+        }
+        BearyConfirmSheet.show(
+            from: presenter,
+            title: NSLocalizedString("settings.backup.restore_title", comment: ""),
+            message: message,
+            actions: [
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("settings.backup.restore_confirm", comment: ""),
+                    style: .default, handler: { [weak self] in
+                        self?.runBackupRestore(
+                            result: result, package: package, accountId: accountId)
+                    }),
+                BearyConfirmSheet.Action(
+                    title: NSLocalizedString("common.cancel", comment: ""),
+                    style: .cancel, handler: { [weak self] in
+                        result.cleanupTempFiles()
+                        self?.resetDiaryImportState()
+                    }),
+            ],
+            onDismissWithoutAction: { [weak self] in
+                result.cleanupTempFiles()
+                self?.resetDiaryImportState()
+            })
+    }
+
+    private func runBackupRestore(
+        result: BearyDiaryImport.ParseResult,
+        package: BearyBackup.RestorePackage,
+        accountId: Int
+    ) {
+        setDiaryImportProgress(NSLocalizedString("settings.backup.restoring", comment: ""))
+        BearyBackup.restore(package, accountId: accountId, shouldContinue: {
+            (SessionManager.shared.currentUser?.id ?? -1) == accountId
+        }) { [weak self] report in
+            result.cleanupTempFiles()
+            guard let self = self else { return }
+            self.resetDiaryImportState()
+            var parts: [String] = [
+                String(format: NSLocalizedString("settings.backup.restored", comment: ""),
+                       report.diaries, report.drafts, report.trash),
+            ]
+            if report.diariesSkippedNewer > 0 {
+                parts.append(NSString.localizedStringWithFormat(
+                    NSLocalizedString("settings.backup.skipped_newer", comment: "") as NSString,
+                    report.diariesSkippedNewer) as String)
+            }
+            if report.missingMedia > 0 {
+                parts.append(NSString.localizedStringWithFormat(
+                    NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
+                    report.missingMedia) as String)
+            }
+            if report.failed > 0 {
+                parts.append(String(
+                    format: NSLocalizedString("settings.import.failed_count", comment: ""),
+                    report.failed))
+            }
+            BearyDevLastTransfer.record(parts.joined(separator: ", "))
+            self.presenter?.showToast(message: parts.joined(separator: ", "))
         }
     }
 

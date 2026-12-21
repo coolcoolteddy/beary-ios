@@ -380,14 +380,21 @@ extension BearySettingsViewController {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
     }
 
-    /// 导入与导出改选择框直达（不再占子页）：导出范围说明随框呈现，
-    /// 与旧子页口径一致；导入点选后直开文件选择器自动识别。
+    /// 导入与导出合并入口（D25）：真备份（可恢复）在前，
+    /// Markdown／JSON 是分享格式并在副标题明示不含什么；
+    /// 导入点选后直开文件选择器自动识别，备份包走恢复。
     @objc func openImportExportPage() {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.title", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), style: .default, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), subtitle: NSLocalizedString("settings.backup.subtitle", comment: ""), style: .default, handler: { [weak self] in
+                self?.backupButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: { [weak self] in
                 self?.exportMarkdownButtonTapped()
             }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.title", comment: ""), style: .default, handler: { [weak self] in
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.json_export.title", comment: ""), subtitle: NSLocalizedString("settings.json_export.subtitle", comment: ""), style: .default, handler: { [weak self] in
+                self?.exportButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.title", comment: ""), subtitle: NSLocalizedString("settings.import.subtitle", comment: ""), style: .default, handler: { [weak self] in
                 self?.importDiaryButtonTapped()
             }),
         ])

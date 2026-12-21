@@ -212,6 +212,8 @@ final class BearySettingsViewController: UIViewController {
     /// 同步状态行尾文案（存储与数据组，见 refreshSyncStatusRow）：四态＋
     /// 上次同步时间＋待同步天数，状态变迁广播与进页时刷新。
     let syncStatusDetailLabel = UILabel()
+    /// 真备份导出（D25）：本地收集打包，不走服务端。
+    var isBackingUp = false
     /// Markdown 导出（存储与数据组）：只读本地落盘，不走登录、不走服务端。
     var isMarkdownExporting = false
     let markdownExportButton = UIButton(type: .custom)
