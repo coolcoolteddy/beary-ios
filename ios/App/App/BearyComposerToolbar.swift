@@ -442,7 +442,7 @@ extension BearyComposerViewController {
         }
         let firstLine = body.components(separatedBy: .newlines).map { $0.trimmedWhitespace }.first(where: { !$0.isEmpty }) ?? ""
         let defaultName = String(firstLine.prefix(20))
-        BearyInputSheet.show(from: self, title: NSLocalizedString("template.picker.save_title", comment: ""), message: NSLocalizedString("template.picker.save_message", comment: ""), placeholder: NSLocalizedString("template.picker.save_placeholder", comment: ""), initialText: defaultName.nilIfEmpty, keyboardType: .default, emptyTextMessage: NSLocalizedString("template.picker.name_required", comment: ""), onConfirm: { [weak self] raw in
+        BearyInputSheet.show(from: self, title: NSLocalizedString("template.picker.save_title", comment: ""), message: NSLocalizedString("template.picker.save_message", comment: ""), placeholder: NSLocalizedString("template.picker.save_placeholder", comment: ""), initialText: defaultName.nilIfEmpty, keyboardType: .default, autocapitalizationType: .sentences, emptyTextMessage: NSLocalizedString("template.picker.name_required", comment: ""), onConfirm: { [weak self] raw in
             guard let self = self else { return }
             let name = raw.trimmed
             guard !name.isEmpty else {
@@ -890,11 +890,12 @@ extension BearyComposerViewController {
         comps.hour = 12
         let calendar = diaryDateCalendar
         guard let date = calendar.date(from: comps) else { return key }
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.timeZone = diaryDateTimeZone
         let thisYear = calendar.component(.year, from: Date())
-        formatter.setLocalizedDateFormatFromTemplate(year == thisYear ? "MMMd" : "yyyyMMMd")
+        // 日期语言跟 App 语言档，不跟系统（UI133 N45）；中文输出不变。
+        let formatter = BearyLocalizedDate.formatter(
+            template: year == thisYear ? "MMMd" : "yyyyMMMd",
+            zhFormat: year == thisYear ? "M月d日" : "yyyy年M月d日",
+            timeZone: diaryDateTimeZone)
         return formatter.string(from: date)
     }
 

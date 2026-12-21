@@ -176,16 +176,25 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
             dismiss(animated: BearyMotion.animated(true))
         case "faq", "feedback":
             // 先关公告再从原 presenter 打开子页，不叠 modal；
-            // 呈现口径照设置页（反馈全屏＋fadeRise，FAQ 子页壳自带）。
+            // 呈现口径照设置页：全屏＋左缘右滑返回（UI133 N42，
+            // 此前只有 fadeRise／裸 present，无边缘返回）。
             let presenter = presentingViewController
             dismiss(animated: BearyMotion.animated(true)) {
                 guard let presenter = presenter else { return }
                 if action == "faq" {
-                    presenter.present(BearyFAQViewController(), animated: BearyMotion.animated(true))
+                    let vc = BearyFAQViewController()
+                    bearyAttachFullscreenEdgeDismiss(to: vc)
+                    presenter.present(vc, animated: BearyMotion.animated(true))
                 } else {
                     let vc = BearyFeedbackViewController()
-                    vc.modalPresentationStyle = .fullScreen
-                    vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+                    bearyAttachFullscreenEdgeDismiss(to: vc) { edgeDismiss in
+                        // 与设置路同守卫：有内容时拒绝滑走，走关闭钮确认。
+                        edgeDismiss.shouldAllowInteractiveDismiss = { [weak vc] in
+                            guard let vc = vc else { return true }
+                            guard vc.guardZipInFlightForExit() else { return false }
+                            return !vc.hasFeedbackContent
+                        }
+                    }
                     presenter.present(vc, animated: BearyMotion.animated(true))
                 }
             }

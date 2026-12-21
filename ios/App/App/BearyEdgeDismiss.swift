@@ -1,4 +1,5 @@
 import UIKit
+import ObjectiveC
 
 // ===== 全屏 modal 的左边缘右滑返回（第三项：原生返回）=====
 // 全屏 modal、只能点按钮关闭的页，在这里加上 iOS 原生导航同款手势：
@@ -1288,6 +1289,10 @@ func presentFullscreenNav(
 // attach＋transitioningDelegate。调用方须把返回值存进强持有属性
 // （transitioningDelegate 弱引用，不持有则手势与动画代理失效）。
 // present 由调用方自行做（呈现方／时机各页不同，不在此收）。
+// 控制器经 associated object 挂在被呈现页上自持有（presentedVC 为 weak，
+// 无循环引用），调用方不必再存强引用（UI133 N42 公告／导入路无处存）。
+private var bearyEdgeDismissRetainKey: UInt8 = 0
+
 @discardableResult
 func bearyAttachFullscreenEdgeDismiss(
     to vc: UIViewController,
@@ -1298,5 +1303,6 @@ func bearyAttachFullscreenEdgeDismiss(
     configure?(edgeDismiss)
     edgeDismiss.attach(to: vc)
     vc.transitioningDelegate = edgeDismiss
+    objc_setAssociatedObject(vc, &bearyEdgeDismissRetainKey, edgeDismiss, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     return edgeDismiss
 }

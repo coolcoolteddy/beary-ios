@@ -56,11 +56,21 @@ struct BearyEntrySnapshot: Codable, Equatable {
         // 设备不变。本文件在测试 target 直编清单里、BearyNativeText
         // 不在，故此处本地组装不引统一入口。
         let formatter = DateFormatter()
-        if Locale.current.languageCode == "zh" {
+        // 语言源跟 App 语言档（UI133 N45）：本文件在测试 target 直编、
+        // 引不了 BearyAppLanguage，轻量读同一 UserDefaults 档位
+        // （beary_app_language：zh-Hans／en／system），口径与
+        // BearyLocalizedDate 一致：跟随系统时首选语言非中英落英文。
+        let languageMode = UserDefaults.standard.string(forKey: "beary_app_language")
+        let preferredCode = Locale(identifier: Locale.preferredLanguages.first ?? "en").languageCode
+        let isChinese = languageMode == "zh-Hans"
+            || (languageMode != "en" && preferredCode == "zh")
+        if isChinese {
             formatter.locale = Locale(identifier: "zh-Hans")
             formatter.dateFormat = "yyyy年M月d日 HH:mm"
         } else {
-            formatter.locale = Locale.current
+            formatter.locale = languageMode == "en" || preferredCode != "en"
+                ? Locale(identifier: "en")
+                : Locale.current
             formatter.setLocalizedDateFormatFromTemplate("yyyyMMMMdjmm")
         }
         return formatter.string(from: Date(millisecondsSince1970: ms))

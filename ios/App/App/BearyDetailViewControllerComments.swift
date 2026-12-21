@@ -1832,18 +1832,18 @@ extension BearyDetailViewController {
     // MARK: - 批注渲染（段下批注＋染色＋手绘线；无锚／失效走文末）
 
     /// 批注具体时间：同年「12月15日 21:03」、跨年带年份，
-    /// 格式随系统语言（模板本地化），时区按本篇日记时区。
+    /// 格式随 App 语言档，时区按本篇日记时区。
     func annotationTimeString(createdAtMs: Int64) -> String {
         let date = Date(millisecondsSince1970: createdAtMs)
         var calendar = Calendar.current
         calendar.timeZone = entry.diaryTimeZone
         let sameYear = calendar.component(.year, from: date)
             == calendar.component(.year, from: Date())
-        let formatter = DateFormatter()
-        formatter.locale = Locale.current
-        formatter.timeZone = entry.diaryTimeZone
-        formatter.setLocalizedDateFormatFromTemplate(
-            sameYear ? "MMMd HH:mm" : "yyyyMMMd HH:mm")
+        // 日期语言跟 App 语言档，不跟系统（UI133 N45）；中文输出不变。
+        let formatter = BearyLocalizedDate.formatter(
+            template: sameYear ? "MMMd HH:mm" : "yyyyMMMd HH:mm",
+            zhFormat: sameYear ? "M月d日 HH:mm" : "yyyy年M月d日 HH:mm",
+            timeZone: entry.diaryTimeZone)
         return formatter.string(from: date)
     }
 

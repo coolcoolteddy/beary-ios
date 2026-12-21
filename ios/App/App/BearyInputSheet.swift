@@ -34,8 +34,8 @@ enum BearyInputSheet {
     /// 审查批2-36：keyboardType 由调用方按用途传（模板起名走 .default，
     /// 不再写死数字键盘）；emptyTextMessage 非 nil 时空名拦下不关页并报因；
     /// 输入框读屏标签默认取 title。
-    static func show(from presenter: UIViewController, title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
-        let sheet = BearyInputSheetViewController(title: title, message: message, placeholder: placeholder, initialText: initialText, keyboardType: keyboardType, emptyTextMessage: emptyTextMessage, onConfirm: onConfirm, onClear: onClear)
+    static func show(from presenter: UIViewController, title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, autocapitalizationType: UITextAutocapitalizationType = .none, textContentType: UITextContentType? = nil, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
+        let sheet = BearyInputSheetViewController(title: title, message: message, placeholder: placeholder, initialText: initialText, keyboardType: keyboardType, autocapitalizationType: autocapitalizationType, textContentType: textContentType, emptyTextMessage: emptyTextMessage, onConfirm: onConfirm, onClear: onClear)
         BearySystemSheet.present(sheet, from: presenter)
     }
 }
@@ -47,6 +47,8 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     private let fieldPlaceholder: String
     private let fieldInitialText: String?
     private let fieldKeyboardType: UIKeyboardType
+    private let fieldAutocapitalizationType: UITextAutocapitalizationType
+    private let fieldTextContentType: UITextContentType?
     private let emptyTextMessage: String?
     private let onConfirm: (String) -> Void
     private let onClear: (() -> Void)?
@@ -67,12 +69,14 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     private var fieldContainer: BearyInputContainer?
     private let buttonStack = UIStackView()
 
-    init(title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
+    init(title: String, message: String, placeholder: String, initialText: String?, keyboardType: UIKeyboardType = .default, autocapitalizationType: UITextAutocapitalizationType = .none, textContentType: UITextContentType? = nil, emptyTextMessage: String? = nil, onConfirm: @escaping (String) -> Void, onClear: (() -> Void)? = nil) {
         self.sheetTitle = title
         self.sheetMessage = message
         self.fieldPlaceholder = placeholder
         self.fieldInitialText = initialText
         self.fieldKeyboardType = keyboardType
+        self.fieldAutocapitalizationType = autocapitalizationType
+        self.fieldTextContentType = textContentType
         self.emptyTextMessage = emptyTextMessage
         self.onConfirm = onConfirm
         self.onClear = onClear
@@ -111,8 +115,9 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
             inputField,
             placeholder: fieldPlaceholder,
             keyboardType: fieldKeyboardType,
-            autocapitalizationType: .none,
+            autocapitalizationType: fieldAutocapitalizationType,
             returnKeyType: .done,
+            textContentType: fieldTextContentType,
             delegate: self)
         inputField.accessibilityLabel = sheetTitle
         inputField.text = fieldInitialText
