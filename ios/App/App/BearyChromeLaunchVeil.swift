@@ -270,56 +270,26 @@ extension BearyChromeViewController {
         revealHomeWithLaunchVeil(veil: veil)
     }
 
-    /// 审计第二阶段推荐 A：veil 原地淡出 0.38s＋主页首次揭开错峰。
-    /// 淡出完成 → removeLaunchVeil。
-    /// 揭开时机按时间走，绝不为等内容加载而延长 veil：内容未到时快照为空，
-    /// 只淡 veil，不延迟。错峰只做首次揭开：快照只取揭开瞬间已渲染的首屏
-    /// 卡片行（按纵向排序，自上而下错峰），后续加载的行不在快照里、正常出现
-    /// 不补动效；本函数只随 runLaunchVeilIfNeeded 跑一次，刷新／切 tab 不重播。
-    /// 接线收敛在本文件内：时间线的 tableView 为私有，不改时间线渲染链路，
-    /// 只在 timelineVC 视图子树里找 UITableView、取其 visibleCells 快照。
+    /// veil 原地淡出 0.38s 露主页（动效叠加修复 2026-12-21）：
+    /// 只播 veil 淡出一层——logo 与首屏卡在 veil 下已是终值，
+    /// 不再同场淡入/上浮错峰（三层同场正是异向叠加感来源）；
+    /// 时间线首载行错峰在 veil 在场时落终值不播（willDisplay 守卫），
+    /// 数据在 veil 退完后才到时首载错峰正常播一层。
+    /// 淡出完成 → removeLaunchVeil。揭开时机按时间走，绝不为等
+    /// 内容加载而延长 veil。本函数只随 runLaunchVeilIfNeeded 跑一次。
     func revealHomeWithLaunchVeil(veil: UIView) {
         // 107 修复：起播完成回调与起播相对兜底只揭开一次（见 launchVeilRevealing）。
         guard !launchVeilRevealing else { return }
         launchVeilRevealing = true
-        // 审计动效组：点按跳过同样走减动效门控——减动效时直出终值，不播
-        // 0.38s 淡出与卡片错峰（自然起播路径已有减动效早退，此处补点按路径）。
-        // 卡片此前未被藏起（藏起在下方才做），故终值即现状；音效不门控减动效。
+        // 减动效：直出终值，不播淡出（自然起播路径已有早退，此处补点按路径）。
         if UIAccessibility.isReduceMotionEnabled {
             topLogoButton?.alpha = 1
             removeLaunchVeil()
             return
         }
-        var cards: [UIView] = []
-        if let timelineView = timelineVC?.view, let table = findTableView(in: timelineView) {
-            cards = table.visibleCells.compactMap { $0 as? BearyDiaryCardCell }
-                .sorted { $0.frame.minY < $1.frame.minY }
-        }
-        let logoButton = topLogoButton
-        logoButton?.alpha = 0
-        for card in cards {
-            card.alpha = 0
-            card.transform = CGAffineTransform(translationX: 0, y: 10)
-        }
         UIView.animate(withDuration: BearyMotion.screen, delay: 0, options: [.curveEaseOut], animations: {
             veil.alpha = 0
-            logoButton?.alpha = 1
         }) { [weak self] _ in self?.removeLaunchVeil() }
-        for (i, card) in cards.enumerated() {
-            UIView.animate(withDuration: BearyMotion.screen, delay: 0.05 + Double(i) * 0.05, options: [.curveEaseOut], animations: {
-                card.alpha = 1
-                card.transform = .identity
-            })
-        }
-    }
-
-    /// 在视图子树里找第一张 UITableView（仅供 revealHomeWithLaunchVeil 快照首屏行）。
-    func findTableView(in root: UIView) -> UITableView? {
-        if let table = root as? UITableView { return table }
-        for sub in root.subviews {
-            if let table = findTableView(in: sub) { return table }
-        }
-        return nil
     }
 
     func removeLaunchVeil() {

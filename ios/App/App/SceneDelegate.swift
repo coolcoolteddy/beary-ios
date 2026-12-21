@@ -828,7 +828,7 @@ final class BearyChromeViewController: UIViewController {
     var searchButton: UIButton!
     /// 顶栏右侧操作组（登录／搜索，间距 8）。
     var topActionsStack: UIStackView?
-    /// 顶栏 logo 钮（buildChrome 内建，veil 揭开时自身淡入）。
+    /// 顶栏 logo 钮（buildChrome 内建，veil 下终值、随 veil 淡出露面）。
     var topLogoButton: UIButton?
     /// 时间线抽屉（空壳子，2026-12-07 Li 定做）：左边缘右滑＋顶栏菜单钮双入口。
     /// 抽屉是时间线页的导航，换页／开 modal 即收（见 showPage 与 present 覆写）。
@@ -839,6 +839,11 @@ final class BearyChromeViewController: UIViewController {
     var drawerEdgePan: UIScreenEdgePanGestureRecognizer?
     /// 抽屉滑出进度（0 关 → 1 开，宿主据此平移内容；见 BearyChromeDrawer）。
     var drawerSlideProgress: CGFloat = 0
+    /// 抽屉选标签待落筛选（动效叠加修复 2026-12-21）：选标签先关
+    /// 抽屉、落定后才落内容更新；外层 nil=无待落，内层 nil=全部。
+    /// 落定完成回调与 onOpenStateChanged 双路消费、只生效一次
+    /// （关闭中被抓取打断时完成回调不跑，靠状态回调兜底）。
+    var pendingDrawerTagFilter: String??
     /// 内容左滑收抽屉的手势（抽屉开着时才放行，见 BearyChromeDelegates）。
     var drawerClosePan: UIPanGestureRecognizer?
     /// 点时间线收抽屉的手势（只在抽屉开着时启用）。
@@ -1409,22 +1414,42 @@ final class BearyChromeViewController: UIViewController {
 
     // MARK: - 时间线左滑抽屉（空壳子）
 
-    /// 开 modal／详情前抽屉先收：抽屉是时间线页的导航层，任何新页面出现时它
-    /// 都不该留在下面。覆写 present 是唯一总入口——所有 present 流程
-    /// （设置／详情／登录门／编辑器／登录页）都走这里，逐个加收起会漏。
-    /// 只在抽屉还占着画面时才收（timelineDrawerNeedsClose），且跟随本次
-    /// present 的 animated 动画关。设置页例外（Li 2026-12-20：看着卡
-    /// 不是真卡）：抽屉关闭弹簧与设置滑入同段抢画面，故设置呈现时
-    /// 抽屉冻结不动、设置页一段滑入盖满，盖下无动画关（见
-    /// presentSettings）；凭 settingsPresentInFlight 认出这条路径。
+    /// 开 modal／详情前抽屉先处置：抽屉是时间线页的导航层，任何新页面
+    /// 出现时它都不该留在下面。覆写 present 是唯一总入口——所有 present
+    /// 流程（设置／详情／登录门／编辑器／登录页）都走这里，逐个加会漏。
+    /// 动效叠加修复（2026-12-21，设置口径推广到全部全屏入口）：
+    /// 抽屉开着时呈现全屏页（回收站／暗格／收藏／日记本／标签页等），
+    /// 抽屉冻结不动、新页一段滑入盖满（EdgeDismiss 底层视差/压暗
+    /// 一并关，freezeUnderlying），盖满后在盖下无动画关抽屉——
+    /// 不再抽屉关闭弹簧与页面滑入同段双推。设置页同口径且自带
+    /// 编排（presentSettings），凭 settingsPresentInFlight 跳过本处
+    /// 重复处置。非全屏呈现（sheet 等盖不满）维持动画关抽屉。
     /// 抽屉未开（详情／编辑器等绝大多数入口）直接 super.present，
-    /// 路径不变；无动画 present 仍瞬时关，与呈现口径一致。已
-    /// present 的控制器再 present 时 UIKit 直接抛错，不走本覆写。
+    /// 路径不变。已 present 的控制器再 present 时 UIKit 直接抛错，
+    /// 不走本覆写。
     override func present(_ viewControllerToPresent: UIViewController, animated flag: Bool, completion: (() -> Void)? = nil) {
-        if timelineDrawerNeedsClose, !settingsPresentInFlight {
-            timelineDrawerVC?.close(animated: flag)
+        guard timelineDrawerNeedsClose, !settingsPresentInFlight else {
+            super.present(viewControllerToPresent, animated: flag, completion: completion)
+            return
         }
-        super.present(viewControllerToPresent, animated: flag, completion: completion)
+        guard viewControllerToPresent.modalPresentationStyle == .fullScreen else {
+            timelineDrawerVC?.close(animated: flag)
+            super.present(viewControllerToPresent, animated: flag, completion: completion)
+            return
+        }
+        if let edgeDismiss = viewControllerToPresent.transitioningDelegate as? BearyEdgeDismissController {
+            edgeDismiss.freezeUnderlying = true
+        }
+        super.present(viewControllerToPresent, animated: flag) { [weak self, weak viewControllerToPresent] in
+            // 新页已盖满：盖下无动画关抽屉，返回直接落复位的首页；
+            // present 被丢弃时完成回调不跑、抽屉保持打开，正是原状；
+            // 已在退场中途不关，防滑出途中底层跳变。
+            if let vc = viewControllerToPresent,
+               vc.presentingViewController != nil, !vc.isBeingDismissed {
+                self?.timelineDrawerVC?.close(animated: false)
+            }
+            completion?()
+        }
     }
 }
 

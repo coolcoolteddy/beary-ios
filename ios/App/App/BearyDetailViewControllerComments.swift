@@ -1515,6 +1515,8 @@ extension BearyDetailViewController {
     }
 
     func applyCommentKeyboard(note: Notification, keyboardFrame: CGRect) {
+        // 退场冻结同 commentKeyboardWillHide：转场中帧变化不跟随。
+        guard !isBeingDismissed else { return }
         let scrollBottom = scrollView.frame.maxY
         let reachesBottom = keyboardFrame.maxY >= scrollBottom && keyboardFrame.minY < scrollBottom
         commentKeyboardInset = reachesBottom ? max(0, scrollBottom - keyboardFrame.minY) : 0
@@ -1539,6 +1541,22 @@ extension BearyDetailViewController {
         if pendingAnnotationAnchor != nil,
            (commentInputTextView.text ?? "").trimmed.isEmpty {
             clearPendingAnnotation()
+        }
+        // 动效叠加修复（2026-12-21，冻结口径）：退场中冻结回复条
+        // 键盘跟随——条随整页右移、键盘独自下滑，不走斜线；
+        // 交互退场取消时完成回调再落回无键盘终值。
+        if isBeingDismissed {
+            transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] context in
+                guard let self = self, context.isCancelled else { return }
+                self.commentKeyboardInset = 0
+                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                               options: [.curveEaseOut, .beginFromCurrentState]) {
+                    self.commentReplyBarBottomConstraint?.constant = 0
+                    self.view.layoutIfNeeded()
+                    self.applyCommentBottomInsets()
+                }
+            }
+            return
         }
         commentKeyboardInset = 0
         // 减动效：不做键盘跟随动画（时长归零直达终位，胶囊位置仍正确）。

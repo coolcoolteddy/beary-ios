@@ -326,6 +326,9 @@ extension BearyChromeViewController {
                 UIAccessibility.post(notification: .screenChanged, argument: self.drawerMenuButton)
             }
             drawerWasOpen = isOpen
+            // 选标签待落筛选兜底：关闭完成回调被抓取打断没跑时，
+            // 下一次开/关落定在此消费（抽屉静止时内容更新一层）。
+            self.applyPendingDrawerTagFilter()
         }
         drawer.onProgressChanged = { [weak self] progress in
             self?.drawerSlideProgress = progress
@@ -341,8 +344,14 @@ extension BearyChromeViewController {
         }
         drawer.onSelectTagFilter = { [weak self, weak drawer] tag in
             guard let self = self else { return }
-            self.ensureTimelineVC().setTagFilter(tag)
-            drawer?.close(animated: true)
+            // 动效叠加修复（2026-12-21）：选标签内容更新延到抽屉
+            // 落定后——关闭横移与内容 ±12/筛选条/表头高变化同场
+            // 正是双推；先关抽屉，落定回调里再落筛选（状态回调
+            // 兜底见 pendingDrawerTagFilter 声明处）。
+            self.pendingDrawerTagFilter = .some(tag)
+            drawer?.close(animated: true) { [weak self] in
+                self?.applyPendingDrawerTagFilter()
+            }
         }
         drawer.onOpenFavorites = { [weak self] in self?.presentFavorites() }
         drawer.onOpenArchived = { [weak self] in self?.presentArchived() }
@@ -380,6 +389,15 @@ extension BearyChromeViewController {
         tablePan.require(toFail: closePan)
     }
 
+    /// 消费抽屉选标签待落筛选（只生效一次，见 pendingDrawerTagFilter）。
+    func applyPendingDrawerTagFilter() {
+        // 外层判有无待落，内层 nil 即「全部」，两层分开判。
+        guard let outer = pendingDrawerTagFilter else { return }
+        pendingDrawerTagFilter = nil
+        let tag: String? = outer
+        ensureTimelineVC().setTagFilter(tag)
+    }
+
     /// 顶栏菜单钮：开／关抽屉（只在时间线页显示，见 updateTabSelection）。
     @objc func didTapDrawerMenu() {
         guard let drawer = timelineDrawerVC else { return }
@@ -409,8 +427,10 @@ extension BearyChromeViewController {
             drawer.beginInteractiveOpen()
         case .changed:
             drawer.updateInteractiveOpen(translationX: pan.translation(in: view).x)
-        case .ended, .cancelled, .failed:
+        case .ended:
             drawer.finishInteractiveOpen(velocity: pan.velocity(in: view).x)
+        case .cancelled, .failed:
+            drawer.cancelInteractiveOpen()
         default:
             break
         }
@@ -425,9 +445,11 @@ extension BearyChromeViewController {
             drawer.beginInteractiveClose()
         case .changed:
             drawer.updateInteractiveClose(translationX: pan.translation(in: view).x)
-        case .ended, .cancelled, .failed:
+        case .ended:
             drawer.updateInteractiveClose(translationX: pan.translation(in: view).x)
             drawer.finishInteractiveClose(velocity: pan.velocity(in: view).x)
+        case .cancelled, .failed:
+            drawer.cancelInteractiveClose()
         default:
             break
         }

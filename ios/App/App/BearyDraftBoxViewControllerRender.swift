@@ -250,10 +250,8 @@ extension BearyDraftBoxViewController {
                 cardEntries.append((button: card, draftValue: draftValue))
                 listStack.addArrangedSubview(card)
             }
-            // 审计第 12 项：渲染只建卡片终态，不在此播入场动画——入场动画
-            // 唯一入口是 tryPlayEntrance（数据就绪 + 面板可见时才播首屏卡片）。
-            // 新规矩 (b) 的“后续重渲不重播”由 tryPlayEntrance 的 didPlayEntrance /
-            // draftCardsAnimatedOnce 门控承接，减动效下卡片同样直显终态。
+            // 渲染只建卡片终态，不播入场动画——卡片随 sheet 一层升入
+            // （动效叠加修复 2026-12-21，见 tryPlayEntrance）。
         }
     }
 

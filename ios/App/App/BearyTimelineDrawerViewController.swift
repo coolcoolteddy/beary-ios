@@ -1162,7 +1162,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     /// 关闭抽屉（已关好时 no-op；交互打开中途取消也走这里滑回并隐藏）。
     /// hapticOnSettle 口径同 open：只给交互松手落位，落停真到位才震。
-    func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false) {
+    func close(animated: Bool, velocity: CGFloat = 0, hapticOnSettle: Bool = false, completion: (() -> Void)? = nil) {
         interactiveOpenActive = false
         // 会话结束清理须在早退之前：交互打开未位移即取消时 isOpen
         // 仍假、progress 在关闭位，早退会把本会话的已重建／已刷新
@@ -1173,7 +1173,10 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         blurAnimatorFreshForSession = false
         contentReloadedForSession = false
         contentReloadGeneration += 1
-        if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed { return }
+        if !isOpen && progress <= BearyTimelineDrawerMetrics.progressClosed {
+            completion?()
+            return
+        }
         setCoverMotionSuspended(true)
         isOpen = false
         animateProgress(to: BearyTimelineDrawerMetrics.progressClosed, animated: animated, velocity: velocity) { [weak self] in
@@ -1186,6 +1189,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             // 不留写 fraction 不驱动画面的旧 animator 到下次打开。
             self.invalidateBlurAnimator()
             self.onOpenStateChanged?(false)
+            completion?()
         }
     }
 
@@ -1244,6 +1248,20 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         } else {
             close(animated: true, velocity: velocity)
         }
+    }
+
+    /// 交互打开被系统取消（来电/控制中心打断）：一律回原态（关），
+    /// 不按松手阈值提交——与 EdgeDismiss/灯箱取消弹回同口径
+    /// （动效叠加修复 2026-12-21 一致性项）。
+    func cancelInteractiveOpen() {
+        guard interactiveOpenActive else { return }
+        interactiveOpenActive = false
+        close(animated: true)
+    }
+
+    /// 交互关闭被系统取消：一律回原态（开），不提交关闭。
+    func cancelInteractiveClose() {
+        open(animated: true)
     }
 
     /// 交互关闭开始（面板左滑／内容左滑的 .began）：记下起播进度。

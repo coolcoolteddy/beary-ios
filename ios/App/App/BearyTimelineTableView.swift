@@ -349,6 +349,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         // 错峰、步进递减、总封顶 0.25s；分页不排队（见分页落表），
         // 残留分页队列条目在此直接落终值不播。减动效时队列为空。
         let entranceKind: BearyEntranceConfig.Kind = staggerInsertFirstLoad ? .firstLoad : .pagination
+        // 动效叠加修复（2026-12-21）：启动 veil 在场时首载行错峰
+        // 落终值不播——veil 下空播、揭开再播等于播两遍；veil 退完
+        // 后才到的数据不在此列，首载错峰正常播一层。
+        if staggerInsertFirstLoad, SceneDelegate.chrome?.launchVeilView != nil { return }
         guard BearyEntranceConfig.shouldStagger(for: entranceKind, order: order) else { return }
         cell.alpha = 0
         cell.transform = CGAffineTransform(translationX: 0, y: BearyEntranceConfig.yOffset(for: entranceKind))
