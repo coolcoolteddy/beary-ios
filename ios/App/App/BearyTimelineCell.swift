@@ -486,7 +486,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 点按走共享卡 onTapped（卡片手势 + 来源行按钮同一路）；gone/locked
         // 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
         quoteCard.onTapped = { [weak self] in self?.quoteTapped() }
-        quoteCard.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
+        quoteCard.onExpansionChanged = { [weak self] animated in self?.notifyQuoteExpanded(animated: animated) }
         moreButton.translatesAutoresizingMaskIntoConstraints = false
         // 2026-10-29 改版：⋯ 菜单钮接替原 meta 行末地球钮的位置，
         // 21pt 灰色图标、28×28 帧（BearyHit44Button 扩后热区仍 44）。
@@ -1712,7 +1712,7 @@ final class BearyTimelineCell: UITableViewCell {
                 self.quoteCard.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
                 self.quoteCard.isHidden = false
             }
-            self.notifyQuoteExpanded()
+            self.notifyQuoteExpanded(animated: false)
         }
     }
 
@@ -1754,10 +1754,12 @@ final class BearyTimelineCell: UITableViewCell {
         onQuoteEntry?(quoteId)
     }
 
-    /// 引用卡展开后通知表格重算行高（审计第十轮第 4 项）：卡片内部只改行数，
-    /// 行高归表格所有；begin/end 更新走 motion.normal（0.26s）平滑过渡。
-    /// 找不到表（卡未挂表）时不做事。
-    private func notifyQuoteExpanded() {
+    /// 引用卡高度变化后通知表格重算行高（审计第十轮第 4 项）：行高归
+    /// 表格所有。用户点展开（animated）时 begin/end 与 layoutIfNeeded
+    /// 收进同一次 motion.normal事务，卡高与正文逐行露出同拍；
+    /// 展开钮显隐翻转传 false，只无动画落终高，滚动/复用不播。减动效
+    /// 同样直达终态。找不到表（卡未挂表）时不做事。
+    private func notifyQuoteExpanded(animated: Bool) {
         var tableView: UITableView?
         var view = superview
         while let current = view {
@@ -1765,9 +1767,18 @@ final class BearyTimelineCell: UITableViewCell {
             view = current.superview
         }
         guard let tableView = tableView else { return }
-        UIView.animate(withDuration: BearyMotion.normal) {
-            tableView.beginUpdates()
-            tableView.endUpdates()
+        if animated, BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+                tableView.layoutIfNeeded()
+            })
+        } else {
+            UIView.performWithoutAnimation {
+                tableView.beginUpdates()
+                tableView.endUpdates()
+                tableView.layoutIfNeeded()
+            }
         }
     }
 }

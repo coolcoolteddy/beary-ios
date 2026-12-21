@@ -20,7 +20,7 @@ extension BearyDiaryCardCell {
         quoteView.allowGoneTap = (cardMode == .profile)
         quoteView.onTapped = { [weak self] in self?.quoteViewTapped() }
         quoteView.onRetryTapped = { [weak self] in self?.retryQuoteFetch() }
-        quoteView.onExpansionChanged = { [weak self] in self?.notifyQuoteExpanded() }
+        quoteView.onExpansionChanged = { [weak self] animated in self?.notifyQuoteExpanded(animated: animated) }
         avatarContainer.addSubview(avatarInitialLabel)
         avatarContainer.addSubview(avatarImageView)
         avatarContainer.addSubview(animatedAvatarView)

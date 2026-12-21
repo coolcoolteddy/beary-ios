@@ -379,30 +379,21 @@ extension BearyDetailViewController {
         onQuoteTapped?(quoteId)
     }
 
-    /// 引用卡展开后重算滚动内容高（审计第十轮第 4 项）：卡片在 bodyStack 内，
-    /// 行数放开后 intrinsic 高变大。A5：开启减少动态效果时直接落终态，
-    /// 不播视觉动画；A6：不再用 layoutIfNeeded 插值布局——先无动画结算
-    /// 最终布局，再对引用卡做 0.26s transform/opacity 视觉过渡。
-    func notifyQuoteExpanded() {
-        // A5：减动效直接落终态。
-        if UIAccessibility.isReduceMotionEnabled {
+    /// 引用卡高度变化后重算滚动内容高（审计第十轮第 4 项）：卡片在
+    /// bodyStack 内，行数放开后 intrinsic 高变大。用户点展开
+    /// （animated）时 layoutIfNeeded 收进 motion.normal动画，
+    /// 卡高与下方内容同拍下移、正文逐行露出；展开钮显隐翻转传 false、
+    /// 减动效时只无动画落终态。旧 A6 先结算最终布局再 transform/
+    /// opacity，高度先跳、动效与展开分轨，已撤。
+    func notifyQuoteExpanded(animated: Bool) {
+        if animated, BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+                self.view.layoutIfNeeded()
+            })
+        } else {
             UIView.performWithoutAnimation {
                 self.view.layoutIfNeeded()
             }
-            return
         }
-        // A6：先结算最终布局（无插值），再播视觉过渡。
-        UIView.performWithoutAnimation {
-            self.view.layoutIfNeeded()
-        }
-        quoteView.transform = CGAffineTransform(translationX: 0, y: 4)
-        quoteView.alpha = 0.75
-        UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState], animations: {
-            self.quoteView.transform = .identity
-            self.quoteView.alpha = 1
-        }, completion: { [weak self] _ in
-            self?.quoteView.transform = .identity
-            self?.quoteView.alpha = 1
-        })
     }
 }
