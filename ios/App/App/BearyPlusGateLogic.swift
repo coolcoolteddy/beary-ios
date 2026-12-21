@@ -99,6 +99,26 @@ enum BearyPlusGateLogic {
         }
     }
 
+    /// 永久免费、永不进 Plus 权益清单的 id（2026-12-21 Li 定
+    /// 上锁免费）：日记上锁与暗格只验 Face ID，四入口（时间线／
+    /// 详情／标签／日记本）均无 Plus 门；服务端权益清单若误加
+    /// 下列 id，客户端 normalize 时滤掉，防 admin 回加成 Plus
+    /// 权益。精确集合＋大小写／连字符规范化，不做前缀匹配，
+    /// 免误伤 privacy_shield（后台遮罩，确为 Plus 权益）。
+    static func isFreeForeverBenefitID(_ id: String) -> Bool {
+        let normalized = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+        return freeForeverBenefitIDs.contains(normalized)
+    }
+
+    private static let freeForeverBenefitIDs: Set<String> = [
+        "lock", "app_lock", "diary_lock", "entry_lock",
+        "lock_entries", "locked_entries", "biometric_lock",
+        "faceid_lock", "passcode", "secure_diary",
+        "vault", "diary_vault", "vault_access", "private_vault",
+    ]
+
     /// 年度报告门：页数超过免费页数且非 Plus 才锁；页数不足
     /// 免费页数（无篇年份）全免费，不设门。免费页数现行 4 页
     /// （BearyAnnualReportViewController.freePageCount）。

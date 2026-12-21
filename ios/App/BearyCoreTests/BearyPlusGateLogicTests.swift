@@ -134,6 +134,18 @@ final class BearyPlusGateLogicTests: XCTestCase {
         XCTAssertNil(BearyPlusGateLogic.plusSourceMessageKey(source: ""))
     }
 
+    func testFreeForeverBenefitIDsFiltered() {
+        for id in ["lock", "diary_lock", "Diary-Lock", " vault ",
+                   "diary_vault", "app_lock", "faceid_lock"] {
+            XCTAssertTrue(BearyPlusGateLogic.isFreeForeverBenefitID(id), id)
+        }
+        // privacy_shield 是后台遮罩（Plus 权益），不得误滤；
+        // 未知 id 不误删。
+        for id in ["privacy_shield", "app_icon", "widget", "unknown_x"] {
+            XCTAssertFalse(BearyPlusGateLogic.isFreeForeverBenefitID(id), id)
+        }
+    }
+
     func testAnnualReportGate() {
         XCTAssertTrue(BearyPlusGateLogic.isAnnualReportLocked(
             pageCount: 10, freePageCount: 4, canUsePlus: false))

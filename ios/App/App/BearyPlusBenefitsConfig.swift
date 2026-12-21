@@ -132,6 +132,8 @@ final class BearyPlusBenefitsStore {
                   let title = item.title.nonBlank,
                   let desc = item.desc.nonBlank,
                   let icon = item.icon.nonBlank else { continue }
+            // 上锁／暗格永久免费（2026-12-21 Li 定）：服务端清单误加 lock/vault 类 id 也滤掉。
+            guard !BearyPlusGateLogic.isFreeForeverBenefitID(id) else { continue }
             out.append(PlusBenefit(id: id, title: title, desc: desc, icon: icon, order: item.order, visible: item.visible))
         }
         return out.sorted { $0.order < $1.order }
