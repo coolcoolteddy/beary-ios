@@ -236,11 +236,12 @@ extension BearySettingsViewController {
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
-        // 失败态光学中心（规范 §9 上移 40），不进内容栈顶部。
+        // 失败态覆盖层坐上三分之一：设置分组仍在下方可见，进内容栈
+        // 会把整页分组顶下去，故只改位置不挪层。
         view.addSubview(failureStateView)
         NSLayoutConstraint.activate([
             failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: failureStateView, in: view),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])

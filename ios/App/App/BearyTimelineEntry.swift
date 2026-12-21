@@ -51,6 +51,9 @@ extension BearyTimelineViewController {
                 tableView.contentOffset = CGPoint(x: 0, y: -top)
             }
         }
+        // 顶距变了空态表尾高同步重算（表高－表头高－顶距），
+        // 同步条占位推开月历时空态同拍让位、不被顶出上三分之一。
+        resizeTimelineEmptyFooter()
         // 顶距变化（旋转／安全区／横幅）不必然触发滚动回调，
         // 缝线位移按新顶距重算，不留陈旧 delta。
         SceneDelegate.chrome?.updateSyncSeamScroll(
@@ -80,6 +83,10 @@ extension BearyTimelineViewController {
             if wasAtTop {
                 self.tableView.contentOffset.y -= delta
             }
+            // 空态表尾高在同一动画块内重算：占位推开／收回时
+            // 月历与空态同速同拍，不一前一后。
+            self.resizeTimelineEmptyFooter()
+            self.tableView.layoutIfNeeded()
         }
         if UIAccessibility.isReduceMotionEnabled {
             apply()

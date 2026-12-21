@@ -19,8 +19,6 @@ extension BearyTrashViewController {
             (row as? BearyTrashSkeletonRowView)?.setShimmerActive(showSkeleton)
         }
         emptyStateView.isHidden = hasItems || trashLoading || trashFirstLoadFailed || trashLoginEmpty || trashStaleEmpty
-        // B-G14（页顶说明行已删，Li 2026-11-23 定）：空态下 headerRow 后的 6pt
-        // 间距会叠在 40pt 垫上（46pt），故空态用 0、只剩垫的 40pt；非空态恢复 6。
         contentStack.setCustomSpacing(emptyStateView.isHidden ? 6 : 0, after: headerRow)
         // 失败态：首拉失败仍是「加载失败」；旧空缓存未确认时同一位置显示
         // 「回收站内容暂时看不了」，重试同走 retryTapped。副文案全站同一句、
@@ -33,6 +31,8 @@ extension BearyTrashViewController {
         }
         failureStateView.isHidden = (trashFirstLoadFailed == false && trashStaleEmpty == false) || trashLoginEmpty
         loginWrap.isHidden = trashLoginEmpty == false
+        // 三态全藏（有行／加载中）wrap 塌掉，不留视口高空白可滚。
+        stateWrap.isHidden = emptyStateView.isTargetHidden && failureStateView.isTargetHidden && loginWrap.isHidden
         if UIAccessibility.isReduceMotionEnabled == false {
             for (view, wasHidden) in [(emptyStateView, emptyWasHidden), (failureStateView, failureWasHidden), (loginWrap, loginWasHidden)] {
                 if wasHidden && view.isHidden == false {

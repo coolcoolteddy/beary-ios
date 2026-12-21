@@ -72,8 +72,8 @@ extension BearySearchViewController {
 
     // MARK: - 状态渲染（网页 srchStateHtml 四态口径）
 
-    /// 无结果空态光学居中（Li 2026-12-20 批准预览）：wrap 撑满视口、
-    /// 栈居中上移 40；其余态切回贴顶原样。离开无结果态（结果／失败／
+    /// 无结果空态上三分之一（Li 2026-12-21 定）：wrap 撑满视口、
+    /// 栈中心坐 wrap 上三分之一；其余态切回贴顶原样。离开无结果态（结果／失败／
     /// 加载藏起 wrap）必须关掉视口高约束，否则与栈内隐藏塌高打架。
     func setNoneStateCentered(_ centered: Bool) {
         stateStackTopConstraint?.isActive = !centered

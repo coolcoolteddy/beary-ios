@@ -31,6 +31,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let detailTagsValue = UILabel()
     private var detailCard: UIView?
     private let sampleCard = BearySettingsUI.makeCardView()
+    private let emptyWrap = UIView()
     private let emptyStateView = BearyStateView()
     private let confirmButton = BearyButton(style: .primaryPill(.orange), minimumHeight: 52)
     private var contentColumnWidth: NSLayoutConstraint?
@@ -188,13 +189,24 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             contentStack.addArrangedSubview(detailCard)
         }
         contentStack.addArrangedSubview(sampleCard)
-        // 空态光学中心（规范 §9 上移 40），不跟内容栈顶部堆叠。
-        view.addSubview(emptyStateView)
+        // 空态进滚动栈 wrap（与时间线同口径）：0 篇时计数行仍在上方，
+        // wrap 撑满剩余视口高、中心坐 wrap 上三分之一，下拉同拍；
+        // 有篇时 wrap 整藏塌掉，不留空白。
+        emptyWrap.translatesAutoresizingMaskIntoConstraints = false
+        emptyWrap.isHidden = true
+        contentStack.addArrangedSubview(emptyWrap)
+        let emptyWrapHeight = emptyWrap.heightAnchor.constraint(
+            equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -120)
+        emptyWrapHeight.priority = UILayoutPriority(999)
+        emptyWrapHeight.isActive = true
+        emptyWrap.addSubview(emptyStateView)
         NSLayoutConstraint.activate([
-            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.centerXAnchor.constraint(equalTo: emptyWrap.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: emptyWrap),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyWrap.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyWrap.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.topAnchor.constraint(greaterThanOrEqualTo: emptyWrap.topAnchor),
+            emptyStateView.bottomAnchor.constraint(lessThanOrEqualTo: emptyWrap.bottomAnchor),
         ])
         contentStack.setCustomSpacing(BearySpace.md, after: countLabel)
         contentStack.setCustomSpacing(BearySpace.md, after: rangeLabel)
@@ -271,6 +283,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
                 actionTitle: nil
             )
             emptyStateView.isHidden = false
+            emptyWrap.isHidden = false
             confirmButton.isEnabled = false
             BearyMotion.animateAlpha(confirmButton, to: 0.4)
             return

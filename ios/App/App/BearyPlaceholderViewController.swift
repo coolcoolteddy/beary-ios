@@ -12,7 +12,6 @@ import UIKit
 final class BearyPlaceholderViewController: UIViewController {
     private let titleText: String
     private let message: String
-    private var centerYConstraint: NSLayoutConstraint?
 
     init(title: String, message: String = NSLocalizedString("common.native_version_in_progress", comment: "")) {
         self.titleText = title
@@ -48,22 +47,13 @@ final class BearyPlaceholderViewController: UIViewController {
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
-        let centerY = stack.centerYAnchor.constraint(equalTo: view.centerYAnchor)
-        centerYConstraint = centerY
+        // 整页占位坐上三分之一（整页空态口径），不再屏中上移固定值。
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            centerY,
+            BearyStateView.upperThirdCenterYConstraint(for: stack, in: view),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
         ])
     }
 
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        // E2：空态与加载态统一放可视区中心往上 30pt——本占位页文案组固定 -30，
-        // 取代 L19 按内容区（顶栏底至横幅顶）算的变量偏移（安全区变化时不再重算）。
-        if centerYConstraint?.constant != -30 {
-            centerYConstraint?.constant = -30
-        }
-    }
 }

@@ -268,6 +268,12 @@ extension BearyDiaryMapViewController {
         }()
         loadMoreFooterView.setState(state)
         loadMoreFooterView.onRetry = { [weak self] in self?.loadMoreEntries() }
+        // 空态表尾在位时分页脚部不抢位（无组时脚部本就 hidden，
+        // 摘表尾会把空态一起摘掉）；空态撤下后下轮重算自然接管。
+        if tableView.tableFooterView != nil, tableView.tableFooterView !== loadMoreFooterView {
+            lastMapFooterSignature = ""
+            return
+        }
         let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
         let signature = "\(state)-\(Int(width))"
         if signature == lastMapFooterSignature, tableView.tableFooterView != nil { return }

@@ -465,8 +465,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             loadingSpinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             loadingSpinner.centerYAnchor.constraint(equalTo: view.centerYAnchor),
             retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            // E2：图片加载失败重试态按可视区中心往上 30pt 统一放（原正中心）。
-            retryButton.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -30),
+            // 图片加载失败重试态坐上三分之一（整页失败态口径）。
+            BearyStateView.upperThirdCenterYConstraint(for: retryButton, in: view),
             counterLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
             counterLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             // 32 清单第 17 项：计数跟随放大后不得压到左上返回钮之下（文案短，平时不触发；极端字号下宁可截尾不断钮）。

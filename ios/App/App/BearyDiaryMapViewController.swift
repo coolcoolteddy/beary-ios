@@ -71,9 +71,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     // 失败态走 BearyStateView（居中承载，标题＋常规描边重试钮，动作复用 didTapRetry；
     // 不作全屏约束——StateView 以内容定高，全屏约束会让栈内标题/按钮拉伸）。
     let failureStateView = BearyStateView()
-    /// 地图空态（审查 G16）：组为空且不在加载中时挂进 tableView.backgroundView
-    ///（统一空态：熊脸＋标题＋CTA）；容器居中承载（时间线 emptyView 同款）。
-    lazy var mapEmptyBackgroundView: UIView = {
+    /// 地图空态（审查 G16）：组为空且不在加载中时挂进 tableView 表尾
+    /// 滚动层（统一空态：熊脸＋标题）；sheet 内局部区，容器高 220、
+    /// 状态在容器内居中，不贴表框、不上移。
+    lazy var mapEmptyFooterView: UIView = {
         let container = UIView()
         container.backgroundColor = .clear
         let stateView = BearyStateView()
@@ -82,7 +83,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         container.addSubview(stateView)
         NSLayoutConstraint.activate([
             stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
             stateView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 20),
             stateView.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -20),
         ])
@@ -252,7 +253,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             mapView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             mapView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: failureStateView, in: view),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.xxxl),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.xxxl),
         ])

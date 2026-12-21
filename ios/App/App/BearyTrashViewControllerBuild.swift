@@ -158,25 +158,38 @@ extension BearyTrashViewController {
         contentStack.addArrangedSubview(trashStaleLabel)
         contentStack.addArrangedSubview(listStack)
         contentStack.addArrangedSubview(skeletonStack)
-        // 空态光学中心（规范 §9 上移 40），不进滚动栈顶部堆叠。
-        view.addSubview(emptyStateView)
+        // 空／失败／登录态进滚动栈 wrap：wrap 高＝视口高－顶留 8－
+        // 头行 44－间距－底留 16，中心坐 wrap 上三分之一。
+        stateWrap.translatesAutoresizingMaskIntoConstraints = false
+        stateWrap.isHidden = true
+        contentStack.addArrangedSubview(stateWrap)
+        let stateWrapHeight = stateWrap.heightAnchor.constraint(
+            equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -76)
+        stateWrapHeight.priority = UILayoutPriority(999)
+        stateWrapHeight.isActive = true
+        for stateView in [emptyStateView, failureStateView] {
+            stateWrap.addSubview(stateView)
+            NSLayoutConstraint.activate([
+                stateView.centerXAnchor.constraint(equalTo: stateWrap.centerXAnchor),
+                BearyStateView.upperThirdCenterYConstraint(for: stateView, in: stateWrap),
+                stateView.leadingAnchor.constraint(greaterThanOrEqualTo: stateWrap.leadingAnchor, constant: BearySpace.lg),
+                stateView.trailingAnchor.constraint(lessThanOrEqualTo: stateWrap.trailingAnchor, constant: -BearySpace.lg),
+                stateView.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor),
+                stateView.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor),
+            ])
+        }
+        loginWrap.translatesAutoresizingMaskIntoConstraints = false
+        stateWrap.addSubview(loginWrap)
         NSLayoutConstraint.activate([
-            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            loginWrap.centerXAnchor.constraint(equalTo: stateWrap.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: loginWrap, in: stateWrap),
+            loginWrap.leadingAnchor.constraint(greaterThanOrEqualTo: stateWrap.leadingAnchor, constant: BearySpace.lg),
+            loginWrap.trailingAnchor.constraint(lessThanOrEqualTo: stateWrap.trailingAnchor, constant: -BearySpace.lg),
+            loginWrap.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor),
+            loginWrap.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor),
         ])
-        contentStack.addArrangedSubview(loginWrap)
         contentStack.addArrangedSubview(loadMoreFooterView)
         contentStack.addArrangedSubview(loadMoreRetryWrap)
-        // 失败块屏中居中：直接挂 view（地图页失败页同款约束），不进 contentStack。
-        view.addSubview(failureStateView)
-        NSLayoutConstraint.activate([
-            failureStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
-        ])
         contentStack.setCustomSpacing(6, after: headerRow)
         // C-P1-6：标注行与首行卡片留 8pt；标注隐藏时栈跳过隐藏视图，
         contentStack.setCustomSpacing(8, after: trashStaleLabel)

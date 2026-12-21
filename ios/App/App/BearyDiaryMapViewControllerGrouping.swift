@@ -16,15 +16,23 @@ extension BearyDiaryMapViewController {
     /// 亮空态时状态行文案由空态标题承接，statusLabel 清空，不与空态标题重复。
     func updateMapEmptyState() {
         guard groups.isEmpty, !isLoadingEntries else {
-            tableView.backgroundView = nil
+            if tableView.tableFooterView != nil, tableView.tableFooterView !== loadMoreFooterView {
+                tableView.tableFooterView = nil
+            }
             if groups.isEmpty { statusLabel.text = "" }
             return
         }
         statusLabel.text = ""
         let title = NSLocalizedString(allEntries.isEmpty ? "map.empty.no_entries.title" : "map.empty.no_located.title", comment: "")
-        let emptyView = mapEmptyBackgroundView
+        let emptyView = mapEmptyFooterView
         mapEmptyStateView?.configure(kind: .empty, title: title, subtitle: nil, iconName: "icon_location", actionTitle: nil, mood: .map, onAction: nil)
-        tableView.backgroundView = emptyView
+        // 表尾滚动层：高 220 给 sheet 量高与状态居中（原 backgroundView
+        // 贴表框，contentSize 为 0 还要 sheet 特判撑高，一并去掉）。
+        let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
+        emptyView.frame = CGRect(x: 0, y: 0, width: width, height: 220)
+        if tableView.tableFooterView !== emptyView {
+            tableView.tableFooterView = emptyView
+        }
     }
 
     func regroupAndGeocode() {
@@ -71,7 +79,9 @@ extension BearyDiaryMapViewController {
             centerOnUserLocationIfNeeded(referenceRegion: regionBeforeFirstGeocode)
             return
         }
-        tableView.backgroundView = nil
+        if tableView.tableFooterView != nil, tableView.tableFooterView !== loadMoreFooterView {
+            tableView.tableFooterView = nil
+        }
         var status = NSString.localizedStringWithFormat(NSLocalizedString("map.status_format", comment: "") as NSString, groups.reduce(0) { $0 + $1.count }, groups.count) as String
         if fetchCapped {
             // 触顶明示（审计新一轮 03）：“篇数较多，仅展示最近拉取的

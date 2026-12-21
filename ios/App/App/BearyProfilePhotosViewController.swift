@@ -340,7 +340,7 @@ final class BearyProfilePhotosViewController: UIViewController {
             collectionViewWidthConstraint!,
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: view),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: 16),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
             // D5：占位锚在 collectionView 上（隐藏视图仍参与布局），与真实

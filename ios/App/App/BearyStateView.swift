@@ -80,9 +80,35 @@ enum BearyStateMood {
 
 final class BearyStateView: UIView {
 
-    /// 整页空态光学偏上（Li 2026-12-20 定）：中心上移 96，
-    /// 落在屏高上三分之一一带；评论区等局部空态不走本值，区内居中。
-    static let opticalCenterYOffset: CGFloat = -96
+    /// 整页空态坐上三分之一（Li 2026-12-21 定）：空态中心落在容器
+    /// 高的上三分之一处（容器顶 + 高/3），不再用固定上移量冒充——
+    /// 固定上移在长屏上落点偏低、短屏偏高。评论区等局部空态不走
+    /// 本口径，区内居中。容器须是 target 的祖先（一般即父视图）；
+    /// 返回的中心约束由调用方激活（搜索页按态开关，其余直接激活）。
+    /// 实现走 layout guide：guide 顶贴容器顶、高为容器高三分之一，
+    /// target 中心钉 guide 底边——乘数约束直接乘 centerY 会把容器
+    /// 原点也乘进去，容器不在原点时落点就偏（表尾／滚动栈内必偏）。
+    static func upperThirdCenterYConstraint(for target: UIView, in container: UIView) -> NSLayoutConstraint {
+        return upperThirdCenterYConstraint(for: target, topAnchor: container.topAnchor, heightAnchor: container.heightAnchor, guideOwner: container)
+    }
+
+    /// 同上，锚点版：容器是安全区等 layout guide 时用（guide 挂在
+    /// target 的父视图上，顶／高锚到安全区）。
+    static func upperThirdCenterYConstraint(for target: UIView, topAnchor: NSLayoutYAxisAnchor, heightAnchor: NSLayoutDimension) -> NSLayoutConstraint {
+        return upperThirdCenterYConstraint(for: target, topAnchor: topAnchor, heightAnchor: heightAnchor, guideOwner: target.superview ?? target)
+    }
+
+    private static func upperThirdCenterYConstraint(for target: UIView, topAnchor: NSLayoutYAxisAnchor, heightAnchor: NSLayoutDimension, guideOwner: UIView) -> NSLayoutConstraint {
+        let guide = UILayoutGuide()
+        guideOwner.addLayoutGuide(guide)
+        NSLayoutConstraint.activate([
+            guide.topAnchor.constraint(equalTo: topAnchor),
+            guide.leadingAnchor.constraint(equalTo: guideOwner.leadingAnchor),
+            guide.trailingAnchor.constraint(equalTo: guideOwner.trailingAnchor),
+            guide.heightAnchor.constraint(equalTo: heightAnchor, multiplier: 1.0 / 3.0),
+        ])
+        return target.centerYAnchor.constraint(equalTo: guide.bottomAnchor)
+    }
 
     private let stack = UIStackView()
     private let iconWrap = UIView()
@@ -114,7 +140,7 @@ final class BearyStateView: UIView {
     /// polish-p3-31：错误态播报去重（同一文案重复 configure 不重复播报）。
     private var lastAnnouncedErrorText: String?
     /// configure 时还没挂进 window 的错误文案：挂窗后补播报一次。
-    /// 时间线失败态先 configure 再赋给 tableView.backgroundView，
+    /// 时间线失败态先 configure 再挂进表尾，
     /// configure 当刻 window 为 nil，只靠当刻播报会被整段吞掉。
     private var pendingErrorAnnouncement: String?
 

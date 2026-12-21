@@ -92,14 +92,17 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     /// detent 取 preferredContentSize 高，封顶 88% 容器高；
     /// tableView 自身不滚动，整张 sheet 按内容长）。
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
-        tableView.layoutIfNeeded()
-        var listHeight = tableView.contentSize.height
-        // 空态：0 行时 contentSize 为 0，backgroundView 的统一空态会被压到 0 高；
-        // 给空态留出固定展示高（熊脸 44＋标题＋CTA 约 150，上下留白后取 220），
-        // sheet 不塌成一条缝。
-        if tableView.backgroundView != nil {
-            listHeight = max(listHeight, 220)
+        // 空态表尾宽跟表宽走（旋转／分屏后不留旧宽裁内容）：空态
+        // 表尾高 220 与分页脚部区分，只校它的宽。
+        if let footer = tableView.tableFooterView, footer.frame.height == 220,
+           tableView.bounds.width > 0, footer.frame.width != tableView.bounds.width {
+            footer.frame.size.width = tableView.bounds.width
+            tableView.tableFooterView = footer
         }
+        tableView.layoutIfNeeded()
+        // 空态在表尾滚动层（高 220），contentSize 已含它，sheet
+        // 量高不再特判撑高。
+        let listHeight = tableView.contentSize.height
         // 状态行按实际可用宽（左右各 BearySpace.lg）拟合：compressedSize
         // 不传宽，文案换行时量出的高与实际排版对不上。
         let statusWidth = max(0, view.bounds.width - BearySpace.lg * 2)

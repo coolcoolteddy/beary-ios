@@ -687,6 +687,9 @@ extension BearyTimelineViewController {
             headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
             tableView.tableHeaderView = headerContainer
         }
+        // 表头高变了（月历行数／筛选条／卡片显隐）空态表尾高重算，
+        // 空态中心仍落在表头下方剩余区的上三分之一。
+        resizeTimelineEmptyFooter()
     }
 
     func fittingHeaderHeight() -> CGFloat {

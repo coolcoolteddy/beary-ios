@@ -62,6 +62,7 @@ final class BearyTagEntriesViewController: UIViewController {
     private let skeletonRowCount = 3
 
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let emptyContainer = UIView()
     private let stateLabel = UILabel()
     private var batchSelect: BearyBatchSelectController?
 
@@ -123,13 +124,16 @@ final class BearyTagEntriesViewController: UIViewController {
         stateLabel.textAlignment = .center
         stateLabel.numberOfLines = 0
         stateLabel.isHidden = true
-        view.addSubview(stateLabel)
+        // 空／失败态进表尾滚动层（与时间线同口径）：容器高＝表高，
+        // 中心坐上三分之一，下拉回弹同拍；不再覆盖层贴屏。
+        emptyContainer.backgroundColor = BearyColors.bg
+        emptyContainer.addSubview(stateLabel)
 
-        // 失败态：统一 BearyStateView（屏中居中，与 stateLabel 同位），
+        // 失败态：统一 BearyStateView（与 stateLabel 同位），
         // 重试走组件内描边钮（自带 button trait），不再给 label 挂手势。
         tagStateView.translatesAutoresizingMaskIntoConstraints = false
         tagStateView.isHidden = true
-        view.addSubview(tagStateView)
+        emptyContainer.addSubview(tagStateView)
 
         // iPad 600 列上限（Feed 同款）：宽 ≥821 时 600 居中，≤820 全宽；
         // 上限只在 ≥821 激活，开关在 viewDidLayoutSubviews。
@@ -147,15 +151,15 @@ final class BearyTagEntriesViewController: UIViewController {
             tagColCap,
             tagColWidth,
 
-            stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            stateLabel.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: stateLabel, in: emptyContainer),
+            stateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            stateLabel.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
 
-            tagStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            tagStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            tagStateView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            tagStateView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            tagStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: tagStateView, in: emptyContainer),
+            tagStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            tagStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
 
         loadMoreFooterView.onRetry = { [weak self] in self?.retryLoadMore() }
@@ -215,6 +219,32 @@ final class BearyTagEntriesViewController: UIViewController {
             tagColCapConstraint?.isActive = wantColCap
         }
         verifyLoadMoreFooterPosition()
+        resizeEmptyFooter()
+    }
+
+    /// 空态表尾挂载／高重算：空或失败态在位才挂（高＝表高，中心坐
+    /// 上三分之一）；两态全藏即摘，不留视口高空白。分页脚部与空态
+    /// 表尾互斥（updateLoadMoreFooter 空列表不挂脚部）。
+    private func syncEmptyFooter() {
+        let showEmpty = stateLabel.isHidden == false || tagStateView.isTargetHidden == false
+        if showEmpty {
+            if tableView.tableFooterView !== emptyContainer {
+                tableView.tableFooterView = emptyContainer
+            }
+            resizeEmptyFooter()
+        } else if tableView.tableFooterView === emptyContainer {
+            tableView.tableFooterView = nil
+        }
+    }
+
+    private func resizeEmptyFooter() {
+        guard tableView.tableFooterView === emptyContainer else { return }
+        let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
+        guard width > 0, tableView.bounds.height > 0 else { return }
+        let frame = CGRect(x: 0, y: 0, width: width, height: tableView.bounds.height)
+        guard emptyContainer.frame != frame else { return }
+        emptyContainer.frame = frame
+        tableView.tableFooterView = emptyContainer
     }
 
     /// 翻页脚部位置自检（标签页第 9 项）：脚部须贴在内容底（contentSize 高 − 脚高）；
@@ -334,6 +364,7 @@ final class BearyTagEntriesViewController: UIViewController {
         updateLoadMoreFooter()
         stateLabel.isHidden = true
         tagStateView.isHidden = true
+        syncEmptyFooter()
         // 首屏改骨架屏：大转圈撤掉；只有表里尚无内容（无快照可画）且非静默
         // 刷新时才出 3 行骨架卡，快照已画出／静默刷新不盖真实内容。
         // 纯本地直接显示（Li 2026-12-16）：首屏不出骨架行，
@@ -672,7 +703,10 @@ final class BearyTagEntriesViewController: UIViewController {
         }()
         loadMoreFooterView.setState(state)
         guard state != .hidden else {
-            if tableView.tableFooterView != nil { tableView.tableFooterView = nil }
+            // 空态表尾在位时不摘（空列表脚部本就 hidden，摘了空态就没了）。
+            if tableView.tableFooterView != nil, tableView.tableFooterView !== emptyContainer {
+                tableView.tableFooterView = nil
+            }
             return
         }
         let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
@@ -726,6 +760,7 @@ final class BearyTagEntriesViewController: UIViewController {
             tagStateView.isHidden = true
             stateLabel.isHidden = true
         }
+        syncEmptyFooter()
     }
 
     /// 引用卡点按：只给引用 id，先拉单篇再进详情；拉失败 toast，不进空详情。

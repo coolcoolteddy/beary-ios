@@ -114,13 +114,24 @@ final class BearyPlusBenefitsViewController: UIViewController {
             empty.translatesAutoresizingMaskIntoConstraints = false
             empty.configure(kind: .empty, title: NSLocalizedString("plus.benefits.empty", comment: ""), subtitle: nil, iconName: nil, actionTitle: nil)
             emptyStateView = empty
-            // 空态光学中心（规范 §9 上移 40），不进内容栈顶部。
-            view.addSubview(empty)
+            // 空态进滚动栈 wrap（与时间线同口径）：wrap 高＝视口高－
+            // 底 spacer，中心坐 wrap 上三分之一，下拉同拍；重建时
+            // wrap 随 arranged 行一并摘除（spacer 保留逻辑不变）。
+            let wrap = UIView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            contentStack.insertArrangedSubview(wrap, at: 0)
+            let wrapHeight = wrap.heightAnchor.constraint(
+                equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -BearySpace.xxxl)
+            wrapHeight.priority = UILayoutPriority(999)
+            wrapHeight.isActive = true
+            wrap.addSubview(empty)
             NSLayoutConstraint.activate([
-                empty.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                empty.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-                empty.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-                empty.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+                empty.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                BearyStateView.upperThirdCenterYConstraint(for: empty, in: wrap),
+                empty.leadingAnchor.constraint(greaterThanOrEqualTo: wrap.leadingAnchor, constant: BearySpace.lg),
+                empty.trailingAnchor.constraint(lessThanOrEqualTo: wrap.trailingAnchor, constant: -BearySpace.lg),
+                empty.topAnchor.constraint(greaterThanOrEqualTo: wrap.topAnchor),
+                empty.bottomAnchor.constraint(lessThanOrEqualTo: wrap.bottomAnchor),
             ])
             return
         }

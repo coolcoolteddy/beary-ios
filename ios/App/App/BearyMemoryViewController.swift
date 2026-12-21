@@ -50,8 +50,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             hasManualSelection = false
             showingAll = false
             data = nil
-            emptyContainer.isHidden = true
-            tableView.isHidden = false
+            tableView.tableFooterView = nil
+            tableView.tableHeaderView = headerView
             tableView.reloadData()
         }
         lastAccountId = accountId
@@ -109,6 +109,8 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 tableView.contentOffset = CGPoint(x: 0, y: -top)
             }
         }
+        // 顶距变了空态表尾高同步重算，中心仍在剩余区上三分之一。
+        resizeEmptyFooter()
     }
 
     /// 详情打开时记下该篇相对视口的位置（行顶相对可见区顶）；不在当前列表里时返回 nil。
@@ -356,6 +358,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         sizeHeaderToFit()
+        resizeEmptyFooter()
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -489,16 +492,11 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     }
 
     private func buildEmptyState() {
+        // 空／失败态挂 tableFooterView 进滚动内容（与时间线同口径）：
+        // 下拉回弹同拍、中心坐表头下方剩余区上三分之一；不再整页
+        // 覆盖层贴屏（Li 2026-12-21：回顾空态位置不在上三分之一）。
+        // 容器 frame 由 resizeEmptyFooter 按表高－顶距派，内部走约束。
         emptyContainer.backgroundColor = BearyColors.bg
-        emptyContainer.isHidden = true
-        emptyContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyContainer)
-        NSLayoutConstraint.activate([
-            emptyContainer.topAnchor.constraint(equalTo: view.topAnchor),
-            emptyContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            emptyContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            emptyContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
         emptyStateView.configure(kind: .empty, title: NSLocalizedString("memory.empty", comment: ""), subtitle: nil, iconName: "icon_diary", actionTitle: NSLocalizedString("memory.write", comment: ""), onAction: { [weak self] in self?.onCompose?() })
         emptyStateView.isHidden = true
@@ -517,14 +515,27 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         emptyContainer.addSubview(failureStateView)
         NSLayoutConstraint.activate([
             emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: emptyContainer),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
             failureStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            failureStateView.centerYAnchor.constraint(equalTo: emptyContainer.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: failureStateView, in: emptyContainer),
             failureStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
             failureStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
+    }
+
+    /// 空态表尾高重算：高＝表高－顶距（空态时表头已摘，剩余区即
+    /// 顶距下方整段）；同值 no-op。表未布局时等 viewDidLayoutSubviews。
+    private func resizeEmptyFooter() {
+        guard tableView.tableFooterView === emptyContainer else { return }
+        let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
+        guard width > 0, tableView.bounds.height > 0 else { return }
+        let height = max(tableView.bounds.height - tableView.contentInset.top, 0)
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        guard emptyContainer.frame != frame else { return }
+        emptyContainer.frame = frame
+        tableView.tableFooterView = emptyContainer
     }
 
     /// 首帧骨架（polish-p1-11 预览 B）：结构同真实页——日期行＋大数字卡＋
@@ -648,8 +659,27 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
         }
         let showFailure = loadFailed && hasEntries == false
         let showEmpty = data != nil && hasEntries == false && loadFailed == false && showSkeleton == false
-        BearyMotion.setHidden(hasEntries == false, on: tableView)
-        BearyMotion.setHidden((showEmpty || showFailure) == false, on: emptyContainer)
+        // 空／失败态进表尾滚动层：表恒在位（下拉回弹带空态同拍），
+        // 空态时摘表头（统计卡等不与空态同屏），有内容时挂回表头、
+        // 摘空态表尾。首帧聚合未落定（data 为 nil 且未失败）两边都不挂，
+        // 只留空白不冒充真空。
+        if showEmpty || showFailure {
+            if tableView.tableHeaderView != nil {
+                tableView.tableHeaderView = nil
+            }
+            if tableView.tableFooterView !== emptyContainer {
+                tableView.tableFooterView = emptyContainer
+            }
+            resizeEmptyFooter()
+        } else {
+            if tableView.tableFooterView === emptyContainer {
+                tableView.tableFooterView = nil
+            }
+            if hasEntries, tableView.tableHeaderView == nil {
+                tableView.tableHeaderView = headerView
+                sizeHeaderToFit()
+            }
+        }
         // 空/失败同位互换不重叠：进场态淡入时退场态先瞬藏，
         // 不双态同屏淡入淡出 0.2s（骨架与容器同理只留一主角，
         // 骨架退场由 setHidden 淡出、空态在其下淡入）。
