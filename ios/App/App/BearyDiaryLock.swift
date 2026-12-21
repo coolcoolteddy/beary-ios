@@ -436,12 +436,15 @@ enum BearyDiaryLock {
 /// 上锁卡片的泡泡遮罩：去掉深灰长条底与模糊盖法，泡泡直接落在
 /// 页面底色上；上锁态根本不渲染原文原图（cell 侧标题正文不赋文本、
 /// 图片不加载、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
-/// 泡泡很密档（满行约 38 点），大小错落、透明度分层、词间留空、
-/// 基线微抖；行长按内容字数分档（见 bubbleFraction），地址单独
-/// 短档只给短截；图片区大一号半透明彩点散布不描轮廓。
-/// 2026-12-17 三方打磨：大小三角分布、透明度大小负相关、词簇预排
-/// 等比落点、基线平滑起伏、图片区更疏更淡、呼吸去缩放。
-/// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
+/// 细密泡泡档（2026-12-21 Li 定 v2 预览）：文字每行由 12 排
+/// 0.4–0.8pt 小泡泡组成、词簇留空，图片区约 2pt 步距的
+/// 0.6–1.4pt 彩色小泡泡加微粉点散布，不描轮廓、不加载原图；
+/// 只有泡泡、没有星星。行长按内容字数分档（见 bubbleFraction），
+/// 地址单独短档只给短截。防摩尔纹：落点全程抖动（步距／行距／
+/// 位置／大小／透明度逐颗随机、随机缺颗），不排规则网格；
+/// 按屏幕原生倍率渲染，动效只动 opacity 不漂移不变形，
+/// 避免细点阵与像素格干涉出条纹。
+/// 泡泡离屏画成 3 张静态图错相位明暗（剧透遮罩式忽明忽暗），
 /// 离屏／退后台／低电量／减动效冻结为静态泡泡。
 final class BearyDiaryLockBlurView: UIView {
 
@@ -488,21 +491,20 @@ final class BearyDiaryLockBlurView: UIView {
             }
         }
 
-        /// 微动：3 组圆点错相位呼吸（透明度 0.92↔1、微漂 ±0.5pt，
-        /// 不缩放防重采样发脏），周期互质防机械同步；只动
-        /// transform／opacity，静态图不重绘。停时摘动画回终值，
-        /// 圆点原地静止不消失。
+        /// 微动：3 组泡泡错相位明暗（透明度 0.58↔1，剧透遮罩式
+        /// 忽明忽暗、轻飘），周期互质防机械同步；只动 opacity，
+        /// 不漂移不缩放——细点阵一动就与像素格干涉出摩尔纹。
+        /// 停时摘动画回终值，泡泡原地静止不消失。
         func startDrift(phase: TimeInterval) {
             driftPhase = phase
             guard !drifting else { return }
             drifting = true
-            let periods: [TimeInterval] = [5.5, 7.0, 8.5]
-            let drifts: [(CGFloat, CGFloat)] = [(0.5, 0.3), (-0.4, 0.5), (0.3, -0.5)]
+            let periods: [TimeInterval] = [2.7, 3.5, 4.3]
             for (index, layer) in dotLayers.enumerated() {
                 let period = periods[index]
                 let begin = CACurrentMediaTime() - phase - Double(index) * 1.37
                 let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = 0.92
+                fade.fromValue = 0.58
                 fade.toValue = 1
                 fade.duration = period / 2
                 fade.autoreverses = true
@@ -510,16 +512,6 @@ final class BearyDiaryLockBlurView: UIView {
                 fade.beginTime = begin
                 fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 layer.add(fade, forKey: "dotBreath")
-                let move = CABasicAnimation(keyPath: "transform")
-                move.fromValue = CATransform3DMakeTranslation(-drifts[index].0, -drifts[index].1, 0)
-                move.toValue = CATransform3DMakeTranslation(
-                    drifts[index].0, drifts[index].1, 0)
-                move.duration = period / 2
-                move.autoreverses = true
-                move.repeatCount = .infinity
-                move.beginTime = begin
-                move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                layer.add(move, forKey: "dotDrift")
             }
         }
 
@@ -688,102 +680,120 @@ final class BearyDiaryLockBlurView: UIView {
             return cached
         }
         var rng = DotRandom(state: seed | 1)
-        // 先算全部圆点（中心／直径／颜色），再分组落图。
-        var dots: [(center: CGPoint, diameter: CGFloat, color: UIColor)] = []
+        // 先算全部泡泡（中心／直径／颜色桶），再分组落图。
+        // 颜色按透明度分 6 档入桶，落图时同桶拼一条路径一次填充，
+        // 上万颗细泡泡也不逐颗 setFillColor。
+        var dots: [(center: CGPoint, diameter: CGFloat, bucket: Int)] = []
+        var bucketColors: [Int: UIColor] = [:]
+        func alphaBucket(_ alpha: CGFloat) -> Int {
+            min(5, max(0, Int(alpha * 6)))
+        }
+        func quantized(_ alpha: CGFloat) -> CGFloat {
+            (CGFloat(alphaBucket(alpha)) + 0.5) / 6
+        }
         // 暖墨／暖白走 BearyColors 锁屏美术 token，色值不变。
         let ink = BearyColors.lockMaskInk(dark: dark)
         switch kind {
         case .text, .meta:
-            // 很密档：满行约 38 点，行长按 fractions 分档，短行等比减点；
-            // 大小错落、透明度分层、词间留空、基线微抖。
+            // 细密档：每行 12 排小泡泡（meta 8 排）组成一行字带，
+            // 词簇留空；步距／位置／大小／透明度逐颗随机、随机缺颗，
+            // 不排规则网格防摩尔纹。行长按 fractions 分档。
             let meta = kind == .meta
             let rows: [CGFloat] = fractions.isEmpty
                 ? Array(repeating: 0.95, count: max(1, Int(size.height / (meta ? 14 : 24))))
                 : fractions
             let pitch = size.height / CGFloat(max(1, rows.count))
+            let subRows = meta ? 8 : 12
             for (row, fraction) in rows.enumerated() {
                 let titleRow = titleFirstRow && row == 0
-                let y = pitch * (CGFloat(row) + 0.5)
-                // 右缘留白：满行比例可达 1，行宽按可用宽（左右各留 4）
-                // 算，末点半径＋漂移不贴边被图幅裁掉（Li 截图右边截断）。
-                let rowWidth = max(12, (size.width - 8) * min(1, max(0.08, fraction)))
-                let count = max(3, Int((38 * fraction).rounded()))
-                // 词簇预排：3–6 点一簇、簇间空 7–11，先算总宽再等比
-                // 缩放落点，行尾不挤压堆叠（旧版逐点重掷取模定空位）。
-                var clusters: [Int] = []
-                var left = count
-                while left > 0 {
-                    let c = min(left, min(6, 3 + Int(rng.next() * 4)))
-                    clusters.append(c)
-                    left -= c
-                }
-                let gaps = (0..<max(0, clusters.count - 1)).map { _ in rng.range(7, 11) }
-                let step0: CGFloat = 9
-                let scale = rowWidth / (CGFloat(count) * step0 + gaps.reduce(0, +))
-                let step = step0 * scale
-                let phase = rng.range(0, 6.28)
-                var x = 4 + step * 0.5
-                var index = 0
-                for (clusterIndex, clusterCount) in clusters.enumerated() {
-                    for _ in 0..<clusterCount {
-                        // 大小三角分布居中；透明度与大小负相关
-                        // （大点淡、小点浓），墨量均匀不结块。
-                        var diameter = titleRow ? rng.triangular(4.8, 6.6, mode: 5.6)
-                            : meta ? rng.triangular(2.6, 3.8, mode: 3.2)
-                            : rng.triangular(3.2, 5.6, mode: 4.4)
-                        var alpha = (meta ? 0.46 - (diameter - 2.6) * 0.07
-                                     : 0.60 - (diameter - 3.2) * 0.085)
-                            + rng.range(-0.045, 0.045)
-                        if dark { alpha *= 0.88 }
-                        // 行尾三点渐收（径与透明度同收）。
-                        let remain = count - index
-                        if remain <= 3 {
-                            let taper: CGFloat = [0.55, 0.72, 0.86][remain - 1]
-                            diameter *= 0.75 + 0.25 * taper
-                            alpha *= taper
+                let centerY = pitch * (CGFloat(row) + 0.5)
+                // 字带高约占行高六成，排距随行高收放不溢出行界。
+                let spread = min(titleRow ? 1.25 : 1.12,
+                                 pitch * 0.62 / CGFloat(max(1, subRows - 1)))
+                // 右缘留白：满行比例可达 1，行宽按可用宽（左右各留 4）算。
+                let rowEnd = 4 + max(12, (size.width - 8) * min(1, max(0.08, fraction)))
+                var x: CGFloat = 4
+                while x < rowEnd - 6 {
+                    let clusterWidth = min(rng.range(26, 62), rowEnd - x)
+                    var cx = x
+                    while cx < x + clusterWidth {
+                        for sub in 0..<subRows {
+                            if rng.next() < 0.30 { continue }
+                            let diameter = rng.triangular(0.38, 0.75, mode: 0.52)
+                                * (titleRow ? 1.18 : meta ? 0.92 : 1)
+                            var alpha = rng.range(0.24, 0.52)
+                            if dark { alpha *= 0.9 }
+                            let bucket = alphaBucket(alpha)
+                            bucketColors[bucket] = ink.withAlphaComponent(quantized(alpha))
+                            dots.append((CGPoint(
+                                x: cx + rng.range(-0.22, 0.22),
+                                y: centerY + (CGFloat(sub) - CGFloat(subRows - 1) / 2) * spread
+                                    + rng.range(-0.28, 0.28)),
+                                diameter, bucket))
                         }
-                        alpha = min(0.75, max(0.08, alpha))
-                        // 基线平滑起伏 ±0.7＋微噪，横向抖 ±0.8。
-                        let cx = x + rng.range(-0.8, 0.8)
-                        let cy = y + sin(phase + CGFloat(index) * 0.55) * 0.7
-                            + rng.range(-0.45, 0.45)
-                        dots.append((CGPoint(x: cx, y: cy),
-                                     diameter, ink.withAlphaComponent(alpha)))
-                        x += step
-                        index += 1
+                        cx += rng.range(1.05, 1.4)
                     }
-                    if clusterIndex < gaps.count { x += gaps[clusterIndex] * scale }
+                    x += clusterWidth + rng.range(9, 17)
                 }
             }
         case .image:
-            // 降饱和暖色板，半透明散布在页面底色上。
+            // 降饱和暖色板细泡泡＋微粉点，半透明散布在页面底色上；
+            // 步距逐格随机、位置抖 ±0.72、随机缺颗，不排规则网格
+            // 防摩尔纹。区域逐图传入，图间空隙不产泡泡；四角按
+            // 圆角 12 裁掉，泡泡不溢出图外。
             let palette = BearyColors.lockMaskPalette
-            // 更疏更淡：pitch 22 错行，径三角 7–14 封顶，alpha 与径负相关。
-            let imagePitch: CGFloat = 22
-            var gy = imagePitch / 2
-            var imageRow = 0
-            while gy < size.height - 4 {
-                var gx = imagePitch / 2 + (imageRow % 2 == 1 ? imagePitch / 2 : 0)
-                while gx < size.width - 4 {
-                    let diameter = rng.triangular(7, 14, mode: 10)
-                    let color = palette[Int(rng.next() * CGFloat(palette.count)) % palette.count]
-                    let alpha = min(0.48, max(0.28,
-                        0.50 - (diameter - 7) * 0.022 + rng.range(-0.04, 0.04)))
-                    dots.append((CGPoint(x: min(size.width - diameter / 2 - 1,
-                                                max(diameter / 2 + 1, gx + rng.range(-5, 5))),
-                                         y: gy + rng.range(-5, 5)),
-                                 diameter,
-                                 color.withAlphaComponent(alpha)))
-                    gx += imagePitch
+            func insideRounded(_ point: CGPoint) -> Bool {
+                let radius: CGFloat = 12
+                let inset: CGFloat = 1.5
+                guard point.x >= inset, point.y >= inset,
+                      point.x <= size.width - inset,
+                      point.y <= size.height - inset else { return false }
+                let cornerX = point.x < radius ? radius
+                    : point.x > size.width - radius ? size.width - radius : point.x
+                let cornerY = point.y < radius ? radius
+                    : point.y > size.height - radius ? size.height - radius : point.y
+                let dx = point.x - cornerX
+                let dy = point.y - cornerY
+                return dx * dx + dy * dy <= (radius - inset) * (radius - inset)
+            }
+            var gy: CGFloat = rng.range(1.2, 2.2)
+            while gy < size.height - 1 {
+                var gx: CGFloat = rng.range(1.2, 2.2)
+                while gx < size.width - 1 {
+                    if rng.next() >= 0.12 {
+                        let center = CGPoint(x: gx + rng.range(-0.72, 0.72),
+                                             y: gy + rng.range(-0.72, 0.72))
+                        if insideRounded(center) {
+                            let colorIndex = Int(rng.next() * CGFloat(palette.count)) % palette.count
+                            let alpha = rng.range(0.30, 0.58)
+                            let bucket = colorIndex * 6 + alphaBucket(alpha)
+                            bucketColors[bucket] = palette[colorIndex]
+                                .withAlphaComponent(quantized(alpha))
+                            dots.append((center,
+                                         rng.triangular(0.58, 1.35, mode: 0.9), bucket))
+                        }
+                    }
+                    if rng.next() < 0.45 {
+                        let center = CGPoint(x: gx + rng.range(-0.8, 0.8),
+                                             y: gy + rng.range(-0.8, 0.8))
+                        if insideRounded(center) {
+                            let alpha = rng.range(0.16, 0.36)
+                            let bucket = palette.count * 6 + alphaBucket(alpha)
+                            bucketColors[bucket] = ink.withAlphaComponent(quantized(alpha))
+                            dots.append((center, rng.range(0.25, 0.48), bucket))
+                        }
+                    }
+                    gx += rng.range(1.85, 2.35)
                 }
-                gy += imagePitch * 0.92
-                imageRow += 1
+                gy += rng.range(1.85, 2.35)
             }
         }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
+        // 原生倍率渲染：细泡泡在 3x 屏上不被 2x 图放大重采样，
+        // 是防摩尔纹／发糊的一环。
+        format.scale = max(2, UIScreen.main.scale)
         format.opaque = false
-        var groups: [[(center: CGPoint, diameter: CGFloat, color: UIColor)]] = [[], [], []]
+        var groups: [[(center: CGPoint, diameter: CGFloat, bucket: Int)]] = [[], [], []]
         for dot in dots {
             groups[Int(rng.next() * 3) % 3].append(dot)
         }
@@ -792,20 +802,28 @@ final class BearyDiaryLockBlurView: UIView {
                 let cg = ctx.cgContext
                 // 形状种子按组错开，三组不共用同一抖动序列。
                 var shapeRng = DotRandom(state: seed &+ 97 &+ UInt64(groupIndex) &* 131)
+                var paths: [Int: CGMutablePath] = [:]
                 for dot in group {
                     // 边缘微不规则：宽高比抖动，无描边无高光。
                     let w = dot.diameter * shapeRng.range(0.92, 1.08)
                     let h = dot.diameter * shapeRng.range(0.92, 1.08)
-                    cg.setFillColor(dot.color.cgColor)
-                    cg.fillEllipse(in: CGRect(x: dot.center.x - w / 2,
-                                              y: dot.center.y - h / 2,
-                                              width: w, height: h))
+                    let path = paths[dot.bucket] ?? CGMutablePath()
+                    path.addEllipse(in: CGRect(x: dot.center.x - w / 2,
+                                               y: dot.center.y - h / 2,
+                                               width: w, height: h))
+                    paths[dot.bucket] = path
+                }
+                for (bucket, path) in paths {
+                    guard let color = bucketColors[bucket] else { continue }
+                    cg.setFillColor(color.cgColor)
+                    cg.addPath(path)
+                    cg.fillPath()
                 }
             }
         }
         dotImageCache[cacheKey] = images
         dotImageCacheOrder.append(cacheKey)
-        let estimatedBytes = Int(size.width * size.height) * 4 * images.count
+        let estimatedBytes = Int(size.width * size.height * format.scale * format.scale) * 4 * images.count
         dotImageCacheBytes[cacheKey] = estimatedBytes
         dotImageCacheTotalBytes += estimatedBytes
         while dotImageCacheOrder.count > 60
