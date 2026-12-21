@@ -224,8 +224,11 @@ final class BearyMineSearchIndex {
         var skipped = 0
         var ftsOffset = 0
         while results.count < pageSize {
-            sqlite3_bind_int(stmt, Int32(offsetParam), Int32(ftsOffset))
+            // 先 reset 再 bind：step 到 DONE 后未 reset 就 bind 会得
+            // SQLITE_MISUSE、offset 绑不上，下一轮重查同一页——命中
+            // 不足一页时死循环堵死串行队列，搜索恒无结果（2026-12-21）。
             sqlite3_reset(stmt)
+            sqlite3_bind_int(stmt, Int32(offsetParam), Int32(ftsOffset))
             var pageIds: [String] = []
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let text = sqlite3_column_text(stmt, 0) else { continue }
