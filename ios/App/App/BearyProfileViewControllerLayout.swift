@@ -147,7 +147,7 @@ extension BearyProfileViewController {
         reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: columnWidth, height: titleHeight)
         totalHeight += 8 + titleHeight + 16
         if !modulesEmptyStateView.isTargetHidden {
-            // 整页空态：标题下光学中心区只放空态，照片墙与地图行不进页。
+            // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。
             let emptyHeight: CGFloat = 320
             moduleContentView.addSubview(modulesEmptyStateView)
             let emptyFittingHeight = modulesEmptyStateView.systemLayoutSizeFitting(
@@ -156,13 +156,13 @@ extension BearyProfileViewController {
                 verticalFittingPriority: .fittingSizeLevel
             ).height
             // 约束居中（Li 2026-12-16：手设 frame 与 TAMIC=false 打架，
-            // 空态歪着）：横向与内容列同宽居中，纵向光学中心。
+            // 空态歪着）：横向与内容列同宽居中，纵向坐预留区上三分之一。
             NSLayoutConstraint.activate([
                 modulesEmptyStateView.centerXAnchor.constraint(equalTo: moduleContentView.centerXAnchor),
                 modulesEmptyStateView.widthAnchor.constraint(equalToConstant: columnWidth),
                 modulesEmptyStateView.topAnchor.constraint(
                     equalTo: moduleContentView.topAnchor,
-                    constant: totalHeight + max((emptyHeight - emptyFittingHeight) / 2 + BearyStateView.opticalCenterYOffset, 0)),
+                    constant: totalHeight + max(emptyHeight / 3 - emptyFittingHeight / 2, 0)),
             ])
             totalHeight += emptyHeight
             moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)

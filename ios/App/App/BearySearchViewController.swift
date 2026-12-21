@@ -212,8 +212,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     // 状态区：网页 .addr-state——容器 padding 28/20/20；圆 54、图标 25、标题 15、副文案 12。
     let stateWrap = UIView()
     let stateStack = UIStackView()
-    /// 无结果空态光学居中（Li 2026-12-20 批准预览）：仅无结果态激活
-    /// 视口高＋中心约束，其余态（初始／加载）仍贴顶 28／底 20 原样。
+    /// 无结果空态上三分之一（Li 2026-12-21 定）：仅无结果态激活
+    /// 视口高＋上三分之一中心约束，其余态（初始／加载）仍贴顶 28／底 20 原样。
     var stateStackTopConstraint: NSLayoutConstraint?
     var stateStackBottomConstraint: NSLayoutConstraint?
     var stateStackCenterYConstraint: NSLayoutConstraint?

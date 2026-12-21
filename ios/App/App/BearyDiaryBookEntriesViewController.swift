@@ -62,6 +62,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     private let headerCountLabel = UILabel()
     private var headerCollapsedConstraint: NSLayoutConstraint?
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let emptyContainer = UIView()
     private let stateLabel = UILabel()
     private var batchSelect: BearyBatchSelectController?
 
@@ -110,7 +111,10 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         stateLabel.textAlignment = .center
         stateLabel.numberOfLines = 0
         stateLabel.isHidden = true
-        view.addSubview(stateLabel)
+        // 空态进表尾滚动层（与时间线同口径）：容器高＝表高，中心坐
+        // 上三分之一，下拉回弹同拍；不再覆盖层居中贴屏。
+        emptyContainer.backgroundColor = BearyColors.bg
+        emptyContainer.addSubview(stateLabel)
         let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
         colWidth.priority = .defaultHigh
         let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
@@ -123,10 +127,10 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             colCap,
             colWidth,
-            stateLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            stateLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-            stateLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            stateLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            stateLabel.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: stateLabel, in: emptyContainer),
+            stateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            stateLabel.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
         reload()
         installBatchSelect()
@@ -155,6 +159,18 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         if colCapConstraint?.isActive != wantColCap {
             colCapConstraint?.isActive = wantColCap
         }
+        resizeEmptyFooter()
+    }
+
+    /// 空态表尾高重算（高＝表高）；同值 no-op。
+    private func resizeEmptyFooter() {
+        guard tableView.tableFooterView === emptyContainer else { return }
+        let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
+        guard width > 0, tableView.bounds.height > 0 else { return }
+        let frame = CGRect(x: 0, y: 0, width: width, height: tableView.bounds.height)
+        guard emptyContainer.frame != frame else { return }
+        emptyContainer.frame = frame
+        tableView.tableFooterView = emptyContainer
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -296,8 +312,15 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
                 stateLabel.text = NSLocalizedString("books.empty_entries", comment: "")
             }
             stateLabel.isHidden = false
+            if tableView.tableFooterView !== emptyContainer {
+                tableView.tableFooterView = emptyContainer
+            }
+            resizeEmptyFooter()
         } else {
             stateLabel.isHidden = true
+            if tableView.tableFooterView === emptyContainer {
+                tableView.tableFooterView = nil
+            }
         }
     }
 

@@ -230,11 +230,20 @@ extension BearySearchViewController {
         errorStateView.translatesAutoresizingMaskIntoConstraints = false
         errorStateView.configure(kind: .error, title: NSLocalizedString("search.failed_title", comment: ""), subtitle: nil, iconName: "icon_search", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryTapped() })
         errorStateWrap.addSubview(errorStateView)
+        // 失败态与无结果空态同口径：wrap 撑满视口（减内容顶 4＋顶栏
+        // 占位 60，与 stateWrap 同值），中心坐 wrap 上三分之一，
+        // 不再贴顶 28 堆在搜索框下。wrap 隐藏时栈自动塌掉。
+        let errorWrapHeight = errorStateWrap.heightAnchor.constraint(
+            equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -64)
+        errorWrapHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            errorStateView.topAnchor.constraint(equalTo: errorStateWrap.topAnchor, constant: 28),
-            errorStateView.leadingAnchor.constraint(equalTo: errorStateWrap.leadingAnchor, constant: 20),
-            errorStateView.trailingAnchor.constraint(equalTo: errorStateWrap.trailingAnchor, constant: -20),
-            errorStateView.bottomAnchor.constraint(equalTo: errorStateWrap.bottomAnchor, constant: -20),
+            errorWrapHeight,
+            errorStateView.centerXAnchor.constraint(equalTo: errorStateWrap.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: errorStateView, in: errorStateWrap),
+            errorStateView.leadingAnchor.constraint(greaterThanOrEqualTo: errorStateWrap.leadingAnchor, constant: 20),
+            errorStateView.trailingAnchor.constraint(lessThanOrEqualTo: errorStateWrap.trailingAnchor, constant: -20),
+            errorStateView.topAnchor.constraint(greaterThanOrEqualTo: errorStateWrap.topAnchor, constant: 28),
+            errorStateView.bottomAnchor.constraint(lessThanOrEqualTo: errorStateWrap.bottomAnchor, constant: -20),
         ])
 
         // Q9 最近搜索区：标题 + 本机记录行（行高 44、圆角 14 卡片口径）；
@@ -367,13 +376,11 @@ extension BearySearchViewController {
             stateRingView.widthAnchor.constraint(equalToConstant: 28),
             stateRingView.heightAnchor.constraint(equalToConstant: 28),
         ])
-        // 无结果空态光学居中约束组（showState 按态切换，见声明处注释）：
-        // wrap 高＝视口高减内容顶 4＋顶栏占位 60，栈中心再上移整页
-        // 空态同款 opticalCenterYOffset（-40）。
+        // 无结果空态上三分之一约束组（showState 按态切换，见声明处注释）：
+        // wrap 高＝视口高减内容顶 4＋顶栏占位 60，栈中心坐 wrap 上三分之一。
         stateStackTopConstraint = stateStack.topAnchor.constraint(equalTo: stateWrap.topAnchor, constant: 28)
         stateStackBottomConstraint = stateStack.bottomAnchor.constraint(equalTo: stateWrap.bottomAnchor, constant: -20)
-        stateStackCenterYConstraint = stateStack.centerYAnchor.constraint(
-            equalTo: stateWrap.centerYAnchor, constant: BearyStateView.opticalCenterYOffset)
+        stateStackCenterYConstraint = BearyStateView.upperThirdCenterYConstraint(for: stateStack, in: stateWrap)
         stateWrapViewportHeightConstraint = stateWrap.heightAnchor.constraint(
             equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -64)
         // 999：小屏大字号栈高超视口时让位上下边距不等式，内容可滚动看全。

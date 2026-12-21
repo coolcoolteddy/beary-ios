@@ -85,15 +85,16 @@ extension BearyDetailViewController {
     func buildPlaceholderState() {
         placeholderStateView.translatesAutoresizingMaskIntoConstraints = false
         placeholderStateView.isHidden = true
-        // 占位不进右列：整页居中只显一句（mock 私密占位屏同款）。
-        // 审计 P1-2：左右各留至少 24pt 边界、多行居中，锚在安全区内居中；
+        // 占位不进右列：整页只显一句（mock 私密占位屏同款），中心坐
+        // 安全区上三分之一（整页空态口径）。
+        // 审计 P1-2：左右各留至少 24pt 边界、多行居中；
         // BearyStateView 副文案本身多行居中（numberOfLines = 0）。
         // 失败态与占位共用本视图布局，一并受益，不另起一套。
         view.addSubview(placeholderStateView)
         let safeArea = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             placeholderStateView.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
-            placeholderStateView.centerYAnchor.constraint(equalTo: safeArea.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: placeholderStateView, topAnchor: safeArea.topAnchor, heightAnchor: safeArea.heightAnchor),
             placeholderStateView.leadingAnchor.constraint(greaterThanOrEqualTo: safeArea.leadingAnchor, constant: 24),
             placeholderStateView.trailingAnchor.constraint(lessThanOrEqualTo: safeArea.trailingAnchor, constant: -24),
         ])
@@ -240,7 +241,7 @@ extension BearyDetailViewController {
         }
         // G7 失败态统一：无内容可留时不再只弹 4 秒即消失的 toast，改页内
         // BearyStateView 错误态＋重试钮（与各页失败态同一套）；占位视图
-        // 本就是屏中居中布局（见 buildPlaceholderState），与占位共用。
+        // 本就是上三分之一布局（见 buildPlaceholderState），与占位共用。
         placeholderStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_wifi_off", actionTitle: NSLocalizedString("common.retry", comment: ""), onAction: { [weak self] in self?.retryFetchDetail() })
         setContentVisible(false)
         placeholderStateView.isHidden = false

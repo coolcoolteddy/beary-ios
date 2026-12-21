@@ -132,13 +132,10 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
     /// 没法直接复用；此处按真实回收站行结构拼骨架行，扫光走共享
     /// BearySkeletonShimmerView（搜索／回收站骨架行同款口径）。
     let skeletonStack = UIStackView()
-    // 空态走 BearyStateView（contentStack 的 arranged subview）。
+    // 空／失败／登录态共用滚动栈 wrap（stateWrap 撑满视口剩余高，
+    // 中心坐上三分之一，下拉回弹与头行同拍；不再覆盖层贴屏）。
+    let stateWrap = UIView()
     let emptyStateView = BearyStateView()
-    // B-G14: trash empty-state 40pt top pad (web trashEmptyHtml padding-top:40).
-    // B 批示范接入：失败态改走统一 BearyStateView（错误重试态），失败文案与重试动作不变；
-    // 空态已走 BearyStateView（本批）；登录态 loginWrap 不动；Feed/Profile 各页的接入留给卡片线。
-    // 失败块屏中居中：不进 contentStack（栈内位置随头行／列表走、不在屏中），
-    // 改直接挂 view、centerX／centerY 对齐（地图页失败页同款）。
     let failureStateView = BearyStateView()
     /// 翻页加载脚部（广场同款 BearyLoadMoreFooterView）：翻页请求在途时亮
     /// 三个跳动点；失败仍走现有的 loadMoreRetryWrap 重试钮，不用脚部 failed 态；

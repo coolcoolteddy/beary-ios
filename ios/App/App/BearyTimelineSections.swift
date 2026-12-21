@@ -179,7 +179,9 @@ extension BearyTimelineViewController {
     /// 展示审计 G1-12／G1-13／G1-14：副标题可选（nil 即隐藏，见 BearyStateView.configure）。
     func emptyView(title: String, subtitle: String?, actionTitle: String?, action: (() -> Void)?, iconName: String = "icon_tray", kind: BearyStateKind = .empty, mood: BearyStateMood = .none) -> UIView {
         // 空／失败／登录态统一走 BearyStateView（56 圆图标＋15 semibold 标题＋13 副文案＋常规描边动作钮）；
-        // 背景视图居中承载（此前 bespoke 栈顶距 40，统一后居中；动作闭包直通 onAction，不再经 emptyActionHandler 中转）。
+        // 容器挂 tableFooterView 进滚动内容（与表头月历同层，下拉回弹同拍），
+        // 空态中心坐容器高上三分之一（容器高＝表高－表头高－顶距，见
+        // resizeTimelineEmptyFooter）；动作闭包直通 onAction。
         let container = UIView()
         container.backgroundColor = BearyColors.bg
         let stateView = BearyStateView()
@@ -188,89 +190,136 @@ extension BearyTimelineViewController {
         container.addSubview(stateView)
         NSLayoutConstraint.activate([
             stateView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stateView.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
+            BearyStateView.upperThirdCenterYConstraint(for: stateView, in: container),
             stateView.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: BearySpace.lg),
             stateView.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -BearySpace.lg),
         ])
         return container
     }
 
+    /// 空态表尾高重算：高＝表高－表头高－顶距（顶距含安全区与同步条
+    /// 占位），再减空分区组头高（非今天空日的当日面板标题行）——
+    /// 空态中心即落在表头下方剩余可见区的上三分之一。布局落定、
+    /// 表头高变化、顶距／同步条占位变化时调用；同值 no-op 防布局环。
+    /// 表宽未就绪时先按 view 宽占位，宽落定后 viewDidLayoutSubviews 再算。
+    func resizeTimelineEmptyFooter() {
+        guard let emptyFooter = timelineEmptyFooterView else { return }
+        let width = tableView.bounds.width > 0 ? tableView.bounds.width : view.bounds.width
+        guard width > 0, tableView.bounds.height > 0 else { return }
+        var sectionHeaderHeight: CGFloat = 0
+        if tableView.numberOfSections == currentSections().count {
+            for section in 0..<tableView.numberOfSections {
+                sectionHeaderHeight += tableView.rectForHeader(inSection: section).height
+            }
+        }
+        let height = max(tableView.bounds.height - headerContainer.frame.height
+                         - tableView.contentInset.top - sectionHeaderHeight, 0)
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        guard emptyFooter.frame != frame || tableView.tableFooterView !== emptyFooter else { return }
+        emptyFooter.frame = frame
+        tableView.tableFooterView = emptyFooter
+    }
+
     func updateChrome() {
-        // 旧背景快照：骨架→失败/空态、空态→有行时 crossfade 退场，
-        // 不硬切（旧写法骨架失败直接被空态顶掉、空态消失瞬摘）。
-        let oldBackground = tableView.backgroundView
-        let oldBackgroundKind = lastChromeBackgroundKind
-        // TL-7：当日面板的加载/失败/空态只反映在面板表头里，不再用整表背景空态
-        // 覆盖时间线；背景空态只在时间线与当日面板双双无行时出现。
+        // 旧空态快照：空态→有行、种类互换时 crossfade 退场，不硬切。
+        let oldEmptyFooter = timelineEmptyFooterView
+        let oldEmptyKind = lastChromeEmptyKind
+        // TL-7：当日面板的加载/失败/空态只反映在面板表头里，不再用整表空态
+        // 覆盖时间线；整表空态只在时间线与当日面板双双无行时出现。
         let sections = currentSections()
         let hasRows = sections.contains { !$0.entries.isEmpty }
         // 本地免登：从未登录过时 401 不是登录墙——不显登录空态；会话过期
         //（保管库仍有账号）时保留登录空态。
         let isLoginEmpty = (timelineState == .failed && timelineUnauthorized && timelineEntries.isEmpty && SessionManager.shared.hasPriorSession)
-        var newBackgroundKind = "none"
+        var newEmptyKind = "none"
+        var newEmptySignature = "none"
+        var makeEmptyFooter: (() -> UIView)?
         if (timelineState == .loading || identityPendingFirstLoad) && timelineEntries.isEmpty && !hasRows {
             // 双图标互斥（另一向）：自定义下拉刷新进行中由 pullView 图标独占
-            // 指示，此时即使另有重载把表行清掉、首屏加载分支成立，背景加载
-            // spinner 也不得再挂——否则刷新中同时出现下拉图标与背景 spinner
+            // 指示，此时即使另有重载把表行清掉、首屏加载分支成立，加载
+            // spinner 也不得再挂——否则刷新中同时出现下拉图标与 spinner
             // （空表下拉刷新必复现：下拉进入后 loadTimelineFirstPage 置
-            // .loading 即走本分支）。这是挂载级禁用（backgroundView 置 nil），
-            // 不是把背景 spinner 移出可视区。
+            // .loading 即走本分支）。这是挂载级禁用（空态表尾摘掉），
+            // 不是把 spinner 移出可视区。
             // 纯本地直接显示（Li 2026-12-16）：首屏加载不出骨架屏，
-            // 本地数据回来直接画行；加载中背景留空。
-            tableView.backgroundView = nil
-            newBackgroundKind = "none"
+            // 本地数据回来直接画行；加载中留空。
+            newEmptyKind = "none"
         } else if timelineState == .failed && timelineEntries.isEmpty && !hasRows {
             if isLoginEmpty {
-                tableView.backgroundView = emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
-                    self?.onRequireLogin?()
-                }, iconName: "icon_calendar", kind: .login)
-                newBackgroundKind = "login"
+                makeEmptyFooter = { [weak self] in
+                    self?.emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
+                        self?.onRequireLogin?()
+                    }, iconName: "icon_calendar", kind: .login) ?? UIView()
+                }
+                newEmptyKind = "login"
+                newEmptySignature = "login"
             } else if !SessionManager.shared.isLoggedIn && !SessionManager.shared.hasPriorSession {
                 // 本地免登：从未登录过时首屏 401 只是无会话——不显“加载失败”，
                 // 走正常空态（写一篇），与 .loaded 空态同款。
-                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline)
-                newBackgroundKind = "empty"
+                makeEmptyFooter = { [weak self] in
+                    self?.emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline) ?? UIView()
+                }
+                newEmptyKind = "empty"
+                newEmptySignature = "empty"
             } else {
                 // W10：加载失败空态副标题为「检查网络连接后重试」（G1-12：标题已说“加载失败”，副标题不再逐字重复）。
                 // 错误分流：只有真网络错误才说检查网络、配 wifi 图标；服务器／
                 // 解析等其余失败说服务器出错、配刷新图标，不误导用户查网络。
                 let isNetworkFailure = timelineFailureIsNetwork
-                tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString(isNetworkFailure ? "timeline.load_failed_retry" : "timeline.load_failed_server_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
-                    self?.reloadTimeline()
-                }, iconName: isNetworkFailure ? "icon_wifi_off" : "icon_refresh", kind: .error)
-                newBackgroundKind = "failed"
+                makeEmptyFooter = { [weak self] in
+                    self?.emptyView(title: NSLocalizedString("timeline.load_failed_title", comment: ""), subtitle: NSLocalizedString(isNetworkFailure ? "timeline.load_failed_retry" : "timeline.load_failed_server_retry", comment: ""), actionTitle: NSLocalizedString("common.retry", comment: ""), action: { [weak self] in
+                        self?.reloadTimeline()
+                    }, iconName: isNetworkFailure ? "icon_wifi_off" : "icon_refresh", kind: .error) ?? UIView()
+                }
+                newEmptyKind = "failed"
+                newEmptySignature = isNetworkFailure ? "failed-network" : "failed-server"
             }
         } else if selectedTagFilter != nil && !hasRows {
             // 筛选无命中（标签篇被删／改标签后）：明说并给清除入口，
             // 不出「把日子留在这里」整表空态说谎。
-            tableView.backgroundView = emptyView(
-                title: String(format: NSLocalizedString("drawer.tag_filter_empty_format", comment: ""), selectedTagFilter ?? ""),
-                subtitle: nil,
-                actionTitle: NSLocalizedString("common.clear", comment: ""),
-                action: { [weak self] in self?.setTagFilter(nil) },
-                iconName: "icon_tag")
-            newBackgroundKind = "tag-filter-empty"
+            let tagFilter = selectedTagFilter ?? ""
+            makeEmptyFooter = { [weak self] in
+                self?.emptyView(
+                    title: String(format: NSLocalizedString("drawer.tag_filter_empty_format", comment: ""), tagFilter),
+                    subtitle: nil,
+                    actionTitle: NSLocalizedString("common.clear", comment: ""),
+                    action: { [weak self] in self?.setTagFilter(nil) },
+                    iconName: "icon_tag") ?? UIView()
+            }
+            newEmptyKind = "tag-filter-empty"
+            newEmptySignature = "tag-filter-empty-\(tagFilter)"
         } else if timelineState == .loaded && !hasRows {
             // B-G9: web renderTimeline empty state uses beary-diary, not tray.
-            // Q5：时间线空态加“写一篇”按钮（走 onCompose 回调，容器接线打开编辑器；
-            // 回收站空态不在本文件，不动）。
-            // 展示审计 G1-14：删副标题，标题「把日子留在这里」＋「写一篇」按钮已够。
-            tableView.backgroundView = emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline)
-            newBackgroundKind = "empty"
-        } else {
-            // 纯本地直接显示：有行即摘背景（空态/失败态退场走下方 crossfade）。
-            tableView.backgroundView = nil
+            // 展示审计 G1-14：删副标题，标题「把日子留在这里」一句已够，
+            // 无副文无按钮（整页空态定版）。
+            makeEmptyFooter = { [weak self] in
+                self?.emptyView(title: NSLocalizedString("timeline.empty.title", comment: ""), subtitle: nil, actionTitle: nil, action: nil, iconName: "icon_diary", mood: .timeline) ?? UIView()
+            }
+            newEmptyKind = "empty"
+            newEmptySignature = "empty"
         }
-        // 空态/骨架切换 crossfade＋4pt 上移：新背景淡入上移落位，
-        // 旧背景快照同钟淡出（骨架失败退场、空态消失都走这里）；
+        // 签名不变不重建（updateChrome 高频调用，重建会重启漂浮动画）；
+        // 签名变了才换容器，旧容器走下方 crossfade 快照退场。
+        if newEmptySignature != timelineEmptySignature {
+            timelineEmptySignature = newEmptySignature
+            timelineEmptyFooterView = makeEmptyFooter?()
+            if timelineEmptyFooterView == nil, tableView.tableFooterView === oldEmptyFooter {
+                tableView.tableFooterView = nil
+            }
+            // 分页脚部签名作废：空态摘掉后 updateFooter 须能重新挂回。
+            lastTimelineFooterSignature = ""
+        }
+        resizeTimelineEmptyFooter()
+        // 空态切换 crossfade＋4pt 上移：新空态淡入上移落位，
+        // 旧空态快照同钟淡出（空态消失、种类互换都走这里）；
         // 种类未变不重播，已有表行不重载。减动效直设终值。
-        if newBackgroundKind != oldBackgroundKind,
+        if newEmptyKind != oldEmptyKind,
            UIAccessibility.isReduceMotionEnabled == false,
            view.window != nil {
-            if let oldBackground = oldBackground, filterTransitionSnapshot == nil,
-               oldBackground !== tableView.backgroundView,
-               let snapshot = oldBackground.snapshotView(afterScreenUpdates: false) {
-                snapshot.frame = tableView.frame
+            if let oldEmptyFooter = oldEmptyFooter, filterTransitionSnapshot == nil,
+               oldEmptyFooter !== timelineEmptyFooterView,
+               let snapshot = oldEmptyFooter.snapshotView(afterScreenUpdates: false) {
+                snapshot.frame = tableView.convert(oldEmptyFooter.frame, to: view)
                 snapshot.isUserInteractionEnabled = false
                 view.addSubview(snapshot)
                 UIView.animate(withDuration: BearyMotion.micro, delay: 0,
@@ -278,18 +327,18 @@ extension BearyTimelineViewController {
                                animations: { snapshot.alpha = 0 },
                                completion: { _ in snapshot.removeFromSuperview() })
             }
-            if let backgroundView = tableView.backgroundView, newBackgroundKind != "none" {
-                backgroundView.alpha = 0
-                backgroundView.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
+            if let emptyFooter = timelineEmptyFooterView, newEmptyKind != "none" {
+                emptyFooter.alpha = 0
+                emptyFooter.transform = CGAffineTransform(translationX: 0, y: BearySpace.xs)
                 UIView.animate(withDuration: BearyMotion.micro, delay: 0,
                                options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                                animations: {
-                    backgroundView.alpha = 1
-                    backgroundView.transform = .identity
+                    emptyFooter.alpha = 1
+                    emptyFooter.transform = .identity
                 }, completion: nil)
             }
         }
-        lastChromeBackgroundKind = newBackgroundKind
+        lastChromeEmptyKind = newEmptyKind
         // 分页追加后重刷可见行位置（卡顶间距），只碰可见行、无重载。
         for visibleCell in tableView.visibleCells {
             guard let timelineCell = visibleCell as? BearyTimelineCell else { continue }
@@ -326,6 +375,12 @@ extension BearyTimelineViewController {
     }
 
     func updateFooter() {
+        // 整表空态在位时表尾归空态（无行即无分页脚部），不许分页脚部
+        // 把空态顶掉；空态摘掉后本函数按签名重新挂分页脚部。
+        if timelineEmptyFooterView != nil {
+            resizeTimelineEmptyFooter()
+            return
+        }
         // 脚部只属于时间线翻页；当日面板的加载/失败态在面板表头里。
         // 加载三件套·底部脚部：加载中 3 个跳动圆点、末页“没有更多了”、
         // 分页失败重试；手动“加载更多”按钮已由离底部一屏自动预加载取代。

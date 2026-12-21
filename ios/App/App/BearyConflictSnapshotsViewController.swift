@@ -74,6 +74,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
     private let titleLabel = UILabel()
     private let closeButton = BearyGlassButton.navCircle(type: .custom)
     private let listStack = UIStackView()
+    private let stateWrap = UIView()
     private let emptyStateView = BearyStateView()
 
     // MARK: - 生命周期
@@ -146,13 +147,24 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         headerRow.addArrangedSubview(headerSpacer)
         contentStack.addArrangedSubview(headerRow)
         contentStack.addArrangedSubview(listStack)
-        // 空态／失败态光学中心（规范 §9 上移 40），不进滚动栈顶部堆叠。
-        view.addSubview(emptyStateView)
+        // 空／失败态进滚动栈（与时间线同口径）：wrap 撑满视口剩余高
+        //（视口高－顶留 8－头行 44－间距－底留 16），中心坐 wrap
+        // 上三分之一，下拉回弹与头行同拍；不再覆盖层贴屏。
+        stateWrap.translatesAutoresizingMaskIntoConstraints = false
+        stateWrap.isHidden = true
+        contentStack.addArrangedSubview(stateWrap)
+        let stateWrapHeight = stateWrap.heightAnchor.constraint(
+            equalTo: scrollView.frameLayoutGuide.heightAnchor, constant: -76)
+        stateWrapHeight.priority = UILayoutPriority(999)
+        stateWrapHeight.isActive = true
+        stateWrap.addSubview(emptyStateView)
         NSLayoutConstraint.activate([
-            emptyStateView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            emptyStateView.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset),
-            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
-            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.centerXAnchor.constraint(equalTo: stateWrap.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: stateWrap),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: stateWrap.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: stateWrap.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.topAnchor.constraint(greaterThanOrEqualTo: stateWrap.topAnchor),
+            emptyStateView.bottomAnchor.constraint(lessThanOrEqualTo: stateWrap.bottomAnchor),
         ])
         contentStack.setCustomSpacing(BearySpace.xs, after: headerRow)
         contentStack.setCustomSpacing(BearySpace.sm, after: listStack)
@@ -240,6 +252,7 @@ final class BearyConflictSnapshotsViewController: UIViewController {
         let hasItems = !snapshots.isEmpty
         BearyMotion.setHidden(!hasItems, on: listStack)
         emptyStateView.isHidden = hasItems
+        stateWrap.isHidden = hasItems
     }
 
     /// 行卡片（收藏页同款结构：摘要＋时间；行尾垃圾桶删单条）。

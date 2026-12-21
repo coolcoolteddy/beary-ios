@@ -796,6 +796,8 @@ class BearyTimelineViewController: UIViewController {
         }
         // 追加项二：布局落定后重算悬浮头（旋转/安全区变化/重载后跟随）。
         updateStickyHeader()
+        // 空态表尾高随表高／表头高／顶距走，布局落定后重算（同值 no-op）。
+        resizeTimelineEmptyFooter()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -983,9 +985,17 @@ class BearyTimelineViewController: UIViewController {
 
     // MARK: - 列表分区与空态/脚部
 
-    /// 空态/背景视图上次种类（本批 4b：种类切换时新背景视图 0.26s 淡入，
-    /// 同种类重复调用不重播；减动效时直显）。
-    var lastChromeBackgroundKind: String?
+    /// 空态上次种类（种类切换时新空态淡入，同种类重复调用不重播；
+    /// 减动效时直显）。
+    var lastChromeEmptyKind: String?
+    /// 整表空态容器（登录／失败／标签筛选／真空四态共用一槽）：
+    /// 挂 tableFooterView 进滚动内容，与表头月历同层——下拉回弹、
+    /// 同步条占位推挤都同拍，不再挂 backgroundView 贴表框分家
+    /// （Li 2026-12-21 截图：下拉只月历往下、空态不动）。
+    var timelineEmptyFooterView: UIView?
+    /// 空态内容签名（种类＋标签名＋失败分流）：签名不变不重建容器，
+    /// 只重算表尾高，免 updateChrome 高频调用重启漂浮动画。
+    var timelineEmptySignature = ""
 
     // MARK: - 日记置顶（单槽位，乐观更新总口径；2026-12-07 由个人页卡片菜单搬来）
 

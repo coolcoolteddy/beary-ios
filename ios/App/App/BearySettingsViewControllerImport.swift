@@ -895,9 +895,10 @@ final class BearyDiaryImportRecognizingViewController: UIViewController {
         ])
         columnWidthConstraint = stack.widthAnchor.constraint(equalToConstant: 0)
         columnWidthConstraint?.isActive = true
-        // 光学中心居中让位于上下界：大字号／小屏时不压顶栏、不出屏。
+        // 识别中高栈（非空态）保持原位：屏中上移 96，让位于上下界，
+        // 大字号／小屏时不压顶栏、不出屏；不套整页空态上三分之一。
         let centerY = stack.centerYAnchor.constraint(
-            equalTo: view.centerYAnchor, constant: BearyStateView.opticalCenterYOffset)
+            equalTo: view.centerYAnchor, constant: -96)
         centerY.priority = .defaultHigh
         centerY.isActive = true
     }
