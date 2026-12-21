@@ -758,7 +758,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         // 加上；超封顶时滚动区自己滚）。
         BearySystemSheet.applyCachedFittingContentSize(
             for: self,
-            cache: &sheetHeightCache,
+            cache: sheetHeightCache,
             contentKey: 0,
             segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
             bottomPadding: BearySheetChrome.titleTopInset + BearySpace.md

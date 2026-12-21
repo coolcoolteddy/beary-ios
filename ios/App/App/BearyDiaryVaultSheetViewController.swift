@@ -327,7 +327,7 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         // 有效安全区 16（原 lg 16＋16＝32）。
         BearySystemSheet.applyCachedFittingContentSize(
             for: self,
-            cache: &sheetHeightCache,
+            cache: sheetHeightCache,
             contentKey: CGFloat((warningLabel.isHidden ? 2 : 0) + (pendingLabel.isHidden ? 1 : 0)),
             segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
             bottomPadding: BearySheetChrome.titleTopInset + BearySpace.sm

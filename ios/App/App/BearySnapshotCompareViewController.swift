@@ -277,7 +277,7 @@ final class BearySnapshotPreviewViewController: UIViewController, BearySystemShe
         // 宽／正文高／底安全区不变复用上次 fitting 高。
         BearySystemSheet.applyWholeViewContentSize(
             for: self,
-            cache: &sheetHeightCache,
+            cache: sheetHeightCache,
             contentKey: textHeightConstraint?.constant ?? 0,
             extraBottomInset: extraBottomInset
         )
