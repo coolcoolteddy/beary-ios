@@ -1276,15 +1276,19 @@ final class BearyPlusPageViewController: UIViewController {
         NSLayoutConstraint.activate([
             chevron.widthAnchor.constraint(equalToConstant: 14),
             chevron.heightAnchor.constraint(equalToConstant: 14),
+        ])
+        row.addArrangedSubview(label)
+        row.addArrangedSubview(chevron)
+        content.addSubview(row)
+        // 约束激活前先入树：row 与 content 无共同祖先时激活跨视图约束会崩
+        // （151 真机闪退，buildLifetimeEntryRow）；与 benefitsEntryRow 同序。
+        NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: content.topAnchor),
             row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
             row.centerXAnchor.constraint(equalTo: content.centerXAnchor),
             row.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor),
             row.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor),
         ])
-        row.addArrangedSubview(label)
-        row.addArrangedSubview(chevron)
-        content.addSubview(row)
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: #selector(lifetimeEntryTapped), for: .touchUpInside)
