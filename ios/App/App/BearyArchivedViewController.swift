@@ -297,7 +297,9 @@ final class BearyArchivedViewController: UIViewController {
         }
         let hasItems = !archivedEntries.isEmpty
         let emptyToggled = listStack.isHidden == hasItems
-        if !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil {
+        // 整页转场期新行只落终值，逐行淡入错峰不与右滑入叠播。
+        if !newRows.isEmpty, BearyMotion.animated(true), listStack.window != nil,
+           BearyMotion.isPageTransitionActive(self) == false {
             for (index, row) in newRows.enumerated() {
                 row.alpha = 0
                 UIView.animate(withDuration: BearyMotion.normal, delay: min(Double(index) * 0.03, 0.24), options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: { row.alpha = 1 })
@@ -307,7 +309,13 @@ final class BearyArchivedViewController: UIViewController {
         emptyStateView.isHidden = hasItems || archivedLoadFailed
         failureStateView.isHidden = hasItems || archivedLoadFailed == false
         stateWrap.isHidden = hasItems
-        if emptyToggled, BearyMotion.animated(true), contentStack.window != nil {
+        if BearyMotion.isPageTransitionActive(self) {
+            // 转场期空/失败态自带淡入一并落终值，只留整页滑入一层。
+            for stateView in [emptyStateView, failureStateView] where stateView.isHidden == false {
+                stateView.layer.removeAllAnimations()
+                stateView.alpha = 1
+            }
+        } else if emptyToggled, BearyMotion.animated(true), contentStack.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0,
                            options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
                            animations: { self.contentStack.layoutIfNeeded() })

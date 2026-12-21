@@ -386,6 +386,11 @@ extension BearyChromeViewController {
             // 0.25s 内即可点按，时长与交叉淡入本身不动）；离场页在淡出过程中
             // 仍可见、未 isHidden，此前点按会落到旧页，本行起不再落到旧页。
             outgoing.isUserInteractionEnabled = false
+            // 切回顾窗口打标：语料在交叉淡入窗口内到齐时模块卡只落
+            // 终值，错峰不与横移淡入叠播（见 playModulesEntranceIfNeeded）。
+            if page == .me {
+                BearyMotion.markPageSwitch()
+            }
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut], animations: {
                 incomingView.alpha = 1
                 incomingView.transform = .identity

@@ -174,6 +174,34 @@ enum BearyShadow {
 enum BearyMotion {
     static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }
 
+    /// 整页转场是否在途（动效叠加修复统一守卫）：沿 parent 链查
+    /// transitionCoordinator／isBeingPresented／isBeingDismissed，
+    /// 再补 navigationController 的 coordinator（子页自身可能为 nil）。
+    /// 列表页行错峰、计数与空态淡入在转场期只落终值，不与整页
+    /// 右滑入叠播；转场结束后到达的数据照常播。
+    static func isPageTransitionActive(_ viewController: UIViewController) -> Bool {
+        var current: UIViewController? = viewController
+        while let controller = current {
+            if controller.transitionCoordinator != nil
+                || controller.isBeingPresented
+                || controller.isBeingDismissed {
+                return true
+            }
+            current = controller.parent
+        }
+        return viewController.navigationController?.transitionCoordinator != nil
+    }
+
+    /// 底栏切页窗口标记（首次切回顾模块卡错峰守卫）：容器切页走
+    /// 交叉淡入＋横移 normal 档，窗口内模块入场只落终值不叠播。
+    /// 只在主线程读写（切页与模块渲染均在主线程）。
+    private static var lastPageSwitchAt: Date?
+    static func markPageSwitch() { lastPageSwitchAt = Date() }
+    static var isPageSwitchActive: Bool {
+        guard let markedAt = lastPageSwitchAt else { return false }
+        return Date().timeIntervalSince(markedAt) < normal
+    }
+
     /// 常驻无限动画统一门控：减动效或低电量任一开即不播（落雪／
     /// 同步 boil／年报 bob／Plus 呼吸光／信封摇晃共用此判据，不再
     /// 各写一份、有的漏低电量）。有限入场／进度动画不走此门，
@@ -304,7 +332,9 @@ enum BearyMotion {
     ///   进同一动画块，淡出与收高同步，不先淡完再跳位；覆盖层
     ///   只淡、完成才藏。被打断（finished=false）不落终值，
     ///   以最后一次调用的目标态为准。减动效/未进窗口直设终值。
-    static func setHidden(_ hidden: Bool, on view: UIView, duration: TimeInterval = micro) {
+    /// withAnimation=false 时只落终值并同步状态机相位（容器层让位
+    /// 给内层淡入／错峰做唯一写手时用，防嵌套 alpha 相乘）。
+    static func setHidden(_ hidden: Bool, on view: UIView, duration: TimeInterval = micro, withAnimation: Bool = true) {
         let state = visibilityState(for: view)
         // 首次调用以现状定相位：可见即 visible、藏着即 hidden，
         // 目标与现状一致时幂等返回，不动 alpha/触摸。
@@ -334,7 +364,7 @@ enum BearyMotion {
                 view.isUserInteractionEnabled = false
             }
             let collapses = view.superview is UIStackView || collapsesWithSiblings(view)
-            guard animated(true), view.window != nil else {
+            guard withAnimation, animated(true), view.window != nil else {
                 view.isHidden = true
                 view.alpha = state.baseAlpha
                 state.phase = .hidden
@@ -374,7 +404,7 @@ enum BearyMotion {
                 view.isUserInteractionEnabled = true
             }
             let collapses = view.superview is UIStackView || collapsesWithSiblings(view)
-            guard animated(true), view.window != nil else {
+            guard withAnimation, animated(true), view.window != nil else {
                 view.isHidden = false
                 view.alpha = state.baseAlpha
                 state.phase = .visible

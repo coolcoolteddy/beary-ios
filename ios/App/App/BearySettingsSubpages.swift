@@ -426,9 +426,12 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         // 守卫；传入数据首帧因窗口未进不播、直接显；加载／失败态
         // render 不置位，重试成功后仍可播一次；减动效直显；目标
         // alpha 按行原值取（各行均为 1，不再有过期行降透明度）。
+        // 整页转场期数据到达只落终值并消费只播一次旗（整页滑入即
+        // 入场反馈，不在落位后再补播一轮错峰叠成第二段）。
         if !deviceRowsAnimated, sessions != nil, !loadFailed,
            view.window != nil, !UIAccessibility.isReduceMotionEnabled {
             deviceRowsAnimated = true
+            guard BearyMotion.isPageTransitionActive(self) == false else { return }
             // 116：计数文案随数据到达只淡入本身（无位移）。
             if let countLabelView = countLabelView {
                 countLabelView.alpha = 0

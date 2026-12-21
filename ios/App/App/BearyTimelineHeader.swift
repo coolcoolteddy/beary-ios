@@ -727,11 +727,23 @@ extension BearyTimelineViewController {
             return
         }
         let oldHeight = headerContainer.frame.height
+        let oldMode = calendarMode
         mutate()
         let newHeight = fittingHeaderHeight()
-        calendarCard.alpha = 0
+        // 周→月展开：新格已有 alpha+y 错峰，整卡 alpha 不再叠一层
+        // （双层相乘使新格比复用格慢一拍亮起），只留高度 FLIP；
+        // 月→周无格错峰，整卡淡入保留不变。
+        let expandingToMonth = oldMode != .month && calendarMode == .month
+        if expandingToMonth {
+            calendarCard.layer.removeAllAnimations()
+            calendarCard.alpha = 1
+        } else {
+            calendarCard.alpha = 0
+        }
         UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
-            self.calendarCard.alpha = 1
+            if expandingToMonth == false {
+                self.calendarCard.alpha = 1
+            }
             if abs(newHeight - oldHeight) >= 1 {
                 self.headerContainer.frame = CGRect(x: 0, y: 0, width: self.tableView.bounds.width, height: newHeight)
                 self.tableView.tableHeaderView = self.headerContainer
