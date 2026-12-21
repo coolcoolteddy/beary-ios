@@ -5,6 +5,9 @@
 // 灯箱同款，失败格点按只重试本格）。
 // 单图日记不受影响（调用方只在多图时用本视图）；高度由内部约束自算，
 // 调用方只负责显隐，静态行高估算走同款 height(forWidth:count:)。
+// 首帧占位高（2026-12-22 UI 审计 UV-10）：configure 时自身宽还没落位
+// （详情 bodyStack 首帧）先按估宽写占位高，宽落位后 layoutSubviews
+// 只纠正、不从 0 长，整页不纵跳。
 
 import UIKit
 
@@ -85,11 +88,47 @@ final class BearyInlineImageGridView: UIView {
     }
 
     private func updateHeight() {
-        guard bounds.width > 0 else { return }
-        let target = BearyInlineImageGridView.height(forWidth: bounds.width, count: imageKeys.count)
+        // 空图恒 0（cell 复用清空不残留占位高）。
+        guard imageKeys.isEmpty == false else {
+            if heightConstraint?.constant != 0 {
+                heightConstraint?.constant = 0
+            }
+            return
+        }
+        let width = bounds.width > 0 ? bounds.width : estimatedWidth()
+        guard width > 0 else { return }
+        let target = BearyInlineImageGridView.height(forWidth: width, count: imageKeys.count)
         if heightConstraint?.constant != target {
             heightConstraint?.constant = target
         }
+    }
+
+    /// 首帧估宽：沿祖先链找最近有宽者——栈（fill 对齐）宽即网格宽；
+    /// 其余按栏宽口径（iPad 栏宽够 600 列居中取 600，否则栏宽减
+    /// 左右 16，与详情内容列／时间线内容列同口径）。祖先全无宽时
+    /// 用 bearyFallbackWidth 同口径兜底。估值只撑首帧，真宽落位后
+    /// layoutSubviews 用真实宽纠正。
+    private func estimatedWidth() -> CGFloat {
+        var ancestor = superview
+        while let view = ancestor {
+            if view.bounds.width > 0 {
+                // 只认直系父栈（fill 对齐，栈宽即网格宽）；更外层栈宽
+                // 是栏宽口径，不能直取。
+                if view === superview, view is UIStackView {
+                    return view.bounds.width
+                }
+                return columnWidth(forPaneWidth: view.bounds.width)
+            }
+            ancestor = view.superview
+        }
+        return columnWidth(forPaneWidth: bearyFallbackWidth(for: self))
+    }
+
+    private func columnWidth(forPaneWidth paneWidth: CGFloat) -> CGFloat {
+        if BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: paneWidth) {
+            return BearyDesktop.columnWidth
+        }
+        return max(0, paneWidth - BearySpace.lg * 2)
     }
 
     /// 逐格矩形（本视图坐标系）：上锁泡泡逐图产区域用，

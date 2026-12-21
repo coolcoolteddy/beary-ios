@@ -60,7 +60,9 @@ enum BearyCalendarMarkColor {
 
     var uiColor: UIColor {
         switch self {
-        case .published: return BearyColors.orange
+        // 6–8pt 小标记走 deepOrangeText（规范 §7 小前景；深色同为品牌橙，
+        // 浅色加深过非文字 3:1），几何形态与单色口径不变。
+        case .published: return BearyColors.deepOrangeText
         case .unpublished: return BearyColors.blue
         }
     }

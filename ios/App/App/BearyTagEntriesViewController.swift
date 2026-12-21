@@ -63,11 +63,12 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyContainer = UIView()
-    private let stateLabel = UILabel()
+    /// 空态走统一 BearyStateView（规范 §9：图标圆＋一行标题、无副文无按钮）。
+    private let emptyStateView = BearyStateView()
     private var batchSelect: BearyBatchSelectController?
 
-    /// 失败态走统一 BearyStateView（图标＋标题＋副文案＋带图标重试钮）：
-    /// 旧 stateLabel 只剩空态一句，失败不再挂手势纯文本。
+    /// 失败态走统一 BearyStateView（图标＋标题＋副文案＋带图标重试钮），
+    /// 与空态 emptyStateView 同位互斥。
     private let tagStateView = BearyStateView()
 
     /// iPad 600 列上限约束（宽 ≥821 才激活，开关在 viewDidLayoutSubviews；Feed 同款）。
@@ -117,19 +118,15 @@ final class BearyTagEntriesViewController: UIViewController {
         tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
         view.addSubview(tableView)
 
-        stateLabel.translatesAutoresizingMaskIntoConstraints = false
-        stateLabel.font = BearyDynamicType.captionFont()
-        stateLabel.adjustsFontForContentSizeCategory = true
-        stateLabel.textColor = BearyColors.gray
-        stateLabel.textAlignment = .center
-        stateLabel.numberOfLines = 0
-        stateLabel.isHidden = true
+        emptyStateView.translatesAutoresizingMaskIntoConstraints = false
+        emptyStateView.configure(kind: .empty, title: NSLocalizedString("search.tag_empty", comment: ""), subtitle: nil, iconName: "icon_tag", actionTitle: nil)
+        emptyStateView.isHidden = true
         // 空／失败态进表尾滚动层（与时间线同口径）：容器高＝表高，
         // 中心坐上三分之一，下拉回弹同拍；不再覆盖层贴屏。
         emptyContainer.backgroundColor = BearyColors.bg
-        emptyContainer.addSubview(stateLabel)
+        emptyContainer.addSubview(emptyStateView)
 
-        // 失败态：统一 BearyStateView（与 stateLabel 同位），
+        // 失败态：统一 BearyStateView（与空态同位），
         // 重试走组件内描边钮（自带 button trait），不再给 label 挂手势。
         tagStateView.translatesAutoresizingMaskIntoConstraints = false
         tagStateView.isHidden = true
@@ -151,10 +148,10 @@ final class BearyTagEntriesViewController: UIViewController {
             tagColCap,
             tagColWidth,
 
-            stateLabel.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
-            BearyStateView.upperThirdCenterYConstraint(for: stateLabel, in: emptyContainer),
-            stateLabel.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
-            stateLabel.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
+            emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
+            BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: emptyContainer),
+            emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
+            emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
 
             tagStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
             BearyStateView.upperThirdCenterYConstraint(for: tagStateView, in: emptyContainer),
@@ -226,7 +223,7 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 上三分之一）；两态全藏即摘，不留视口高空白。分页脚部与空态
     /// 表尾互斥（updateLoadMoreFooter 空列表不挂脚部）。
     private func syncEmptyFooter() {
-        let showEmpty = stateLabel.isHidden == false || tagStateView.isTargetHidden == false
+        let showEmpty = emptyStateView.isTargetHidden == false || tagStateView.isTargetHidden == false
         if showEmpty {
             if tableView.tableFooterView !== emptyContainer {
                 tableView.tableFooterView = emptyContainer
@@ -362,7 +359,7 @@ final class BearyTagEntriesViewController: UIViewController {
         loadFailed = false
         loadMoreFailed = false
         updateLoadMoreFooter()
-        stateLabel.isHidden = true
+        emptyStateView.isHidden = true
         tagStateView.isHidden = true
         syncEmptyFooter()
         // 首屏改骨架屏：大转圈撤掉；只有表里尚无内容（无快照可画）且非静默
@@ -748,18 +745,17 @@ final class BearyTagEntriesViewController: UIViewController {
 
     private func refreshStateLabel() {
         if loadFailed && entries.isEmpty {
-            // 失败态：统一 BearyStateView（图标＋标题＋全站同一句副文案＋
-            // 带图标重试钮）；空态仍走 stateLabel 一句，不进本视图。
+            // 失败态与空态同走统一 BearyStateView（失败带副文案＋重试钮，
+            // 空态只有图标＋一行标题），同位互斥。
             tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
             tagStateView.isHidden = false
-            stateLabel.isHidden = true
+            emptyStateView.isHidden = true
         } else if entries.isEmpty {
             tagStateView.isHidden = true
-            stateLabel.text = NSLocalizedString("search.tag_empty", comment: "")
-            stateLabel.isHidden = false
+            emptyStateView.isHidden = false
         } else {
             tagStateView.isHidden = true
-            stateLabel.isHidden = true
+            emptyStateView.isHidden = true
         }
         syncEmptyFooter()
     }

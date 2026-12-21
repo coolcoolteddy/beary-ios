@@ -20,7 +20,9 @@ private enum BearyChromeDrawerMetrics {
     /// 上下随圆角弧走、不做直线条。峰值按 Threads 截图量得约 0.075、
     /// 向左约 40pt 消失（预览 v7），浅色取 0.10 抵模糊摊薄；深色底
     /// 暗、黑影近乎看不见，取 0.40 才有一档层级。alpha 随进度乘，
-    /// 关着为 0。
+    /// 关着为 0。浓度与半径是定版局部例外（规范 §2 深色单层黑影
+    /// 0.24 上限不管本渐变影，2026-12-22 UI 审计 UV-07 核定不封顶）；
+    /// 影色按 §2 收口：浅色暖灰、深色黑。
     static let homeShadowRadius: CGFloat = 20
     static let homeShadowOpacityLight: Float = 0.10
     static let homeShadowOpacityDark: Float = 0.40
@@ -200,7 +202,9 @@ extension BearyChromeViewController {
                 shadowView.layer.addSublayer(created)
                 return created
             }()
-        layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        layer.shadowColor = isDark ? UIColor.black.cgColor : BearyShadow.warmGrayColor
+        layer.shadowOpacity = isDark
             ? BearyChromeDrawerMetrics.homeShadowOpacityDark
             : BearyChromeDrawerMetrics.homeShadowOpacityLight
         let radius = BearyChromeDrawerMetrics.edgeRadius

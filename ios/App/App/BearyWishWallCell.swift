@@ -26,7 +26,7 @@ final class BearyWishWallCell: UITableViewCell {
         text: NSLocalizedString("wishwall.done", comment: ""),
         style: .done,
         textColor: BearyColors.deepOrangeText,
-        borderColor: BearyColors.orange
+        borderColor: BearyColors.deepOrangeText
     )
     private let resultLabel = UILabel()
     private let detailLabel = UILabel()
