@@ -311,6 +311,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// cardView 两缘（窄屏即屏宽、宽屏即 600 列宽），其余档贴
     /// cardStack 两缘（正文列宽不变）。
     private let thumbsPlaceholder = UIView()
+    /// 视频日记区（与卡片同序：正文之后、图片条之前第一媒体位）；
+    /// 此前时间线根本没接视频，带视频日记在首页整区不显示。
+    private let videoPlayerView = BearyVideoPlayerView()
     private var thumbsColumnLeading: NSLayoutConstraint?
     private var thumbsColumnTrailing: NSLayoutConstraint?
     private var thumbsBleedLeading: NSLayoutConstraint?
@@ -501,7 +504,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, videoPlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -514,6 +517,8 @@ final class BearyTimelineCell: UITableViewCell {
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
         cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         cardStack.setCustomSpacing(14, after: contentLabel)
+        // 视频区隐藏时 configure 把其后间距归零（栈会算隐藏行后间距）。
+        cardStack.setCustomSpacing(0, after: videoPlayerView)
         cardStack.setCustomSpacing(12, after: thumbsPlaceholder)
         cardStack.setCustomSpacing(12, after: carouselDotsView)
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
@@ -768,6 +773,8 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.borderWidth = 0
         quoteCard.clear()
         quoteCard.isHidden = true
+        // 视频复用停播清封面，防串位到下一行。
+        videoPlayerView.clear()
         resolvedQuote = nil
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
@@ -1080,6 +1087,24 @@ final class BearyTimelineCell: UITableViewCell {
         // 等价）；正常态走 configure（来源行 12、正文 13.5 限 3 行可展开、图标 15、
         // 缩略图池化，均为公共卡口径）。占位文案一字不动。
         renderTimelineQuote(entry: entry, locked: locked)
+        // 视频日记区：共用渲染（上锁整区藏、多选态点按只点选不播放，
+        // 与图片条 didTapThumb 同口径）；显隐定其后间距，隐藏归零。
+        let showsPinnedDate = !pinDateLabel.isHidden
+        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
+            BearyAPI.shared.fetchEntry(id: entryId) { result in
+                DispatchQueue.main.async {
+                    guard let self = self, self.currentEntry?.id == entryId,
+                          case .success(let fetched) = result else { return }
+                    self.currentEntry = fetched
+                    self.configure(entry: fetched, showsPinnedDate: showsPinnedDate)
+                    self.videoPlayerView.playNow()
+                }
+            }
+        }
+        if !videoPlayerView.isHidden {
+            videoPlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
+        }
+        cardStackReference?.setCustomSpacing(videoPlayerView.isHidden ? 0 : 12, after: videoPlayerView)
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }

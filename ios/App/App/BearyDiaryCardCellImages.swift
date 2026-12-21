@@ -257,59 +257,9 @@ extension BearyDiaryCardCell {
         }
     }
 
-    /// 视频日记区：只在有 video_key 且有 video_url 时显示（否则与旧版一致，
-    /// 整区隐藏、不占位）；封面优先用服务端下发的 video_poster_url，
-    /// 没有时用 poster key 走现有图片加载器；长宽比取封面图实际尺寸，
-    /// 回落 16:9（见 BearyVideoPlayerView）。
+    /// 视频日记区：与时间线／详情共用 bearyRenderVideo 同一口径。
     func renderVideo(entry: Entry) {
-        // 上锁未揭示：视频封面与本体都不加载，整区藏起（图片泡泡区暗示媒体）。
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            videoPlayerView.clear()
-            return
-        }
-        BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
-        guard let videoKey = entry.videoKey, !videoKey.isEmpty else {
-            videoPlayerView.clear()
-            return
-        }
-        // 媒体迁移片6：卡片与详情同口径——内容哈希 key 且本地有
-        // 字节时播本地文件（此前卡片只认服务端 video_url，本地
-        // 视频在卡片上整区隐藏）；未同步（无本地字节、无服务端
-        // 链接）整区隐藏，不转圈等服务器。
-        // 本地化批4支17：本人视频已按 videoKey 落盘即播本地文件。
-        if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
-            let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
-            let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
-            return
-        }
-        if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
-            let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
-            let duration = entry.videoDuration.map { TimeInterval($0) }
-            videoPlayerView.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
-            return
-        }
-        guard let videoURL = BearyImageURLs.allowedMediaURL(entry.videoUrl) else {
-            videoPlayerView.clear()
-            return
-        }
-        let posterURL: URL?
-        if let url = BearyImageURLs.allowedMediaURL(entry.videoPosterUrl) {
-            posterURL = url
-        } else if let posterKey = entry.videoPosterKey {
-            posterURL = BearyImageURLs.imageURL(key: posterKey, thumb: false)
-        } else {
-            posterURL = nil
-        }
-        let duration = entry.videoDuration.map { TimeInterval($0) }
-        videoPlayerView.configure(posterURL: posterURL, videoURL: videoURL, duration: duration, posterSize: bearyPosterSize(entry: entry))
-        // 本地化批4支17：本人视频后台按 videoKey 落盘（签名只作下载
-        // 地址）；签名过期播放失败时重拉条目只刷新签名再续播，卡片
-        // 已复用到别的篇则不续（凭 entry id 核对）。
-        BearyOwnMediaStore.persistVideo(videoKey: videoKey, remoteURL: videoURL, accountId: BearyImageLoader.shared.currentAccountId)
-        let entryId = entry.id
-        videoPlayerView.onSignedURLExpired = { [weak self] in
-            guard let entryId = entryId, !entryId.isEmpty else { return }
+        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
             BearyAPI.shared.fetchEntry(id: entryId) { result in
                 DispatchQueue.main.async {
                     guard let self = self, self.currentEntry?.id == entryId,
