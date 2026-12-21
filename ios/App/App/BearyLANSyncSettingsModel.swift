@@ -176,17 +176,6 @@ enum BearyLANSyncStatusText {
         )
     }
 
-    /// 失败提示：有失败腿时点名哪几腿、没腿时只说同步失败，都带“点立即同步重试”。
-    static func failureHint(failedLegs: [String]) -> String {
-        guard !failedLegs.isEmpty else {
-            return NSLocalizedString("settings.lan_sync.sync_failed_hint_generic", comment: "")
-        }
-        return String(
-            format: NSLocalizedString("settings.lan_sync.sync_failed_hint", comment: ""),
-            failedLegs.joined(separator: "、")
-        )
-    }
-
     /// 设备行尾：在离线 + 上次时间两个维度拼一句，不撒谎——没同步过就写尚未同步。
     static func deviceDetail(online: Bool, lastSync: String?) -> String {
         switch (online, lastSync) {
@@ -445,16 +434,6 @@ final class BearyLANSyncViewModel {
         statusStore.clear(accountId: effectiveAccountId, peerDeviceId: peerDeviceId)
         onlinePeerIDs.remove(peerDeviceId)
         refreshDevices()
-    }
-
-    // MARK: - 立即同步
-
-    /// 手动触发：走 EntrySync.syncNow——点按即首轮同步确认、强制重跑
-    /// （绕过去重）、本轮优先走 LAN。旧实现只调 kickForCurrentUser：
-    /// 不写确认标记，resolveRoad 的首轮门永远不开，配对后点立即同步
-    /// 只弹 toast、一轮都不跑（流程断点 10-1）。
-    func syncNow() {
-        BearyEntrySync.shared.syncNow()
     }
 
     // MARK: - 显示方：亮码

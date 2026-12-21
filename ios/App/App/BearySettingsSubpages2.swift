@@ -927,6 +927,12 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             let (row, toggle) = bearySettingsSwitchContent(title: item.title, detail: item.detail, isOn: BearyLocalNotifications.shared.isEnabled(item.kind), target: self, action: #selector(notificationSwitchChanged(_:)))
             notificationKindsByToggle[ObjectIdentifier(toggle)] = item.kind
             toggle.accessibilityLabel = item.title
+            // 未授权时开关显的是偏好不是生效态：VoiceOver 聚焦开关
+            // 只读开/关，脚注是独立文本不关联，补 hint 说清权限未开
+            // （复用顶部提示行标题，不新增文案、不改视觉）。
+            toggle.accessibilityHint = isAuthorized
+                ? nil
+                : NSLocalizedString("local_notifications.permission_off_title", comment: "")
             rows.append(row)
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
