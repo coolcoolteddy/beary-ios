@@ -875,7 +875,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
         startButton.translatesAutoresizingMaskIntoConstraints = false
         startButton.setTitle(NSLocalizedString("composer.voice.start_recording", comment: ""), for: .normal)
-        startButton.setTitleColor(.white, for: .normal)
+        startButton.setTitleColor(BearyColors.onBrand, for: .normal)
         startButton.titleLabel?.font = BearyDynamicType.buttonFont()
         startButton.titleLabel?.adjustsFontForContentSizeCategory = true
         startButton.titleLabel?.numberOfLines = 0
@@ -898,7 +898,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
         doneButton.translatesAutoresizingMaskIntoConstraints = false
         doneButton.setImage(BearyIconImages.image(named: "icon_check", pointSize: 24), for: .normal)
-        doneButton.tintColor = .white
+        doneButton.tintColor = BearyColors.onBrand
         doneButton.backgroundColor = BearyColors.orange
         doneButton.layer.cornerRadius = 999
         doneButton.accessibilityLabel = NSLocalizedString("composer.voice.done", comment: "")
@@ -947,13 +947,13 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         errorLabel.translatesAutoresizingMaskIntoConstraints = false
         errorLabel.font = BearyDynamicType.secondaryFont()
         errorLabel.adjustsFontForContentSizeCategory = true
-        errorLabel.textColor = .systemRed
+        errorLabel.textColor = BearyColors.destructiveText
         errorLabel.textAlignment = .center
         errorLabel.numberOfLines = 0
 
         retryButton.translatesAutoresizingMaskIntoConstraints = false
         retryButton.setTitle(NSLocalizedString("composer.voice.retry", comment: ""), for: .normal)
-        retryButton.setTitleColor(.white, for: .normal)
+        retryButton.setTitleColor(BearyColors.onBrand, for: .normal)
         retryButton.titleLabel?.font = BearyDynamicType.buttonFont()
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.backgroundColor = BearyColors.orange

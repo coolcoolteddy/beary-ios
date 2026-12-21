@@ -708,7 +708,7 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 关键词橙字高亮：标题/正文富文本里命中段染品牌橙，其余不动。
+    /// 关键词橙字高亮：标题/正文富文本里命中段染深橙文字档，其余不动。
     func quotePanelHighlighted(_ text: NSAttributedString) -> NSAttributedString {
         let query = quotePanelSearchQuery
         guard !query.isEmpty else { return text }
@@ -718,7 +718,7 @@ extension BearyComposerViewController {
         while range.length > 0 {
             let found = haystack.range(of: query, options: [.caseInsensitive, .diacriticInsensitive], range: range)
             guard found.location != NSNotFound else { break }
-            result.addAttribute(.foregroundColor, value: BearyColors.orange, range: found)
+            result.addAttribute(.foregroundColor, value: BearyColors.deepOrangeText, range: found)
             let next = found.location + max(found.length, 1)
             range = NSRange(location: next, length: haystack.length - next)
         }

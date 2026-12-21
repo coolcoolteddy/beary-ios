@@ -186,7 +186,7 @@ struct BearyWidgetEntryView: View {
             Text(NSLocalizedString("app_lock.unlock", comment: ""))
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color(BearyColors.orange))
+                .foregroundColor(Color(BearyColors.deepOrangeText))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(14)
@@ -211,7 +211,7 @@ struct BearyWidgetEntryView: View {
                     Text(String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount))
                         .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundColor(Color(BearyColors.orange))
+                        .foregroundColor(Color(BearyColors.deepOrangeText))
                 }
             }
             HeatDots(levels: heatmap, columns: 7, dotSize: 9, spacing: 6,
@@ -652,7 +652,7 @@ struct BearyWidgetEntryView: View {
             Text(hint)
                 .font(.caption)
                 .fontWeight(.semibold)
-                .foregroundColor(Color(BearyColors.orange))
+                .foregroundColor(Color(BearyColors.deepOrangeText))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(large ? 18 : 16)

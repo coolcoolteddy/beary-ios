@@ -177,7 +177,7 @@ extension BearySettingsViewController {
         imageView.clipsToBounds = true
         imageView.layer.cornerRadius = BearyCorners.single
         imageView.layer.borderWidth = 2
-        imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+        imageView.layer.bearyDynamicBorderColor = isCurrent ? BearyColors.deepOrangeText : nil
         imageView.isAccessibilityElement = false
         let label = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .center)
         label.text = option.isPlus ? "\(name) · Plus" : name
@@ -240,7 +240,7 @@ extension BearySettingsViewController {
             let isCurrent = isCurrentAppIcon(option, current: current)
             if let imageView = (button.subviews.first as? UIStackView)?.arrangedSubviews.first as? UIImageView {
                 BearyMotion.crossfade(imageView) {
-                    imageView.layer.borderColor = (isCurrent ? BearyColors.orange : UIColor.clear).cgColor
+                    imageView.layer.bearyDynamicBorderColor = isCurrent ? BearyColors.deepOrangeText : nil
                     imageView.image = UIImage(named: self.appIconPreviewName(option, current: current))
                 }
             }

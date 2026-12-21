@@ -325,7 +325,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                 chip.backgroundColor = selected ? BearyColors.alpha(BearyColors.orange, 0.15) : BearyColors.surface2
             }
             chip.layer.borderWidth = selected ? 2 : 1
-            chip.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : BearyColors.line
+            chip.layer.bearyDynamicBorderColor = selected ? BearyColors.deepOrangeText : BearyColors.line
             if selected {
                 chip.accessibilityTraits.insert(.selected)
             } else {
@@ -681,7 +681,7 @@ private final class BearyDiaryBookCoverCell: UICollectionViewCell {
     private func applySelected(_ selected: Bool) {
         titleLabel.textColor = selected ? BearyColors.ink : BearyColors.gray
         coverView.layer.borderWidth = selected ? Self.selectedBorderWidth : 0
-        coverView.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : nil
+        coverView.layer.bearyDynamicBorderColor = selected ? BearyColors.deepOrangeText : nil
         checkBadge.isHidden = !selected // cell 复用不播，选中变化由整表交叉淡化承接
         if selected {
             accessibilityTraits.insert(.selected)
@@ -1188,7 +1188,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
             }
             if let circle = button.viewWithTag(1) {
                 circle.layer.borderWidth = selected ? 2 : 0
-                circle.layer.bearyDynamicBorderColor = selected ? BearyColors.orange : nil
+                circle.layer.bearyDynamicBorderColor = selected ? BearyColors.deepOrangeText : nil
             }
             button.viewWithTag(2)?.isHidden = !selected // cell 复用不播
             if selected {
@@ -1199,7 +1199,7 @@ private final class BearyDiaryBookCustomCoverViewController: UIViewController, B
         }
         let photoSelected = draftImage != nil
         photoCardButton.layer.borderWidth = photoSelected ? 2 : 1
-        photoCardButton.layer.bearyDynamicBorderColor = photoSelected ? BearyColors.orange : BearyColors.line
+        photoCardButton.layer.bearyDynamicBorderColor = photoSelected ? BearyColors.deepOrangeText : BearyColors.line
         if photoSelected {
             photoCardButton.accessibilityTraits.insert(.selected)
         } else {

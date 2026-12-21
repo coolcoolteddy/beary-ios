@@ -158,6 +158,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 deleteButton.setTitle(NSLocalizedString("settings.security.mcp_delete", comment: ""), for: .normal)
                 deleteButton.setTitleColor(BearyColors.destructiveText, for: .normal)
                 deleteButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+                deleteButton.titleLabel?.adjustsFontForContentSizeCategory = true
                 deleteButton.accessibilityLabel = NSLocalizedString("settings.security.mcp_delete", comment: "")
                 if let id = item.id {
                     deleteButton.accessibilityIdentifier = String(id)
@@ -240,8 +241,9 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             pillTitle = NSLocalizedString("settings.security.mcp_send_create_first", comment: "")
         }
         pillButton.setTitle(pillTitle, for: .normal)
-        pillButton.setTitleColor(sendFlashSuccess == true ? BearyColors.onBrand : BearyColors.orange, for: .normal)
+        pillButton.setTitleColor(sendFlashSuccess == true ? BearyColors.onBrand : BearyColors.deepOrangeText, for: .normal)
         pillButton.titleLabel?.font = BearyDynamicType.captionFont()
+        pillButton.titleLabel?.adjustsFontForContentSizeCategory = true
         pillButton.accessibilityLabel = pillTitle
         pillButton.addTarget(self, action: #selector(sendToAgentTapped(_:)), for: .touchUpInside)
         pillButton.bearyAddPressFeedback()
