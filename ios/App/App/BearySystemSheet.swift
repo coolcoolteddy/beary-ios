@@ -241,17 +241,22 @@ enum BearySystemSheet {
     /// 与比对，收成一处。内容高键由各页传决定内容高的那个量
     /// （表高／正文高／显隐旗编码），内容真变但键不变的页在变化
     /// 点调 invalidate()（原 lastMeasuredWidth = -1 同义）。
-    struct HeightCache {
+    /// 引用类型而非值类型＋inout（2026-12-21 分享图闪退实证）：
+    /// apply 刷 detent 的 animateChanges 会同步触发布局、重入
+    /// viewDidLayoutSubviews 再调量高，inout 独占访问跨重入即
+    /// exclusivity 崩；传引用则重入读到已落键的缓存、尺寸不变
+    /// 被 applyPreferredContentSize 守卫挡回。
+    final class HeightCache {
         private var width: CGFloat = -1
         private var contentKey: CGFloat = -1
         private var safeBottom: CGFloat = -1
         private var cachedHeight: CGFloat = 0
 
-        mutating func invalidate() {
+        func invalidate() {
             width = -1
         }
 
-        mutating func fittingHeight(
+        func fittingHeight(
             width: CGFloat,
             contentKey: CGFloat,
             safeBottom: CGFloat,
@@ -403,7 +408,7 @@ enum BearySystemSheet {
     /// 不写不刷，结果一致）。
     static func applyCachedFittingContentSize(
         for vc: UIViewController,
-        cache: inout HeightCache,
+        cache: HeightCache,
         contentKey: CGFloat,
         segments: [FittingSegment],
         bottomPadding: CGFloat = 0,
@@ -435,7 +440,7 @@ enum BearySystemSheet {
     /// fitting 高，动画帧不整树量一遍。
     static func applyWholeViewContentSize(
         for vc: UIViewController,
-        cache: inout HeightCache,
+        cache: HeightCache,
         contentKey: CGFloat,
         extraBottomInset: CGFloat = 0
     ) {
