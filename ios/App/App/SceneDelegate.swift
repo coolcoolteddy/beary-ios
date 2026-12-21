@@ -412,11 +412,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         if let window = window {
             BearyAppLockManager.shared.relockIfNeeded(on: window)
         }
-        // fixall-sync 5-27 集成接线：被守卫挡下的同步在回前台时重跑（内部去重已覆盖已同步/在途）。
         BearySyncPreferences.cancelLegacyStaleReminder()
-        // 同步一个入口：回前台整轮七条腿共用一次选路（内部去重
-        // 已覆盖已同步/在途；设置腿身份未确认时不跑）。
-        BearyEntrySync.shared.kickAllForCurrentUser(reason: .launch)
+        // 回前台不自动同步（2026-12-21 Li 定）：从别的 App 切回来
+        // 不再整轮重跑，待同步篇数留在同步条上，用户下拉手动同步
+        // （syncNow）才跑；冷启动／登录与保存触发的同步不变。
         // D22：指纹门待确认而上次划掉弹窗的，回前台再弹（同步
         // 仍停着，直到用户选继续／仅本地／清空本地）。
         iCloudGateDismissedThisForeground = false
