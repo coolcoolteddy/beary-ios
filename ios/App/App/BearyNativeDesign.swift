@@ -32,24 +32,31 @@ enum BearyShadow {
     static var warmGrayColor: CGColor {
         UIColor(red: 68.0 / 255.0, green: 64.0 / 255.0, blue: 60.0 / 255.0, alpha: 1).cgColor
     }
-    static func applyHairline(to layer: CALayer) {
-        layer.shadowColor = warmGrayColor
-        layer.shadowOpacity = 0.08
+    /// 深色下旧单层档与 L1 同口径：黑影 opacity .24（UI133 N18）；
+    /// 浅色数值不变。trait 由调用方传宿主视图的，切换时须重 apply。
+    private static func shadowStyle(trait: UITraitCollection, lightOpacity: Float) -> (CGColor, Float) {
+        trait.userInterfaceStyle == .dark ? (UIColor.black.cgColor, 0.24) : (warmGrayColor, lightOpacity)
+    }
+    static func applyHairline(to layer: CALayer, trait: UITraitCollection = .current) {
+        let style = shadowStyle(trait: trait, lightOpacity: 0.08)
+        layer.shadowColor = style.0
+        layer.shadowOpacity = style.1
         layer.shadowRadius = 4
         layer.shadowOffset = CGSize(width: 0, height: 1)
     }
-    static func applyRaised(to layer: CALayer) {
-        layer.shadowColor = warmGrayColor
-        layer.shadowOpacity = 0.12
+    static func applyRaised(to layer: CALayer, trait: UITraitCollection = .current) {
+        let style = shadowStyle(trait: trait, lightOpacity: 0.12)
+        layer.shadowColor = style.0
+        layer.shadowOpacity = style.1
         layer.shadowRadius = 8
         layer.shadowOffset = CGSize(width: 0, height: 2)
     }
     /// 聚焦阴影（2026-11-07 微明度定版：聚焦态不再画蓝边，改走本档外阴影，
     /// 比 raised 强一档；与 applyRaised／applyHairline 同形）。
     // audit batch3 H: welcome login-card shadow (unchanged values)
-    static func applyCard(to layer: CALayer) {
+    static func applyCard(to layer: CALayer, trait: UITraitCollection = .current) {
         layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.12
+        layer.shadowOpacity = trait.userInterfaceStyle == .dark ? 0.24 : 0.12
         layer.shadowRadius = 40
         layer.shadowOffset = CGSize(width: 0, height: 12)
     }
@@ -57,9 +64,10 @@ enum BearyShadow {
     static var annualCardShadowColor: CGColor {
         UIColor(red: 180 / 255, green: 120 / 255, blue: 60 / 255, alpha: 1).cgColor
     }
-    static func applyFocused(to layer: CALayer) {
-        layer.shadowColor = warmGrayColor
-        layer.shadowOpacity = 0.16
+    static func applyFocused(to layer: CALayer, trait: UITraitCollection = .current) {
+        let style = shadowStyle(trait: trait, lightOpacity: 0.16)
+        layer.shadowColor = style.0
+        layer.shadowOpacity = style.1
         layer.shadowRadius = 12
         layer.shadowOffset = CGSize(width: 0, height: 4)
     }

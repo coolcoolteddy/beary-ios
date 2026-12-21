@@ -314,7 +314,7 @@ final class BearyWelcomeViewController: UIViewController {
         loginCard.translatesAutoresizingMaskIntoConstraints = false
         loginCard.backgroundColor = BearyColors.bg
         loginCard.layer.cornerRadius = max(BearyScreenCornerRadius.current - BearySpace.sm, BearyCorners.groupedCard) // 苹果底卡：留边 8，圆角跟屏幕角同心
-        BearyShadow.applyCard(to: loginCard.layer)
+        BearyShadow.applyCard(to: loginCard.layer, trait: traitCollection)
         view.addSubview(loginCard)
 
         loginStack.translatesAutoresizingMaskIntoConstraints = false
@@ -468,6 +468,7 @@ final class BearyWelcomeViewController: UIViewController {
         guard isViewLoaded, appleButton != nil,
               traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) else { return }
         installAppleButton()
+        BearyShadow.applyCard(to: loginCard.layer, trait: traitCollection)
         stackView.refreshColors()
     }
 

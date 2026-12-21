@@ -223,7 +223,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         let st = UIStackView(arrangedSubviews: [recipientIconView, recipientLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
-        st.spacing = 5
+        st.spacing = BearySpace.iconTextGap
         st.alignment = .center
         st.isHidden = true
         return st

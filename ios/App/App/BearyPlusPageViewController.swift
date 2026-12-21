@@ -994,7 +994,7 @@ final class BearyPlusPageViewController: UIViewController {
         let bar = UIView()
         bar.translatesAutoresizingMaskIntoConstraints = false
         bar.backgroundColor = BearyColors.surface1
-        bar.layer.cornerRadius = BearyCorners.groupedCard
+        bar.layer.cornerRadius = BearyCorners.single
         bar.clipsToBounds = true
         let iconView = UIImageView(image: BearyIconImages.image(named: "icon_ticket", pointSize: 24))
         iconView.translatesAutoresizingMaskIntoConstraints = false
