@@ -879,9 +879,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.addArrangedSubview(statsLabel)
         titleRow.addArrangedSubview(todayButton)
 
-        // 星期头行按 locale 取首日重排（#2092 同口径，不写死周一）：
-        // veryShortWeekdaySymbols 本就是周日起排，按 firstWeekday 旋转；
-        // 取不到 7 个符号时回落中文周一起始（不裸奔）。
+        // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
+        // 与月历格对齐同源；入口已含首日旋转）。
         let weekdayRow = UIStackView()
         // 星期头行只是视觉参照：日期格已有完整日期文案，单字逐个朗读
         // 是噪音，整行排除无障碍元素。
@@ -889,12 +888,10 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         weekdayRow.translatesAutoresizingMaskIntoConstraints = false
         weekdayRow.axis = .horizontal
         weekdayRow.distribution = .fillEqually
-        let symbols = Calendar.current.veryShortWeekdaySymbols
-        let weekdayNames: [String] = symbols.count == 7 ? symbols : [NSLocalizedString("timeline.weekday.sun", comment: ""), NSLocalizedString("timeline.weekday.mon", comment: ""), NSLocalizedString("timeline.weekday.tue", comment: ""), NSLocalizedString("timeline.weekday.wed", comment: ""), NSLocalizedString("timeline.weekday.thu", comment: ""), NSLocalizedString("timeline.weekday.fri", comment: ""), NSLocalizedString("timeline.weekday.sat", comment: "")]
-        let firstWeekday = BearyBeijingDay.localeFirstWeekday
+        let weekdayNames = BearyLocalizedDate.orderedVeryShortWeekdaySymbols
         for offset in 0..<7 {
             let label = UILabel()
-            label.text = weekdayNames[(firstWeekday - 1 + offset) % 7]
+            label.text = offset < weekdayNames.count ? weekdayNames[offset] : ""
             // N2/M5：星期单字改走语义入口、跟随系统字号（8-3 例外已废止）。
             label.font = BearyDynamicType.captionFont()
             label.adjustsFontForContentSizeCategory = true

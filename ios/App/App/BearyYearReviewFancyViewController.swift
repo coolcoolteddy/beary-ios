@@ -2427,8 +2427,9 @@ private final class BearyYearReviewMiniHeatmapView: UIView {
     }
 
     private static func regionFirstWeekday() -> Int {
-        if BearyAppLanguage.mode == .mainland { return 2 }
-        return Calendar.current.firstWeekday
+        // 首日跟系统地区走、大陆档也不固定周一（本地化规范 §五），
+        // 与时间线月历同一入口，免得两处周列错位一格。
+        BearyBeijingDay.localeFirstWeekday
     }
 
     func configure(dayCounts: [String: Int], earliestMs: Int?, year: Int, timeZone: TimeZone = TimeZone.current) {
