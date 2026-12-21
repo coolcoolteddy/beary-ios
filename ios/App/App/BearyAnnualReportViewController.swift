@@ -4024,7 +4024,7 @@ private extension BearyAnnualReportViewController {
         cell.clipsToBounds = false
         cell.heightAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
         cell.transform = CGAffineTransform(rotationAngle: (month % 2 == 1 ? -1.2 : 1.0) * CGFloat.pi / 180)
-        if let photo = data.monthlyPhotos[month], let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: true) {
+        if let photo = data.monthlyPhotos[month], let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
@@ -4047,7 +4047,7 @@ private extension BearyAnnualReportViewController {
                 retry.widthAnchor.constraint(equalToConstant: 44),
                 retry.heightAnchor.constraint(equalToConstant: 44),
             ])
-            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 160)
+            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360)
         } else {
             cell.backgroundColor = AnnualReportPalette.card
             cell.layer.borderWidth = 0
