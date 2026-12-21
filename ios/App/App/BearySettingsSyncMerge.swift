@@ -39,6 +39,7 @@ enum BearySettingsSyncKeys {
         "beary_upload_quality",
         "beary_live_photo_autoplay_enabled",
         "beary_auto_fetch_location_enabled",
+        "beary_auto_fetch_weather_enabled",
         "beary_app_language",
         "beary.localNotifications.dailyReminder",
         "beary.localNotifications.pastDay",

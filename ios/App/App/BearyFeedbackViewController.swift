@@ -758,9 +758,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 2026-12-19 FAQ 批：恢复码勿贴提示常驻提交钮下，三分支都带。
         let noRecoveryCode = NSLocalizedString("feedback.no_recovery_code", comment: "Feedback: never paste recovery code")
         guard MFMailComposeViewController.canSendMail() else {
+            // 无邮件账号时主按钮改走系统分享（文字＋附件＋日志包一起
+            // 分享出去），按钮标题与提示同步说清，不再只复制文字丢附件。
+            submitButton.setTitle(NSLocalizedString("feedback.share_feedback", comment: ""), for: .normal)
             submitHintLabel.text = NSLocalizedString("feedback.hint_no_mail", comment: "") + "\n" + noRecoveryCode
             return
         }
+        submitButton.setTitle(NSLocalizedString("feedback.compose_email", comment: ""), for: .normal)
         var parts: [String] = []
         if !attachments.isEmpty {
             parts.append(NSString.localizedStringWithFormat(NSLocalizedString("feedback.media_count", comment: "") as NSString, attachments.count) as String)
@@ -1227,10 +1231,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 再拦一层：不在窗口或已有面板时不 present，防双击撞车）。
         guard view.window != nil, presentedViewController == nil else { return }
         guard MFMailComposeViewController.canSendMail() else {
-            // 补缺 P3-34：复制 fallback 只复制描述文字，设备信息与附件不随复制发出，toast 明说。
-            BearyClipboard.copyLocalOnly(textView.text.trimmed)
-            BearyToast.show(in: view, message: NSLocalizedString("feedback.no_email_copied_text_only", comment: ""))
-            BearyAppLog.event("feedback mail no account copy fallback")
+            // 无邮件账号：改走系统分享，正文、用户附件与日志包一起
+            // 分享出去（可存文件／发给其他 App），不只复制文字丢附件。
+            presentNoMailShare(body: body, attachments: batch)
             return
         }
         // 静态性能修复：撰写器路径不再同步读 zip。zip 已就绪时先在后台读文件，
@@ -1254,6 +1257,63 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             return
         }
         presentMailComposer(withZipData: nil, body: body, attachments: batch, subjectPrefix: subjectPrefix)
+    }
+
+    /// 无邮件账号的分享退路：正文文本＋附件文件＋日志包一起进系统
+    /// 分享面板。附件是内存 Data，先落临时目录成文件再分享；落盘
+    /// 失败的附件跳过并在分享后 toast 明说，不静默丢。分享结束清理
+    /// 临时目录与日志包（与分享反馈包同口径）。
+    private func presentNoMailShare(body: String, attachments batch: [Attachment]) {
+        guard view.window != nil, presentedViewController == nil else { return }
+        let zipItem = (zipReady ? zipURL : nil)
+        // 附件落临时文件在后台跑（可达数十 MB，不卡主线程），
+        // 备好回主线程再弹分享面板；同名附件加序号前缀防覆盖。
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var items: [Any] = [body]
+            var droppedCount = 0
+            var tempDir: URL?
+            if !batch.isEmpty {
+                let dir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("beary-feedback-share-\(UUID().uuidString)", isDirectory: true)
+                if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil {
+                    tempDir = dir
+                    for (index, attachment) in batch.enumerated() {
+                        let name = (attachment.fileName as NSString).lastPathComponent
+                        let url = dir.appendingPathComponent("\(index + 1)-\(name.isEmpty ? "attachment" : name)")
+                        if (try? attachment.data.write(to: url)) != nil {
+                            items.append(url)
+                        } else {
+                            droppedCount += 1
+                        }
+                    }
+                } else {
+                    droppedCount = batch.count
+                }
+            }
+            if let zipItem, FileManager.default.fileExists(atPath: zipItem.path) {
+                items.append(zipItem)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.view.window != nil, self.presentedViewController == nil else {
+                    if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+                    return
+                }
+                BearyAppLog.event("feedback mail no account share fallback")
+                let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+                BearyShareSheet.present(sheet, from: self, sourceView: self.submitButton, sourceRect: self.submitButton.bounds) { [weak self] _, completed, _, _ in
+                    if let tempDir {
+                        try? FileManager.default.removeItem(at: tempDir)
+                    }
+                    guard let self else { return }
+                    self.cleanupZip()
+                    if droppedCount > 0 {
+                        BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.share_attachments_dropped", comment: ""), droppedCount))
+                    } else if completed {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("feedback.shared", comment: ""))
+                    }
+                }
+            }
+        }
     }
 
     /// 组装并弹出反馈撰写器（须在主线程调用）。zipData 为 nil 表示不带日志包；

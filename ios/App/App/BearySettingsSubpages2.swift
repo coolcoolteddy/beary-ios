@@ -391,12 +391,20 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         let locationAuthorized = CLLocationManager().authorizationStatus == .authorizedWhenInUse
             || CLLocationManager().authorizationStatus == .authorizedAlways
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_location_detail", comment: ""), isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
-        // 语音转录同意：首次点转录弹独立同意框后在此可撤销；
-        // 关掉后下次点转录重新弹框，不再直接发送录音。
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_weather_detail", comment: ""), isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
-        let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: SessionManager.shared.currentUser?.id), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
         let (widgetExcerptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.widget_excerpt_title", comment: ""), detail: NSLocalizedString("settings.privacy.widget_excerpt_detail", comment: ""), isOn: BearyWidgetExcerpts.isEnabled, target: self, action: #selector(widgetExcerptSwitchChanged(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [maskRow, autoLocationRow, autoWeatherRow, transcriptRow, widgetExcerptRow]))
+        var rows: [UIView] = [maskRow, autoLocationRow, autoWeatherRow]
+        // 语音转录同意只对登录账号有意义：云端转录要登录并按账号计
+        // 配额，同意也按账号存。游客拨了存不下、用不了，看着像已授权
+        // 发送录音却什么都没发生，故游客态整行隐藏（与安全页未登录
+        // 藏设备／Passkey 行同口径）；登录后首次点转录仍弹同意框，
+        // 在此可撤销，关掉后下次点转录重新弹框。
+        if let accountId = SessionManager.shared.currentUser?.id {
+            let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: accountId), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
+            rows.append(transcriptRow)
+        }
+        rows.append(widgetExcerptRow)
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -460,7 +468,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
     }
 
     @objc private func transcriptConsentSwitchChanged(_ sender: UISwitch) {
-        BearyTranscriptConsent.setConsented(sender.isOn, accountId: SessionManager.shared.currentUser?.id)
+        // 行只对登录账号渲染；回调再守一层，退出登录后残留的开关
+        // 事件不写任何账号的同意状态。
+        guard let accountId = SessionManager.shared.currentUser?.id else { return }
+        BearyTranscriptConsent.setConsented(sender.isOn, accountId: accountId)
     }
 
 }

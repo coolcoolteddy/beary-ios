@@ -355,18 +355,11 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeErrorLabel.isHidden = true // 无错不占位，主按钮紧跟勾选行（2026-12-21 预览定版）
         contentStack.addArrangedSubview(agreeErrorLabel)
 
-        // 主按钮紧跟勾选行入栈（2026-12-21 预览定版）；密码切换在按钮下，
-        // 更换邮箱（仅验证码步）最后，次要操作下沉。
+        // 主按钮紧跟勾选行入栈（2026-12-21 预览定版）；更换邮箱（仅
+        // 验证码步）在按钮下；密码切换收在最底部——普通账号没有密码，
+        // 只有审核演示账号能用（标题已明说），不与正常登录路并排抢眼，
+        // 但仍可见可点，审核按说明进得去。
         contentStack.addArrangedSubview(actionButton)
-
-        passwordToggleButton.translatesAutoresizingMaskIntoConstraints = false
-        passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
-        passwordToggleButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
-        passwordToggleButton.titleLabel?.adjustsFontForContentSizeCategory = true
-        passwordToggleButton.addTarget(self, action: #selector(passwordToggleTapped), for: .touchUpInside)
-        passwordToggleButton.bearyAddPressFeedback()
-        passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        contentStack.addArrangedSubview(passwordToggleButton)
 
         changeEmailButton.translatesAutoresizingMaskIntoConstraints = false
         changeEmailButton.setTitle(NSLocalizedString("login.email.change_email", comment: ""), for: .normal)
@@ -378,12 +371,21 @@ final class BearyEmailLoginViewController: UIViewController {
         changeEmailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         contentStack.addArrangedSubview(changeEmailButton)
 
+        passwordToggleButton.translatesAutoresizingMaskIntoConstraints = false
+        passwordToggleButton.setTitleColor(BearyColors.gray, for: .normal)
+        passwordToggleButton.titleLabel?.font = BearyDynamicType.captionFont()
+        passwordToggleButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        passwordToggleButton.addTarget(self, action: #selector(passwordToggleTapped), for: .touchUpInside)
+        passwordToggleButton.bearyAddPressFeedback()
+        passwordToggleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        contentStack.addArrangedSubview(passwordToggleButton)
+
         // 整组纵向节奏（2026-12-21 预览定版）：图标→标题 md、标题→说明 sm，
         // 其余走栈默认 md；错误行无错隐藏不占位，有错展开顶动下方行。
         contentStack.setCustomSpacing(BearySpace.md, after: mailWrap)
         contentStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
         contentStack.setCustomSpacing(BearySpace.sm, after: actionButton)
-        contentStack.setCustomSpacing(BearySpace.sm, after: passwordToggleButton)
+        contentStack.setCustomSpacing(BearySpace.sm, after: changeEmailButton)
     }
 
     private func configureFields() {
