@@ -69,8 +69,20 @@ enum BearyDiaryImportDesensitize {
     /// 服务端认形态要用的标记（引用符／井号／冒号前前缀），值一律占位。
     static func maskedLine(_ line: String, kind: LineKind) -> String {
         switch kind {
-        case .dateLine, .timeLine:
-            return line
+        case .dateLine:
+            // 只留日期 token 本身：日期行尾巴可能带正文
+            // （如「2026/12/9 看海」），整行原样发会把正文带出本机。
+            return truncatedToToken(line, patterns: [
+                "\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?",
+                "\\d{4}\\.\\d{1,2}\\.\\d{1,2}",
+                "\\d{4}\\d{2}\\d{2}(?![0-9])",
+                "\\d{1,2}\u{6708}\\d{1,2}\u{65E5}",
+                "\\d{1,2}/\\d{1,2}",
+            ])
+        case .timeLine:
+            // 只留时间 token 本身：「time: 秘密」这类前缀行整行
+            // 原样发同样带正文；无时间 token 时只留占位。
+            return truncatedToToken(line, patterns: ["\\d{1,2}:\\d{2}(:\\d{2})?"])
         case .bodyLine:
             return bodyPlaceholder
         case .quoteLine:
@@ -87,6 +99,19 @@ enum BearyDiaryImportDesensitize {
             }
             return bodyPlaceholder
         }
+    }
+
+    /// 截到第一个结构 token 的末尾（含行首标记前缀）：token 后
+    /// 的正文一律丢弃；找不到 token 回占位，绝不整行原样发。
+    private static func truncatedToToken(_ line: String, patterns: [String]) -> String {
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(
+                    in: line, range: NSRange(line.startIndex..., in: line)),
+                  let range = Range(match.range, in: line) else { continue }
+            return String(line[..<range.upperBound])
+        }
+        return bodyPlaceholder
     }
 
     /// 文本版入口：统一换行符后按行切。
