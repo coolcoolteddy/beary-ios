@@ -33,8 +33,8 @@ enum BearyFeedbackDeviceInfo {
         } else {
             diskText = NSLocalizedString("feedback.unknown", comment: "")
         }
-        let appVersionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let appVersionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        let appVersionShort = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"
+        let appVersionBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–"
         // 补缺 P3-34：设备信息补构建号（设置页脚注同款两值）；补缺 P3-35：设备名称行删除（用户自定名称进附件属隐私）。
         let appVersion = String(format: NSLocalizedString("feedback.app_version_format", comment: ""), appVersionShort, appVersionBuild)
         return [

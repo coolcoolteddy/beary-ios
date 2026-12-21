@@ -80,11 +80,12 @@ extension BearySearchViewController {
         return Double(info.resident_size) / 1024 / 1024
     }
 
-    /// 分区头：网页 .srch-sec——13 bold gray、padding 12/6/4。
+    /// 分区头：与时间线日组头／照片墙月份头同档 daySectionHeaderFont
+    /// （15 bold gray）、padding 12/6/4。
     func makeSectionHeader(title: String) -> UIView {
         let wrap = UIView()
         wrap.translatesAutoresizingMaskIntoConstraints = false
-        let label = BearySettingsUI.makeLabel(font: BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 13)), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail) // beary-lint: allow
+        let label = BearySettingsUI.makeLabel(font: BearyDynamicType.daySectionHeaderFont(), color: BearyColors.gray, alignment: .natural, lineBreakMode: .byTruncatingTail)
         label.text = title
         wrap.addSubview(label)
         NSLayoutConstraint.activate([

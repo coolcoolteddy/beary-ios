@@ -81,6 +81,8 @@ extension BearyProfilePhotosViewController {
                     strongSelf.photosFooterLoadingShown = false
                     strongSelf.photosPageLoadFailed = false
                     strongSelf.photosEmptyLoadFailed = false
+                    // 到底结束标记的 footer 高随 hasMore 变，布局须重查尺寸。
+                    strongSelf.collectionView.collectionViewLayout.invalidateLayout()
                     strongSelf.updateTitleAndEmpty()
                     // r17-C6：新回包确认后缓存态解除、按新索引落快照；
                     // 确认结果为空（已翻到尾仍无照片）时旧快照失效，下次

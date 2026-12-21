@@ -1007,11 +1007,26 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         card.layer.cornerRadius = BearyCorners.single
         card.clipsToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
+        // 分隔线左缩对齐标题左缘（16 边距＋36 图标容器＋12 间距＝64），
+        // 与设置分组卡同法包容器承接缩进、右缘贴卡边，不再全宽穿过图标列。
+        func makeGroupDivider() -> UIView {
+            let separator = BearyDividerView.make()
+            let wrap = UIView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(separator)
+            NSLayoutConstraint.activate([
+                separator.topAnchor.constraint(equalTo: wrap.topAnchor),
+                separator.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 64),
+                separator.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+                separator.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            ])
+            return wrap
+        }
         var rows: [UIView] = [
             makeGroupRow(iconName: "icon_archive", titleKey: "drawer.archived", action: #selector(didTapArchivedRow)),
-            BearyDividerView.make(),
+            makeGroupDivider(),
             makeGroupRow(iconName: "icon_bookmark", titleKey: "drawer.favorites", action: #selector(didTapFavoritesRow)),
-            BearyDividerView.make(),
+            makeGroupDivider(),
             makeGroupRow(iconName: "icon_trash", titleKey: "timeline.drawer.trash", action: #selector(didTapTrashRow)),
         ]
         let stack = UIStackView(arrangedSubviews: rows)

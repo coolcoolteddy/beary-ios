@@ -36,6 +36,13 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
     }
 
     func collectionView(_ collectionView: UICollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> UICollectionReusableView {
+        if kind == UICollectionView.elementKindSectionFooter {
+            guard let footer = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "BearyProfilePhotosEndFooter", for: indexPath) as? BearyProfilePhotosEndFooterView else {
+                return UICollectionReusableView()
+            }
+            footer.configureEnd()
+            return footer
+        }
         guard kind == UICollectionView.elementKindSectionHeader,
               indexPath.section < photoSections.count,
               let header = collectionView.dequeueReusableSupplementaryView(ofKind: kind, withReuseIdentifier: "BearyProfilePhotosMonthHeader", for: indexPath) as? BearyProfilePhotosMonthHeaderView else {
@@ -53,10 +60,17 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
         let textHeight = (title as NSString).boundingRect(
             with: CGSize(width: max(collectionView.bounds.width - BearySpace.lg * 2, 0), height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [NSAttributedString.Key.font: BearyDynamicType.secondarySemiboldFont()],
+            attributes: [NSAttributedString.Key.font: BearyDynamicType.daySectionHeaderFont()],
             context: nil
         ).height.rounded(.up)
         return CGSize(width: collectionView.bounds.width, height: max(36, textHeight + 16))
+    }
+
+    /// 到底结束标记只挂最后一月节：无更多页、有照片、且不在失败／加载脚部态时亮。
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, referenceSizeForFooterInSection section: Int) -> CGSize {
+        guard section == photoSections.count - 1, !photosValue.isEmpty,
+              !photosHasMore, !photosPageLoadFailed, !photosFooterLoadingShown else { return .zero }
+        return CGSize(width: collectionView.bounds.width, height: BearyLoadMoreFooterView.height)
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
