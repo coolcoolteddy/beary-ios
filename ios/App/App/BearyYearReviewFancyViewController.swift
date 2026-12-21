@@ -1577,7 +1577,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             placeholder.adjustsFontForContentSizeCategory = true
             placeholder.textColor = FancyV12.divider
             placeholder.textAlignment = .center
-            placeholder.text = "—"
+            placeholder.text = "–"
             stack.addArrangedSubview(placeholder)
             stack.setCustomSpacing(10, after: seasonLabel)
         }

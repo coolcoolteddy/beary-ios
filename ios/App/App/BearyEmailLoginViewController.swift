@@ -555,7 +555,8 @@ final class BearyEmailLoginViewController: UIViewController {
         agreeLegalLabel.font = BearyDynamicType.welcomeLegalFont()
         agreeLegalLabel.adjustsFontForContentSizeCategory = true
         agreeLegalLabel.textColor = BearyColors.gray
-        agreeLegalLabel.linkTextAttributes = [.foregroundColor: BearyColors.gray, .underlineStyle: NSUnderlineStyle.single.rawValue]
+        // 与欢迎页同款：协议链接灰字无下划线（预览定版），全 App 同一形制。
+        agreeLegalLabel.linkTextAttributes = [.foregroundColor: BearyColors.gray]
         let fullText = NSLocalizedString("login.email.agree", comment: "")
         let attributed = NSMutableAttributedString(string: fullText, attributes: [
             .font: BearyDynamicType.welcomeLegalFont(),

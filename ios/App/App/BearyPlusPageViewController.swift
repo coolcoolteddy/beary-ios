@@ -688,7 +688,7 @@ final class BearyPlusPageViewController: UIViewController {
     /// 金额格式化：走商品的本地化格式；无商品时占位（调用方已先判空，
     /// 这里只是防御，不回落任何币种）。
     private func formatPrice(_ value: Decimal, for plan: BearyPlusProduct) -> String {
-        guard let product = BearyRevenueCat.shared.product(for: plan) else { return "—" }
+        guard let product = BearyRevenueCat.shared.product(for: plan) else { return "–" }
         return product.priceFormatStyle.format(value)
     }
 
@@ -709,7 +709,7 @@ final class BearyPlusPageViewController: UIViewController {
             priceRenewBottomLabel?.text = NSLocalizedString("plus.paywall.cancel_anytime", comment: "")
             return
         }
-        let display = effectivePrice(for: selectedPlan)?.display ?? "—"
+        let display = effectivePrice(for: selectedPlan)?.display ?? "–"
         let suffix: String
         if effectivePrice(for: selectedPlan) == nil {
             suffix = ""
@@ -1084,8 +1084,8 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 复制诊断：只含购买状态／App 版本／系统版本／时间，不含日记与账号。
     @objc private func copyRestoreDiagnosisTapped() {
-        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let buildVersion = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
+        let shortVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "–"
+        let buildVersion = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "–"
         let appVersion = "\(shortVersion) (\(buildVersion))"
         let systemVersion = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
         let time = BearyFormatters.iso8601String(from: restoreNoneDate ?? Date())

@@ -17,8 +17,9 @@ final class BearyProfilePhotosLoadMoreFooterCell: UICollectionViewCell {
         let buttonValue = UIButton(type: .custom)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("photowall.load_more_failed", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
+        // 失败钮色字与共用脚部 failed 态对齐（灰字＋buttonRegular），文案保留照片墙专属。
+        buttonValue.setTitleColor(BearyColors.gray, for: .normal)
+        buttonValue.titleLabel?.font = BearyDynamicType.buttonRegularFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
         buttonValue.accessibilityLabel = NSLocalizedString("profile.more_photos_load_failed_accessibility", comment: "")
         buttonValue.addTarget(self, action: #selector(retryButtonTapped), for: .touchUpInside)
@@ -72,5 +73,36 @@ final class BearyProfilePhotosLoadMoreFooterCell: UICollectionViewCell {
 
     @objc private func retryButtonTapped() {
         onRetry?()
+    }
+}
+
+/// 照片墙到底结束标记（与时间线／搜索／地图共用脚部 .end 同款小物件）：
+/// 走集合视图 supplementary footer，不新增节，翻页批量更新的节计数不动。
+final class BearyProfilePhotosEndFooterView: UICollectionReusableView {
+    private let footerView = BearyLoadMoreFooterView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        footerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(footerView)
+        NSLayoutConstraint.activate([
+            footerView.topAnchor.constraint(equalTo: topAnchor),
+            footerView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            footerView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            footerView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        footerView.setState(.hidden)
+    }
+
+    func configureEnd() {
+        footerView.setState(.end)
     }
 }

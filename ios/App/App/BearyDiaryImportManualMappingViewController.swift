@@ -184,12 +184,13 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         confirmButton.bearyAddPressFeedback()
 
         missingPill.translatesAutoresizingMaskIntoConstraints = false
-        missingPill.backgroundColor = BearyColors.toastBackground
+        // 缺选胶囊是常驻提示不是瞬时 toast，走 toast 统一口径 surface3 底＋ink 字。
+        missingPill.backgroundColor = BearyColors.surface3
         missingPill.clipsToBounds = true
         missingLabel.translatesAutoresizingMaskIntoConstraints = false
         missingLabel.font = BearyDynamicType.secondaryFont()
         missingLabel.adjustsFontForContentSizeCategory = true
-        missingLabel.textColor = BearyColors.toastText
+        missingLabel.textColor = BearyColors.ink
         missingLabel.textAlignment = .center
         missingLabel.numberOfLines = 0
         missingPill.addSubview(missingLabel)

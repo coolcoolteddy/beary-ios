@@ -50,10 +50,6 @@ enum BearyColors {
     /// 仅约 2.20:1，见 #508 注释）；onBrand 在深浅两模式下恒为墨色，
     /// 橙底对比度约 9.55:1。只用于橙底前景，不替代通用 ink。
     static var onBrand: UIColor { .black }
-    /// 同步 Toast 胶囊：固定深底 #1C1C1E 92%＋白字，深浅同值（压在任意页面底上都可辨；
-    /// 与 imageScrim 分角色，不取同值）。只用于 Toast 类瞬时提示。
-    static var toastBackground: UIColor { UIColor(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0, alpha: 0.92) }
-    static var toastText: UIColor { .white }
     /// 骨架块底（2026-12-17 UI 视觉审查收 token，值不变）：浅 white 0.92／
     /// 深 white 0.14，压页面底 bg；扫光带 skeletonShimmerBand。骨架是瞬时
     /// 占位，层次克制不加深（加深会首屏闪现刺眼），只收 raw 色不改值。
@@ -186,7 +182,7 @@ enum BearyColors {
     /// 评论图标圆底；回顾页全卡统一 surface1（2026-12-17 定版），不再用。
     static var surface1Warm: UIColor { UIColor { t in
         if t.accessibilityContrast == .high {
-            return t.userInterfaceStyle == .dark ? UIColor(red: 40.0/255.0, green: 37.0/255.0, blue: 34.0/255.0, alpha: 1) : UIColor(red: 235.0/255.0, green: 228.0/255.0, blue: 218.0/255.0, alpha: 1)
+            return t.userInterfaceStyle == .dark ? UIColor(red: 35.0/255.0, green: 32.0/255.0, blue: 29.0/255.0, alpha: 1) : UIColor(red: 235.0/255.0, green: 228.0/255.0, blue: 218.0/255.0, alpha: 1)
         }
         return t.userInterfaceStyle == .dark ? UIColor(red: 32.0/255.0, green: 30.0/255.0, blue: 28.0/255.0, alpha: 1) : UIColor(red: 246.0/255.0, green: 241.0/255.0, blue: 234.0/255.0, alpha: 1)
     } }

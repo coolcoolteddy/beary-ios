@@ -186,6 +186,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         collectionValue.register(BearyProfilePhotoCell.self, forCellWithReuseIdentifier: "BearyProfilePhotoCell")
         collectionValue.register(BearyProfilePhotosLoadMoreFooterCell.self, forCellWithReuseIdentifier: "BearyProfilePhotosLoadMoreFooterCell")
         collectionValue.register(BearyProfilePhotosMonthHeaderView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "BearyProfilePhotosMonthHeader")
+        collectionValue.register(BearyProfilePhotosEndFooterView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionFooter, withReuseIdentifier: "BearyProfilePhotosEndFooter")
         return collectionValue
     }()
 
