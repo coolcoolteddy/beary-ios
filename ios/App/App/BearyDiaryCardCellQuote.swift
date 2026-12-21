@@ -14,6 +14,7 @@ extension BearyDiaryCardCell {
     }
 
     static func resetQuoteFetchState() {
+        BearyQuoteLocalResolver.invalidateAll()
         quoteFetchGeneration += 1
         quoteCacheBuckets = [:]
         quoteFailedIds = []
@@ -68,6 +69,7 @@ extension BearyDiaryCardCell {
     /// 在途 loading 不动——在途回包落的是服务端现态（私密占位/失败），
     /// 不会把旧正文写回，动 loading 反而会让重配重复发请求。
     static func invalidateQuote(forQuoteId quoteId: String) {
+        BearyQuoteLocalResolver.invalidate(quoteId: quoteId)
         quoteCache.removeValue(forKey: quoteId)
         quoteCacheOrder.removeAll { $0 == quoteId }
         quoteFailedIds.remove(quoteId)
@@ -77,6 +79,7 @@ extension BearyDiaryCardCell {
     /// 下次渲染重新拉取、不再按旧可见性出全文（只收紧，不放宽）。
     static func invalidateQuote(id: String) {
         guard !id.isEmpty else { return }
+        BearyQuoteLocalResolver.invalidate(quoteId: id)
         for bucket in quoteCacheBuckets.keys {
             quoteCacheBuckets[bucket]?.removeValue(forKey: id)
         }
@@ -349,15 +352,12 @@ extension BearyDiaryCardCell {
         let requestGeneration = BearyDiaryCardCell.quoteFetchGeneration
         // 本地先行（批2 C）：先后台查本地桶，命中（非暗格/上锁）
         // 直接呈现不拉服务器；未命中才服务器后台补，失败占位重试。
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let localAny = BearyEntrySyncStore.loadEntries(
-                accountId: SessionManager.localAccountId, byIds: [quoteIdValue])?
-                .first(where: { $0.id == quoteIdValue })
-            let local = localAny.flatMap { $0.isContentVisible ? $0 : nil }
+        // 查本地走三处共用的 BearyQuoteLocalResolver（2026-12-21）。
+        BearyQuoteLocalResolver.resolve(quoteId: quoteIdValue) { [weak self] localResult in
             DispatchQueue.main.async {
                 guard requestBucket == BearyDiaryCardCell.currentQuoteBucket(),
                       requestGeneration == BearyDiaryCardCell.quoteFetchGeneration else { return }
-                if localAny != nil && local == nil {
+                if case .hidden = localResult {
                     // 本地有此篇但已暗格/上锁：不走服务器补拉绕过滤镜，
                     // 直接占位。
                     BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
@@ -371,7 +371,7 @@ extension BearyDiaryCardCell {
                     strongSelf.onNeedsRowReload?()
                     return
                 }
-                if let local = local {
+                if case .found(let local) = localResult {
                     BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
                     BearyDiaryCardCell.quoteFailedIds.remove(quoteIdValue)
                     guard BearyDiaryCardCell.storeQuote(local, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else { return }
@@ -475,10 +475,34 @@ extension BearyDiaryCardCell {
         let profileExpandKey = BearyQuoteExpandState.key(hostId: entry.id, quoteId: entry.quote?.id ?? entry.quoteId)
         guard let quoteValue = entry.quote else {
             if let quoteId = entry.quoteId, !quoteId.isEmpty {
-                // A2：无引用体为终态占位，忘掉该键的展开态。
-                BearyQuoteExpandState.forget(key: profileExpandKey)
-                quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                // 纯本地后引用只存 id（2026-12-21）：先按 id 查本地回填，
+                // 查到走正常卡，查不到／暗格上锁才落已删除终态占位。
+                if let cached = BearyQuoteLocalResolver.cachedEntry(for: quoteId),
+                   let filled = Quote(localEntry: cached) {
+                    var copy = entry
+                    copy.quote = filled
+                    configureQuoteProfile(entry: copy)
+                    return
+                }
+                quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
                 quoteView.isHidden = false
+                let hostId = entry.id
+                BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
+                    guard let self = self, self.cellEntryId == hostId,
+                          self.currentEntry?.quoteId == quoteId else { return }
+                    if case .found(let local) = result, let filled = Quote(localEntry: local) {
+                        var copy = entry
+                        copy.quote = filled
+                        self.configureQuoteProfile(entry: copy)
+                    } else {
+                        // A2：无引用体为终态占位，忘掉该键的展开态。
+                        BearyQuoteExpandState.forget(key: profileExpandKey)
+                        self.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
+                        self.quoteView.isHidden = false
+                    }
+                    self.updateDiaryStackSpacing()
+                    self.onNeedsRowReload?()
+                }
             } else {
                 quoteView.isHidden = true
             }

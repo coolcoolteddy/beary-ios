@@ -51,6 +51,35 @@ struct Quote: Codable {
     }
 }
 
+extension Quote {
+    /// 本地回填（2026-12-21）：纯本地后引用只存 quoteId、没有内容快照，
+    /// 渲染时按 id 查本地桶把被引篇转成引用体。暗格／上锁篇不转
+    /// （isContentVisible 为假返回 nil），不借引用露原文。
+    /// 本地桶只装自己的日记，isMine 缺失按本人计（显式 false 尊重原值），
+    /// 否则私密自引会被引用门判成他人未公开占位。
+    init?(localEntry entry: Entry) {
+        guard entry.isContentVisible, let id = entry.id, !id.isEmpty else { return nil }
+        self.init(
+            id: id,
+            content: entry.content,
+            images: entry.images,
+            imgDims: entry.imgDims,
+            createdAt: entry.createdAt,
+            isPublic: entry.isPublic,
+            gone: nil,
+            locked: nil,
+            authorName: entry.authorName,
+            authorAvatar: entry.authorAvatar,
+            authorId: entry.authorId,
+            isMine: entry.isMine ?? true,
+            authorHandle: entry.authorHandle,
+            publishedAt: entry.publishedAt,
+            visibility: entry.visibility,
+            tzName: entry.tzName
+        )
+    }
+}
+
 /// 全量同步落盘用：Entry 加 Encodable（只补编码能力，不改字段语义；
 /// 解码仍走 convertFromSnakeCase，编码配 convertToSnakeCase 往返）。
 /// 32 注销口径：后端下发的“已注销用户”在 App 界面原样显示

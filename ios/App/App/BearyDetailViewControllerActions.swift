@@ -371,9 +371,10 @@ extension BearyDetailViewController {
     }
 
     @objc func quoteTapped() {
-        guard let quote = entry.quote, let quoteId = quote.id, !quoteId.isEmpty else { return }
+        guard let quoteId = entry.quote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
         // gone/locked 卡不导航；其余一律经容器先校验可见性再放行（私密显占位）。
-        if quote.gone == true || quote.locked == true { return }
+        // 本地回填的引用体不在 entry 里，占位态点按已由引用卡 isGoneState 拦住。
+        if entry.quote?.gone == true || entry.quote?.locked == true { return }
         guard navigationThrottle.tryFire(interval: 0.8) else { return }
         onQuoteTapped?(quoteId)
     }
