@@ -77,7 +77,7 @@ private enum BearyEmoteRecentStore {
     }
 }
 
-/// 节日组（composer 模式新增节）：10 组×20 款，与 BearyText.festivalMoodKeys 同表。
+/// 节日组（composer 模式新增节）：13 组×20 款，与 BearyText.festivalMoodKeys 同表。
 /// 组名走本地化（emote_picker.festival.<id>），英文为 agent 译法、非 Li 定版。
 private struct BearyEmoteFestivalGroup {
     let id: String
@@ -88,14 +88,17 @@ private struct BearyEmoteFestivalGroup {
 
 private let bearyEmoteFestivalGroups: [BearyEmoteFestivalGroup] = [
     BearyEmoteFestivalGroup(id: "newyear", titleKey: "emote_picker.festival.newyear", keys: BearyText.newyearMoodKeys, representativeKey: "clockstrikesmidnight"),
+    BearyEmoteFestivalGroup(id: "chuxi", titleKey: "emote_picker.festival.chuxi", keys: BearyText.chuxiMoodKeys, representativeKey: "evewholefish"),
     BearyEmoteFestivalGroup(id: "spring", titleKey: "emote_picker.festival.spring", keys: BearyText.springMoodKeys, representativeKey: "lantern"),
     BearyEmoteFestivalGroup(id: "lantern", titleKey: "emote_picker.festival.lantern", keys: BearyText.lanternMoodKeys, representativeKey: "yuanxiaoinspoon"),
+    BearyEmoteFestivalGroup(id: "qingming", titleKey: "emote_picker.festival.qingming", keys: BearyText.qingmingMoodKeys, representativeKey: "qingtuan"),
     BearyEmoteFestivalGroup(id: "easter", titleKey: "emote_picker.festival.easter", keys: BearyText.easterMoodKeys, representativeKey: "easterbasket"),
     BearyEmoteFestivalGroup(id: "children", titleKey: "emote_picker.festival.children", keys: BearyText.childrenMoodKeys, representativeKey: "paperplanebanks"),
     BearyEmoteFestivalGroup(id: "qixi", titleKey: "emote_picker.festival.qixi", keys: BearyText.qixiMoodKeys, representativeKey: "magpiesbuildbridge"),
     BearyEmoteFestivalGroup(id: "midautumn", titleKey: "emote_picker.festival.midautumn", keys: BearyText.midautumnMoodKeys, representativeKey: "moonbehindcloud"),
     BearyEmoteFestivalGroup(id: "halloween", titleKey: "emote_picker.festival.halloween", keys: BearyText.halloweenMoodKeys, representativeKey: "pumpkin"),
     BearyEmoteFestivalGroup(id: "dayofthedead", titleKey: "emote_picker.festival.dayofthedead", keys: BearyText.dayofthedeadMoodKeys, representativeKey: "marigoldbloom"),
+    BearyEmoteFestivalGroup(id: "dongzhi", titleKey: "emote_picker.festival.dongzhi", keys: BearyText.dongzhiMoodKeys, representativeKey: "tangyuanbowl"),
     BearyEmoteFestivalGroup(id: "christmas", titleKey: "emote_picker.festival.christmas", keys: BearyText.christmasMoodKeys, representativeKey: "christmastree"),
 ]
 
@@ -395,7 +398,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     /// 底部悬浮胶囊分类条：唯一分类入口（2026-11-27 Li 定合并：节日组 pill 行
     /// 并进本条，上面那排删掉）。一排横向可滑，放下所有分类：自定义／内置／
-    /// 节日 10 组（自定义最左；节日项由单项展开成 10 组；最近使用不进本条，
+    /// 节日 13 组（自定义最左；节日项由单项展开成 13 组；最近使用不进本条，
     /// 它在小熊表情页顶部）；不足 2 类（无可切换对象）时不建条。胶囊项与页
     /// 一一对应，下标即页下标。分类名：custom 复用既有 key；builtin 无既有
     /// key，新加 emote_picker.section.builtin（英文为 agent 译法、非 Li 定版）；
@@ -927,8 +930,8 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
 
 /// 底部悬浮胶囊分类条（2026-11-25 Li 定，预览定版；2026-11-27 Li 定合并：
 /// 节日组 pill 行并进本条，底下单一一排分类）：圆角胶囊钉在 sheet 底部，
-/// 分类图标一排横向可滑（自定义／内置／节日 10 组，自定义最左；节日项由单项
-/// 展开成 10 组；最近使用不进本条，它在小熊表情页顶部），选中图标上抬 14pt
+/// 分类图标一排横向可滑（自定义／内置／节日 13 组，自定义最左；节日项由单项
+/// 展开成 13 组；最近使用不进本条，它在小熊表情页顶部），选中图标上抬 14pt
 /// ＋下方小圆点；点按切到对应页；条常驻底部，网格在条下滚动，末行由底
 /// contentInset 顶到条上方。项少放得下时按可用宽均分，放不下时每项 60pt
 /// 横向可滑。
