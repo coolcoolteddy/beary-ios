@@ -21,13 +21,20 @@ import Foundation
 // 没推过的本机日记当已删处理（见 BearyEntrySync.finishDiaryRun 的
 // “拉取集合即全集”语义），所以推是必需的、不是优化。
 //
-// 引擎状态（CKSyncEngine.StateSerialization）仍不落盘：每次启动以
-// nil 建引擎、全量拉一次重建镜像。待发改动自本地化批2支5 起登记
-// 持久 outbox 脏表（BearySyncOutbox）：enqueueSave／enqueueDelete
-// 同步落盘，引擎新建时按表恢复待发集（save 从本地条目重建
-// record、delete 直接入队），发送成功摘表、失败记 attempts 与
-// 退避时刻；推阶段的现场重算保留作播种兜底。镜像只活在内存里，
-// 进程死即丢，不存在“旧镜像＋新 token”的错位。
+// 引擎状态＋镜像落盘增量（2026-12-21 Li 定：没新内容只轻探）：
+// .stateUpdate 的 stateSerialization 与 server-confirmed 镜像归档
+// 分两文件落盘（BearyCloudKitCheckpointStore），先写镜像、再写
+// token——崩在中间是新镜像＋旧 token，下次增量重拉幂等；反序
+// 会永久漏拉。冷启动按账号指纹＋zone 校验后恢复两者建引擎，
+// fetchChanges 只拉增量；指纹对不上／zone 被删／token 过期／
+// 文件损坏一律丢弃旧检查点全量重建。附件／封面字节没落到
+// 本机存储或暂存区前不推进检查点（见 secureMirrorAssets）。
+// 待发改动仍登记持久 outbox 脏表（BearySyncOutbox）：
+// enqueueSave／enqueueDelete 同步落盘，引擎新建时按表恢复
+// 待发集（save 从本地条目重建 record、delete 直接入队），
+// 发送成功摘表、失败记 attempts 与退避时刻；推阶段的现场
+// 重算保留作播种兜底。序列化里残留的 pending 在建引擎时
+// 清掉、靠 outbox 与各腿重算重派生，不靠它恢复。
 //
 // 媒体内容寻址：Application Support/icloud-media/<sha256>（持久目录，
 // 旧 Caches 存量校验迁入，见媒体存储段），图片／实况视频／视频／
@@ -155,6 +162,12 @@ enum BearyICloudAccountGate {
     /// 防重弹（已弹出／本次前台已划掉不弹），关开关再重开时
     /// 靠这次通知把弹窗递回来，不等下次回前台。
     static func notePending(reason: Reason, currentFingerprint: String?) {
+        // 换账号／删区：旧检查点（镜像＋token）属于旧账号／旧区，
+        // 立刻清掉——用户选仅本地后日后重开也不许拿旧镜像冒充
+        // 当前账号全集。首次同步无旧指纹，检查点按指纹校验自清。
+        if reason == .accountChanged || reason == .zoneDeleted {
+            BearyCloudKitCheckpointStore.clear()
+        }
         lock.withLock { pending = (reason, currentFingerprint) }
         let hook = onGateNeeded
         DispatchQueue.main.async { hook?(reason) }
@@ -171,6 +184,9 @@ enum BearyICloudAccountGate {
         if let current, !current.isEmpty {
             UserDefaults.standard.set(current, forKey: fingerprintKey)
         }
+        // 确认继续／清空本地再拉都从全量重建：旧镜像不进新账号、
+        // 被删的区不靠旧 token 续拉。
+        BearyCloudKitCheckpointStore.clear()
         zoneKnown = false
         zoneRecreateApproved = true
     }
@@ -188,10 +204,194 @@ enum BearyICloudAccountGate {
 
     /// 单测清理：指纹／zone 标记／待确认态全清。
     static func resetForTests() {
+        BearyCloudKitCheckpointStore.clear()
+        BearyICloudSyncActivity.reset()
         UserDefaults.standard.removeObject(forKey: fingerprintKey)
         UserDefaults.standard.removeObject(forKey: zoneKnownKey)
         UserDefaults.standard.removeObject(forKey: zoneRecreateApprovedKey)
         lock.withLock { pending = nil }
+    }
+}
+
+
+/// 引擎检查点落盘（2026-12-21 增量同步）：镜像与 token 分两文件，
+/// 先镜像后 token。镜像文件存 server-confirmed 记录归档
+/// （kind -> recordName -> NSKeyedArchiver 数据），token 文件存
+/// CKSyncEngine.State.Serialization 的 JSON。两文件都带账号指纹
+/// 与 zone 名，校验对不上即整份丢弃全量重建，绝不拿旧账号／
+/// 旧区的镜像当当前全集（各腿把镜像当全集，不完整会清本机）。
+/// 代次：token 记它对应的镜像代次；镜像代次 >= token 代次才
+/// 合法（崩在两写之间镜像更新、token 旧，重拉幂等），镜像比
+/// token 旧说明写序被破坏，整份丢弃。文件不进备份：换机恢复
+/// 备份后全量拉，不拿旧设备 token 续拉。纯本地文件读写，
+/// 不碰 CloudKit API，测试进程可直测。
+enum BearyCloudKitCheckpointStore {
+
+    struct MirrorEnvelope: Codable, Equatable {
+        var version: Int
+        var fingerprint: String
+        var zoneName: String
+        var generation: Int64
+        var recordsByKind: [String: [String: Data]]
+        var savedAtMs: Int
+    }
+
+    struct StateEnvelope: Codable, Equatable {
+        var version: Int
+        var fingerprint: String
+        var zoneName: String
+        var mirrorGeneration: Int64
+        var stateData: Data
+        var savedAtMs: Int
+    }
+
+    static let currentVersion = 1
+    private static let mirrorFileName = "icloud-engine-mirror.json"
+    private static let stateFileName = "icloud-engine-state.json"
+    private static let lock = NSLock()
+    /// 清除代次：clear 时递增，在途提交凭旧代次写不回来——
+    /// 换账号／删区清掉检查点后，旧轮次的 commit 不许把
+    /// 旧镜像＋token 写回盘上。
+    private static var clearEpoch = 0
+
+    static var currentClearEpoch: Int {
+        lock.withLock { clearEpoch }
+    }
+
+    private static func directory(_ override: URL?) -> URL? {
+        override ?? BearyPaths.appSupport
+    }
+
+    private static func write<T: Encodable>(
+        _ value: T, fileName: String, directory override: URL?
+    ) -> Bool {
+        guard let dir = directory(override) else { return false }
+        let url = dir.appendingPathComponent(fileName)
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        do {
+            try FileManager.ensureDirectory(at: dir)
+            try data.writeAtomically(to: url)
+            var mutableURL = url
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? mutableURL.setResourceValues(values)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    @discardableResult
+    static func saveMirror(
+        _ envelope: MirrorEnvelope, directory override: URL? = nil,
+        clearEpoch expectedEpoch: Int? = nil
+    ) -> Bool {
+        lock.withLock {
+            if let expectedEpoch, expectedEpoch != clearEpoch { return false }
+            return write(envelope, fileName: mirrorFileName, directory: override)
+        }
+    }
+
+    @discardableResult
+    static func saveState(
+        _ envelope: StateEnvelope, directory override: URL? = nil,
+        clearEpoch expectedEpoch: Int? = nil
+    ) -> Bool {
+        lock.withLock {
+            if let expectedEpoch, expectedEpoch != clearEpoch { return false }
+            return write(envelope, fileName: stateFileName, directory: override)
+        }
+    }
+
+    /// 读检查点对：任一文件缺失／损坏／版本不对／指纹或 zone
+    /// 对不上／镜像代次落后于 token，一律清掉两文件回 nil，
+    /// 调用方全量重建，不崩、不半恢复。
+    static func load(
+        fingerprint: String, zoneName: String, directory override: URL? = nil
+    ) -> (mirror: MirrorEnvelope, state: StateEnvelope)? {
+        lock.withLock {
+            guard let dir = directory(override) else { return nil }
+            let mirrorURL = dir.appendingPathComponent(mirrorFileName)
+            let stateURL = dir.appendingPathComponent(stateFileName)
+            func discard() -> (mirror: MirrorEnvelope, state: StateEnvelope)? {
+                try? FileManager.default.removeItem(at: mirrorURL)
+                try? FileManager.default.removeItem(at: stateURL)
+                return nil
+            }
+            guard let mirrorData = try? Data(contentsOf: mirrorURL),
+                  let stateData = try? Data(contentsOf: stateURL),
+                  let mirror = try? JSONDecoder().decode(
+                      MirrorEnvelope.self, from: mirrorData),
+                  let state = try? JSONDecoder().decode(
+                      StateEnvelope.self, from: stateData),
+                  mirror.version == currentVersion,
+                  state.version == currentVersion,
+                  mirror.fingerprint == fingerprint,
+                  state.fingerprint == fingerprint,
+                  mirror.zoneName == zoneName,
+                  state.zoneName == zoneName,
+                  !state.stateData.isEmpty,
+                  mirror.generation >= state.mirrorGeneration
+            else {
+                // 两文件都不在是首次同步的常态，不算损坏要清；
+                // 在了一个却配不齐才清，免得残文件下次再误读。
+                if FileManager.default.fileExists(atPath: mirrorURL.path)
+                    || FileManager.default.fileExists(atPath: stateURL.path) {
+                    return discard()
+                }
+                return nil
+            }
+            return (mirror, state)
+        }
+    }
+
+    static func clear(directory override: URL? = nil) {
+        lock.withLock {
+            clearEpoch += 1
+            guard let dir = directory(override) else { return }
+            try? FileManager.default.removeItem(
+                at: dir.appendingPathComponent(mirrorFileName))
+            try? FileManager.default.removeItem(
+                at: dir.appendingPathComponent(stateFileName))
+        }
+    }
+
+    /// 单桶清除时清检查点（与 outbox 同口径：只有 -1 单桶才清，
+    /// 清某个登录账号不清单桶的同步检查点）。
+    static func purge(accountId: Int) {
+        guard accountId == -1 else { return }
+        clear()
+    }
+}
+
+/// iCloud 本轮是否真有变化（同步条轻探不转圈，2026-12-21）：
+/// 增量拉取无修改／删除、也没有待发时，组合态不发布「正在
+/// 同步」；一旦拉到变化、入队待发或发出去，立刻记活动并
+/// 触发组合态重发布，同步条照常显。手动同步不走这道抑制
+/// （见 publishCombinedSyncState 的 manual 判定），失败态
+/// 永远照常发布。纯内存标志，进程死即丢、下一轮重探。
+enum BearyICloudSyncActivity {
+    private static let lock = NSLock()
+    private static var observedChanges = false
+
+    static var hasObservedChanges: Bool {
+        lock.withLock { observedChanges }
+    }
+
+    static func reset() {
+        lock.withLock { observedChanges = false }
+    }
+
+    static func noteChanges(accountId: Int) {
+        let transitioned = lock.withLock { () -> Bool in
+            if observedChanges { return false }
+            observedChanges = true
+            return true
+        }
+        guard transitioned else { return }
+        BearyEntrySync.shared.queue.async {
+            BearyEntrySync.shared.publishCombinedSyncState(for: accountId)
+        }
     }
 }
 
@@ -404,6 +604,17 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.didPullOnce = false
             self.assetScannedTags = [:]
             self.profileAssetScannedTag = nil
+            self.securedAssetTags = [:]
+            self.pendingStateSerialization = nil
+            self.lastCommittedStateData = nil
+            self.checkpointFingerprint = nil
+            self.checkpointMirrorData = [:]
+            self.checkpointMirrorBroken = false
+            self.mirrorComplete = false
+            self.assetsSecured = false
+            self.checkpointMirrorDirty = false
+            self.checkpointStateDirty = false
+            self.committedMirrorGeneration = nil
             self.pullTask = nil
             self.pullGeneration += 1
             return engine
@@ -896,8 +1107,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var engine: CKSyncEngine?
     private var engineZoneReady = false
 
-    /// 镜像：entry id -> 最新 zone 记录。只在 fetchChanges 回包后完整；
-    /// 进程启动时为空，第一次 fetchEntries 即全量拉起。
+    /// 镜像：entry id -> 最新 zone 记录。冷启动从检查点恢复
+    /// （与 token 同一检查点），fetchChanges 只拉增量补齐；
+    /// 无检查点时为空，第一次拉取全量建起。
     private var mirror: [String: CKRecord] = [:]
 
     /// 收藏镜像：entry id -> 最新 zone 收藏记录，与 mirror 同生命周期。
@@ -941,6 +1153,41 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 资产装入失败不记指纹，下轮 pull 重试。stateLock 保护。
     private var assetScannedTags: [String: String] = [:]
     private var profileAssetScannedTag: String?
+    /// 附件／封面已落本机或暂存区的记录指纹（recordName ->
+    /// recordChangeTag）：与 assetScannedTags 同口径，免得每轮
+    /// pullLatest 都对全部附件 stat。stateLock 保护。
+    private var securedAssetTags: [String: String] = [:]
+    // MARK: - 检查点运行态（增量同步）
+    /// .stateUpdate 缓冲的最新引擎状态：不立刻落盘，等镜像
+    /// 与资产都落稳后由 commitCheckpointIfReady 先镜像后
+    /// token 一起推进。stateLock 保护。
+    private var pendingStateSerialization: CKSyncEngine.State.Serialization?
+    /// 已落盘 token 的编码数据（Serialization 不 Equatable，
+    /// 无变化判定靠编码比对）。stateLock 保护。
+    private var lastCommittedStateData: Data?
+    private var checkpointFingerprint: String?
+    /// server-confirmed 镜像归档（kind -> recordName -> 数据）：
+    /// 只在 fetched／sent 事件更新，各腿改镜像记录对象不污染
+    /// 它——没发出去的本地版不许进检查点冒充云端全集。
+    private var checkpointMirrorData: [String: [String: Data]] = [:]
+    /// 任一记录归档失败：检查点本进程不再推进（旧检查点对
+    /// 仍合法，下次冷启动增量重拉），不写残缺镜像配新 token。
+    private var checkpointMirrorBroken = false
+    /// 镜像是否已知完整（恢复检查点或本引擎成功拉过一次）：
+    /// 不完整时绝不写检查点，残缺镜像＋token 会清本机数据。
+    private var mirrorComplete = false
+    /// 镜像里 asset 字节是否都已落本机存储或暂存区：没落稳
+    /// 不推进检查点，token 先走、字节随后拉不回来即永久缺失。
+    private var assetsSecured = false
+    private var checkpointMirrorDirty = false
+    private var checkpointStateDirty = false
+    private var committedMirrorGeneration: Int64?
+    /// 检查点提交串行锁：pull 与 send 并发提交时新旧快照
+    /// 不倒序写盘。
+    private let checkpointCommitLock = NSLock()
+    /// 建引擎时捕获的清除代次：之后检查点被清（换账号／
+    /// 删区）时本引擎的提交一律写不回去。stateLock 保护。
+    private var checkpointClearEpoch = 0
     private var lastSendErrors: [CKRecord.ID: Error] = [:]
     /// sendPending 串行队列：各腿并发调用时后到者排队等前一轮
     /// 发完，再查待发集决定是否再发（不合流到在途发送——后入队
@@ -1044,12 +1291,69 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                                        message: Self.noICloudError().localizedDescription)
         }
         let container = CKContainer(identifier: Self.containerIdentifier)
-        try await verifyAccountGate(container: container)
+        let fingerprint = try await verifyAccountGate(container: container)
         let database = container.privateCloudDatabase
-        let created = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: nil, delegate: self))
+        // 检查点恢复：指纹＋zone 对得上、镜像归档全解得开才
+        // 恢复 token 与镜像一起建引擎（增量拉取）；任一环坏
+        // 整份丢弃、nil 状态全量重建，不半恢复。
+        var restoredState: CKSyncEngine.State.Serialization?
+        var restoredStateData: Data?
+        var restoredMirrors: [String: [String: CKRecord]]?
+        var restoredMirrorData: [String: [String: Data]] = [:]
+        var restoredGeneration: Int64?
+        if let checkpoint = BearyCloudKitCheckpointStore.load(
+            fingerprint: fingerprint, zoneName: Self.zoneName) {
+            if let state = try? JSONDecoder().decode(
+                    CKSyncEngine.State.Serialization.self,
+                    from: checkpoint.state.stateData),
+               let mirrors = decodeCheckpointMirrors(
+                    checkpoint.mirror.recordsByKind) {
+                restoredState = state
+                restoredStateData = checkpoint.state.stateData
+                restoredMirrors = mirrors
+                restoredMirrorData = checkpoint.mirror.recordsByKind
+                restoredGeneration = checkpoint.mirror.generation
+            } else {
+                BearyCloudKitCheckpointStore.clear()
+                BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint undecodable, full resync")
+            }
+        }
+        let created = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: restoredState, delegate: self))
+        // 序列化残留的 pending 清掉：待发集靠 outbox 与各腿
+        // 现场重算重派生（与无落盘时同口径），不让引擎拿着
+        // 本机 pendingSaves 里没有的 save 自动发送、回调拿不
+        // 到 record 把改动吞掉。
+        let restoredPending = created.state.pendingRecordZoneChanges
+        if !restoredPending.isEmpty {
+            created.state.remove(pendingRecordZoneChanges: restoredPending)
+        }
         stateLock.withLock {
             engine = created
             engineZoneReady = true
+            checkpointFingerprint = fingerprint
+            checkpointClearEpoch =
+                BearyCloudKitCheckpointStore.currentClearEpoch
+            if let restoredMirrors {
+                mirror = restoredMirrors["entry"] ?? [:]
+                bookmarkMirror = restoredMirrors["bookmark"] ?? [:]
+                settingMirror = restoredMirrors["setting"] ?? [:]
+                draftMirror = restoredMirrors["draft"] ?? [:]
+                bookMirror = restoredMirrors["book"] ?? [:]
+                assignmentMirror = restoredMirrors["assignment"] ?? [:]
+                trashMirror = restoredMirrors["trash"] ?? [:]
+                purgeMirror = restoredMirrors["purge"] ?? [:]
+                attachmentMirror = restoredMirrors["attachment"] ?? [:]
+                pastSelfMirror = restoredMirrors["pastSelf"] ?? [:]
+                profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
+                checkpointMirrorData = restoredMirrorData
+                committedMirrorGeneration = restoredGeneration
+                lastCommittedStateData = restoredStateData
+                mirrorComplete = true
+                // 检查点推进前资产已落稳（secureMirrorAssets
+                // 把关），恢复的镜像同口径算已落稳；增量拉到
+                // 新修改时 delegate 会重新置假。
+                assetsSecured = true
+            }
             reannouncePendingLocked()
         }
         restorePendingFromOutbox()
@@ -1060,7 +1364,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 重建才建区，其余记待确认抛错——删掉的 iCloud 数据不被
     /// 自动重建推回，旧日记不无确认进新账号。探针已检出的
     /// 待确认在这里同样挡下（不重复弹）。
-    private func verifyAccountGate(container: CKContainer) async throws {
+    private func verifyAccountGate(container: CKContainer) async throws -> String {
         if BearyICloudAccountGate.isPending {
             throw Self.accountGateError()
         }
@@ -1095,15 +1399,20 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                     reason: .zoneDeleted, currentFingerprint: current)
                 throw Self.accountGateError()
             }
+            // 新建区：旧检查点的 token 指向已不存在的区，
+            // 先清再建，全量重建不续拉旧区。
+            BearyCloudKitCheckpointStore.clear()
             _ = try await database.save(CKRecordZone(zoneName: Self.zoneName))
             BearyICloudAccountGate.noteZoneReady()
         }
+        return current
     }
 
     /// 引擎运行中 zone 被删（fetch／send 报 zoneNotFound／
     /// userDeletedZone）：记待确认、停引擎，下一轮探针／
     /// ensureEngine 不自动重建，等用户在确认弹窗里选。
     private func noteZoneDeletedWhileRunning() {
+        BearyCloudKitCheckpointStore.clear()
         stop()
         // 先核指纹再定原因：换号后新账号无区也会报 zone 缺失，
         // 那是换账号不是删区，文案与后续确认不能记错。取不到
@@ -1175,7 +1484,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
-    /// 待发集重报给新引擎（引擎每次启动都是新的，state 不落盘）。
+    /// 待发集重报给新引擎（恢复的序列化 pending 已清，
+    /// 待发集以本机 pendingSaves／pendingDeletes 为准重报）。
     /// 只在 stateLock 内调用。
     private func reannouncePendingLocked() {
         guard let engine else { return }
@@ -1184,6 +1494,248 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         for id in pendingDeletes { changes.append(.deleteRecord(id)) }
         if !changes.isEmpty {
             engine.state.add(pendingRecordZoneChanges: changes)
+        }
+    }
+
+
+    // MARK: - 检查点提交与镜像归档
+
+    /// recordName 前缀 -> 镜像 kind 与 id（与 delegate 分发同序）。
+    private func mirrorKind(
+        for recordID: CKRecord.ID
+    ) -> (kind: String, id: String)? {
+        if let id = entryId(from: recordID) { return ("entry", id) }
+        if let id = bookmarkId(from: recordID) { return ("bookmark", id) }
+        if let id = settingKey(from: recordID) { return ("setting", id) }
+        if let id = draftId(from: recordID) { return ("draft", id) }
+        if let id = bookId(from: recordID) { return ("book", id) }
+        if let id = assignmentEntryId(from: recordID) { return ("assignment", id) }
+        if let id = trashId(from: recordID) { return ("trash", id) }
+        if let id = purgeId(from: recordID) { return ("purge", id) }
+        if let id = attachmentId(from: recordID) { return ("attachment", id) }
+        if let id = pastSelfId(from: recordID) { return ("pastSelf", id) }
+        if isProfileAssetsRecord(recordID) {
+            return ("profileAssets", recordID.recordName)
+        }
+        return nil
+    }
+
+    /// 只在 stateLock 内调用。
+    private func setMirrorRecordLocked(kind: String, id: String, record: CKRecord) {
+        switch kind {
+        case "entry": mirror[id] = record
+        case "bookmark": bookmarkMirror[id] = record
+        case "setting": settingMirror[id] = record
+        case "draft": draftMirror[id] = record
+        case "book": bookMirror[id] = record
+        case "assignment": assignmentMirror[id] = record
+        case "trash": trashMirror[id] = record
+        case "purge": purgeMirror[id] = record
+        case "attachment": attachmentMirror[id] = record
+        case "pastSelf": pastSelfMirror[id] = record
+        case "profileAssets": profileAssetsMirror = record
+        default: break
+        }
+    }
+
+    /// 只在 stateLock 内调用。
+    private func removeMirrorRecordLocked(kind: String, id: String) {
+        switch kind {
+        case "entry": mirror.removeValue(forKey: id)
+        case "bookmark": bookmarkMirror.removeValue(forKey: id)
+        case "setting": settingMirror.removeValue(forKey: id)
+        case "draft": draftMirror.removeValue(forKey: id)
+        case "book": bookMirror.removeValue(forKey: id)
+        case "assignment": assignmentMirror.removeValue(forKey: id)
+        case "trash": trashMirror.removeValue(forKey: id)
+        case "purge": purgeMirror.removeValue(forKey: id)
+        case "attachment": attachmentMirror.removeValue(forKey: id)
+        case "pastSelf": pastSelfMirror.removeValue(forKey: id)
+        case "profileAssets": profileAssetsMirror = nil
+        default: break
+        }
+    }
+
+    private static func archiveRecord(_ record: CKRecord) -> Data? {
+        try? NSKeyedArchiver.archivedData(
+            withRootObject: record, requiringSecureCoding: true)
+    }
+
+    /// server-confirmed 记录进检查点镜像（fetched／sent 事件
+    /// 调用，stateLock 内）：归档失败标记 broken，本进程不再
+    /// 推进检查点，不写残缺镜像配新 token。
+    private func noteCheckpointRecordLocked(_ record: CKRecord) {
+        guard let (kind, _) = mirrorKind(for: record.recordID) else { return }
+        if let data = Self.archiveRecord(record) {
+            checkpointMirrorData[kind, default: [:]][record.recordID.recordName] = data
+        } else {
+            checkpointMirrorBroken = true
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint archive failed, checkpoint paused")
+        }
+        checkpointMirrorDirty = true
+    }
+
+    /// 只在 stateLock 内调用。
+    private func noteCheckpointDeletionLocked(_ recordID: CKRecord.ID) {
+        guard let (kind, _) = mirrorKind(for: recordID) else { return }
+        checkpointMirrorData[kind]?.removeValue(forKey: recordID.recordName)
+        checkpointMirrorDirty = true
+    }
+
+    /// 检查点镜像归档解回各腿镜像：任一条解不开／zone 对不
+    /// 上／id 与 recordName 对不上／重复 id，整份回 nil，
+    /// 调用方丢弃检查点全量重建，不半恢复残缺全集。
+    private func decodeCheckpointMirrors(
+        _ recordsByKind: [String: [String: Data]]
+    ) -> [String: [String: CKRecord]]? {
+        var result: [String: [String: CKRecord]] = [:]
+        for (kind, records) in recordsByKind {
+            var byId: [String: CKRecord] = [:]
+            for (recordName, data) in records {
+                guard let record = try? NSKeyedUnarchiver.unarchivedObject(
+                        ofClass: CKRecord.self, from: data),
+                      record.recordID.recordName == recordName,
+                      record.recordID.zoneID.zoneName == Self.zoneName,
+                      let mapped = mirrorKind(for: record.recordID),
+                      mapped.kind == kind,
+                      byId[mapped.id] == nil
+                else { return nil }
+                byId[mapped.id] = record
+            }
+            result[kind] = byId
+        }
+        return result
+    }
+
+    /// 推进检查点：先写镜像文件、再写 token 文件（崩在中间
+    /// 新镜像＋旧 token 重拉幂等，反序永久漏拉）。镜像不完整／
+    /// 资产没落稳／归档坏过／没有待推进的 token 时不写；
+    /// 无变化轻探两脏标志皆假、零写盘。写失败保留脏标志，
+    /// 下一轮 pull／send 重试，不抛错拖垮本轮同步。
+    private func commitCheckpointIfReady() {
+        checkpointCommitLock.lock()
+        defer { checkpointCommitLock.unlock() }
+        let clearEpoch = stateLock.withLock { checkpointClearEpoch }
+        let snapshot = stateLock.withLock {
+            () -> (fingerprint: String,
+                   state: CKSyncEngine.State.Serialization,
+                   mirrorData: [String: [String: Data]],
+                   mirrorDirty: Bool,
+                   committedGeneration: Int64?)? in
+            guard mirrorComplete, assetsSecured, !checkpointMirrorBroken,
+                  let fingerprint = checkpointFingerprint,
+                  let state = pendingStateSerialization,
+                  checkpointMirrorDirty || checkpointStateDirty
+                      || committedMirrorGeneration == nil
+            else { return nil }
+            return (fingerprint, state, checkpointMirrorData,
+                    checkpointMirrorDirty || committedMirrorGeneration == nil,
+                    committedMirrorGeneration)
+        }
+        guard let snapshot else { return }
+        var generation = snapshot.committedGeneration
+        if snapshot.mirrorDirty {
+            let next = max(Int64(nowMs()), (generation ?? 0) + 1)
+            let envelope = BearyCloudKitCheckpointStore.MirrorEnvelope(
+                version: BearyCloudKitCheckpointStore.currentVersion,
+                fingerprint: snapshot.fingerprint,
+                zoneName: Self.zoneName,
+                generation: next,
+                recordsByKind: snapshot.mirrorData,
+                savedAtMs: nowMs())
+            guard BearyCloudKitCheckpointStore.saveMirror(
+                envelope, clearEpoch: clearEpoch) else {
+                BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint mirror write failed, will retry")
+                return
+            }
+            generation = next
+            stateLock.withLock {
+                committedMirrorGeneration = next
+                // 快照后又有新修改时脏标志已被事件重新置真，
+                // 这里只清与快照一致的那份：事件在锁内改
+                // checkpointMirrorData，与快照比对即可判定。
+                if checkpointMirrorData == snapshot.mirrorData {
+                    checkpointMirrorDirty = false
+                }
+            }
+        }
+        guard let generation,
+              let stateData = try? JSONEncoder().encode(snapshot.state)
+        else { return }
+        let stateEnvelope = BearyCloudKitCheckpointStore.StateEnvelope(
+            version: BearyCloudKitCheckpointStore.currentVersion,
+            fingerprint: snapshot.fingerprint,
+            zoneName: Self.zoneName,
+            mirrorGeneration: generation,
+            stateData: stateData,
+            savedAtMs: nowMs())
+        guard BearyCloudKitCheckpointStore.saveState(
+            stateEnvelope, clearEpoch: clearEpoch) else {
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint state write failed, will retry")
+            return
+        }
+        stateLock.withLock {
+            lastCommittedStateData = stateData
+            if let pendingStateSerialization,
+               (try? JSONEncoder().encode(pendingStateSerialization))
+                   == stateData {
+                checkpointStateDirty = false
+            }
+        }
+    }
+
+    /// token 过期判定：与 zone 缺失分开——过期是丢弃检查点
+    /// 全量重建，不进指纹门确认（账号没换、区还在）。
+    private static func isChangeTokenExpired(_ error: Error) -> Bool {
+        (error as? CKError)?.code == .changeTokenExpired
+    }
+
+    /// 丢弃检查点并停引擎：下一轮 ensureEngine 以 nil 状态
+    /// 全量拉取重建镜像。待发集随 stop 清掉，靠 outbox 与
+    /// 各腿现场重算重派生（与冷启动同口径）。
+    private func discardCheckpointAndResetEngine() {
+        BearyCloudKitCheckpointStore.clear()
+        stop()
+        BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint discarded, full resync")
+    }
+
+    // MARK: - 附件／封面字节暂存（检查点推进前落稳）
+
+    /// 附件／封面 asset 暂存目录：这两类字节的正式落盘在
+    /// 各自腿里（附件装入附件目录、封面随本合并落盘），
+    /// pullLatest 先把字节暂存到持久目录，检查点才准推进；
+    /// 冷启动恢复镜像后 asset 临时文件已死，各腿改读暂存。
+    /// 日记／profile 字节在 pullLatest 直接进内容缓存，不暂存。
+    static func mirrorAssetStagingDirectory() -> URL {
+        let base = BearyPaths.appSupport ?? BearyPaths.temporary
+        let dir = base.appendingPathComponent(
+            "icloud-mirror-assets", isDirectory: true)
+        try? FileManager.ensureDirectory(at: dir)
+        return dir
+    }
+
+    static func stagedMirrorAssetURL(kind: String, hash: String) -> URL {
+        mirrorAssetStagingDirectory()
+            .appendingPathComponent("\(kind)-\(hash)")
+    }
+
+    /// asset 文件暂存：优先硬链接（大附件不占双份空间），
+    /// 跨卷／文件系统不支持时拷贝。已暂存直接算落稳。
+    private func stageMirrorAsset(from source: URL, to dest: URL) -> Bool {
+        if FileManager.default.fileExists(atPath: dest.path) { return true }
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            return false
+        }
+        do {
+            try FileManager.default.linkItem(at: source, to: dest)
+            return true
+        } catch {
+            do {
+                try FileManager.default.copyItem(at: source, to: dest)
+                return true
+            } catch {
+                return FileManager.default.fileExists(atPath: dest.path)
+            }
         }
     }
 
@@ -1281,13 +1833,19 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             try await ensureEngine()
             guard let engine = stateLock.withLock({ engine }) else { return }
             guard hasPendingChanges() else { return }
+            // 有待发即真有变化：同步条照常显正在同步。
+            BearyICloudSyncActivity.noteChanges(accountId: accountId)
             try requireEncryptionKeyForPendingSaves()
             // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
             stateLock.withLock { lastSendErrors = [:] }
             do {
                 try await engine.sendChanges()
             } catch {
-                if Self.isZoneMissing(error) { noteZoneDeletedWhileRunning() }
+                if Self.isZoneMissing(error) {
+                    noteZoneDeletedWhileRunning()
+                } else if Self.isChangeTokenExpired(error) {
+                    discardCheckpointAndResetEngine()
+                }
                 throw error
             }
             let sendErrors = stateLock.withLock { lastSendErrors }
@@ -1339,6 +1897,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
                 throw sendErrors.values.first!
             }
+            // 发送确认的镜像＋新 token 推进检查点（资产没落稳
+            // 时 commit 内部挡下，等 pullLatest 落稳再推）。
+            commitCheckpointIfReady()
         }
     }
 
@@ -1373,7 +1934,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         try await task.value
     }
 
-    private func pullLatestOnce() async throws {
+    private func pullLatestOnce(retriedAfterTokenExpiry: Bool = false) async throws {
         let interval = BearyPerf.begin("sync.pull")
         defer { BearyPerf.end(interval) }
         try await ensureEngine()
@@ -1381,15 +1942,50 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         do {
             try await engine.fetchChanges()
         } catch {
-            if Self.isZoneMissing(error) { noteZoneDeletedWhileRunning() }
+            if Self.isZoneMissing(error) {
+                noteZoneDeletedWhileRunning()
+                throw error
+            }
+            // token 过期：丢弃旧检查点、nil 状态全量重拉一次，
+            // 不把过期错误抛给各腿整轮失败（账号没换、区还在，
+            // 用户无须确认）。重拉再过期才抛，防死循环。
+            if Self.isChangeTokenExpired(error), !retriedAfterTokenExpiry {
+                discardCheckpointAndResetEngine()
+                try await pullLatestOnce(retriedAfterTokenExpiry: true)
+                return
+            }
             throw error
         }
-        stateLock.withLock { didPullOnce = true }
+        stateLock.withLock {
+            didPullOnce = true
+            mirrorComplete = true
+        }
         // D21：镜像建好后先对账加密态（采纳云端标记／写标记／
         // 全量重写存量明文），再让各腿推拉——新机未恢复前推
         // 阶段已被写门拦住，不会先把明文冲上云。对账失败不拖
         // 垮本轮拉取（剩余计数明示，下轮重试）。
         await reconcileEncryptionAfterPull()
+        // 资产落稳才推进检查点：日记／profile 字节进内容
+        // 缓存，附件／封面字节进暂存区；任一没落稳本轮不推
+        // token，下轮 pull 重试（镜像在内存照常可用）。
+        if secureMirrorAssets() {
+            stateLock.withLock { assetsSecured = true }
+            commitCheckpointIfReady()
+        } else {
+            stateLock.withLock { assetsSecured = false }
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "mirror assets not secured, checkpoint held")
+        }
+    }
+
+    /// 镜像 asset 字节落稳判定＋落盘：回 true 才准推进检查点。
+    /// 日记／profile 走既有内容缓存（指纹未变跳过）；附件／
+    /// 封面正式落盘在各自腿，这里先暂存字节防 token 先走后
+    /// 临时文件被系统回收、字节永久拉不回来。记录上根本没有
+    /// asset 字段的算落稳（云端无字节可丢，缺字节靠回填腿
+    /// 从有字节的设备补推新版）；asset 在但文件读不到、或
+    /// 记录解不出（毒丸）算没落稳，检查点停在旧处全量兜底。
+    private func secureMirrorAssets() -> Bool {
+        var complete = true
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
             // 指纹未变且资产已齐：跳过解码＋stat（见 assetScannedTags）。
@@ -1398,12 +1994,17 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                stateLock.withLock({ assetScannedTags[entryId] }) == tag {
                 continue
             }
-            // 这里跳过坏记录只影响资产预缓存，不进收尾；坏记录的
-            // 整轮失败／隔离判定在 mirrorEntries() 一处做。
-            guard let entry = BearyCloudKitRecord.entry(from: record) else { continue }
+            // 坏记录的整轮失败／隔离判定在 mirrorEntries() 一处
+            // 做；这里解不出即资产落稳无从判定，检查点不推进。
+            guard let entry = BearyCloudKitRecord.entry(from: record) else {
+                complete = false
+                continue
+            }
             if cacheAssets(for: entry, record: record),
                let entryId = entryId(from: record.recordID) {
                 stateLock.withLock { assetScannedTags[entryId] = tag }
+            } else {
+                complete = false
             }
         }
         if let profileRecord = stateLock.withLock({ profileAssetsMirror }),
@@ -1413,8 +2014,111 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 stateLock.withLock {
                     profileAssetScannedTag = profileRecord.recordChangeTag ?? ""
                 }
+            } else {
+                complete = false
             }
         }
+        // 附件：只留本机／本地独有／已 purge 篇的字节不暂存
+        // （与附件腿同排除口径）；排除集算不出时不推进检查点，
+        // 不把排除篇字节落进暂存区。
+        let excluded = BearyEntrySync.attachmentExcludedEntryIds(
+            accountId: accountId)
+        if excluded == nil { complete = false }
+        var referencedStaged: Set<String> = []
+        for record in stateLock.withLock({ Array(attachmentMirror.values) }) {
+            guard let decoded = BearyCloudKitRecord.attachment(from: record)
+            else {
+                complete = false
+                continue
+            }
+            guard decoded.deleted == 0,
+                  !(excluded?.contains(decoded.entryId) ?? true)
+            else { continue }
+            let staged = Self.stagedMirrorAssetURL(
+                kind: "attach", hash: decoded.contentHash)
+            referencedStaged.insert(staged.lastPathComponent)
+            let tag = record.recordChangeTag ?? ""
+            if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
+                continue
+            }
+            if BearyDiaryAttachmentStore.attachmentFileURL(
+                decoded, accountId: accountId) != nil {
+                // 字节已正式落盘，暂存副本清掉不占双份。
+                try? FileManager.default.removeItem(at: staged)
+                referencedStaged.remove(staged.lastPathComponent)
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+                continue
+            }
+            guard let asset = record["asset"] as? CKAsset else {
+                // 云端无字节：没什么可丢，算落稳。
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+                continue
+            }
+            if let fileURL = asset.fileURL,
+               stageMirrorAsset(from: fileURL, to: staged) {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+            } else if FileManager.default.fileExists(atPath: staged.path) {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+            } else {
+                complete = false
+            }
+        }
+        // 封面：字节小，暂存到封面腿合并落盘为止；本记录
+        // 解不出同毒丸口径不推进。
+        for record in stateLock.withLock({ Array(bookMirror.values) }) {
+            guard let book = BearyCloudKitRecord.bookRecord(from: record)
+            else {
+                complete = false
+                continue
+            }
+            guard book.deleted == 0, let coverHash = book.coverHash
+            else { continue }
+            let staged = Self.stagedMirrorAssetURL(
+                kind: "cover", hash: coverHash)
+            referencedStaged.insert(staged.lastPathComponent)
+            let tag = record.recordChangeTag ?? ""
+            if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
+                continue
+            }
+            guard let asset = record["coverAsset"] as? CKAsset else {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+                continue
+            }
+            if let fileURL = asset.fileURL,
+               stageMirrorAsset(from: fileURL, to: staged) {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+            } else if FileManager.default.fileExists(atPath: staged.path) {
+                stateLock.withLock {
+                    securedAssetTags[record.recordID.recordName] = tag
+                }
+            } else {
+                complete = false
+            }
+        }
+        // 暂存区清理：镜像已不引用的暂存字节删掉，不无限涨。
+        // 排除集算不出时 referenced 不完整，跳过清理防误删。
+        if excluded != nil {
+            let dir = Self.mirrorAssetStagingDirectory()
+            let names = (try? FileManager.default.contentsOfDirectory(
+                atPath: dir.path)) ?? []
+            for name in names where !referencedStaged.contains(name) {
+                try? FileManager.default.removeItem(
+                    at: dir.appendingPathComponent(name))
+            }
+        }
+        return complete
     }
 
     /// 全部镜像记录快照（D21 对账扫描用）。
@@ -1601,8 +2305,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         guard let hashes = BearyCloudKitRecord.stringArray(record, hashesField) else {
             return true
         }
-        guard let assets = record[assetsField] as? [CKAsset],
-              hashes.count == assets.count else { return hashes.isEmpty }
+        // 无 asset 列表字段：云端无字节可丢，算齐全（同日记腿）。
+        guard let assets = record[assetsField] as? [CKAsset] else {
+            return true
+        }
+        guard hashes.count == assets.count else { return hashes.isEmpty }
         var complete = true
         for (hash, asset) in zip(hashes, assets) {
             guard BearyProfileAssetsStore.persistentFileURL(forHash: hash) == nil else { continue }
@@ -1629,8 +2336,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         func store(assetField: String, key: String?) {
             guard let key, Self.isContentHash(key) else { return }
             guard Self.localMediaFileURL(forKey: key) == nil else { return }
+            // 记录上无 asset 字段：云端无字节可丢，算齐全
+            // （缺字节靠有字节的设备回填补推新版）。
             guard let asset = record[assetField] as? CKAsset else { return }
-            guard let fileURL = asset.fileURL else {
+            // asset 在但文件已死（恢复镜像的临时文件被回收）：
+            // 字节没落稳，检查点不许推进。
+            guard let fileURL = asset.fileURL,
+                  FileManager.default.fileExists(atPath: fileURL.path) else {
                 complete = false
                 return
             }
@@ -2333,9 +3045,20 @@ extension BearyCloudKitSync {
                     merged, accountId: accountId)
                 for record in missing {
                     guard let ckRecord = stateLock.withLock(
-                            { attachmentMirror[record.attachmentId] }),
-                          let asset = ckRecord["asset"] as? CKAsset,
-                          let fileURL = asset.fileURL else { continue }
+                            { attachmentMirror[record.attachmentId] })
+                    else { continue }
+                    // 冷启动恢复镜像的 asset 临时文件已死时读
+                    // pullLatest 暂存的字节（检查点推进前落稳）。
+                    let stagedURL = Self.stagedMirrorAssetURL(
+                        kind: "attach", hash: record.contentHash)
+                    guard let fileURL = (ckRecord["asset"] as? CKAsset)?
+                            .fileURL.flatMap({
+                                FileManager.default.fileExists(
+                                    atPath: $0.path) ? $0 : nil
+                            })
+                        ?? (FileManager.default.fileExists(
+                                atPath: stagedURL.path) ? stagedURL : nil)
+                    else { continue }
                     if BearySyncEncryption.isEncryptedFile(at: fileURL) {
                         let plainURL = BearyPaths.temporary
                             .appendingPathComponent(
@@ -2822,8 +3545,16 @@ extension BearyCloudKitSync {
             if let hash = book.coverHash, book.deleted == 0 {
                 if let data = local.coverDataByHash[hash] {
                     coverData[hash] = data
-                } else if let asset = record["coverAsset"] as? CKAsset,
-                          let fileURL = asset.fileURL,
+                } else if let fileURL = (record["coverAsset"] as? CKAsset)?
+                            .fileURL.flatMap({
+                                FileManager.default.fileExists(
+                                    atPath: $0.path) ? $0 : nil
+                            })
+                        ?? (FileManager.default.fileExists(
+                                atPath: Self.stagedMirrorAssetURL(
+                                    kind: "cover", hash: hash).path)
+                            ? Self.stagedMirrorAssetURL(
+                                kind: "cover", hash: hash) : nil),
                           let raw = try? Data(contentsOf: fileURL),
                           let data = try? BearySyncEncryption.decryptIfEncrypted(
                             raw, logicalPath: "icloud/\(record.recordID.recordName)/coverAsset"),
@@ -3578,55 +4309,27 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         case .fetchedRecordZoneChanges(let changes):
             stateLock.withLock {
                 for modification in changes.modifications {
-                    if let entryId = entryId(from: modification.record.recordID) {
-                        mirror[entryId] = modification.record
-                    } else if let bookmarkId = bookmarkId(from: modification.record.recordID) {
-                        bookmarkMirror[bookmarkId] = modification.record
-                    } else if let settingKey = settingKey(from: modification.record.recordID) {
-                        settingMirror[settingKey] = modification.record
-                    } else if let draftId = draftId(from: modification.record.recordID) {
-                        draftMirror[draftId] = modification.record
-                    } else if let bookId = bookId(from: modification.record.recordID) {
-                        bookMirror[bookId] = modification.record
-                    } else if let entryId = assignmentEntryId(from: modification.record.recordID) {
-                        assignmentMirror[entryId] = modification.record
-                    } else if let trashId = trashId(from: modification.record.recordID) {
-                        trashMirror[trashId] = modification.record
-                    } else if let purgeId = purgeId(from: modification.record.recordID) {
-                        purgeMirror[purgeId] = modification.record
-                    } else if let attachmentId = attachmentId(from: modification.record.recordID) {
-                        attachmentMirror[attachmentId] = modification.record
-                    } else if let pastSelfId = pastSelfId(from: modification.record.recordID) {
-                        pastSelfMirror[pastSelfId] = modification.record
-                    } else if isProfileAssetsRecord(modification.record.recordID) {
-                        profileAssetsMirror = modification.record
-                    }
+                    guard let (kind, id) = mirrorKind(
+                        for: modification.record.recordID) else { continue }
+                    setMirrorRecordLocked(
+                        kind: kind, id: id, record: modification.record)
+                    noteCheckpointRecordLocked(modification.record)
                 }
                 for deletion in changes.deletions {
-                    if let entryId = entryId(from: deletion.recordID) {
-                        mirror.removeValue(forKey: entryId)
-                    } else if let bookmarkId = bookmarkId(from: deletion.recordID) {
-                        bookmarkMirror.removeValue(forKey: bookmarkId)
-                    } else if let settingKey = settingKey(from: deletion.recordID) {
-                        settingMirror.removeValue(forKey: settingKey)
-                    } else if let draftId = draftId(from: deletion.recordID) {
-                        draftMirror.removeValue(forKey: draftId)
-                    } else if let bookId = bookId(from: deletion.recordID) {
-                        bookMirror.removeValue(forKey: bookId)
-                    } else if let entryId = assignmentEntryId(from: deletion.recordID) {
-                        assignmentMirror.removeValue(forKey: entryId)
-                    } else if let trashId = trashId(from: deletion.recordID) {
-                        trashMirror.removeValue(forKey: trashId)
-                    } else if let purgeId = purgeId(from: deletion.recordID) {
-                        purgeMirror.removeValue(forKey: purgeId)
-                    } else if let attachmentId = attachmentId(from: deletion.recordID) {
-                        attachmentMirror.removeValue(forKey: attachmentId)
-                    } else if let pastSelfId = pastSelfId(from: deletion.recordID) {
-                        pastSelfMirror.removeValue(forKey: pastSelfId)
-                    } else if isProfileAssetsRecord(deletion.recordID) {
-                        profileAssetsMirror = nil
-                    }
+                    guard let (kind, id) = mirrorKind(
+                        for: deletion.recordID) else { continue }
+                    removeMirrorRecordLocked(kind: kind, id: id)
+                    noteCheckpointDeletionLocked(deletion.recordID)
                 }
+                if !changes.modifications.isEmpty
+                    || !changes.deletions.isEmpty {
+                    // 新到的 asset 字节还没落稳，检查点先停住，
+                    // pullLatest 落稳后才推进。
+                    assetsSecured = false
+                }
+            }
+            if !changes.modifications.isEmpty || !changes.deletions.isEmpty {
+                BearyICloudSyncActivity.noteChanges(accountId: accountId)
             }
         case .sentRecordZoneChanges(let sent):
             // outbox 结算集（本地化批2支5）：锁内只收集 id，锁外
@@ -3637,55 +4340,17 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             var assetMissingRecords: [CKRecord] = []
             stateLock.withLock {
                 for record in sent.savedRecords {
-                    if let entryId = entryId(from: record.recordID) {
-                        mirror[entryId] = record
-                    } else if let bookmarkId = bookmarkId(from: record.recordID) {
-                        bookmarkMirror[bookmarkId] = record
-                    } else if let settingKey = settingKey(from: record.recordID) {
-                        settingMirror[settingKey] = record
-                    } else if let draftId = draftId(from: record.recordID) {
-                        draftMirror[draftId] = record
-                    } else if let bookId = bookId(from: record.recordID) {
-                        bookMirror[bookId] = record
-                    } else if let entryId = assignmentEntryId(from: record.recordID) {
-                        assignmentMirror[entryId] = record
-                    } else if let trashId = trashId(from: record.recordID) {
-                        trashMirror[trashId] = record
-                    } else if let purgeId = purgeId(from: record.recordID) {
-                        purgeMirror[purgeId] = record
-                    } else if let attachmentId = attachmentId(from: record.recordID) {
-                        attachmentMirror[attachmentId] = record
-                    } else if let pastSelfId = pastSelfId(from: record.recordID) {
-                        pastSelfMirror[pastSelfId] = record
-                    } else if isProfileAssetsRecord(record.recordID) {
-                        profileAssetsMirror = record
+                    if let (kind, id) = mirrorKind(for: record.recordID) {
+                        setMirrorRecordLocked(kind: kind, id: id, record: record)
+                        noteCheckpointRecordLocked(record)
                     }
                     pendingSaves.removeValue(forKey: record.recordID)
                     if let entryId = entryId(from: record.recordID) { settledSaveIds.insert(entryId) }
                 }
                 for recordID in sent.deletedRecordIDs {
-                    if let entryId = entryId(from: recordID) {
-                        mirror.removeValue(forKey: entryId)
-                    } else if let bookmarkId = bookmarkId(from: recordID) {
-                        bookmarkMirror.removeValue(forKey: bookmarkId)
-                    } else if let settingKey = settingKey(from: recordID) {
-                        settingMirror.removeValue(forKey: settingKey)
-                    } else if let draftId = draftId(from: recordID) {
-                        draftMirror.removeValue(forKey: draftId)
-                    } else if let bookId = bookId(from: recordID) {
-                        bookMirror.removeValue(forKey: bookId)
-                    } else if let entryId = assignmentEntryId(from: recordID) {
-                        assignmentMirror.removeValue(forKey: entryId)
-                    } else if let trashId = trashId(from: recordID) {
-                        trashMirror.removeValue(forKey: trashId)
-                    } else if let purgeId = purgeId(from: recordID) {
-                        purgeMirror.removeValue(forKey: purgeId)
-                    } else if let attachmentId = attachmentId(from: recordID) {
-                        attachmentMirror.removeValue(forKey: attachmentId)
-                    } else if let pastSelfId = pastSelfId(from: recordID) {
-                        pastSelfMirror.removeValue(forKey: pastSelfId)
-                    } else if isProfileAssetsRecord(recordID) {
-                        profileAssetsMirror = nil
+                    if let (kind, id) = mirrorKind(for: recordID) {
+                        removeMirrorRecordLocked(kind: kind, id: id)
+                        noteCheckpointDeletionLocked(recordID)
                     }
                     pendingDeletes.remove(recordID)
                     if let entryId = entryId(from: recordID) { settledDeleteIds.insert(entryId) }
@@ -3716,6 +4381,9 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // 恢复待发集并继续退避，不再只靠内存 pending）。
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledSaveIds, op: .save)
             _ = BearySyncOutbox.clear(accountId: accountId, entryIds: settledDeleteIds, op: .delete)
+            if !sent.savedRecords.isEmpty || !sent.deletedRecordIDs.isEmpty {
+                BearyICloudSyncActivity.noteChanges(accountId: accountId)
+            }
             // 附件缺失单条处置：查本地源，源还在就重建记录
             // 重新入队重传（本轮仍按失败报，文案说附件问题，
             // 不当断网）；源也不在只标这一条失败，其余条目
@@ -3785,6 +4453,8 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // Apple ID 变了：本 transport 的引擎与镜像全部作废；路由层丢弃
             // 本 transport、让下一轮 kick 重建（新账号的全量拉起）。
             // 注意：这里不碰 beary 登录态——iCloud 不依赖 beary 登录。
+            // 旧账号检查点一并清掉，不留给新账号误恢复。
+            BearyCloudKitCheckpointStore.clear()
             stop()
             let hook = onAccountChange
             DispatchQueue.main.async { hook?() }
@@ -3796,10 +4466,19 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }) {
                 noteZoneDeletedWhileRunning()
             }
-        case .stateUpdate, .sentDatabaseChanges,
+        case .stateUpdate(let update):
+            // 只缓冲不立刻落盘：等镜像与资产落稳后先镜像后
+            // token 一起推进（commitCheckpointIfReady）。
+            // 与已落盘的相同则不记脏，无变化轻探零写盘。
+            stateLock.withLock {
+                pendingStateSerialization = update.stateSerialization
+                checkpointStateDirty =
+                    (try? JSONEncoder().encode(update.stateSerialization))
+                        != lastCommittedStateData
+            }
+        case .sentDatabaseChanges,
              .willFetchChanges, .didFetchChanges, .willSendChanges, .didSendChanges,
              .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
-            // stateSerialization 不落盘（待发集靠 outbox 恢复）；
             // 单 zone，其余数据库级变化无要处理。
             break
         }

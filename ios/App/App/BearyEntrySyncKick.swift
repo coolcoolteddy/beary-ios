@@ -205,6 +205,19 @@ extension BearyEntrySync {
             self.roadKindLock.lock()
             self.roadKindByAccount[userId] = road.kind
             self.roadKindLock.unlock()
+            // 手动轮次同步条照常显；自动 iCloud 轮次先清活动
+            // 标记，无变化轻探不显正在同步（在途轮次不清，
+            // 免得把真同步的展示抑制掉）。
+            if force {
+                self.manualSyncAccounts.insert(userId)
+            } else {
+                self.manualSyncAccounts.remove(userId)
+                if road.kind == .iCloud,
+                   self.syncingAccountId != userId,
+                   (self.extraLegSyncing[userId] ?? []).isEmpty {
+                    BearyICloudSyncActivity.reset()
+                }
+            }
             // 本轮走 LAN 时捕获对端 id：收尾记上次同步时间要用，
             // 那时对端可能已断开（流程断点 10-7）。
             if road.kind == .lan,
@@ -426,6 +439,8 @@ extension BearyEntrySync {
             self.extraLegFailed.removeAll()
             self.extraLegRunIds.removeAll()
             self.diaryTrashRoundAccounts.removeAll()
+            self.manualSyncAccounts.removeAll()
+            BearyICloudSyncActivity.reset()
             self.diaryFailureReasonText = nil
             self.trashFailureReasonText = nil
             for work in self.diaryWatchdogWorkItems.values { work.cancel() }

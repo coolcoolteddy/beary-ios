@@ -239,6 +239,9 @@ final class BearyEntrySync {
     /// 本轮有日记／回收站腿真跑过的账号：上次同步时间与同步日志
     /// 只认这类轮次的收尾跳变，设置等单腿轮次不冒充整轮同步。
     var diaryTrashRoundAccounts: Set<Int> = []
+    /// 手动同步（force）轮次的账号（只在同步串行队列上读写）：
+    /// 手动轮次同步条照常显正在同步，不走 iCloud 无变化抑制。
+    var manualSyncAccounts: Set<Int> = []
     /// 腿看门狗：单腿超过上限还没收尾即判失败落终态，不许无限
     /// 「正在同步」。WebDAV/Dropbox 整轮串行请求、CloudKit 引擎
     /// 等待都没有轮次级上限，一条半死不活的路能转几十分钟。

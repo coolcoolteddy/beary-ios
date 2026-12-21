@@ -2062,6 +2062,9 @@ enum BearyEntrySyncStore {
         // outbox 脏表与状态文件同为桶外平行文件，清账号一并删，
         // 不留旧账号的待推登记给下个登录者（本地化批2支5）。
         BearySyncOutbox.purge(accountId: accountId)
+        // iCloud 检查点镜像含日记记录，清单桶一并清，不留
+        // 已清数据的镜像副本（只有 -1 单桶才清，见 store）。
+        BearyCloudKitCheckpointStore.purge(accountId: accountId)
     }
 
     /// 删帖：从全部落盘日里清除该 id。空了的日写空数组文件（= 已同步、该日为空），
