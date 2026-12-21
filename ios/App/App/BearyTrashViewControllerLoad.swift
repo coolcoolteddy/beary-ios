@@ -100,11 +100,13 @@ extension BearyTrashViewController {
         loadMoreRetryWrap.isHidden = true
         // 回收站同步落盘：桶已存在时先读本地秒显（不转菊花），再静默整桶重拉对齐；
         // 桶不存在时走现行网络首拉（骨架 + 失败态口径一字不动）。
-        // 开页读改走同步串行后台队列（与恢复/删除写、静默刷新写同一队列，
-        // 读到的是写队列已落地的整桶，不会读到恢复在途的半截状态）：
-        // 读桶期间不转菊花（旧口径：本地秒显本来就不转菊花），读完回主线程
-        // 再渲染；静默刷新在途时不再重读旧桶——重读会把本轮已恢复/删除
-        // 的行从旧桶里捞回内存，静默终态丢弃旧快照后它仍赖在内存里。
+        // 开页读走独立后台队列先渲染（空态/列表不等同步串行写队列：
+        // 同步在途时写队列积压会把首屏堵上数秒，页面只剩空白）；
+        // 桶文件原子替换，读到的恒是完整旧版或新版。到期真删仍走
+        // 同步串行队列在渲染后执行（见下方 purge 调度），首屏先按
+        // 同一到期判定滤掉待清条目，不闪显。静默刷新在途时不再重读
+        // 旧桶——重读会把本轮已恢复/删除的行从旧桶里捞回内存，
+        // 静默终态丢弃旧快照后它仍赖在内存里。
         // 游客回收站读 −1 桶（审计 B4）：从未登录过的游客与登录态同走
         // 本地读桶路径，差异只在桶不存在不落网络、本地即权威不立快照
         // 标注、不静默刷新（见下方分支）；会话过期（hasPriorSession）
@@ -131,11 +133,12 @@ extension BearyTrashViewController {
             // 条目本地不动、并集刷新保留，不进提示计数。
             let hasExpiredPlus = BearyPlusGate.hasExpiredPlus(user: SessionManager.shared.currentUser)
             trashBucketLoading = true
-            BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let nowMs = Date.nowMs
                 let dayMs = 24 * 3600 * 1000
+                let allItems = BearyTrashSyncStore.loadAll(accountId: uid)
                 let protectedItems: [TrashItem] = retentionDays == BearyPlusGate.freeTrashRetentionDays
-                    ? (BearyTrashSyncStore.loadAll(accountId: uid) ?? []).filter { item in
+                    ? (allItems ?? []).filter { item in
                         guard isGuestBucket || item.isLocalOnly,
                               let deletedAt = item.deletedAt else { return false }
                         // D24：未来删除时间按现在计。
@@ -147,28 +150,14 @@ extension BearyTrashViewController {
                         return hasExpiredPlus || (item.daysLeft ?? 0) > BearyPlusGate.freeTrashRetentionDays
                     }
                     : []
-                // 到期清理走共享收尾（记墓碑＋删附件，与手动
-                // 彻底删除同路，2026-12-20 严重1）；此前只摘
-                // 条目，附件目录残留后转入同步集外发。
-                let expiryResult = BearyTombstonePropagation.purgeExpiredTrash(
-                    accountId: uid, retentionDays: retentionDays,
-                    deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
-                    protectedIds: Set(protectedItems.map { $0.id }))
-                let localItems = expiryResult?.kept
-                if let purged = expiryResult?.purged, !purged.isEmpty {
-                    DispatchQueue.main.async {
-                        for item in purged {
-                            BearyImageLoader.shared.evictEntryImages(
-                                keys: (item.imageKeys ?? [])
-                                    + (item.entrySnapshot?.images ?? []))
-                        }
-                        if purged.contains(where: {
-                            !$0.isDeviceOnly && !$0.isLocalOrigin
-                        }) {
-                            BearyTombstonePropagation
-                                .propagatePending(accountId: uid)
-                        }
-                    }
+                // 首屏按到期判定唯一出处滤掉待清条目先渲染；真删
+                // （记墓碑＋删附件）渲染后走同步串行队列补做。
+                let protectedIds = Set(protectedItems.map { $0.id })
+                let localItems = allItems?.filter { item in
+                    !BearyTrashSyncStore.isExpiredLocalItem(
+                        item, retentionDays: retentionDays,
+                        deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
+                        protectedIds: protectedIds)
                 }
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
@@ -213,6 +202,56 @@ extension BearyTrashViewController {
                     self.trashSnapshotSavedAt = nil
                     self.updateListRowsIncrementally()
                     self.renderStateViews()
+                    // 到期真删走共享收尾（记墓碑＋删附件，与手动彻底
+                    // 删除同路），在同步串行队列上与写盘互斥；首屏已
+                    // 滤掉待清条目，这里只补落盘与图片缓存失效。
+                    BearyEntrySync.shared.runDiskWrite(accountId: uid) { [weak self] in
+                        guard let result = BearyTombstonePropagation.purgeExpiredTrash(
+                            accountId: uid, retentionDays: retentionDays,
+                            deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
+                            protectedIds: protectedIds) else { return }
+                        DispatchQueue.main.async { [weak self] in
+                            for item in result.purged {
+                                BearyImageLoader.shared.evictEntryImages(
+                                    keys: (item.imageKeys ?? [])
+                                        + (item.entrySnapshot?.images ?? []))
+                            }
+                            if result.purged.contains(where: {
+                                !$0.isDeviceOnly && !$0.isLocalOrigin
+                            }) {
+                                BearyTombstonePropagation
+                                    .propagatePending(accountId: uid)
+                            }
+                            guard let self = self else { return }
+                            let currentUid: Int? = SessionManager.shared.currentUser?.id
+                                ?? SessionManager.localAccountId
+                            guard currentUid == uid else { return }
+                            var changed = false
+                            let purgedIds = Set(result.purged.map { $0.id })
+                            if self.trashItems.contains(where: { purgedIds.contains($0.id) }) {
+                                self.trashItems.removeAll { purgedIds.contains($0.id) }
+                                changed = true
+                            }
+                            // 真删失败仍留在桶里的到期条目补回显示，
+                            // 与旧口径（kept 整桶渲染）一致，下次进页重试。
+                            let failedExpired = result.kept.filter { item in
+                                BearyTrashSyncStore.isExpiredLocalItem(
+                                    item, retentionDays: retentionDays,
+                                    deviceOnlyOnly: !isGuestBucket, nowMs: nowMs,
+                                    protectedIds: protectedIds)
+                                    && !self.trashItems.contains(where: { $0.id == item.id })
+                            }
+                            if !failedExpired.isEmpty {
+                                self.trashItems += self.filteringPurgedTrashItems(
+                                    failedExpired, accountId: uid)
+                                changed = true
+                            }
+                            if changed {
+                                self.updateListRowsIncrementally()
+                                self.renderStateViews()
+                            }
+                        }
+                    }
                     // 受保护存量已随列表显示（可先恢复），再弹降档提示；
                     // 提示只报仍在列表里的受保护篇数（墓碑过滤后口径）。
                     let visibleProtected = protectedItems.filter { item in
