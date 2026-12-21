@@ -5,7 +5,8 @@ import XCTest
 // ===== LAN sync piece 1 tests =====
 //
 // Covers, without any real device:
-//   - pairing crypto: PSK generation, code-derived PSK, code expiry,
+//   - pairing crypto: PSK generation, SPAKE2 (RFC 9382 vector, same/
+//     wrong code, sealed channel), code expiry,
 //     one-time use, the 5-attempt lockout, failure backoff, surfaced failure
 //     counts, Keychain round-trip + legacy-key migration, pairing surviving
 //     an account switch, unpair;
@@ -203,11 +204,110 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertNotEqual(first, second)
     }
 
-    func testPairingPSKDerivationIsDeterministicAndCodeSensitive() {
-        let derived = BearyLANPairingManager.derivePairingPSK(code: "123456")
-        XCTAssertEqual(derived, BearyLANPairingManager.derivePairingPSK(code: "123456"))
-        XCTAssertEqual(derived.count, BearyLANPairingConstants.pskByteCount)
-        XCTAssertNotEqual(derived, BearyLANPairingManager.derivePairingPSK(code: "123457"))
+    /// RFC 9382 Appendix B, first vector (P256-SHA256-HKDF-HMAC,
+    /// A = "server", B = "client", no AAD). Pins the group
+    /// arithmetic, transcript encoding and key schedule byte for
+    /// byte; if this fails, the construction has drifted from the
+    /// RFC and must not ship.
+    func testSPAKE2MatchesRFC9382TestVector() throws {
+        let w = hexData("2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f")
+        let x = hexData("43dd0fd7215bdcb482879fca3220c6a968e66d70b1356cac18bb26c84a78d729")
+        let y = hexData("dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be")
+        let sideA = try XCTUnwrap(BearyLANSPAKE2.start(
+            w: w, ephemeral: x, isJoiner: true,
+            identityA: "server", identityB: "client", aad: Data()
+        ))
+        let sideB = try XCTUnwrap(BearyLANSPAKE2.start(
+            w: w, ephemeral: y, isJoiner: false,
+            identityA: "server", identityB: "client", aad: Data()
+        ))
+        XCTAssertEqual(sideA.ownShare, hexData(
+            "04a56fa807caaa53a4d28dbb9853b9815c61a411118a6fe516a8798434751470"
+            + "f9010153ac33d0d5f2047ffdb1a3e42c9b4e6be662766e1eeb4116988ede5f912c"
+        ))
+        XCTAssertEqual(sideB.ownShare, hexData(
+            "0406557e482bd03097ad0cbaa5df82115460d951e3451962f1eaf4367a420676"
+            + "d09857ccbc522686c83d1852abfa8ed6e4a1155cf8f1543ceca528afb591a1e0b7"
+        ))
+        let outputA = try XCTUnwrap(sideA.finish(peerShare: sideB.ownShare))
+        let outputB = try XCTUnwrap(sideB.finish(peerShare: sideA.ownShare))
+        XCTAssertEqual(outputA.ke, hexData("0e0672dc86f8e45565d338b0540abe69"))
+        XCTAssertEqual(outputB.ke, outputA.ke)
+        XCTAssertEqual(outputA.ownConfirmation, hexData(
+            "58ad4aa88e0b60d5061eb6b5dd93e80d9c4f00d127c65b3b35b1b5281fee38f0"
+        ))
+        XCTAssertEqual(outputB.ownConfirmation, hexData(
+            "d3e2e547f1ae04f2dbdbf0fc4b79f8ecff2dff314b5d32fe9fcef2fb26dc459b"
+        ))
+        XCTAssertEqual(outputA.expectedPeerConfirmation, outputB.ownConfirmation)
+        XCTAssertEqual(outputB.expectedPeerConfirmation, outputA.ownConfirmation)
+    }
+
+    /// Same code on both sides: same session key, confirmations
+    /// cross-verify, sealed payloads open. Wrong code: keys differ
+    /// and neither confirmation verifies -- and there is no offline
+    /// test a captured transcript affords, which is the point.
+    func testSPAKE2SameCodeAgreesAndWrongCodeDisagrees() throws {
+        let joiner = try XCTUnwrap(BearyLANSPAKE2.start(code: "123456", isJoiner: true))
+        let display = try XCTUnwrap(BearyLANSPAKE2.start(code: "123456", isJoiner: false))
+        let joinerOutput = try XCTUnwrap(joiner.finish(peerShare: display.ownShare))
+        let displayOutput = try XCTUnwrap(display.finish(peerShare: joiner.ownShare))
+        XCTAssertEqual(joinerOutput.ke, displayOutput.ke)
+        XCTAssertTrue(BearyLANSPAKE2.confirmationsMatch(
+            joinerOutput.ownConfirmation, displayOutput.expectedPeerConfirmation
+        ))
+        XCTAssertTrue(BearyLANSPAKE2.confirmationsMatch(
+            displayOutput.ownConfirmation, joinerOutput.expectedPeerConfirmation
+        ))
+        let sealed = try XCTUnwrap(BearyLANSPAKE2.seal(
+            Data("hello".utf8), output: joinerOutput, fromJoiner: true
+        ))
+        XCTAssertEqual(
+            BearyLANSPAKE2.open(sealed, output: displayOutput, fromJoiner: true),
+            Data("hello".utf8)
+        )
+        // Reflected direction and tampered bytes both fail to open.
+        XCTAssertNil(BearyLANSPAKE2.open(
+            sealed, output: displayOutput, fromJoiner: false
+        ))
+        var tampered = sealed
+        tampered[tampered.count - 1] ^= 0xff
+        XCTAssertNil(BearyLANSPAKE2.open(
+            tampered, output: displayOutput, fromJoiner: true
+        ))
+
+        let wrongJoiner = try XCTUnwrap(BearyLANSPAKE2.start(code: "000000", isJoiner: true))
+        let wrongJoinerOutput = try XCTUnwrap(
+            wrongJoiner.finish(peerShare: display.ownShare)
+        )
+        let displayAgainstWrong = try XCTUnwrap(
+            display.finish(peerShare: wrongJoiner.ownShare)
+        )
+        XCTAssertNotEqual(wrongJoinerOutput.ke, displayAgainstWrong.ke)
+        XCTAssertFalse(BearyLANSPAKE2.confirmationsMatch(
+            wrongJoinerOutput.ownConfirmation,
+            displayAgainstWrong.expectedPeerConfirmation
+        ))
+        XCTAssertFalse(BearyLANSPAKE2.confirmationsMatch(
+            displayAgainstWrong.ownConfirmation,
+            wrongJoinerOutput.expectedPeerConfirmation
+        ))
+        // A share that is not on the curve is rejected outright.
+        var offCurve = display.ownShare
+        offCurve[offCurve.count - 1] ^= 0xff
+        XCTAssertNil(joiner.finish(peerShare: offCurve))
+    }
+
+    /// Hex string to Data, for the RFC vector above.
+    private func hexData(_ hex: String) -> Data {
+        var data = Data()
+        var index = hex.startIndex
+        while index < hex.endIndex {
+            let next = hex.index(index, offsetBy: 2)
+            data.append(UInt8(hex[index..<next], radix: 16) ?? 0)
+            index = next
+        }
+        return data
     }
 
     func testCodeFormatAndWellFormedCheck() {
@@ -921,8 +1021,8 @@ final class BearyLANSyncTests: XCTestCase {
         }
         wait(for: [joinExpectation], timeout: 30)
         XCTAssertNotNil(joinError)
-        // The display side counted the failed attempt (poll: the TLS failure
-        // is observed asynchronously on the listener).
+        // The display side counted the failed attempt (poll: the
+        // confirmation failure is observed asynchronously).
         let counted = poll(timeout: 10) { displayManager.pairingFailureCount == 1 }
         XCTAssertTrue(counted, "expected the display side to count one failure")
         XCTAssertNotNil(displayManager.currentCode, "one failure must not void the code")

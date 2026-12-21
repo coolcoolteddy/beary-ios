@@ -208,7 +208,7 @@ final class BearyLANConnection {
     // MARK: Receiving
 
     private func receiveNext() {
-        nwConnection.receive(minimumIncompleteLength: 1, maximumLength: BearyLANConstants.maxFrameBytes) { [weak self] data, _, _, error in
+        nwConnection.receive(minimumIncompleteLength: 1, maximumLength: BearyLANConstants.maxFrameBytes) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let data, !data.isEmpty {
                 self.lock.lock()
@@ -224,8 +224,14 @@ final class BearyLANConnection {
                     return
                 }
             }
-            if error != nil {
-                self.failAllPending(with: .cancelled)
+            // A peer that hangs up gracefully (FIN) never moves the
+            // connection out of .ready: the receive just completes with
+            // isComplete. Surface that as a failure like .failed does --
+            // the pairing display side counts a wrong-code joiner (which
+            // hangs up without confirming) only when this fires, and a
+            // sync peer that goes away must end its session the same way.
+            if error != nil || isComplete {
+                self.failConnection()
                 return
             }
             self.receiveNext()

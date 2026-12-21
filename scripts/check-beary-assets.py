@@ -153,7 +153,7 @@ def main():
                 continue  # interpolated / escaped: covered by family expansion
             if not LITERAL_RE.match(literal):
                 continue
-            # Six narrow exclusions, all verified against real code:
+            # Seven narrow exclusions, all verified against real code:
             # - concatenation fragment: "icon_wx_" + weatherKey is a prefix,
             #   not a set name (a complete name is never followed by +).
             # - enum raw value: case emoteChirp = "emote_chirp" is a sound
@@ -175,6 +175,11 @@ def main():
             #   never an image set name (BearyBackupPackage
             #   formatName = "beary-backup", #4007). Name-shape only, any
             #   value; a fake icon name in any other position still fails.
+            # - protocol constant: a beary-* literal assigned to an
+            #   *Identity constant, or wrapped as Data("...".utf8), is a
+            #   wire/crypto domain string, never an image set name
+            #   (BearyLANPairing SPAKE2 role identities, confirmation
+            #   AAD and HKDF salt, #4073).
             if re.match(r"\s*\+", code[m.end() : m.end() + 8]):
                 continue
             if re.search(r"case\s+[A-Za-z0-9_]+\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
@@ -186,6 +191,10 @@ def main():
             if re.search(r"\bhas(?:Prefix|Suffix)\(\s*$", code[max(0, m.start() - 20) : m.start()]):
                 continue
             if re.search(r"\b\w*(?:[Ff]ormat|[Pp]rotocol)(?:Name|Identifier|ID)?(?:\s*:\s*[A-Za-z0-9_<>,.\[\] ]+)?\s*=\s*$", code[max(0, m.start() - 60) : m.start()]):
+                continue
+            if re.search(r"\b\w*Identity\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
+                continue
+            if re.search(r"\bData\(\s*$", code[max(0, m.start() - 20) : m.start()]) and re.match(r"\.utf8\)", code[m.end() : m.end() + 8]):
                 continue
             literal_count += 1
             required.setdefault(literal, f"literal in {path.name}")

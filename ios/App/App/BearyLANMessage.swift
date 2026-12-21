@@ -17,6 +17,8 @@ struct BearyLANMessage {
         static let response = "response"
         static let hello = "hello"
         static let pairHello = "pair-hello"
+        static let pairShare = "pair-share"
+        static let pairConfirm = "pair-confirm"
         static let pairKey = "pair-key"
         static let pairError = "pair-error"
         static let pairDiscHello = "pair-disc-hello"

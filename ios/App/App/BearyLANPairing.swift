@@ -14,18 +14,25 @@ import UIKit
 // other's accountId; the uid is still sent during the transition so an
 // older peer that does check it can pair with this build.
 //
-// Wire shape (WWDC 2019 Advances in Networking model):
-//   code -> HKDF-SHA256 -> temporary TLS-PSK -> one encrypted handshake ->
-//   random 256-bit PSK exchanged -> stored per peer device ID.
-// The temporary PSK is derived from the code alone (fixed salt/info), so the
-// joining side needs nothing but the code to connect.
+// Wire shape (SPAKE2, RFC 9382; see BearyLANSPAKE2 below):
+//   code -> SPAKE2 (P-256) over plain TCP -> mutual confirmation ->
+//   identity + random 256-bit PSK exchanged inside the sealed channel
+//   the SPAKE2 output keys -> stored per peer device ID.
+// The code never keys a transport and is never sent: a captured
+// handshake cannot be enumerated offline (the previous HKDF-to-TLS-PSK
+// shape could -- fixed salt, 1,000,000 codes, seconds of work -- and
+// yielded the long-lived PSK). Each guess now needs a fresh online
+// run, bounded by the attempt cap and backoff below. The 6-digit
+// typing/scanning experience is unchanged, and the sync transport
+// keeps its TLS-PSK with the long-lived PSK.
 //
 // SPIKE-5 TIGHTENING (corrects DESIGN.md section 10 item 5, whose "risk
 // acceptable" is wrong -- 5 minutes + one-time use bounds the window but not
 // the number of guesses inside it):
 //   1. At most 5 failed attempts per code, then the code is void and must be
 //      regenerated (failure counts per code, not per peer -- an attacker can
-//      reconnect under a new peer ID).
+//      reconnect under a new peer ID). With SPAKE2 this cap is the whole
+//      guessing budget: there is no offline shortcut around it.
 //   2. Failure backoff: each failed attempt delays the next one (1s, 2s, 4s,
 //      8s, capped at 16s), enforced at the listener: connections arriving
 //      inside the backoff (or after the code expired) are refused before
@@ -433,12 +440,13 @@ enum BearyLANPairingPolicy {
 /// What the display side's QR code carries: the same 6-digit code shown
 /// under it, plus the display device's name and peer ID so the joiner
 /// can pick the exact browsed endpoint and pair straight away, without
-/// typing or picking by hand. No new secret and no protocol change --
-/// the peer ID is already broadcast in the Bonjour TXT record, and the
-/// code keeps its 5-minute life, 5-attempt cap and backoff. Name and
-/// peer ID are only selector hints (Bonjour records are not
-/// authenticated); the handshake still proves the code. Payloads from
-/// older builds carry no peer ID and fall back to name matching.
+/// typing or picking by hand; scanning runs the same SPAKE2 handshake
+/// as typing. No new secret and no protocol change -- the peer ID is
+/// already broadcast in the Bonjour TXT record, and the code keeps its
+/// 5-minute life, 5-attempt cap and backoff. Name and peer ID are only
+/// selector hints (Bonjour records are not authenticated); the
+/// handshake still proves the code. Payloads from older builds carry
+/// no peer ID and fall back to name matching.
 struct BearyLANPairingQRPayload: Equatable {
     var code: String
     var deviceName: String?
@@ -502,20 +510,22 @@ final class BearyLANPairingManager {
 
     /// Bonjour service type for the temporary pairing listener. Distinct from
     /// the sync service (_beary-sync._tcp) so pairing never disturbs it.
-    static let pairingServiceType = "_beary-pair._tcp"
+    /// Versioned with the SPAKE2 handshake: a build still speaking
+    /// the old code-derived TLS-PSK simply never discovers this
+    /// listener (and vice versa), so there is no downgrade path back
+    /// to the offline-enumerable handshake. Declared in Info.plist
+    /// NSBonjourServices alongside the sync/discovery types.
+    static let pairingServiceType = "_beary-pair2._tcp"
+
+    /// Pairing wire version advertised in the TXT record.
+    static let pairingProtocolVersion = 2
 
     /// At most this many uncompleted pairing handshakes at once (spike-5
     /// item 3); extras are refused outright, not queued.
     static let maxConcurrentPairingHandshakes = 2
 
-    /// Handshake timeout (TLS + hello + key exchange).
+    /// Handshake timeout (SPAKE2 + confirmation + key exchange).
     static let pairingHandshakeTimeoutSeconds: TimeInterval = 30
-
-    /// HKDF salt/info for deriving the temporary pairing PSK from the code.
-    /// Fixed strings: both sides know only the code, so the derivation must
-    /// not depend on peer IDs (those are exchanged after the handshake).
-    static let pairingHKDFSalt = "lan-pairing"
-    static let pairingHKDFInfo = "lan-pairing-v1"
 
     /// UserDefaults key for this device's stable random peer ID (not a
     /// secret; the PSK is the secret).
@@ -651,8 +661,8 @@ final class BearyLANPairingManager {
     }
 
     /// Records a failed handshake attempt against the displayed code (a peer
-    /// that connected with the wrong code-derived PSK fails the TLS handshake
-    /// before any hello; the displaying side counts the dead connection).
+    /// with the wrong code fails SPAKE2 confirmation, or vanishes before
+    /// authenticating; the displaying side counts the dead connection).
     /// Returns false when the code was just voided by this failure.
     @discardableResult
     func recordFailedHandshake(now: Date = Date()) -> Bool {
@@ -691,19 +701,6 @@ final class BearyLANPairingManager {
     }
 
     // MARK: Keys
-
-    /// Derives the temporary pairing PSK from a code (HKDF-SHA256, 32 bytes).
-    /// Deterministic: both sides derive the same PSK from the same code.
-    static func derivePairingPSK(code: String) -> Data {
-        let input = SymmetricKey(data: Data(code.utf8))
-        let derived = HKDF<SHA256>.deriveKey(
-            inputKeyMaterial: input,
-            salt: Data(pairingHKDFSalt.utf8),
-            info: Data(pairingHKDFInfo.utf8),
-            outputByteCount: BearyLANPairingConstants.pskByteCount
-        )
-        return derived.withUnsafeBytes { Data($0) }
-    }
 
     /// Generates a fresh random 256-bit PSK (the long-lived pairing secret).
     static func generatePSK() -> Data {
@@ -785,7 +782,7 @@ final class BearyLANPairingManager {
     // MARK: Sessions
 
     /// Starts displaying the current code: opens the temporary pairing
-    /// listener (code-derived TLS-PSK) and accepts handshakes. Returns nil
+    /// listener (SPAKE2 over plain TCP) and accepts handshakes. Returns nil
     /// when no code is on screen or the concurrency cap is already hit.
     func startDisplaying(accountId: Int) -> BearyLANPairingSession? {
         guard let code = currentCode else { return nil }
@@ -807,9 +804,9 @@ final class BearyLANPairingManager {
     }
 
     /// Joins a displayed code: connects to the displaying device's pairing
-    /// endpoint with the code-derived PSK and exchanges the real PSK.
-    /// A wrong code fails the TLS handshake and reports failure; the
-    /// displaying side counts that attempt.
+    /// endpoint, runs SPAKE2 with the code, and exchanges the real PSK
+    /// inside the sealed channel. A wrong code fails confirmation and
+    /// reports failure; the displaying side counts that attempt.
     func join(
         code: String,
         endpoint: NWEndpoint,
@@ -847,41 +844,802 @@ enum BearyLANPairingError: Error {
 enum BearyLANPairingConstants {
     /// Long-lived pairing PSK length in bytes (256 bits).
     static let pskByteCount = 32
-    /// Identity bytes presented with a PSK in the TLS handshake (the peer
-    /// device ID, UTF-8). The listener matches the identity to its PSK.
-    /// Fixed TLS identity for the pairing handshake. Both sides register
-    /// the code-derived PSK under this one identity: the display side cannot
-    /// know the joiner's device ID in advance, and the joiner must present
-    /// the identity the listener registered (a mismatch fails the TLS
-    /// handshake outright). The real peer identity is confirmed in the
-    /// pair-hello payload, not at TLS.
-    static let pairingTLSIdentity = "lan-pair"
-
-    static func pairingIdentityData() -> Data {
-        return pairingTLSIdentity.data(using: .utf8) ?? Data()
-    }
-
     static func pskIdentityData(peerDeviceId: String) -> Data {
         return Data(peerDeviceId.utf8)
     }
 }
 
+// MARK: - SPAKE2 pairing handshake (RFC 9382)
+//
+// Why this exists: the 6-digit code used to be stretched with HKDF into a
+// TLS-PSK. Anyone on the same Wi-Fi who captured that handshake could
+// enumerate all 1,000,000 codes offline in seconds (fixed salt, no slow
+// hash), recover the temporary PSK, decrypt the long-lived pairing PSK
+// inside, and impersonate a paired device. SPAKE2 is a balanced PAKE:
+// the code only masks ephemeral Diffie-Hellman shares, so a captured
+// transcript gives an offline attacker nothing to test a guess against
+// (each guess needs a fresh online run, which the 5-attempt cap and
+// backoff above already bound). The long-lived PSK then travels inside
+// an AES-GCM channel keyed from the SPAKE2 output, never under a
+// code-derived key.
+//
+// Construction: SPAKE2-P256-SHA256-HKDF-HMAC exactly as RFC 9382
+// specifies it -- the RFC's M/N points, transcript encoding, key
+// schedule and HMAC confirmation, pinned by the RFC Appendix B test
+// vector in BearyLANSyncTests. CryptoKit exposes ECDH only, not the
+// point addition SPAKE2 needs, and the app carries no third-party
+// crypto dependency, so the P-256 group arithmetic is implemented here
+// (Montgomery multiplication, Jacobian coordinates, double-and-add-
+// always scalar multiplication). Hashing, HKDF, HMAC and AES-GCM all
+// come from CryptoKit. This is a standard construction, not a new
+// protocol; the only application choices are the ones RFC 9382 leaves
+// to the application: how w is derived from the code, the role
+// identities, and the confirmation AAD (which binds the protocol
+// version, so a future downgrade cannot reuse these confirmations).
+//
+// Roles: the joining device is A (goes first, uses M), the displaying
+// device is B (uses N). Identities are fixed role strings: neither side
+// knows the other's device ID before the handshake, and the real peer
+// identity is exchanged inside the sealed channel afterwards, so a
+// man-in-the-middle without the code cannot substitute it.
+
+/// One SPAKE2 run for the pairing handshake, either role.
+enum BearyLANSPAKE2 {
+
+    /// Role identity of the joining device (party A).
+    static let joinerIdentity = "beary-lan-pair-joiner"
+    /// Role identity of the displaying device (party B).
+    static let displayIdentity = "beary-lan-pair-display"
+    /// Confirmation AAD: binds confirmations to this protocol version.
+    static let confirmationAAD = Data("beary-lan-pairing-v2".utf8)
+
+    /// What a finished run yields: the session key Ke plus both
+    /// confirmation tags (send own, expect the peer's).
+    struct Output {
+        var ke: Data
+        var ownConfirmation: Data
+        var expectedPeerConfirmation: Data
+        /// SHA-256 of the transcript; salts the sealed-channel keys.
+        var transcriptHash: Data
+    }
+
+    /// One side's in-progress run. The ephemeral scalar and w never
+    /// leave this value; only ownShare goes on the wire.
+    struct Session {
+        let isJoiner: Bool
+        let ownShare: Data
+        fileprivate let w: Data
+        fileprivate let ephemeral: Data
+        fileprivate let identityA: String
+        fileprivate let identityB: String
+        fileprivate let aad: Data
+
+        /// Completes the run against the peer's share. Nil when the
+        /// share is not a valid P-256 point or the shared element is
+        /// the identity (RFC 9382 group-membership check).
+        func finish(peerShare: Data) -> Output? {
+            guard let peerPoint = BearyP256Point.decode(peerShare) else {
+                return nil
+            }
+            // Unmask the peer share, then multiply by our ephemeral:
+            // A computes x*(pB - w*N), B computes y*(pA - w*M).
+            let mask = isJoiner ? BearyP256Point.n : BearyP256Point.m
+            let unmasked = peerPoint.adding(
+                BearyP256Point.scalarMultiply(w, mask).negated()
+            )
+            let shared = BearyP256Point.scalarMultiply(ephemeral, unmasked)
+            guard let sharedEncoded = shared.encode() else { return nil }
+            let shareA = isJoiner ? ownShare : peerShare
+            let shareB = isJoiner ? peerShare : ownShare
+            var transcript = Data()
+            for field in [
+                Data(identityA.utf8), Data(identityB.utf8),
+                shareA, shareB, sharedEncoded, w,
+            ] {
+                var length = UInt64(field.count).littleEndian
+                transcript.append(Data(bytes: &length, count: 8))
+                transcript.append(field)
+            }
+            let digest = Data(SHA256.hash(data: transcript))
+            let ke = Data(digest.prefix(16))
+            let ka = Data(digest.suffix(16))
+            var confirmationInfo = Data("ConfirmationKeys".utf8)
+            confirmationInfo.append(aad)
+            let confirmationKeys = HKDF<SHA256>.deriveKey(
+                inputKeyMaterial: SymmetricKey(data: ka),
+                salt: Data(),
+                info: confirmationInfo,
+                outputByteCount: 32
+            ).withUnsafeBytes { Data($0) }
+            let confirmA = HMAC<SHA256>.authenticationCode(
+                for: transcript,
+                using: SymmetricKey(data: confirmationKeys.prefix(16))
+            ).withUnsafeBytes { Data($0) }
+            let confirmB = HMAC<SHA256>.authenticationCode(
+                for: transcript,
+                using: SymmetricKey(data: confirmationKeys.suffix(16))
+            ).withUnsafeBytes { Data($0) }
+            return Output(
+                ke: ke,
+                ownConfirmation: isJoiner ? confirmA : confirmB,
+                expectedPeerConfirmation: isJoiner ? confirmB : confirmA,
+                transcriptHash: digest
+            )
+        }
+    }
+
+    /// Derives the password scalar w from the 6-digit code: HKDF-SHA256
+    /// expanded to 40 bytes (64 bits past the group order, per the
+    /// bias guidance RFC 9382 cites) and reduced modulo the group
+    /// order. Deterministic on both sides; the code itself is never
+    /// sent or used as a key anywhere.
+    static func passwordScalar(code: String) -> Data {
+        let expanded = HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: Data(code.utf8)),
+            salt: Data("beary-lan-pair-spake2-v2".utf8),
+            info: Data("w".utf8),
+            outputByteCount: 40
+        ).withUnsafeBytes { Data($0) }
+        var scalar = BearyP256Scalar.reduceModuloOrder(expanded)
+        if scalar.allSatisfy({ $0 == 0 }) {
+            // Probability ~2^-256; w must not be zero (the share would
+            // go out unmasked), and both sides derive the same fix-up.
+            scalar[scalar.count - 1] = 1
+        }
+        return scalar
+    }
+
+    /// Starts a run for a typed/scanned code with a fresh ephemeral.
+    static func start(code: String, isJoiner: Bool) -> Session? {
+        start(
+            w: passwordScalar(code: code),
+            ephemeral: BearyP256Scalar.random(),
+            isJoiner: isJoiner,
+            identityA: joinerIdentity,
+            identityB: displayIdentity,
+            aad: confirmationAAD
+        )
+    }
+
+    /// Starts a run from explicit w/ephemeral/identities. Production
+    /// goes through start(code:isJoiner:); this seam exists so the RFC
+    /// 9382 test vector can pin the construction byte for byte.
+    static func start(
+        w: Data, ephemeral: Data, isJoiner: Bool,
+        identityA: String, identityB: String, aad: Data
+    ) -> Session? {
+        guard w.count == 32, ephemeral.count == 32,
+              BearyP256Scalar.isValid(ephemeral) else {
+            return nil
+        }
+        let mask = isJoiner ? BearyP256Point.m : BearyP256Point.n
+        let share = BearyP256Point.scalarMultiply(w, mask).adding(
+            BearyP256Point.scalarMultiply(ephemeral, .generator)
+        )
+        guard let ownShare = share.encode() else { return nil }
+        return Session(
+            isJoiner: isJoiner, ownShare: ownShare, w: w,
+            ephemeral: ephemeral, identityA: identityA,
+            identityB: identityB, aad: aad
+        )
+    }
+
+    /// Constant-time equality for confirmation tags.
+    static func confirmationsMatch(_ lhs: Data, _ rhs: Data) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        var difference: UInt8 = 0
+        for index in lhs.indices {
+            difference |= lhs[index] ^ rhs[index]
+        }
+        return difference == 0
+    }
+
+    // MARK: Sealed channel (identity + long-lived PSK)
+
+    /// Direction label bound into the channel key and AAD, so a sealed
+    /// blob cannot be reflected back at its sender.
+    private static func channelDirection(fromJoiner: Bool) -> String {
+        fromJoiner ? "joiner-to-display" : "display-to-joiner"
+    }
+
+    private static func channelKey(
+        ke: Data, transcriptHash: Data, fromJoiner: Bool
+    ) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(
+            inputKeyMaterial: SymmetricKey(data: ke),
+            salt: transcriptHash,
+            info: Data("beary-lan-pair-channel-v2:\(channelDirection(fromJoiner: fromJoiner))".utf8),
+            outputByteCount: 32
+        )
+    }
+
+    /// Seals one payload for the peer. The nonce is fresh per message
+    /// (AES.GCM default) and rides inside the combined representation.
+    static func seal(
+        _ plaintext: Data, output: Output, fromJoiner: Bool
+    ) -> Data? {
+        let key = channelKey(
+            ke: output.ke, transcriptHash: output.transcriptHash,
+            fromJoiner: fromJoiner
+        )
+        let aad = Data(channelDirection(fromJoiner: fromJoiner).utf8)
+        guard let sealed = try? AES.GCM.seal(
+            plaintext, using: key, authenticating: aad
+        ) else {
+            return nil
+        }
+        return sealed.combined
+    }
+
+    /// Opens a sealed payload from the peer; nil on any tampering, a
+    /// wrong direction, or a key from a different run (wrong code).
+    static func open(
+        _ sealed: Data, output: Output, fromJoiner: Bool
+    ) -> Data? {
+        let key = channelKey(
+            ke: output.ke, transcriptHash: output.transcriptHash,
+            fromJoiner: fromJoiner
+        )
+        let aad = Data(channelDirection(fromJoiner: fromJoiner).utf8)
+        guard let box = try? AES.GCM.SealedBox(combined: sealed) else {
+            return nil
+        }
+        return try? AES.GCM.open(box, using: key, authenticating: aad)
+    }
+}
+
+// MARK: - P-256 group arithmetic (for SPAKE2 only)
+//
+// Field elements are held in Montgomery form (value * 2^256 mod p) as
+// four little-endian 64-bit limbs; multiplication is CIOS Montgomery
+// reduction. Points are Jacobian (X, Y, Z) with the standard a = -3
+// doubling and addition formulas. Scalar multiplication is
+// double-and-add-always with masked selection, so the operation
+// sequence does not branch on scalar bits. (Point addition still
+// branches on the rare equal/infinity cases; pairing runs a handful
+// of multiplications per attempt, rate-limited, on a local network --
+// that residual is accepted and noted rather than hidden.)
+
+private struct BearyP256Field: Equatable {
+    var l0: UInt64
+    var l1: UInt64
+    var l2: UInt64
+    var l3: UInt64
+
+    static let zero = BearyP256Field(l0: 0, l1: 0, l2: 0, l3: 0)
+    /// The field prime p, plain limbs.
+    static let primeLimbs: [UInt64] = [
+        0xffffffffffffffff, 0xffffffff, 0x0, 0xffffffff00000001,
+    ]
+    /// 2^512 mod p, for converting into Montgomery form.
+    private static let rSquared = BearyP256Field(
+        l0: 0x3, l1: 0xfffffffbffffffff,
+        l2: 0xfffffffffffffffe, l3: 0x4fffffffd
+    )
+    /// 1 in Montgomery form (2^256 mod p).
+    static let one = BearyP256Field(
+        l0: 0x1, l1: 0xffffffff00000000,
+        l2: 0xffffffffffffffff, l3: 0xfffffffe
+    )
+    /// The curve coefficient b in Montgomery form.
+    static let b = BearyP256Field(
+        l0: 0x3bce3c3e27d2604b, l1: 0x651d06b0cc53b0f6,
+        l2: 0xb3ebbd55769886bc, l3: 0x5ac635d8aa3a93e7
+    ).toMontgomery()
+
+    static let two = BearyP256Field(l0: 2, l1: 0, l2: 0, l3: 0).toMontgomery()
+    static let three = BearyP256Field(l0: 3, l1: 0, l2: 0, l3: 0).toMontgomery()
+    static let four = BearyP256Field(l0: 4, l1: 0, l2: 0, l3: 0).toMontgomery()
+    static let eight = BearyP256Field(l0: 8, l1: 0, l2: 0, l3: 0).toMontgomery()
+
+    var isZero: Bool { l0 == 0 && l1 == 0 && l2 == 0 && l3 == 0 }
+
+    func toMontgomery() -> BearyP256Field {
+        Self.montgomeryMultiply(self, Self.rSquared)
+    }
+
+    func fromMontgomery() -> BearyP256Field {
+        Self.montgomeryMultiply(
+            self, BearyP256Field(l0: 1, l1: 0, l2: 0, l3: 0)
+        )
+    }
+
+    /// Plain (non-Montgomery) limbs from 32 big-endian bytes; nil when
+    /// the value is not below p.
+    static func plainLimbs(fromBytes bytes: Data) -> [UInt64]? {
+        guard bytes.count == 32 else { return nil }
+        var limbs: [UInt64] = [0, 0, 0, 0]
+        for index in 0..<32 {
+            let limb = 3 - index / 8
+            limbs[limb] = (limbs[limb] << 8) | UInt64(bytes[index])
+        }
+        // Reject >= p (limb compare from the top).
+        for index in stride(from: 3, through: 0, by: -1) {
+            if limbs[index] != primeLimbs[index] {
+                return limbs[index] < primeLimbs[index] ? limbs : nil
+            }
+        }
+        return nil // exactly p
+    }
+
+    /// 32 big-endian bytes of the plain value.
+    func plainBytes() -> Data {
+        let plain = fromMontgomery()
+        let limbs = [plain.l0, plain.l1, plain.l2, plain.l3]
+        var bytes = Data(count: 32)
+        for index in 0..<32 {
+            let limb = 3 - index / 8
+            let shift = UInt64(56 - (index % 8) * 8)
+            bytes[index] = UInt8(truncatingIfNeeded: limbs[limb] >> shift)
+        }
+        return bytes
+    }
+
+    static func add(_ a: BearyP256Field, _ b: BearyP256Field) -> BearyP256Field {
+        var limbs: [UInt64] = [0, 0, 0, 0]
+        let aLimbs = [a.l0, a.l1, a.l2, a.l3]
+        let bLimbs = [b.l0, b.l1, b.l2, b.l3]
+        var carry: UInt64 = 0
+        for index in 0..<4 {
+            let (sum1, overflow1) = aLimbs[index].addingReportingOverflow(bLimbs[index])
+            let (sum2, overflow2) = sum1.addingReportingOverflow(carry)
+            limbs[index] = sum2
+            carry = (overflow1 || overflow2) ? 1 : 0
+        }
+        let (difference, borrow) = subtractLimbs(limbs, primeLimbs)
+        if carry != 0 || borrow == 0 {
+            return BearyP256Field(limbs: difference)
+        }
+        return BearyP256Field(limbs: limbs)
+    }
+
+    static func subtract(_ a: BearyP256Field, _ b: BearyP256Field) -> BearyP256Field {
+        let (difference, borrow) = subtractLimbs(
+            [a.l0, a.l1, a.l2, a.l3], [b.l0, b.l1, b.l2, b.l3]
+        )
+        guard borrow != 0 else { return BearyP256Field(limbs: difference) }
+        var limbs: [UInt64] = [0, 0, 0, 0]
+        var carry: UInt64 = 0
+        for index in 0..<4 {
+            let (sum1, overflow1) = difference[index].addingReportingOverflow(primeLimbs[index])
+            let (sum2, overflow2) = sum1.addingReportingOverflow(carry)
+            limbs[index] = sum2
+            carry = (overflow1 || overflow2) ? 1 : 0
+        }
+        return BearyP256Field(limbs: limbs)
+    }
+
+    /// Limb subtraction returning the difference and final borrow (0/1).
+    private static func subtractLimbs(
+        _ a: [UInt64], _ b: [UInt64]
+    ) -> (difference: [UInt64], borrow: UInt64) {
+        var difference: [UInt64] = [0, 0, 0, 0]
+        var borrow: UInt64 = 0
+        for index in 0..<4 {
+            let (diff1, borrow1) = a[index].subtractingReportingOverflow(b[index])
+            let (diff2, borrow2) = diff1.subtractingReportingOverflow(borrow)
+            difference[index] = diff2
+            borrow = (borrow1 || borrow2) ? 1 : 0
+        }
+        return (difference, borrow)
+    }
+
+    static func multiply(_ a: BearyP256Field, _ b: BearyP256Field) -> BearyP256Field {
+        montgomeryMultiply(a, b)
+    }
+
+    static func square(_ a: BearyP256Field) -> BearyP256Field {
+        montgomeryMultiply(a, a)
+    }
+
+    func negated() -> BearyP256Field {
+        Self.subtract(.zero, self)
+    }
+
+    /// Multiplicative inverse by Fermat (a^(p-2)), square-and-
+    /// multiply-always over the fixed exponent.
+    func inverted() -> BearyP256Field {
+        // p - 2, little-endian limbs.
+        let exponent: [UInt64] = [
+            0xfffffffffffffffd, 0xffffffff, 0x0, 0xffffffff00000001,
+        ]
+        var result = Self.one
+        for bitIndex in stride(from: 255, through: 0, by: -1) {
+            result = Self.square(result)
+            let candidate = Self.multiply(result, self)
+            let bit = (exponent[bitIndex / 64] >> UInt64(bitIndex % 64)) & 1
+            result = Self.select(candidate, result, mask: bit == 1 ? ~0 : 0)
+        }
+        return result
+    }
+
+    /// Masked selection: mask all-ones picks `a`, all-zero picks `b`.
+    static func select(
+        _ a: BearyP256Field, _ b: BearyP256Field, mask: UInt64
+    ) -> BearyP256Field {
+        BearyP256Field(
+            l0: (a.l0 & mask) | (b.l0 & ~mask),
+            l1: (a.l1 & mask) | (b.l1 & ~mask),
+            l2: (a.l2 & mask) | (b.l2 & ~mask),
+            l3: (a.l3 & mask) | (b.l3 & ~mask)
+        )
+    }
+
+    init(l0: UInt64, l1: UInt64, l2: UInt64, l3: UInt64) {
+        self.l0 = l0
+        self.l1 = l1
+        self.l2 = l2
+        self.l3 = l3
+    }
+
+    init(limbs: [UInt64]) {
+        self.init(l0: limbs[0], l1: limbs[1], l2: limbs[2], l3: limbs[3])
+    }
+
+    /// CIOS Montgomery multiplication: a*b*2^-256 mod p. For P-256
+    /// the reduction constant -p^-1 mod 2^64 is exactly 1 (p ends in
+    /// ...ffffffff), which the inner loop uses directly.
+    private static func montgomeryMultiply(
+        _ a: BearyP256Field, _ b: BearyP256Field
+    ) -> BearyP256Field {
+        let aLimbs = [a.l0, a.l1, a.l2, a.l3]
+        let bLimbs = [b.l0, b.l1, b.l2, b.l3]
+        var t: [UInt64] = [0, 0, 0, 0, 0, 0]
+        for i in 0..<4 {
+            var carry: UInt64 = 0
+            for j in 0..<4 {
+                let product = aLimbs[j].multipliedFullWidth(by: bLimbs[i])
+                let (sum1, overflow1) = t[j].addingReportingOverflow(product.low)
+                let (sum2, overflow2) = sum1.addingReportingOverflow(carry)
+                t[j] = sum2
+                carry = product.high &+ (overflow1 ? 1 : 0) &+ (overflow2 ? 1 : 0)
+            }
+            let (sum4, overflow4) = t[4].addingReportingOverflow(carry)
+            t[4] = sum4
+            t[5] = overflow4 ? 1 : 0
+            let m = t[0]
+            carry = 0
+            for j in 0..<4 {
+                let product = m.multipliedFullWidth(by: primeLimbs[j])
+                let (sum1, overflow1) = t[j].addingReportingOverflow(product.low)
+                let (sum2, overflow2) = sum1.addingReportingOverflow(carry)
+                if j > 0 { t[j - 1] = sum2 }
+                carry = product.high &+ (overflow1 ? 1 : 0) &+ (overflow2 ? 1 : 0)
+            }
+            let (sumTop, overflowTop) = t[4].addingReportingOverflow(carry)
+            t[3] = sumTop
+            t[4] = t[5] &+ (overflowTop ? 1 : 0)
+            t[5] = 0
+        }
+        let (difference, borrow) = subtractLimbs(Array(t[0..<4]), primeLimbs)
+        if t[4] != 0 || borrow == 0 {
+            return BearyP256Field(limbs: difference)
+        }
+        return BearyP256Field(limbs: Array(t[0..<4]))
+    }
+}
+
+/// Scalars modulo the P-256 group order, as 32 big-endian bytes.
+private enum BearyP256Scalar {
+
+    /// Group order n, little-endian limbs.
+    static let orderLimbs: [UInt64] = [
+        0xf3b9cac2fc632551, 0xbce6faada7179e84,
+        0xffffffffffffffff, 0xffffffff00000000,
+    ]
+
+    /// True when 0 < scalar < n.
+    static func isValid(_ scalar: Data) -> Bool {
+        guard scalar.count == 32, !scalar.allSatisfy({ $0 == 0 }) else {
+            return false
+        }
+        return compare(scalar, toLimbs: orderLimbs) < 0
+    }
+
+    /// Fresh uniform scalar in [1, n) by rejection sampling.
+    static func random() -> Data {
+        var candidate = SymmetricKey(size: .bits256)
+            .withUnsafeBytes { Data($0) }
+        while !isValid(candidate) {
+            candidate = SymmetricKey(size: .bits256)
+                .withUnsafeBytes { Data($0) }
+        }
+        return candidate
+    }
+
+    /// Reduces a big-endian value of any length modulo n, returning
+    /// 32 big-endian bytes. Bit-by-bit long division; runs once per
+    /// pairing attempt on 40 bytes, so clarity beats speed here.
+    static func reduceModuloOrder(_ value: Data) -> Data {
+        var remainder: [UInt64] = [0, 0, 0, 0]
+        for byte in value {
+            for bitIndex in stride(from: 7, through: 0, by: -1) {
+                // remainder = remainder * 2 + bit, then subtract n
+                // once if it reached n (it is below 2n by induction).
+                var carry = UInt64((byte >> UInt8(bitIndex)) & 1)
+                for index in 0..<4 {
+                    let nextCarry = remainder[index] >> 63
+                    remainder[index] = (remainder[index] << 1) | carry
+                    carry = nextCarry
+                }
+                if compareLimbs(remainder, orderLimbs) >= 0 {
+                    var borrow: UInt64 = 0
+                    for index in 0..<4 {
+                        let (diff1, borrow1) = remainder[index]
+                            .subtractingReportingOverflow(orderLimbs[index])
+                        let (diff2, borrow2) = diff1
+                            .subtractingReportingOverflow(borrow)
+                        remainder[index] = diff2
+                        borrow = (borrow1 || borrow2) ? 1 : 0
+                    }
+                }
+            }
+        }
+        var bytes = Data(count: 32)
+        for index in 0..<32 {
+            let limb = 3 - index / 8
+            let shift = UInt64(56 - (index % 8) * 8)
+            bytes[index] = UInt8(truncatingIfNeeded: remainder[limb] >> shift)
+        }
+        return bytes
+    }
+
+    /// Compares 32 big-endian bytes against little-endian limbs.
+    private static func compare(_ bytes: Data, toLimbs limbs: [UInt64]) -> Int {
+        var value: [UInt64] = [0, 0, 0, 0]
+        for index in 0..<32 {
+            let limb = 3 - index / 8
+            value[limb] = (value[limb] << 8) | UInt64(bytes[index])
+        }
+        return compareLimbs(value, limbs)
+    }
+
+    private static func compareLimbs(_ a: [UInt64], _ b: [UInt64]) -> Int {
+        for index in stride(from: 3, through: 0, by: -1) {
+            if a[index] != b[index] { return a[index] < b[index] ? -1 : 1 }
+        }
+        return 0
+    }
+}
+
+/// A P-256 point in Jacobian coordinates.
+private struct BearyP256Point {
+    var x: BearyP256Field
+    var y: BearyP256Field
+    var z: BearyP256Field
+
+    static let infinity = BearyP256Point(x: .one, y: .one, z: .zero)
+
+    /// The generator G.
+    static let generator = BearyP256Point(
+        x: BearyP256Field(
+            l0: 0xf4a13945d898c296, l1: 0x77037d812deb33a0,
+            l2: 0xf8bce6e563a440f2, l3: 0x6b17d1f2e12c4247
+        ).toMontgomery(),
+        y: BearyP256Field(
+            l0: 0xcbb6406837bf51f5, l1: 0x2bce33576b315ece,
+            l2: 0x8ee7eb4a7c0f9e16, l3: 0x4fe342e2fe1a7f9b
+        ).toMontgomery(),
+        z: .one
+    )
+
+    /// RFC 9382 point M for P-256 (compressed
+    /// 02886e2f...d8fa12f, decompressed here to affine limbs).
+    static let m = BearyP256Point(
+        x: BearyP256Field(
+            l0: 0xafd497333d8fa12f, l1: 0x3b64e16ef3dcab95,
+            l2: 0xba9dd7242579f299, l3: 0x886e2f97ace46e55
+        ).toMontgomery(),
+        y: BearyP256Field(
+            l0: 0xca547d55a12e2d20, l1: 0x5c7be09419c785e0,
+            l2: 0x4e0b0e65ff02ac8e, l3: 0x5ff355163e43ce22
+        ).toMontgomery(),
+        z: .one
+    )
+
+    /// RFC 9382 point N for P-256 (compressed
+    /// 03d8bbd6...292b49, decompressed here to affine limbs).
+    static let n = BearyP256Point(
+        x: BearyP256Field(
+            l0: 0x4b4f98baa1292b49, l1: 0x19c629d7014d49a2,
+            l2: 0xb04d997f38c37707, l3: 0xd8bbd6c639c62937
+        ).toMontgomery(),
+        y: BearyP256Field(
+            l0: 0x64490b1e656edbe7, l1: 0x4d9bd36034808cd5,
+            l2: 0x08a636337f5168c6, l3: 0x07d60aa6bfade450
+        ).toMontgomery(),
+        z: .one
+    )
+
+    var isInfinity: Bool { z.isZero }
+
+    func negated() -> BearyP256Point {
+        BearyP256Point(x: x, y: y.negated(), z: z)
+    }
+
+    func doubled() -> BearyP256Point {
+        if isInfinity || y.isZero { return .infinity }
+        let delta = BearyP256Field.square(z)
+        let gamma = BearyP256Field.square(y)
+        let beta = BearyP256Field.multiply(x, gamma)
+        let alpha = BearyP256Field.multiply(
+            .three,
+            BearyP256Field.multiply(
+                BearyP256Field.subtract(x, delta),
+                BearyP256Field.add(x, delta)
+            )
+        )
+        let x3 = BearyP256Field.subtract(
+            BearyP256Field.square(alpha),
+            BearyP256Field.multiply(.eight, beta)
+        )
+        let z3 = BearyP256Field.subtract(
+            BearyP256Field.subtract(
+                BearyP256Field.square(BearyP256Field.add(y, z)), gamma
+            ),
+            delta
+        )
+        let y3 = BearyP256Field.subtract(
+            BearyP256Field.multiply(
+                alpha,
+                BearyP256Field.subtract(
+                    BearyP256Field.multiply(.four, beta), x3
+                )
+            ),
+            BearyP256Field.multiply(
+                .eight, BearyP256Field.square(gamma)
+            )
+        )
+        return BearyP256Point(x: x3, y: y3, z: z3)
+    }
+
+    func adding(_ other: BearyP256Point) -> BearyP256Point {
+        if isInfinity { return other }
+        if other.isInfinity { return self }
+        let z1z1 = BearyP256Field.square(z)
+        let z2z2 = BearyP256Field.square(other.z)
+        let u1 = BearyP256Field.multiply(x, z2z2)
+        let u2 = BearyP256Field.multiply(other.x, z1z1)
+        let s1 = BearyP256Field.multiply(
+            BearyP256Field.multiply(y, other.z), z2z2
+        )
+        let s2 = BearyP256Field.multiply(
+            BearyP256Field.multiply(other.y, z), z1z1
+        )
+        if u1 == u2 {
+            if s1 != s2 { return .infinity }
+            return doubled()
+        }
+        let h = BearyP256Field.subtract(u2, u1)
+        let i = BearyP256Field.square(BearyP256Field.multiply(.two, h))
+        let j = BearyP256Field.multiply(h, i)
+        let r = BearyP256Field.multiply(
+            .two, BearyP256Field.subtract(s2, s1)
+        )
+        let v = BearyP256Field.multiply(u1, i)
+        let x3 = BearyP256Field.subtract(
+            BearyP256Field.subtract(BearyP256Field.square(r), j),
+            BearyP256Field.multiply(.two, v)
+        )
+        let y3 = BearyP256Field.subtract(
+            BearyP256Field.multiply(
+                r, BearyP256Field.subtract(v, x3)
+            ),
+            BearyP256Field.multiply(
+                .two, BearyP256Field.multiply(s1, j)
+            )
+        )
+        let z3 = BearyP256Field.multiply(
+            BearyP256Field.subtract(
+                BearyP256Field.subtract(
+                    BearyP256Field.square(BearyP256Field.add(z, other.z)),
+                    z1z1
+                ),
+                z2z2
+            ),
+            h
+        )
+        return BearyP256Point(x: x3, y: y3, z: z3)
+    }
+
+    /// Scalar multiplication, double-and-add-always from the top bit
+    /// with masked selection of the candidate sum.
+    static func scalarMultiply(
+        _ scalar: Data, _ point: BearyP256Point
+    ) -> BearyP256Point {
+        var result = BearyP256Point.infinity
+        for bitIndex in 0..<256 {
+            result = result.doubled()
+            let candidate = result.adding(point)
+            let byte = scalar[bitIndex / 8]
+            let bit = (byte >> UInt8(7 - bitIndex % 8)) & 1
+            let mask: UInt64 = bit == 1 ? ~0 : 0
+            result = BearyP256Point(
+                x: BearyP256Field.select(candidate.x, result.x, mask: mask),
+                y: BearyP256Field.select(candidate.y, result.y, mask: mask),
+                z: BearyP256Field.select(candidate.z, result.z, mask: mask)
+            )
+        }
+        return result
+    }
+
+    /// SEC1 uncompressed encoding (0x04 || x || y); nil for infinity.
+    func encode() -> Data? {
+        guard !isInfinity else { return nil }
+        let zInverse = z.inverted()
+        let zInverseSquared = BearyP256Field.square(zInverse)
+        let zInverseCubed = BearyP256Field.multiply(
+            zInverseSquared, zInverse
+        )
+        var encoded = Data([0x04])
+        encoded.append(
+            BearyP256Field.multiply(x, zInverseSquared).plainBytes()
+        )
+        encoded.append(
+            BearyP256Field.multiply(y, zInverseCubed).plainBytes()
+        )
+        return encoded
+    }
+
+    /// Decodes a SEC1 uncompressed point, rejecting anything off the
+    /// curve or out of field range (RFC 9382 membership check; P-256
+    /// has cofactor 1, so on-curve means in the prime-order group).
+    static func decode(_ encoded: Data) -> BearyP256Point? {
+        guard encoded.count == 65, encoded[0] == 0x04,
+              let xLimbs = BearyP256Field.plainLimbs(
+                  fromBytes: encoded.subdata(in: 1..<33)
+              ),
+              let yLimbs = BearyP256Field.plainLimbs(
+                  fromBytes: encoded.subdata(in: 33..<65)
+              ) else {
+            return nil
+        }
+        let x = BearyP256Field(limbs: xLimbs).toMontgomery()
+        let y = BearyP256Field(limbs: yLimbs).toMontgomery()
+        let left = BearyP256Field.square(y)
+        let right = BearyP256Field.add(
+            BearyP256Field.subtract(
+                BearyP256Field.multiply(BearyP256Field.square(x), x),
+                BearyP256Field.multiply(.three, x)
+            ),
+            .b
+        )
+        guard left == right else { return nil }
+        return BearyP256Point(x: x, y: y, z: .one)
+    }
+}
+
 // MARK: - Pairing session (one handshake, either side)
 
-/// One pairing handshake over a temporary TLS-PSK connection.
+/// One pairing handshake: SPAKE2 over a plain TCP connection, then the
+/// identity exchange and long-lived PSK inside the sealed channel the
+/// SPAKE2 output keys. The transport itself is unauthenticated by
+/// design -- authentication comes from the PAKE confirmation, and
+/// nothing secret crosses before it verifies. (The sync transport
+/// keeps its TLS-PSK with the long-lived 256-bit PSK; only the
+/// code-based first handshake changed.)
 ///
-/// Display side: listens on the pairing service with the code-derived PSK,
-/// expects a pair-hello, then generates the real PSK, sends it, and stores
-/// the pairing. Join side: connects with the code-derived PSK, sends its
-/// hello, stores the PSK it receives.
+/// Display side: listens on the pairing service, answers a SPAKE2
+/// share with its own share + confirmation, and only after the
+/// joiner's confirmation verifies does it open the sealed hello,
+/// consume the code, mint the real PSK and send it sealed. Join side:
+/// connects, sends its share, verifies the display confirmation,
+/// sends its confirmation + sealed hello, then stores the PSK from
+/// the sealed pair-key. A wrong code fails confirmation on both sides
+/// and the displaying side counts the attempt.
 ///
 /// Message shapes (JSON, via BearyLANMessage):
-///   pair-hello { peerDeviceId, peerDeviceName, accountId }
-///   pair-key   { pskBase64, peerDeviceId, peerDeviceName, accountId }
-///   pair-error { reason }  ("code-voided" when the display side voided the code)
-/// accountId is the sender's current uid (0 as guest), sent only so an older
-/// peer that still checks it can pair during the transition; this build
-/// stores it on the record but never validates it, and accepts its absence.
+///   pair-share   { pakeShareB64 }            joiner -> display
+///   pair-share   { pakeShareB64, confirmB64 } display -> joiner
+///   pair-confirm { confirmB64, sealedB64 }   joiner -> display
+///                (sealed: { peerDeviceId, peerDeviceName, accountId })
+///   pair-key     { sealedB64 }               display -> joiner
+///                (sealed: { pskBase64, peerDeviceId, peerDeviceName,
+///                           accountId })
+/// accountId is the sender's current uid (0 as guest), sent only so an
+/// older peer that still checks it can pair during the transition;
+/// this build stores it on the record but never validates it, and
+/// accepts its absence. Identity fields only ever travel sealed.
 final class BearyLANPairingSession {
 
     private weak var manager: BearyLANPairingManager?
@@ -913,21 +1671,67 @@ final class BearyLANPairingSession {
         self.code = code
     }
 
+    /// Plain TCP parameters for the pairing handshake. No TLS: the
+    /// code must not key the transport (that was the offline-
+    /// enumeration hole); SPAKE2 + the sealed channel provide
+    /// authentication and confidentiality instead.
+    private static func pairingParameters(
+        includePeerToPeer: Bool
+    ) -> NWParameters {
+        let parameters = NWParameters.tcp
+        parameters.includePeerToPeer = includePeerToPeer
+        return parameters
+    }
+
+    /// Seals a JSON payload dict for the peer; nil when encoding or
+    /// sealing fails.
+    private static func sealedPayload(
+        _ payload: [String: Any],
+        output: BearyLANSPAKE2.Output, fromJoiner: Bool
+    ) -> String? {
+        guard let plaintext = try? JSONSerialization.data(
+                  withJSONObject: payload
+              ),
+              let sealed = BearyLANSPAKE2.seal(
+                  plaintext, output: output, fromJoiner: fromJoiner
+              ) else {
+            return nil
+        }
+        return sealed.base64EncodedString()
+    }
+
+    /// Opens a sealed JSON payload dict from the peer; nil on any
+    /// tampering or malformed content.
+    private static func openedPayload(
+        _ sealedBase64: String,
+        output: BearyLANSPAKE2.Output, fromJoiner: Bool
+    ) -> [String: Any]? {
+        guard let sealed = Data(base64Encoded: sealedBase64),
+              let plaintext = BearyLANSPAKE2.open(
+                  sealed, output: output, fromJoiner: fromJoiner
+              ),
+              let object = try? JSONSerialization.jsonObject(with: plaintext),
+              let payload = object as? [String: Any] else {
+            return nil
+        }
+        return payload
+    }
+
     // MARK: Display side
 
     /// Opens the pairing listener. Callers must already hold a code (see
     /// BearyLANPairingManager.startDisplaying, which enforces the cap).
     func startListening() {
-        let psk = BearyLANPairingManager.derivePairingPSK(code: code)
-        let parameters = BearyLANSync.tlsParameters(
-            psk: psk, identity: BearyLANPairingConstants.pairingIdentityData(),
+        let parameters = Self.pairingParameters(
             includePeerToPeer: manager?.peerToPeerEnabled ?? true
         )
         guard let listener = try? NWListener(using: parameters) else { return }
         let txt = NWTXTRecord([
             BearyLANConstants.txtPeerID: manager?.localPeerID ?? "",
             BearyLANConstants.txtDeviceName: manager?.localDeviceName ?? "",
-            BearyLANConstants.txtProtocolVersion: String(BearyLANConstants.protocolVersion),
+            BearyLANConstants.txtProtocolVersion: String(
+                BearyLANPairingManager.pairingProtocolVersion
+            ),
         ])
         listener.service = NWListener.Service(
             name: manager?.localDeviceName, type: Self.pairingServiceType, txtRecord: txt
@@ -941,6 +1745,15 @@ final class BearyLANPairingSession {
 
     private static var pairingServiceType: String { BearyLANPairingManager.pairingServiceType }
 
+    /// Per-connection display state. The listener survives failed
+    /// handshakes (only a voided code closes it), so SPAKE2 and
+    /// accounting state must not live on the session.
+    private final class DisplayConnectionState {
+        var output: BearyLANSPAKE2.Output?
+        var authenticated = false
+        var failureCounted = false
+    }
+
     private func handleIncoming(_ nwConnection: NWConnection) {
         guard let manager else {
             nwConnection.cancel()
@@ -948,7 +1761,7 @@ final class BearyLANPairingSession {
         }
         // Rate limit (spike-5 item 2, enforced at the door): during the
         // failure backoff -- or once the code is consumed, voided or
-        // expired -- refuse the connection before any TLS handshake, so
+        // expired -- refuse the connection before any handshake, so
         // guesses cannot be fired faster than the backoff allows. The
         // refusal is not a failed attempt and does not count against
         // the code; the listener stays up for a retry after the window.
@@ -964,107 +1777,183 @@ final class BearyLANPairingSession {
         }
         manager.noteHandshakeStarted()
         let connection = BearyLANConnection(nwConnection: nwConnection, isServer: true)
-        // Per-connection state: the listener survives failed handshakes
-        // (only a voided code closes it), so hello/accounting state must not
-        // live on the session.
-        var didHelloForThisConnection = false
-        // One connection is one guess: the timeout path closes the
-        // connection, which then also reports failure -- count it once.
-        var didCountFailureForThisConnection = false
+        let state = DisplayConnectionState()
         let accounting = BearyLANHandshakeAccounting(manager: manager)
         connection.onMessage = { [weak self, weak manager] message in
             guard let self, let manager else { return }
-            if message.kind == BearyLANMessage.Kind.pairHello {
-                didHelloForThisConnection = true
-            }
-            self.handleDisplayMessage(message, manager: manager, accounting: accounting, on: connection)
+            self.handleDisplayMessage(
+                message, manager: manager, state: state,
+                accounting: accounting, on: connection
+            )
         }
         connection.onFailed = { [weak self, weak manager] in
             guard let self, let manager else { return }
-            // A peer that never got past the TLS handshake (wrong code) lands
-            // here: count it against the displayed code. The listener stays
-            // up for the next attempt; only a voided code ends the session.
-            var codeAlive = true
-            if !didHelloForThisConnection && !didCountFailureForThisConnection {
-                didCountFailureForThisConnection = true
-                codeAlive = manager.recordFailedHandshake()
-            }
-            accounting.end()
-            if !codeAlive {
-                self.finish()
+            // A peer that never authenticated (wrong code, garbage
+            // share, vanished mid-handshake) counts against the
+            // displayed code. The listener stays up for the next
+            // attempt; only a voided code ends the session.
+            if state.authenticated {
+                accounting.end()
+            } else {
+                self.failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
             }
         }
         connections.append(connection)
         connection.start()
-        // Handshake timeout: a peer that connects but never says hello still
-        // counts as a failed attempt when the timer fires. The connection is
-        // closed, but the listener stays up unless the code is voided.
+        // Handshake timeout: a peer that connects but never completes
+        // confirmation still counts as a failed attempt when the
+        // timer fires. The connection is closed, but the listener
+        // stays up unless the code is voided.
         BearyLANSync.queue.asyncAfter(deadline: .now() + BearyLANPairingManager.pairingHandshakeTimeoutSeconds) { [weak self, weak manager, weak connection] in
             guard let self, let manager, let connection else { return }
             self.lock.lock()
-            let done = self.finished || didHelloForThisConnection
+            let done = self.finished || state.authenticated
             self.lock.unlock()
-            if !done && !didCountFailureForThisConnection {
-                didCountFailureForThisConnection = true
-                let codeAlive = manager.recordFailedHandshake()
-                accounting.end()
-                connection.close()
-                if !codeAlive {
-                    self.finish()
-                }
+            if !done {
+                self.failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
             }
+        }
+    }
+
+    /// Counts one failed attempt for this connection (once), closes
+    /// it, and ends the session when that failure voided the code.
+    private func failDisplayConnection(
+        state: DisplayConnectionState, manager: BearyLANPairingManager,
+        accounting: BearyLANHandshakeAccounting,
+        connection: BearyLANConnection
+    ) {
+        guard !state.authenticated, !state.failureCounted else { return }
+        state.failureCounted = true
+        let codeAlive = manager.recordFailedHandshake()
+        accounting.end()
+        connection.close()
+        if !codeAlive {
+            finish()
         }
     }
 
     private func handleDisplayMessage(
         _ message: BearyLANMessage, manager: BearyLANPairingManager,
+        state: DisplayConnectionState,
         accounting: BearyLANHandshakeAccounting, on connection: BearyLANConnection
     ) {
-        guard message.kind == BearyLANMessage.Kind.pairHello,
-              let payload = message.payload,
-              let peerDeviceId = payload["peerDeviceId"] as? String,
-              !peerDeviceId.isEmpty else {
-            return
-        }
-        // Not validated (single bucket); stored for record compatibility.
-        // Absent or guest reads as 0.
-        let peerAccountId = payload["accountId"] as? Int ?? 0
-        // The TLS handshake already proved the peer knows the code; the hello
-        // binds the code to this peer. Consume the code (one-time use). If
-        // the code has expired or been voided since display, refuse instead
-        // of handing out a PSK.
-        guard case .success = manager.verifyTypedCode(code) else {
-            finish()
-            return
-        }
-        let psk = BearyLANPairingManager.generatePSK()
-        let peerDeviceName = payload["peerDeviceName"] as? String
-        // 保存失败不发长期密钥、不报成功，避免假配对。
-        guard manager.savePairing(
-            accountId: accountId, peerDeviceId: peerDeviceId,
-            peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
-        ) else {
-            finish()
-            return
-        }
-        let reply = BearyLANMessage(
-            id: message.id, kind: BearyLANMessage.Kind.pairKey, op: nil,
-            payload: [
-                "pskBase64": psk.base64EncodedString(),
-                "peerDeviceId": manager.localPeerID,
-                "peerDeviceName": manager.localDeviceName,
-                "accountId": accountId,
-            ]
-        )
-        connection.sendMessage(reply) { [weak self, weak manager] _ in
-            guard let self, let manager else { return }
-            self.finish()
-            accounting.end()
-            let result = BearyLANPairingResult(
-                peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
-                peerAccountId: peerAccountId, awaitingSyncConfirmation: true
+        switch message.kind {
+        case BearyLANMessage.Kind.pairShare where state.output == nil:
+            // First flight: the joiner's SPAKE2 share. Answer with
+            // our share + confirmation. Nothing secret is revealed
+            // either way; a wrong code only shows up when the
+            // joiner's confirmation fails to verify below.
+            guard let shareBase64 = message.payload?["pakeShareB64"] as? String,
+                  let peerShare = Data(base64Encoded: shareBase64),
+                  let session = BearyLANSPAKE2.start(code: code, isJoiner: false),
+                  let output = session.finish(peerShare: peerShare) else {
+                failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
+                return
+            }
+            state.output = output
+            let reply = BearyLANMessage(
+                id: message.id, kind: BearyLANMessage.Kind.pairShare, op: nil,
+                payload: [
+                    "pakeShareB64": session.ownShare.base64EncodedString(),
+                    "confirmB64": output.ownConfirmation.base64EncodedString(),
+                ]
             )
-            self.onPaired?(result)
+            connection.sendMessage(reply) { [weak self, weak manager] ok in
+                guard let self, let manager, !ok else { return }
+                self.failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
+            }
+        case BearyLANMessage.Kind.pairConfirm where state.output != nil && !state.authenticated:
+            guard let output = state.output,
+                  let confirmBase64 = message.payload?["confirmB64"] as? String,
+                  let confirmation = Data(base64Encoded: confirmBase64),
+                  BearyLANSPAKE2.confirmationsMatch(
+                      confirmation, output.expectedPeerConfirmation
+                  ),
+                  let sealedBase64 = message.payload?["sealedB64"] as? String,
+                  let payload = Self.openedPayload(
+                      sealedBase64, output: output, fromJoiner: true
+                  ),
+                  let peerDeviceId = payload["peerDeviceId"] as? String,
+                  !peerDeviceId.isEmpty else {
+                // Wrong code (confirmation mismatch) or a tampered
+                // hello: one counted failure, code stays alive for
+                // the remaining attempts.
+                failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
+                return
+            }
+            // The confirmation proved the peer knows the code; the
+            // sealed hello binds it to this peer. Consume the code
+            // (one-time use). If the code has expired or been voided
+            // since display, refuse instead of handing out a PSK.
+            guard case .success = manager.verifyTypedCode(code) else {
+                finish()
+                return
+            }
+            // Not validated (single bucket); stored for record
+            // compatibility. Absent or guest reads as 0.
+            let peerAccountId = payload["accountId"] as? Int ?? 0
+            let peerDeviceName = payload["peerDeviceName"] as? String
+            let psk = BearyLANPairingManager.generatePSK()
+            guard let sealedBase64 = Self.sealedPayload(
+                [
+                    "pskBase64": psk.base64EncodedString(),
+                    "peerDeviceId": manager.localPeerID,
+                    "peerDeviceName": manager.localDeviceName,
+                    "accountId": accountId,
+                ],
+                output: output, fromJoiner: false
+            ) else {
+                finish()
+                return
+            }
+            // 保存失败不发长期密钥、不报成功，避免假配对。
+            guard manager.savePairing(
+                accountId: accountId, peerDeviceId: peerDeviceId,
+                peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
+            ) else {
+                finish()
+                return
+            }
+            state.authenticated = true
+            let reply = BearyLANMessage(
+                id: message.id, kind: BearyLANMessage.Kind.pairKey, op: nil,
+                payload: ["sealedB64": sealedBase64]
+            )
+            connection.sendMessage(reply) { [weak self] _ in
+                guard let self else { return }
+                self.finish()
+                accounting.end()
+                let result = BearyLANPairingResult(
+                    peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
+                    peerAccountId: peerAccountId, awaitingSyncConfirmation: true
+                )
+                self.onPaired?(result)
+            }
+        default:
+            // Out-of-order, duplicate or foreign message before
+            // authentication: count it and drop the connection.
+            // After authentication the session is already finishing.
+            if !state.authenticated {
+                failDisplayConnection(
+                    state: state, manager: manager,
+                    accounting: accounting, connection: connection
+                )
+            }
         }
     }
 
@@ -1083,9 +1972,7 @@ final class BearyLANPairingSession {
             completion(.failure(.handshakeFailed))
             return
         }
-        let psk = BearyLANPairingManager.derivePairingPSK(code: code)
-        let parameters = BearyLANSync.tlsParameters(
-            psk: psk, identity: BearyLANPairingConstants.pairingIdentityData(),
+        let parameters = Self.pairingParameters(
             includePeerToPeer: manager.peerToPeerEnabled
         )
         let nwConnection = NWConnection(to: endpoint, using: parameters)
@@ -1096,51 +1983,107 @@ final class BearyLANPairingSession {
             completed = true
             completion(result)
         }
+        var spakeSession: BearyLANSPAKE2.Session?
+        var output: BearyLANSPAKE2.Output?
         connection.onMessage = { [weak self, weak manager] message in
             guard let self, let manager else { return }
-            guard message.kind == BearyLANMessage.Kind.pairKey,
-                  let payload = message.payload,
-                  let pskBase64 = payload["pskBase64"] as? String,
-                  let psk = Data(base64Encoded: pskBase64),
-                  let peerDeviceId = payload["peerDeviceId"] as? String else {
+            switch message.kind {
+            case BearyLANMessage.Kind.pairShare where output == nil:
+                // The display share + confirmation. A wrong typed
+                // code fails here: our expected confirmation will not
+                // match, and we hang up without sending anything the
+                // display side could test another guess against.
+                guard let session = spakeSession,
+                      let shareBase64 = message.payload?["pakeShareB64"] as? String,
+                      let peerShare = Data(base64Encoded: shareBase64),
+                      let finished = session.finish(peerShare: peerShare),
+                      let confirmBase64 = message.payload?["confirmB64"] as? String,
+                      let confirmation = Data(base64Encoded: confirmBase64),
+                      BearyLANSPAKE2.confirmationsMatch(
+                          confirmation, finished.expectedPeerConfirmation
+                      ),
+                      let sealedBase64 = Self.sealedPayload(
+                          [
+                              "peerDeviceId": manager.localPeerID,
+                              "peerDeviceName": manager.localDeviceName,
+                              "accountId": self.accountId,
+                          ],
+                          output: finished, fromJoiner: true
+                      ) else {
+                    completeOnce(.failure(.handshakeFailed))
+                    self.finish()
+                    return
+                }
+                output = finished
+                let confirm = BearyLANMessage(
+                    id: UUID().uuidString,
+                    kind: BearyLANMessage.Kind.pairConfirm, op: nil,
+                    payload: [
+                        "confirmB64": finished.ownConfirmation.base64EncodedString(),
+                        "sealedB64": sealedBase64,
+                    ]
+                )
+                connection.sendMessage(confirm) { _ in }
+            case BearyLANMessage.Kind.pairKey where output != nil:
+                guard let finished = output,
+                      let sealedBase64 = message.payload?["sealedB64"] as? String,
+                      let payload = Self.openedPayload(
+                          sealedBase64, output: finished, fromJoiner: false
+                      ),
+                      let pskBase64 = payload["pskBase64"] as? String,
+                      let psk = Data(base64Encoded: pskBase64),
+                      psk.count == BearyLANPairingConstants.pskByteCount,
+                      let peerDeviceId = payload["peerDeviceId"] as? String,
+                      !peerDeviceId.isEmpty else {
+                    completeOnce(.failure(.handshakeFailed))
+                    self.finish()
+                    return
+                }
+                // Not validated (single bucket); stored for record
+                // compatibility. Absent or guest reads as 0.
+                let peerAccountId = payload["accountId"] as? Int ?? 0
+                let peerDeviceName = payload["peerDeviceName"] as? String
+                guard manager.savePairing(
+                    accountId: self.accountId, peerDeviceId: peerDeviceId,
+                    peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
+                ) else {
+                    completeOnce(.failure(.handshakeFailed))
+                    self.finish()
+                    return
+                }
+                let result = BearyLANPairingResult(
+                    peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
+                    peerAccountId: peerAccountId, awaitingSyncConfirmation: true
+                )
+                completeOnce(.success(result))
+                self.finish()
+            default:
                 completeOnce(.failure(.handshakeFailed))
                 self.finish()
-                return
             }
-            // Not validated (single bucket); stored for record
-            // compatibility. Absent or guest reads as 0.
-            let peerAccountId = payload["accountId"] as? Int ?? 0
-            let peerDeviceName = payload["peerDeviceName"] as? String
-            guard manager.savePairing(
-                accountId: self.accountId, peerDeviceId: peerDeviceId,
-                peerDeviceName: peerDeviceName, peerAccountId: peerAccountId, psk: psk
-            ) else {
-                completeOnce(.failure(.handshakeFailed))
-                self.finish()
-                return
-            }
-            let result = BearyLANPairingResult(
-                peerDeviceId: peerDeviceId, peerDeviceName: peerDeviceName,
-                peerAccountId: peerAccountId, awaitingSyncConfirmation: true
-            )
-            completeOnce(.success(result))
-            self.finish()
         }
         connection.onFailed = { [weak self] in
             completeOnce(.failure(.handshakeFailed))
             self?.finish()
         }
-        connection.onReady = { [weak self, weak manager] in
-            guard let self, let manager else { return }
-            let hello = BearyLANMessage(
-                id: UUID().uuidString, kind: BearyLANMessage.Kind.pairHello, op: nil,
+        connection.onReady = { [weak self] in
+            guard let self else { return }
+            guard let session = BearyLANSPAKE2.start(
+                code: self.code, isJoiner: true
+            ) else {
+                completeOnce(.failure(.handshakeFailed))
+                self.finish()
+                return
+            }
+            spakeSession = session
+            let share = BearyLANMessage(
+                id: UUID().uuidString,
+                kind: BearyLANMessage.Kind.pairShare, op: nil,
                 payload: [
-                    "peerDeviceId": manager.localPeerID,
-                    "peerDeviceName": manager.localDeviceName,
-                    "accountId": self.accountId,
+                    "pakeShareB64": session.ownShare.base64EncodedString(),
                 ]
             )
-            connection.sendMessage(hello) { _ in }
+            connection.sendMessage(share) { _ in }
         }
         connections.append(connection)
         connection.start()
