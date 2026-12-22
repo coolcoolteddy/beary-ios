@@ -833,6 +833,9 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     /// 录好了的播放卡容器（播放卡本体由编辑器塞进来、飞走时带走）。
     private let playerCardContainer = UIView()
     private var curveHeightConstraint: NSLayoutConstraint?
+    /// 量高缓存：viewDidLayoutSubviews 每轮都调量高，进场动画／
+    /// 录音中每帧计时都会触发布局，无缓存即每轮整树 fitting。
+    private let heightCache = BearySystemSheet.HeightCache()
     /// 本段已录时长（updateElapsed 每帧记）：超 10 秒取消先弹确认。
     private var recordingElapsed: TimeInterval = 0
     /// error 态钮是否跳系统设置（麦克风被拒）：重试永远过不了，
@@ -992,14 +995,14 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         view.addSubview(contentStack)
         NSLayoutConstraint.activate([
             listeningDot.widthAnchor.constraint(equalToConstant: 8),
-            listeningDot.heightAnchor.constraint(equalToConstant: 8),
-            startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            listeningDot.heightAnchor.constraint(equalToConstant: 8).bearyPriority998(),
+            startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).bearyPriority998(),
             cancelButton.widthAnchor.constraint(equalToConstant: 56),
-            cancelButton.heightAnchor.constraint(equalToConstant: 56),
+            cancelButton.heightAnchor.constraint(equalToConstant: 56).bearyPriority998(),
             doneButton.widthAnchor.constraint(equalToConstant: 56),
-            doneButton.heightAnchor.constraint(equalToConstant: 56),
-            transcribeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
-            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
+            doneButton.heightAnchor.constraint(equalToConstant: 56).bearyPriority998(),
+            transcribeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).bearyPriority998(),
+            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).bearyPriority998(),
             titleLabel.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
             curveView.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
@@ -1045,15 +1048,37 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         updatePreferredContentSize()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory
+            || previousTraitCollection?.legibilityWeight != traitCollection.legibilityWeight {
+            heightCache.invalidate()
+        }
+    }
+
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         // bottomPadding＝顶距 xxl 24＋底边距 8，底空白 8＋16＝24
         // （原 xxxl+sm 含底距 16，底空白 32）。录好了加防塌下限
         // 208（顶 24＋标题约 24＋距 16＋播放卡 56＋距 16＋转文字
         // 48＋底空白 24）：过渡期量到塌陷值不自锁成一条，真机
         // 实测塌到约 55 只剩标题；内容真高超过下限时下限不生效。
-        BearySystemSheet.applyFittingContentSize(
-            for: self,
-            contentViews: [contentStack],
+        // 带缓存量高（与 #4266 六弹窗同口径）：状态切换在
+        // applyState 末尾 invalidate 后重量，字号变化在
+        // traitCollectionDidChange 里 invalidate；栈左右各留
+        // xxl，fitting 按真实栈宽量（原按整 sheet 宽量，
+        // 标题按宽 48 的假宽度测）。
+        let stateCode: CGFloat
+        switch state {
+        case .idle: stateCode = 0
+        case .recording: stateCode = 1
+        case .processing: stateCode = 2
+        case .recorded: stateCode = 3
+        case .error: stateCode = 4
+        }
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache,
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 100 + stateCode,
+            segments: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.xxl * 2)],
             bottomPadding: BearySpace.xxxl,
             extraBottomInset: extraBottomInset,
             minimumHeight: state == .recorded ? 208 : 0
@@ -1174,6 +1199,10 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             curveView.alpha = 1
         }
         updateDotPulse()
+        // 显隐动画的 apply() 里 layout 已按旧曲线高量过一遍并
+        // 进了缓存；此处曲线高已落到目标值，失效后重量才是
+        // 真高（录好了不冻高、回未录不冻矮）。
+        heightCache.invalidate()
         updatePreferredContentSize()
     }
 
@@ -1181,7 +1210,11 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     func updateElapsed(_ seconds: TimeInterval, level: Float) {
         guard state == .recording else { return }
         recordingElapsed = seconds
-        elapsedLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
+        // 秒数没变不写 text：每帧写会触发布局＋量高，曲线跟着卡。
+        let elapsedText = BearyVoiceStore.formattedRecordingTime(seconds)
+        if elapsedLabel.text != elapsedText {
+            elapsedLabel.text = elapsedText
+        }
         curveView.pushLevel(level)
     }
 

@@ -424,7 +424,8 @@ enum BearySystemSheet {
         segments: [FittingSegment],
         bottomPadding: CGFloat = 0,
         extraBottomInset: CGFloat = 0,
-        includesBottomSafeArea: Bool = true
+        includesBottomSafeArea: Bool = true,
+        minimumHeight: CGFloat = 0
     ) {
         let width = sheetWidth(for: vc)
         let fittingSum = cache.fittingHeight(
@@ -441,7 +442,8 @@ enum BearySystemSheet {
             fittingHeights: [fittingSum],
             bottomPadding: bottomPadding,
             extraBottomInset: extraBottomInset,
-            includesBottomSafeArea: includesBottomSafeArea
+            includesBottomSafeArea: includesBottomSafeArea,
+            minimumHeight: minimumHeight
         )
     }
 
