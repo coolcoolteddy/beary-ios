@@ -106,9 +106,11 @@ enum BearyDiaryImportDesensitize {
                 "\\d{1,2}/\\d{1,2}",
             ])
         case .timeLine:
-            // 只留时间 token 本身：「time: 秘密」这类前缀行整行
-            // 原样发同样带正文；无时间 token 时只留占位。
-            return truncatedToToken(line, patterns: ["\\d{1,2}:\\d{2}(:\\d{2})?"])
+            // 只留紧跟可选时间前缀的时间 token：前缀后先出现
+            // 正文再出现时间（如「time: 秘密 9:30」）时，前缀与
+            // token 之间的正文绝不能随截断一起发出去，无锚定
+            // token 只留占位（R3 审计 01/07 脱敏边界）。
+            return maskedTimeLine(line)
         case .bodyLine:
             return bodyPlaceholder
         case .quoteLine:
@@ -138,6 +140,30 @@ enum BearyDiaryImportDesensitize {
             return String(line[..<range.upperBound])
         }
         return bodyPlaceholder
+    }
+
+    /// 时间行脱敏：与 extractTime 同口径锚定——可选时间前缀
+    /// （时间：／时间:／time:，大小写不敏感）之后去空白即须是
+    /// 合法时间 token，只留前缀与 token，token 后正文丢弃；
+    /// 前缀后先有正文的回占位，不全行搜 token。
+    private static func maskedTimeLine(_ line: String) -> String {
+        guard extractTime(line) != nil else { return bodyPlaceholder }
+        var rest = line.trimmedWhitespace
+        var prefix = ""
+        for candidate in ["\u{65F6}\u{95F4}：", "\u{65F6}\u{95F4}:", "time:"]
+        where rest.lowercased().hasPrefix(candidate) {
+            prefix = String(rest.prefix(candidate.count))
+            rest = String(rest.dropFirst(candidate.count)).trimmedWhitespace
+            break
+        }
+        guard let regex = BearyRegexCache.regex(
+                pattern: "^\\d{1,2}:\\d{2}(:\\d{2})?"),
+              let match = regex.firstMatch(
+                in: rest, range: NSRange(rest.startIndex..., in: rest)),
+              let range = Range(match.range, in: rest) else {
+            return bodyPlaceholder
+        }
+        return prefix + String(rest[..<range.upperBound])
     }
 
     /// 文本版入口：统一换行符后按行切。

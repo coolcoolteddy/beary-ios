@@ -1806,6 +1806,11 @@ final class BearyDiaryImportDesensitizeTests: XCTestCase {
             "time: 秘密内容",
             "2026年12月9日 秘密正文",
             "正文里提到 2026/12/9 也不算结构行",
+            "time: SECRET_BEFORE_TIME 9:30",
+            "\u{65F6}\u{95F4}\u{FF1A}SECRET_BEFORE_TIME 9:30",
+            "time: 9:30 SECRET_AFTER_TIME",
+            "9:30 SECRET_AFTER_TIME",
+            "date: SECRET_BEFORE_DATE 2026-12-09",
         ])
         XCTAssertEqual(result.desensitizedLines, [
             "2026/12/9",
@@ -1814,7 +1819,13 @@ final class BearyDiaryImportDesensitizeTests: XCTestCase {
             "[正文]",
             "2026年12月9日",
             "[正文]",
+            "[正文]",
+            "[正文]",
+            "time:9:30",
+            "9:30",
+            "[正文]",
         ])
+        XCTAssertFalse(result.samples.joined().contains("SECRET"))
         let joined = result.sentLines.joined(separator: "\n")
         XCTAssertFalse(joined.contains("秘密"))
     }
