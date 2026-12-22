@@ -84,18 +84,22 @@ struct BearyBookCoverFont {
 
     func uiFont(size: CGFloat) -> UIFont {
         let scaledSize = size * sizeScale
+        let font: UIFont
         if isSerifDesign {
             let base = UIFont.systemFont(ofSize: scaledSize, weight: .semibold)
             if let descriptor = base.fontDescriptor.withDesign(.serif) {
-                return UIFont(descriptor: descriptor, size: scaledSize)
+                font = UIFont(descriptor: descriptor, size: scaledSize)
+            } else {
+                font = base
             }
-            return base
+        } else if let family = family, Self.availableFamilies.contains(family) {
+            let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
+            font = UIFont(descriptor: descriptor, size: scaledSize)
+        } else {
+            font = UIFont.systemFont(ofSize: scaledSize, weight: .semibold)
         }
-        guard let family = family, Self.availableFamilies.contains(family) else {
-            return UIFont.systemFont(ofSize: scaledSize, weight: .semibold)
-        }
-        let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
-        return UIFont(descriptor: descriptor, size: scaledSize)
+        // 全仓等宽数字：自选装饰字体不支持该特性时系统忽略，不改原貌。
+        return BearyDynamicType.tabular(font)
     }
 }
 
@@ -403,11 +407,11 @@ final class BearyDiaryBookCoverView: UIView {
         // 再放不下走两行换行＋尾部截断。
         var size = min(max(bounds.width * 0.23, 11), 30)
         let availableWidth = max(bounds.width - BearySpace.md - BearySpace.sm, 1)
-        let measured = (text as NSString).size(withAttributes: [.font: coverFont?.uiFont(size: size) ?? UIFont.systemFont(ofSize: size)]).width
+        let measured = (text as NSString).size(withAttributes: [.font: coverFont?.uiFont(size: size) ?? BearyDynamicType.tabular(UIFont.systemFont(ofSize: size))]).width
         if measured > availableWidth {
             size = max(size * availableWidth / measured, 9)
         }
-        let font = coverFont?.uiFont(size: size) ?? UIFont.systemFont(ofSize: size)
+        let font = coverFont?.uiFont(size: size) ?? BearyDynamicType.tabular(UIFont.systemFont(ofSize: size))
         if coverNameLabel.font.pointSize != font.pointSize || coverNameLabel.font.fontName != font.fontName {
             coverNameLabel.font = font
         }

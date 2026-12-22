@@ -14,6 +14,8 @@ struct BearyWatchApp: App {
                 BearyWatchTimelineView()
                 BearyWatchReviewView()
             }
+            // 全仓等宽数字：根上挂一层，盖无 .font 的 Text／输入框。
+            .monospacedDigit()
             .tabViewStyle(.verticalPage)
             .environmentObject(store)
             .onAppear { store.activate() }
@@ -81,7 +83,7 @@ struct BearyWatchTimelineView: View {
                     BearyWatchRecordView()
                 } label: {
                     Label("watch.record", systemImage: "mic.fill")
-                        .font(.headline)
+                        .font(Font.headline.monospacedDigit())
                 }
                 .listRowBackground(Color.orange)
                 if let snapshot = store.snapshot {
@@ -91,9 +93,9 @@ struct BearyWatchTimelineView: View {
                     }
                     ForEach(snapshot.items) { item in
                         VStack(alignment: .leading) {
-                            Text(item.summary).font(.body)
+                            Text(item.summary).font(Font.body.monospacedDigit())
                             Text("\(item.dayLabel) \(item.timeLabel)")
-                                .font(.caption)
+                                .font(Font.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -117,7 +119,7 @@ struct BearyWatchRecordView: View {
                 // 系统听写无失败回调（第26项）：常显一行退路，
                 // 条件句不误报失败，已输入文字不丢、照常可保存。
                 Text("watch.dictation_fallback")
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 if store.savedDraftId == draftId {
                     Label("watch.saved", systemImage: "checkmark.circle.fill")
@@ -151,10 +153,10 @@ struct BearyWatchReviewView: View {
                 if let snapshot = store.snapshot {
                     if let summary = snapshot.historySummary {
                         VStack(alignment: .leading) {
-                            Text("watch.history").font(.caption).foregroundStyle(.secondary)
-                            Text(summary).font(.body)
+                            Text("watch.history").font(Font.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(summary).font(Font.body.monospacedDigit())
                             if let day = snapshot.historyDayLabel {
-                                Text(day).font(.caption).foregroundStyle(.secondary)
+                                Text(day).font(Font.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -163,7 +165,7 @@ struct BearyWatchReviewView: View {
                     Text("watch.waiting_phone").foregroundStyle(.secondary)
                 }
                 Text("watch.privacy_note")
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
             .navigationTitle("watch.review")

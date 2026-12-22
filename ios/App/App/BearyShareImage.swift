@@ -134,7 +134,7 @@ enum BearyShareImageRenderer {
         let gifFirstFrames = inlineGIFFirstFrames(for: entry)
 
         // 标题富文本（18pt 粗体，行距同正文口径 lineHeight×0.36）。
-        let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize) // polish-p2-18
+        let titleFont = BearyDynamicType.tabular(UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize)) // polish-p2-18
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineSpacing = titleFont.lineHeight * 0.24
         titleParagraph.lineBreakMode = .byWordWrapping
@@ -143,7 +143,7 @@ enum BearyShareImageRenderer {
             from: trimmedTitle, font: titleFont, color: ink, paragraphStyle: titleParagraph, dark: isDark, gifImageKeys: entry.images, gifFirstFrames: gifFirstFrames)
 
         // 正文富文本（详情页同款：17pt，行 pitch 字号×1.41，段间距 18；内联 [mood:]/[gif:] 记号转附件）。
-        let bodyFont = BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "") // polish-p2-18
+        let bodyFont = BearyDynamicType.tabular(BearyText.effectiveBodyFont(UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "")) // polish-p2-18
         let bodyParagraph = NSMutableParagraphStyle()
         bodyParagraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         bodyParagraph.paragraphSpacing = BearyShareImageMetrics.bodyParagraphSpacing
@@ -167,7 +167,7 @@ enum BearyShareImageRenderer {
         let showDateLine = options.showDate && dateString != nil
         let headerHeight: CGFloat = {
             if showAuthorRow { return BearyShareImageMetrics.avatarDiameter }
-            if showDateLine { return UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize).lineHeight } // polish-p2-18
+            if showDateLine { return BearyDynamicType.tabular(UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize)).lineHeight } // polish-p2-18
             return 0
         }()
         let titleHeight = titleText.map { ceil($0.boundingRect(with: CGSize(width: contentWidth, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil).height) } ?? 0
@@ -228,7 +228,7 @@ enum BearyShareImageRenderer {
                 ctx.setFillColor(ink.cgColor)
                 ctx.fillEllipse(in: avatarRect)
                 let initial = String(nickname.prefix(1)).uppercased()
-                let initialFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.initialFontSize) // polish-p2-18
+                let initialFont = BearyDynamicType.tabular(UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.initialFontSize)) // polish-p2-18
                 let initialAttrs: [NSAttributedString.Key: Any] = [.font: initialFont, .foregroundColor: bg]
                 let initialSize = (initial as NSString).size(withAttributes: initialAttrs)
                 let initialOrigin = CGPoint(
@@ -236,7 +236,7 @@ enum BearyShareImageRenderer {
                     y: avatarRect.midY - initialSize.height / 2)
                 (initial as NSString).draw(at: initialOrigin, withAttributes: initialAttrs)
                 }
-                let nameFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.authorFontSize, weight: .semibold) // polish-p2-18
+                let nameFont = BearyDynamicType.tabular(UIFont.systemFont(ofSize: BearyShareImageMetrics.authorFontSize, weight: .semibold)) // polish-p2-18
                 // polish-p2-21：昵称/日期按可用宽尾截，头行高不变、长名不裁出画布。
                 let truncating = NSMutableParagraphStyle()
                 truncating.lineBreakMode = .byTruncatingTail
@@ -246,7 +246,7 @@ enum BearyShareImageRenderer {
                 let textMaxWidth = contentWidth - BearyShareImageMetrics.avatarDiameter - BearyShareImageMetrics.avatarNameGap
                 let nameY: CGFloat
                 if showDateLine, let dateString = dateString {
-                    let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
+                    let dateFont = BearyDynamicType.tabular(UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize)) // polish-p2-18
                     let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray, .paragraphStyle: truncating]
                     let dateSize = (dateString as NSString).size(withAttributes: dateAttrs)
                     let textHeight = nameSize.height + BearyShareImageMetrics.nameDateGap + dateSize.height
@@ -260,7 +260,7 @@ enum BearyShareImageRenderer {
                 y += headerHeight
                 if gapAfterHeader { y += BearyShareImageMetrics.headerTitleGap }
             } else if showDateLine, let dateString = dateString {
-                let dateFont = UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize) // polish-p2-18
+                let dateFont = BearyDynamicType.tabular(UIFont.systemFont(ofSize: BearyShareImageMetrics.secondaryFontSize)) // polish-p2-18
                 let truncating = NSMutableParagraphStyle()
                 truncating.lineBreakMode = .byTruncatingTail
                 let dateAttrs: [NSAttributedString.Key: Any] = [.font: dateFont, .foregroundColor: gray, .paragraphStyle: truncating]
@@ -408,9 +408,9 @@ enum BearyShareImageRenderer {
     /// 基础 40 款走 PNG 资产、后台可取，不用预渲染。
     static func prewarmInlineEmotes(entry: Entry, isDark: Bool) {
         guard Thread.isMainThread else { return }
-        let titleFont = UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize)
-        let bodyFont = BearyText.effectiveBodyFont(
-            UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? "")
+        let titleFont = BearyDynamicType.tabular(UIFont.boldSystemFont(ofSize: BearyShareImageMetrics.titleFontSize))
+        let bodyFont = BearyDynamicType.tabular(BearyText.effectiveBodyFont(
+            UIFont.systemFont(ofSize: BearyShareImageMetrics.bodyFontSize), for: entry.content ?? ""))
         for key in festivalMoodKeys(in: entry.title ?? "") {
             _ = BearyText.inlineAttachment(for: key, font: titleFont, dark: isDark)
         }

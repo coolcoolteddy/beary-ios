@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 // Dynamic Type 缩放入口（只依赖 UIKit，不引用任何 App 内类型）。
@@ -25,11 +26,33 @@ enum BearyDynamicType {
     /// 已是粗体的字重不变；默认关闭时不影响任何现有显示。
     /// 只依赖 UIKit（本文件双 target 共用，不引 App 内类型）。
     static func boldedFont(for base: UIFont) -> UIFont {
-        guard UIAccessibility.isBoldTextEnabled else { return base }
+        guard UIAccessibility.isBoldTextEnabled else { return tabular(base) }
         let traits = base.fontDescriptor.symbolicTraits
-        guard !traits.contains(.traitBold) else { return base }
-        guard let descriptor = base.fontDescriptor.withSymbolicTraits(traits.union(.traitBold)) else { return base }
-        return UIFont(descriptor: descriptor, size: base.pointSize)
+        guard !traits.contains(.traitBold) else { return tabular(base) }
+        guard let descriptor = base.fontDescriptor.withSymbolicTraits(traits.union(.traitBold)) else { return tabular(base) }
+        return tabular(UIFont(descriptor: descriptor, size: base.pointSize))
+    }
+
+    /// 等宽数字（tabular figures，2026-12-22 Li 定全仓）：给任意字体加
+    /// number-spacing 特性，0–9 同宽，时间／日期／计数／价格进位不抖、
+    /// 不同数字不再占宽不一；字号、字重、设计（衬线／圆体）与字母中文
+    /// 字形不变。字体不支持该特性时系统静默忽略（封面自选装饰字体）。
+    /// 幂等：已有 number-spacing 设置先剔除再加，不叠两条；其余既有
+    /// 特性设置保留。须在缩放／封顶／换设计／加粗之后、返回前最后一环
+    /// 调用——那些变换是否保留特性设置无文档保证，不赌。
+    static func tabular(_ font: UIFont) -> UIFont {
+        let existing = (font.fontDescriptor.object(forKey: .featureSettings)
+            as? [[UIFontDescriptor.FeatureKey: Any]]) ?? []
+        let filtered = existing.filter {
+            ($0[.type] as? NSNumber)?.intValue != Int(kNumberSpacingType)
+        }
+        let feature: [UIFontDescriptor.FeatureKey: Any] = [
+            .type: NSNumber(value: kNumberSpacingType),
+            .selector: NSNumber(value: kMonospacedNumbersSelector),
+        ]
+        let descriptor = font.fontDescriptor.addingAttributes(
+            [.featureSettings: filtered + [feature]])
+        return UIFont(descriptor: descriptor, size: font.pointSize)
     }
 
     static func scaledFont(for base: UIFont) -> UIFont {
@@ -38,8 +61,8 @@ enum BearyDynamicType {
         // 开发者模式大字号（仅内存倍率）：只放大走本入口的字号；
         // 裸 UIFont.systemFont 不受影响，固定容器仍走 cappedFont 截断。
         let scale = BearyDevPreviewState.fontScale
-        guard scale != 1.0 else { return UIFontMetrics.default.scaledFont(for: boldBase) }
-        return UIFontMetrics.default.scaledFont(for: boldBase.withSize(boldBase.pointSize * CGFloat(scale)))
+        guard scale != 1.0 else { return tabular(UIFontMetrics.default.scaledFont(for: boldBase)) }
+        return tabular(UIFontMetrics.default.scaledFont(for: boldBase.withSize(boldBase.pointSize * CGFloat(scale))))
     }
 
     /// L4：按文本样式缩放——基值字号不变，缩放曲线跟文本样式走
@@ -50,7 +73,7 @@ enum BearyDynamicType {
         let boldBase = boldedFont(for: base)
         let scale = BearyDevPreviewState.fontScale
         let sized = scale == 1.0 ? boldBase : boldBase.withSize(boldBase.pointSize * CGFloat(scale))
-        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: sized)
+        return tabular(UIFontMetrics(forTextStyle: textStyle).scaledFont(for: sized))
     }
 
     /// 日记正文 17pt（Feed/Timeline/Search 渲染态卡片正文）。
@@ -97,8 +120,8 @@ enum BearyDynamicType {
         let scale = BearyDevPreviewState.fontScale
         let scaledBase = scale == 1.0 ? boldBase : boldBase.withSize(boldBase.pointSize * CGFloat(scale))
         let scaled = UIFontMetrics.default.scaledFont(for: scaledBase)
-        guard scaled.pointSize > maximumPointSize else { return scaled }
-        return boldBase.withSize(maximumPointSize)
+        guard scaled.pointSize > maximumPointSize else { return tabular(scaled) }
+        return tabular(boldBase.withSize(maximumPointSize))
     }
 }
 
@@ -254,8 +277,8 @@ extension BearyDynamicType {
     /// 设计（withDesign(.serif)，不装字体）；取不到时回退原字体。字号字重不变。
     /// 中文最终回退字体（是否宋体）须真机验证，本入口不做额外渲染工作。
     static func serifDesign(for font: UIFont) -> UIFont {
-        guard let serif = font.fontDescriptor.withDesign(.serif) else { return font }
-        return UIFont(descriptor: serif, size: font.pointSize)
+        guard let serif = font.fontDescriptor.withDesign(.serif) else { return tabular(font) }
+        return tabular(UIFont(descriptor: serif, size: font.pointSize))
     }
 
     /// 语义：个人页姓名展示字。定版值：24 heavy，scaled（规范第 11 节，2026-11-04 Li 定）。
