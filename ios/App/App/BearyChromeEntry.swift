@@ -654,7 +654,7 @@ extension BearyChromeViewController {
     /// 远程开关（2026-11-19）：publish 关掉时写新入口不进编辑器，点按只 toast、
     /// 不跳转；编辑旧日记（presentComposerForEdit）与草稿箱不受影响。silent
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
-    func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false) {
+    func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false, captureAction: String? = nil) {
         if isComposerPresented() { return }
         // 写日记入口不被远程开关锁（2026-12-17 纯本地定版）。
         // 闪退诊断打点（容器侧，只记日志不改行为）：本文件此前无日志，循仓内
@@ -672,11 +672,13 @@ extension BearyChromeViewController {
             // 已在等回包时再点写入口：不叠等，但给即时反馈，
             // 不让点按石沉大海（冷启动等 /me 最长数秒）。
             if composerMeWaitPending {
+                if let captureAction = captureAction { pendingCaptureAction = captureAction }
                 if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
                 return
             }
             if !startupMeResolved && SessionManager.shared.hasCachedSession {
                 composerMeWaitPending = true
+                pendingCaptureAction = captureAction
                 if !silentDisabled { showToast(message: NSLocalizedString("common.opening", comment: "")) }
                 SessionManager.shared.refreshMe { [weak self] _ in
                     DispatchQueue.main.async { [weak self] in self?.resumePendingComposerAfterMe() }
@@ -773,6 +775,9 @@ extension BearyChromeViewController {
             if let quoteEntry = presetQuoteEntry {
                 c.presetQuote(from: quoteEntry)
             }
+            if let captureAction = captureAction {
+                c.performCaptureAction(captureAction)
+            }
             DiagFile.mark("present-returned")
             return
         }
@@ -785,6 +790,9 @@ extension BearyChromeViewController {
             // 与 openingDraft 不同时出现。此时视图已加载，画卡安全。
             if let quoteEntry = presetQuoteEntry {
                 c?.presetQuote(from: quoteEntry)
+            }
+            if let captureAction = captureAction {
+                c?.performCaptureAction(captureAction)
             }
         }
         // 临时诊断（81 包，定根因后删除）：present 调用已返回（动画是异步的，返回只证明调用本身没堵住）。
@@ -813,16 +821,18 @@ extension BearyChromeViewController {
         guard composerMeWaitPending else { return }
         composerMeWaitPending = false
         startupMeResolved = true
+        let captureAction = pendingCaptureAction
+        pendingCaptureAction = nil
         if SessionManager.shared.isLoggedIn {
-            presentComposer()
+            presentComposer(captureAction: captureAction)
         } else if SessionManager.shared.authUnknown {
             // 纯本地定版：身份未确认也先写本地，不等 /me、不弹登录页。
             if !isComposerPresented() && presentedViewController == nil {
-                presentComposer()
+                presentComposer(captureAction: captureAction)
             }
         } else if !isComposerPresented() && presentedViewController == nil {
             // /me 已确认未登录：本地免登，直接开编辑器。
-            presentComposer()
+            presentComposer(captureAction: captureAction)
         }
     }
 

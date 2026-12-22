@@ -2537,3 +2537,4 @@ final class BearySyncSeamView: UIView {
         return p
     }
 }
+
