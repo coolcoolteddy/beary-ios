@@ -449,11 +449,13 @@ extension BearyTimelineViewController {
     /// 分区空了则 deleteSections，不再整页首拉重载。日历点与统计行仍走强制
     /// 月份重拉刷新（与 refreshAfterDetailChange 同口径），选中日空了由
     /// pendingFixSelCheck 走原有跳转/取消逻辑；总数行本地递减。
-    /// P0-1 例外：当日面板分区（dayKey == 选中日）在 currentSections 里
-    /// 恒存在（即使 dayEntries 为空也占一个分区），变空时绝不能 deleteSections——
-    /// 那会与数据源分区数脱节、且 completion 的 reloadSections(面板分区）越界崩溃；
-    /// 面板变空只 deleteRows，随后 pendingFixSelCheck + 强制月份重拉走既有
-    /// 选区跳转/取消逻辑。P1-8：本方法仅由删帖成功分支调用（容器 API 成功后），
+    /// 分区增删一律走 applySectionDiff 按新旧分区快照算，不手算：
+    /// 当日面板并非恒存在——选中今天删空后面板整区消失（hideEmptyTodayPanel）、
+    /// 标签筛选态无面板、非今天删空后同日日期组可能新出现，手算按
+    /// dayKey 认面板只删行会让分区数不守恒（153 真机
+    /// Invalid_Number_Of_Sections 闪退）。diff 前提不成立回落整表重载。
+    /// 随后 pendingFixSelCheck + 强制月份重拉走既有选区跳转/取消逻辑。
+    /// P1-8：本方法仅由删帖成功分支调用（容器 API 成功后），
     /// 故此处即删帖成功点，回收站计数 +1。
     /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
     /// restoreDeletedEntry 按位插回。timelineIndex／dayIndex／日缓存位点
@@ -526,27 +528,8 @@ extension BearyTimelineViewController {
         // 落盘（日文件摘篇＋回收站入桶）归删除调用方的墓碑写，
         // 不再随模型命中与否分叉——模型未命中时旧实现不落盘，
         // 篇会在下次拉取复活（批1止血支3）。
-        let newSections = currentSections()
-        var rowDeletes: [IndexPath] = []
-        var sectionDeletes = IndexSet()
-        var panelAffected = false
-        for occ in occurrences {
-            let oldKey = oldSections[occ.section].dayKey
-            // 置顶区在最前面时当日面板不在 0 组：按旧快照的 dayKey 认面板；
-            // 置顶区删篇走 sectionDeletes（整区消失），不走行删。
-            let isDayPanel = occ.section < oldSections.count && selectedDayKey != nil && oldSections[occ.section].dayKey == selectedDayKey
-            if isDayPanel { panelAffected = true }
-            if isDayPanel {
-                // P0-1：只删行（见方法头注释）——旧 1 行 → 新 0 行，与
-                // 数据源的空面板分区一致；completion 的 reloadSections(面板分区）
-                // 因此仍在界内，可重建含计数的面板头。
-                rowDeletes.append(tableIndexPath(forEntryRow: occ.row, section: occ.section))
-            } else if occ.section < newSections.count && newSections[occ.section].dayKey == oldKey && !newSections[occ.section].entries.isEmpty {
-                rowDeletes.append(tableIndexPath(forEntryRow: occ.row, section: occ.section))
-            } else {
-                sectionDeletes.insert(occ.section)
-            }
-        }
+        let panelAffected = selectedDayKey != nil
+            && occurrences.contains { oldSections[$0.section].dayKey == selectedDayKey }
         if var counts = countsValue {
             counts.total = max(0, (counts.total ?? 0) - 1)
             if entry.isPublic == true {
@@ -567,38 +550,24 @@ extension BearyTimelineViewController {
         if let uid = SessionManager.shared.currentUser?.id {
             BearyTimelineCache.save(bucket: BearyLocalBucket.bucket(userId: uid), entries: timelineEntries, hasMore: timelineHasMore, trashCount: trashCountValue, counts: countsValue)
         }
-        // 连续删帖防撞：表当前已渲染行数须与 oldSections 一致才发批更新；
-        // 若上一批动画/另一路更新还没落定（行数对不上），批更新必按旧
-        // 下标删错行导致 Invalid update 闪退——此时模型已正确，整表重载
-        // 即与模型对齐，不带病批更新。
-        let renderedMatchesOld: Bool = {
-            guard tableView.numberOfSections == oldSections.count else { return false }
-            for section in 0..<oldSections.count {
-                guard tableView.numberOfRows(inSection: section) == expectedRowCount(for: section, entriesCount: oldSections[section].entries.count) else { return false }
-            }
-            return true
-        }()
-        if renderedMatchesOld {
-            tableView.performBatchUpdates({
-                if !rowDeletes.isEmpty { self.tableView.deleteRows(at: rowDeletes, with: BearyMotion.rowAnimation) }
-                if !sectionDeletes.isEmpty { self.tableView.deleteSections(sectionDeletes, with: BearyMotion.rowAnimation) }
-            }, completion: { [weak self] _ in
-                guard let self = self else { return }
-                // 面板头含计数（“N篇”），需重建头视图；日期组头无计数，不用动。
-                // 批更新完成前用户若已切日/切页，面板序号可能已变——
-                // 越界 reloadSections 同样会闪退，先守卫再重载。
-                if panelAffected, self.selectedDayKey != nil, self.tableView.numberOfSections > 0 {
-                    // 行数守卫：批更新完成前若当日回包已改写模型（切日／静默刷新），
-                    // 表的已渲染行数与当前模型对不上，直接 reloadSections(面板分区）
-                    // 会 Invalid number of rows——回落整表重载。
-                    let panelIndex = self.dayPanelSectionIndex(in: self.currentSections()) ?? 0
-                    if !self.reloadDayPanelSectionIfRenderedMatches(oldRowCount: self.expectedRowCount(for: panelIndex, entriesCount: self.dayEntries.count), with: .none) {
-                        self.tableView.reloadData()
-                    }
+        // 分区级 diff 统一算行/分区增删（见方法头注释）；前提不成立
+        // （表不在屏、渲染与旧快照对不上、同键双分区计数变等）回落
+        // 整表重载，模型已正确、重载即对齐，不带病批更新。
+        let finishDeleteRender = { [weak self] in
+            guard let self = self else { return }
+            // 面板头含计数（“N篇”），需重建头视图；日期组头无计数，不用动。
+            // 按当前分区重新定位面板并核渲染行数，对不上宁可整表重载。
+            if panelAffected, self.selectedDayKey != nil, self.tableView.numberOfSections > 0 {
+                if let panelIndex = self.dayPanelSectionIndex(in: self.currentSections()),
+                   !self.reloadDayPanelSectionIfRenderedMatches(oldRowCount: self.expectedRowCount(for: panelIndex, entriesCount: self.dayEntries.count), with: .none) {
+                    self.tableView.reloadData()
                 }
-            })
-        } else {
+            }
+            self.updateChrome()
+        }
+        if !applySectionDiff(oldSections: oldSections, completion: finishDeleteRender) {
             tableView.reloadData()
+            finishDeleteRender()
         }
         pendingFixSelCheck = true
         for key in monthKeysForCurrentView() {
