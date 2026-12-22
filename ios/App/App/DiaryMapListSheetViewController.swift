@@ -47,6 +47,10 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     private func attachContentViews() {
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.separatorStyle = .none
+        // 底距由量高公式与 contentInset.bottom 一处管（见
+        // updatePreferredContentSize）：automatic 会再把有效底安全区
+        // 16 叠进 adjustedContentInset，滚到底多一份空白。
+        tableView.contentInsetAdjustmentBehavior = .never
         statusStackView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusStackView)
         view.addSubview(tableView)
@@ -87,10 +91,15 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
     }
 
     /// 内容高＝顶留白（含抓手避让 6＋4＋16）＋状态行高＋8 间距＋列表内容高
-    /// ＋底边距 listBottomPadding＋底安全区（只计一次封顶，见
+    /// ＋底边距＋底安全区（只计一次封顶，见
     /// BearySystemSheet.bottomSafeAreaInset；BearySystemSheet 单
-    /// detent 取 preferredContentSize 高，封顶 88% 容器高；
-    /// tableView 自身不滚动，整张 sheet 按内容长）。
+    /// detent 取 preferredContentSize 高，封顶 88% 容器高）。
+    /// 底边距分两档：无结束标记时 listBottomPadding 8＋安全区 16
+    /// ＝末项卡下 24；结束标记在位时其波浪线底距脚部底已有 16，
+    /// 外部底距归零（量高公式仍加安全区 16，故 bottomPadding 传
+    /// 顶留白合计减 16 抵掉），波浪线到 sheet 底正好 16，与左右
+    /// 边距同档，不再叠 24 成 40（2026-12-22 地图真机底空过大）。
+    /// 滚动到底的留白走 contentInset.bottom 同档，短/长列表一致。
     func updatePreferredContentSize(extraBottomInset: CGFloat) {
         // 空态表尾宽跟表宽走（旋转／分屏后不留旧宽裁内容）：空态
         // 表尾高 220 与分页脚部区分，只校它的宽。
@@ -113,11 +122,23 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
                 verticalFittingPriority: .fittingSizeLevel
             ).height
             : statusStackView.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).height
+        let hasEndFooter = (tableView.tableFooterView as? BearyLoadMoreFooterView)?.state == .end
+        // 滚到底留白与量高底距同档：结束标记在位 0（波浪线内距
+        // 16 已够），其余 24（底距 8＋安全区 16）。
+        let scrollBottomInset: CGFloat = hasEndFooter
+            ? 0
+            : BearySheetChrome.listBottomPadding + BearySystemSheet.floatingBottomSafeArea
+        if tableView.contentInset.bottom != scrollBottomInset {
+            tableView.contentInset.bottom = scrollBottomInset
+        }
         let newSize = BearySystemSheet.composedContentSize(
             for: self,
             fittingHeights: [statusHeight + listHeight],
             bottomPadding: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + BearySpace.lg
-                + BearySpace.sm + BearySheetChrome.listBottomPadding,
+                + BearySpace.sm
+                + (hasEndFooter
+                    ? -BearySystemSheet.floatingBottomSafeArea
+                    : BearySheetChrome.listBottomPadding),
             extraBottomInset: extraBottomInset
         )
         // r7 test26：只在尺寸真变时写 preferredContentSize——viewDidLayoutSubviews
