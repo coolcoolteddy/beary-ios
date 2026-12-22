@@ -904,6 +904,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func timelineTagChipTapped(_ sender: UIButton) {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         guard let title = sender.title(for: .normal) else { return }
         let tag = title.hasPrefix("#") ? String(title.dropFirst()) : title
         onTagTapped?(tag)
@@ -1338,6 +1339,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func responseTapped() {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry else { return }
         // 上锁未揭示时先验锁，揭示后才开回应弹窗。
         if isLockFoamActive {
@@ -1627,6 +1629,7 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 重建时重新挂接，不留跨条目残留回调。
     /// 审计 P2-14：主图条重试（广场同款 bearyFeedPerformRetry）。
     @objc private func timelineThumbRetryTapped(_ sender: BearyFeedRetryButton) {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         bearyFeedPerformRetry(sender)
     }
 
@@ -1671,6 +1674,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func moreTapped() {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry else { return }
         onMoreEntry?(entry, moreButton)
     }
@@ -1773,6 +1777,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     @objc private func quoteTapped() {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry,
               let quoteId = resolvedQuote?.id ?? entry.quoteId, !quoteId.isEmpty else { return }
         // iCity：gone/locked 卡不导航；其余一律转发 id，容器先 fetchEntry 校验再放行。
