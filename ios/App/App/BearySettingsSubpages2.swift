@@ -935,6 +935,10 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
             rows.append(row)
         }
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+        // 延迟批注不推送、只在回顾页提示，开关与通知同页但独立成组。
+        let (delayedRow, delayedToggle) = bearySettingsSwitchContent(title: NSLocalizedString("settings.delayed_annotation.title", comment: ""), detail: NSLocalizedString("settings.delayed_annotation.detail", comment: ""), isOn: BearyDelayedAnnotation.isEnabled, target: self, action: #selector(delayedAnnotationSwitchChanged(_:)))
+        delayedToggle.accessibilityLabel = NSLocalizedString("settings.delayed_annotation.title", comment: "")
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [delayedRow]))
         if !isAuthorized {
             let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
             footnote.text = NSLocalizedString("local_notifications.permission_off_footnote", comment: "")
@@ -948,6 +952,10 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         // refresh 时按偏好生效）；已授权照常即时生效（批3 6C）。
         BearyLocalNotifications.shared.setEnabled(sender.isOn, for: kind)
         refreshAuthorization()
+    }
+
+    @objc private func delayedAnnotationSwitchChanged(_ sender: UISwitch) {
+        BearyDelayedAnnotation.setEnabled(sender.isOn)
     }
 
     @objc private func hintTapped() {

@@ -359,6 +359,18 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
     /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
+    /// 延迟批注卡（那年今日下方）：7／30 天到期提示／空态，见 BearyDelayedAnnotationCard。
+    let delayedCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.delayed_annotation.title", comment: ""))
+    let delayedMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
+    let delayedBodyLabel: UILabel = {
+        let label = BearyProfilePersonalModulesCard.bodyLabel()
+        label.numberOfLines = 0
+        return label
+    }()
+    let delayedDismissButton = BearyHit44Button(type: .system)
+    var delayedTextStack: UIStackView?
+    var delayedCandidateEntry: Entry?
+    var delayedCandidateMilestone: Int?
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()

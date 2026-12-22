@@ -164,14 +164,16 @@ extension BearyProfileViewController {
 
         modulesStack.addArrangedSubview(heatmapView)
         modulesStack.addArrangedSubview(statsCard)
+        buildDelayedAnnotationRow()
         modulesStack.addArrangedSubview(thisDayCard)
+        modulesStack.addArrangedSubview(delayedCard)
         modulesStack.addArrangedSubview(randomCard)
         modulesStack.addArrangedSubview(yearCard)
         modulesStack.addArrangedSubview(modulesRetryRow)
 
         // 全卡统一 surface1 底（Li 2026-12-17 定版，推翻 12-16 奇偶暖灰
         // 微差：暖档写死在卡上，藏卡后相邻还会撞色）；只留整卡轻按压。
-        for card in [statsCard, thisDayCard, randomCard, yearCard] {
+        for card in [statsCard, thisDayCard, delayedCard, randomCard, yearCard] {
             card.bearyAddCardPressFeedback()
         }
         heatmapView.bearyAddCardPressFeedback()
@@ -184,7 +186,7 @@ extension BearyProfileViewController {
     func playModulesEntranceIfNeeded() -> Bool {
         guard !modulesEntrancePlayed, modulesCorpusComplete, !modulesCorpus.isEmpty,
               !modulesContainer.isHidden, view.window != nil else { return false }
-        let cards: [UIView] = [heatmapView, statsCard, thisDayCard, randomCard, yearCard]
+        let cards: [UIView] = [heatmapView, statsCard, thisDayCard, delayedCard, randomCard, yearCard]
             .filter { !$0.isHidden }
         guard !cards.isEmpty else { return false }
         modulesEntrancePlayed = true
@@ -476,7 +478,7 @@ extension BearyProfileViewController {
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
-                    for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+                    for card in [heatmapView, statsCard, thisDayCard, delayedCard, randomCard, yearCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
                 }
@@ -488,6 +490,7 @@ extension BearyProfileViewController {
                 renderHeatmap(visible: countable)
                 renderStats(visible: countable)
                 renderThisDay(visible: visible)
+                renderDelayedAnnotation(visible: visible)
                 renderRandom(visible: visible)
                 renderYear(visible: countable)
             }
@@ -509,7 +512,7 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+            for card in [heatmapView, statsCard, thisDayCard, delayedCard, randomCard, yearCard] {
                 BearyMotion.setHidden(true, on: card)
             }
             updateModulesRetryRow()
@@ -533,9 +536,10 @@ extension BearyProfileViewController {
         renderHeatmap(visible: countable)
         renderStats(visible: countable)
         renderThisDay(visible: visible)
+        renderDelayedAnnotation(visible: visible)
         renderRandom(visible: visible)
         renderYear(visible: countable)
-        let anyVisible = [heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [heatmapView, statsCard, thisDayCard, delayedCard, randomCard, yearCard].contains { !$0.isHidden }
         // 整页空态按真日记判定：只有示例／暗格／占位也算没有日记，整页只显空态
         // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
         let showEmptyState = countable.isEmpty

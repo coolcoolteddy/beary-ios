@@ -401,10 +401,14 @@
 		0EEDE090F48018AB688837FF /* BearySyncEncryptionKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5E9405BBA43E759C0FA3BF /* BearySyncEncryptionKey.swift */; };
 		2D2760116D6AD337B0DC0946 /* BearySyncEncryptionKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5E9405BBA43E759C0FA3BF /* BearySyncEncryptionKey.swift */; };
 		D705D70099C6B8213E9B1802 /* BearyProfileAssetsSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A064E3DC04266160ABA7068 /* BearyProfileAssetsSync.swift */; };
+		5F95E9F8F5D26C6D1B3B98CC /* BearyDelayedAnnotationCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED430B3B2DFB312DD9389572 /* BearyDelayedAnnotationCard.swift */; };
+		30952D3677F8F738ACCE3E06 /* BearyDelayedAnnotationLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A80B4D8A336A3099BE84D0 /* BearyDelayedAnnotationLogic.swift */; };
 		74F6167130CAFC0878AE240A /* BearyEntrySyncProfileAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA5E3971361CBFE186F11F0 /* BearyEntrySyncProfileAssets.swift */; };
 		23754F3C6D6E04D62926E61D /* BearyAvatarLocal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C298AC76EC336D9837A5C704 /* BearyAvatarLocal.swift */; };
 		758DCFB743554F99B40C5B61 /* BearyCommentLocal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62C94F783E084AFFB9BC074F /* BearyCommentLocal.swift */; };
 		A600B444E5027F597E92BD45 /* BearyProfileAssetsSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A064E3DC04266160ABA7068 /* BearyProfileAssetsSync.swift */; };
+		6790C13C631C61243FD5CD5B /* BearyDelayedAnnotationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947242B9B9087761B5EE2DDE /* BearyDelayedAnnotationTests.swift */; };
+		587C949F6CA24E4A766E3D59 /* BearyDelayedAnnotationLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8A80B4D8A336A3099BE84D0 /* BearyDelayedAnnotationLogic.swift */; };
 		A99711D688AB6DB072F9DA32 /* BearyEntrySyncProfileAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CA5E3971361CBFE186F11F0 /* BearyEntrySyncProfileAssets.swift */; };
 		FCB6AFEA0D5284BB8ADD070D /* BearyProfileAssetsSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0589967ACD8229095F054C /* BearyProfileAssetsSyncTests.swift */; };
 		160BCA933ED726340F3DC3DA /* BearyLANSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D89EECAA71822827BEF277E /* BearyLANSync.swift */; };
@@ -1555,6 +1559,9 @@
 		D16DEF930C11E9992659D68B /* BearySyncEncryptionContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncEncryptionContainer.swift; sourceTree = "<group>"; };
 		1C5E9405BBA43E759C0FA3BF /* BearySyncEncryptionKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncEncryptionKey.swift; sourceTree = "<group>"; };
 		8A064E3DC04266160ABA7068 /* BearyProfileAssetsSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfileAssetsSync.swift; sourceTree = "<group>"; };
+		947242B9B9087761B5EE2DDE /* BearyDelayedAnnotationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDelayedAnnotationTests.swift; sourceTree = "<group>"; };
+		ED430B3B2DFB312DD9389572 /* BearyDelayedAnnotationCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDelayedAnnotationCard.swift; sourceTree = "<group>"; };
+		D8A80B4D8A336A3099BE84D0 /* BearyDelayedAnnotationLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDelayedAnnotationLogic.swift; sourceTree = "<group>"; };
 		5CA5E3971361CBFE186F11F0 /* BearyEntrySyncProfileAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntrySyncProfileAssets.swift; sourceTree = "<group>"; };
 		C298AC76EC336D9837A5C704 /* BearyAvatarLocal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAvatarLocal.swift; sourceTree = "<group>"; };
 		62C94F783E084AFFB9BC074F /* BearyCommentLocal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCommentLocal.swift; sourceTree = "<group>"; };
@@ -2682,6 +2689,8 @@
 				D16DEF930C11E9992659D68B /* BearySyncEncryptionContainer.swift */,
 				1C5E9405BBA43E759C0FA3BF /* BearySyncEncryptionKey.swift */,
 				8A064E3DC04266160ABA7068 /* BearyProfileAssetsSync.swift */,
+				ED430B3B2DFB312DD9389572 /* BearyDelayedAnnotationCard.swift */,
+				D8A80B4D8A336A3099BE84D0 /* BearyDelayedAnnotationLogic.swift */,
 				5CA5E3971361CBFE186F11F0 /* BearyEntrySyncProfileAssets.swift */,
 				C298AC76EC336D9837A5C704 /* BearyAvatarLocal.swift */,
 				62C94F783E084AFFB9BC074F /* BearyCommentLocal.swift */,
@@ -3450,6 +3459,7 @@
 			isa = PBXGroup;
 			children = (
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
+				947242B9B9087761B5EE2DDE /* BearyDelayedAnnotationTests.swift */,
 				D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */,
 				5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */,
 				0FE0A909F841D088EFA83C13 /* BearySyncEncryptionTransportTests.swift */,
@@ -4594,6 +4604,8 @@
 				0D89A1CE66DAED5E6FCA34DD /* BearySyncEncryptionContainer.swift in Sources */,
 				2D2760116D6AD337B0DC0946 /* BearySyncEncryptionKey.swift in Sources */,
 				D705D70099C6B8213E9B1802 /* BearyProfileAssetsSync.swift in Sources */,
+				5F95E9F8F5D26C6D1B3B98CC /* BearyDelayedAnnotationCard.swift in Sources */,
+				30952D3677F8F738ACCE3E06 /* BearyDelayedAnnotationLogic.swift in Sources */,
 				74F6167130CAFC0878AE240A /* BearyEntrySyncProfileAssets.swift in Sources */,
 				23754F3C6D6E04D62926E61D /* BearyAvatarLocal.swift in Sources */,
 				758DCFB743554F99B40C5B61 /* BearyCommentLocal.swift in Sources */,
@@ -4882,6 +4894,8 @@
 				2C63AB22633B893B3672192D /* BearySyncEncryptionContainer.swift in Sources */,
 				0EEDE090F48018AB688837FF /* BearySyncEncryptionKey.swift in Sources */,
 				A600B444E5027F597E92BD45 /* BearyProfileAssetsSync.swift in Sources */,
+				6790C13C631C61243FD5CD5B /* BearyDelayedAnnotationTests.swift in Sources */,
+				587C949F6CA24E4A766E3D59 /* BearyDelayedAnnotationLogic.swift in Sources */,
 				A99711D688AB6DB072F9DA32 /* BearyEntrySyncProfileAssets.swift in Sources */,
 				FCB6AFEA0D5284BB8ADD070D /* BearyProfileAssetsSyncTests.swift in Sources */,
 				B176CA198B9444BFCE2948B1 /* BearyLANSync.swift in Sources */,
