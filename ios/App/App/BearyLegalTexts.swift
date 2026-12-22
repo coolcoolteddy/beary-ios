@@ -1,20 +1,20 @@
 import UIKit
 
 // Bundled legal fallback, synced with server LEGAL_TEXTS (local-first).
-// Version 2026-12-21, Chinese and English issued together.
+// Version 2026-12-22, Chinese and English issued together.
 
 enum BearyLegalTexts {
-    static let version = "2026-12-21"
+    static let version = "2026-12-22"
     static let privacy = """
 隐私政策
 
-版本：2026-12-21 · 生效日期：2026 年 12 月 21 日 · 最后更新：2026 年 12 月 21 日
+版本：2026-12-22 · 生效日期：2026 年 12 月 22 日 · 最后更新：2026 年 12 月 22 日
 
 一、谁负责处理信息
 
 本政策说明 Beary 应用（以下简称“本应用”）如何收集、使用、存储与保护你的信息。
 
-运营者：Beary Team（运营者：Holden Lih）。隐私联系邮箱：hi@teddyhn.com。你也可以通过 App 内“设置 → 反馈”联系我们；请勿在反馈中填写密码、验证码或仍可使用的登录凭据。
+运营者：Cubby（运营者：Holden Lih）。隐私联系邮箱：hi@teddyhn.com。你也可以通过 App 内“设置 → 反馈”联系我们；请勿在反馈中填写密码、验证码或仍可使用的登录凭据。
 
 Beary 是本地优先的个人日记应用。不登录也可以写日记。通过 App 打开的外部网站或服务（如 Apple 登录页）适用各自的隐私政策。
 
@@ -80,7 +80,7 @@ Passkey 凭据 — 你创建 Passkey 登录时保存的公钥凭据 — 仅在�
 
 拒绝某项可选权限只影响依赖它的功能。退出登录不会删除本设备上的日记。
 
-你主动发送反馈时，反馈文字、你附带的图片或文件，以及你选择附带的诊断日志会发送给 Beary Team，仅用于处理你的反馈；请勿在反馈中填写密码、验证码或仍可使用的登录凭据。
+你主动发送反馈时，反馈文字、你附带的图片或文件，以及你选择附带的诊断日志会发送给 Cubby，仅用于处理你的反馈；请勿在反馈中填写密码、验证码或仍可使用的登录凭据。
 
 六、信息的共享与第三方服务
 
@@ -112,7 +112,7 @@ SiliconFlow — 导入识别时的文件结构与少量截断样本、你主动�
 
 访问日志与 IP — 仅用于限流与安全防护 — 随防护窗口结束删除，不长期保存
 
-管理操作审计记录 — 长期保存 — 仅 Beary Team 可见，不自动清理
+管理操作审计记录 — 长期保存 — 仅 Cubby 可见，不自动清理
 
 财务记录 — 按法律法规要求保存 — 注销后仍保留购买与财务记录
 
@@ -130,7 +130,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 在应用内查看和修改你的账号信息与日记；通过导出功能自助导出数据副本，也可以联系 hi@teddyhn.com 索取，我们将在 15 个工作日内以常用格式提供。
 
-账号注销：设置 → 账号与隐私 → 注销账户。两次确认并完成身份验证后，点确认删除立即生效：账号及服务器上的相关信息全部删除，不可恢复。注销不删除本设备上已保存的日记；如需删除，请在应用内删除或卸载应用并清理本机数据。Beary Team 账号不能注销。
+账号注销：设置 → 账号与隐私 → 注销账户。两次确认并完成身份验证后，点确认删除立即生效：账号及服务器上的相关信息全部删除，不可恢复。注销不删除本设备上已保存的日记；如需删除，请在应用内删除或卸载应用并清理本机数据。Cubby 账号不能注销。
 
 退出登录即撤回登录授权；注销账号即撤回全部授权。认为我们的处理侵犯你的权益，可向网信、工信部门投诉，或联系我们协商。收到你的请求后，我们将在 15 个工作日内回复；核实身份仅要求与请求风险相称的必要信息，不会要求你提供账户密码或完整验证码。
 
@@ -154,7 +154,7 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 本政策可能因功能变更、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受新政策；如不同意，请停止使用并注销账号。
 
-变更记录：2026-12-21：品牌表述统一为 Beary Team（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
+变更记录：2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉与永久档边界；同日按现行同步范围对齐本政策（草稿、附件、删除记录随同步，快照与批注不随同步，旧 WebDAV/Dropbox 副本须自行删除），补齐 Passkey、登录 IP、MCP 队列、反馈与保留期限说明（均为既有功能的说明补齐，不新增收集范围）。同日：同步只保留 iCloud 与局域网，删除其他同步方式的说明；补上未登录请求公开公告的说明（不带账号 Cookie 和设备标识、已读只存本机）；2026-12-19：补上 Dropbox 同步、Google 登录与第三方服务说明，写明版本号、生效日期与变更提示方式（本次为补齐既有功能说明，不新增收集范围、不改变使用目的）；2026-12-17：位置与天气说明与实际行为对齐（自动获取定位与自动获取天气默认开启、可在设置关闭，天气坐标按 0.1° 取整）；2026-12-13：头像、自定义表情与日记评论改存设备本地，账号信息表去掉头像；2026-12-12：新增语音转文字说明（录音经服务器转发、转录文本缓存 30 天）；2026-12-12：按本地优先版重写，删除社交功能相关条款，写明媒体不经服务器；2026-12-09：注销改为立即删除；2026-11-24：v2 全面重写。
 
 十三、联系我们
 
@@ -166,11 +166,11 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
     static let terms = """
 用户协议
 
-版本：2026-12-21 · 生效日期：2026 年 12 月 21 日 · 最后更新：2026 年 12 月 21 日
+版本：2026-12-22 · 生效日期：2026 年 12 月 22 日 · 最后更新：2026 年 12 月 22 日
 
 引言
 
-欢迎使用 Beary（以下简称“本服务”）。Beary 是本地优先的个人日记应用，由 Beary Team（运营者：Holden Lih）运营。联系邮箱：hi@teddyhn.com。
+欢迎使用 Beary（以下简称“本服务”）。Beary 是本地优先的个人日记应用，由 Cubby（运营者：Holden Lih）运营。联系邮箱：hi@teddyhn.com。
 
 请在使用前仔细阅读本协议。使用本服务即视为你已阅读、理解并同意本协议全部条款。如不同意，请勿使用。
 
@@ -228,7 +228,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 
 
 第四章 合理使用
 
-不得对本服务进行 DDoS 攻击、漏洞扫描、SQL 注入等恶意行为；不得编写爬虫批量抓取（正常搜索引擎除外）；不得批量注册账户；不得逆向工程、试图获取他人数据；不得冒充 Beary Team。
+不得对本服务进行 DDoS 攻击、漏洞扫描、SQL 注入等恶意行为；不得编写爬虫批量抓取（正常搜索引擎除外）；不得批量注册账户；不得逆向工程、试图获取他人数据；不得冒充 Cubby。
 
 为保障服务稳定，本服务实施限流措施，超限将被临时限制。违规视情节轻重处理：警告、限流、临时封禁、永久封禁。
 
@@ -241,7 +241,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 
 
 第六章 知识产权
 
-本服务的域名、设计、代码、文案、logo（另有约定的除外）归 Beary Team 所有。未经许可，不得复制、改编、用于商业用途。
+本服务的域名、设计、代码、文案、logo（另有约定的除外）归 Cubby 所有。未经许可，不得复制、改编、用于商业用途。
 
 你的日记内容版权归你所有。本服务仅在提供账号、会员、同步中转等你主动使用的功能所必需的范围内处理相关信息，不取得你日记内容的展示或使用授权。
 
@@ -251,7 +251,7 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 
 
 本协议可能因功能调整、法律要求而更新。每一版都在本页顶部写明版本号和生效日期。变更时会在应用内以公告提示，提示里写明新版本号、生效日期和主要改了什么，并可打开新版全文；一般文字修正只更新版本号、生效日期和下面的变更记录。旧版本我们会存档，你可以发邮件到 hi@teddyhn.com 索取。继续使用即视为接受；如不同意，请停止使用并注销账户。
 
-变更记录：2026-12-21：品牌表述统一为 Beary Team（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
+变更记录：2026-12-22：品牌表述统一为 Cubby（运营者：Holden Lih）；政策与协议变更提示改为变更时在应用内以公告提示，不再承诺提前 30 天（停止运营至少提前 30 天公告不变）；纯游客冷启动不请求公开公告与远程配置。2026-12-20：发布英文版，中英同版；运营主体统一为 Holden Lih，补封禁申诉、责任限制例外与永久档边界（跟账号、注销失效、停运至少提前 30 天公告）；同日同步范围与注销步骤与实际行为对齐。此前：2026-12-20：同步只保留 iCloud 与局域网，删除其他同步方式的说明；2026-12-19：补上 Dropbox 同步，写明 Plus 自动续费、取消方式与永久档范围，写明版本号、生效日期与变更提示方式（本次为补齐既有功能与 Plus 档位说明）；2026-12-17：删除与日记无关的网站条款，写明审核演示账号密码例外；2026-12-12：按本地优先版重写，删除社交功能相关条款；2026-12-09：注销改为立即删除；2026-10-19：首版发布。
 
 第八章 争议解决
 
@@ -267,13 +267,13 @@ Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 
     static let privacyEN = """
 Privacy Policy
 
-Version: 2026-12-21 · Effective date: 21 December 2026 · Last updated: 21 December 2026
+Version: 2026-12-22 · Effective date: 22 December 2026 · Last updated: 22 December 2026
 
 1. Who is responsible for processing information
 
 This policy explains how the Beary app (the "App") collects, uses, stores and protects your information.
 
-Operator: Beary Team (operator: Holden Lih). Privacy contact email: hi@teddyhn.com. You can also contact us in the App via "Settings → Feedback"; please do not include passwords, verification codes or login credentials that are still usable in your feedback.
+Operator: Cubby (operator: Holden Lih). Privacy contact email: hi@teddyhn.com. You can also contact us in the App via "Settings → Feedback"; please do not include passwords, verification codes or login credentials that are still usable in your feedback.
 
 Beary is a local-first personal diary app. You can write a diary without logging in. External websites or services opened through the App (such as Apple's sign-in page) are subject to their own privacy policies.
 
@@ -331,7 +331,7 @@ Biometrics: used to unlock content on this device and not uploaded to a server.
 
 Refusing an optional permission affects only the features that depend on it. Logging out does not delete the diaries on this device.
 
-When you actively send feedback, the feedback text, any images or files you attach, and any diagnostic log you choose to attach are sent to the Beary Team and used only to handle your feedback; please do not include passwords, verification codes or login credentials that are still usable in your feedback.
+When you actively send feedback, the feedback text, any images or files you attach, and any diagnostic log you choose to attach are sent to Cubby and used only to handle your feedback; please do not include passwords, verification codes or login credentials that are still usable in your feedback.
 
 6. Sharing of information and third-party services
 
@@ -352,7 +352,7 @@ Different services may be located in different countries or regions. This privac
 Account information — for the duration of the account — deleted immediately after account deletion, as described in Section 8
 Login verification code sending records — 2 hours — cleared on expiry
 Access logs and IP addresses — used only for rate limiting and security protection — deleted when the protection window ends and not retained long-term
-Administrative operation audit records — retained long-term — visible only to the Beary Team and not automatically cleared
+Administrative operation audit records — retained long-term — visible only to Cubby and not automatically cleared
 Financial records — retained as required by laws and regulations — purchase and financial records are still retained after account deletion
 Transcribed-text cache — 30 days — deleted on expiry, as described in Section 4
 MCP queue content — retained until the App collects it or the key is revoked — deleted after collection or revocation
@@ -365,7 +365,7 @@ Login credentials are stored in the device keychain. Uninstalling the App should
 
 You can view and modify your account information and diaries in the App; you can export a copy of your data yourself using the export feature, or contact hi@teddyhn.com to request one, and we will provide it in a commonly used format within 15 working days.
 
-Account deletion: Settings → Account & Privacy → Delete account. After two confirmations and identity verification, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered. Deleting your account does not delete diaries already saved on this device; if you need to delete them, please delete them in the App, or uninstall the App and clear the local data. Beary Team accounts cannot be deleted.
+Account deletion: Settings → Account & Privacy → Delete account. After two confirmations and identity verification, tapping confirm-delete takes effect immediately: the account and the related information on the server are deleted in full and cannot be recovered. Deleting your account does not delete diaries already saved on this device; if you need to delete them, please delete them in the App, or uninstall the App and clear the local data. Cubby accounts cannot be deleted.
 
 Logging out withdraws your login authorization; deleting your account withdraws all authorizations. If you believe our processing infringes your rights, you may complain to the cyberspace administration or industry and information technology authorities, or contact us to negotiate. After receiving your request, we will reply within 15 working days; identity verification requires only the necessary information proportionate to the risk of the request, and we will not ask you to provide your account password or a complete verification code.
 
@@ -389,7 +389,7 @@ Real name, national identity card number, telephone number, home address; contac
 
 This policy may be updated due to feature changes or legal requirements. Each version states its version number and effective date at the top of this page. When this policy changes, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance of the new policy; if you do not agree, please stop using the App and delete your account.
 
-Change log: 2026-12-21: brand wording unified as Beary Team (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
+Change log: 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed; on the same day, the Google sign-in and third-party service descriptions were added, and the version number, effective date and method of giving notice of changes were stated (this completed the description of existing features and did not add to the scope of collection or change the purposes of use); 2026-12-17: the location and weather descriptions were aligned with actual behavior (automatic location and automatic weather are on by default and can be turned off in Settings, and weather coordinates are rounded to 0.1°); 2026-12-13: avatars, custom emoji and diary comments moved to storage on the device, and the avatar was removed from the account information table; 2026-12-12: a speech-to-text description was added (recordings are forwarded via the server and transcribed text is cached for 30 days); 2026-12-12: rewritten for the local-first version, social-feature clauses were removed, and it was stated that media do not pass through the server; 2026-12-09: account deletion changed to immediate deletion; 2026-11-24: v2 rewritten in full.
 
 13. Contact us
 
@@ -401,11 +401,11 @@ We will reply to your privacy-related inquiries within 15 working days.
     static let termsEN = """
 Terms of Use
 
-Version: 2026-12-21 · Effective date: 21 December 2026 · Last updated: 21 December 2026
+Version: 2026-12-22 · Effective date: 22 December 2026 · Last updated: 22 December 2026
 
 Introduction
 
-Welcome to Beary (the "Service"). Beary is a local-first personal diary app operated by Beary Team (operator: Holden Lih).
+Welcome to Beary (the "Service"). Beary is a local-first personal diary app operated by Cubby (operator: Holden Lih).
 
 Please read these terms carefully before use. By using the Service, you are deemed to have read, understood and agreed to all of these terms. If you do not agree, please do not use the Service.
 
@@ -465,7 +465,7 @@ The ¥68 lifetime tier is a one-time payment with no auto-renewal and does not e
 
 Chapter 4. Acceptable use
 
-You must not carry out DDoS attacks, vulnerability scanning, SQL injection or other malicious acts against the Service; must not write crawlers to scrape in bulk (ordinary search engines excepted); must not register accounts in bulk; must not reverse-engineer the Service or attempt to obtain other people's data; and must not impersonate the Beary Team.
+You must not carry out DDoS attacks, vulnerability scanning, SQL injection or other malicious acts against the Service; must not write crawlers to scrape in bulk (ordinary search engines excepted); must not register accounts in bulk; must not reverse-engineer the Service or attempt to obtain other people's data; and must not impersonate Cubby.
 
 To keep the Service stable, the Service applies rate limiting, and exceeding the limits will result in temporary restriction. Violations are dealt with according to their seriousness: warning, rate limiting, temporary suspension, or permanent suspension.
 
@@ -477,7 +477,7 @@ To the maximum extent permitted by law, the Service bears no responsibility for 
 
 Chapter 6. Intellectual property
 
-The Service's domain name, design, code, copy and logo (except where otherwise agreed) belong to Beary Team. They must not be copied, adapted or used for commercial purposes without permission.
+The Service's domain name, design, code, copy and logo (except where otherwise agreed) belong to Cubby. They must not be copied, adapted or used for commercial purposes without permission.
 
 The copyright in your diary content belongs to you. The Service processes relevant information only to the extent necessary to provide the features you use of your own accord, such as account, membership and sync relay, and does not acquire any authorization to display or use your diary content.
 
@@ -487,7 +487,7 @@ Chapter 7. Changes to these terms
 
 These terms may be updated due to feature adjustments or legal requirements. Each version states its version number and effective date at the top of this page. When these terms change, we will give notice by announcement in the App, stating the new version number, the effective date and the main changes, and the full text of the new version can be opened from the notice; for general wording corrections, only the version number, effective date and the change log below are updated. We archive old versions, which you can request by emailing hi@teddyhn.com. Continued use is deemed acceptance; if you do not agree, please stop using the Service and delete your account.
 
-Change log: 2026-12-21: brand wording unified as Beary Team (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
+Change log: 2026-12-22: brand wording unified as Cubby (operator: Holden Lih); notice of policy and terms changes is now given by in-app announcement when the change is made, with no promise of 30 days in advance (the at-least-30-days notice for ceasing operation is unchanged); a pure guest does not request public announcements or remote configuration on cold start. 2026-12-20: the English version was published, the operator's name was unified as Holden Lih (Beary developer), an account-suspension appeal channel was added, the boundaries of the lifetime tier were completed, an exception for intentional misconduct and gross negligence was added to the liability cap, and it was clarified that the UID is assigned automatically at registration and cannot be changed; 2026-12-19: the WebDAV and Dropbox sync descriptions were removed, and the Plus auto-renewal, cancellation method and lifetime tier scope, and the version number, effective date and method of giving notice of changes, were stated (this completed the description of existing features and the Plus tiers); 2026-12-17: website clauses unrelated to the diary were removed, and the password exception for the review demo account was stated; 2026-12-12: rewritten for the local-first version, and social-feature clauses were removed; 2026-12-09: account deletion changed to immediate deletion; 2026-10-19: first version published.
 
 Chapter 8. Dispute resolution
 
