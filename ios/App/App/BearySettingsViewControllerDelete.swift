@@ -284,7 +284,6 @@ extension BearySettingsViewController {
                 }
                 Self.broadcastAfterClearLocalData()
                 guard let self = self else { return }
-                self.refreshSyncStatusRow()
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let measured = BearyStorageMeter.measure()
                     DispatchQueue.main.async {

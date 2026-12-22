@@ -27,10 +27,6 @@ extension BearySettingsViewController {
             deviceCountLabel.text = nil
         }
         refreshAccountCard()
-        // 账号变化后旧号的上次同步时间失效：清缓存再刷行，行尾先只显状态，
-        // 上次时间按当前账号异步重读（lastCombinedSyncDate 按当前账号读盘）。
-        syncStatusLastSyncDate = nil
-        refreshSyncStatusRow()
     }
 
     /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
