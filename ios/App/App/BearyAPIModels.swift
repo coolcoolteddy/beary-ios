@@ -438,6 +438,19 @@ struct TestFlightClaimResponse: Decodable {
     var message: String?
 }
 
+/// 圣诞活动领取回包（POST /api/account/christmas-2026/claim）。
+/// status：granted 已发天数／already_claimed 本账号已领过（days
+/// 为当初发放天数）／permanent 永久 Plus 只记集齐不发天数／
+/// expired 领取已截止。days 为本次或当初发放的 Plus 天数。
+struct ChristmasClaimResponse: Decodable {
+    var ok: Bool?
+    var status: String?
+    var days: Int?
+    var plusUntil: Int?
+    var error: String?
+    var message: String?
+}
+
 
 /// 验码完整响应体（accounts /api/account/verify）。
 /// 成功：ok=true，另带 isNew；失败体：error/message 由本文件

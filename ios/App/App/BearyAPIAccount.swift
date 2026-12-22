@@ -58,6 +58,24 @@ extension BearyAPI {
         }
     }
 
+    /// 圣诞活动领取：POST /api/account/christmas-2026/claim
+    /// {boxes_opened}。进度本机记、服务端只按上送开盒数封顶发
+    /// 天数（4 次 7 天、5 次 8 天）并按账号防重复，领取即结算。
+    /// 回包不走 ok 信封，status 原样透传；完成回调不在主线程发。
+    func claimChristmas2026(boxesOpened: Int,
+                            completion: @escaping (ChristmasClaimResponse?) -> Void) {
+        perform("/api/account/christmas-2026/claim", method: "POST",
+                jsonBody: ["boxes_opened": boxesOpened]) { [weak self] data, status, error in
+            guard let self, error == nil, let data,
+                  let resp = try? self.decoder.decode(ChristmasClaimResponse.self, from: data),
+                  resp.status != nil else {
+                completion(nil)
+                return
+            }
+            completion(resp)
+        }
+    }
+
     /// 发码：body 只带 email，不再带人机验证 token。
     /// 失败时 .server 携带服务端 message 展示文案（不是通用 mapStatus 的 error 码），
     /// 调用方直接展示即可；网络失败为 .network，取消为 .cancelled。
