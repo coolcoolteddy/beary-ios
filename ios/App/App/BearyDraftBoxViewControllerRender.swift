@@ -208,9 +208,9 @@ extension BearyDraftBoxViewController {
                 let corruptSubtitle = BearyDraftStore.hasCorruptBackup()
                     ? NSLocalizedString("draftbox.corrupt_subtitle_with_backup", comment: "")
                     : NSLocalizedString("draftbox.corrupt_subtitle_no_backup", comment: "")
-                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.corrupt_title", comment: ""), subtitle: corruptSubtitle, iconName: nil, actionTitle: NSLocalizedString("draftbox.clear_corrupt_drafts", comment: ""), actionStyle: .destructiveOutline(.regular), onAction: { [weak self] in self?.clearCorruptStoreTapped() })
+                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.corrupt_title", comment: ""), subtitle: corruptSubtitle, iconName: "icon_file_text", actionTitle: NSLocalizedString("draftbox.clear_corrupt_drafts", comment: ""), actionStyle: .destructiveOutline(.regular), onAction: { [weak self] in self?.clearCorruptStoreTapped() })
             } else {
-                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.load_failed_title", comment: ""), subtitle: NSLocalizedString("draftbox.load_failed_subtitle", comment: ""), iconName: nil, actionTitle: NSLocalizedString("draftbox.retry_load", comment: ""), onAction: { [weak self] in self?.retryLoadDraftsTapped() })
+                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.load_failed_title", comment: ""), subtitle: NSLocalizedString("draftbox.load_failed_subtitle", comment: ""), iconName: "icon_file_text", actionTitle: NSLocalizedString("draftbox.retry_load", comment: ""), onAction: { [weak self] in self?.retryLoadDraftsTapped() })
             }
             listStack.addArrangedSubview(failedStateView)
             return

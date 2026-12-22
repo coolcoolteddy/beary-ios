@@ -1179,8 +1179,22 @@ extension BearyPlantOnboardingViewController {
                 self.voiceId = recorded.voiceId
                 self.voiceDuration = recorded.duration
                 self.persistDraft()
-            case .failure:
-                break
+            case .failure(let failure):
+                // 麦克风被拒不静默：明说并给去系统设置的路。
+                if failure == .permissionDenied {
+                    BearyConfirmSheet.show(
+                        from: self,
+                        title: NSLocalizedString("composer.voice.mic_denied", comment: ""),
+                        message: nil,
+                        actions: [
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("settings.privacy.open_system_settings", comment: ""),
+                                style: .default, handler: { BearySystemSettings.open() }),
+                            BearyConfirmSheet.Action(
+                                title: NSLocalizedString("common.cancel", comment: ""),
+                                style: .cancel),
+                        ])
+                }
             }
             self.refreshVoiceButton()
             if let pending = self.pendingAfterRecording {

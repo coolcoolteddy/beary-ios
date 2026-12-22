@@ -16,6 +16,7 @@ extension BearySearchViewController {
         scrollView.scrollIndicatorInsets = scrollView.contentInset
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
+        scrollView.showsVerticalScrollIndicator = false
         view.addSubview(scrollView)
 
         columnWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -50,7 +51,7 @@ extension BearySearchViewController {
         // 阴影须画出框外，masksToBounds 必须关；框内元素均有内边距，不会溢出圆角。
         searchBoxView.layer.masksToBounds = false
         topBar.addSubview(searchBoxView)
-        
+
         searchIconView.translatesAutoresizingMaskIntoConstraints = false
         searchIconView.image = BearyIconImages.image(named: "icon_search", pointSize: 24)
         searchIconView.tintColor = BearyColors.gray

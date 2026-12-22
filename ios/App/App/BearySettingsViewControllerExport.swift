@@ -507,29 +507,32 @@ extension BearySettingsViewController {
                         try? FileManager.default.removeItem(at: report.zipURL)
                     }
                 }
+                // 分享确认恒显：先明示备份包未加密，缺媒体再
+                // 拼一行缺数，不静默丢也不静默分享。弹窗在途时
+                // ConfirmSheet 从最上层呈现（main 口径），不中止。
+                var message = NSLocalizedString("settings.backup.unencrypted_notice", comment: "")
                 if report.missingMedia > 0 {
-                    BearyConfirmSheet.show(
-                        from: self,
-                        title: NSLocalizedString("settings.export.partial_title", comment: ""),
-                        message: NSString.localizedStringWithFormat(
-                            NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
-                            report.missingMedia) as String,
-                        actions: [
-                            BearyConfirmSheet.Action(
-                                title: NSLocalizedString("settings.export.continue_share", comment: ""),
-                                style: .default, handler: { share() }),
-                            BearyConfirmSheet.Action(
-                                title: NSLocalizedString("common.cancel", comment: ""),
-                                style: .cancel, handler: {
-                                    try? FileManager.default.removeItem(at: report.zipURL)
-                                }),
-                        ],
-                        onDismissWithoutAction: {
-                            try? FileManager.default.removeItem(at: report.zipURL)
-                        })
-                } else {
-                    share()
+                    message += "\n" + (NSString.localizedStringWithFormat(
+                        NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
+                        report.missingMedia) as String)
                 }
+                BearyConfirmSheet.show(
+                    from: self,
+                    title: NSLocalizedString("settings.backup.title", comment: ""),
+                    message: message,
+                    actions: [
+                        BearyConfirmSheet.Action(
+                            title: NSLocalizedString("settings.export.continue_share", comment: ""),
+                            style: .default, handler: { share() }),
+                        BearyConfirmSheet.Action(
+                            title: NSLocalizedString("common.cancel", comment: ""),
+                            style: .cancel, handler: {
+                                try? FileManager.default.removeItem(at: report.zipURL)
+                            }),
+                    ],
+                    onDismissWithoutAction: {
+                        try? FileManager.default.removeItem(at: report.zipURL)
+                })
             case .failure(let error):
                 if let exportError = error as? BearyBackup.ExportError,
                    exportError == .empty {

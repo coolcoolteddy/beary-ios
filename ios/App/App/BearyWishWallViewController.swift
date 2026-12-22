@@ -165,6 +165,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
+        tableView.showsVerticalScrollIndicator = false
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 120
         tableView.keyboardDismissMode = .interactive

@@ -9,8 +9,6 @@ final class BearyWishWallFormView: UIView {
     static let titleMaxLength = 100
     static let detailMaxLength = 2000
 
-    /// 标题输入行高（搜索输入框 50 高同款口径）。
-    private static let fieldHeight: CGFloat = 50
     /// 说明输入区最小高（网页版 textarea min-height 96 同款）。
     private static let detailMinHeight: CGFloat = 96
 
@@ -20,7 +18,7 @@ final class BearyWishWallFormView: UIView {
     var onHeightChange: (() -> Void)?
 
     private let titleLabel = UILabel()
-    private let titleContainer = UIView()
+    private var titleContainer: BearyInputContainer!
     private let titleField = UITextField()
     private let titleCountLabel = UILabel()
     private let detailLabel = UILabel()
@@ -78,7 +76,6 @@ final class BearyWishWallFormView: UIView {
 
     func setSubmitting(_ submitting: Bool) {
         submitButton.isEnabled = !submitting
-        submitButton.alpha = submitting ? 0.45 : 1
     }
 
     private func buildViews() {
@@ -103,12 +100,6 @@ final class BearyWishWallFormView: UIView {
         titleLabel.attributedText = titleText
         stack.addArrangedSubview(titleLabel)
 
-        titleContainer.translatesAutoresizingMaskIntoConstraints = false
-        titleContainer.backgroundColor = BearyColors.surface2
-        titleContainer.layer.cornerRadius = BearyCorners.single
-        stack.addArrangedSubview(titleContainer)
-        titleContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.fieldHeight).isActive = true
-
         BearyFormField.configure(
             titleField,
             placeholder: NSLocalizedString("wishwall.wish_placeholder", comment: ""),
@@ -119,15 +110,13 @@ final class BearyWishWallFormView: UIView {
         )
         titleField.accessibilityLabel = NSLocalizedString("wishwall.wish_label", comment: "")
         titleField.addTarget(self, action: #selector(titleChanged), for: .editingChanged)
-        titleContainer.addSubview(titleField)
-        NSLayoutConstraint.activate([
-            titleField.leadingAnchor.constraint(equalTo: titleContainer.leadingAnchor, constant: BearySpace.md),
-            titleField.trailingAnchor.constraint(equalTo: titleContainer.trailingAnchor, constant: -BearySpace.md),
-            titleField.centerYAnchor.constraint(equalTo: titleContainer.centerYAnchor),
-            // UI 审查二轮第 24 项：补上下约束，大字号时容器随输入框长高不顶出。
-            titleField.topAnchor.constraint(greaterThanOrEqualTo: titleContainer.topAnchor, constant: BearySpace.sm),
-            titleField.bottomAnchor.constraint(lessThanOrEqualTo: titleContainer.bottomAnchor, constant: -BearySpace.sm),
-        ])
+        // 标题框走共享输入容器（N20）：标准高 48＋聚焦阴影，
+        // 左右内边距保原 md。
+        titleContainer = BearyInputContainer(
+            content: titleField,
+            insets: UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md),
+            fixedHeight: BearyInputMetrics.standardHeight)
+        stack.addArrangedSubview(titleContainer)
 
         titleCountLabel.translatesAutoresizingMaskIntoConstraints = false
         titleCountLabel.font = BearyDynamicType.numberFont()

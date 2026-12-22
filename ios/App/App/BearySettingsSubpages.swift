@@ -154,6 +154,7 @@ class BearySettingsSubpageViewController: UIViewController {
         contentScrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         contentScrollView.delaysContentTouches = false
+        contentScrollView.showsVerticalScrollIndicator = false
         // 2026-12-14 键盘批：子页壳统一键盘避让（WebDAV 三输入框等含输入
         // 子页此前无避让，键盘盖住密码框/测试钮）；交互下拉收键盘。
         contentScrollView.keyboardDismissMode = .interactive

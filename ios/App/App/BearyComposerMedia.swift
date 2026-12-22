@@ -1098,7 +1098,9 @@ extension BearyComposerViewController {
             }
         case .failure(let failure):
             if let sheet = voiceRecordSheet {
-                sheet.showError(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
+                sheet.showError(
+                    message: NSLocalizedString(voiceFailureKey(failure), comment: ""),
+                    opensSettings: failure == .permissionDenied)
             } else {
                 showToast(message: NSLocalizedString(voiceFailureKey(failure), comment: ""))
             }
