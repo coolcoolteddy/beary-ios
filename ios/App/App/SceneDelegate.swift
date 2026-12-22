@@ -826,6 +826,9 @@ final class BearyChromeViewController: UIViewController {
     var loginButton: UIButton!
     /// 顶栏搜索钮（buildChrome 内建；显隐见 applyLoginState）。
     var searchButton: UIButton!
+    /// 圣诞活动礼盒钮（原邀请好友礼盒位，活动期才显，见
+    /// BearyChristmasActivityStore.shouldShowEntry）。
+    var christmasActivityButton: UIButton?
     /// 顶栏右侧操作组（登录／搜索，间距 8）。
     var topActionsStack: UIStackView?
     /// 顶栏 logo 钮（buildChrome 内建，veil 下终值、随 veil 淡出露面）。

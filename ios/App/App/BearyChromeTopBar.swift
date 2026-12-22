@@ -182,6 +182,12 @@ extension BearyChromeViewController {
         logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
         let height: CGFloat = BearyChristmasHat.isChristmasPeriod ? 34.7 : 28
         logo.constraints.first { $0.firstAttribute == .height }?.constant = height
+        // 圣诞活动入口随跨天／回前台刷新显隐（活动开始与撤下
+        // 都不用重进 App）。
+        if let christmasActivityButton {
+            setTopButtonVisible(christmasActivityButton,
+                                visible: BearyChristmasActivityStore.shouldShowEntry)
+        }
     }
 
     func buildChrome() {
@@ -285,6 +291,14 @@ extension BearyChromeViewController {
         let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
+        // 圣诞活动入口（2026-12-22 Li 定）：原邀请好友礼盒位，
+        // 官方 icon_gift，活动期（12月24–28日）才显，活动后
+        // 已集齐未领保留至 1月4日，其余撤下。游客可点可参加，
+        // 进页前不发任何请求（纯游客零外联不变）。
+        let christmas = makeTopIconButton(imageName: "icon_gift", officialFallback: "icon_gift", tint: BearyColors.deepOrangeText, action: #selector(didTapChristmasActivity))
+        christmas.accessibilityLabel = NSLocalizedString("christmas.entry", comment: "")
+        christmas.isHidden = !BearyChristmasActivityStore.shouldShowEntry
+        christmasActivityButton = christmas
         // 2026-11-03（Li 定）：首页顶栏铃铛已去除，消息入口只剩底栏消息段；
         // 顶栏右钮剩登录／搜索两钮，trailing 锚不变、两钮自动右移贴右边缘。
         let spacer = UIView()
@@ -292,7 +306,7 @@ extension BearyChromeViewController {
         // logo 与操作组之间只留弹性 spacer 吸宽，不再按屏宽改写整条栈间距。
         // 320pt 宽核算：安全区内宽 288，固定项 logo 79＋登录约 60＋搜索 40
         // ＝约 179，组内一档 8pt，合计约 187 ≤ 288，spacer 吸约 101，不溢出。
-        let actionsStack = UIStackView(arrangedSubviews: [login, search])
+        let actionsStack = UIStackView(arrangedSubviews: [login, christmas, search])
         actionsStack.axis = .horizontal
         actionsStack.alignment = .center
         actionsStack.spacing = BearySpace.sm
@@ -1738,6 +1752,10 @@ extension BearyChromeViewController {
         // 本地免登（2026-12-07 Li 定）：搜索搜自己的本地日记，不登录也能用，
         // 顶栏搜索入口常显；authUnknown 守卫在上方已拦住未证实态，冷启动不闪隐。
         setTopButtonVisible(searchButton, visible: true)
+        if let christmasActivityButton {
+            setTopButtonVisible(christmasActivityButton,
+                                visible: BearyChristmasActivityStore.shouldShowEntry)
+        }
         // 登录／退出／切号后缝线按新账号快照重定显隐，不串旧号状态。
         refreshSyncSeam()
     }
@@ -1746,6 +1764,19 @@ extension BearyChromeViewController {
     // 顶栏入口：登录弹原生登录页，搜索走 tab 页。
     @objc func didTapLogin() { presentLogin() }
     @objc func didTapSearch() { showPage(.search) }
+
+    /// 圣诞活动页：全屏视差同设置页；点进活动页当天首次给 1 币
+    /// 在活动页 viewDidLoad 落账，入口本身不发请求。
+    @objc func didTapChristmasActivity() {
+        let vc = BearyChristmasActivityViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.onRequireLogin = { [weak self] in self?.presentLogin() }
+        let edgeDismiss = BearyEdgeDismissController()
+        edgeDismiss.attach(to: vc)
+        vc.transitioningDelegate = edgeDismiss
+        vc.edgeDismiss = edgeDismiss
+        topmostViewController().present(vc, animated: BearyMotion.animated(true))
+    }
 
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
