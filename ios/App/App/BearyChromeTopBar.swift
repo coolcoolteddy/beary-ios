@@ -176,7 +176,7 @@ extension BearyChromeViewController {
     }
 
     /// 回前台／跨天刷新顶栏 logo 戴帽态（开发者开关切换、跨到
-    /// 12 月 24 日都不用重进 App）：图与按钮高一起换。
+    /// 12 月 22 日都不用重进 App）：图与按钮高一起换。
     @objc func refreshTopLogoChristmas() {
         guard let logo = topLogoButton else { return }
         logo.setImage(UIImage(named: BearyAssets.logoHorizontal), for: .normal)
@@ -292,7 +292,7 @@ extension BearyChromeViewController {
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
         // 圣诞活动入口（2026-12-22 Li 定）：原邀请好友礼盒位，
-        // 官方 icon_gift，活动期（12月24–28日）才显，活动后
+        // 官方 icon_gift，活动期（12月22–28日）才显，活动后
         // 已集齐未领保留至 1月4日，其余撤下。游客可点可参加，
         // 进页前不发任何请求（纯游客零外联不变）。
         let christmas = makeTopIconButton(imageName: "icon_gift", officialFallback: "icon_gift", tint: BearyColors.deepOrangeText, action: #selector(didTapChristmasActivity))
