@@ -480,7 +480,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
             headerStack.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
             headerStack.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
         ])
-        for item in [dateLabel, bigCard, weatherLabel, weatherScroll, seasonLabel, seasonScroll, sectionHeadStack] as [UIView] {
+        let moodTrend = BearyMoodTrendView()
+        moodTrend.refresh()
+        for item in [dateLabel, bigCard, weatherLabel, weatherScroll, seasonLabel, seasonScroll, moodTrend, sectionHeadStack] as [UIView] {
             headerStack.addArrangedSubview(item)
         }
         // 首渲前只露日期行，其余由 render() 按数据显隐（聚合是后台读盘，首帧不闪空行）。

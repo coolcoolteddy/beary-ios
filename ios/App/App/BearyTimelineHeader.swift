@@ -664,13 +664,22 @@ extension BearyTimelineViewController {
             tagFilterClearButton.centerYAnchor.constraint(equalTo: tagFilterBar.centerYAnchor),
             tagFilterClearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, guestBackupCard, tagFilterBar, calendarCard])
+        let moodCard = BearyMoodCardView()
+        moodCard.translatesAutoresizingMaskIntoConstraints = false
+        moodCard.onTap = { [weak self] in
+            guard let self else { return }
+            let sheet = BearyMoodSheetViewController()
+            sheet.onSaved = { [weak self] in self?.refreshHeaderHeight() }
+            self.present(sheet, animated: true)
+        }
+        let stack = UIStackView(arrangedSubviews: [welcomeBackCard, guestBackupCard, tagFilterBar, calendarCard, moodCard])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
         stack.spacing = 0
         stack.setCustomSpacing(12, after: welcomeBackCard)
         stack.setCustomSpacing(12, after: guestBackupCard)
         stack.setCustomSpacing(12, after: tagFilterBar)
+        stack.setCustomSpacing(12, after: calendarCard)
         headerContainer.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: BearySpace.xs),
