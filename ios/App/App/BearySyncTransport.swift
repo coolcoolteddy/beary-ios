@@ -551,9 +551,16 @@ struct BearyAttachmentSyncRecord: Codable, Equatable {
             if (record.deleted != 0) != (existing.deleted != 0) {
                 return record.deleted != 0
             }
-            // Lexicographic over every remaining field (Swift
-            // tuple comparison stops at six elements, this
-            // order has seven).
+            // Lexicographic over every remaining field except
+            // size: size is derived from the bytes behind
+            // contentHash, not an independent version field,
+            // and a remote record may declare it wrong (R3
+            // audit 01 S-02). Comparing it would let a larger
+            // lying size beat the locally corrected record at
+            // the same timestamp forever; excluding it lets
+            // the corrected incumbent win and push back.
+            // (Swift tuple comparison stops at six elements,
+            // this order has six.)
             func greater<T: Comparable>(_ a: T, _ b: T) -> Bool? {
                 a == b ? nil : a > b
             }
@@ -561,7 +568,6 @@ struct BearyAttachmentSyncRecord: Codable, Equatable {
             if let r = greater(record.entryId, existing.entryId) { return r }
             if let r = greater(record.fileName, existing.fileName) { return r }
             if let r = greater(record.storedName, existing.storedName) { return r }
-            if let r = greater(record.size, existing.size) { return r }
             if let r = greater(record.mimeType ?? "", existing.mimeType ?? "") { return r }
             return record.deleted > existing.deleted
         }

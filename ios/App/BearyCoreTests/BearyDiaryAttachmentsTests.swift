@@ -309,6 +309,59 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: installed), bytes)
     }
 
+    /// Remote-declared size is untrusted (R3 audit 01 S-02):
+    /// hash-correct bytes with a lying size still count as
+    /// present, applyRemote corrects the stored size to the
+    /// measured value, and same-timestamp merge does not let
+    /// the larger lying size beat the corrected record.
+    func testLyingRemoteSizeCorrectedFromBytes() throws {
+        let entryId = "test-lying-size-\(UUID().uuidString)"
+        let storedName = UUID().uuidString + ".pdf"
+        let source = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "beary-attach-src-\(UUID().uuidString).pdf")
+        let bytes = Data("attachment-bytes".utf8)
+        try bytes.write(to: source)
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            if let dir = BearyDiaryAttachmentStore.entryDirectory(
+                entryId: entryId, accountId: -1) {
+                try? FileManager.default.removeItem(at: dir)
+            }
+        }
+        let hash = try XCTUnwrap(
+            BearyDiaryAttachmentStore.fileHash(at: source))
+        var record = BearyAttachmentSyncRecord(
+            attachmentId: "a-lying", entryId: entryId,
+            contentHash: hash, fileName: "f.pdf",
+            storedName: storedName, size: Int64(bytes.count) + 999,
+            mimeType: "application/pdf", updatedAt: 100, deleted: 0)
+        XCTAssertTrue(BearyDiaryAttachmentStore.installAttachmentFile(
+            from: source, record: record, accountId: -1))
+        XCTAssertNotNil(BearyDiaryAttachmentStore.attachmentFileURL(
+            record, accountId: -1))
+        XCTAssertTrue(BearyDiaryAttachmentStore.missingByteRecords(
+            [record], accountId: -1).isEmpty)
+        let merged = try XCTUnwrap(
+            BearyDiaryAttachmentStore.applyRemoteAttachments(
+                [record], accountId: -1, excludedEntryIds: []))
+        XCTAssertEqual(merged.first?.size, Int64(bytes.count))
+        let stored = BearyDiaryAttachmentStore.entryAttachments(
+            entryId: entryId, accountId: -1)
+        XCTAssertEqual(stored.first?.size, bytes.count)
+        var corrected = record
+        corrected.size = Int64(bytes.count)
+        XCTAssertEqual(
+            BearyAttachmentSyncRecord.merge(
+                local: [corrected], remote: [record]),
+            [corrected])
+        record.size = 1
+        XCTAssertEqual(
+            BearyDiaryAttachmentStore.correctingSize(
+                record, accountId: -1).size,
+            Int64(bytes.count))
+    }
+
     /// 删除旧附件（meta 无哈希）墓碑带实算哈希：删文件
     /// 前 seededItem 补齐，对端才能按哈希删字节。
     func testDeleteLegacyAttachmentTombstoneCarriesHash() throws {

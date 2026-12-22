@@ -849,8 +849,9 @@ enum BearyMCPCommandExecutor {
         let entries = visibleEntries(accountId: accountId)
         let days = Set(entries.compactMap { dayKey(of: $0) })
         let totalChars = entries.reduce(0) { $0 + BearyText.plainTextWithoutInlineTokens($1.content ?? "").count }
-        // 连续天数：从今天（北京日）往回数，今天没写从昨天起算。
-        let calendar = BearyBeijingDay.calendar(tzName: nil)
+        // 连续天数锚点与 dayKey 同源：最新可见篇时区（R3-05-01，
+        // 此前锚北京日与各篇时区日桶混算会凭空断/多一天）；无篇回北京。
+        let calendar = BearyBeijingDay.calendar(tzName: entries.first?.tzName)
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = calendar.timeZone
@@ -867,6 +868,9 @@ enum BearyMCPCommandExecutor {
         }
         var result: ResultDict = [
             "ok": true,
+            // 口径标注：MCP 只计可见篇（上锁/暗格/仅本机/占位不计），
+            // 与 App 个人页 countable（含上锁）不同，免 Agent 误读（R3-05-03）。
+            "scope": "visible_only_excluding_locked_vault_device_only",
             "total_entries": entries.count,
             "total_chars": totalChars,
             "days_written": days.count,
