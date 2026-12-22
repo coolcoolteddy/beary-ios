@@ -206,6 +206,16 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 13))
     }
 
+    /// 语义：引用来源行。定版值：12 regular，scaled（2026-12-22 Li 点头引用卡预览）。
+    static func quoteSourceFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 12))
+    }
+
+    /// 语义：引用正文。定版值：14 regular，scaled（2026-12-22 Li 点头引用卡预览，比主正文小一号）。
+    static func quoteBodyFont() -> UIFont {
+        scaledFont(for: UIFont.systemFont(ofSize: 14))
+    }
+
     /// 语义：诊断日志等宽正文。定版值：12 regular monospaced，scaled
     /// （跟 Dynamic Type；此前诊断页写死 12pt 不缩放）。
     static func diagnosticsFont() -> UIFont {

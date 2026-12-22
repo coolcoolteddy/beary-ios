@@ -72,7 +72,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     private let leftBorderView: UIView = {
         let v = UIView()
         v.translatesAutoresizingMaskIntoConstraints = false
-        v.backgroundColor = BearyColors.gray
+        v.backgroundColor = UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.22) : UIColor(white: 0, alpha: 0.16) }
         return v
     }()
 
@@ -85,7 +85,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
 
     private let contentLabel: UILabel = {
         // P3-3：引用正文同款长串断行（字号行高不动）。
-        let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 3, alignment: .natural, lineBreakMode: .byCharWrapping)
+        let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.quoteBodyFont(), color: BearyColors.alpha(BearyColors.ink, 0.82), lines: 3, alignment: .natural, lineBreakMode: .byCharWrapping)
         // 展开钮显隐翻转后宿主行高重算前的一帧里，正文不被 textStack
         // 压扁（2026-12-22 真机：两行正文被展开钮压住截断）；999 低于
         // 卡内上下边距的 required 链，不与零高隐藏态冲突。
@@ -104,7 +104,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     private let sourceButton: BearyHit44Button = {
         let btn = BearyHit44Button(type: .system)
         btn.translatesAutoresizingMaskIntoConstraints = false
-        btn.titleLabel?.font = BearyDynamicType.captionFont()
+        btn.titleLabel?.font = BearyDynamicType.quoteSourceFont()
         btn.titleLabel?.adjustsFontForContentSizeCategory = true
         btn.titleLabel?.lineBreakMode = .byTruncatingTail
         btn.setTitleColor(BearyColors.gray, for: .normal)
@@ -121,16 +121,6 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         let lb = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         lb.isHidden = true
         return lb
-    }()
-
-    /// D8b：引用卡左侧 15px 引号图标（网页 .quote-card .icon 口径：宽 15、灰色、上边距 2）。
-    private let quoteIconView: UIImageView =
-        BearyIconImageView.make(image: BearyFeedIconCache.image(named: "icon_quote", pointSize: 15))
-
-    private let quoteIconWrap: UIView = {
-        let v = UIView()
-        v.translatesAutoresizingMaskIntoConstraints = false
-        return v
     }()
 
     /// D8d：失效态图标（gone 用 beary-quote、locked 用 beary-lock，15px 灰色；加载失败态无图标）。
@@ -172,7 +162,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         btn.setTitle(NSLocalizedString("wishwall.expand", comment: ""), for: .normal)
         btn.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 13))
         btn.titleLabel?.adjustsFontForContentSizeCategory = true
-        btn.setTitleColor(BearyColors.ink, for: .normal)
+        btn.setTitleColor(BearyColors.gray, for: .normal)
         btn.contentHorizontalAlignment = .left
         btn.isHidden = true
         btn.accessibilityLabel = NSLocalizedString("common.expand_full", comment: "")
@@ -212,9 +202,9 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }()
 
     // 52 批：lite 卡不带头像名（原 avatarContainer 已删）；D8：行栈为横向 flex：
-    // [15px 引号图标][正文栈][42px 缩略图条]（尾部日期已并入顶部来源行，见 sourceButton）。
+    // [正文栈][44px 首图]（2026-12-22 Li 点头预览：无底色、2pt 左线、无引号图标）。
     private lazy var rowStack: UIStackView = {
-        let st = UIStackView(arrangedSubviews: [quoteIconWrap, textStack, thumbsScrollView])
+        let st = UIStackView(arrangedSubviews: [textStack, thumbsScrollView])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.sm
@@ -244,12 +234,12 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     var reservedTrailingWidth: CGFloat = 0 {
         didSet {
             guard reservedTrailingWidth != oldValue else { return }
-            contentTrailingConstraint?.constant = -12 - reservedTrailingWidth
+            contentTrailingConstraint?.constant = -reservedTrailingWidth
             invalidateThumbsLayoutCache()
             setNeedsLayout()
         }
     }
-    /// A23：缩略图条总宽（单张 42 + 间距 5）；布局时按网页 .quote-thumbs flex:1 分配，
+    /// 缩略图总宽（只显首图 44）；布局时按网页 .quote-thumbs flex:1 分配，
     /// 不再封顶 180，超出部分在条内横向滚动。
     private var thumbsTotalWidth: CGFloat = 0
     /// 引用缩略图池（#70 个人主页池化口径的共享版）：复用视图起新图即先取消
@@ -276,7 +266,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 行内元素现为 [图标][正文栈][图条]（日期已并入顶部来源行，不再占行内宽）。
     private func refreshThumbsWidth() {
         guard thumbsScrollView.isHidden == false, thumbsTotalWidth > 0 else { return }
-        let rowWidth = bounds.width - 24 - reservedTrailingWidth
+        let rowWidth = bounds.width - 12 - reservedTrailingWidth
         if rowWidth <= 0 { return }
         // 审计 15 项第 6 项：先用内容文本＋字体＋可用宽度判缓存命中，
         // 命中直接返回，不先做 sizeThatFits；未命中才实测正文自然宽。
@@ -294,8 +284,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         // 正文短时条带拿剩余全部，正文长时两者对半、正文换行。
         let contentSingleLine = contentLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)).width
         let textNatural = contentSingleLine
-        let gaps: CGFloat = 2 * 8
-        let avail = rowWidth - 15 - gaps
+        let avail = rowWidth - BearySpace.sm
         if avail <= 0 { return }
         let thumbsWidth: CGFloat
         if textNatural < avail / 2 {
@@ -431,11 +420,10 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         bearyAddRowPressFeedback()
         sourceButton.addTarget(self, action: #selector(sourceTapped), for: .touchUpInside)
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
-        backgroundColor = BearyColors.surface2
-        layer.cornerRadius = BearyCorners.small
-        clipsToBounds = true
+        backgroundColor = .clear
+        layer.cornerRadius = 0
+        clipsToBounds = false
         thumbsScrollView.addSubview(thumbsStack)
-        quoteIconWrap.addSubview(quoteIconView)
         addSubview(leftBorderView)
         addSubview(contentStack)
         let height = thumbsScrollView.heightAnchor.constraint(equalToConstant: 0)
@@ -444,29 +432,23 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         thumbsWidthConstraint = thumbsWidth
         // 引用卡被右列 stack 隐藏时 stack 会将其高度压为 0，内部高度/上下边距用 999，
         // 避免与零高度约束冲突；显示时 999 照常生效。
-        let contentTop = contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 9)
+        let contentTop = contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 6)
         contentTop.priority = UILayoutPriority(999)
-        let contentBottom = contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9)
+        let contentBottom = contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6)
         contentBottom.priority = UILayoutPriority(999)
-        let contentTrailing = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12 - reservedTrailingWidth)
+        let contentTrailing = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -reservedTrailingWidth)
         contentTrailingConstraint = contentTrailing
         NSLayoutConstraint.activate([
             leftBorderView.leadingAnchor.constraint(equalTo: leadingAnchor),
             leftBorderView.topAnchor.constraint(equalTo: topAnchor),
             leftBorderView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            leftBorderView.widthAnchor.constraint(equalToConstant: 3),
+            leftBorderView.widthAnchor.constraint(equalToConstant: 2),
             contentTop,
             contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             contentTrailing,
             contentBottom,
             height,
             thumbsWidth,
-            quoteIconView.topAnchor.constraint(equalTo: quoteIconWrap.topAnchor, constant: 2),
-            quoteIconView.leadingAnchor.constraint(equalTo: quoteIconWrap.leadingAnchor),
-            quoteIconView.trailingAnchor.constraint(equalTo: quoteIconWrap.trailingAnchor),
-            quoteIconView.bottomAnchor.constraint(equalTo: quoteIconWrap.bottomAnchor),
-            quoteIconView.widthAnchor.constraint(equalToConstant: 15),
-            quoteIconView.heightAnchor.constraint(equalToConstant: 15),
             goneIconView.widthAnchor.constraint(equalToConstant: 15),
             goneIconView.heightAnchor.constraint(equalToConstant: 15),
             thumbsStack.topAnchor.constraint(equalTo: thumbsScrollView.contentLayoutGuide.topAnchor),
@@ -794,7 +776,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             // 正文里的 [mood:]/[gif:] 记号走卡片同款渲染（原先纯文本直显，
             // 记号原文会露出来）；行高/断行口径与原来一致。
             // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-            contentLabel.attributedText = BearyText.inlineAttributedText(from: content, font: BearyText.effectiveBodyFont(BearyDynamicType.secondaryFont(), for: content), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: images)
+            contentLabel.attributedText = BearyText.inlineAttributedText(from: content, font: BearyText.effectiveBodyFont(BearyDynamicType.quoteBodyFont(), for: content), color: BearyColors.alpha(BearyColors.ink, 0.82), paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: images)
             // 内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
             contentGIFOverlay.attach(to: contentLabel, gifKeys: images)
         }
@@ -805,11 +787,11 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             expandButton.isHidden = true
         }
         // D8c：缩略图只当 quote.is_public 或宿主本人时出（allowThumbs 门控）；
-        // 网页 .quote-thumbs 口径：与正文同行、单张 42x42、圆角 8、间距 5（thumbsStack.spacing）。
+        // 与正文同行、只显首图 44x44、圆角 8。
         // 审计-广场：注释原写“圆角 7”与代码 8 不一致，只改注释统一为 8，
         // 圆角数值不动（圆角属样式 token，须对照表定版后才能改）。
         // 条带宽按 flex:1 在布局时分配（见 layoutSubviews），不封顶；超出横向滚动。
-        let keys = Array(images.filter { $0.nonBlank != nil }.prefix(9))
+        let keys = Array(images.filter { $0.nonBlank != nil }.prefix(1))
         if keys.isEmpty || allowThumbs == false {
             thumbsScrollView.isHidden = true
             thumbsHeightConstraint?.constant = 0
@@ -817,8 +799,8 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             thumbsTotalWidth = 0
         } else {
             thumbsScrollView.isHidden = false
-            thumbsHeightConstraint?.constant = 42
-            let totalThumbWidth = CGFloat(keys.count) * 42 + CGFloat(max(0, keys.count - 1)) * 5
+            thumbsHeightConstraint?.constant = 44
+            let totalThumbWidth = CGFloat(keys.count) * 44
             thumbsTotalWidth = totalThumbWidth
             thumbsWidthConstraint?.constant = totalThumbWidth
             for (thumbIndex, key) in keys.enumerated() {
@@ -833,15 +815,15 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
                     thumbView.clipsToBounds = true
                     thumbView.layer.cornerRadius = BearyCorners.small
                     NSLayoutConstraint.activate([
-                        thumbView.widthAnchor.constraint(equalToConstant: 42),
-                        thumbView.heightAnchor.constraint(equalToConstant: 42),
+                        thumbView.widthAnchor.constraint(equalToConstant: 44),
+                        thumbView.heightAnchor.constraint(equalToConstant: 44),
                     ])
                     quoteThumbPool.append(thumbView)
                 }
                 // 复用视图起新图：bearySetImage 先取消该视图在途任务（旧卡
                 // 的下载不再串位），再置占位、起新下载；尺寸约束只在建池时
                 // 激活一次，不随 configure 累积重复约束。
-                thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 42 * UIScreen.main.scale)
+                thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 44 * UIScreen.main.scale)
                 thumbsStack.addArrangedSubview(thumbView)
             }
             // 本轮未复用的池视图离栈（留池供下轮），不残留绘制。
