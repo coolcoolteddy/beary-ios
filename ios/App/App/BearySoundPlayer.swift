@@ -95,7 +95,10 @@ enum BearySoundPlayer {
         poolLock.lock()
         let suppressed = ProcessInfo.processInfo.systemUptime < navigationSuppressUntil
         poolLock.unlock()
-        guard !suppressed else { return }
+        // 有意义成功事件不被导航抑制窗吞（R3-06-M03）：发布成功/删除/
+        // 登录是明确操作结果，不是转场重入的延迟音。
+        let exempt: Set<BearySound> = [.publishSuccess, .deleteSwoosh, .loginChime]
+        guard !suppressed || exempt.contains(sound) else { return }
         // 审计动效组：后台/锁屏不播音效（此前无此守卫；前台用户操作触发时恒为 active）。
         guard UIApplication.shared.applicationState == .active else { return }
         // 审计动效组：高频短音 0.1s 节流——同音 0.1s 内重复触发直接丢弃
