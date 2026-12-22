@@ -72,6 +72,7 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
     private var showingNoDistrictNotice = false
     private let completer = MKLocalSearchCompleter()
 
+    private let heightCache = BearySystemSheet.HeightCache()
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let searchField = UITextField()
@@ -306,8 +307,10 @@ final class BearyLocationPickerViewController: UIViewController, BearySystemShee
         // extra 确认不叠加（收口第 2 项逐个核）：底距 24 已含在
         // fitting 里，进场前 extra 再加即双计；协议参保留给
         // present() 统一传参，本页不取。
-        BearySystemSheet.applyFittingContentSize(
-            for: self, contentViews: [scrollContentView], includesBottomSafeArea: false
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache,
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 100000 + CGFloat(rows.count * 10) + (nearbyLoading ? 1 : 0) + (locationDenied ? 2 : 0) + (gpsPlace == nil ? 0 : 4) + (showingNoDistrictNotice ? 8 : 0),
+            segments: [BearySystemSheet.FittingSegment(scrollContentView)], includesBottomSafeArea: false
         )
     }
 

@@ -152,7 +152,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
     private let workQueue = DispatchQueue(label: "beary.memory", qos: .userInitiated)
 
-    private var data: Aggregated?
+    private var data: Aggregated? { didSet { filteredCache = nil } }
     /// data 所属账号：读盘失败保留旧列表只限同账号，换号后不留旧号内容。
     private var dataAccountId: Int?
     private var selectedWeather: String?
@@ -208,11 +208,18 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
 
     /// 当前筛选交集（天气∩季节）；都没选时即全部历史。大数字、列表、
     /// 篇数播报共用同一份（opt-A4），数字与列表不再对不上。
+    private var filteredCache: (dataCount: Int, firstId: String?, weather: String?, season: Season?, list: [Entry])?
     private var filteredEntries: [Entry] {
         guard let data = data else { return [] }
+        if let cache = filteredCache, cache.dataCount == data.entries.count,
+           cache.firstId == data.entries.first?.id,
+           cache.weather == selectedWeather, cache.season == selectedSeason {
+            return cache.list
+        }
         var list = data.entries
         if let weather = selectedWeather { list = list.filter { $0.weather == weather } }
         if let season = selectedSeason { list = list.filter { Self.season(of: $0) == season } }
+        filteredCache = (data.entries.count, data.entries.first?.id, selectedWeather, selectedSeason, list)
         return list
     }
 

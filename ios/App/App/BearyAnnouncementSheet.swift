@@ -26,6 +26,7 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
 
     private let announcement: BearyAnnouncement
 
+    private let heightCache = BearySystemSheet.HeightCache()
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let titleLabel = UILabel()
@@ -131,9 +132,9 @@ final class BearyAnnouncementSheetViewController: UIViewController, BearySystemS
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 封顶 0.88 仍由容器做，超高时正文在滚动区内纵向滚动、按钮组贴底不动。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        BearySystemSheet.applyFittingContentSize(
-            for: self,
-            contentViews: [scrollContentView, buttonStack],
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache, contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize,
+            segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )
