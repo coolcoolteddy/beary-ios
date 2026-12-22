@@ -136,8 +136,8 @@ extension BearyEditProfileViewController {
             self.avatarImageView.image = image
             self.setAnimatedAvatar(slug: BearyWinkfoldAvatars.doodlesSlug(forData: data))
         }
-        let nav = UINavigationController(rootViewController: picker)
-        nav.modalPresentationStyle = .pageSheet
-        present(nav, animated: BearyMotion.animated(true))
+        // N38：自有 sheet（抓手＋小灰标题＋点外/下滑关），不再套
+        // 系统导航栏 pageSheet；选图回调与保存链路不变。
+        BearySystemSheet.present(picker, from: self)
     }
 }

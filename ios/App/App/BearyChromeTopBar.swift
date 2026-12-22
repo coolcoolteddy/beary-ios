@@ -469,25 +469,29 @@ extension BearyChromeViewController {
         // 不拦截触摸。显隐（2026-12-20 分栏收口）：分栏且右栏
         // 有内嵌内容且抽屉关着才显，见 refreshSplitDivider；
         // 首建右栏无内容，先藏。
-        // 右栏空态一行字（2026-12-21 第16项，从简）：居中于
-        // 右区，不拦截触摸，显隐见 refreshSplitDivider。
-        let emptyLabel = UILabel()
-        emptyLabel.text = NSLocalizedString("split.empty_hint", comment: "")
-        emptyLabel.font = BearyDynamicType.secondaryFont()
-        emptyLabel.adjustsFontForContentSizeCategory = true
-        emptyLabel.textColor = BearyColors.gray
-        emptyLabel.textAlignment = .center
-        emptyLabel.isUserInteractionEnabled = false
-        emptyLabel.isHidden = true
-        emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(emptyLabel)
-        splitEmptyLabel = emptyLabel
+        // 右栏空态（N26 整页空态统一形制）：BearyStateView 图标＋一行
+        // 老文案，坐右区上三分之一，不拦截触摸，显隐见 refreshSplitDivider。
+        let emptyState = BearyStateView()
+        emptyState.configure(kind: .empty, title: NSLocalizedString("split.empty_hint", comment: ""), subtitle: nil, iconName: "icon_diary", actionTitle: nil)
+        emptyState.isUserInteractionEnabled = false
+        emptyState.isHidden = true
+        emptyState.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(emptyState)
+        splitEmptyLabel = emptyState
+        // 上三分之一锚右区：guide 顶贴 view 顶、高为 view 高三分之一，
+        // 空态中心钉 guide 底（同 BearyStateView.upperThird 口径，
+        // 横向只占左栏右缘以右的右区）。
+        let emptyGuide = UILayoutGuide()
+        view.addLayoutGuide(emptyGuide)
         NSLayoutConstraint.activate([
-            emptyLabel.leadingAnchor.constraint(
-                equalTo: view.leadingAnchor,
-                constant: BearyDesktop.splitListWidth),
-            emptyLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            emptyGuide.topAnchor.constraint(equalTo: view.topAnchor),
+            emptyGuide.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearyDesktop.splitListWidth),
+            emptyGuide.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            emptyGuide.heightAnchor.constraint(equalTo: view.heightAnchor, multiplier: 1.0 / 3.0),
+            emptyState.centerXAnchor.constraint(equalTo: emptyGuide.centerXAnchor),
+            emptyState.centerYAnchor.constraint(equalTo: emptyGuide.bottomAnchor),
+            emptyState.leadingAnchor.constraint(greaterThanOrEqualTo: emptyGuide.leadingAnchor, constant: BearySpace.lg),
+            emptyState.trailingAnchor.constraint(lessThanOrEqualTo: emptyGuide.trailingAnchor, constant: -BearySpace.lg),
         ])
         let divider = BearyDividerView.makeVertical()
         divider.isUserInteractionEnabled = false

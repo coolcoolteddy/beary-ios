@@ -5,7 +5,9 @@
 enum BearyAssets {
     /// 横版官方 logo（BearyAppLock／Feed／ID 卡／登录／SceneDelegate 共 7 处）。
     /// 圣诞节日期间（12 月 1–25 日，开发者节日期间开关可强制）自动换
-    /// 戴帽版，过后自动摘；帽版同画布同内容框，调用点尺寸不用改。
+    /// 戴帽版，过后自动摘；帽版画布更高（620×272，熊字同比例、帽子
+    /// 上溢），定框调用点须按图宽高比给高（顶栏/AppLock 已做，N24），
+    /// 不得把帽版塞回普通版 79×28 定框压小。
     /// 年报小熊裁切直用 "LogoHorizontal" 原图（裁切坐标按原图），不走这里。
     static var logoHorizontal: String {
         BearyChristmasHat.isChristmasPeriod ? "LogoHorizontalChristmas" : "LogoHorizontal"

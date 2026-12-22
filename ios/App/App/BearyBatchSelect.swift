@@ -83,8 +83,16 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var tapGesture: UITapGestureRecognizer?
     /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
     private let rowShift: CGFloat = 42
-    /// 操作条／计数胶囊固定高，L1 影形圆角取各自半高。
+    /// 操作条单行高／计数胶囊固定高，L1 影形圆角取各自半高。
+    /// AX 大字号（N1）：操作钮改两行三列，条高按行数算（行高同单行档），
+    /// 圆角改 groupedCard 不再全圆药丸；非 AX 保持单行药丸原样。
     private let actionBarHeight: CGFloat = 60
+    private var actionBarHeightConstraint: NSLayoutConstraint?
+    private var actionBarIsAccessibilityLayout: Bool?
+    private var actionBarRowCount: Int {
+        guard actionBarIsAccessibilityLayout == true, config.actions.count > 3 else { return 1 }
+        return (config.actions.count + 2) / 3
+    }
     private let countPillHeight: CGFloat = 28
     /// L1 影跟随缓存：layoutChecks 逐帧跑，只在尺寸／深浅真变时重算，
     /// 不逐帧重建 shadowPath。
@@ -440,20 +448,42 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         ])
 
         actionBar.backgroundColor = BearyColors.surface1
-        actionBar.layer.cornerRadius = 999
+        // N1：AX 大字号且钮多于 3 个时两行三列；钮少（回收站 2 钮）
+        // 单行本就够宽，不硬凑两行留空。
+        let accessibilityLayout = container.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            && config.actions.count > 3
+        actionBarIsAccessibilityLayout = accessibilityLayout
+        // AX 行高加到 76：caption 大字号两行＋图标，60 会截字（互审）。
+        let rowHeight: CGFloat = accessibilityLayout ? 76 : actionBarHeight
+        let barHeight = rowHeight * CGFloat(actionBarRowCount)
+        actionBar.layer.cornerRadius = accessibilityLayout ? BearyCorners.groupedCard : 999
         // 悬浮操作条走 L1 三层暖灰影（2026-12-14 统一口径，旧单层黑影
-        // .12/12/4 作废）；影形圆角取半高。尺寸／深浅跟随
-        // 在 layoutChecks 里按变化重算（本控制器无 layoutSubviews）。
-        BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarHeight / 2)
+        // .12/12/4 作废）；影形圆角取半高（AX 两行取 groupedCard）。
+        // 尺寸／深浅跟随在 layoutChecks 里按变化重算（本控制器无 layoutSubviews）。
+        BearyShadow.applyL1(to: actionBar, cornerRadius: accessibilityLayout ? BearyCorners.groupedCard : actionBarHeight / 2)
         actionBar.translatesAutoresizingMaskIntoConstraints = false
+        // 重建（重进多选/字号跨档）先清旧钮栈，防两套钮叠放。
+        actionBar.subviews.forEach { $0.removeFromSuperview() }
         container.addSubview(actionBar)
 
         let stack = UIStackView()
-        stack.axis = .horizontal
+        stack.axis = .vertical
         stack.distribution = .fillEqually
         stack.translatesAutoresizingMaskIntoConstraints = false
         actionBar.addSubview(stack)
         actionButtons.removeAll()
+        var rowStacks: [UIStackView] = []
+        func rowStack(at index: Int) -> UIStackView {
+            let rowIndex = accessibilityLayout ? index / 3 : 0
+            while rowStacks.count <= rowIndex {
+                let row = UIStackView()
+                row.axis = .horizontal
+                row.distribution = .fillEqually
+                stack.addArrangedSubview(row)
+                rowStacks.append(row)
+            }
+            return rowStacks[rowIndex]
+        }
         for action in config.actions {
             let button = UIButton(type: .system)
             button.tag = actionButtons.count
@@ -462,6 +492,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             button.setTitle(action.title, for: .normal)
             button.titleLabel?.font = BearyDynamicType.captionFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
+            button.titleLabel?.numberOfLines = 0
+            button.titleLabel?.textAlignment = .center
             button.tintColor = color
             button.setTitleColor(color, for: .normal)
             button.accessibilityLabel = action.title
@@ -469,19 +501,29 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             button.titleEdgeInsets = UIEdgeInsets(top: 28, left: -24, bottom: 0, right: 0) // beary-lint: allow
             button.imageEdgeInsets = UIEdgeInsets(top: -16, left: 0, bottom: 0, right: -24) // beary-lint: allow
             button.addTarget(self, action: #selector(actionTapped(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(button)
+            rowStack(at: actionButtons.count).addArrangedSubview(button)
             actionButtons.append(button)
+        }
+        // 末行不足三列补空位保列宽齐；空位不进无障碍遍历。
+        if accessibilityLayout, let lastRow = rowStacks.last {
+            while lastRow.arrangedSubviews.count < 3 {
+                let spacer = UIView()
+                spacer.isAccessibilityElement = false
+                lastRow.addArrangedSubview(spacer)
+            }
         }
         NSLayoutConstraint.activate([
             actionBar.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
             actionBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
             actionBar.bottomAnchor.constraint(equalTo: container.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.md),
-            actionBar.heightAnchor.constraint(equalToConstant: actionBarHeight),
             stack.topAnchor.constraint(equalTo: actionBar.topAnchor),
             stack.bottomAnchor.constraint(equalTo: actionBar.bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: actionBar.leadingAnchor, constant: BearySpace.sm),
             stack.trailingAnchor.constraint(equalTo: actionBar.trailingAnchor, constant: -BearySpace.sm),
         ])
+        actionBarHeightConstraint?.isActive = false
+        actionBarHeightConstraint = actionBar.heightAnchor.constraint(equalToConstant: barHeight)
+        actionBarHeightConstraint?.isActive = true
         layoutChecks(animatedShift: true)
         // 动效叠加修复（2026-12-21）：顶栏/操作条只淡入、不再上/下滑
         // ——与行右移、底栏隐藏同 normal 档同曲线，收敛为同钟单转场。
@@ -696,6 +738,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     func layoutChecks(animatedShift: Bool = false) {
         guard isActive, let host = host else { return }
+        // N1：多选态开着时系统字号跨 AX 档（设置/快捷方式改字号回前台），
+        // 操作条行列须跟着换——本控制器无 trait 回调，逐帧 tick 里比对
+        // 档位，跨档才整条重建 overlay（选择态不动）。
+        let wantsAccessibilityLayout = host.view.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            && config.actions.count > 3
+        if let current = actionBarIsAccessibilityLayout, current != wantsAccessibilityLayout,
+           actionBar.superview != nil {
+            topBar.removeFromSuperview()
+            actionBar.removeFromSuperview()
+            buildOverlay(in: host.view)
+            return
+        }
         refreshFloatingShadows()
         // 单次取可见行（此前 applyRowShift＋本函数各取一遍，逐帧
         // 两轮 frame convert）；签名无变化早退：滚动中行 frame 的
@@ -788,7 +842,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         let style = actionBar.traitCollection.userInterfaceStyle
         if style != shadowedStyle {
             shadowedStyle = style
-            BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarHeight / 2)
+            BearyShadow.applyL1(to: actionBar, cornerRadius: actionBarIsAccessibilityLayout == true ? BearyCorners.groupedCard : actionBarHeight / 2)
             shadowedActionBarSize = actionBar.bounds.size
             return
         }
