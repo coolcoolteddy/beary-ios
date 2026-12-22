@@ -187,6 +187,25 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(outcome.forcePushIds, ["draft-merge-3"])
     }
 
+    func testResolvedSyncAccountIdSingleBucket() {
+        // 单桶存储层恒传本地桶 id，须换成当前登录真号，
+        // 否则删除墓碑被 guard 吞掉、同步把远端草稿拉回复活。
+        XCTAssertEqual(BearyDraftSync.resolvedSyncAccountId(
+            SessionManager.localAccountId, currentUserId: 42), 42)
+        XCTAssertEqual(BearyDraftSync.resolvedSyncAccountId(
+            nil, currentUserId: 42), 42)
+        XCTAssertEqual(BearyDraftSync.resolvedSyncAccountId(
+            7, currentUserId: 42), 7)
+        XCTAssertNil(BearyDraftSync.resolvedSyncAccountId(
+            SessionManager.localAccountId, currentUserId: nil))
+    }
+
+    func testMergedPendingDeleteMsKeepsNewer() {
+        let merged = BearyDraftSync.mergedPendingDeleteMs(
+            ["a": 100, "b": 200], ["b": 150, "c": 300])
+        XCTAssertEqual(merged, ["a": 100, "b": 200, "c": 300])
+    }
+
     func testMergeTombstoneDeletesOlderLocal() {
         let local = makeDraft(id: "draft-merge-4", content: "local old", updatedAt: 1000)
         let record = makeRecord(for: local, deleted: 1)

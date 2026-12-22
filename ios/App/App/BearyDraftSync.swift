@@ -710,6 +710,12 @@ final class BearyDraftSync {
             return nil
         }
         let state = loadState(accountId: accountId)
+        // 单桶后删除墓碑可能记在本地桶 state（登出时删）或真号
+        // state（登录时删），快照两边都带，防远端活记录复活已删草稿。
+        let localState = accountId == SessionManager.localAccountId
+            ? state : loadState(accountId: SessionManager.localAccountId)
+        let pendingMs = Self.mergedPendingDeleteMs(
+            Self.pendingDeleteMsMap(state), Self.pendingDeleteMsMap(localState))
         var records = drafts.compactMap { draft -> BearyDraftSyncRecord? in
             guard !draft.deviceOnly else { return nil }
             let materialized = Self.materializedForSync(
@@ -717,10 +723,9 @@ final class BearyDraftSync {
             return Self.record(
                 for: materialized.draft, voiceHash: materialized.voiceHash)
         }
-        let tombstoneIds = Set(state.pendingDeletes)
+        let tombstoneIds = Set(pendingMs.keys)
         records.removeAll { tombstoneIds.contains($0.draftId) }
-        for draftId in state.pendingDeletes {
-            let ms = state.pendingDeleteMs[draftId] ?? state.lastPushMs
+        for (draftId, ms) in pendingMs {
             records.append(BearyDraftSyncRecord(
                 draftId: draftId, title: nil, content: "", payload: "{}",
                 updatedAt: ms, deleted: 1))
@@ -817,6 +822,19 @@ final class BearyDraftSync {
         state.lastPullMs = max(state.lastPullMs, maxMs)
         state.lastPushMs = max(state.lastPushMs, maxMs)
         saveState(state, accountId: accountId)
+        // 本地桶 state 里的墓碑被本轮合并集确认后同样清掉，
+        // 不然每轮快照都重复带已确认墓碑。
+        if accountId != SessionManager.localAccountId {
+            var localState = loadState(accountId: SessionManager.localAccountId)
+            let before = localState.pendingDeletes.count
+            localState.pendingDeletes.removeAll { mergedIds.contains($0) }
+            if localState.pendingDeletes.count != before {
+                localState.pendingDeleteMs = localState.pendingDeleteMs.filter {
+                    localState.pendingDeletes.contains($0.key)
+                }
+                saveState(localState, accountId: SessionManager.localAccountId)
+            }
+        }
         return true
     }
 
@@ -883,10 +901,34 @@ final class BearyDraftSync {
         }
     }
 
-    /// 本地草稿有改动（保存）：防抖后跑一轮；已在跑时只记 needsKick，跑完再跑。
-    /// 本地免登：未登录的本地桶（localAccountId）不同步，登录后迁移进真号桶再同步。
-    func noteLocalChange(accountId: Int?) {
-        guard let accountId = accountId, accountId != SessionManager.localAccountId else { return }
+    /// 单桶口径下存储层传来的恒是本地桶 id，同步账号须换成
+    /// 当前登录真号；已是真号原样用，未登录回 nil。
+    static func resolvedSyncAccountId(_ accountId: Int?, currentUserId: Int?) -> Int? {
+        if let accountId = accountId, accountId != SessionManager.localAccountId {
+            return accountId
+        }
+        return currentUserId
+    }
+
+    /// 两份待删表合并（同 id 取较新删除毫秒）。
+    static func mergedPendingDeleteMs(_ a: [String: Int64],
+                                      _ b: [String: Int64]) -> [String: Int64] {
+        var out = a
+        for (id, ms) in b {
+            out[id] = max(out[id] ?? ms, ms)
+        }
+        return out
+    }
+
+    private static func pendingDeleteMsMap(_ state: SyncState) -> [String: Int64] {
+        var out: [String: Int64] = [:]
+        for draftId in state.pendingDeletes {
+            out[draftId] = state.pendingDeleteMs[draftId] ?? state.lastPushMs
+        }
+        return out
+    }
+
+    private func scheduleChangeKick(accountId: Int) {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.needsKick = true
@@ -899,20 +941,55 @@ final class BearyDraftSync {
         }
     }
 
-    /// 本地删了一篇草稿：记入待删队（落盘），下轮先推墓碑再拉取。
-    /// 本地免登：本地桶的删除不同步（服务端还没有这篇草稿）。
-    func noteLocalDelete(draftId: String, accountId: Int?) {
-        guard let accountId = accountId, accountId != SessionManager.localAccountId else { return }
+    /// 本地草稿有改动（保存）：防抖后跑一轮；已在跑时只记 needsKick，跑完再跑。
+    /// 未登录不跑，登录后的同步轮次会带上本地全集。
+    func noteLocalChange(accountId: Int?) {
+        guard let accountId = Self.resolvedSyncAccountId(
+            accountId, currentUserId: SessionManager.shared.currentUser?.id) else { return }
+        scheduleChangeKick(accountId: accountId)
+    }
+
+    /// 本地保存一篇：先摘掉同 id 待删墓碑（撤销删除／删后重存
+    /// 不能被旧墓碑再删掉），再按改动防抖同步。
+    func noteLocalSave(draftId: String, accountId: Int?) {
+        let resolved = Self.resolvedSyncAccountId(
+            accountId, currentUserId: SessionManager.shared.currentUser?.id)
         queue.async { [weak self] in
             guard let self = self else { return }
-            var state = self.loadState(accountId: accountId)
-            if !state.pendingDeletes.contains(draftId) {
-                state.pendingDeletes.append(draftId)
-                state.pendingDeleteMs[draftId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-                self.saveState(state, accountId: accountId)
+            for stateAccountId in Set([resolved, SessionManager.localAccountId].compactMap { $0 }) {
+                var state = self.loadState(accountId: stateAccountId)
+                guard state.pendingDeletes.contains(draftId) else { continue }
+                state.pendingDeletes.removeAll { $0 == draftId }
+                state.pendingDeleteMs.removeValue(forKey: draftId)
+                self.saveState(state, accountId: stateAccountId)
             }
         }
-        kickIfNeeded(userId: accountId)
+        if let resolved = resolved {
+            scheduleChangeKick(accountId: resolved)
+        }
+    }
+
+    /// 本地删了一篇草稿：记入待删队（落盘）并踢一轮同步推墓碑。
+    /// 登录态记真号 state；未登录记本地桶 state，登录后快照
+    /// 合并带上（见 localSnapshot），不让远端副本复活。
+    func noteLocalDelete(draftId: String, accountId: Int?) {
+        let resolved = Self.resolvedSyncAccountId(
+            accountId, currentUserId: SessionManager.shared.currentUser?.id)
+        let stateAccountId = resolved ?? SessionManager.localAccountId
+        queue.async { [weak self] in
+            guard let self = self else { return }
+            var state = self.loadState(accountId: stateAccountId)
+            if !state.pendingDeletes.contains(draftId) {
+                state.pendingDeletes.append(draftId)
+            }
+            // 重复记删也刷新删除毫秒（取较新），旧毫秒可能输给远端新版。
+            let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+            state.pendingDeleteMs[draftId] = max(state.pendingDeleteMs[draftId] ?? nowMs, nowMs)
+            self.saveState(state, accountId: stateAccountId)
+        }
+        if let resolved = resolved {
+            kickIfNeeded(userId: resolved)
+        }
     }
 
     func noteLoggedOut() {
@@ -1019,8 +1096,13 @@ final class BearyDraftSync {
     }
 
     private func drainPendingDeletes(accountId: Int, completion: @escaping () -> Void) {
+        // 服务器腿同样合并本地桶 state 的墓碑（登出时删的），
+        // 不然 pull 会把远端副本拉回复活。
         let state = loadState(accountId: accountId)
-        drainPendingDeleteList(state.pendingDeletes, index: 0, accountId: accountId, completion: completion)
+        let localState = accountId == SessionManager.localAccountId
+            ? state : loadState(accountId: SessionManager.localAccountId)
+        let ids = Array(Set(state.pendingDeletes + localState.pendingDeletes))
+        drainPendingDeleteList(ids, index: 0, accountId: accountId, completion: completion)
     }
 
     private func drainPendingDeleteList(_ ids: [String], index: Int, accountId: Int, completion: @escaping () -> Void) {
@@ -1034,9 +1116,13 @@ final class BearyDraftSync {
             self.queue.async {
                 switch result {
                 case .success:
-                    var state = self.loadState(accountId: accountId)
-                    state.pendingDeletes.removeAll(where: { $0 == draftId })
-                    self.saveState(state, accountId: accountId)
+                    for stateAccountId in Set([accountId, SessionManager.localAccountId]) {
+                        var state = self.loadState(accountId: stateAccountId)
+                        guard state.pendingDeletes.contains(draftId) else { continue }
+                        state.pendingDeletes.removeAll(where: { $0 == draftId })
+                        state.pendingDeleteMs.removeValue(forKey: draftId)
+                        self.saveState(state, accountId: stateAccountId)
+                    }
                 case .failure:
                     break
                 }
