@@ -332,7 +332,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         }
         // 实况覆盖层：与 imageView 同框、随 applyTransform 同步缩放平移；
         // 平时隐藏（原静态图可见），实况就绪后显现，长按播实况。
-        let liveOverlay = BearyLivePhotoView(contentMode: .aspectFit)
+        // 点进灯箱后的自动播放带声（2026-12-22 Li 定）；没点开时默认静音。
+        let liveOverlay = BearyLivePhotoView(contentMode: .aspectFit, autoplayWithSound: true)
         view.addSubview(liveOverlay)
         self.liveOverlay = liveOverlay
         loadingSpinner.tintColor = .white
