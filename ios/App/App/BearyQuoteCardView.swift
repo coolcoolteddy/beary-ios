@@ -383,6 +383,9 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func expandTapped() {
+        // 多选态引用卡只作点选面（2026-12-22）：展开/导航/重试全让位，
+        // VoiceOver 激活绕过行触摸门，守卫落在本卡全部入口。
+        guard !BearyBatchSelectController.isAnyActive else { return }
         guard quoteExpanded == false else { return }
         quoteExpanded = true
         // A2：展开记到视图外存储——换 cell 实例、异步重拉后仍按键恢复。
@@ -502,6 +505,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// （来源钮禁用时 hitTest 跳过它、touch.view 不是钮，仍靠这里拦住
     /// 占位态误导航），不能退回 bounds.contains 的可见框口径。
     @objc private func quoteTapped(_ gesture: UITapGestureRecognizer) {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         if sourceButton.isHidden == false {
             let location = gesture.location(in: sourceButton)
             if sourceButton.point(inside: location, with: nil) {
@@ -527,6 +531,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 来源行点按：仅 sourceTappable 时走 onTapped（即卡片正常点按同一路）；
     /// 占位态下按钮被禁用，点按无动作、不导航、不泄露正文。
     @objc private func sourceTapped() {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         if sourceTappable {
             onTapped?()
         }
@@ -632,6 +637,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     }
 
     override func accessibilityActivate() -> Bool {
+        guard !BearyBatchSelectController.isAnyActive else { return false }
         if isLoadFailedState {
             onRetryTapped?()
             return true

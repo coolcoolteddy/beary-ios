@@ -1731,6 +1731,11 @@ extension BearyChromeViewController {
 
     /// 栏显隐：动画可中断、可交互，reduced-motion 下直接设终值（与原栏动画同口径）。
     func setBarsVisible(_ visible: Bool, animated: Bool) {
+        // 多选态栏仲裁（2026-12-22 Li 真机：多选进详情返回后顶/底栏
+        // 与多选条合并、计数全选被顶栏盖住）：多选激活期间一切恢复请求
+        // 一律拦下，栏只由多选退出时统一恢复（deactivate 先清 isAnyActive
+        // 再调本函数）。各页 viewWillAppear/切页不再互相覆盖。
+        let visible = visible && !BearyBatchSelectController.isAnyActive
         barsVisible = visible
         // 52 批：header 只在时间线显示（他页 setChromeHidden(false)
         // 只恢复底栏，不恢复 header）。目标与当前 headerVisible

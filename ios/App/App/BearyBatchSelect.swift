@@ -99,6 +99,11 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var shadowedActionBarSize: CGSize = .zero
     private var shadowedStyle: UIUserInterfaceStyle = .unspecified
     private let shiftedViews = NSHashTable<UIView>.weakObjects()
+    /// 多选态行触摸接管（2026-12-22 Li 真机：多选点引用卡进了详情，
+    /// 返回后顶/底栏与多选条合并）：激活期间可见行整行禁触摸，点选只走
+    /// host 手势、滚动只走 scrollView 本体 pan，卡内引用/标签/回应/更多
+    /// 等入口不再逐个漏守卫。原值弱键记一次，退出按原值恢复并清表。
+    private let rowInteractionOriginals = NSMapTable<UIView, NSNumber>.weakToStrongObjects()
 
     init(host: UIViewController, config: Config) {
         self.host = host
@@ -248,6 +253,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             }
         }
         shiftedViews.removeAllObjects()
+        enforceRowInteractionGate()
         applyRowShift(animated: true)
         // 逐帧同步（2026-12-14 真机：原 0.12s Timer 在 .default 模式，
         // 滚动 tracking 中停摆，勾选圈冻结压错行、复用 cell 带旧右移
@@ -284,6 +290,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         orderedSelection.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
+        restoreRowInteractionGate()
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         tapGesture = nil
         removeRowShift(animated: true)
@@ -328,8 +335,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             checkViews.removeAll()
         }
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
-        if host?.parent === SceneDelegate.chrome,
-           SceneDelegate.chrome?.currentPage != .search {
+        // 不再要求 host 是容器直属页：多选期间 setBarsVisible 仲裁会拦下
+        // 一切恢复请求（见 BearyChromeTopBar），退出时须统一恢复一次，
+        // 否则弹窗页多选后栏会一直藏着。
+        if SceneDelegate.chrome?.currentPage != .search {
             SceneDelegate.chrome?.setBarsVisible(true, animated: true)
         }
         config.onActiveChanged?(false)
@@ -734,6 +743,31 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         shiftedViews.removeAllObjects()
     }
 
+    /// 行触摸门：可见行整行禁触摸（原值只记第一次，复用行保持禁用，
+    /// 退出统一恢复）。勾选圈本就不可点，host 点选手势与列表滚动不受影响。
+    private func enforceRowInteractionGate(rows: [(String, CGRect, UIView?)]? = nil) {
+        guard isActive else { return }
+        for (_, _, rowView) in rows ?? config.visibleRows() {
+            guard let rowView = rowView else { continue }
+            if rowInteractionOriginals.object(forKey: rowView) == nil {
+                rowInteractionOriginals.setObject(
+                    NSNumber(value: rowView.isUserInteractionEnabled), forKey: rowView)
+            }
+            if rowView.isUserInteractionEnabled {
+                rowView.isUserInteractionEnabled = false
+            }
+        }
+    }
+
+    private func restoreRowInteractionGate() {
+        for rowView in rowInteractionOriginals.keyEnumerator().allObjects.compactMap({ $0 as? UIView }) {
+            if let original = rowInteractionOriginals.object(forKey: rowView) {
+                rowView.isUserInteractionEnabled = original.boolValue
+            }
+        }
+        rowInteractionOriginals.removeAllObjects()
+    }
+
     // MARK: - 勾选圈与计数
 
     func layoutChecks(animatedShift: Bool = false) {
@@ -756,6 +790,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // y 变不进签名（勾选圈在行内自动跟随），新行/复用/选中/
         // 右移/行高/顶层子视图变化才全量重排。
         let rows = config.visibleRows()
+        // 行触摸门逐帧强制（在签名早退之前）：新滚入/复用行下一帧即禁，
+        // 不被签名早退漏掉；签名另含行对象身份，换 cell 不漏。
+        enforceRowInteractionGate(rows: rows)
         var hasher = Hasher()
         hasher.combine(host.view.bounds.width)
         hasher.combine(host.view.bounds.height)

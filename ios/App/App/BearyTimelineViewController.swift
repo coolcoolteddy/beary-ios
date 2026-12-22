@@ -826,7 +826,11 @@ class BearyTimelineViewController: UIViewController {
         // 回到本页时栏恢复可见（不带动画，避免进页先闪一下栏）；
         // 多选激活时栏须给操作条让位，不恢复。滚动收栏见
         // BearyTimelineHeader.scrollViewDidScroll（Li 2026-12-13 定）。
-        if batchSelect?.isActive != true {
+        if batchSelect?.isActive == true {
+            // 多选态回页按状态重申藏栏（详情返回等路径栏可能已被恢复，
+            // 不重申就会顶/底栏与多选条合并、计数全选被盖）。
+            SceneDelegate.chrome?.setBarsVisible(false, animated: false)
+        } else {
             chromeScrollTracker.reset()
             SceneDelegate.chrome?.setChromeHidden(false, animated: false)
         }
@@ -920,7 +924,11 @@ class BearyTimelineViewController: UIViewController {
     /// 可见性守卫：本页被切走（isHidden）或不在窗内时不碰栏——否则后台
     /// 首拉回包会在首页下滚藏栏后又把栏亮出来，破坏首页滚动藏栏。
     func restoreChromeAfterTimelineAction() {
-        guard view.window != nil, !view.isHidden, batchSelect?.isActive != true else { return }
+        guard view.window != nil, !view.isHidden else { return }
+        if batchSelect?.isActive == true {
+            SceneDelegate.chrome?.setBarsVisible(false, animated: false)
+            return
+        }
         chromeScrollTracker.reset()
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }

@@ -175,6 +175,7 @@ extension BearyDiaryCardCell {
     /// 其余一律传引用 id，容器先 fetchEntry 校验可见性再放行（私密时显占位，不凭渲染时快照放行）。
     /// 个人主页模式：正常与 gone 卡都透传 onQuoteTap，控制器弹提示或打开目标。
     func quoteViewTapped() {
+        guard !BearyBatchSelectController.isAnyActive else { return }
         if cardMode == .profile {
             onQuoteTap?()
             return
