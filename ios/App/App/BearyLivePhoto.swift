@@ -303,7 +303,10 @@ enum BearyLivePhoto {
 
     private static func codecType(of track: AVAssetTrack) -> CMVideoCodecType? {
         for description in track.formatDescriptions {
-            return CMFormatDescriptionGetMediaSubType(description as! CMFormatDescription)
+            guard CFGetTypeID(description as CFTypeRef) == CMFormatDescriptionGetTypeID()
+            else { continue }
+            let desc = description as! CMFormatDescription
+            return CMFormatDescriptionGetMediaSubType(desc)
         }
         return nil
     }
@@ -319,6 +322,8 @@ enum BearyLivePhoto {
     private static func colorTags(of track: AVAssetTrack)
         -> (primaries: String?, transfer: String?, matrix: String?) {
         for description in track.formatDescriptions {
+            guard CFGetTypeID(description as CFTypeRef) == CMFormatDescriptionGetTypeID()
+            else { continue }
             let desc = description as! CMFormatDescription
             guard let extensions = CMFormatDescriptionGetExtensions(desc) as? [String: Any] else {
                 continue
@@ -333,6 +338,8 @@ enum BearyLivePhoto {
 
     private static func cleanApertureSize(of track: AVAssetTrack) -> CGSize? {
         for description in track.formatDescriptions {
+            guard CFGetTypeID(description as CFTypeRef) == CMFormatDescriptionGetTypeID()
+            else { continue }
             let desc = description as! CMFormatDescription
             guard let extensions = CMFormatDescriptionGetExtensions(desc) as? [String: Any],
                   let aperture = extensions[kCMFormatDescriptionExtension_CleanAperture as String]

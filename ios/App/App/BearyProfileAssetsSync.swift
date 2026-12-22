@@ -361,7 +361,7 @@ struct BearyAnnotationAnchor: Codable, Equatable {
             }
             if sameParagraph { score += 64 }
             score -= abs(paragraphIndexOfFound - clampedParagraphIndex)
-            if best == nil || score > best!.score {
+            if best.map({ score > $0.score }) ?? true {
                 best = (found, score, sameParagraph || context >= 3)
             }
             searchStart = found.location + 1

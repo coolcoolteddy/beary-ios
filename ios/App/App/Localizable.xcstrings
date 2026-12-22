@@ -492,4 +492,5 @@
 "onboarding.plant.voice_format":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Voice %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"语音 %@"}}}},
 "onboarding.plant.write_label":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Diary text"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"日记正文"}}}},
 "plus.benefit.beta":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Priority beta access"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"优先内测"}}}},
-"plus.benefit.beta_desc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not available free; Plus gets new features first"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"免费无，Plus 新功能先体验"}}}}},"version":"1.0"}
+"plus.benefit.beta_desc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not available free; Plus gets new features first"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"免费无，Plus 新功能先体验"}}}},
+"settings.backup.disk_full":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Not enough storage. Free up space and back up again."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"存储空间不足，清理后再备份"}}}}},"version":"1.0"}

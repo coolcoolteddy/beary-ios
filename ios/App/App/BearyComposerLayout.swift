@@ -656,7 +656,6 @@ extension BearyComposerViewController {
             width = screenWidth >= 821 ? min(600, screenWidth - 80) : screenWidth
         }
         guard width > 0 else { return }
-        let contentHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         // 栈内除正文外的高度：当前栈 fitting 高减去当前正文约束高（间距已含在 fitting 内）。
         let fittingWidth = view.bounds.width > 0 ? view.bounds.width : width
         let stackHeight = contentStack.systemLayoutSizeFitting(
@@ -665,17 +664,6 @@ extension BearyComposerViewController {
             verticalFittingPriority: .fittingSizeLevel
         ).height
         let othersHeight = stackHeight - heightConstraint.constant
-        // 钉住的工具栏不在内容栈里：同 updatePreferredContentSize 口径另加（隐藏计 0）。
-        let toolbarHeight: CGFloat
-        if toolbarContainer.isHidden {
-            toolbarHeight = 0
-        } else {
-            toolbarHeight = toolbarContainer.systemLayoutSizeFitting(
-                CGSize(width: max(fittingWidth - 32, 0), height: UIView.layoutFittingCompressedSize.height),
-                withHorizontalFittingPriority: .required,
-                verticalFittingPriority: .fittingSizeLevel
-            ).height
-        }
         // 2026-11-01 空白根因修：旧口径按底 sheet 封顶（容器高 ×0.88/0.80）
         // 再减顶栏/工具栏/其他区/键盘高算正文高，但编辑器自 92 包起已是
         // .fullScreen 整页（SceneDelegate.configureComposerPresentation），
@@ -695,6 +683,20 @@ extension BearyComposerViewController {
         if availableHeight > 0 {
             target = max(140, availableHeight - othersHeight)
         } else {
+            // R2 G-12：正文全文测量与工具栏 fitting 只在未布局回退分支
+            // 用得上，正常逐键路径不再白算（长文 sizeThatFits 是 O(n)）。
+            let contentHeight = textView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            // 钉住的工具栏不在内容栈里：同 updatePreferredContentSize 口径另加（隐藏计 0）。
+            let toolbarHeight: CGFloat
+            if toolbarContainer.isHidden {
+                toolbarHeight = 0
+            } else {
+                toolbarHeight = toolbarContainer.systemLayoutSizeFitting(
+                    CGSize(width: max(fittingWidth - 32, 0), height: UIView.layoutFittingCompressedSize.height),
+                    withHorizontalFittingPriority: .required,
+                    verticalFittingPriority: .fittingSizeLevel
+                ).height
+            }
             // 未布局时 bounds 为 0：回退旧封顶口径，布局落定后重算纠正。
             let containerHeight = view.window?.bounds.height ?? view.bounds.height
             let windowWidth = view.window?.bounds.width ?? bearyFallbackWidth(for: view)

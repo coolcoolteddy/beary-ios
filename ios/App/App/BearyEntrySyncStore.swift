@@ -54,12 +54,21 @@ enum BearySyncStateStore {
         return try? sharedDecoder.decode(type, from: data)
     }
 
+    /// schema 信封编码同样走锁内共享 encoder（R2 G-10：此前 save
+    /// 直接把 sharedEncoder 交给 encodeObject，绕过 coderLock 与
+    /// encodeShared 并发用同一非线程安全实例）。
+    private static func encodeObjectShared<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.encodeObject(value, encoder: sharedEncoder)
+    }
+
     static func save(stateURL: URL?, status: String, itemCount: Int) -> Bool {
         guard let url = stateURL else { return false }
         let state = BearySyncStateRecord(status: status, updatedAt: Date().timeIntervalSince1970, itemCount: itemCount)
         // D23：高版本状态文件只读不写，不剥未知字段覆盖。
         guard BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(state, encoder: sharedEncoder) else { return false }
+              let data = encodeObjectShared(state) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
@@ -131,6 +140,30 @@ enum BearyEntrySyncStore {
         coderLock.lock()
         defer { coderLock.unlock() }
         return try? sharedPlainDecoder.decode(type, from: data)
+    }
+
+    /// schema 信封编解码同样走锁内共享 coder（R2 G-10：此前多处
+    /// 直接把 sharedPlainEncoder/Decoder 交给 encodeObject 等，
+    /// 绕过 coderLock 并发用同一非线程安全实例）。锁只包编解码，
+    /// 不跨 IO；调用方无人已持 coderLock（encodePlain 无调用方）。
+    private static func encodeObjectPlain<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.encodeObject(value, encoder: sharedPlainEncoder)
+    }
+
+    private static func encodeArrayPlain<T: Encodable>(_ items: [T]) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder)
+    }
+
+    private static func decodeArrayPlain<T: Decodable>(
+        _ type: T.Type, from data: Data
+    ) -> BearyStoreSchema.DecodedArray<T>? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.decodeArray(type, from: data, decoder: sharedPlainDecoder)
     }
 
     static func accountDir(accountId: Int) -> URL? {
@@ -843,7 +876,7 @@ enum BearyEntrySyncStore {
             syncedAtMs: Date.nowMs
         )
         guard BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return false }
+              let data = encodeObjectPlain(marker) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
@@ -870,7 +903,7 @@ enum BearyEntrySyncStore {
         marker.syncedAtMs = Date.nowMs
         guard let url = completionMarkerURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(marker, encoder: sharedPlainEncoder) else { return }
+              let data = encodeObjectPlain(marker) else { return }
         do {
             try data.writeAtomically(to: url)
         } catch {
@@ -946,8 +979,8 @@ enum BearyEntrySyncStore {
         let next = max(archiveRevision(accountId: accountId) + 1, Date.nowMs)
         if let url = revisionMarkerURL(accountId: accountId),
            BearyStoreSchema.mayWrite(to: url),
-           let data = BearyStoreSchema.encodeObject(
-               ArchiveRevision(revision: next), encoder: sharedPlainEncoder) {
+           let data = encodeObjectPlain(
+               ArchiveRevision(revision: next)) {
             try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             do {
                 try data.writeAtomically(to: url)
@@ -1992,7 +2025,7 @@ enum BearyEntrySyncStore {
     static func saveDiaryProgress(accountId: Int, progress: DiarySyncProgress) -> Bool {
         guard let url = diaryProgressURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
+              let data = encodeObjectPlain(progress) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
@@ -2039,8 +2072,8 @@ enum BearyEntrySyncStore {
     static func loadPendingPublishRefetch(accountId: Int) -> [PendingPublishRefetch] {
         guard let url = publishRefetchURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
-              let decoded = BearyStoreSchema.decodeArray(
-                PendingPublishRefetch.self, from: data, decoder: sharedPlainDecoder)
+              let decoded = decodeArrayPlain(
+                PendingPublishRefetch.self, from: data)
         else { return [] }
         if !decoded.badRawItems.isEmpty {
             BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
@@ -2053,7 +2086,7 @@ enum BearyEntrySyncStore {
     static func savePendingPublishRefetch(accountId: Int, items: [PendingPublishRefetch]) -> Bool {
         guard let url = publishRefetchURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder) else { return false }
+              let data = encodeArrayPlain(items) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)
@@ -3409,6 +3442,30 @@ enum BearyTrashSyncStore {
         return try? sharedPlainDecoder.decode(type, from: data)
     }
 
+    /// schema 信封编解码同样走锁内共享 coder（R2 G-10：此前多处
+    /// 直接把 sharedPlainEncoder/Decoder 交给 encodeObject 等，
+    /// 绕过 coderLock 并发用同一非线程安全实例）。锁只包编解码，
+    /// 不跨 IO；调用方无人已持 coderLock（encodePlain 无调用方）。
+    private static func encodeObjectPlain<T: Encodable>(_ value: T) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.encodeObject(value, encoder: sharedPlainEncoder)
+    }
+
+    private static func encodeArrayPlain<T: Encodable>(_ items: [T]) -> Data? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.encodeArray(items, encoder: sharedPlainEncoder)
+    }
+
+    private static func decodeArrayPlain<T: Decodable>(
+        _ type: T.Type, from data: Data
+    ) -> BearyStoreSchema.DecodedArray<T>? {
+        coderLock.lock()
+        defer { coderLock.unlock() }
+        return BearyStoreSchema.decodeArray(type, from: data, decoder: sharedPlainDecoder)
+    }
+
     static func accountDir(accountId: Int) -> URL? {
         legacyAccountDir(accountId: localBucketAccountId)
     }
@@ -3754,7 +3811,7 @@ enum BearyTrashSyncStore {
     static func saveTrashProgress(accountId: Int, progress: TrashSyncProgress) -> Bool {
         guard let url = trashProgressURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeObject(progress, encoder: sharedPlainEncoder) else { return false }
+              let data = encodeObjectPlain(progress) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
             try data.writeAtomically(to: url)

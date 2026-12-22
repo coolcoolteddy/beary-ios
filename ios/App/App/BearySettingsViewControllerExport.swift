@@ -534,6 +534,9 @@ extension BearySettingsViewController {
                 if let exportError = error as? BearyBackup.ExportError,
                    exportError == .empty {
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
+                } else if let exportError = error as? BearyBackup.ExportError,
+                          exportError == .diskFull {
+                    self.showToast(message: NSLocalizedString("settings.backup.disk_full", comment: ""))
                 } else {
                     self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
