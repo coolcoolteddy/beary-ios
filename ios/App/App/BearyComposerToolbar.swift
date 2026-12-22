@@ -2131,7 +2131,7 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
     /// 不滑动、也不硬切。
     private func dismissPicker() {
         guard UIAccessibility.isReduceMotionEnabled else {
-            dismiss(animated: true)
+            dismiss(animated: BearyMotion.animated(true))
             return
         }
         UIView.animate(withDuration: BearyMotion.micro, delay: 0,
