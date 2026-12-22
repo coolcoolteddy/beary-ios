@@ -198,6 +198,8 @@ final class BearySettingsViewController: UIViewController {
     var themeRowIconView: UIImageView?
     /// 个性化卡行尾文案（图片排版，选完当场刷新，见 imageLayoutRowTapped）。
     var imageLayoutDetailLabel: UILabel?
+    /// 自定义图标各格按钮（回页重算 Plus 锁态，见 refreshAppIconLockStates）。
+    var appIconButtons: [UIButton] = []
 
     // 设备分组
     let deviceCountLabel = UILabel()
