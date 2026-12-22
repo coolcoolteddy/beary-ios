@@ -156,7 +156,12 @@ extension BearyProfileViewController {
         // 右侧 72×72 缩略图（与记忆回访同款）：首图，无图隐藏不占位。
         if let firstKey = main.images?.first, !firstKey.isEmpty {
             thisDayThumbView.isHidden = false
-            thisDayThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
+                thisDayThumbView.bearySetImage(url: nil)
+                thisDayThumbView.image = localImage
+            } else {
+                thisDayThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+            }
         } else {
             thisDayThumbView.isHidden = true
             thisDayThumbView.bearySetImage(url: nil)

@@ -90,7 +90,11 @@ extension BearyProfileViewController {
                         format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), photoIndex + 1)
                     photoButton.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
                     let imageKey = wall[photoIndex].imageKey
-                    if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
+                    if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                        photoButton.setImage(localImage, for: .normal)
+                        photoButton.setTitle(nil, for: .normal)
+                        photosWallFailedKeys.remove(imageKey)
+                    } else if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
                         // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
                         // 仍走下面异步加载做后台刷新。
                         if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) {

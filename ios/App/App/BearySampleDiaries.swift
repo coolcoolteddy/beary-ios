@@ -22,12 +22,26 @@ enum BearySampleDiaries {
     static let bundleImagePrefix = "bundle:"
     static let bundleImageKey = "bundle:sample-diary-photo"
 
+    /// bundle 图缓存：松散 jpg 直读无系统缓存，滚动反复调用不重复读盘解码。
+    private static var bundledImageCache: [String: UIImage] = [:]
+
     /// bundle: key → 本地图；非此前缀返回 nil。
     static func bundledImage(forKey key: String) -> UIImage? {
         guard key.hasPrefix(bundleImagePrefix) else { return nil }
         let name = String(key.dropFirst(bundleImagePrefix.count))
-        guard !name.isEmpty else { return nil }
-        return UIImage(named: name)
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        if let cached = bundledImageCache[name] { return cached }
+        var image = UIImage(named: name)
+        if image == nil {
+            // 图是 bundle 根目录的松散 jpg（非 asset catalog）：named 查不到时
+            // 按文件名直读兜底，不让示例图因查找口径恒空。
+            let resource = name.hasSuffix(".jpg") ? String(name.dropLast(4)) : name
+            if let url = Bundle.main.url(forResource: resource, withExtension: "jpg") {
+                image = UIImage(contentsOfFile: url.path)
+            }
+        }
+        if let image = image { bundledImageCache[name] = image }
+        return image
     }
 
     /// 首次打开播种：仅游客、标记未置、−1 桶空时写 3 篇。

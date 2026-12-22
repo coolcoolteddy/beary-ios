@@ -162,6 +162,7 @@ extension BearyDetailViewController {
             // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                slot.bearySetImage(url: nil)
                 slot.image = localImage
                 imageSlotRetryButtons[imageIndex].isHidden = true
                 imageSlotRetryButtons[imageIndex].retryURL = nil

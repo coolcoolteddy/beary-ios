@@ -1275,6 +1275,17 @@ final class BearyTimelineCell: UITableViewCell {
                 imageView.image = nil
                 thumbRetry.isHidden = true
                 thumbRetry.retryURL = nil
+            } else if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
+                // 默认示例日记：bundle: 图直接读本地，不拼服务端 URL
+                // （此前漏接本分支，bundle: 被拼成服务器地址请求失败亮重试，
+                // 首页示例图恒灰框；卡片／详情／九宫格早已接）。
+                imageView.image = localImage
+                thumbRetry.isHidden = true
+                thumbRetry.retryURL = nil
+                BearyStripDimsCache.record(key: key, size: localImage.size)
+                if !useCarousel && !fitSingle {
+                    widthConstraint.constant = bearyStripWidth(forImageSize: localImage.size, height: BearyImageStrip.height)
+                }
             } else {
                 let thumbOnly = BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)
                 if let url = BearyImageURLs.imageURL(key: key, thumb: thumbOnly) {

@@ -823,7 +823,12 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
                 // 复用视图起新图：bearySetImage 先取消该视图在途任务（旧卡
                 // 的下载不再串位），再置占位、起新下载；尺寸约束只在建池时
                 // 激活一次，不随 configure 累积重复约束。
-                thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 44 * UIScreen.main.scale)
+                if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
+                    thumbView.bearySetImage(url: nil)
+                    thumbView.image = localImage
+                } else {
+                    thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 44 * UIScreen.main.scale)
+                }
                 thumbsStack.addArrangedSubview(thumbView)
             }
             // 本轮未复用的池视图离栈（留池供下轮），不残留绘制。
