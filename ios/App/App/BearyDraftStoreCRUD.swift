@@ -44,7 +44,7 @@ extension BearyDraftStore {
         let ok = saveAll(kept, forAccount: accountId)
         // 草稿同步：本地改动成功落盘即记一笔，防抖后推上服务端。
         if ok {
-            BearyDraftSync.shared.noteLocalChange(accountId: accountId)
+            BearyDraftSync.shared.noteLocalSave(draftId: draft.draftId, accountId: accountId)
         }
         return ok
     }
