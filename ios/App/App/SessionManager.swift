@@ -62,7 +62,7 @@ final class SessionManager {
     var isPlus: Bool { BearyPlusGate.isRealPlus(user: currentUser) }
     /// 本地免登（2026-12-07 Li 定）：未登录时本地分桶（草稿／图片等）用的账号 id。
     /// 服务端用户 id 恒为正数，-1 永不撞号；登录后 setAccount 迁移时把 -1 桶并入真号桶。
-    static let localAccountId = -1
+    static let localAccountId = BearyGuestLANIdentity.accountId
     /// 是否曾在本设备登录过（保管库非空）。显式退出会清库，401 不清。
     /// 未登录且从未登录过时，401 只是“无会话”，不是“会话丢了”，不弹登录门。
     var hasPriorSession: Bool { BearyAccountVault.shared.loadSingle() != nil }

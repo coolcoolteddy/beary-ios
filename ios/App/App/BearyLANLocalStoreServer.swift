@@ -13,8 +13,6 @@ import UIKit
 final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     let accountId: Int
-    /// Trash retention in days (same 30-day rule the cloud trash uses).
-    static let trashRetentionDays = 30
 
     init(accountId: Int) {
         self.accountId = accountId
@@ -284,7 +282,10 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             id: id, content: entry.content, createdAt: entry.createdAt,
             publishAt: entry.publishAt,
             deletedAt: Date.nowMs,
-            daysLeft: Self.trashRetentionDays,
+            // daysLeft 快照走门控口径（免费 30／Plus 与未知态 90），
+            // 经墓碑传播同一 provider 注入；未注入时按 90 天晚清，
+            // 不按免费档猜（猜错会把 Plus 快照写成 30 天）。
+            daysLeft: BearyTombstonePropagation.trashRetentionDaysProvider?() ?? 90,
             published: entry.isPublic == true ? 1 : 0,
             visibility: entry.visibility, title: entry.title,
             imageKeys: entry.images, tzName: entry.tzName,

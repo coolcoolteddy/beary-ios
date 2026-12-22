@@ -71,8 +71,9 @@ final class BearyLANSyncSession: BearyLANSyncSessioning {
 /// 局域网全栈只认 accountId：配对 PSK、本地桶、日记/回收站同步轮次都按它分桶，
 /// 游客没有账号就用这个哨兵——两台游客设备都是 -1，握手时 accountId 对得上就能配对。
 /// 服务端用户 id 恒为正数，-1 永不撞号；服务器同步仍要登录，只放开局域网这一路。
-/// 与 #3096 的 SessionManager.localAccountId 同值同义：两支谁先合入，
-/// 后合入者变基时改用先合入者的常量，删掉本定义。
+/// 本地游客哨兵的唯一定义：SessionManager.localAccountId 引用
+/// 这里（本文件在 App 与测试两个 target 里，SessionManager 只在
+/// App target，反向引用会让测试 target 编不过）。
 enum BearyGuestLANIdentity {
     static let accountId = -1
 }

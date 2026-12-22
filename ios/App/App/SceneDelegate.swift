@@ -153,8 +153,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             // 按当前 root 解析（语言切换换根后旧容器已释放，
             // 捕获旧 chrome 会让新容器的排队落点永远等不到补跑）。
             BearyAppLockManager.shared.onEveryUnlock = { [weak self] in
-                (self?.window?.rootViewController as? BearyChromeViewController)?
-                    .flushPendingDeepLink()
+                let chrome = self?.window?.rootViewController as? BearyChromeViewController
+                chrome?.flushPendingDeepLink()
+                chrome?.flushPendingOpenedFile()
                 // 标记若在锁定时才写下、回前台消费已错过，解锁时补消费
                 //（此时已解锁，落点直开编辑器；无标记时为空操作）。
                 self?.consumeQuickWriteRequest()
@@ -935,10 +936,14 @@ final class BearyChromeViewController: UIViewController {
     /// 深链／通知落点排队（冷启动锁未解或编辑器在栈时）：只留最新
     /// 一条，解锁后或 modal 关闭后由 flushPendingDeepLink 执行。
     var pendingDeepLinkRoute: BearyRoute?
-    /// 外部打开文件排队（D12 第一刀：冷启动锁未解、modal／编辑器
-    /// 在栈或已有导入在途时）：只留最新一条，解锁后或栈空后由
-    /// flushPendingOpenedFile 执行；被顶掉的旧文件删其 Inbox 副本。
-    var pendingOpenedFileURL: URL?
+    /// 外部打开文件排队（D12 第一刀：锁未解、modal／编辑器
+    /// 在栈或已有导入在途时）：按到达顺序排队逐个导入，多选
+    /// 打开的几份文件不互相顶掉；解锁后或栈空后由
+    /// flushPendingOpenedFile 逐个执行。
+    var pendingOpenedFileURLs: [URL] = []
+    /// 打开文件排队轮询防重：同一时刻只挂一个 1 秒重试，
+    /// 多份文件到达／被挡重排不叠加定时器。
+    var pendingOpenedFileRetryScheduled = false
     /// 发布代次：每次开编辑器（presentComposer）发一个新值，记为最新；
     /// onPublished 回调须凭它验明仍是最新一次发布，否则（用户等待期间
     /// 又开下一篇编辑器等）只刷新列表，不 dismiss、不切时间线——旧发布
