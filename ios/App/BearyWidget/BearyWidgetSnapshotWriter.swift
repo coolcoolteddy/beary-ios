@@ -108,6 +108,19 @@ enum BearyWidgetSnapshotWriter {
         queue.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    /// R2 G-20：退后台前把去抖窗口里待刷的一笔立即跑掉——删除/进
+    /// 暗格后马上回桌面或杀 App，去抖计时器被挂起会让小组件残留
+    /// 已删条目的标题/摘录/缩略图到下轮刷新。无待刷时零成本返回。
+    static func flushPendingRefresh() {
+        pendingLock.lock()
+        let pending = pendingRefresh
+        pendingRefresh = nil
+        pendingLock.unlock()
+        guard pending != nil else { return }
+        pending?.cancel()
+        performRefresh()
+    }
+
     private static func performRefresh() {
         queue.async {
             let user = SessionManager.shared.currentUser

@@ -36,10 +36,41 @@ enum BearyQuickWriteRequest {
     /// 已被放弃的请求，消费时直接清掉不落点。
     private static let freshnessWindowMs = 120_000
 
+    /// R2 G-22：跨进程唤醒走 Darwin 通知（同进程 NotificationCenter
+    /// 到不了主 App，此前靠回前台 + 1.5s 延迟兜底）。标记仍以
+    /// App Group 落盘为准，Darwin 只作唤醒信号、不带数据。
+    private static let darwinName = "com.teddyhn.beary.quickWrite.didMark" as CFString
+
     static func mark() {
         let nowMs = Int(Date().timeIntervalSince1970 * 1000)
         UserDefaults(suiteName: appGroupIdentifier)?.set(nowMs, forKey: defaultsKey)
         NotificationCenter.default.post(name: didMarkNotification, object: nil)
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(darwinName),
+            nil, nil, true)
+    }
+
+    /// 主 App 注册 Darwin 唤醒（SceneDelegate 启动时调一次）；
+    /// 回调切回主队列消费标记，与同进程广播同一落点。
+    static func startObservingDarwin(onMark: @escaping () -> Void) {
+        let box = DarwinObserverBox(onMark)
+        darwinObserverBox = box
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(box).toOpaque(),
+            { _, observer, _, _, _ in
+                guard let observer else { return }
+                let box = Unmanaged<DarwinObserverBox>.fromOpaque(observer).takeUnretainedValue()
+                DispatchQueue.main.async { box.onMark() }
+            },
+            darwinName, nil, .deliverImmediately)
+    }
+
+    private static var darwinObserverBox: DarwinObserverBox?
+
+    private final class DarwinObserverBox {
+        let onMark: () -> Void
+        init(_ onMark: @escaping () -> Void) { self.onMark = onMark }
     }
 
     /// 消费一枚未过期标记（读到即清，过期也清）；无标记或已过期返回 false。

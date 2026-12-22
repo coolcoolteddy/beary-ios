@@ -220,6 +220,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         NotificationCenter.default.addObserver(forName: BearyQuickWriteRequest.didMarkNotification, object: nil, queue: .main) { [weak self] _ in
             self?.consumeQuickWriteRequest()
         }
+        // R2 G-22：扩展进程（控制中心）标记经 Darwin 通知即时唤醒消费，
+        // 回前台 + 1.5s 延迟保留作兜底。后台收到不消费（呈现不了
+        // 编辑器、标记会被清掉），留给 sceneDidBecomeActive 兜底。
+        BearyQuickWriteRequest.startObservingDarwin { [weak self] in
+            guard UIApplication.shared.applicationState == .active else { return }
+            self?.consumeQuickWriteRequest()
+        }
     }
 
     /// 消费 AppIntent 留下的快速记录标记，走既有深链落点
@@ -296,6 +303,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 无副作用；随后真进后台时 sceneDidEnterBackground 再补一次（无
         // 待保存内容时即同步返回，不重复写）。
         flushComposerDraftForBackground()
+        // R2 G-20：同理把小组件待刷快照立即跑掉，防删后回桌面残影。
+        BearyWidgetSnapshotWriter.flushPendingRefresh()
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {

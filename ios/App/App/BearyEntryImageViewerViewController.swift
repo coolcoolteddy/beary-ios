@@ -315,6 +315,8 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         imageView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(imageView)
         neighborImageView.contentMode = .scaleAspectFit
+        neighborImageView.accessibilityIgnoresInvertColors = true
+        tiledImageView.accessibilityIgnoresInvertColors = true
         neighborImageView.backgroundColor = .clear
         neighborImageView.translatesAutoresizingMaskIntoConstraints = false
         neighborImageView.isHidden = true
