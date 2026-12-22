@@ -306,6 +306,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                          discoverabilityTitle: NSLocalizedString("composer.keyboard.close_save_draft", comment: "")),
             UIKeyCommand(input: "z", modifierFlags: .command, action: #selector(undoWithKeyboardShortcut),
                          discoverabilityTitle: NSLocalizedString("common.undo", comment: "")),
+            UIKeyCommand(input: "z", modifierFlags: [.command, .shift], action: #selector(redoWithKeyboardShortcut),
+                         discoverabilityTitle: NSLocalizedString("common.redo", comment: "")),
         ]
     }
 
@@ -327,6 +329,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             textView.undoManager?.undo()
         } else {
             undoManager?.undo()
+        }
+    }
+
+    /// ⌘Shift+Z：重做，与撤销同路由（谁聚焦重做谁）。
+    @objc private func redoWithKeyboardShortcut() {
+        if headlineField.isFirstResponder {
+            headlineField.undoManager?.redo()
+        } else if textView.isFirstResponder {
+            textView.undoManager?.redo()
+        } else {
+            undoManager?.redo()
         }
     }
 

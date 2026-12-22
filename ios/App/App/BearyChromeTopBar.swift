@@ -1846,6 +1846,8 @@ extension BearyChromeViewController {
     /// 账号已在 delegate 侧校验；单篇仍走 gotoEntry 的拉取＋可见性门。
     func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget) {
         switch target {
+        case .write:
+            openRouteWhenReady(.editor)
         case .dailyReminder:
             // 今天已写就落时间线今日，不再无条件进空白编辑器
             // （排程后在别处写了／锁屏迟点都覆盖）。

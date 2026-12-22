@@ -269,14 +269,14 @@ enum BearyProfilePersonalLogic {
         return streak
     }
 
-    /// 本月篇数：按传入 calendar 的当前年月数 createdAt 落在本月的篇。
+    /// 本月篇数：与连续／节奏同口径——各篇按自身时区定日、落到
+    /// 传入 calendar（最新一篇时区）同名日期，再与 now 在该日历的
+    /// 年月比；不按各篇时区各算各的当前月。
     static func thisMonthCount(entries: [Entry], now: Date, calendar: Calendar) -> Int {
-        _ = calendar
+        let nowParts = calendar.dateComponents([.year, .month], from: now)
         return entries.filter { entry in
-            guard let createdAt = entry.createdAt else { return false }
-            let entryCalendar = entry.diaryCalendar
-            let parts = entryCalendar.dateComponents([.year, .month], from: Date(millisecondsSince1970: createdAt))
-            let nowParts = entryCalendar.dateComponents([.year, .month], from: now)
+            guard let dayStart = entryDayStart(entry, calendar: calendar) else { return false }
+            let parts = calendar.dateComponents([.year, .month], from: dayStart)
             return parts.year == nowParts.year && parts.month == nowParts.month
         }.count
     }

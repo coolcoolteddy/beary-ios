@@ -509,6 +509,8 @@ final class BearyLocalNotifications: NSObject {
     /// 第 25 轮 60：通知点按落点。
     enum NotificationTarget {
         case dailyReminder
+        /// 「写一笔」动作：直达编辑器，不走提醒点按的已写落时间线。
+        case write
         case entry(String)
         case pastDay(String?)
         case trash
@@ -884,10 +886,10 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
                 return .entry(entryId)
             }
         }()
-        // 「写一笔」动作直达编辑器（与每晚提醒点按同落点）；划掉
-        // 通知不路由，其余只认默认点按。
+        // 「写一笔」动作直达编辑器（今天已写也进编辑器，与提醒
+        // 点按的已写落时间线分开）；划掉通知不路由，其余只认默认点按。
         if response.actionIdentifier == Self.writeActionIdentifier {
-            DispatchQueue.main.async { Self.openTarget(.dailyReminder) }
+            DispatchQueue.main.async { Self.openTarget(.write) }
             return
         }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
