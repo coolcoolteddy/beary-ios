@@ -15,6 +15,10 @@ enum BearyRoute: Equatable {
     case trash
     case editor
     case plus
+    /// 直达编辑器（小组件／锁屏／控制中心／快捷指令点按）：
+    /// mode 为 text（键盘）／voice（录音态）／photo（选图态）／
+    /// prefill（分享／文字意图队列件预填进编辑器）。
+    case capture(String)
     case entry(String)
 
     static func parse(url: URL) -> BearyRoute? {
@@ -31,6 +35,14 @@ enum BearyRoute: Equatable {
             if url.host == "editor" { return .editor }
             if url.host == "plus" { return .plus }
             if url.host == "timeline" { return .timeline }
+            if url.host == "capture" {
+                var mode = url.path
+                while mode.hasPrefix("/") { mode.removeFirst() }
+                // 只认四态，其余形态拒收（外部网页触发也只开
+                // 编辑器、锁后排队，不泄露内容）。
+                return ["text", "voice", "photo", "prefill"].contains(mode)
+                    ? .capture(mode) : nil
+            }
             guard url.host == "d" else { return nil }
             var id = url.path
             while id.hasPrefix("/") { id.removeFirst() }
@@ -76,6 +88,7 @@ enum BearyRoute: Equatable {
         // entry 一支的 webURL，本支改 nil 不影响测试。
         case .editor: return nil
         case .plus: return nil
+        case .capture: return nil
         // 可见性已删：/beary/d/<id> 分享链已死（自 2026-12-05 起 301 到 /app 宣传页），
         // 不再拼出可分享的公开链接。
         case .entry: return nil

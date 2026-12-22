@@ -129,10 +129,10 @@ struct BearyWidgetHistoryEntry: Codable, Equatable {
 enum BearyWidgetShared {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     static let snapshotFileName = "beary-widget-snapshot.json"
-    // v4（2026-12-20 连写降次要）：新增 longestStreak。旧版快照
-    // 读到即丢弃，升级后小组件先占位、App 首次写盘后恢复，不残留
-    // 旧版含摘录／篇数的缓存渲染。
-    static let snapshotVersion = 4
+    // v6（2026-12-22 直达编辑器）：删草稿数字段（角标
+    // 已砍）。旧版快照读到即丢弃，升级后小组件先占位、App
+    // 首次写盘后恢复，不残留旧版缓存渲染。
+    static let snapshotVersion = 6
     /// 缩略图文件名前缀（清理时只删此前缀的 .jpg，不碰容器内其他文件）。
     static let thumbnailPrefix = "widget-thumb-"
 

@@ -168,6 +168,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 // 标记若在锁定时才写下、回前台消费已错过，解锁时补消费
                 //（此时已解锁，落点直开编辑器；无标记时为空操作）。
                 self?.consumeQuickWriteRequest()
+                self?.consumeCaptureRequest()
+                // 解锁后排空捕捉队列：锁着时分享进来的件此时建篇，
+                // 角标与小组件随排空广播刷新。
+                self?.drainCaptureQueue()
             }
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
@@ -224,6 +228,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             }
             // 控制中心／快捷指令冷启动：消费意图留下的请求标记。
             consumeQuickWriteRequest()
+            consumeCaptureRequest()
+            drainCaptureQueue()
         }
         // 意图在 App 进程内运行时（快捷指令／Siri）即时消费标记；
         // 扩展进程（控制中心）靠 sceneDidBecomeActive 消费兜底。
@@ -237,6 +243,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             guard UIApplication.shared.applicationState == .active else { return }
             self?.consumeQuickWriteRequest()
         }
+        // 捕捉意图（语音／照片／预填）同口径：同进程广播即时
+        // 消费，扩展进程靠 Darwin 唤醒＋回前台兜底。
+        NotificationCenter.default.addObserver(forName: BearyCaptureRequest.didMarkNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.consumeCaptureRequest()
+        }
+        BearyCaptureRequest.startObservingDarwin { [weak self] in
+            guard UIApplication.shared.applicationState == .active else { return }
+            self?.consumeCaptureRequest()
+        }
     }
 
     /// 消费 AppIntent 留下的快速记录标记，走既有深链落点
@@ -246,6 +261,31 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         guard let chrome = window?.rootViewController as? BearyChromeViewController,
               let url = URL(string: "beary://editor"),
               BearyQuickWriteRequest.consumeIfFresh() else { return }
+        _ = chrome.handleDeepLink(url: url)
+    }
+
+    /// 消费捕捉意图标记，走深链落点（锁未解时排队等解锁）。
+    private func consumeCaptureRequest() {
+        guard let chrome = window?.rootViewController as? BearyChromeViewController,
+              let mode = BearyCaptureRequest.consumeIfFresh() else { return }
+        let urlString = "beary://capture/\(mode.rawValue)"
+        guard let url = URL(string: urlString) else { return }
+        _ = chrome.handleDeepLink(url: url)
+    }
+
+    /// 分享／文字意图队列件：打开／回前台／解锁后预填进编辑器
+    /// （分享扩展官方不能打开宿主 App，下次打开自动进编辑器是
+    /// 审核最稳落点）。锁未解不排，解锁钩子补跑；已有编辑器
+    /// 在栈时只排空建草稿，不打断正在写的内容。
+    private func drainCaptureQueue() {
+        guard !BearyAppLockManager.shared.isLocked else { return }
+        guard BearyCaptureQueue.pendingCount() > 0 else { return }
+        guard let chrome = window?.rootViewController as? BearyChromeViewController,
+              !chrome.isComposerPresented(),
+              let url = URL(string: "beary://capture/prefill") else {
+            BearyCaptureDraft.drain()
+            return
+        }
         _ = chrome.handleDeepLink(url: url)
     }
 
@@ -276,8 +316,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 进程写下，延迟再消费一次兜底；已消费时第二次读不到
         // 标记，无副作用。
         consumeQuickWriteRequest()
+        consumeCaptureRequest()
+        // 分享／快捷指令攒下的捕捉件回前台排空进草稿箱；App 锁
+        // 未解时不排（建草稿不露内容，草稿数等解锁后一起走）。
+        drainCaptureQueue()
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.consumeQuickWriteRequest()
+            self?.consumeCaptureRequest()
         }
         // 圣诞帽：节日期间图标自动戴帽、过后自动摘（只在需切换时调）。
         BearyChristmasHat.applyIconIfNeeded()
@@ -943,6 +988,8 @@ final class BearyChromeViewController: UIViewController {
     var startupMeWorkItem: DispatchWorkItem?
     /// P1-1：写入口已在等 /me 回包时不再重复排队等（等的过程中再点写入口直接返回）。
     var composerMeWaitPending = false
+    /// 直达编辑器初始态（voice／photo）等 /me 回包时暂存，补开时带上。
+    var pendingCaptureAction: String?
     /// 深链／通知落点排队（冷启动锁未解或 modal 在栈时）：FIFO 队列
     /// 上限 5 条，连点多条通知不互相顶掉（R3-03-P2-01）；解锁后或
     /// modal 关闭后由 flushPendingDeepLink 逐个执行。
@@ -983,6 +1030,7 @@ final class BearyChromeViewController: UIViewController {
         case .entry(let entryId): self.gotoEntry(entryId: entryId)
         case .trash: self.presentTrash()
         case .plus: self.presentPlusPage()
+        case .capture(let mode): self.presentCapture(mode: mode)
         }
     })
     // 状态栏：批一跟随系统深浅（原桥的 setStatusBarStyle 由 preferredStatusBarStyle 接管；
@@ -1541,5 +1589,40 @@ struct BearyAppShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "local_notifications.action.write",
             systemImageName: "square.and.pencil")
+        AppShortcut(
+            intent: BearyCaptureTextIntent(),
+            phrases: ["Capture a note in \(.applicationName)"],
+            shortTitle: "capture.intent.text.title",
+            systemImageName: "square.and.pencil")
+        AppShortcut(
+            intent: BearyCaptureVoiceIntent(),
+            phrases: ["Voice capture in \(.applicationName)"],
+            shortTitle: "capture.intent.voice.title",
+            systemImageName: "mic")
+        AppShortcut(
+            intent: BearyCapturePhotoIntent(),
+            phrases: ["Photo capture in \(.applicationName)"],
+            shortTitle: "capture.intent.photo.title",
+            systemImageName: "camera")
+    }
+}
+
+
+// MARK: - 直达编辑器落点（2026-12-22 Li 定，不画新界面）
+
+extension BearyChromeViewController {
+    /// 小组件／锁屏／控制中心／快捷指令点按直达编辑器：
+    /// text 键盘弹起、voice 录音态、photo 选图态；
+    /// prefill 把分享／文字意图队列件预填进编辑器确认保存。
+    /// 游客可用、不走 Plus 门；锁未解时深链排队等解锁。
+    func presentCapture(mode: String) {
+        if mode == "prefill" {
+            BearyCaptureDraft.drainPrefill { [weak self] draft in
+                guard let self = self, let draft = draft else { return }
+                self.presentComposer(openingDraft: draft)
+            }
+            return
+        }
+        presentComposer(captureAction: mode)
     }
 }

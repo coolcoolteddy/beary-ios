@@ -1009,6 +1009,18 @@ extension BearyComposerViewController {
     /// 「开始录音」才起录；不再选「录音／从文件导入」，音频文件
     /// 从文件入口上传。发布中不接新录音；录音中不再接第二段；
     /// 已有录音时不再接第二段（toast 说明，不静默替换）。
+    /// 直达编辑器初始态（小组件／控制中心／快捷指令）：
+    /// voice 进录音态、photo 进选图态、其余键盘弹起可写。
+    /// 复用工具栏同款入口，权限与上限口径与手动点按一致。
+    func performCaptureAction(_ action: String) {
+        loadViewIfNeeded()
+        switch action {
+        case "voice": didTapVoice()
+        case "photo": didTapAddImage()
+        default: textView.becomeFirstResponder()
+        }
+    }
+
     @objc func didTapVoice() {
         if isPublishing {
             showToast(message: NSLocalizedString(isEditMode ? "composer.voice.save_in_progress" : "composer.voice.publish_in_progress", comment: ""))

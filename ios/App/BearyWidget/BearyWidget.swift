@@ -53,8 +53,11 @@ struct BearyWidgetBundle: WidgetBundle {
     init() { BearyWidgetLanguage.installIfNeeded() }
     var body: some Widget {
         BearyWidget()
+        BearyCaptureWidget()
         if #available(iOS 18.0, *) {
             BearyQuickWriteControl()
+            BearyCaptureVoiceControl()
+            BearyCapturePhotoControl()
         }
     }
 }
@@ -786,5 +789,192 @@ private extension View {
                 background(Color(BearyColors.bg))
             }
         }
+    }
+}
+
+// MARK: - 捕捉小组件（2026-12-22 第一批 1/3）
+
+/// 桌面小／中号＋锁屏三档：文字／语音／照片点按直达编辑器
+/// 对应态。免费、游客可用（不读 Plus
+/// 门）；App 锁遮蔽时只显锁定占位，不露内容。图标为官方手绘原图（icon_edit／icon_mic／
+/// icon_camera，与 App 内同义同形）。
+struct BearyCaptureWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "BearyCaptureWidget",
+                            provider: BearyWidgetProvider()) { entry in
+            BearyCaptureWidgetView(entry: entry)
+        }
+        .configurationDisplayName(
+            LocalizedStringResource("capture.widget.name"))
+        .description(Text(NSLocalizedString(
+            "capture.widget.description", comment: "")))
+        .supportedFamilies([.systemSmall, .systemMedium,
+                            .accessoryCircular, .accessoryRectangular,
+                            .accessoryInline])
+    }
+}
+
+struct BearyCaptureWidgetView: View {
+    var entry: BearyWidgetTimelineEntry
+    @Environment(\.widgetFamily) private var family
+
+    private var isLocked: Bool {
+        entry.snapshot?.isAppLockRedacted(at: entry.date) ?? false
+    }
+
+    var body: some View {
+        Group {
+            switch family {
+            case .accessoryCircular:
+                circularView
+            case .accessoryRectangular:
+                rectangularView
+            case .accessoryInline:
+                inlineView
+            case .systemMedium:
+                systemView(medium: true)
+            default:
+                systemView(medium: false)
+            }
+        }
+        .monospacedDigit()
+        .bearyWidgetBackground()
+    }
+
+    // MARK: 桌面
+
+    private func systemView(medium: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(NSLocalizedString("capture.widget.name", comment: ""))
+                    .font(Font.subheadline.monospacedDigit())
+                    .fontWeight(.bold)
+                    .foregroundColor(Color(BearyColors.ink))
+                Spacer()
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                captureLink(mode: "text", icon: "icon_edit",
+                            titleKey: "capture.mode.text")
+                captureLink(mode: "voice", icon: "icon_mic",
+                            titleKey: "capture.mode.voice")
+                captureLink(mode: "photo", icon: "icon_camera",
+                            titleKey: "capture.mode.photo")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+    }
+
+    private func captureLink(mode: String, icon: String,
+                             titleKey: String) -> some View {
+        Link(destination: URL(string: "beary://capture/\(mode)")!) {
+            VStack(spacing: 6) {
+                Image(icon)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 26, height: 26)
+                    .foregroundColor(Color(BearyColors.ink))
+                Text(NSLocalizedString(titleKey, comment: ""))
+                    .font(Font.caption.monospacedDigit())
+                    .fontWeight(.semibold)
+                    .foregroundColor(Color(BearyColors.ink))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .background(Color(BearyColors.surface1))
+            .clipShape(RoundedRectangle(cornerRadius: BearyCorners.single))
+        }
+        .accessibilityLabel(NSLocalizedString(titleKey, comment: ""))
+    }
+
+    // MARK: 锁屏
+
+    private var circularView: some View {
+        ZStack {
+            AccessoryWidgetBackground()
+            VStack(spacing: 1) {
+                Image("icon_edit")
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 22, height: 22)
+            }
+        }
+        .widgetURL(URL(string: "beary://capture/text"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(circularAccessibilityLabel)
+    }
+
+    private var circularAccessibilityLabel: String {
+        NSLocalizedString("capture.widget.name", comment: "")
+    }
+
+    private var rectangularView: some View {
+        // 锁屏 accessory 不支持多 Link 分发：整块一个落点直达
+        // 编辑器键盘态，图标行只作示意。
+        HStack(spacing: 14) {
+            accessoryIcon("icon_edit")
+            accessoryIcon("icon_mic")
+            accessoryIcon("icon_camera")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .widgetURL(URL(string: "beary://capture/text"))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(circularAccessibilityLabel)
+    }
+
+    private func accessoryIcon(_ icon: String, size: CGFloat = 26) -> some View {
+        Image(icon)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+
+    private var inlineView: some View {
+        Text(inlineText)
+            .widgetURL(URL(string: "beary://capture/text"))
+    }
+
+    private var inlineText: String {
+        if isLocked {
+            return NSLocalizedString("app_lock.locked", comment: "")
+        }
+        return NSLocalizedString("capture.widget.name", comment: "")
+    }
+}
+
+/// 控制中心／锁屏／操作按钮捕捉控件（iOS 18 起，系统只认
+/// SF Symbol 模板）：语音与照片打开 App 直达编辑器对应态。
+@available(iOS 18.0, *)
+struct BearyCaptureVoiceControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "BearyCaptureVoiceControl") {
+            ControlWidgetButton(action: BearyCaptureVoiceIntent()) {
+                Label(NSLocalizedString("capture.intent.voice.title", comment: ""),
+                      systemImage: "mic")
+            }
+        }
+        .displayName(LocalizedStringResource("capture.intent.voice.title"))
+        .description(LocalizedStringResource("capture.intent.voice.description"))
+    }
+}
+
+@available(iOS 18.0, *)
+struct BearyCapturePhotoControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "BearyCapturePhotoControl") {
+            ControlWidgetButton(action: BearyCapturePhotoIntent()) {
+                Label(NSLocalizedString("capture.intent.photo.title", comment: ""),
+                      systemImage: "camera")
+            }
+        }
+        .displayName(LocalizedStringResource("capture.intent.photo.title"))
+        .description(LocalizedStringResource("capture.intent.photo.description"))
     }
 }
