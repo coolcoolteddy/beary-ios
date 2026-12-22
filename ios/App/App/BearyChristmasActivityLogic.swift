@@ -2,11 +2,10 @@ import Foundation
 
 /// 圣诞活动纯逻辑（2026-12-22 Li 定）：只要点进活动页就给 1 币，
 /// 按每个北京时间自然日首次进入给 1 币防刷，同日再进不给。
-/// 活动期 12月24–28日，1 币开 1 次礼盒；前 4 次四款节日动态
+/// 活动期 12月22–28日，1 币开 1 次礼盒；前 4 次四款节日动态
 /// 表情保证不重复（顺序等概率随机），累计进入 4 天开满 4 次必
 /// 集齐得 7 天 Plus；第 5 次必为重复款（四款等概率），再换
-/// 1 天，最多 8 天。不要求连续，错过 1 天仍可集齐，错过 2 天
-/// 集不齐，不补签。集齐后 2027年1月4日前登录领取。
+/// 1 天，最多 8 天。不要求连续，不补签。集齐后 2027年1月4日前登录领取。
 /// 本文件只放可单测的判定与状态推进，不碰 UIKit 与网络；
 /// 进度存本机（游客零外联），服务端只在领取时发天数并防重复。
 enum BearyChristmasActivityLogic {
@@ -14,14 +13,14 @@ enum BearyChristmasActivityLogic {
     static let maxCoins = 5
     static let maxBoxes = 5
 
-    /// 活动日（北京时间）：2026-12-24 至 2026-12-28。
+    /// 活动日（北京时间）：2026-12-22 至 2026-12-28。
     static func isActivityDay(year: Int, month: Int, day: Int) -> Bool {
-        year == 2026 && month == 12 && (24...28).contains(day)
+        year == 2026 && month == 12 && (22...28).contains(day)
     }
 
     /// 领取截止（北京时间 2027-01-04 23:59 前，含当日）。
     static func isClaimDay(year: Int, month: Int, day: Int) -> Bool {
-        if year == 2026 && month == 12 && day >= 24 { return true }
+        if year == 2026 && month == 12 && day >= 22 { return true }
         return year == 2027 && month == 1 && day <= 4
     }
 
@@ -30,6 +29,7 @@ enum BearyChristmasActivityLogic {
     /// 邀请本身不复活）。
     static func shouldShowEntry(year: Int, month: Int, day: Int,
                                 openedCount: Int, claimed: Bool) -> Bool {
+        if claimed { return false }
         if isActivityDay(year: year, month: month, day: day) { return true }
         return isClaimDay(year: year, month: month, day: day)
             && openedCount >= 4 && !claimed
