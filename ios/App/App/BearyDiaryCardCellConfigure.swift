@@ -378,24 +378,9 @@ extension BearyDiaryCardCell {
                                kind: .text, fractions: titleRows + bodyRows,
                                titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区逐图产区域：图间空隙不产泡泡（整块 frame 会把空隙
-        // 连上，Li 2026-12-21 截图指出）；不加载原图。
-        if !inlineGridView.isHidden {
-            for (index, frame) in inlineGridView.tileFrames().enumerated() {
-                rects.append(.init(rect: inlineGridView.convert(frame, to: lockBlurView),
-                                   kind: .image, seed: seed &+ 202 &+ UInt64(index * 37)))
-            }
-        } else if !imagesScrollView.isHidden {
-            let slots = imageSlots.enumerated().filter { !$0.element.isHidden }
-            if slots.isEmpty, let imageFrame = frameInFoam(imagesScrollView) {
-                rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
-            }
-            for (index, slot) in slots {
-                if let frame = frameInFoam(slot) {
-                    rects.append(.init(rect: frame, kind: .image,
-                                       seed: seed &+ 202 &+ UInt64(index * 37)))
-                }
-            }
+        // 图片区：九宫格／图片条实际 frame（贴图片区，不撑满），不加载原图。
+        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(imagesScrollView) {
+            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
         }
         // 地址／天气／标签小片：短档一截，绝不一整排。
         if let footFrame = frameInFoam(locationStack) {
