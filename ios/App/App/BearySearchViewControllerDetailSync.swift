@@ -42,12 +42,7 @@ extension BearySearchViewController {
         // 本地优先：搜索结果只有自己的日记；可见性翻转不换组，
         // 本篇仍属「我的」组（只在已有本篇时才动，不把没搜到的篇插进结果）。
         if let current = data.mine?.first(where: { $0.id == entryId }) {
-            let isMine = current.authorId != nil && current.authorId == SessionManager.shared.currentUser?.id
-            if isMine {
-                data.mine = insertSearchEntrySorted(current, into: data.mine ?? [])
-            } else {
-                data.mine?.removeAll { $0.id == entryId }
-            }
+            data.mine = insertSearchEntrySorted(current, into: data.mine ?? [])
         }
         lastRenderedData = data
         renderResults(data: data, query: query)

@@ -792,7 +792,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 与只留本机同走本地路，但不置 deviceOnly 标记——游客篇将来登录
     /// 合并时不应被当成只留在这台手机。
     var isGuestLocalEdit: Bool {
-        editingEntry?.authorId == SessionManager.localAccountId && !SessionManager.shared.isLoggedIn
+        editingEntry != nil && !SessionManager.shared.isLoggedIn
     }
     /// 待同步篇编辑（媒体迁移片3／4）：条目只在本机、尚未被
     /// 同步路拉回确认（localOrigin）。保存只走本地／

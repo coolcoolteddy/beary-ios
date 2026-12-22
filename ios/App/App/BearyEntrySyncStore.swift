@@ -1781,6 +1781,7 @@ enum BearyEntrySyncStore {
             return saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries)
         }
         var copy = entry
+        copy.isMine = true
         copy.localOrigin = true
         // 显示版已是本地编辑版却没基线（老分叉）：不把本地版指纹
         // 冒充基线，留空走无基线默认本地胜、合并时再补记。
@@ -3517,7 +3518,11 @@ enum BearyTrashSyncStore {
             BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
             if decoded.items.isEmpty { return nil }
         }
-        return decoded.items
+        return decoded.items.map { item in
+            var item = item
+            item.entrySnapshot?.isMine = true
+            return item
+        }
     }
 
     /// 读整桶：命中返回数组（含空数组），缺失/损坏返回 nil（调用方走网络）。

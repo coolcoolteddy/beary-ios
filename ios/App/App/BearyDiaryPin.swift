@@ -124,10 +124,7 @@ enum BearyDiaryPin {
 
     /// 置顶落盘的账号桶：游客本地篇 -1，其余当前账号（未登录回落 -1）。
     static func pinAccountId(for entry: Entry) -> Int {
-        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
-            return SessionManager.localAccountId
-        }
-        return SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        SessionManager.localAccountId
     }
 
     /// 跨 id 同一篇判定（clientReq 版与 lan-/dav- 版并存时 id 去重失效）：

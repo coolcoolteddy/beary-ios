@@ -203,7 +203,7 @@ final class BearyImagePrefetcher {
         for entry in entries[start..<min(entries.count, start + budget.maxEntries)] {
             if items.count >= budget.maxURLs { break }
             if entry.placeholder == true { continue }
-            let mine = entry.isMine == true || (viewerId != nil && entry.authorId == viewerId)
+            let mine = entry.isMine == true || entry.authorId == SessionManager.localAccountId || (viewerId != nil && entry.authorId == viewerId)
             if entry.isPublic != true && !mine { continue }
             guard let keys = entry.images else { continue }
             for key in keys.prefix(budget.maxThumbsPerEntry) {

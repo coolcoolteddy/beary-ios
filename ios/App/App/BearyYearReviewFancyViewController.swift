@@ -436,12 +436,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let yearEntries = BearyProfilePersonalLogic.yearEntries(
             entries: reportEntries, year: targetYear, calendar: reviewCalendar)
         guard !yearEntries.isEmpty else { return }
-        let accountKey: String
-        if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
-            accountKey = "author:\(authorId)"
-        } else {
-            accountKey = "own:unknown"
-        }
+        let accountKey = "local"
         let data = AnnualReportData(entries: reportEntries, year: targetYear)
         let report = BearyAnnualReportViewController(data: data, entries: reportEntries, accountKey: accountKey)
         report.modalPresentationStyle = .fullScreen
@@ -933,12 +928,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         }
         wordprintWatchdog = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: watchdog)
-        let accountKey: String
-        if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
-            accountKey = "author:\(authorId)"
-        } else {
-            accountKey = "own:unknown"
-        }
+        let accountKey = "local"
         let data = FancyYearData(entries: filteredEntries, year: year)
         BearyProfilePersonalLogic.wordprintAsync(
             accountKey: accountKey,

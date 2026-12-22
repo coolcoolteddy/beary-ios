@@ -988,10 +988,7 @@ extension BearyComposerViewController {
         let quoteEntryId = quote.entryId
         if let localQuote = localQuoteEntry(quoteId: quoteEntryId),
            localQuote.content != nil {
-            let viewerId = SessionManager.shared.currentUser?.id
-            let viewerIsAuthor = localQuote.isMine == true
-                || (localQuote.authorId != nil && viewerId != nil && localQuote.authorId == viewerId)
-            if localQuote.placeholder == true || (!viewerIsAuthor && localQuote.isPublic != true) {
+            if localQuote.placeholder == true {
                 applyRestoredQuoteUnavailable(currentQuote: quote, fetched: localQuote)
             } else {
                 applyRestoredQuoteVerified(currentQuote: quote, fetched: localQuote)
