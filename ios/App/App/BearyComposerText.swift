@@ -159,6 +159,10 @@ extension BearyComposerViewController {
         scheduleAccountingRefresh()
         // 审计第 26 项：正文变化递增编辑版本（标题分支已由 headlineDidChange 递增）。
         editorEditVersion += 1
+        // 实时编辑：组词中不上送半成品，提交后整词过去。
+        if !applyingRemoteText, textView.markedTextRange == nil {
+            realtimeSession?.localTextChanged(textView.text ?? "", cursorUTF16: textView.selectedRange.location)
+        }
         updateCountLabel()
         updatePublishState()
         scheduleDraftSave()

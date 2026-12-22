@@ -444,6 +444,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 靠本旗标区分，后者不复活原 quoteId。
     var editQuoteClearedByUser = false
     var isEditMode: Bool { editingEntry != nil }
+    /// 实时编辑会话（轻版，排 154 之后）：上锁/暗格不启动。
+    var realtimeSession: BearyRealtimeEditorSession?
+    var realtimeBanner: UILabel?
+    var applyingRemoteText = false
     /// 快照恢复进编辑器：详情快照预览点「恢复到编辑器」时由容器置入；
     /// setupEditContent 首次回填后以快照文字（标题＋正文）覆盖回填，
     /// 原文仍以 editingEntry 为准——脏检查据此认作已改动，保存走正常 PUT
@@ -1630,6 +1634,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
+            realtimeSession?.stop()
+            realtimeSession = nil
             reanchorToolbarForDismiss()
             // GIF 覆盖层：页面真走时停播（被 modal 盖住时不停）。
             bodyGIFOverlay.setVisible(false)
@@ -1662,6 +1668,75 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         view.layoutIfNeeded()
     }
 
+
+    // MARK: - 实时编辑（轻版）
+    func startRealtimeEditorIfEligible() {
+        guard realtimeSession == nil else { return }
+        // 上锁/暗格不参与，连发现流量都没有。
+        if let entry = editingEntry, !entry.isContentVisible { return }
+        guard let diaryKey = editingEntry?.id ?? currentDraftId, !diaryKey.isEmpty else { return }
+        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: textView.text ?? "")
+        realtimeSession = session
+        session.onStateChange = { [weak self] state in
+            self?.updateRealtimeBanner(state)
+        }
+        session.onRemoteText = { [weak self] text in
+            guard let self, self.textView.markedTextRange == nil else { return }
+            let cursor = self.textView.selectedRange
+            self.applyingRemoteText = true
+            self.textView.text = text
+            let location = min(cursor.location, (text as NSString).length)
+            self.textView.selectedRange = NSRange(location: location, length: 0)
+            self.applyingRemoteText = false
+            self.editorEditVersion += 1
+            self.scheduleDraftSave()
+        }
+        session.onRemoteCursor = { [weak self] _ in
+            // 对方光标锚点已定位，v1 只收状态不画光标旗。
+            _ = self
+        }
+        session.start()
+    }
+
+    func updateRealtimeBanner(_ state: BearyRealtimeState) {
+        let text: String?
+        switch state {
+        case .idle, .disconnected:
+            text = nil
+        case .connecting(let name):
+            text = String(format: NSLocalizedString("realtime.connecting", comment: ""), name)
+        case .live(let name):
+            text = String(format: NSLocalizedString("realtime.live", comment: ""), name)
+        }
+        guard let text else {
+            realtimeBanner?.isHidden = true
+            return
+        }
+        let banner: UILabel
+        if let existing = realtimeBanner {
+            banner = existing
+        } else {
+            banner = UILabel()
+            banner.font = BearyDynamicType.captionFont()
+            banner.textColor = .secondaryLabel
+            banner.backgroundColor = .secondarySystemBackground
+            banner.layer.cornerRadius = 999
+            banner.layer.masksToBounds = true
+            banner.textAlignment = .center
+            banner.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(banner)
+            NSLayoutConstraint.activate([
+                banner.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+                banner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                banner.heightAnchor.constraint(equalToConstant: 28),
+                banner.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+            ])
+            realtimeBanner = banner
+        }
+        banner.text = "  " + text + "  "
+        banner.isHidden = false
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         composerDidAppear = true
@@ -1676,6 +1751,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         userActivity = activity
         activity.becomeCurrent()
         maybePresentEditCheckpointPrompt()
+        startRealtimeEditorIfEligible()
         BearyLog.debug(tag: "Diag", message: "composer-viewDidAppear")
         // 打开即聚焦正文：编辑器唯一目的就是写，首屏就绪后直接可打字；只做一次，
         // 从选图/弹窗回来不抢焦点；有草稿时光标置末尾，接着写。

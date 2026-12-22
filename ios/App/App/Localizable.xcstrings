@@ -19,4 +19,6 @@
 "capture.share.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Edit in Beary"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"在 Beary 里编辑"}}}},
 "capture.share.unsupported":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"This cannot be captured yet. Try text, a link, or a photo."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"这类内容还收不进来，换文字、链接或照片试试。"}}}},
 "capture.widget.description":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Text, voice, or a photo straight into the editor."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"文字、语音、照片直达编辑器。"}}}},
-"capture.widget.name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Quick capture"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快速捕捉"}}}}},"version":"1.0"}
+"capture.widget.name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Quick capture"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快速捕捉"}}}},
+"realtime.connecting":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Connecting to %@'s editor"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在连接到 %@ 的编辑器"}}}},
+"realtime.live":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Editing live with %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"与 %@ 实时编辑中"}}}}},"version":"1.0"}
