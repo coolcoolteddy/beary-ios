@@ -2,14 +2,14 @@ import UIKit
 
 // audit batch3 H: chrome geometry single source (unchanged values)
 enum BearyChromeMetrics {
-    static let bottomBarWidth: CGFloat = 252
+    static let bottomBarWidth: CGFloat = 348
     /// 雪帽内缩：雪堆贴栏框（外框）顶（Li 2026-12-19 定雪在
     /// 外面那个框上），但雪宽须收进可见胶囊顶弧内——内缩 4
     /// 时雪宽 244、两端超出胶囊（约 200 宽）弧度悬空（Li
     /// 2026-12-19 指两边悬空）。内缩 36 后雪宽 180，两端在
     /// 胶囊中心 ±90，落在顶弧上段（弧半径约 29、该处弧面
     /// 下降约 7），垂边顺弧收尾贴合，不悬空不垂出。
-    static let bottomBarSnowInset: CGFloat = 36
+    static let bottomBarSnowInset: CGFloat = 62
     /// 系统胶囊在栏框内的上下内缩约 11（2026-12-19 模拟器像素
     /// 量）：栏框比胶囊高 2×11，定位一律按胶囊算、框只作容器。
     static let bottomBarCapsuleInset: CGFloat = 11
@@ -1724,7 +1724,7 @@ extension BearyChromeViewController {
         case .memory: memoryVC?.applyHeaderTopInset(visible: false)
         case .me: profileVC?.applyHeaderTopInset(visible: false)
         case .search: searchVC?.applyHeaderTopInset(visible: false)
-        case .user: break // 占位页无滚动视图，不发内边距。
+        case .today, .user: break // 今天页编辑器自带顶栏、占位页无滚动视图，不发内边距。
         }
     }
 
@@ -1790,6 +1790,7 @@ extension BearyChromeViewController {
         topmostViewController().present(vc, animated: BearyMotion.animated(true))
     }
 
+    @objc func didTapToday() { navigator.goTab("today") }
     @objc func didTapTimeline() { navigator.goTab("timeline") }
     @objc func didTapMe() { navigator.goTab("me") }
     /// 悬浮写日记钮：点按直接开编辑器（音效＋presentComposer 内含登录门），

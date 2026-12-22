@@ -14,10 +14,11 @@ extension BearyChromeViewController {
     /// 选中态初值时间线，之后由 updateTabSelection 与 currentPage 同步。
     func buildBottomTabBar() -> UITabBar {
         let names = [
+            NSLocalizedString("today.tab", comment: ""),
             NSLocalizedString("memory.tab.timeline", comment: ""),
             NSLocalizedString("memory.tab.review", comment: ""),
         ]
-        let specs = (0..<2).map { index in
+        let specs = (0..<3).map { index in
             let pair = tabOutlineIcons[index]
             return BearyBottomTabBar.ItemSpec(
                 outline: outlineIcon(index: index),
@@ -44,7 +45,7 @@ extension BearyChromeViewController {
     /// 深浅切换重烘未选图标灰（选中墨色走动态色自动跟随）。
     func refreshBottomTabIcons() {
         guard let items = bottomTabBar?.items else { return }
-        for (index, item) in items.enumerated() where index < 2 {
+        for (index, item) in items.enumerated() where index < 3 {
             item.image = BearyBottomTabBar.paddedIcon(outlineIcon(index: index))
         }
     }
@@ -57,7 +58,8 @@ extension BearyChromeViewController {
         guard let tabBar = bottomTabBar, let items = tabBar.items else { return }
         let target: UITabBarItem?
         switch currentPage {
-        case .timeline: target = items.first
+        case .today: target = items.first
+        case .timeline: target = items.count > 1 ? items[1] : nil
         case .me: target = items.last
         default: target = nil
         }
@@ -83,16 +85,18 @@ extension BearyChromeViewController: UITabBarDelegate {
     /// 自带回顶／刷新分支）；振动口径不变：切换 selection、
     /// 重拍 press，不叠震。
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
-        let isRetap = (item.tag == 0 && currentPage == .timeline)
-            || (item.tag == 1 && currentPage == .me)
+        let isRetap = (item.tag == 0 && currentPage == .today)
+            || (item.tag == 1 && currentPage == .timeline)
+            || (item.tag == 2 && currentPage == .me)
         if isRetap {
             BearyHaptics.press()
         } else {
             BearyHaptics.selection()
         }
         switch item.tag {
-        case 0: didTapTimeline()
-        case 1: didTapMe()
+        case 0: didTapToday()
+        case 1: didTapTimeline()
+        case 2: didTapMe()
         default: break
         }
         // 点按时 UIKit 已先把被点 item 设为 selected；导航若被拦

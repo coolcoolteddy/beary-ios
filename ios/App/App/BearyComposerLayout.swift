@@ -283,7 +283,12 @@ extension BearyComposerViewController {
         ])
         // 顶栏标题靠左：新日记/编辑日记两态，17 semibold 固定容器封顶，
         // 墨色；单行截断，抗压低于右组钮（大字号/窄屏先截标题不挤钮）。
-        topTitleLabel.text = NSLocalizedString(isEditMode ? "composer.title.edit" : "composer.title.new", comment: "")
+        topTitleLabel.text = NSLocalizedString(todayMode ? "today.tab" : (isEditMode ? "composer.title.edit" : "composer.title.new"), comment: "")
+        if todayMode {
+            // 今天页无返回/草稿箱入口：保存胶囊保留作手动保存，自动保存同路。
+            cancelButton.isHidden = true
+            draftPillButton.isHidden = true
+        }
         topTitleLabel.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17, weight: .semibold)) // beary-lint: allow
         topTitleLabel.textColor = BearyColors.ink
         topTitleLabel.numberOfLines = 1

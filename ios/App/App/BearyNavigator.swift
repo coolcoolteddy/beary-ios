@@ -8,6 +8,7 @@ import Foundation
 
 enum BearyRoute: Equatable {
     case home
+    case today
     case timeline
     case memory
     case profile
@@ -31,6 +32,7 @@ enum BearyRoute: Equatable {
             if url.host == "editor" { return .editor }
             if url.host == "plus" { return .plus }
             if url.host == "timeline" { return .timeline }
+            if url.host == "today" { return .today }
             guard url.host == "d" else { return nil }
             var id = url.path
             while id.hasPrefix("/") { id.removeFirst() }
@@ -62,6 +64,7 @@ enum BearyRoute: Equatable {
     var webURL: URL? {
         switch self {
         case .home: return URL(string: "https://teddyhn.com/beary")
+        case .today: return nil
         case .timeline: return URL(string: "https://teddyhn.com/beary/timeline")
         // 记忆页无网页路由（底栏 tab 页，与编辑器同口径）。
         case .memory: return nil
@@ -93,6 +96,7 @@ final class BearyNavigationCoordinator {
     /// 底栏 tab（键与原网页 bnavGo 同名，批一直接映射到原生页）。
     func goTab(_ key: String) {
         switch key {
+        case "today": handler(.today)
         case "timeline": handler(.timeline)
         case "memory": handler(.memory)
         case "home": handler(.home)

@@ -232,7 +232,11 @@ extension BearyChromeViewController {
             // 不在顶部只回顶，已在顶部（offset 在顶部容差内）才触发该页已有刷新入口；
             // 同 tab 0.35s 内连点两下，第二下直接刷新（见 retapCurrentPage）。
             // 切别的 tab 仍走下方正常切换，不触发任何刷新、不重拉缓存。
-            if page == .timeline {
+            if page == .today {
+                if let today = todayVC {
+                    retapCurrentPage(.today, pageVC: today, isAtTop: today.isAtTop, isRefreshing: today.isRefreshingForRetap, scrollToTop: { today.scrollToTop() }, refresh: { today.reloadToday() })
+                }
+            } else if page == .timeline {
                 if let timeline = timelineVC {
                     // 账号隔离 9 号：刷新分支保留选中日与旧内容（与下拉刷新同口径），
                     // 不再先清空闪白；登录翻转等其他调用点仍走默认清表路径。
@@ -286,7 +290,9 @@ extension BearyChromeViewController {
         // 切页生命周期 7 号（最小化）：容器只改 isHidden，子页 appearance 回调
         // 不触发；以下三项是核实确认丢失的，在唯一切页点显式转发（已有补偿
         // 的收键盘、清错峰队列、消息显式刷新不在此重复）。
-        if previousPage == .timeline {
+        if previousPage == .today {
+            todayVC?.pageDidLeave()
+        } else if previousPage == .timeline {
             timelineVC?.pageDidLeave()
         } else if previousPage == .search {
             searchVC?.pageDidLeave()
@@ -330,6 +336,9 @@ extension BearyChromeViewController {
         applyHeaderTopInsetForPage(page)
         // 切页生命周期 7 号（最小化）：进时间线页时显式启动倒计时
         //（离页钩子在上方切离分支；其他页进页逻辑已有 showPage 各分支兜底）。
+        if page == .today {
+            todayVC?.pageDidEnter()
+        }
         if page == .timeline {
             timelineVC?.pageDidEnter()
             // 截图测试种子：导航进时间线页时补发快照——首载可能在种子文件
@@ -363,8 +372,10 @@ extension BearyChromeViewController {
         // 减动效或首亮（无离场页，含首次启动／登录后首进）直接显隐、不位移。
         let tabShift: CGFloat
         switch (previousPage, page) {
-        case (.some(.timeline), .me): tabShift = BearySpace.md
-        case (.some(.me), .timeline): tabShift = -BearySpace.md
+        case (.some(.today), .timeline), (.some(.today), .me),
+             (.some(.timeline), .me): tabShift = BearySpace.md
+        case (.some(.me), .timeline), (.some(.me), .today),
+             (.some(.timeline), .today): tabShift = -BearySpace.md
         default: tabShift = 0
         }
         let shift = view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -tabShift : tabShift
@@ -485,6 +496,7 @@ extension BearyChromeViewController {
     /// 容器页解析：时间线/记忆/我/搜索走真实现；.user 他人主页已删（审计 #4），走占位页。
     func pageView(for page: ContainerPage) -> UIViewController {
         switch page {
+        case .today: return ensureTodayVC()
         case .timeline: return ensureTimelineVC()
         case .memory: return ensureMemoryVC()
         case .me: return ensureProfileVC()
@@ -668,6 +680,24 @@ extension BearyChromeViewController {
         removal.listPage?.restore()
     }
 
+    func ensureTodayVC() -> BearyTodayViewController {
+        if let vc = todayVC { return vc }
+        let vc = BearyTodayViewController()
+        vc.onOpenEntry = { [weak self] entry in
+            self?.gotoEntryImmediately(entry: entry, source: .timeline)
+        }
+        vc.onRequireLogin = { [weak self] in self?.presentLoginGate() }
+        vc.onTodayEntrySaved = { [weak self] entryId in
+            self?.timelineVC?.invalidateStatsLine()
+            self?.timelineVC?.refreshAfterPublish(entryId: entryId)
+            self?.profileVC?.reloadProfile()
+            BearyWidgetSnapshotWriter.refresh()
+        }
+        addPageVC(vc, page: .today)
+        todayVC = vc
+        return vc
+    }
+
     func ensureTimelineVC() -> BearyTimelineViewController {
         if let vc = timelineVC { return vc }
         let vc = BearyTimelineViewController()
@@ -845,6 +875,7 @@ extension BearyChromeViewController {
         let title: String
         let message: String
         switch page {
+        case .today: title = NSLocalizedString("today.tab", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .timeline: title = NSLocalizedString("memory.tab.timeline", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")
         case .memory: title = NSLocalizedString("memory.tab.memory", comment: ""); message = NSLocalizedString("memory.empty", comment: "")
         case .me: title = NSLocalizedString("profile.me_title", comment: ""); message = NSLocalizedString("common.empty_message", comment: "")

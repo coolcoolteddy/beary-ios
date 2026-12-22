@@ -368,6 +368,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// （存草稿、清临时文件）仍先走完，才经 onCancelled/onUpdated
     /// 等回调走到 dismiss，本路由只换最后的关页动作。
     var onCloseRequest: (() -> Void)?
+    /// 今天页内嵌模式（Li 2026-12-22）：编辑器就是今天页主体，不弹键盘、
+    /// 无返回钮，输入停顿自动保存为今天的日记（见 scheduleTodayAutoSave）；
+    /// todayExtrasView（今日重点＋往年今天卡）挂内容栈末尾随正文滚。
+    var todayMode = false
+    var todayExtrasView: UIView?
+    var todayAutoSaveWorkItem: DispatchWorkItem?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
         // 先收键盘再关页面（Li 2026-12-21 定 A）：键盘还立着时
@@ -1478,6 +1484,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // （定位行下方），顺序即栈顺序（2026-11-27 Li 定：与发布后卡片顺序一致）。
         buildMetaRow()
         buildSelectedChipsRow()
+        if todayMode, let extras = todayExtrasView {
+            contentStack.addArrangedSubview(extras)
+            contentStack.setCustomSpacing(BearySpace.xxl, after: extras)
+        }
         // 第三轮审计第 5 项：打开编辑器即绑定原账号（先于 setupEditContent /
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
@@ -1680,7 +1690,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 打开即聚焦正文：编辑器唯一目的就是写，首屏就绪后直接可打字；只做一次，
         // 从选图/弹窗回来不抢焦点；有草稿时光标置末尾，接着写。
         // 与草稿恢复/图片续传无冲突：恢复在 viewDidLoad 已完成，续传是后台任务。
-        if !didAutoFocus {
+        if todayMode {
+            // 今天页打开不弹键盘：先看今天，再点正文写。
+            didAutoFocus = true
+        } else if !didAutoFocus {
             didAutoFocus = true
             if !textView.text.isEmpty {
                 // selectedRange 是 UTF-16 单位，String.count 是字素簇数：

@@ -830,11 +830,12 @@ final class BearyChromeViewController: UIViewController {
     ///（时间线是房子图标（Li 2026-12-16 定），描边版 icon_home 与
     /// 填色版 IconHomeFilled 同边界，填色即加粗，选中切换不跳变）。
     let tabOutlineIcons: [(String, String)] = [
+        ("icon_calendar", "icon_calendar"),
         ("icon_home", "icon_home"),
         ("icon_grid_four", "icon_grid_four"),
     ]
     let tabFilledIcons: [String] = [
-        "IconHomeFilled", "icon_grid_four_filled",
+        "icon_calendar", "IconHomeFilled", "icon_grid_four_filled",
     ]
     /// 同 tab 连点刷新：上一拍重拍的页、时间、上一拍是否只回了顶（未刷新）。
     /// 第二下在 0.35s 内点同 tab 时直接刷新，不等回顶动画走完（见 retapCurrentPage）。
@@ -903,11 +904,12 @@ final class BearyChromeViewController: UIViewController {
     var launchVeilLastResort: DispatchWorkItem?
     // 批一：原生页切换状态。currentPage 为 nil 表示尚未显示任何页（启动时 showPage(.timeline) 亮原生列表）。
     enum ContainerPage {
-        case timeline, memory, me, search, user
+        case today, timeline, memory, me, search, user
     }
     var currentPage: ContainerPage?
     var placeholderVCs: [ContainerPage: UIViewController] = [:]
     // 一次性补齐：新页常驻 VC 与桌面式列约束（宽 ≥821 时内容列 600 居中，与 Feed 同口径）。
+    var todayVC: BearyTodayViewController?
     var timelineVC: BearyTimelineViewController?
     var memoryVC: BearyMemoryViewController?
     var profileVC: BearyProfileViewController?
@@ -974,7 +976,8 @@ final class BearyChromeViewController: UIViewController {
     lazy var navigator = BearyNavigationCoordinator(handler: { [weak self] route in
         guard let self = self else { return }
         switch route {
-        case .home: self.showPage(.timeline)
+        case .home: self.showPage(.today)
+        case .today: self.showPage(.today)
         case .timeline: self.showPage(.timeline)
         case .memory: self.showPage(.timeline) // 记忆页入口已移除（Li 2026-12-13 定），深链落时间线；页代码保留
         case .profile: self.showPage(.me)
@@ -1077,7 +1080,7 @@ final class BearyChromeViewController: UIViewController {
         // 单桶迁移（2026-12-15）：进主界面前同步并入存量账号桶，
         // 幂等；失败源保留下次启动重试，不挡进主界面。
         _ = BearyEntrySyncStore.migrateLegacyBucketsToSingleBucket()
-        showPage(.timeline)
+        showPage(.today)
         updateStatusBarFromTrait()
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
         SessionManager.shared.onUserChanged = { [weak self] user in

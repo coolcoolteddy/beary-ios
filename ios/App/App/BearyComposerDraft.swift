@@ -256,6 +256,7 @@ extension BearyComposerViewController {
 
 
     func scheduleDraftSave() {
+        if todayMode { scheduleTodayAutoSave() }
         // 自动保存安静化（2026-12-22 Li 定）：输入期不显“保存中”，
         // 写盘慢过 400ms 才显形（见 saveDraftNow），快存全程不闪。
         // 5 秒上限：首次变脏起算，连打重置 400ms 防抖但不重置 5 秒，
@@ -1552,5 +1553,38 @@ extension BearyComposerViewController {
             cancelVideoUpload(for: item)
         }
         setVideoItem(nil)
+    }
+}
+
+// MARK: - 今天页自动保存
+
+extension BearyComposerViewController {
+
+    /// 输入停顿 2.5 秒自动保存为今天的日记：走 didTapPublish 同一路径
+    /// （新建成篇/编辑更新同一篇，媒体/天气/地点/模板口径全同），
+    /// 不另造保存逻辑。组词中/录音中/发布中/空内容不触发，下一笔输入
+    /// 重新排队；登录门等拦截仍走 didTapPublish 原口径出提示。
+    func scheduleTodayAutoSave() {
+        todayAutoSaveWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.flushTodayAutoSave()
+        }
+        todayAutoSaveWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: workItem) // beary-lint: allow
+    }
+
+    func flushTodayAutoSave() {
+        todayAutoSaveWorkItem?.cancel()
+        todayAutoSaveWorkItem = nil
+        guard todayMode, !isPublishing, !isDraftExitSaving,
+              voiceRecorder == nil, presentedViewController == nil else { return }
+        guard !trimmedContent().isEmpty || hasPublishableContent() else { return }
+        didTapPublish()
+    }
+
+    func scrollToTopForToday() {
+        scrollView.setContentOffset(
+            CGPoint(x: 0, y: -scrollView.contentInset.top),
+            animated: BearyMotion.animated(true))
     }
 }
