@@ -49,7 +49,7 @@ workflows:
         script: keychain initialize
       - name: Fetch signing files
         script: |
-          for bundle_id in com.teddyhn.beary com.teddyhn.beary.BearyWidget com.teddyhn.beary.watchkitapp com.teddyhn.beary.watchkitapp.widget; do
+          for bundle_id in com.teddyhn.beary com.teddyhn.beary.BearyWidget com.teddyhn.beary.BearyShareExtension com.teddyhn.beary.watchkitapp com.teddyhn.beary.watchkitapp.widget; do
             app-store-connect fetch-signing-files "$bundle_id" \
               --type IOS_APP_STORE \
               --create \
