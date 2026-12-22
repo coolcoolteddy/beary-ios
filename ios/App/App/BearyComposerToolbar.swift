@@ -582,7 +582,7 @@ extension BearyComposerViewController {
         locationMetaButton.bearyAddPressFeedback()
         locationMetaButton.setContentHuggingPriority(.required, for: .horizontal)
         locationMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
-        // 天气 chip：与旧 chip 行同款 pill 样式（圆角 999、surface2 底、
+        // 天气 chip：与旧 chip 行同款 pill 样式（半高圆角、surface2 底、
         // 内边距 7/12/7/12、13 号字）；点按弹选择器手动选，取数失败
         // 变重试态时点按按存的坐标重取（见 didTapWeatherChip）。
         BearyPillButton.configureDisplay(weatherChipButton)
@@ -647,7 +647,22 @@ extension BearyComposerViewController {
             // 尾字截断根因：左移 5pt 没算进帧宽、标题可用宽少 5pt）；
             // 日期/天气/标签同款左移一并补算，帧宽永不小于全文宽。
             let titleInsets = (item as? UIButton).map { $0.titleEdgeInsets.left + $0.titleEdgeInsets.right } ?? 0
-            return CGSize(width: min(maxWidth, max(minWidth, ceil(fitted.width), ceil(intrinsic.width)) + titleInsets),
+            // 日期不可截断宽按内容重算（2026-12-22 探针：帧 84、
+            // 标题可用 59 < intrinsic 68.67、需约 91.3）：图标宽＋
+            // 标题 intrinsic＋titleEdgeInsets＋contentEdgeInsets，
+            // 不受 maxWidth 封顶，地点让位截断。
+            var contentWidth: CGFloat = 0
+            if item === self.dateMetaButton {
+                let imageWidth = self.dateMetaButton.currentImage?.size.width ?? 0
+                let titleWidth = ceil(self.dateMetaButton.titleLabel?.intrinsicContentSize.width ?? 0)
+                let insets = self.dateMetaButton.contentEdgeInsets
+                contentWidth = imageWidth + titleWidth + titleInsets + insets.left + insets.right
+            }
+            let naturalWidth = max(minWidth, ceil(fitted.width), ceil(intrinsic.width)) + titleInsets
+            let width = item === self.dateMetaButton
+                ? max(naturalWidth, ceil(contentWidth))
+                : min(maxWidth, naturalWidth)
+            return CGSize(width: width,
                           height: max(32, ceil(fitted.height), ceil(intrinsic.height))) // beary-lint: allow（chip 最小高 32 同值）
         }
         metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
