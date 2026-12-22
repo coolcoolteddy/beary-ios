@@ -136,8 +136,18 @@ enum BearyCommentMigration {
         BearyAPI.shared.fetchDiaryNotes(entryId: entryId) { result in
             DispatchQueue.main.async {
                 switch result {
-                case .failure:
-                    completion(false)
+                case .failure(let error):
+                    // 本地优先新篇从未上服务端（localOrigin 非 true 也
+                    // 触发迁移）：服务端无此篇回 404，等于无旧评论，
+                    // 标迁完收口，不亮加载失败。401/403/网络照旧失败重试。
+                    if case .notFound = error {
+                        BearyProfileAssetsStore.markCommentEntryMigrated(
+                            entryId: entryId, accountId: accountId)
+                        onLegacy([])
+                        completion(true)
+                    } else {
+                        completion(false)
+                    }
                 case .success(let resp):
                     let notes = resp.notes ?? []
                     onLegacy(notes)
