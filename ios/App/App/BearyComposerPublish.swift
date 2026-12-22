@@ -995,6 +995,7 @@ extension BearyComposerViewController {
                     BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
                     BearyTranscriptStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
                 }
+                BearySongStore.adoptPending(toEntryId: entryId)
                 original(entryId, token)
             }
         }

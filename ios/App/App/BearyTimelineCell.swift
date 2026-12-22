@@ -1401,6 +1401,31 @@ final class BearyTimelineCell: UITableViewCell {
             footStack.addArrangedSubview(add)
             responseChipView = add
         }
+        if !locked, let song = BearySongStore.song(entryId: entry.id) {
+            let songButton = UIButton(type: .system)
+            songButton.setTitle(song.title, for: .normal)
+            songButton.setTitleColor(BearyColors.gray, for: .normal)
+            songButton.titleLabel?.font = BearyDynamicType.captionFont()
+            songButton.titleLabel?.lineBreakMode = .byTruncatingTail
+            songButton.accessibilityLabel = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+            songButton.tag = 0
+            songButton.addTarget(self, action: #selector(songTapped), for: .touchUpInside)
+            songButton.bearyAddPressFeedback()
+            footStack.addArrangedSubview(songButton)
+            if let raw = song.artworkURL, let url = URL(string: raw) {
+                URLSession.shared.dataTask(with: url) { data, _, _ in // local-first: allow song search/artwork
+                    guard let data, let img = UIImage(data: data) else { return }
+                    DispatchQueue.main.async {
+                        songButton.setImage(img.withRenderingMode(.alwaysOriginal), for: .normal)
+                        songButton.imageView?.layer.cornerRadius = BearyCorners.small
+                        songButton.imageView?.clipsToBounds = true
+                    }
+                }.resume()
+            } else {
+                songButton.setImage(BearyIconImages.image(named: "icon_music", pointSize: 16), for: .normal)
+                songButton.tintColor = BearyColors.gray
+            }
+        }
         // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
         // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
         let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false

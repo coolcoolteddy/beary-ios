@@ -166,6 +166,7 @@
 		5F5A2F3EE1AE3219B50BD35F /* BearyComposerTitle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */; };
 		AC506743D6BD668540883DFB /* BearyComposerLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */; };
 		A006CC1A57F4469F4B5DF721 /* BearyComposerQuote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */; };
+		EF2EC7DFCE934AF7850AAC9C /* BearySong.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D2B4CF63FE0489EA1809F0C /* BearySong.swift */; };
 		ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */; };
 		87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */; };
 		DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */; };
@@ -1385,6 +1386,7 @@
 		119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerTitle.swift; sourceTree = "<group>"; };
 		E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerLayout.swift; sourceTree = "<group>"; };
 		5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerQuote.swift; sourceTree = "<group>"; };
+		7D2B4CF63FE0489EA1809F0C /* BearySong.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySong.swift; sourceTree = "<group>"; };
 		6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerMedia.swift; sourceTree = "<group>"; };
 		B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerToolbar.swift; sourceTree = "<group>"; };
 		8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerText.swift; sourceTree = "<group>"; };
@@ -2542,6 +2544,7 @@
 				119F1F955D027F0BAB57D689 /* BearyComposerTitle.swift */,
 				E92899A17970C5DED7FDAA31 /* BearyComposerLayout.swift */,
 				5A3D07E399BAF64DDF9EC5D6 /* BearyComposerQuote.swift */,
+				7D2B4CF63FE0489EA1809F0C /* BearySong.swift */,
 				6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */,
 				B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */,
 				8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */,
@@ -4498,6 +4501,7 @@
 				5F5A2F3EE1AE3219B50BD35F /* BearyComposerTitle.swift in Sources */,
 				AC506743D6BD668540883DFB /* BearyComposerLayout.swift in Sources */,
 				A006CC1A57F4469F4B5DF721 /* BearyComposerQuote.swift in Sources */,
+				EF2EC7DFCE934AF7850AAC9C /* BearySong.swift in Sources */,
 				ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */,
 				87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */,
 				DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */,

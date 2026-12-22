@@ -114,6 +114,8 @@
 	<string>Beary 需要使用相机，以便为日记拍摄图片和扫描配对码。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Beary 需要使用语音识别，以便在手机上把语音日记转成文字。</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Beary 需要访问 Apple Music，以便为日记选一首这一天的歌。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Beary 需要使用麦克风，以便录制语音日记。只有你主动选择云端精修并同意后，录音才会发送到 Beary 服务器转成文字。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
