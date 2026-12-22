@@ -366,6 +366,34 @@ final class BearyDraftSyncTests: XCTestCase {
             [hash, liveHash, voiceHash])
     }
 
+    // R3 10 B-M01：远端 voice 无转录（旧版设备推的）时，
+    // 同录音本地转录文本补回；state 归一 done，inserted
+    // 保留远端值；远端已有文本时按整篇 LWW 不拼接。
+    func testMergedDraftKeepsLocalTranscriptWhenRemoteEmpty() {
+        var remote = makeDraft(id: "d1", content: "remote", updatedAt: 200)
+        remote.voice = BearyDraftVoiceItem(voiceId: "v1", duration: 3)
+        var local = makeDraft(id: "d1", content: "local", updatedAt: 100)
+        local.voice = BearyDraftVoiceItem(
+            voiceId: "v1", duration: 3,
+            transcriptText: "hello", transcriptState: "done",
+            transcriptInserted: true)
+        let merged = BearyDraftSync.mergedDraft(remote: remote, local: local)
+        XCTAssertEqual(merged.voice?.transcriptText, "hello")
+        XCTAssertEqual(merged.voice?.transcriptState, "done")
+        XCTAssertEqual(merged.voice?.transcriptInserted, false)
+
+        var remoteWithText = remote
+        remoteWithText.voice?.transcriptText = "remote text"
+        let kept = BearyDraftSync.mergedDraft(remote: remoteWithText, local: local)
+        XCTAssertEqual(kept.voice?.transcriptText, "remote text")
+
+        var localTranscribing = local
+        localTranscribing.voice?.transcriptState = "transcribing"
+        let inFlight = BearyDraftSync.mergedDraft(
+            remote: remote, local: localTranscribing)
+        XCTAssertNil(inFlight.voice?.transcriptText)
+    }
+
     func testMergedSetLWWAndTombstoneTie() {
         func rec(_ id: String, _ at: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
             BearyDraftSyncRecord(draftId: id, title: nil, content: "c", payload: "{}",

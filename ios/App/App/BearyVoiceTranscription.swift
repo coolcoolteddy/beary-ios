@@ -117,6 +117,14 @@ enum BearyTranscriptStore {
         return dir.appendingPathComponent("\(BearyVoiceStore.sanitizedId(key)).transcript.json")
     }
 
+    /// 已落盘 sidecar 文件（真备份收集用）：不存在回 nil，
+    /// 不为收集而建目录／造空文件。
+    static func existingSidecarURL(forKey key: String, accountId: Int?) -> URL? {
+        guard let url = fileURL(forKey: key, accountId: accountId),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+
     static func load(forKey key: String, accountId: Int?) -> BearyTranscriptRecord? {
         guard let url = fileURL(forKey: key, accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
@@ -125,9 +133,20 @@ enum BearyTranscriptStore {
 
     @discardableResult
     static func save(_ record: BearyTranscriptRecord, forKey key: String, accountId: Int?) -> Bool {
-        guard let url = fileURL(forKey: key, accountId: accountId) else { return false }
         var record = record
         record.updatedAt = Date().timeIntervalSince1970
+        return write(record, forKey: key, accountId: accountId)
+    }
+
+    /// 备份恢复落盘：保留包内 updatedAt，不冒充本机新编辑
+    /// （恢复覆盖判定按它与本机记录比新旧）。
+    @discardableResult
+    static func saveRestored(_ record: BearyTranscriptRecord, forKey key: String, accountId: Int?) -> Bool {
+        write(record, forKey: key, accountId: accountId)
+    }
+
+    private static func write(_ record: BearyTranscriptRecord, forKey key: String, accountId: Int?) -> Bool {
+        guard let url = fileURL(forKey: key, accountId: accountId) else { return false }
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
@@ -384,10 +403,31 @@ enum BearyTranscriptService {
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
         }
         guard status == .authorized else { return .failure(.onDeviceUnavailable) }
+        // 候选顺序：现行语言映射优先（系统 en＋说中文时不先
+        // 拿 en_US 硬识别出错误完成态），再系统区域，最后
+        // zh_CN／en_US 兜底；逐个验端侧可用，全不可用才失败，
+        // 不降级到不支持端侧的识别器（15-03）。
         let language = Locale.current.language.languageCode?.identifier ?? "zh"
-        let locale = Locale(identifier: language == "zh" ? "zh_CN" : "en_US")
-        guard let recognizer = SFSpeechRecognizer(locale: locale),
-              recognizer.isAvailable, recognizer.supportsOnDeviceRecognition else {
+        let mapped: String
+        switch language {
+        case "zh": mapped = "zh_CN"
+        case "ja": mapped = "ja_JP"
+        case "ko": mapped = "ko_KR"
+        default: mapped = language
+        }
+        var seenIdentifiers = Set<String>()
+        let candidates = [mapped, Locale.current.identifier, "zh_CN", "en_US"]
+            .filter { seenIdentifiers.insert($0).inserted }
+        var recognizer: SFSpeechRecognizer?
+        for identifier in candidates {
+            guard let candidate = SFSpeechRecognizer(
+                    locale: Locale(identifier: identifier)),
+                  candidate.isAvailable,
+                  candidate.supportsOnDeviceRecognition else { continue }
+            recognizer = candidate
+            break
+        }
+        guard let recognizer = recognizer else {
             return .failure(.onDeviceUnavailable)
         }
         let request = SFSpeechURLRecognitionRequest(url: fileURL)

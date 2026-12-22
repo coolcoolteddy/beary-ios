@@ -404,7 +404,25 @@ final class BearyDraftSync {
         // 远端无此项保留本地；附件按 id 并集（本地项带本机
         // 字节引用，远端同 id 不覆盖本地项）；只留本机标记
         // 以本地为准，远端记录永远不能把它改回可同步。
-        if out.voice == nil { out.voice = local.voice }
+        if out.voice == nil {
+            out.voice = local.voice
+        } else if var remoteVoice = out.voice,
+                  let localVoice = local.voice,
+                  remoteVoice.voiceId == localVoice.voiceId,
+                  (remoteVoice.transcriptText ?? "").isEmpty,
+                  let localText = localVoice.transcriptText,
+                  !localText.isEmpty,
+                  localVoice.transcriptState != "transcribing" {
+            // 旧版设备推的 voice 无转录字段：同录音的本地转录
+            // 文本补回，不被远端整篇覆盖抹掉（R3 10 B-M01）。
+            // 只补文本：state／inserted 与远端正文绑定，不整包
+            // 复制（在途态补过去会对端误判仍在转录）；补入后
+            // state 归一 done，与镜像播种同口径。远端文本非空
+            // 时仍按整篇 LWW，不逐字段拼接。
+            remoteVoice.transcriptText = localText
+            remoteVoice.transcriptState = "done"
+            out.voice = remoteVoice
+        }
         if out.diaryDate == nil { out.diaryDate = local.diaryDate }
         let localAttachmentIds = Set((local.attachments ?? []).map { $0.id })
         let mergedAttachments = (local.attachments ?? [])
