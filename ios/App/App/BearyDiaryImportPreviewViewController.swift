@@ -296,17 +296,30 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
         } else {
             rangeLabel.text = String(format: NSLocalizedString("settings.import.preview_range", comment: ""), startText, endText)
         }
-        // 预告两行：篇数行恒显；媒体行恒显图片数，视频／附件
-        // 本就不真导入（只计数），有未导入才报数、不冒充会导。
+        // 预告两行：篇数行恒显；媒体行恒显图片数，录音／视频
+        // 将导入与未导入分开报（多余段、缺文件、格式不支持都
+        // 在未导入数里明说），不混进照片口径、不冒充会导。
         var forecastLines = [String(format: NSLocalizedString("settings.import.preview_forecast_entries", comment: ""), forecast.willImport, forecast.duplicateSkipped)]
         if forecast.otherSkipped > 0 {
             forecastLines[0] += " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), forecast.otherSkipped)
         }
-        if forecast.photosNotImported > 0 {
-            forecastLines.append(String(format: NSLocalizedString("settings.import.preview_forecast_media", comment: ""), forecast.photos, forecast.photosNotImported))
-        } else {
-            forecastLines.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_forecast_photos_only", comment: "") as NSString, forecast.photos) as String)
+        var mediaParts = [NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_forecast_photos_only", comment: "") as NSString, forecast.photos) as String]
+        if forecast.voice > 0 {
+            mediaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_forecast_voice", comment: "") as NSString, forecast.voice) as String)
         }
+        if forecast.videos > 0 {
+            mediaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.preview_forecast_videos", comment: "") as NSString, forecast.videos) as String)
+        }
+        if forecast.photosNotImported > 0 {
+            mediaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, forecast.photosNotImported) as String)
+        }
+        if forecast.voiceNotImported > 0 {
+            mediaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_voice", comment: "") as NSString, forecast.voiceNotImported) as String)
+        }
+        if forecast.videosNotImported > 0 {
+            mediaParts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_videos", comment: "") as NSString, forecast.videosNotImported) as String)
+        }
+        forecastLines.append(mediaParts.joined(separator: " · "))
         forecastLabel.text = forecastLines.joined(separator: "\n")
         // 明细行：最早一篇日期、带图篇数、标签／地点是否已对应。
         detailEarliestValue.text = startText

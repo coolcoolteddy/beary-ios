@@ -533,7 +533,9 @@ final class BearyDiaryImportCoordinator: NSObject {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let forecast = BearyDiaryImport.previewForecast(
                 entries: result.entries, accountId: accountId,
-                batchSkippedMedia: result.skippedMedia)
+                batchSkippedMedia: result.skippedMedia,
+                batchSkippedVoice: result.skippedVoice,
+                batchSkippedVideo: result.skippedVideo)
             DispatchQueue.main.async {
                 guard let self = self else {
                     result.cleanupTempFiles()
@@ -761,6 +763,12 @@ final class BearyDiaryImportCoordinator: NSObject {
             if mediaSkipped > 0 {
                 parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_photos", comment: "") as NSString, mediaSkipped) as String)
             }
+            if outcome.voiceSkipped + result.skippedVoice > 0 {
+                parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_voice", comment: "") as NSString, outcome.voiceSkipped + result.skippedVoice) as String)
+            }
+            if outcome.videoSkipped + result.skippedVideo > 0 {
+                parts.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.import.no_videos", comment: "") as NSString, outcome.videoSkipped + result.skippedVideo) as String)
+            }
             BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
             self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
         })
@@ -871,8 +879,9 @@ final class BearyDiaryImportRecognizingViewController: UIViewController {
         subtitleLabel.textAlignment = .center
         subtitleLabel.numberOfLines = 0
 
-        // 清单卡：日期／标题·正文／标签／地点／图片／视频·附件，
-        // 与预览页确认口径同一组（图片真导入，视频附件只计数提示）。
+        // 清单卡：日期／标题·正文／标签／地点／图片／录音·视频，
+        // 与预览页确认口径同一组（图片／录音／视频真导入，
+        // 多余段与附件只计数提示）。
         let items: [(icon: String, key: String)] = [
             ("icon_calendar", "settings.import.manual_role_date"),
             ("icon_diary", "settings.import.recognizing_item_title_body"),
