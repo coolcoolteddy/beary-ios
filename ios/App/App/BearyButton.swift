@@ -1,3 +1,4 @@
+import ObjectiveC
 import UIKit
 
 // ===== BearyButton 按钮工厂（B 批）=====
@@ -453,17 +454,46 @@ extension UIButton {
     }
 }
 
+/// pill 半高圆角同步器：bounds 变化时 cornerRadius = height/2。
+/// 铁律（2026-12-22 探针钉死）：999 + masksToBounds 会把整 pill
+/// 裁成空（天气/标签真机不可见真因），圆角只能按高度一半。
+private final class BearyPillRadiusObserver: NSObject {
+    private weak var button: UIButton?
+    private var observation: NSKeyValueObservation?
+    init(button: UIButton) {
+        self.button = button
+        super.init()
+        observation = button.observe(\.bounds, options: [.initial, .new]) { [weak self] _, _ in
+            guard let button = self?.button else { return }
+            button.layer.cornerRadius = button.bounds.height / 2
+        }
+    }
+}
+
+private var bearyPillRadiusObserverKey: UInt8 = 0
+
 /// 审查批3-36：通用 pill/chip 配置入口。三种变体数值各保原页原样
 /// （可选中筛选／展示重试／可移除文本 chip），只收敛构造写法；
-/// 圆角 999 全圆为 lint 放行档，chip 内边距走 BearySpace.chipInsets。
+/// 圆角按高度一半（见 BearyPillRadiusObserver），chip 内边距走
+/// BearySpace.chipInsets。
 enum BearyPillButton {
+    /// 给任意 pill 钮挂半高圆角同步（重复调用只挂一次）。
+    static func applyHalfHeightRadius(_ button: UIButton) {
+        if objc_getAssociatedObject(button, &bearyPillRadiusObserverKey) == nil {
+            objc_setAssociatedObject(button, &bearyPillRadiusObserverKey,
+                                     BearyPillRadiusObserver(button: button),
+                                     .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        button.layer.cornerRadius = button.bounds.height / 2
+    }
+
     /// 可选中筛选 pill（记忆页天气／季节原规格：secondaryFont、chipInsets、
     /// 全圆；选中态配色走 applySelected，复用钮原地更新不重建）。
     static func configureSelectable(_ button: UIButton) {
         button.titleLabel?.font = BearyDynamicType.secondaryFont()
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.contentEdgeInsets = BearySpace.chipInsets
-        button.layer.cornerRadius = 999
+        applyHalfHeightRadius(button)
     }
 
     static func applySelected(_ button: UIButton, selected: Bool) {
@@ -482,7 +512,7 @@ enum BearyPillButton {
         button.titleLabel?.adjustsFontSizeToFitWidth = false
         button.setTitleColor(BearyColors.ink, for: .normal)
         button.backgroundColor = BearyColors.surface2
-        button.layer.cornerRadius = 999
+        applyHalfHeightRadius(button)
         button.layer.masksToBounds = true
         button.contentEdgeInsets = BearySpace.chipInsets
     }
@@ -497,7 +527,7 @@ enum BearyPillButton {
         chip.titleLabel?.adjustsFontForContentSizeCategory = true
         chip.setTitleColor(BearyColors.ink, for: .normal)
         chip.backgroundColor = BearyColors.surface2
-        chip.layer.cornerRadius = 999
+        applyHalfHeightRadius(chip)
         chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10) // beary-lint: allow（速写 chip 原值）
         chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
         return chip

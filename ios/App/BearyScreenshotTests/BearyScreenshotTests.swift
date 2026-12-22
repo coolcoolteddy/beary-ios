@@ -228,6 +228,8 @@ final class BearyScreenshotTests: XCTestCase {
         assertMetaFlowGeometry(app: app,
                                items: [dateItem, app.buttons["添加位置"], weatherChip, tagChip],
                                name: "16-composer")
+        assertRenderedPixels(app: app, element: weatherChip, name: "16-composer-weather-pixels")
+        assertRenderedPixels(app: app, element: tagChip, name: "16-composer-tag-pixels")
         capture(app, name: "16-composer")
     }
 
@@ -252,6 +254,42 @@ final class BearyScreenshotTests: XCTestCase {
                                items: [dateItem, app.buttons["添加位置"], weatherChip, tagChipAX3],
                                name: "57-composer-ax3")
         capture(app, name: "57-composer-ax3")
+    }
+
+
+    /// 渲染像素断言（2026-12-22 pill 裁空教训：hittable/frame 全
+    /// 健康但图层渲染为空，几何断言查不出）：截屏裁元素帧，数与
+    /// 帧角背景色差异明显的像素，占比须超 5%，否则判不可见。
+    private func assertRenderedPixels(app: XCUIApplication, element: XCUIElement, name: String) {
+        sleep(1)
+        let image = app.screenshot().image
+        guard let cg = image.cgImage, app.frame.width > 0 else {
+            XCTFail("\(name) 截屏取图失败"); return
+        }
+        let scale = CGFloat(cg.width) / app.frame.width
+        let rect = CGRect(x: element.frame.minX * scale, y: element.frame.minY * scale,
+                          width: element.frame.width * scale, height: element.frame.height * scale)
+            .insetBy(dx: 2 * scale, dy: 2 * scale)
+        guard let crop = cg.cropping(to: rect),
+              let data = crop.dataProvider?.data as Data? else {
+            XCTFail("\(name) 截屏裁切失败 frame=\(element.frame)"); return
+        }
+        let bpp = crop.bitsPerPixel / 8
+        let bytesPerRow = crop.bytesPerRow
+        func pixel(_ x: Int, _ y: Int) -> (Int, Int, Int) {
+            let i = y * bytesPerRow + x * bpp
+            return (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]))
+        }
+        let bg = pixel(0, 0)
+        var diff = 0; var total = 0
+        for y in stride(from: 0, to: crop.height, by: 2) {
+            for x in stride(from: 0, to: crop.width, by: 2) {
+                let px = pixel(x, y); total += 1
+                if abs(px.0 - bg.0) + abs(px.1 - bg.1) + abs(px.2 - bg.2) > 60 { diff += 1 }
+            }
+        }
+        XCTAssertTrue(total > 0 && Double(diff) / Double(total) > 0.05,
+                      "\(name) 渲染像素过少疑似不可见 diff=\(diff)/\(total) frame=\(element.frame)")
     }
 
     func test17DraftBox() {
