@@ -11,9 +11,10 @@ import UniformTypeIdentifiers
 // largeTitleFont 大标题、heroInk/primaryPill(.orange) 主钮、
 // 编辑器 meta pill 选中态、BearySwitchStyle 开关、Plus 嵌块、
 // 编辑器附件/语音行、回顾热力色阶、BearyTopBar 返回玻璃圆。
-// 转场 canopy：深绿 wash + 主藤绕边 + 14 分枝 + 110 大叶 + 14 花
-// 边缘长入满屏遮盖、全遮停 110ms 换页、中心先开向边缘退开，
-// 总约 1.85s；减动效交叉淡化（140ms 出 + 200ms 入）。
+// 转场 canopy（Ember 规格细致版）：主茎 S 形抖动 + 5 分支 +
+// 64 叶（中部大两端小、角度种子抖动），生长 0.45s、峰值停
+// 0.08s 中点换页、退去 0.4s，总 0.93s；图层 ≤80；减动效
+// 0.25s 交叉淡化。
 // 数据：第二页继续时真存第一篇到本地日记（-1 单桶、localOrigin，
 // 与游客本地发布同口径）；跳过先存再走、不写不存空篇；草稿落
 // UserDefaults，杀进程重进恢复。游客零外联：本页不发任何网络
@@ -43,6 +44,7 @@ private struct BearyPlantOnboardingDraft: Codable {
     var voiceId: String?
     var voiceDuration: Int?
     var savedEntryId: String?
+    var displayName: String?
 }
 
 final class BearyPlantOnboardingViewController: UIViewController,
@@ -91,11 +93,20 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let contentContainer = UIView()
     private var pageViews: [UIView] = []
     private var pageTitleLabels: [UILabel] = []
-    private let progressView = BearyPlantVineProgressView()
     private let primaryButton = BearyButton(style: .heroInk)
-    private let trialButton = BearyButton(style: .primaryPill(.orange), minimumHeight: BearyButtonStyle.heroInk.height)
-    private let freeButton = BearyButton(style: .heroInk)
     private var footerBottomConstraint: NSLayoutConstraint?
+
+    // 五页熊（poses-1to1 SVG 原样转 PDF 矢量资产，禁止重描）
+    private var bearViews: [UIImageView] = []
+    private let nameField = UITextField()
+    private var writeTitleLabel: UILabel?
+    private var storeTitleLabel: UILabel?
+    private var doneTitleLabel: UILabel?
+    private var doneSummaryLabel: UILabel?
+    private var displayName: String {
+        get { UserDefaults.standard.string(forKey: "beary.user.displayName") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "beary.user.displayName") }
+    }
 
     // 第一页
     private let dateLabel = UILabel()
@@ -148,9 +159,8 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let washLayer = CALayer()
     private var stemLayer = CAShapeLayer()
     private var branchLayers: [(layer: CAShapeLayer, order: Double)] = []
-    private var leafLayers: [(layer: CALayer, edge: Double, jitter: Double, rotation: Double)] = []
-    private var flowerLayers: [(layer: CALayer, edge: Double, jitter: Double)] = []
-    private var gardenBounds: CGRect = .zero
+    private var leafLayers: [(layer: CALayer, birth: Double, rotation: Double)] = []
+        private var gardenBounds: CGRect = .zero
 
     init(host: UIViewController) {
         self.host = host
@@ -171,6 +181,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
         restoreDraft()
         buildTopBar()
         buildPages()
+        buildBears()
         buildFooter()
         buildCornerVines()
         buildGarden()
@@ -185,7 +196,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         if !transitioning, gardenBounds != view.bounds {
-            rebuildGardenPaths()
+            rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
         }
     }
 
@@ -252,37 +263,19 @@ final class BearyPlantOnboardingViewController: UIViewController,
     }
 
     private func buildFooter() {
-        progressView.translatesAutoresizingMaskIntoConstraints = false
-        progressView.isAccessibilityElement = true
-        progressView.accessibilityTraits = .staticText
-
         primaryButton.translatesAutoresizingMaskIntoConstraints = false
         primaryButton.setTitle(NSLocalizedString("onboarding.plant.continue", comment: ""), for: .normal)
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
 
-        trialButton.translatesAutoresizingMaskIntoConstraints = false
-        trialButton.setTitle(NSLocalizedString("onboarding.plant.trial_button", comment: ""), for: .normal)
-        trialButton.addTarget(self, action: #selector(trialTapped), for: .touchUpInside)
-        trialButton.isHidden = true
-
-        freeButton.translatesAutoresizingMaskIntoConstraints = false
-        freeButton.setTitle(NSLocalizedString("onboarding.plant.free_button", comment: ""), for: .normal)
-        freeButton.addTarget(self, action: #selector(freeTapped), for: .touchUpInside)
-        freeButton.isHidden = true
-
         // 主钮不覆写工厂样式：heroInk（56 高、圆角 single、ink 底
         // bg 字）与 primaryPill(.orange)（橙底 onBrand 字）同高并排。
-        let footer = UIStackView(arrangedSubviews: [
-            progressView, trialButton, primaryButton, freeButton,
-        ])
+        let footer = UIStackView(arrangedSubviews: [primaryButton])
         footer.translatesAutoresizingMaskIntoConstraints = false
         footer.axis = .vertical
         footer.alignment = .fill
         footer.spacing = 11 // beary-lint: allow
-        footer.setCustomSpacing(BearySpace.lg, after: progressView)
         view.addSubview(footer)
 
-        progressView.heightAnchor.constraint(equalToConstant: 34).isActive = true
         // 锚安全区底：viewDidLoad 时 safeAreaInsets 还是 0，读它算常数
         // 会让页脚落进安全区（压小横条）；键盘避让在下面按相对安全区算。
         let bottom = footer.bottomAnchor.constraint(
@@ -375,19 +368,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
         }
     }
 
-    private func advanceFromSwipe() {
-        if page == 0 {
-            textView.resignFirstResponder()
-            goToPage(1)
-        } else if page == 1 {
-            continueFromFillPage()
-        } else if page == 2 {
-            refreshTimelinePage()
-            goToPage(3)
-        } else if page == 3 {
-            goToPage(4)
-        }
-    }
+    private func advanceFromSwipe() { primaryTapped() }
 
     @objc private func keyboardWillChangeFrame(_ notification: Notification) {
         guard let footerBottomConstraint = footerBottomConstraint,
@@ -484,12 +465,114 @@ extension BearyPlantOnboardingViewController {
     }
 
     private func buildPages() {
+        _ = makePage(stack: buildIntroPage())
+        _ = makePage(stack: buildNamePage())
         _ = makePage(stack: buildWritePage())
-        _ = makePage(stack: buildFillPage())
         _ = makePage(stack: buildStorePage())
-        _ = makePage(stack: buildTimelinePage())
         _ = makePage(stack: buildDonePage())
     }
+
+    /// 熊原样矢量资产：探头卡推屏外、趴姿贴书写卡、坐姿右下、站姿居中。
+    private func buildBears() {
+        let names = ["mascot_peek_right", "mascot_sit", "mascot_lean",
+                     "mascot_peek_left", "mascot_stand"]
+        for (index, name) in names.enumerated() {
+            let bear = UIImageView(image: UIImage(named: name))
+            bear.translatesAutoresizingMaskIntoConstraints = false
+            bear.contentMode = .scaleAspectFit
+            bear.isUserInteractionEnabled = false
+            bear.isAccessibilityElement = false
+            contentContainer.addSubview(bear)
+            bearViews.append(bear)
+            let width: CGFloat = index == 4 ? 150 : 190 // beary-lint: allow
+            var constraints = [
+                bear.widthAnchor.constraint(equalToConstant: width),
+                bear.heightAnchor.constraint(equalTo: bear.widthAnchor),
+            ]
+            switch index {
+            case 0: // 右探头：深色卡在屏外
+                constraints += [
+                    bear.trailingAnchor.constraint(
+                        equalTo: contentContainer.trailingAnchor, constant: 118),
+                    bear.topAnchor.constraint(
+                        equalTo: contentContainer.topAnchor, constant: BearySpace.xxl),
+                ]
+            case 1: // 坐姿输入卡右下
+                constraints += [
+                    bear.trailingAnchor.constraint(
+                        equalTo: contentContainer.trailingAnchor, constant: -BearySpace.lg),
+                    bear.bottomAnchor.constraint(
+                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
+                ]
+            case 2: // 趴书写卡上沿
+                constraints += [
+                    bear.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
+                    bear.topAnchor.constraint(
+                        equalTo: contentContainer.topAnchor, constant: 118),
+                ]
+            case 3: // 左探头：深色卡在屏外
+                constraints += [
+                    bear.leadingAnchor.constraint(
+                        equalTo: contentContainer.leadingAnchor, constant: -118),
+                    bear.topAnchor.constraint(
+                        equalTo: contentContainer.topAnchor, constant: BearySpace.xxl),
+                ]
+            default: // 站姿居中
+                constraints += [
+                    bear.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
+                    bear.bottomAnchor.constraint(
+                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
+                ]
+            }
+            NSLayoutConstraint.activate(constraints)
+        }
+    }
+
+    private func buildIntroPage() -> UIStackView {
+        let title = makeTitle("onboarding.plant.title_intro")
+        let subtitle = makeSubtitle("onboarding.plant.subtitle_intro")
+        let stack = UIStackView(arrangedSubviews: [title, subtitle])
+        stack.setCustomSpacing(BearySpace.md, after: title)
+        registerRise([title, subtitle])
+        return stack
+    }
+
+    private func buildNamePage() -> UIStackView {
+        let title = makeTitle("onboarding.plant.title_name")
+        let subtitle = makeSubtitle("onboarding.plant.subtitle_name")
+        let card = makeCard()
+        nameField.translatesAutoresizingMaskIntoConstraints = false
+        nameField.font = BearyDynamicType.diaryBodyFont()
+        nameField.adjustsFontForContentSizeCategory = true
+        nameField.textColor = BearyColors.ink
+        nameField.tintColor = BearyColors.orange
+        nameField.placeholder = NSLocalizedString(
+            "onboarding.plant.name_placeholder", comment: "")
+        nameField.accessibilityLabel = NSLocalizedString(
+            "onboarding.plant.name_label", comment: "")
+        nameField.returnKeyType = .done
+        nameField.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
+        nameField.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
+        card.addSubview(nameField)
+        NSLayoutConstraint.activate([
+            nameField.topAnchor.constraint(
+                equalTo: card.topAnchor, constant: BearySpace.cardInset),
+            nameField.leadingAnchor.constraint(
+                equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
+            nameField.trailingAnchor.constraint(
+                equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
+            nameField.bottomAnchor.constraint(
+                equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
+            nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
+        stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
+        registerRise([title, subtitle, card])
+        return stack
+    }
+
+    @objc private func nameChanged() { updatePrimaryTitle() }
+
 
     private func registerRise(_ views: [UIView]) {
         riseGroups.append(views)
@@ -498,6 +581,7 @@ extension BearyPlantOnboardingViewController {
     // 第一页：今天，先写一句。输入卡 + 开头 chips，点卡才起键盘。
     private func buildWritePage() -> UIStackView {
         let title = makeTitle("onboarding.plant.title_write")
+        writeTitleLabel = title
         let subtitle = makeSubtitle("onboarding.plant.subtitle_write")
         let card = makeCard()
 
@@ -538,19 +622,8 @@ extension BearyPlantOnboardingViewController {
         placeholderLabel.numberOfLines = 0
         placeholderLabel.isUserInteractionEnabled = false
 
-        let chipRow = UIStackView(arrangedSubviews: [
-            makeStarterChip("onboarding.plant.chip_today"),
-            makeStarterChip("onboarding.plant.chip_ate"),
-            makeStarterChip("onboarding.plant.chip_tired"),
-            BearySettingsUI.makeRowSpacer(),
-        ])
-        chipRow.translatesAutoresizingMaskIntoConstraints = false
-        chipRow.axis = .horizontal
-        chipRow.alignment = .center
-        chipRow.spacing = 9 // beary-lint: allow
-        starterChips = chipRow.arrangedSubviews.compactMap { $0 as? UIButton }
 
-        let cardStack = UIStackView(arrangedSubviews: [dateLabel, textView, chipRow])
+        let cardStack = UIStackView(arrangedSubviews: [dateLabel, textView])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.alignment = .fill
@@ -558,25 +631,6 @@ extension BearyPlantOnboardingViewController {
         cardStack.setCustomSpacing(6, after: textView)
         card.addSubview(cardStack)
         card.addSubview(placeholderLabel)
-        sproutView.translatesAutoresizingMaskIntoConstraints = false
-        sproutView.isUserInteractionEnabled = false
-        sproutView.isAccessibilityElement = false
-        card.addSubview(sproutView)
-        NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
-            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 96),
-            placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor),
-            placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
-            placeholderLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
-            sproutView.widthAnchor.constraint(equalToConstant: 64),
-            sproutView.heightAnchor.constraint(equalToConstant: 64),
-            sproutView.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            sproutView.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -4),
-        ])
-        updateSprout(animated: false)
 
         let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
         stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
@@ -663,8 +717,8 @@ extension BearyPlantOnboardingViewController {
     private func textDidChange() {
         placeholderLabel.isHidden = !textView.text.isEmpty
         previewLabel.text = previewText()
-        updateSprout()
         persistDraft()
+        updatePrimaryTitle()
     }
 
     private func previewText() -> String {
@@ -673,162 +727,9 @@ extension BearyPlantOnboardingViewController {
         return NSLocalizedString("onboarding.plant.empty_preview", comment: "")
     }
 
-    // 第二页：写完，再补齐。chips 与照片/语音都点行才动权限。
-    private func buildFillPage() -> UIStackView {
-        let title = makeTitle("onboarding.plant.title_fill")
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_fill")
-        let card = makeCard()
-
-        previewLabel.translatesAutoresizingMaskIntoConstraints = false
-        previewLabel.font = BearyDynamicType.diaryBodyFont()
-        previewLabel.adjustsFontForContentSizeCategory = true
-        previewLabel.textColor = BearyColors.ink
-        previewLabel.numberOfLines = 0
-
-        for chip in [dateChip, weatherChip, locationChip, tagChip] {
-            chip.translatesAutoresizingMaskIntoConstraints = false
-            styleChip(chip)
-            chip.bearyAddPressFeedback()
-        }
-        dateChip.addTarget(self, action: #selector(dateChipTapped), for: .touchUpInside)
-        locationChip.addTarget(self, action: #selector(locationChipTapped), for: .touchUpInside)
-        tagChip.addTarget(self, action: #selector(tagChipTapped), for: .touchUpInside)
-        weatherChip.showsMenuAsPrimaryAction = true
-        weatherChip.menu = makeWeatherMenu()
-
-        let chipScroll = UIScrollView()
-        chipScroll.translatesAutoresizingMaskIntoConstraints = false
-        chipScroll.showsHorizontalScrollIndicator = false
-        let chipRow = UIStackView(arrangedSubviews: [
-            dateChip, weatherChip, locationChip, tagChip,
-        ])
-        chipRow.translatesAutoresizingMaskIntoConstraints = false
-        chipRow.axis = .horizontal
-        chipRow.alignment = .center
-        chipRow.spacing = BearySpace.sm
-        chipScroll.addSubview(chipRow)
-        NSLayoutConstraint.activate([
-            chipRow.topAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.topAnchor),
-            chipRow.bottomAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.bottomAnchor),
-            chipRow.leadingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.leadingAnchor),
-            chipRow.trailingAnchor.constraint(equalTo: chipScroll.contentLayoutGuide.trailingAnchor),
-            chipRow.heightAnchor.constraint(equalTo: chipScroll.frameLayoutGuide.heightAnchor),
-        ])
-
-        photoButton.translatesAutoresizingMaskIntoConstraints = false
-        photoButton.layer.cornerRadius = BearyCorners.single
-        photoButton.backgroundColor = BearyColors.surface2
-        photoButton.layer.cornerCurve = .continuous
-        photoButton.clipsToBounds = true
-        photoButton.imageView?.contentMode = .scaleAspectFill
-        photoButton.accessibilityLabel = NSLocalizedString(
-            "onboarding.plant.add_photo", comment: "")
-        photoButton.addTarget(self, action: #selector(photoTapped), for: .touchUpInside)
-        photoButton.bearyAddPressFeedback()
-        photoTagLabel.translatesAutoresizingMaskIntoConstraints = false
-        photoTagLabel.font = BearyDynamicType.captionSemiboldFont()
-        photoTagLabel.adjustsFontForContentSizeCategory = true
-        photoTagLabel.textColor = .white
-        photoTagLabel.backgroundColor = BearyColors.imageScrim
-        photoTagLabel.layer.cornerRadius = BearyCorners.small
-        photoTagLabel.clipsToBounds = true
-        photoTagLabel.textAlignment = .center
-        // 空态照编辑器附件块：surface2 底 + 官方 icon_image_add 居中，
-        // 不自画插画；选了照片后图标隐藏、照片铺满。
-        photoIconView.translatesAutoresizingMaskIntoConstraints = false
-        photoIconView.image = BearyIconImages.image(named: "icon_image_add", pointSize: 24)
-        photoIconView.tintColor = BearyColors.gray
-        photoIconView.contentMode = .scaleAspectFit
-        photoIconView.isUserInteractionEnabled = false
-        photoButton.addSubview(photoIconView)
-        photoButton.addSubview(photoTagLabel)
-        NSLayoutConstraint.activate([
-            photoIconView.centerXAnchor.constraint(equalTo: photoButton.centerXAnchor),
-            photoIconView.centerYAnchor.constraint(equalTo: photoButton.centerYAnchor, constant: -BearySpace.sm),
-            photoIconView.widthAnchor.constraint(equalToConstant: 24),
-            photoIconView.heightAnchor.constraint(equalToConstant: 24),
-        ])
-        NSLayoutConstraint.activate([
-            photoButton.widthAnchor.constraint(equalToConstant: 104),
-            photoButton.heightAnchor.constraint(equalToConstant: 88),
-            photoTagLabel.leadingAnchor.constraint(equalTo: photoButton.leadingAnchor, constant: BearySpace.sm),
-            photoTagLabel.bottomAnchor.constraint(equalTo: photoButton.bottomAnchor, constant: -BearySpace.sm),
-            photoTagLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 20),
-            photoTagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 52),
-            photoTagLabel.trailingAnchor.constraint(lessThanOrEqualTo: photoButton.trailingAnchor, constant: -BearySpace.sm),
-        ])
-
-        voiceButton.translatesAutoresizingMaskIntoConstraints = false
-        // 语音行照编辑器/详情语音播放行：surface2 底、圆角 single、无描边。
-        voiceButton.backgroundColor = BearyColors.surface2
-        voiceButton.layer.cornerRadius = BearyCorners.single
-        voiceButton.layer.cornerCurve = .continuous
-        voiceButton.addTarget(self, action: #selector(voiceTapped), for: .touchUpInside)
-        voiceButton.bearyAddPressFeedback()
-        voiceWaveView.translatesAutoresizingMaskIntoConstraints = false
-        voiceWaveView.isUserInteractionEnabled = false
-        voiceTimeLabel.translatesAutoresizingMaskIntoConstraints = false
-        voiceTimeLabel.font = BearyDynamicType.secondarySemiboldFont()
-        voiceTimeLabel.adjustsFontForContentSizeCategory = true
-        voiceTimeLabel.textColor = BearyColors.ink
-        voiceTimeLabel.numberOfLines = 0
-        voiceSubLabel.translatesAutoresizingMaskIntoConstraints = false
-        voiceSubLabel.font = BearyDynamicType.captionFont()
-        voiceSubLabel.adjustsFontForContentSizeCategory = true
-        voiceSubLabel.textColor = BearyColors.gray
-        voiceSubLabel.numberOfLines = 0
-        let voiceTextStack = UIStackView(arrangedSubviews: [voiceTimeLabel, voiceSubLabel])
-        voiceTextStack.translatesAutoresizingMaskIntoConstraints = false
-        voiceTextStack.axis = .vertical
-        voiceTextStack.alignment = .leading
-        voiceTextStack.isUserInteractionEnabled = false
-        voiceButton.addSubview(voiceWaveView)
-        voiceButton.addSubview(voiceTextStack)
-        NSLayoutConstraint.activate([
-            voiceButton.heightAnchor.constraint(equalToConstant: 88),
-            voiceWaveView.leadingAnchor.constraint(equalTo: voiceButton.leadingAnchor, constant: BearySpace.lg),
-            voiceWaveView.centerYAnchor.constraint(equalTo: voiceButton.centerYAnchor),
-            voiceWaveView.widthAnchor.constraint(equalToConstant: 46),
-            voiceWaveView.heightAnchor.constraint(equalToConstant: 30),
-            voiceTextStack.leadingAnchor.constraint(equalTo: voiceWaveView.trailingAnchor, constant: BearySpace.md),
-            voiceTextStack.centerYAnchor.constraint(equalTo: voiceButton.centerYAnchor),
-            voiceTextStack.trailingAnchor.constraint(lessThanOrEqualTo: voiceButton.trailingAnchor, constant: -BearySpace.md),
-        ])
-
-        let mediaRow = UIStackView(arrangedSubviews: [photoButton, voiceButton])
-        mediaRow.translatesAutoresizingMaskIntoConstraints = false
-        mediaRow.axis = .horizontal
-        mediaRow.alignment = .fill
-        mediaRow.spacing = BearySpace.md
-
-        let footnote = makeSubtitle("onboarding.plant.meta_footnote")
-        footnote.font = BearyDynamicType.captionFont()
-
-        let cardStack = UIStackView(arrangedSubviews: [
-            previewLabel, chipScroll, mediaRow, footnote,
-        ])
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
-        cardStack.axis = .vertical
-        cardStack.alignment = .fill
-        cardStack.spacing = BearySpace.lg
-        cardStack.setCustomSpacing(BearySpace.lg, after: mediaRow)
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
-        ])
-
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
-        stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
-        registerRise([title, subtitle, card])
-        return stack
-    }
-
-    // 第三页：先存在这台手机上。同步开关是真开关，状态读现有口径。
     private func buildStorePage() -> UIStackView {
         let title = makeTitle("onboarding.plant.title_store")
+        storeTitleLabel = title
         let subtitle = makeSubtitle("onboarding.plant.subtitle_store")
         let card = makeCard()
 
@@ -1023,165 +924,9 @@ extension BearyPlantOnboardingViewController {
         return row
     }
 
-    // 第四页：这篇已在时间线 + Plus 卡（双钮在页脚）。
-    private func buildTimelinePage() -> UIStackView {
-        timelineTitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        timelineTitleLabel.font = BearyDynamicType.largeTitleFont()
-        timelineTitleLabel.adjustsFontForContentSizeCategory = true
-        timelineTitleLabel.textColor = BearyColors.ink
-        timelineTitleLabel.numberOfLines = 0
-        timelineTitleLabel.accessibilityTraits.insert(.header)
-        pageTitleLabels.append(timelineTitleLabel)
-
-        timelineSubtitleLabel.translatesAutoresizingMaskIntoConstraints = false
-        timelineSubtitleLabel.font = BearyDynamicType.secondaryFont()
-        timelineSubtitleLabel.adjustsFontForContentSizeCategory = true
-        timelineSubtitleLabel.textColor = BearyColors.gray
-        timelineSubtitleLabel.numberOfLines = 0
-
-        let card = makeCard()
-        timelineMetaLabel.translatesAutoresizingMaskIntoConstraints = false
-        timelineMetaLabel.font = BearyDynamicType.captionFont()
-        timelineMetaLabel.adjustsFontForContentSizeCategory = true
-        timelineMetaLabel.textColor = BearyColors.gray
-        timelineMetaLabel.numberOfLines = 0
-
-        timelineBodyLabel.translatesAutoresizingMaskIntoConstraints = false
-        timelineBodyLabel.font = BearyDynamicType.diaryBodyFont()
-        timelineBodyLabel.adjustsFontForContentSizeCategory = true
-        timelineBodyLabel.textColor = BearyColors.ink
-        timelineBodyLabel.numberOfLines = 0
-
-        let plusCard = BearyHit44Button(type: .custom)
-        plusCard.translatesAutoresizingMaskIntoConstraints = false
-        // Plus 嵌块照 surface2 嵌块口径（卡内不染色，避米色感）；
-        // 橙只留皇冠/Plus 字/选中描边与勾，圆角 single 不用价格卡 25。
-        plusCard.backgroundColor = BearyColors.surface2
-        plusCard.layer.cornerRadius = BearyCorners.single
-        plusCard.layer.cornerCurve = .continuous
-        plusCard.layer.borderWidth = 1.5
-        plusCard.layer.borderColor = UIColor.clear.cgColor
-        plusCard.addTarget(self, action: #selector(plusCardTapped), for: .touchUpInside)
-        plusCard.bearyAddPressFeedback()
-        plusCardButton = plusCard
-        let plusTitle = UILabel()
-        plusTitle.translatesAutoresizingMaskIntoConstraints = false
-        plusTitle.font = BearyDynamicType.secondarySemiboldFont()
-        plusTitle.adjustsFontForContentSizeCategory = true
-        plusTitle.textColor = BearyColors.ink
-        plusTitle.numberOfLines = 0
-        let plusFull = NSLocalizedString("onboarding.plant.plus_card_title", comment: "")
-        let plusAttr = NSMutableAttributedString(string: plusFull)
-        if let range = plusFull.range(of: "Plus") {
-            plusAttr.addAttribute(.foregroundColor, value: BearyColors.deepOrangeText,
-                                  range: NSRange(range, in: plusFull))
-        }
-        plusTitle.attributedText = plusAttr
-        plusCard.accessibilityLabel = plusFull
-        let plusDetail = makeSubtitle("onboarding.plant.plus_card_detail")
-        plusDetail.font = BearyDynamicType.captionFont()
-        let crown = BearyCrownView.makeStaticImageView()
-        crown.translatesAutoresizingMaskIntoConstraints = false
-        crown.isUserInteractionEnabled = false
-        let plusTitleRow = UIStackView(arrangedSubviews: [crown, plusTitle])
-        plusTitleRow.translatesAutoresizingMaskIntoConstraints = false
-        plusTitleRow.axis = .horizontal
-        plusTitleRow.alignment = .center
-        plusTitleRow.spacing = BearySpace.sm
-        crown.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        crown.heightAnchor.constraint(equalToConstant: 20).isActive = true
-        let plusStack = UIStackView(arrangedSubviews: [plusTitleRow, plusDetail])
-        plusStack.translatesAutoresizingMaskIntoConstraints = false
-        plusStack.axis = .vertical
-        plusStack.alignment = .fill
-        plusStack.spacing = BearySpace.xs
-        plusStack.isUserInteractionEnabled = false
-        plusCard.addSubview(plusStack)
-        let check = UILabel()
-        check.translatesAutoresizingMaskIntoConstraints = false
-        check.backgroundColor = BearyColors.orange
-        check.layer.cornerRadius = 12 // beary-lint: allow（24 圆半高）
-        check.clipsToBounds = true
-        let checkIcon = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 14))
-        checkIcon.translatesAutoresizingMaskIntoConstraints = false
-        checkIcon.tintColor = BearyColors.onBrand
-        checkIcon.contentMode = .scaleAspectFit
-        checkIcon.isUserInteractionEnabled = false
-        check.addSubview(checkIcon)
-        NSLayoutConstraint.activate([
-            checkIcon.centerXAnchor.constraint(equalTo: check.centerXAnchor),
-            checkIcon.centerYAnchor.constraint(equalTo: check.centerYAnchor),
-            checkIcon.widthAnchor.constraint(equalToConstant: 14),
-            checkIcon.heightAnchor.constraint(equalToConstant: 14),
-        ])
-        check.transform = CGAffineTransform(scaleX: 0.01, y: 0.01)
-        check.isUserInteractionEnabled = false
-        plusCard.addSubview(check)
-        plusCheckLabel = check
-        NSLayoutConstraint.activate([
-            plusStack.topAnchor.constraint(equalTo: plusCard.topAnchor, constant: BearySpace.cardInset),
-            plusStack.leadingAnchor.constraint(equalTo: plusCard.leadingAnchor, constant: BearySpace.cardInset),
-            plusStack.trailingAnchor.constraint(equalTo: plusCard.trailingAnchor, constant: -BearySpace.cardInset),
-            plusStack.bottomAnchor.constraint(equalTo: plusCard.bottomAnchor, constant: -BearySpace.cardInset),
-            check.widthAnchor.constraint(equalToConstant: 24),
-            check.heightAnchor.constraint(equalToConstant: 24),
-            check.topAnchor.constraint(equalTo: plusCard.topAnchor, constant: 14),
-            check.trailingAnchor.constraint(equalTo: plusCard.trailingAnchor, constant: -14),
-        ])
-
-        let freeLine = makeRowTitle(
-            NSLocalizedString("onboarding.plant.free_line", comment: ""))
-        freeLine.font = BearyDynamicType.secondarySemiboldFont()
-        let plusLine = makeSubtitle("onboarding.plant.plus_line")
-        plusLine.font = BearyDynamicType.captionFont()
-
-        let cardStack = UIStackView(arrangedSubviews: [
-            timelineMetaLabel, timelineBodyLabel, plusCard, freeLine, plusLine,
-        ])
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
-        cardStack.axis = .vertical
-        cardStack.alignment = .fill
-        cardStack.spacing = BearySpace.md
-        cardStack.setCustomSpacing(9, after: timelineMetaLabel)
-        cardStack.setCustomSpacing(BearySpace.lg, after: timelineBodyLabel)
-        cardStack.setCustomSpacing(BearySpace.lg, after: plusCard)
-        cardStack.setCustomSpacing(5, after: freeLine)
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
-        ])
-
-        let stack = UIStackView(arrangedSubviews: [
-            timelineTitleLabel, timelineSubtitleLabel, card,
-        ])
-        stack.setCustomSpacing(BearySpace.xxl, after: timelineSubtitleLabel)
-        registerRise([timelineTitleLabel, timelineSubtitleLabel, card])
-        return stack
-    }
-
-    @objc private func plusCardTapped() {
-        plusSelected.toggle()
-        plusCardButton?.layer.borderColor = (plusSelected
-            ? BearyColors.orange : UIColor.clear).cgColor
-        if plusSelected {
-            plusCardButton?.accessibilityTraits.insert(.selected)
-        } else {
-            plusCardButton?.accessibilityTraits.remove(.selected)
-        }
-        UIView.animate(withDuration: 0.3, delay: 0, // beary-lint: allow
-                       usingSpringWithDamping: 0.55, initialSpringVelocity: 0.4,
-                       options: [.allowUserInteraction]) {
-            self.plusCheckLabel?.transform = self.plusSelected
-                ? .identity : CGAffineTransform(scaleX: 0.01, y: 0.01)
-        }
-    }
-
-    // 完成页：时间线卡 + 热力格（空间第 5 屏）。
     private func buildDonePage() -> UIStackView {
         let title = makeTitle("onboarding.plant.title_done")
+        doneTitleLabel = title
         let subtitle = makeSubtitle("onboarding.plant.subtitle_done")
         doneDateLabel.translatesAutoresizingMaskIntoConstraints = false
         doneDateLabel.font = BearyDynamicType.daySectionHeaderFont()
@@ -1211,11 +956,13 @@ extension BearyPlantOnboardingViewController {
             cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
             cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
         ])
+        let summary = makeSubtitle("onboarding.plant.subtitle_done")
+        doneSummaryLabel = summary
         let heat = BearyPlantHeatView()
         heat.translatesAutoresizingMaskIntoConstraints = false
         heat.isAccessibilityElement = false
         heat.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, doneDateLabel, card, heat])
+        let stack = UIStackView(arrangedSubviews: [title, subtitle, summary, doneDateLabel, card, heat])
         stack.setCustomSpacing(6, after: subtitle)
         stack.setCustomSpacing(14, after: doneDateLabel)
         stack.setCustomSpacing(BearySpace.xxl, after: card)
@@ -1238,11 +985,11 @@ extension BearyPlantOnboardingViewController {
         refreshVoiceButton()
         iCloudSwitch.isOn = BearyCloudKitSync.isEnabled
         lanSwitch.isOn = BearyLANSyncEnabled.isEnabled
-        updateSprout(animated: false)
         refreshStorePage()
         updateSyncNote()
-        refreshTimelinePage()
+        nameField.text = displayName
         refreshDonePage()
+        updatePrimaryTitle()
     }
 
     /// 草稿恢复的正文（restoreDraft 先填，buildPages 后回填输入框）。
@@ -1373,24 +1120,73 @@ extension BearyPlantOnboardingViewController {
         doneDateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: selectedDate)
         doneMetaLabel.text = timelineMetaLabel.text
         doneBodyLabel.text = previewText()
+        let name = displayName.trimmed
+        if !name.isEmpty {
+            writeTitleLabel?.text = String(
+                format: NSLocalizedString("onboarding.plant.title_write_named_format", comment: ""), name)
+            storeTitleLabel?.text = String(
+                format: NSLocalizedString("onboarding.plant.title_store_named_format", comment: ""), name)
+            doneTitleLabel?.text = String(
+                format: NSLocalizedString("onboarding.plant.title_done_named_format", comment: ""), name)
+        }
+        var parts: [String] = []
+        if !name.isEmpty {
+            parts.append(String(
+                format: NSLocalizedString("onboarding.plant.summary_name_format", comment: ""), name))
+        }
+        parts.append(NSLocalizedString(
+            savedEntryId != nil ? "onboarding.plant.summary_entry_saved"
+                : "onboarding.plant.summary_entry_none", comment: ""))
+        var syncNames: [String] = []
+        if iCloudSwitch.isOn {
+            syncNames.append(NSLocalizedString("settings.icloud_sync.title", comment: ""))
+        }
+        if lanSwitch.isOn {
+            syncNames.append(NSLocalizedString("settings.lan_sync.title", comment: ""))
+        }
+        parts.append(syncNames.isEmpty
+            ? NSLocalizedString("onboarding.plant.summary_sync_off", comment: "")
+            : String(format: NSLocalizedString(
+                "onboarding.plant.summary_sync_on_format", comment: ""),
+                syncNames.joined(separator: NSLocalizedString(
+                    "onboarding.plant.sync_note_joiner", comment: ""))))
+        doneSummaryLabel?.text = parts.joined(separator: "\n")
+    }
+
+    /// 全部可跳过：填了「下一步」、没填「先跳过」，完成页「开始写日记」。
+    private func updatePrimaryTitle() {
+        let key: String
+        switch page {
+        case 0: key = "onboarding.plant.next"
+        case 1: key = (nameField.text ?? "").trimmed.isEmpty
+            ? "onboarding.plant.skip_step" : "onboarding.plant.next"
+        case 2: key = textView.text.trimmed.isEmpty && photoKey == nil && voiceId == nil
+            ? "onboarding.plant.skip_step" : "onboarding.plant.next"
+        case 3: key = "onboarding.plant.next"
+        default: key = "onboarding.plant.enter_timeline"
+        }
+        primaryButton.setTitle(NSLocalizedString(key, comment: ""), for: .normal)
     }
 
     // MARK: 翻页与收尾
 
     @objc private func primaryTapped() {
         guard !transitioning else { return }
-        if page == 0 {
-            textView.resignFirstResponder()
+        view.endEditing(true)
+        switch page {
+        case 0:
             goToPage(1)
-        } else if page == 1 {
+        case 1:
+            displayName = (nameField.text ?? "").trimmed
+            persistDraft()
+            refreshDonePage()
+            goToPage(2)
+        case 2:
             continueFromFillPage()
-        } else if page == 2 {
-            refreshTimelinePage()
-            goToPage(3)
-        } else if page == 3 {
+        case 3:
             refreshDonePage()
             goToPage(4)
-        } else if page == 4 {
+        default:
             finish(openPlus: false)
         }
     }
@@ -1409,7 +1205,7 @@ extension BearyPlantOnboardingViewController {
             return
         }
         refreshStorePage()
-        goToPage(2)
+        goToPage(3)
     }
 
     @objc private func backTapped() {
@@ -1427,15 +1223,7 @@ extension BearyPlantOnboardingViewController {
             recorder?.stop()
             return
         }
-        // 跳过照空间去第 4 页：写了的先真存，存不下不走。
-        guard saveEntryIfNeeded() else {
-            showSaveFailed()
-            return
-        }
-        if page < 3 {
-            refreshTimelinePage()
-            goToPage(3)
-        } else if page == 3 {
+        if page < 4 {
             refreshDonePage()
             goToPage(4)
         }
@@ -1866,7 +1654,8 @@ extension BearyPlantOnboardingViewController {
             photoDims: photoDims,
             voiceId: voiceId,
             voiceDuration: voiceDuration,
-            savedEntryId: savedEntryId)
+            savedEntryId: savedEntryId,
+            displayName: displayName)
         if let data = try? JSONEncoder().encode(draft) {
             UserDefaults.standard.set(data, forKey: Self.draftKey)
         }
@@ -1894,6 +1683,7 @@ extension BearyPlantOnboardingViewController {
         voiceId = draft.voiceId
         voiceDuration = draft.voiceDuration
         savedEntryId = draft.savedEntryId
+        if let name = draft.displayName, !name.isEmpty { displayName = name }
     }
 
     private func clearDraft() {
@@ -1901,14 +1691,14 @@ extension BearyPlantOnboardingViewController {
     }
 }
 
-// MARK: - 藤蔓转场（canopy：wash + 主藤 + 分枝 + 110 叶 + 14 花）
+// MARK: - 藤蔓转场（Ember 规格：S 茎 + 5 分支 + 64 叶）
 
 extension BearyPlantOnboardingViewController {
 
     private enum GardenTiming {
-        static let growEnd: CFTimeInterval = 0.97
-        static let hold: CFTimeInterval = 0.11
-        static let revealEnd: CFTimeInterval = 0.77
+        static let grow: CFTimeInterval = 0.45
+        static let hold: CFTimeInterval = 0.08
+        static let recede: CFTimeInterval = 0.4
     }
 
     private func buildGarden() {
@@ -1918,159 +1708,235 @@ extension BearyPlantOnboardingViewController {
         view.layer.addSublayer(gardenLayer)
     }
 
+    /// SplitMix64 种子 RNG：同一页组合布局每次一致。
     private struct PlantRNG {
-        var state: UInt32
+        var state: UInt64
         mutating func next() -> Double {
-            state &+= 0x6D2B79F5
-            var t = state
-            t = (t ^ (t >> 15)) &* (t | 1)
-            t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
-            return Double(t ^ (t >> 14)) / 4294967296.0
+            state &+= 0x9E3779B97F4A7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+            return Double((z ^ (z >> 31)) >> 11) / 9007199254740992.0
         }
         mutating func range(_ low: Double, _ high: Double) -> Double {
             low + next() * (high - low)
         }
     }
 
-    private func designPoint(_ x: Double, _ y: Double, scale: CGFloat,
-                             offset: CGPoint) -> CGPoint {
-        CGPoint(x: offset.x + CGFloat(x) * scale, y: offset.y + CGFloat(y) * scale)
+    /// Catmull-Rom 采样 + 垂直正弦抖动，返回点与切线角。
+    private func sampleSpline(_ points: [CGPoint], phase: Double,
+                              jitter: CGFloat) -> [(point: CGPoint, angle: CGFloat)] {
+        var samples: [CGPoint] = []
+        let count = 220
+        for step in 0...count {
+            let t = Double(step) / Double(count)
+            let scaled = t * Double(points.count - 1)
+            let index = min(points.count - 2, Int(scaled))
+            let local = CGFloat(scaled - Double(index))
+            let p0 = points[max(0, index - 1)]
+            let p1 = points[index]
+            let p2 = points[index + 1]
+            let p3 = points[min(points.count - 1, index + 2)]
+            func axis(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
+                let t2 = local * local
+                let t3 = t2 * local
+                return 0.5 * ((2 * b) + (-a + c) * local
+                    + (2 * a - 5 * b + 4 * c - d) * t2
+                    + (-a + 3 * b - 3 * c + d) * t3)
+            }
+            samples.append(CGPoint(x: axis(p0.x, p1.x, p2.x, p3.x),
+                                   y: axis(p0.y, p1.y, p2.y, p3.y)))
+        }
+        var result: [(point: CGPoint, angle: CGFloat)] = []
+        for index in samples.indices {
+            let prev = samples[max(0, index - 1)]
+            let next = samples[min(samples.count - 1, index + 1)]
+            let angle = atan2(next.y - prev.y, next.x - prev.x)
+            let t = Double(index) / Double(samples.count - 1)
+            let offset = CGFloat(sin(t * 21 + phase) * 3.0
+                + sin(t * 47 + phase * 1.7) * 1.5) * jitter
+            let point = CGPoint(x: samples[index].x - sin(angle) * offset,
+                                y: samples[index].y + cos(angle) * offset)
+            result.append((point, angle))
+        }
+        return result
     }
 
-    /// 按 400×800 设计坐标 slice 映射重建 canopy（静止隐藏，转场才显）。
-    private func rebuildGardenPaths() {
+    private func splinePath(_ samples: [(point: CGPoint, angle: CGFloat)]) -> UIBezierPath {
+        let path = UIBezierPath()
+        for (index, sample) in samples.enumerated() {
+            if index == 0 { path.move(to: sample.point) }
+            else { path.addLine(to: sample.point) }
+        }
+        return path
+    }
+
+    /// Ember 规格重建：主茎 S 形 + 5 分支 + 64 叶，种子按页组合。
+    private func rebuildGardenPaths(from: Int, to: Int) {
         gardenBounds = view.bounds
         gardenLayer.frame = view.bounds
         gardenLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
         branchLayers = []
         leafLayers = []
-        flowerLayers = []
         let bounds = view.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let scale = max(bounds.width / 400, bounds.height / 800)
-        let offset = CGPoint(x: (bounds.width - 400 * scale) / 2,
-                             y: (bounds.height - 800 * scale) / 2)
-        var rng = PlantRNG(state: 20261222)
+        let unit = bounds.width / 390
+        let mirror: CGFloat = to < from ? -1 : 1
+        var rng = PlantRNG(state: UInt64(1000 + from * 10 + to))
+        func mapped(_ x: Double, _ y: Double) -> CGPoint {
+            let nx = mirror > 0 ? x : 1 - x
+            return CGPoint(x: CGFloat(nx) * bounds.width,
+                           y: CGFloat(y) * bounds.height)
+        }
 
         washLayer.frame = bounds
         washLayer.contents = BearyPlantPalette.washImage(size: bounds.size)?.cgImage
         washLayer.opacity = 0
         gardenLayer.addSublayer(washLayer)
 
-        // 主藤闭合环：绕边波浪一周，宽 6，#1F7A45。
+        // 主茎：归一化控制点 Catmull-Rom + 双频抖动，宽 3.5。
+        let control: [(Double, Double)] = [
+            (0.18, 1.06), (0.35, 0.78), (0.62, 0.58),
+            (0.38, 0.32), (0.65, 0.08), (0.78, -0.06),
+        ]
+        let mainSamples = sampleSpline(
+            control.map { mapped($0.0, $0.1) },
+            phase: rng.range(0, 6.28), jitter: unit)
         stemLayer = CAShapeLayer()
         stemLayer.frame = bounds
-        let stem = UIBezierPath()
-        let ring: [(Double, Double)] = [
-            (24, 776), (110, 758), (200, 780), (292, 760), (376, 776),
-            (382, 640), (364, 520), (384, 400), (366, 272), (380, 128),
-            (374, 24), (288, 40), (198, 20), (108, 42), (26, 24),
-            (18, 150), (36, 286), (16, 420), (34, 548), (20, 668),
-        ]
-        for (index, point) in ring.enumerated() {
-            let mapped = designPoint(point.0, point.1, scale: scale, offset: offset)
-            if index == 0 { stem.move(to: mapped) } else { stem.addLine(to: mapped) }
-        }
-        stem.close()
-        stemLayer.path = stem.cgPath
+        stemLayer.path = splinePath(mainSamples).cgPath
         stemLayer.fillColor = UIColor.clear.cgColor
         stemLayer.strokeColor = BearyPlantPalette.hex(0x1F7A45).cgColor
-        stemLayer.lineWidth = 6 * scale
+        stemLayer.lineWidth = 3.5 * unit
         stemLayer.lineCap = .round
         stemLayer.lineJoin = .round
         stemLayer.strokeEnd = 0
         gardenLayer.addSublayer(stemLayer)
 
-        // 14 分枝：从周界伸向中心，宽 3.6。
-        for index in 0..<14 {
-            let angle = Double(index) / 14 * .pi * 2 + rng.range(-0.12, 0.12)
-            let startX = 200 + cos(angle) * rng.range(178, 198)
-            let startY = 400 + sin(angle) * rng.range(360, 392)
-            let reach = rng.range(0.42, 0.68)
-            let endX = startX + (200 - startX) * reach
-            let endY = startY + (400 - startY) * reach
-            let controlX = (startX + endX) / 2 + rng.range(-34, 34)
-            let controlY = (startY + endY) / 2 + rng.range(-34, 34)
-            let path = UIBezierPath()
-            path.move(to: designPoint(startX, startY, scale: scale, offset: offset))
-            path.addQuadCurve(
-                to: designPoint(endX, endY, scale: scale, offset: offset),
-                controlPoint: designPoint(controlX, controlY, scale: scale, offset: offset))
+        // 5 分支：主茎 t 处 ±55° 向边缘弯，宽 2.2，长 110–150。
+        let branchT: [Double] = [0.18, 0.38, 0.58, 0.78, 0.92]
+        var branchSamples: [[(point: CGPoint, angle: CGFloat)]] = []
+        for (index, t) in branchT.enumerated() {
+            let origin = mainSamples[Int(t * Double(mainSamples.count - 1))]
+            let side: CGFloat = index % 2 == 0 ? 1 : -1
+            let direction = origin.angle + side * 0.96 * mirror
+            let length = CGFloat(rng.range(110, 150)) * unit
+            let mid = CGPoint(
+                x: origin.point.x + cos(direction) * length * 0.55,
+                y: origin.point.y + sin(direction) * length * 0.55)
+            let end = CGPoint(
+                x: origin.point.x + cos(direction + side * 0.35) * length,
+                y: origin.point.y + sin(direction + side * 0.35) * length)
+            let samples = sampleSpline(
+                [origin.point, mid, end],
+                phase: rng.range(0, 6.28), jitter: unit * 0.7)
+            branchSamples.append(samples)
             let branch = CAShapeLayer()
             branch.frame = bounds
-            branch.path = path.cgPath
+            branch.path = splinePath(samples).cgPath
             branch.fillColor = UIColor.clear.cgColor
             branch.strokeColor = BearyPlantPalette.hex(0x27854F).cgColor
-            branch.lineWidth = 3.6 * scale
+            branch.lineWidth = 2.2 * unit
             branch.lineCap = .round
             branch.strokeEnd = 0
             gardenLayer.addSublayer(branch)
-            branchLayers.append((branch, Double(index) / 13))
+            branchLayers.append((branch, t))
         }
 
-        // 110 大叶：44 周界 + 66 内格（6×11），尺寸 66–132，7 种绿。
-        let greens: [UInt32] = [0x2F9E5F, 0x27854F, 0x1D7040, 0x3CB36B,
-                                0x57C47E, 0x256F45, 0x2B8A52]
-        var leafSpecs: [(x: Double, y: Double)] = []
-        for index in 0..<44 {
-            let t = Double(index) / 44
-            let perimeter = t * 2400
-            var x = 0.0
-            var y = 0.0
-            if perimeter < 400 { x = perimeter; y = rng.range(-10, 26) }
-            else if perimeter < 1200 { x = 400 - rng.range(-10, 26); y = perimeter - 400 }
-            else if perimeter < 1600 { x = 1600 - perimeter; y = 800 - rng.range(-10, 26) }
-            else { x = rng.range(-10, 26); y = 2400 - perimeter }
-            leafSpecs.append((x + rng.range(-16, 16), y + rng.range(-16, 16)))
+        // 64 叶：主茎 34 + 分支每条 6，中部大两端小，深浅 55/45。
+        struct LeafSpec {
+            var birth: Double
+            var position: CGPoint
+            var angle: CGFloat
+            var length: CGFloat
+            var deep: Bool
+            var variant: Int
         }
-        for row in 0..<11 {
-            for column in 0..<6 {
-                leafSpecs.append((
-                    34 + Double(column) * 66.4 + rng.range(-20, 20),
-                    42 + Double(row) * 71.6 + rng.range(-20, 20)))
+        var specs: [LeafSpec] = []
+        var sideSign: CGFloat = 1
+        for index in 0..<34 {
+            let t = (Double(index) + 0.5) / 34 + rng.range(-0.02, 0.02)
+            let clamped = min(0.99, max(0.01, t))
+            let sample = mainSamples[Int(clamped * Double(mainSamples.count - 1))]
+            if rng.next() < 0.15 { sideSign = -sideSign }
+            let spread = CGFloat(rng.range(0.66, 1.19))
+                + CGFloat(rng.range(-0.21, 0.21))
+            let sizeFactor = 0.8 + 0.5 * pow(sin(.pi * clamped), 0.7)
+            specs.append(LeafSpec(
+                birth: clamped,
+                position: sample.point,
+                angle: sample.angle + sideSign * spread,
+                length: CGFloat(rng.range(60, 88)) * CGFloat(sizeFactor) * unit,
+                deep: rng.next() < 0.55,
+                variant: Int(rng.next() * 8) % 8))
+            sideSign = -sideSign
+        }
+        for (index, samples) in branchSamples.enumerated() {
+            for leafIndex in 0..<6 {
+                let sub = (Double(leafIndex) + 0.5) / 6
+                let sample = samples[Int(sub * Double(samples.count - 1))]
+                let sign: CGFloat = leafIndex % 2 == 0 ? 1 : -1
+                specs.append(LeafSpec(
+                    birth: branchT[index] + sub * 0.1,
+                    position: sample.point,
+                    angle: sample.angle + sign * CGFloat(rng.range(0.66, 1.19)),
+                    length: CGFloat(rng.range(56, 92)) * unit,
+                    deep: rng.next() < 0.55,
+                    variant: Int(rng.next() * 8) % 8))
             }
         }
-        for spec in leafSpecs {
-            let size = rng.range(66, 132)
-            let rotation = rng.range(0, .pi * 2)
-            let color = greens[Int(rng.next() * 7) % 7]
+        specs.sort { $0.birth < $1.birth }
+        let deepGreens: [UInt32] = [0x1D7040, 0x256F45, 0x27854F]
+        let lightGreens: [UInt32] = [0x3CB36B, 0x57C47E, 0x2F9E5F]
+        for spec in specs {
             let layer = CALayer()
-            let side = CGFloat(size) * scale
+            let side = spec.length * 1.15
             layer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            layer.position = designPoint(spec.x, spec.y, scale: scale, offset: offset)
+            layer.anchorPoint = CGPoint(x: 0.08, y: 0.5)
+            layer.position = spec.position
+            let palette = spec.deep ? deepGreens : lightGreens
             layer.contents = BearyPlantPalette.leafImage(
-                size: side, color: BearyPlantPalette.hex(color))?.cgImage
-            layer.opacity = 0
-            layer.transform = CATransform3DMakeRotation(CGFloat(rotation), 0, 0, 1)
-            layer.setValue(0.001, forKeyPath: "transform.scale")
-            let edgeDistance = min(spec.x, 400 - spec.x, spec.y, 800 - spec.y)
-            let edge = min(1, max(0, edgeDistance / 200))
-            gardenLayer.addSublayer(layer)
-            leafLayers.append((layer, edge, rng.next(), rotation))
-        }
-
-        // 14 花：26–48，粉/橙瓣 + 黄心。
-        for _ in 0..<14 {
-            let x = rng.range(28, 372)
-            let y = rng.range(36, 764)
-            let size = rng.range(26, 48)
-            let pink = rng.next() > 0.45
-            let layer = CALayer()
-            let side = CGFloat(size) * scale
-            layer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            layer.position = designPoint(x, y, scale: scale, offset: offset)
-            layer.contents = BearyPlantPalette.flowerImage(
                 size: side,
-                petal: BearyPlantPalette.hex(pink ? 0xF6A5C0 : 0xFB923C))?.cgImage
+                color: BearyPlantPalette.hex(palette[spec.variant % 3]),
+                variant: spec.variant)?.cgImage
             layer.opacity = 0
+            layer.transform = CATransform3DMakeRotation(spec.angle, 0, 0, 1)
             layer.setValue(0.001, forKeyPath: "transform.scale")
-            let edgeDistance = min(x, 400 - x, y, 800 - y)
-            let edge = min(1, max(0, edgeDistance / 200))
             gardenLayer.addSublayer(layer)
-            flowerLayers.append((layer, edge, rng.next()))
+            leafLayers.append((layer, spec.birth, Double(spec.angle)))
         }
         gardenLayer.opacity = 0
     }
+
+    #if DEBUG
+    /// 定格渲染任意进度帧（0–1 对应生长→峰值→退去），截图比对用。
+    func renderVineFrame(progress: Double) {
+        rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
+        gardenLayer.opacity = 1
+        let total = GardenTiming.grow + GardenTiming.hold + GardenTiming.recede
+        let time = progress * total
+        let growTiming = CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1)
+        _ = growTiming
+        stemLayer.strokeEnd = CGFloat(min(1, time / GardenTiming.grow))
+        for branch in branchLayers {
+            let start = branch.order * GardenTiming.grow
+            branch.layer.strokeEnd = CGFloat(
+                min(1, max(0, (time - start) / 0.18)))
+        }
+        washLayer.opacity = Float(min(1, time / GardenTiming.grow))
+        for leaf in leafLayers {
+            let begin = leaf.birth * 0.21
+            let local = min(1, max(0, (time - begin) / 0.24))
+            let scale = local < 0.65
+                ? 1.08 * local / 0.65
+                : 1.08 - 0.08 * (local - 0.65) / 0.35
+            leaf.layer.opacity = Float(min(1, local * 5))
+            leaf.layer.transform = CATransform3DMakeRotation(
+                CGFloat(leaf.rotation), 0, 0, 1)
+            leaf.layer.setValue(max(0.001, scale), forKeyPath: "transform.scale")
+        }
+    }
+    #endif
 
     private func showPage(_ index: Int, animated: Bool) {
         page = index
@@ -2080,19 +1946,12 @@ extension BearyPlantOnboardingViewController {
             pageView.transform = .identity
         }
         backButton.isHidden = index == 0 || index == Self.pageCount - 1
-        skipButton.isHidden = index >= 3
-        primaryButton.isHidden = index == 3
-        primaryButton.setTitle(NSLocalizedString(
-            index == Self.pageCount - 1
-                ? "onboarding.plant.enter_timeline"
-                : "onboarding.plant.continue", comment: ""), for: .normal)
-        trialButton.isHidden = index != 3
-        freeButton.isHidden = index != 3
-        let progressIndex = min(index, 3)
-        progressView.currentPage = progressIndex
-        progressView.accessibilityLabel = String(
-            format: NSLocalizedString("onboarding.plant.page_format", comment: ""),
-            progressIndex + 1, 4)
+        skipButton.isHidden = index >= Self.pageCount - 1
+        primaryButton.isHidden = false
+        for (offset, bear) in bearViews.enumerated() {
+            bear.isHidden = offset != index
+        }
+        updatePrimaryTitle()
         if animated, index < riseGroups.count, BearyMotion.animated(true) {
             let delays: [TimeInterval] = [0.02, 0.08, 0.16, 0.22]
             for (offset, item) in riseGroups[index].enumerated() {
@@ -2115,8 +1974,6 @@ extension BearyPlantOnboardingViewController {
 
     private func setTransitionLocked(_ locked: Bool) {
         primaryButton.isEnabled = !locked
-        trialButton.isEnabled = !locked
-        freeButton.isEnabled = !locked
         backButton.isEnabled = !locked
         skipButton.isEnabled = !locked
         contentContainer.isUserInteractionEnabled = !locked
@@ -2125,17 +1982,17 @@ extension BearyPlantOnboardingViewController {
     private func goToPage(_ index: Int) {
         guard !transitioning, index != page,
               index >= 0, index < Self.pageCount else { return }
-        // 减动效：140ms 淡出 + 200ms 淡入交叉，不建 canopy 动画。
+        // 减动效：0.25s 交叉淡化，无触觉，不建 canopy 动画。
         guard BearyMotion.animated(true) else {
             transitioning = true
             setTransitionLocked(true)
-            UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
+            UIView.animate(withDuration: 0.125, delay: 0, // beary-lint: allow
                            options: [.curveEaseOut]) {
                 self.pageViews[self.page].alpha = 0
             } completion: { _ in
                 self.showPage(index, animated: true)
                 self.pageViews[index].alpha = 0
-                UIView.animate(withDuration: 0.2, delay: 0, // beary-lint: allow
+                UIView.animate(withDuration: 0.125, delay: 0, // beary-lint: allow
                                options: [.curveEaseOut]) {
                     self.pageViews[index].alpha = 1
                 } completion: { _ in
@@ -2148,92 +2005,82 @@ extension BearyPlantOnboardingViewController {
         transitioning = true
         setTransitionLocked(true)
         textView.resignFirstResponder()
-        rebuildGardenPaths()
+        rebuildGardenPaths(from: page, to: index)
         let now = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gardenLayer.opacity = 1
         CATransaction.commit()
 
-        // 生长：wash 先漫、主藤绕边、分枝伸、叶边缘先长中心后长、花后开。
+        // 生长 0.45s：茎尖领路、分支到达后描、叶滞后展开。
+        let growTiming = CAMediaTimingFunction(
+            controlPoints: 0.215, 0.61, 0.355, 1)
         addAnimation(to: washLayer, keyPath: "opacity", from: 0, to: 1,
-                     begin: now + 0.14, duration: 0.52,
-                     timing: CAMediaTimingFunction(name: .easeOut))
+                     begin: now, duration: GardenTiming.grow,
+                     timing: growTiming)
         addAnimation(to: stemLayer, keyPath: "strokeEnd", from: 0, to: 1,
-                     begin: now, duration: 0.9,
-                     timing: CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1))
+                     begin: now, duration: GardenTiming.grow,
+                     timing: growTiming)
         for branch in branchLayers {
             addAnimation(to: branch.layer, keyPath: "strokeEnd", from: 0, to: 1,
-                         begin: now + 0.075 + branch.order * 0.108, duration: 0.56,
-                         timing: CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1))
+                         begin: now + branch.order * GardenTiming.grow,
+                         duration: 0.18, timing: growTiming)
         }
-        let leafTiming = CAMediaTimingFunction(controlPoints: 0.34, 1.45, 0.64, 1)
         for leaf in leafLayers {
-            let begin = now + leaf.edge * 0.33 + leaf.jitter * 0.09
+            let begin = now + leaf.birth * 0.21
             addKeyAnimation(to: leaf.layer, keyPath: "transform.scale",
-                            values: [0.001, 1.06, 1], keyTimes: [0, 0.72, 1],
-                            begin: begin, duration: 0.46, timing: leafTiming)
+                            values: [0.001, 1.08, 1], keyTimes: [0, 0.65, 1],
+                            begin: begin, duration: 0.24, timing: growTiming)
             addKeyAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
-                            values: [leaf.rotation - 0.454, leaf.rotation + 0.07, leaf.rotation],
-                            keyTimes: [0, 0.72, 1],
-                            begin: begin, duration: 0.46, timing: leafTiming)
+                            values: [leaf.rotation - 0.21, leaf.rotation, leaf.rotation],
+                            keyTimes: [0, 0.65, 1],
+                            begin: begin, duration: 0.24, timing: growTiming)
             addAnimation(to: leaf.layer, keyPath: "opacity", from: 0, to: 1,
-                         begin: begin, duration: 0.18,
-                         timing: CAMediaTimingFunction(name: .easeOut))
-        }
-        for flower in flowerLayers {
-            let begin = now + 0.43 + flower.jitter * 0.16
-            addKeyAnimation(to: flower.layer, keyPath: "transform.scale",
-                            values: [0.001, 1.15, 1], keyTimes: [0, 0.7, 1],
-                            begin: begin, duration: 0.38, timing: leafTiming)
-            addAnimation(to: flower.layer, keyPath: "opacity", from: 0, to: 1,
-                         begin: begin, duration: 0.16,
+                         begin: begin, duration: 0.048,
                          timing: CAMediaTimingFunction(name: .easeOut))
         }
 
-        // 全遮停 110ms 换页，退开中心先开向边缘。
-        let swapDelay = GardenTiming.growEnd + GardenTiming.hold
+        // 峰值中点 0.49s 换页 + 轻震，退去 0.4s 尖端先收。
+        let swapDelay = GardenTiming.grow + GardenTiming.hold / 2
         DispatchQueue.main.asyncAfter(deadline: .now() + swapDelay) { [weak self] in
             guard let self = self, self.transitioning else { return }
             self.showPage(index, animated: true)
+            UIImpactFeedbackGenerator(style: .light)
+                .impactOccurred(intensity: 0.5)
+        }
+        let recedeStart = GardenTiming.grow + GardenTiming.hold
+        DispatchQueue.main.asyncAfter(deadline: .now() + recedeStart) { [weak self] in
+            guard let self = self, self.transitioning else { return }
             let reveal = CACurrentMediaTime()
-            let easeIn = CAMediaTimingFunction(controlPoints: 0.55, 0, 0.85, 0.4)
+            let recedeTiming = CAMediaTimingFunction(
+                controlPoints: 0.65, 0, 0.35, 1)
             for leaf in self.leafLayers {
-                let begin = reveal + (1 - leaf.edge) * 0.3 + leaf.jitter * 0.07
+                let begin = reveal + (1 - leaf.birth) * 0.22
                 self.addAnimation(to: leaf.layer, keyPath: "transform.scale",
-                                  from: 1, to: 0.001, begin: begin, duration: 0.4,
-                                  timing: easeIn)
+                                  from: 1, to: 0.001, begin: begin, duration: 0.18,
+                                  timing: recedeTiming)
                 self.addAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
                                   from: CGFloat(leaf.rotation),
-                                  to: CGFloat(leaf.rotation + 0.524),
-                                  begin: begin, duration: 0.4, timing: easeIn)
+                                  to: CGFloat(leaf.rotation + 0.14),
+                                  begin: begin, duration: 0.18, timing: recedeTiming)
                 self.addAnimation(to: leaf.layer, keyPath: "opacity",
-                                  from: 1, to: 0, begin: begin + 0.18, duration: 0.22,
-                                  timing: easeIn)
-            }
-            for flower in self.flowerLayers {
-                let begin = reveal + (1 - flower.edge) * 0.24 + flower.jitter * 0.06
-                self.addAnimation(to: flower.layer, keyPath: "transform.scale",
-                                  from: 1, to: 0.001, begin: begin, duration: 0.34,
-                                  timing: easeIn)
-                self.addAnimation(to: flower.layer, keyPath: "opacity",
-                                  from: 1, to: 0, begin: begin + 0.14, duration: 0.2,
-                                  timing: easeIn)
+                                  from: 1, to: 0, begin: begin + 0.126,
+                                  duration: 0.054, timing: recedeTiming)
             }
             for branch in self.branchLayers {
-                self.addAnimation(to: branch.layer, keyPath: "opacity",
+                self.addAnimation(to: branch.layer, keyPath: "strokeEnd",
                                   from: 1, to: 0,
-                                  begin: reveal + 0.2 + branch.order * 0.12,
-                                  duration: 0.3, timing: easeIn)
+                                  begin: reveal + (1 - branch.order) * 0.1,
+                                  duration: 0.24, timing: recedeTiming)
             }
-            self.addAnimation(to: self.stemLayer, keyPath: "opacity",
-                              from: 1, to: 0, begin: reveal + 0.28, duration: 0.34,
-                              timing: easeIn)
+            self.addAnimation(to: self.stemLayer, keyPath: "strokeEnd",
+                              from: 1, to: 0, begin: reveal + 0.06,
+                              duration: 0.34, timing: recedeTiming)
             self.addAnimation(to: self.washLayer, keyPath: "opacity",
-                              from: 1, to: 0, begin: reveal + 0.15, duration: 0.5,
-                              timing: CAMediaTimingFunction(name: .easeOut))
+                              from: 1, to: 0, begin: reveal,
+                              duration: GardenTiming.recede, timing: recedeTiming)
             DispatchQueue.main.asyncAfter(
-                deadline: .now() + GardenTiming.revealEnd + 0.03) { [weak self] in
+                deadline: .now() + GardenTiming.recede + 0.03) { [weak self] in
                 guard let self = self else { return }
                 self.gardenLayer.sublayers?.forEach { $0.removeAllAnimations() }
                 self.gardenLayer.removeAllAnimations()
@@ -2288,7 +2135,8 @@ enum BearyPlantPalette {
                 blue: CGFloat(value & 0xFF) / 255, alpha: 1)
     }
 
-    static func leafImage(size: CGFloat, color: UIColor) -> UIImage? {
+    static func leafImage(size: CGFloat, color: UIColor,
+                          variant: Int = 0) -> UIImage? {
         let side = max(8, size)
         let format = UIGraphicsImageRendererFormat()
         format.opaque = false
@@ -2296,24 +2144,64 @@ enum BearyPlantPalette {
             size: CGSize(width: side, height: side), format: format).image { context in
             let cg = context.cgContext
             cg.translateBy(x: side / 2, y: side / 2)
+            // 不对称手绘叶：叶尖偏移、叶脊弯曲、边缘种子噪声。
+            var state = UInt64(7000 + variant * 131)
+            func noise() -> CGFloat {
+                state &+= 0x9E3779B97F4A7C15
+                var z = state
+                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+                return CGFloat((z ^ (z >> 31)) >> 11) / 9007199254740992.0
+            }
             let length = side * 0.96
-            let width = side * 0.42
+            let width = side * 0.27
+            let tipOffset = (noise() - 0.5) * side * 0.08
             let path = UIBezierPath()
             path.move(to: CGPoint(x: -length / 2, y: 0))
-            path.addQuadCurve(to: CGPoint(x: length / 2, y: 0),
-                              controlPoint: CGPoint(x: 0, y: -width))
-            path.addQuadCurve(to: CGPoint(x: -length / 2, y: 0),
-                              controlPoint: CGPoint(x: 0, y: width))
+            path.addCurve(
+                to: CGPoint(x: length / 2, y: tipOffset),
+                controlPoint1: CGPoint(
+                    x: -length * 0.18,
+                    y: -width * (0.9 + noise() * 0.35)),
+                controlPoint2: CGPoint(
+                    x: length * 0.22,
+                    y: -width * (0.62 + noise() * 0.3)))
+            path.addCurve(
+                to: CGPoint(x: -length / 2, y: 0),
+                controlPoint1: CGPoint(
+                    x: length * 0.2,
+                    y: width * (0.55 + noise() * 0.3)),
+                controlPoint2: CGPoint(
+                    x: -length * 0.2,
+                    y: width * (0.85 + noise() * 0.35)))
             path.close()
             color.setFill()
             path.fill()
+            // 中央弯脊叶脉 + 每侧 3 条斜脉，白 35%。
             UIColor.white.withAlphaComponent(0.35).setStroke()
             let vein = UIBezierPath()
             vein.move(to: CGPoint(x: -length / 2 + 3, y: 0))
-            vein.addLine(to: CGPoint(x: length / 2 - 3, y: 0))
-            vein.lineWidth = max(1, side * 0.025)
+            vein.addQuadCurve(
+                to: CGPoint(x: length / 2 - 3, y: tipOffset),
+                controlPoint: CGPoint(x: 0, y: tipOffset * 0.4 - side * 0.02))
+            vein.lineWidth = max(1, side * 0.018)
             vein.lineCapStyle = .round
             vein.stroke()
+            for index in 1...3 {
+                let t = CGFloat(index) / 4
+                let baseX = -length / 2 + length * t
+                let baseY = tipOffset * t
+                for sign: CGFloat in [-1, 1] {
+                    let rib = UIBezierPath()
+                    rib.move(to: CGPoint(x: baseX, y: baseY))
+                    rib.addLine(to: CGPoint(
+                        x: baseX + length * 0.14,
+                        y: baseY + sign * width * (0.85 - t * 0.4)))
+                    rib.lineWidth = max(0.8, side * 0.012)
+                    rib.lineCapStyle = .round
+                    rib.stroke()
+                }
+            }
         }
     }
 
