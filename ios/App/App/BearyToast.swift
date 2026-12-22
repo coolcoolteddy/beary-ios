@@ -132,6 +132,11 @@ enum BearyToast {
         var slots: [(view: BearyFloatingBar?, sortBase: CGFloat)] = []
         var replacedAction = false
         for oldToast in container.subviews {
+            if let pill = oldToast as? BearyPublishPillView {
+                // 发布 pill 同入堆叠槽，新条叠其上方不重叠（R3-06-M04）。
+                slots.append((pill, pill.baseBottomConstant))
+                continue
+            }
             if let undoBar = oldToast as? BearyDeleteUndoBar {
                 slots.append((undoBar, undoBar.baseBottomConstant))
                 continue
@@ -651,8 +656,15 @@ enum BearyPublishPill {
         // 实际栏几何算，底栏几何变时自动跟）；找不到 Chrome／栏未建
         // 时回落 -32，与旧回落一致。＋钮相邻：右内缩走 installFloating
         // 的 toast 同口径避让，长失败文案左移／换行不压钮。
-        pill.installFloating(in: container,
-                                 bottomConstant: BearyToast.bottomConstant(for: container))
+        // 已有 toast/撤销条时 pill 叠其上方 8pt，不同高重叠（R3-06-M04）；
+        // 基线记入 baseBottomConstant，后续新条入槽时按此排序。
+        if container.bounds.width > 0 { container.layoutIfNeeded() }
+        let occupied = container.subviews
+            .filter { $0 is BearyToastView || $0 is BearyDeleteUndoBar }
+            .reduce(CGFloat(0)) { $0 + $1.bounds.height + 8 }
+        let pillConstant = BearyToast.bottomConstant(for: container) - occupied
+        pill.installFloating(in: container, bottomConstant: pillConstant)
+        pill.baseBottomConstant = pillConstant
         UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
         pill.alpha = 0
         pill.bearyFadeIn()
@@ -949,7 +961,9 @@ final class BearyDeleteUndoBar: BearyFloatingBar {
         var slots: [(view: BearyFloatingBar?, sortBase: CGFloat)] = []
         var replacedUndo = false
         for old in container.subviews {
-            if let oldBar = old as? BearyDeleteUndoBar {
+            if let pill = old as? BearyPublishPillView {
+                slots.append((pill, pill.baseBottomConstant))
+            } else if let oldBar = old as? BearyDeleteUndoBar {
                 if !replacedUndo {
                     replacedUndo = true
                     slots.append((nil, oldBar.baseBottomConstant))

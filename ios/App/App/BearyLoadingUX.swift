@@ -222,6 +222,11 @@ final class BearySkeletonShimmerView: UIView {
         self.blocks = blocks
         super.init(frame: .zero)
         isUserInteractionEnabled = false
+        // 常驻无限动画门控翻转（减动效/低电量）即停/恢复（R3-06-M02）。
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(persistentGateChanged), name: name, object: nil)
+        }
         shimmerContainer.translatesAutoresizingMaskIntoConstraints = false
         shimmerContainer.isUserInteractionEnabled = false
         addSubview(shimmerContainer)
@@ -258,7 +263,11 @@ final class BearySkeletonShimmerView: UIView {
         gradientLayer.position = CGPoint(x: bounds.width * 0.5, y: bounds.height * 0.5)
         if shimmering, lastShimmerSize != bounds.size {
             lastShimmerSize = bounds.size
-            restartShimmerAnimation()
+            if BearyMotion.allowsPersistentAnimation {
+                restartShimmerAnimation()
+            } else {
+                stopShimmer()
+            }
         }
         if window != nil, bounds.width > 0 { startShimmer() }
     }
@@ -275,8 +284,16 @@ final class BearySkeletonShimmerView: UIView {
         }
     }
 
+    @objc private func persistentGateChanged() {
+        if BearyMotion.allowsPersistentAnimation {
+            startShimmer()
+        } else {
+            stopShimmer()
+        }
+    }
+
     func startShimmer() {
-        guard BearyMotion.animated(true) else { return }
+        guard BearyMotion.allowsPersistentAnimation else { return }
         guard !shimmering, window != nil, bounds.width > 0 else { return }
         shimmering = true
         restartShimmerAnimation()
