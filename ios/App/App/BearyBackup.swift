@@ -87,6 +87,9 @@ enum BearyBackup {
 
     enum ExportError: Error {
         case empty
+        /// 存储空间不足（预检或写 zip 后复检确认）：与通用构建
+        /// 失败分开，界面明说清空间，不让用户盲目重试（R2 P1-16）。
+        case diskFull
         case buildFailed
     }
 
@@ -113,6 +116,9 @@ enum BearyBackup {
         /// 包内记的缺失＋恢复时落盘失败的媒体数，明说不静默。
         var missingMedia: Int = 0
         var failed: Int = 0
+        /// 恢复中途账号已切、后续段未再写入（已写入部分是幂等
+        /// 合并、计数如实，界面须明说已取消不冒充完整恢复）。
+        var cancelled: Bool = false
     }
 
     // MARK: - 导出
@@ -172,7 +178,7 @@ enum BearyBackup {
             }
             guard hasDiskSpace(forBytes: stagedBytes) else {
                 cleanup()
-                completion(.failure(ExportError.buildFailed))
+                completion(.failure(ExportError.diskFull))
                 return
             }
             fetchMissingMedia { [weak self] in
@@ -638,13 +644,16 @@ enum BearyBackup {
                 + Int64(zipFiles.count) * 512
             guard hasDiskSpace(forBytes: requiredBytes) else {
                 cleanup()
-                return .failure(ExportError.buildFailed)
+                return .failure(ExportError.diskFull)
             }
             let zipURL = Self.zipFileURL()
             guard BearyBackupPackage.writeZip(files: zipFiles, to: zipURL) else {
                 try? FileManager.default.removeItem(at: zipURL)
                 cleanup()
-                return .failure(ExportError.buildFailed)
+                // 写到一半失败：复检空间，确是写爆了按 diskFull 报，
+                // 其余（源文件消失／超 zip 边界）仍通用失败。
+                return .failure(hasDiskSpace(forBytes: requiredBytes)
+                    ? ExportError.buildFailed : ExportError.diskFull)
             }
             cleanup()
             return .success(ExportReport(
@@ -722,17 +731,36 @@ enum BearyBackup {
         completion: @escaping (RestoreReport) -> Void
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let report = restoreSync(
+            var (report, pendingSettings) = restoreSync(
                 package, accountId: accountId, shouldContinue: shouldContinue)
-            DispatchQueue.main.async { completion(report) }
+            DispatchQueue.main.async {
+                // 设置副作用（主题／语言／提醒重排）须主线程应用：
+                // R2 P1-15 根除后台 semaphore.wait 等主线程，改在
+                // completion 前的主线程块里应用；apply 前再查账号，
+                // 排队期间切号不把旧包设置写进新账号。
+                if !pendingSettings.isEmpty {
+                    if shouldContinue() {
+                        report.settings = BearySettingsSync.applyBackupSnapshot(
+                            pendingSettings)
+                    } else {
+                        report.cancelled = true
+                    }
+                    pendingSettings = []
+                }
+                if !report.cancelled {
+                    BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
+                }
+                completion(report)
+            }
         }
     }
 
+    /// 返回报告与待主线程应用的设置快照（空 = 无设置或已取消）。
     private static func restoreSync(
         _ package: RestorePackage,
         accountId: Int,
         shouldContinue: () -> Bool
-    ) -> RestoreReport {
+    ) -> (RestoreReport, [(key: String, value: String)]) {
         var report = RestoreReport()
         report.missingMedia = package.manifest.missingMedia
         let payload = package.payload
@@ -740,7 +768,7 @@ enum BearyBackup {
         // 媒体落盘：字节进内容寻址缓存，旧 key → 哈希映射。
         var keyMap: [String: String] = [:]
         for ref in payload.media {
-            guard shouldContinue() else { return report }
+            guard shouldContinue() else { report.cancelled = true; return (report, []) }
             guard let source = package.filesOnDisk[ref.path] else {
                 report.missingMedia += 1
                 continue
@@ -800,7 +828,7 @@ enum BearyBackup {
         }
         var restoredEntryIds = Set<String>()
         for var entry in payload.diaries {
-            guard shouldContinue() else { return report }
+            guard shouldContinue() else { report.cancelled = true; return (report, []) }
             // N112：createdAt 缺失/<=0 补恢复时刻保内容，不显 1970 分组。
             if (entry.createdAt ?? 0) <= 0 { entry.createdAt = Date.nowMs }
             if (entry.updatedAt ?? 0) <= 0 { entry.updatedAt = entry.createdAt }
@@ -829,6 +857,9 @@ enum BearyBackup {
                 report.failed += 1
             }
         }
+
+        // R2 P1-16：段前查账号，切号后后续段不再写入。
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
 
         // 附件字节＋meta 并集（同 id 以包内为准，本地独有保留）。
         // 回收站篇的附件同样落盘（按 entryId 挂，恢复回收站时
@@ -939,6 +970,9 @@ enum BearyBackup {
             try? FileManager.default.copyItem(at: source, to: dest)
         }
 
+        // R2 P1-16：段前查账号，切号后后续段不再写入。
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
+
         // 草稿：按 draftId 以 updatedAt 新者为准；文件只随
         // 胜出的草稿落，本地更新的草稿文件不动。
         let localDrafts = BearyDraftStore.loadAll(forAccount: accountId)
@@ -990,6 +1024,9 @@ enum BearyBackup {
             }
         }
 
+        // R2 P1-16：段前查账号，切号后后续段不再写入。
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
+
         // 回收站：并集，deletedAt 新者为准；彻底删除墓碑由
         // saveAll 拦回桶，暗格条目不恢复。
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
@@ -1013,6 +1050,9 @@ enum BearyBackup {
                accountId: accountId, items: Array(trashById.values)) {
             report.failed += 1
         }
+
+        // R2 P1-16：段前查账号，切号后后续段不再写入。
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
 
         // 模板：按 id 以 updatedAt（回落 createdAt）新者为准。
         if let state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) {
@@ -1094,24 +1134,12 @@ enum BearyBackup {
             if applied.booksSaveFailed { report.failed += 1 }
         }
 
-        // 设置最后应用（主线程副作用：主题／语言／提醒重排）。
-        let settings = payload.settings
-        if !settings.isEmpty {
-            var appliedSettings = 0
-            let semaphore = DispatchSemaphore(value: 0)
-            DispatchQueue.main.async {
-                appliedSettings = BearySettingsSync.applyBackupSnapshot(
-                    settings.map { (key: $0.key, value: $0.value) })
-                semaphore.signal()
-            }
-            semaphore.wait()
-            report.settings = appliedSettings
-        }
-
-        DispatchQueue.main.async {
-            BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
-        }
-        return report
+        // 设置最后应用（主线程副作用：主题／语言／提醒重排）：
+        // 不在此等主线程，交 restore() 主线程块应用（R2 P1-15）；
+        // 已切号则整段不交、标 cancelled。
+        guard shouldContinue() else { report.cancelled = true; return (report, []) }
+        let pendingSettings = payload.settings.map { (key: $0.key, value: $0.value) }
+        return (report, pendingSettings)
     }
 
     private static func restoreDraftFiles(

@@ -1110,12 +1110,15 @@ public final class BearyEmoteView: UIView {
             BearyLog.debug(tag: "BearyEmote", "load failed key=%@ dark=%@ reason=missing-json", key, dark ? "dark" : "light")
             return nil
         }
-        // G24：op 取自 LottieAnimation.filepath 解析后的模型（endFrame）。
-        // 循环标记取自 JSON 原文件：所钉 Lottie 4.6.1 里模型上的 markers 是
+        // G24：op 取自 Lottie 解析后的模型（endFrame）。循环标记取自
+        // JSON 原文件：所钉 Lottie 4.6.1 里模型上的 markers 是
         // internal、marker(named:) 也不存在（CI #44 实证），故直接解码
-        // markers 数组（cm=名、tm=帧号，与旧 Marker.time 同值），
-        // 首帧缓存后不再重复读盘。
-        guard let animation = LottieAnimation.filepath(url.path) else {
+        // markers 数组（cm=名、tm=帧号，与旧 Marker.time 同值）。
+        // R2 G-26：文件只读一次，解析与 markers 共用同一份 Data，
+        // 不再 filepath 读一遍、markers 再读一遍；上层自有缓存＋
+        // inFlight 合并已覆盖重复解析，资产无外置图片引用。
+        guard let data = try? Data(contentsOf: url),
+              let animation = try? LottieAnimation.from(data: data) else {
             BearyLog.debug(tag: "BearyEmote", "load failed key=%@ dark=%@ reason=animation-parse-failed", key, dark ? "dark" : "light")
             return nil
         }
@@ -1124,7 +1127,7 @@ public final class BearyEmoteView: UIView {
         // 是计价的唯一实测输入（层数 / 关键帧量已体现在文件大小里，不另
         // 加按层计价，以免同一批字节重复计价）；系数本身是保守代理，
         // 实际峰值仍需 Instruments 测量、录屏不能证明释放。
-        let fileSize = Int(FileManager.default.fileSize(at: url) ?? 0)
+        let fileSize = data.count
         let estimatedCost = fileSize * parsedModelCostMultiplier
         let endFrame = CGFloat(animation.endFrame)
         guard endFrame > 0 else {
@@ -1134,8 +1137,7 @@ public final class BearyEmoteView: UIView {
         // markers 缺失时的兜底：loop_start 缺失则从 0 循环，loop_end 缺失则循环到 op。
         var loopStart: CGFloat = 0
         var loopEnd: CGFloat = endFrame
-        if let data = try? Data(contentsOf: url),
-           let decoded = try? JSONDecoder().decode(EmoteMarkersFile.self, from: data),
+        if let decoded = try? JSONDecoder().decode(EmoteMarkersFile.self, from: data),
            let markers = decoded.markers {
             if let startMarker = markers.first(where: { $0.cm == "loop_start" }) {
                 loopStart = startMarker.tm

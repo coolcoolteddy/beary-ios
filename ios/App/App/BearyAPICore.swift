@@ -97,19 +97,18 @@ extension BearyAPI {
 
     static func makeDedicatedSession() -> URLSession {
         let config = URLSessionConfiguration.default
-        // 审计 §一-1 收窄修：无端点级超时配置的端点默认 60s 兜底（与
-        // defaultTimeout 表的其余端点口径一致，原先靠 URLSession 隐式
-        // 默认），断网时等网络恢复再发、不立即失败。
-        config.timeoutIntervalForRequest = 60
+        // 通用端点 session 级超时 10s（R2 P1-11：此前另有一处 60s
+        // 死赋值被本值覆盖、注释与实际漂移，现只留一处、行为不变）；
+        // 长耗时端点走 defaultTimeout 表经 req.timeoutInterval 放宽。
+        // 断网时等网络恢复再发、不立即失败；整资源上限 300s。
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 300
         config.waitsForConnectivity = true
         config.httpMaximumConnectionsPerHost = 6
         config.httpCookieStorage = HTTPCookieStorage.shared
         config.httpCookieAcceptPolicy = .always
         config.httpShouldSetCookies = true
         config.urlCache = nil
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 300
-        config.waitsForConnectivity = true
         return URLSession(configuration: config, delegate: uploadProgressDelegate, delegateQueue: nil)
     }
     func defaultTimeout(for path: String, method: String) -> TimeInterval? {
@@ -121,7 +120,7 @@ extension BearyAPI {
     }
 
     /// 乐观写端点判定（#11）：写路径均带目标 id，故按前后缀判，不逐条列 id；
-    /// 读路径（GET 列表／详情）不在此列，仍走 60 秒默认。
+    /// 读路径（GET 列表／详情）不在此列，仍走 session 级 10 秒默认。
     /// 覆盖：点赞／取消点赞、收藏、回应、置顶／取消置顶、
     /// 删帖（DELETE 单篇）。
     static func isOptimisticWrite(path: String, method: String) -> Bool {

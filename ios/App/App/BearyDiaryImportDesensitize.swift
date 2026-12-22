@@ -13,6 +13,32 @@ import Foundation
 /// 全部写成 \u{...} 转义——它们是导入文件格式的解析 token，不是界面
 /// 文案，i18n-guard 只认源码里的中文字符，转义写法可过 guard；
 /// 这些串绝不能进 xcstrings catalog，翻译了标记就认不出来。
+/// 正则缓存（R2 P1-05）：导入逐行解析每行编译同一批固定 pattern，
+/// 万篇包即数万次 ICU 编译。pattern 全为内部常量（tag 仅 title/h1
+/// 两值），缓存有界；key 含 options，编译失败不缓存、与原来 try?
+/// 回 nil 同口径。NSRegularExpression 匹配线程安全，锁只包字典。
+/// 放本文件因它同时编进 App 与单测 target，DiaryImport 本体不在
+/// 单测 target 里，缓存放那边会断单测编译。
+enum BearyRegexCache {
+    private static let lock = NSLock()
+    private static var cache: [String: NSRegularExpression] = [:]
+
+    static func regex(
+        pattern: String,
+        options: NSRegularExpression.Options = []
+    ) -> NSRegularExpression? {
+        let key = "\(options.rawValue)|\(pattern)"
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = cache[key] { return hit }
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: options)
+        else { return nil }
+        if cache.count >= 64 { cache.removeAll() }
+        cache[key] = regex
+        return regex
+    }
+}
+
 enum BearyDiaryImportDesensitize {
 
     /// 行种类，与服务端 mapping 封闭词表同名（rawValue 即词表值）。
@@ -105,7 +131,7 @@ enum BearyDiaryImportDesensitize {
     /// 的正文一律丢弃；找不到 token 回占位，绝不整行原样发。
     private static func truncatedToToken(_ line: String, patterns: [String]) -> String {
         for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
+            guard let regex = BearyRegexCache.regex(pattern: pattern),
                   let match = regex.firstMatch(
                     in: line, range: NSRange(line.startIndex..., in: line)),
                   let range = Range(match.range, in: line) else { continue }
@@ -226,7 +252,7 @@ enum BearyDiaryImportDesensitize {
     /// 标题行去标记、去日期：`### 2026/12/9 看海` → `看海`；只剩日期时为空。
     static func titleText(from line: String) -> String {
         var text = stripHeadingMarkers(line)
-        if let regex = try? NSRegularExpression(pattern: "\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?|\\d{1,2}\u{6708}\\d{1,2}\u{65E5}|^\\d{1,2}/\\d{1,2}"),
+        if let regex = BearyRegexCache.regex(pattern: "\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?|\\d{1,2}\u{6708}\\d{1,2}\u{65E5}|^\\d{1,2}/\\d{1,2}"),
            let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
            match.range.location < 16,
            let swiftRange = Range(match.range, in: text) {
@@ -380,7 +406,7 @@ enum BearyDiaryImportDesensitize {
 
     /// 正则首个匹配：返回 [整串, 分组 1, 分组 2, …]，无匹配时 nil。
     private static func firstMatch(pattern: String, in text: String) -> [String]? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = BearyRegexCache.regex(pattern: pattern) else { return nil }
         let range = NSRange(text.startIndex..., in: text)
         guard let match = regex.firstMatch(in: text, range: range) else { return nil }
         var groups: [String] = []

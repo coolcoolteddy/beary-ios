@@ -180,7 +180,7 @@ final class BearyAPI {
     }
 
     /// 5-28 端点超时（上传与发布两个长耗时端点放宽、搜索 GET 收紧，
-    /// 其余走 URLSession 默认 60s）：
+    /// 其余走 session 级 10s 默认，见 BearyAPICore.makeDedicatedSession）：
     /// 上传为 base64 dataURL 大体（原图 ≤5MB + 缩略图 ≤2MB，编码后更大），
     /// 慢网下默认 60s 不够；发布体小但服务端落库 + 幂等校验，同样放宽。
     /// 显式 timeout 参数优先于本表；上传/发布方法本体在 BearyNativeCommon
@@ -188,13 +188,13 @@ final class BearyAPI {
     static let uploadTimeout: TimeInterval = 180
     static let publishTimeout: TimeInterval = 120
     // 审计 #20：搜索 GET 显式短超时——同类轻量 GET（天气，BearyNativeCommon
-    // fetchLocalWeather）取 20s；默认 60s 下弱网挂起时失败兜底也要等满
-    // 60s 才亮本地组。GET 网络错会重试 1 次（见 request），故最坏约 40s
-    // 才进失败分支，仍远短于默认 60s。
+    // fetchLocalWeather）取 20s；搜索与 session 级默认同为 10s，显式写出
+    // 是防 session 默认日后放宽时搜索跟着变慢。GET 网络错会重试 1 次
+    // （见 request），最坏约 20s 才进失败分支。
     static let searchTimeout: TimeInterval = 10
     /// 数据同步审阅 #11：乐观写与等待类端点 15s 上限——弱网下最多等
-    /// 15 秒即转失败 toast、恢复可点；60 秒默认只留给读请求与上传／
-    /// 发布／搜索等已显式定值的端点。全局 60s 默认不动，不影响其他请求。
+    /// 15 秒即转失败 toast、恢复可点；session 级 10s 默认留给读请求，
+    /// 上传／发布／搜索已显式定值。
     static let optimisticWriteTimeout: TimeInterval = 15
 
     // MARK: - 显式凭据请求（账号隔离改造）

@@ -14,6 +14,23 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
 
     let accountId: Int
 
+    /// 回收站 daysLeft 快照（R2 G-18）：与本机删帖同口径走动态
+    /// 保留期（免费 30／Plus 90），不再写死 30。本文件编进单测
+    /// target、BearyPlusGate 不在该 target 里，门控值经既有
+    /// trashRetentionDaysProvider 注入（SceneDelegate 已注 PlusGate
+    /// 口径）；游客桶 30，当前账号对不上／未注入按未知态 fail-safe
+    /// 取 90，只晚不清、快照不误报短。实际过期清理走动态
+    /// retentionDays，本值只是进桶快照。
+    private var trashRetentionDays: Int {
+        if accountId == SessionManager.localAccountId {
+            return BearyPlusGateLogic.freeTrashRetentionDays
+        }
+        guard SessionManager.shared.currentUser?.id == accountId,
+              let provider = BearyTombstonePropagation.trashRetentionDaysProvider
+        else { return BearyPlusGateLogic.plusTrashRetentionDays }
+        return provider()
+    }
+
     init(accountId: Int) {
         self.accountId = accountId
     }
@@ -282,10 +299,7 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
             id: id, content: entry.content, createdAt: entry.createdAt,
             publishAt: entry.publishAt,
             deletedAt: Date.nowMs,
-            // daysLeft 快照走门控口径（免费 30／Plus 与未知态 90），
-            // 经墓碑传播同一 provider 注入；未注入时按 90 天晚清，
-            // 不按免费档猜（猜错会把 Plus 快照写成 30 天）。
-            daysLeft: BearyTombstonePropagation.trashRetentionDaysProvider?() ?? 90,
+            daysLeft: trashRetentionDays,
             published: entry.isPublic == true ? 1 : 0,
             visibility: entry.visibility, title: entry.title,
             imageKeys: entry.images, tzName: entry.tzName,

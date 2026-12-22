@@ -519,6 +519,9 @@ final class BearyDiaryImportCoordinator: NSObject {
                     format: NSLocalizedString("settings.import.failed_count", comment: ""),
                     report.failed))
             }
+            if report.cancelled {
+                parts.append(NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
+            }
             BearyDevLastTransfer.record(parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
             self.presenter?.showToast(message: parts.joined(separator: NSLocalizedString("common.list_separator", comment: "")))
         }

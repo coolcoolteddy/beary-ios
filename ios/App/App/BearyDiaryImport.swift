@@ -1022,7 +1022,7 @@ enum BearyDiaryImport {
             var cleaned = line
             var linePhotos: [PhotoSource] = []
             for pattern in patterns {
-                guard let regex = try? NSRegularExpression(
+                guard let regex = BearyRegexCache.regex(
                     pattern: pattern, options: [.caseInsensitive]) else { continue }
                 let matches = regex.matches(
                     in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
@@ -1052,7 +1052,7 @@ enum BearyDiaryImport {
             }
             // 普通链接指向媒体文件（视频／音频／附件）：不导、计数，
             // 正文只留链接文字。
-            if let regex = try? NSRegularExpression(
+            if let regex = BearyRegexCache.regex(
                 pattern: "\\[([^\\]]*)\\]\\(([^)]+)\\)") {
                 let matches = regex.matches(
                     in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned))
@@ -1119,7 +1119,7 @@ enum BearyDiaryImport {
 
     /// 删掉正文里全部图片引用（Day One 的 dayone-moment:// 引用等）。
     private static func stripImageRefs(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\([^)]+\\)") else { return text }
+        guard let regex = BearyRegexCache.regex(pattern: "!\\[[^\\]]*\\]\\([^)]+\\)") else { return text }
         return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
     }
 
@@ -1193,7 +1193,7 @@ enum BearyDiaryImport {
     /// 同时返回去掉该整块后的 HTML。没有或内容为空时 content 为 nil、html 原样返回。
     private static func takeFirstTagContent(in html: String, tag: String) -> (content: String?, html: String) {
         let pattern = "<" + tag + "(?:\\s[^>]*)?>(.*?)</" + tag + "\\s*>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
+        guard let regex = BearyRegexCache.regex(pattern: pattern, options: [.caseInsensitive, .dotMatchesLineSeparators]),
               let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
               let contentRange = Range(match.range(at: 1), in: html),
               let fullRange = Range(match.range, in: html) else {
@@ -1209,7 +1209,7 @@ enum BearyDiaryImport {
 
     /// 去掉字符串里的全部标签（标题里可能嵌 <span> 等内层标签）。
     private static func stripHTMLTags(_ text: String) -> String {
-        guard let regex = try? NSRegularExpression(pattern: "<[^>]+>", options: [.caseInsensitive]) else { return text }
+        guard let regex = BearyRegexCache.regex(pattern: "<[^>]+>", options: [.caseInsensitive]) else { return text }
         return regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
     }
 
@@ -1228,7 +1228,7 @@ enum BearyDiaryImport {
     private static func extractHTMLImages(from html: String, htmlFileName: String, imageFiles: [String: PhotoSource]) -> (photos: [PhotoSource], skippedMedia: Int) {
         var photos: [PhotoSource] = []
         var skippedMedia = 0
-        guard let regex = try? NSRegularExpression(
+        guard let regex = BearyRegexCache.regex(
             pattern: "<img\\b[^>]*?(?<![-\\w])src\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))",
             options: [.caseInsensitive]) else {
             return ([], 0)
@@ -1320,17 +1320,17 @@ enum BearyDiaryImport {
     /// 常见实体还原，多余空行压掉。不依赖任何 HTML 内部结构。
     private static func htmlToPlainText(_ html: String) -> String {
         var text = html
-        if let regex = try? NSRegularExpression(
+        if let regex = BearyRegexCache.regex(
             pattern: "<(script|style)[^>]*>.*?</\\1>",
             options: [.caseInsensitive, .dotMatchesLineSeparators]) {
             text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
-        if let regex = try? NSRegularExpression(
+        if let regex = BearyRegexCache.regex(
             pattern: "</(p|div|h[1-6]|li|tr|section|article)[^>]*>|<(br|hr)[^>]*>",
             options: [.caseInsensitive]) {
             text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "\n")
         }
-        if let regex = try? NSRegularExpression(pattern: "<[^>]+>", options: [.caseInsensitive]) {
+        if let regex = BearyRegexCache.regex(pattern: "<[^>]+>", options: [.caseInsensitive]) {
             text = regex.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
         }
         for (entity, replacement) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&apos;": "'"] {
@@ -1351,7 +1351,7 @@ enum BearyDiaryImport {
             + "|\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?"
             + "|\\d{4}/\\d{2}/\\d{2}[ ]\\d{2}:\\d{2}"
             + "|\\d{4}-\\d{2}-\\d{2}|\\d{4}/\\d{2}/\\d{2}"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = BearyRegexCache.regex(pattern: pattern) else { return nil }
         let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches {
             guard let range = Range(match.range, in: text) else { continue }
@@ -1363,7 +1363,7 @@ enum BearyDiaryImport {
     }
 
     private static func firstMatch(in text: String, pattern: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
+        guard let regex = BearyRegexCache.regex(pattern: pattern) else { return nil }
         guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let range = Range(match.range, in: text) else { return nil }
         return String(text[range])
@@ -3359,7 +3359,7 @@ enum BearyDiaryImport {
     }
 
     private static func timeInLine(_ line: String) -> (hour: Int, minute: Int)? {
-        guard let regex = try? NSRegularExpression(
+        guard let regex = BearyRegexCache.regex(
             pattern: "(\\d{1,2}):(\\d{2})"),
               let match = regex.firstMatch(
                   in: line, range: NSRange(line.startIndex..., in: line)),
