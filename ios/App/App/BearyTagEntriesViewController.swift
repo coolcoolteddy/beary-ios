@@ -1200,8 +1200,6 @@ final class BearyTagEntriesViewController: UIViewController {
     private func handleLockToggle(_ entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 上锁是作者动作——非作者不执行（时间线同款纵深门控）。
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
         let targetLocked = !entry.isFaceLocked
         BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
             guard let self = self else { return }

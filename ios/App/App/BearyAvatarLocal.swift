@@ -70,8 +70,9 @@ enum BearyAvatarLocal {
     static func isOwnEntry(_ entry: Entry) -> Bool {
         let currentId = SessionManager.shared.currentUser?.id
         return entry.isMine == true
+            || entry.authorId == SessionManager.localAccountId
             || (currentId != nil && entry.authorId == currentId)
-            || (currentId == nil && (entry.authorId == nil || entry.authorId == -1))
+            || (currentId == nil && entry.authorId == nil)
     }
 
     /// 日记卡作者头像：本人的篇读本地头像，他人的篇（存量数据）走

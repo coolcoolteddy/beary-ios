@@ -64,10 +64,9 @@ enum BearyDiaryLock {
     /// 同口径），媒体口径见 overlayingLocalHashMedia。同步读盘，
     /// 调用方须在后台队列调（API 回包线程即可）。
     static func overlayLocalLockState(_ entries: [Entry]) -> [Entry] {
-        guard let accountId = SessionManager.shared.currentUser?.id else { return entries }
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let ids = Set(entries.compactMap { entry -> String? in
-            guard entry.authorId == nil || entry.authorId == accountId,
-                  let id = entry.id, !id.isEmpty else { return nil }
+            guard let id = entry.id, !id.isEmpty else { return nil }
             return id
         })
         guard !ids.isEmpty,
@@ -81,8 +80,7 @@ enum BearyDiaryLock {
             }
         }
         return entries.map { entry in
-            guard entry.authorId == nil || entry.authorId == accountId,
-                  let id = entry.id, let stored = localById[id] else { return entry }
+            guard let id = entry.id, let stored = localById[id] else { return entry }
             if stored.isLocalOnlyEntry {
                 let decision = BearyEntrySyncStore.mergeDecision(local: stored, server: entry)
                 let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(

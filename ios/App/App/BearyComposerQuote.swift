@@ -191,7 +191,7 @@ extension BearyComposerViewController {
                 showCard = true
                 // 审计 26-2：allowThumbs 不再恒 true——与列表/详情同门（D8c）：
                 // 只当来源公开或本人时出图；非公开的引用不再出旧缩略图。未验权快照到不了这里（占位分支先返回）。
-                quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
+                quoteCard.configure(authorName: shown.authorName ?? "", authorAvatar: shown.authorAvatar, content: shown.content, images: shown.images, dims: shown.imgDims, createdAt: shown.createdAt, allowThumbs: shown.isPublic == true || shown.isMine == true || shown.authorId == SessionManager.localAccountId, authorHandle: shown.authorHandle, sourceTappable: false, quoteId: shown.entryId)
             }
         } else {
             // 补拉失败态（lockedQuote 尚未回填）才露失败行；在途时暂隐防重复点按，
@@ -815,9 +815,7 @@ extension BearyComposerViewController {
             // 一律只显占位行、不可选（fail-closed），不再走互关校验。
             // 占位主句与引用卡新口径一致（私密档“该日记已设为私密”；仅好友档走 10a 定版
             // “该日记仅好友可见”；picker 行无 published_at 可靠区分，不挂“已转”提醒句）。
-            let viewerId = SessionManager.shared.currentUser?.id
-            let quoteIsAuthor = entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId)
-            if !quoteIsAuthor && entry.isPublic != true {
+            if entry.placeholder == true {
                 let lockedButton = UIButton(type: .custom)
                 lockedButton.translatesAutoresizingMaskIntoConstraints = false
                 lockedButton.isEnabled = false

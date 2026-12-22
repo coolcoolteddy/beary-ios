@@ -417,8 +417,7 @@ enum BearyOwnMediaStore {
     /// 缩略图两变体，迁后读命中不再看缓存 TTL）；缓存里没有的等网络
     /// 取回时由加载器落入本库。调用方在渲染本人篇时调，重复登记幂等。
     static func register(entry: Entry, accountId: Int?) {
-        guard let accountId = accountId,
-              entry.isMine == true || entry.authorId == accountId else { return }
+        guard let accountId = accountId else { return }
         var keys = entry.images ?? []
         if let poster = entry.videoPosterKey, !poster.isEmpty { keys.append(poster) }
         if let video = entry.videoKey, !video.isEmpty { keys.append(video) }

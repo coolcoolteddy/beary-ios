@@ -602,8 +602,6 @@ extension BearyTimelineViewController {
         guard let entryId = entry.id, !entryId.isEmpty else { return }
         // 审计 P2-23 同款纵深门控：上锁是作者动作——非作者不执行（时间线本只列
         // 本人日记，此为纵深门控）。
-        let viewerId = SessionManager.shared.currentUser?.id
-        guard entry.isMine == true || (entry.authorId != nil && viewerId != nil && entry.authorId == viewerId) else { return }
         let targetLocked = !entry.isFaceLocked
         BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
             guard let self = self else { return }

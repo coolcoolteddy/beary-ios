@@ -76,7 +76,6 @@ enum BearyCommentMigration {
                 guard let entryId = entry.id, !entryId.isEmpty,
                       !entry.isLocalOrigin,
                       !Entry.sampleEntryIds.contains(entryId),
-                      entry.authorId == accountId || entry.isMine == true,
                       !migrated.contains(entryId) else { continue }
                 let attemptKey = "\(accountId)|\(entryId)"
                 lock.lock()

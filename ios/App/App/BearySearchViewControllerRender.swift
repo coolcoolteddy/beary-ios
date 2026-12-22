@@ -116,7 +116,7 @@ extension BearySearchViewController {
         // 一次无害，漏判（旧行不更新）不会发生。
         let content = entry.content ?? ""
         let firstImage = entry.images?.first ?? ""
-        let isSelf = entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id
+        let isSelf = entry.isMine == true || entry.authorId == SessionManager.localAccountId
         return [
             "mine",
             content,

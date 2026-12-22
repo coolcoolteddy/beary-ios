@@ -80,7 +80,7 @@ enum BearyLocationDisplay {
     /// 作者本人判定：服务端 isMine 为真，或作者 id 等于当前登录用户 id。
     /// isMine 缺失且未登录时一律按他人算（fail-closed，不凭空给精确值）。
     static func viewerIsAuthor(entry: Entry) -> Bool {
-        if entry.isMine == true { return true }
+        if entry.isMine == true || entry.authorId == SessionManager.localAccountId { return true }
         if let authorId = entry.authorId, let viewerId = SessionManager.shared.currentUser?.id {
             return authorId == viewerId
         }

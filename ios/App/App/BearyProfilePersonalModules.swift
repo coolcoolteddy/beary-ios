@@ -1039,8 +1039,8 @@ final class BearyYearReviewViewController: UIViewController {
     /// 账号键只是纵深防御——语料指纹（篇 id + 正文）本身已区分不同
     /// 作者的语料，跨号串结果还须指纹也撞上才可能发生。
     private var wordprintAccountKey: String {
-        if let authorId = filteredEntries.compactMap({ $0.authorId }).first {
-            return "author:\(authorId)"
+        if !filteredEntries.isEmpty {
+            return "local"
         }
         return "own:unknown"
     }
