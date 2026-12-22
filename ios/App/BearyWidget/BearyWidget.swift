@@ -169,6 +169,8 @@ struct BearyWidgetEntryView: View {
                 }
             }
         }
+        // 全仓等宽数字：根上再挂一层，盖无 .font 的 Text。
+        .monospacedDigit()
         .bearyWidgetBackground()
     }
 
@@ -178,16 +180,16 @@ struct BearyWidgetEntryView: View {
         let large = family == .systemLarge
         return VStack(alignment: .leading, spacing: 8) {
             Text("Beary")
-                .font(large ? .headline : .subheadline)
+                .font((large ? Font.headline : Font.subheadline).monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             Spacer(minLength: 0)
             Text(NSLocalizedString("app_lock.locked", comment: ""))
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .fontWeight(.semibold)
                 .foregroundColor(Color(BearyColors.gray))
             Text(NSLocalizedString("app_lock.unlock", comment: ""))
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .fontWeight(.semibold)
                 .foregroundColor(Color(BearyColors.deepOrangeText))
         }
@@ -206,13 +208,13 @@ struct BearyWidgetEntryView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
                 Text(NSLocalizedString("widget.heatmap.title", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 Spacer()
                 if let snapshot = snapshot {
                     Text(String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount))
-                        .font(.caption)
+                        .font(Font.caption.monospacedDigit())
                         .fontWeight(.semibold)
                         .foregroundColor(Color(BearyColors.deepOrangeText))
                 }
@@ -222,7 +224,7 @@ struct BearyWidgetEntryView: View {
             Spacer(minLength: 0)
             if let snapshot = snapshot {
                 Text(smallFooter(snapshot: snapshot))
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundColor(Color(BearyColors.gray))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -311,7 +313,7 @@ struct BearyWidgetEntryView: View {
     private func mediumContent(snapshot: BearyWidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(NSLocalizedString("widget.memory.title", comment: ""))
-                .font(.subheadline)
+                .font(Font.subheadline.monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             if let memory = snapshot.memory {
@@ -334,11 +336,11 @@ struct BearyWidgetEntryView: View {
     private var emptyMemoryView: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(NSLocalizedString("widget.memory.empty.title", comment: ""))
-                .font(.subheadline)
+                .font(Font.subheadline.monospacedDigit())
                 .fontWeight(.semibold)
                 .foregroundColor(Color(BearyColors.ink))
             Text(NSLocalizedString("widget.memory.empty.hint", comment: ""))
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .foregroundColor(Color(BearyColors.gray))
         }
     }
@@ -376,7 +378,7 @@ struct BearyWidgetEntryView: View {
     private func largeContent(snapshot: BearyWidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(NSLocalizedString("widget.review.title", comment: ""))
-                .font(.headline)
+                .font(Font.headline.monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             HStack(spacing: 10) {
@@ -385,12 +387,12 @@ struct BearyWidgetEntryView: View {
                 statBlock(value: snapshot.yearCount, label: NSLocalizedString("widget.stats.year", comment: ""))
             }
             Text(streakLine(snapshot: snapshot))
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .foregroundColor(Color(BearyColors.gray))
             largeHistorySection(snapshot: snapshot)
             VStack(alignment: .leading, spacing: 8) {
                 Text(NSLocalizedString("widget.heatmap.title", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 HeatDots(levels: rolledHeatmap(snapshot.heatmap, staleDays: 0), columns: 18,
@@ -412,7 +414,7 @@ struct BearyWidgetEntryView: View {
         if let history = snapshot.history {
             VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("widget.history.title", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 historyCard(history: history, snapshot: snapshot)
@@ -420,7 +422,7 @@ struct BearyWidgetEntryView: View {
         } else if let memory = snapshot.memory {
             VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("widget.memory.title", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 memoryCard(dayKey: memory.dayKey, title: memory.title, excerpt: memory.excerpt,
@@ -430,15 +432,15 @@ struct BearyWidgetEntryView: View {
         } else {
             VStack(alignment: .leading, spacing: 6) {
                 Text(NSLocalizedString("widget.history.title", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 Text(NSLocalizedString("widget.history.empty", comment: ""))
-                    .font(.subheadline)
+                    .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.semibold)
                     .foregroundColor(Color(BearyColors.ink))
                 Text(NSLocalizedString("widget.memory.empty.hint", comment: ""))
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundColor(Color(BearyColors.gray))
             }
         }
@@ -453,23 +455,23 @@ struct BearyWidgetEntryView: View {
         return HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(when)
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundColor(Color(BearyColors.gray))
                 if snapshot.showExcerpts {
                     if let title = history.title, !title.isEmpty {
                         Text(title)
-                            .font(.subheadline)
+                            .font(Font.subheadline.monospacedDigit())
                             .fontWeight(.bold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(1)
                         Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
-                            .font(.footnote)
+                            .font(Font.footnote.monospacedDigit())
                             .foregroundColor(Color(BearyColors.gray))
                             .lineLimit(2)
                     } else {
                         // 无标题摘录升档，与记忆卡同款。
                         Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
-                            .font(.subheadline)
+                            .font(Font.subheadline.monospacedDigit())
                             .fontWeight(.semibold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(3)
@@ -477,12 +479,12 @@ struct BearyWidgetEntryView: View {
                 } else {
                     // 摘录关两行式，与记忆卡同款。
                     Text(NSLocalizedString("widget.excerpt.hidden.memory", comment: ""))
-                        .font(.subheadline)
+                        .font(Font.subheadline.monospacedDigit())
                         .fontWeight(.semibold)
                         .foregroundColor(Color(BearyColors.ink))
                         .lineLimit(2)
                     Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
-                        .font(.caption)
+                        .font(Font.caption.monospacedDigit())
                         .foregroundColor(Color(BearyColors.gray))
                 }
             }
@@ -506,11 +508,11 @@ struct BearyWidgetEntryView: View {
     private func statBlock(value: Int, label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(value)")
-                .font(.title)
+                .font(Font.title.monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             Text(label)
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .foregroundColor(Color(BearyColors.gray))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -528,34 +530,34 @@ struct BearyWidgetEntryView: View {
         HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(Self.displayDateLabel(dayKey: dayKey))
-                    .font(.caption)
+                    .font(Font.caption.monospacedDigit())
                     .foregroundColor(Color(BearyColors.gray))
                 if showExcerpts {
                     if let title = title, !title.isEmpty {
                         Text(title)
-                            .font(.subheadline)
+                            .font(Font.subheadline.monospacedDigit())
                             .fontWeight(.bold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(1)
                         Text(excerptText(excerpt: excerpt, hasImages: hasImages))
-                            .font(.footnote)
+                            .font(Font.footnote.monospacedDigit())
                             .foregroundColor(Color(BearyColors.gray))
                             .lineLimit(2)
                     } else {
                         Text(excerptText(excerpt: excerpt, hasImages: hasImages))
-                            .font(.subheadline)
+                            .font(Font.subheadline.monospacedDigit())
                             .fontWeight(.semibold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(3)
                     }
                 } else {
                     Text(NSLocalizedString("widget.excerpt.hidden.memory", comment: ""))
-                        .font(.subheadline)
+                        .font(Font.subheadline.monospacedDigit())
                         .fontWeight(.semibold)
                         .foregroundColor(Color(BearyColors.ink))
                         .lineLimit(2)
                     Text(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))
-                        .font(.caption)
+                        .font(Font.caption.monospacedDigit())
                         .foregroundColor(Color(BearyColors.gray))
                 }
             }
@@ -595,7 +597,7 @@ struct BearyWidgetEntryView: View {
             : Array(repeating: Character("0"), count: 28 - chars.count) + chars
         return HStack(spacing: 10) {
             Text(NSLocalizedString("widget.rhythm.title", comment: ""))
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .foregroundColor(Color(BearyColors.gray))
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -637,7 +639,7 @@ struct BearyWidgetEntryView: View {
         VStack(alignment: .leading, spacing: large ? 12 : 8) {
             HStack {
                 Text(title)
-                    .font(large ? .headline : .subheadline)
+                    .font((large ? Font.headline : Font.subheadline).monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 Spacer()
@@ -673,7 +675,7 @@ struct BearyWidgetEntryView: View {
             }
             Spacer(minLength: 0)
             Text(hint)
-                .font(.caption)
+                .font(Font.caption.monospacedDigit())
                 .fontWeight(.semibold)
                 .foregroundColor(Color(BearyColors.deepOrangeText))
         }

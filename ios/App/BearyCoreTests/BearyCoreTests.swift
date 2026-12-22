@@ -1929,3 +1929,53 @@ final class BearyAppLogSanitizeTests: XCTestCase {
                        BearyAppLog.sanitizedTailMaxLines)
     }
 }
+
+// ===== 全仓等宽数字（2026-12-22 Li 定）=====
+// 判据用实际量宽不用 descriptor：字体不支持特性时 descriptor 里
+// 照样有设置、数字仍比例宽，查 descriptor 会假绿。
+
+final class BearyTabularDigitsTests: XCTestCase {
+    private func digitWidths(_ font: UIFont) -> [CGFloat] {
+        "0123456789".map {
+            (String($0) as NSString).size(withAttributes: [.font: font]).width
+        }
+    }
+
+    private func assertTabular(_ font: UIFont, _ label: String) {
+        let widths = digitWidths(font)
+        XCTAssertEqual(widths.max()! - widths.min()!, 0, accuracy: 0.01,
+                       "\(label) digits not tabular: \(widths)")
+    }
+
+    func testTabularDirect() {
+        assertTabular(BearyDynamicType.tabular(UIFont.systemFont(ofSize: 17)), "tabular") // beary-lint: allow
+        assertTabular(BearyDynamicType.tabular(UIFont.boldSystemFont(ofSize: 17)), "tabular bold") // beary-lint: allow
+    }
+
+    func testScaledAndCappedExits() {
+        assertTabular(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17)), "scaledFont") // beary-lint: allow
+        assertTabular(BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 17), textStyle: .body), // beary-lint: allow
+                      "scaledFont textStyle")
+        assertTabular(BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 17)), "cappedFont") // beary-lint: allow
+        // 触顶路径：上限压到 10，必走 withSize 截断返回。
+        assertTabular(BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 34), // beary-lint: allow
+                                                  maximumPointSize: 10),
+                      "cappedFont capped")
+        assertTabular(BearyDynamicType.annualScaledFont(for: UIFont.systemFont(ofSize: 28)), // beary-lint: allow
+                      "annualScaledFont")
+    }
+
+    func testSemanticEntries() {
+        assertTabular(BearyDynamicType.diaryBodyFont(), "diaryBodyFont")
+        assertTabular(BearyDynamicType.captionFont(), "captionFont")
+        assertTabular(BearyDynamicType.numberFont(), "numberFont")
+        assertTabular(BearyDynamicType.plusPlanPriceFont(), "plusPlanPriceFont")
+        assertTabular(BearyDynamicType.statValueFont(), "statValueFont")
+    }
+
+    func testSerifAndBoldedExits() {
+        assertTabular(BearyDynamicType.serifDesign(for: UIFont.systemFont(ofSize: 24, weight: .heavy)), // beary-lint: allow
+                      "serifDesign")
+        assertTabular(BearyDynamicType.boldedFont(for: UIFont.systemFont(ofSize: 17)), "boldedFont") // beary-lint: allow
+    }
+}

@@ -395,6 +395,8 @@ extension BearyComposerViewController {
         if font.pointSize > BearyDynamicType.fixedContainerMaxPointSize {
             font = base.withSize(BearyDynamicType.fixedContainerMaxPointSize)
         }
+        // 全仓等宽数字：量宽与渲染同用这一最终字体，不分叉。
+        font = BearyDynamicType.tabular(font)
         publishButton.titleLabel?.font = font
         let textWidth = ceil((NSLocalizedString("books.save", comment: "") as NSString).size(withAttributes: [NSAttributedString.Key.font: font]).width)
         // +2 余量：两字宽与内边距恰好严丝合缝时，渲染取整差一线就换行。
