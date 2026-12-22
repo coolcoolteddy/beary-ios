@@ -962,6 +962,9 @@ enum BearyLiveLongPress {
 
 final class BearyLivePhotoView: UIView {
     private let liveView = PHLivePhotoView()
+    /// 自动播放是否带声（2026-12-22 Li 定）：默认静音，只有灯箱（点进去）
+    /// 建覆盖层时传 true；长按/读屏主动播一律有声，见 startPlayback。
+    private let autoplayWithSound: Bool
     private var photoContentMode: PHImageContentMode
     private var currentLiveKey: String?
     private var loadToken = 0
@@ -994,8 +997,9 @@ final class BearyLivePhotoView: UIView {
         return pendingLiveKey != nil
     }
 
-    init(contentMode: PHImageContentMode) {
+    init(contentMode: PHImageContentMode, autoplayWithSound: Bool = false) {
         self.photoContentMode = contentMode
+        self.autoplayWithSound = autoplayWithSound
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isUserInteractionEnabled = false
@@ -1004,6 +1008,10 @@ final class BearyLivePhotoView: UIView {
         liveView.isUserInteractionEnabled = false
         liveView.contentMode = (contentMode == .aspectFill) ? .scaleAspectFill : .scaleAspectFit
         liveView.backgroundColor = .clear
+        // 默认静音：自动播放不许突然出声；每次播放前由 play(withSound:)
+        // 按入口显式设，播完/停播/复用再落回静音，防串声。
+        liveView.isMuted = true
+        liveView.delegate = self
         addSubview(liveView)
         NSLayoutConstraint.activate([
             liveView.topAnchor.constraint(equalTo: topAnchor),
@@ -1140,8 +1148,9 @@ final class BearyLivePhotoView: UIView {
                 self.liveView.livePhoto = photo
                 self.loadFailed = false
                 // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
+                // 没点开的自动播默认静音，只有灯箱里的自动播带声。
                 if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
-                    self.liveView.startPlayback(with: .full)
+                    self.play(withSound: self.autoplayWithSound)
                 }
             } else {
                 // 失败仍亮角标（不静默退化成纯静态），但角标改写失败文案、
@@ -1169,6 +1178,7 @@ final class BearyLivePhotoView: UIView {
         badgeView.isHidden = true
         badgeView.alpha = 1
         liveView.livePhoto = nil
+        liveView.isMuted = true
         isHidden = true
         suppressTapUntil = nil
         updateAccessibility()
@@ -1177,9 +1187,17 @@ final class BearyLivePhotoView: UIView {
     /// 长按播实况：已就绪即播；加载中已有转圈可见（不是空操作）；加载
     /// 失败时长按重试一次。返回 true 表示播了或触发了重试，false 表示
     /// 正在加载中（调用方不立抬手压制窗，点按照常）。
-    /// 松手停播：PHLivePhotoView 停回静态帧。
+    /// 统一播放入口：每次开播前显式定静音，不依赖上次残留状态
+    /// （自然播完不走 stopPlayback，残留有声会让下次自动播串声）。
+    private func play(withSound: Bool) {
+        liveView.isMuted = !withSound
+        liveView.startPlayback(with: .full)
+    }
+
+    /// 松手停播：PHLivePhotoView 停回静态帧，并落回默认静音。
     func stopPlayback() {
         liveView.stopPlayback()
+        liveView.isMuted = true
     }
 
     @discardableResult
@@ -1188,7 +1206,9 @@ final class BearyLivePhotoView: UIView {
             // Reduce Motion 不播（2026-12-15 Li 定）；长按仍算被消费，
             // 调用方照常压制抬手点按，不误进灯箱/多选。
             guard !UIAccessibility.isReduceMotionEnabled else { return true }
-            liveView.startPlayback(with: .full)
+            // 主动播（长按/读屏）有声：解静音后重新开播。不能先 stop 再播——
+            // stop 的结束回调可能晚于新播放到达，delegate 会把新播放重新静音。
+            play(withSound: true)
             return true
         }
         if isLoading {
@@ -1199,5 +1219,14 @@ final class BearyLivePhotoView: UIView {
         }
         configure(staticKey: staticKey, liveKey: liveKey)
         return true
+    }
+}
+
+/// 自然播完/被打断也落回默认静音：这类结束不走 stopPlayback，
+/// 不重置的话长按有声状态会残留到下一次自动播放。
+extension BearyLivePhotoView: PHLivePhotoViewDelegate {
+    func livePhotoView(_ livePhotoView: PHLivePhotoView,
+                       didEndPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
+        livePhotoView.isMuted = true
     }
 }
