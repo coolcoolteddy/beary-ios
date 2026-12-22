@@ -5930,32 +5930,32 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/airbnb/lottie-ios";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.5.0;
+				kind = exactVersion;
+				version = 4.6.1;
 			};
 		};
 		91308C669890C453D04C4062 /* XCRemoteSwiftPackageReference "Mantis-spm" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/guoyingtao/Mantis-spm.git";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 3.1.1;
+				kind = exactVersion;
+				version = 3.1.1;
 			};
 		};
 		4D9B69B9A2B9793D04570BEC /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 9.0.0;
+				kind = exactVersion;
+				version = 9.2.0;
 			};
 		};
 		AF090D8686AB8FC01F0B8FE1 /* XCRemoteSwiftPackageReference "purchases-ios-spm" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm";
 			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 5.108.1;
+				kind = exactVersion;
+				version = 5.114.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
