@@ -119,6 +119,7 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
 
     private let titleLabel = UILabel()
     private let messageLabel = UILabel()
+    private let heightCache = BearySystemSheet.HeightCache()
     private let buttonStack = UIStackView()
     /// 按钮组下方弹性余高出口：detent 比内容高时余高落这里，
     /// 不进第一张分组卡的 spacer（2026-12-21 Li 真机：编辑内容
@@ -436,18 +437,24 @@ final class BearyConfirmSheetViewController: UIViewController, BearySystemSheetS
         // 2026-12-21 Li 真机）；逐卡 fitting 时每卡 spacer 归零钉
         // 生效，量高只剩行高。栈宽为 sheet 宽减左右边距各 16。
         let width = BearySystemSheet.sheetWidth(for: self)
-        let scrollHeight = BearySystemSheet.fittingHeights(
-            for: [BearySystemSheet.FittingSegment(scrollContentView)],
-            sheetWidth: width
-        )
-        let stackHeight = BearySheetSizing.stackedFittingHeight(
-            arrangedSubviews: buttonStack.arrangedSubviews,
-            spacing: buttonStack.spacing,
-            width: max(width - 32, 0)
-        )
+        let measured = heightCache.fittingHeight(
+            width: width, contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize,
+            safeBottom: view.safeAreaInsets.bottom
+        ) {
+            let scrollHeight = BearySystemSheet.fittingHeights(
+                for: [BearySystemSheet.FittingSegment(scrollContentView)],
+                sheetWidth: width
+            )
+            let stackHeight = BearySheetSizing.stackedFittingHeight(
+                arrangedSubviews: buttonStack.arrangedSubviews,
+                spacing: buttonStack.spacing,
+                width: max(width - 32, 0)
+            )
+            return (scrollHeight + [stackHeight]).reduce(0) { $0 + ceil($1) }
+        }
         BearySystemSheet.applyComposedContentSize(
             for: self,
-            fittingHeights: scrollHeight + [stackHeight],
+            fittingHeights: [measured],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )

@@ -50,6 +50,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     private var selectedTags: [String]
     private var selectedKeys: Set<String>
 
+    private let heightCache = BearySystemSheet.HeightCache()
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let titleLabel = UILabel()
@@ -259,9 +260,10 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 按当前宽度算内容高，推给系统 sheet 当 detent 高（与 BearyInputSheet 同款公式：
     /// 滚动内容高＋按钮组高＋底边 listBottomPadding＋安全区底边；封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        BearySystemSheet.applyFittingContentSize(
-            for: self,
-            contentViews: [scrollContentView, buttonStack],
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache,
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 100000 + CGFloat(myTags.count * 100 + selectedKeys.count) + (loadFailed ? 0.5 : 0),
+            segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
             bottomPadding: BearySheetChrome.listBottomPadding,
             extraBottomInset: extraBottomInset
         )

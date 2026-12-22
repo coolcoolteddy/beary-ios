@@ -61,6 +61,7 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     /// 停靠键盘顶升（只跟停靠键盘，浮动/分屏不动，见 BearySystemSheet）。
     private var keyboardAvoidance: BearySheetKeyboardAvoidance?
 
+    private let heightCache = BearySystemSheet.HeightCache()
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let messageLabel = UILabel()
@@ -220,9 +221,10 @@ final class BearyInputSheetViewController: UIViewController, BearySystemSheetSiz
     /// 16 留白）＋按钮组高＋底边 8＋安全区底边分别相加；与改前总高一致，
     /// 超高时表单在滚动区内纵向滚动、按钮组贴底不动（系统 sheet 封顶 88%）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        BearySystemSheet.applyFittingContentSize(
-            for: self,
-            contentViews: [scrollContentView, buttonStack],
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache,
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 10000 + CGFloat(messageLabel.text?.count ?? 0),
+            segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
             bottomPadding: BearySystemSheet.contentBottomPadding,
             extraBottomInset: extraBottomInset
         )

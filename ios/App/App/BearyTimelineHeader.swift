@@ -497,6 +497,7 @@ extension BearyTimelineViewController {
         // 滚动收栏（2026-12-21 根本修法）：位移逐帧换算统一进度，
         // 顶栏＋吸顶条＋横幅＋底栏同拍落位；多选激活时栏给操作条
         // 让位，滚动不驱动。进度先落，吸顶再按新呈现位置算。
+        var stickyUpdated = false
         if batchSelect?.isActive == true {
             chromeScrollTracker.reset()
         } else if let progress = chromeScrollTracker.update(
@@ -505,8 +506,9 @@ extension BearyTimelineViewController {
             userScrolling: scrollView.isDragging || scrollView.isDecelerating,
             currentProgress: SceneDelegate.chrome?.chromeHideProgress ?? 0) {
             SceneDelegate.chrome?.applyChromeHideProgress(progress)
+            stickyUpdated = SceneDelegate.chrome != nil
         }
-        updateStickyHeader()
+        if !stickyUpdated { updateStickyHeader() }
         // 加载三件套·加载更多：滑到离底部一屏时预加载下一页（复用现有
         // loadTimelineNextPage；loading/失败/无更多时守卫拦住）。
         if !timelineLoadingMore, timelineHasMore, !timelinePageFailed, !timelineEntries.isEmpty {

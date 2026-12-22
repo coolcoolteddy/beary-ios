@@ -31,6 +31,7 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     /// 只解析一次：点按任一按钮即定局，后到的直接丢弃，防选定/存为模板双跑。
     private var resolved = false
 
+    private let heightCache = BearySystemSheet.HeightCache()
     private let scrollView = UIScrollView()
     private let scrollContentView = UIView()
     private let contentStack = UIStackView()
@@ -70,8 +71,10 @@ final class BearyTemplatePickerViewController: UIViewController, BearySystemShee
     /// ＋钉底「存为模板」行高与上下间距＋安全区底边；系统 sheet
     /// 封顶 88%，超封顶时滚动区自己滚、存为行始终可见）。
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
-        BearySystemSheet.applyFittingContentSize(
-            for: self, contentViews: [scrollContentView],
+        BearySystemSheet.applyCachedFittingContentSize(
+            for: self, cache: heightCache,
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 10000 + CGFloat(presetStack.arrangedSubviews.count * 100 + customStack.arrangedSubviews.count),
+            segments: [BearySystemSheet.FittingSegment(scrollContentView)],
             bottomPadding: BearySpace.lg + Self.rowHeight + BearySpace.sm,
             extraBottomInset: extraBottomInset
         )
