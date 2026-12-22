@@ -43,7 +43,7 @@ extension BearyTimelineViewController {
     /// r17-C1 月历落盘恢复：对未命中内存且未尝试过的月份读落盘（见
     /// BearyCalendarSnapshotStore）。恢复只填内存空缺——网络已先到时不覆盖；
     /// 恢复当月（savedDayKey == 今天）原样用服务端响应；跨日恢复只用日计数
-    /// 与月总数，streak 丢掉待刷新确认（服务端 streak 按当天算，本地不重算）。
+    /// 与月总数。
     /// 恢复后立即强制刷新该月（SWR：先画上次的圆点，再用网络确认），刷新
     /// 在途时 fetchCalendarMonth 的 calendarFetching 守卫会挡下重复请求。
     /// 账号/会话代次校验在 store 的回包处做（见 load 的 completion 守卫），
@@ -144,8 +144,7 @@ extension BearyTimelineViewController {
                         }
                         strongSelf.calendarCache[key] = BearyCalendarMonthResponse(
                             month: data.month, days: mergedDays,
-                            monthTotal: max(data.monthTotal ?? 0, mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }),
-                            streak: data.streak)
+                            monthTotal: max(data.monthTotal ?? 0, mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }))
                     } else {
                         strongSelf.calendarCache[key] = data
                     }
@@ -254,10 +253,8 @@ extension BearyTimelineViewController {
                     if isComplete {
                         // 本地完整即为准：圆点/月总数整月重算纠正
                         // （快照后新写、删除、进暗格都反映），
-                        // streak 本地不重算、保留快照/服务器值。
                         merged = BearyCalendarMonthResponse(
-                            month: key, days: days, monthTotal: monthTotal,
-                            streak: existing.streak)
+                            month: key, days: days, monthTotal: monthTotal)
                     } else {
                         // 本地不完整只并独有日（本地有、快照无该日）：
                         // 已有日计数不加不减，缺日文件不得把快照
@@ -270,8 +267,7 @@ extension BearyTimelineViewController {
                         merged = BearyCalendarMonthResponse(
                             month: existing.month ?? key, days: mergedDays,
                             monthTotal: max(existing.monthTotal ?? 0,
-                                            mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }),
-                            streak: existing.streak)
+                                            mergedDays.values.reduce(0) { $0 + ($1.pub ?? 0) + ($1.priv ?? 0) }))
                     }
                     // 无变化不重渲（缓存命中反复现算不闪、不消费
                     // 翻页跟随等挂起态）。
@@ -284,7 +280,7 @@ extension BearyTimelineViewController {
                         }
                     guard !unchanged else { return }
                 } else {
-                    merged = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
+                    merged = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal)
                 }
                 strongSelf.calendarCache[key] = merged
                 strongSelf.calendarFailed.remove(key)
@@ -315,7 +311,7 @@ extension BearyTimelineViewController {
                 days["\(day)"] = count
                 monthTotal += 1
             }
-            let response = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal, streak: nil)
+            let response = BearyCalendarMonthResponse(month: key, days: days, monthTotal: monthTotal)
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 strongSelf.calendarFetching.remove(key)

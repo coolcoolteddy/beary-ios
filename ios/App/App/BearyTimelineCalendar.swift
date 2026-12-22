@@ -13,7 +13,6 @@ struct BearyCalendarMonthResponse: Codable {
     var month: String?
     var days: [String: BearyCalendarDayCount]?
     var monthTotal: Int?
-    var streak: Int?
 }
 
 extension BearyAPI {
