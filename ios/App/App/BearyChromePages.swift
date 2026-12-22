@@ -318,7 +318,12 @@ extension BearyChromeViewController {
         // 首次切入飞入修：懒建页首亮时帧仍为 .zero（addPageVC 只加约束未布局），
         // 下方 setHeaderVisible 的 0.26s layoutIfNeeded 动画会把整页从左上零帧动画到满帧；
         // 此处先非动画布局一次定帧，动画只剩顶栏高度变化。只布局不动数据/分页/错峰滑入。
-        view.layoutIfNeeded()
+        // 搜索打开卡修：帧已定（常驻页再开）时跳过全容器强制布局——
+        // 它会把离场时间线卡片树一起过一遍，堵在淡入第一帧前；
+        // 只有首亮零帧才需要定帧。
+        if incomingView.frame.isEmpty {
+            view.layoutIfNeeded()
+        }
         // 切页入场顶距准备：只给入场页发一次顶距（首页显示态、他页收起态），在淡入
         // 开始前把布局定好；离场页保持原样直到淡出结束。100 包消息页 60pt 残态的根因
         // 是懒建初值曾按旧栏态取，现初值已是各自恒定态，不再需要切页广播。
@@ -451,7 +456,12 @@ extension BearyChromeViewController {
         // 见上方段（不含 M4 的整页滑动）。顶栏／底栏显隐动画与页位移同为
         // normal 档、并行不叠加：栏本身不移，抽屉钮淡入在 updateTabSelection。
         // 分栏时顶栏归左栏，搜索/回顾进右栏也保留。
-        setHeaderVisible(page == .timeline || splitActive, animated: true)
+        // 搜索打开卡修：此处原先先调 setHeaderVisible、紧接着下方
+        // 三分支必调 setBarsVisible，两者都落 applyChromeHideProgress
+        // 把同一组栏 transform/alpha（含模糊垫）同步写两遍、动画重开
+        // 一次。setBarsVisible 的 headerTarget 与原 setHeaderVisible
+        // 入参逐路径同值（时间线/分栏 true、他页 false、进搜索 false），
+        // 故只留下方一次，终态与视觉不变。
         // E 批搜索藏栏（Li 2026-10-24 拍板：搜索页打开时 bnav 藏）：
         // 容器切页只改 isHidden、不触发子页 appearance 回调，故藏/恢复只能落
         // 在唯一切页点 showPage，不走 SearchVC 生命周期（详情/登录等模态盖在

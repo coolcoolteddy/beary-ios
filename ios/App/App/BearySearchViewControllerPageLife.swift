@@ -33,6 +33,23 @@ extension BearySearchViewController {
     /// 偏移漂移时才动，±1pt 内不动；无结果时不做任何事、不重搜。
     /// 容器 showPage 在切回搜索页时调（与个人页 pageDidReturn 同口径）。
     func pageDidReturn() {
+        // 首次打开聚焦延到整页淡入（normal 档）之后：键盘升起不再与
+        // 交叉淡入、栏动画同拍抢帧。只首次（与原 viewDidAppear 口径
+        // 一致，再开不自动弹键盘）；延后期间已切走（页隐藏）则不聚焦、
+        // 不置旗，下次打开仍可聚焦。减动效无淡入，直达聚焦。
+        if !searchFieldFocusedOnce {
+            // 预热建页时账号桶可能尚未确认、快照被 loadLatest 守卫
+            // 挡下且不再重试；首次真正进页补触发一次（已加载时其
+            // 框非空/已展示结果守卫自行挡下，不重复渲染）。
+            loadLatestSearchSnapshot()
+            let delay = UIAccessibility.isReduceMotionEnabled ? 0 : BearyMotion.normal
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self = self, !self.searchFieldFocusedOnce,
+                      self.view.window != nil, !self.view.isHidden else { return }
+                self.searchFieldFocusedOnce = true
+                self.searchField.becomeFirstResponder()
+            }
+        }
         // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
         // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
         if view.transform != .identity {
