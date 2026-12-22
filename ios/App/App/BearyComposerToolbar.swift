@@ -7,15 +7,17 @@ import CoreText
 
 // O-2 拆分：编辑器工具栏／底部元信息行／状态行（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
-/// 编辑器 meta 单行横滑容器（2026-12-21 Li 定版，替代换行流式）：
-/// 日期固定最左不滑，右侧地点→天气→标签单行左右滑，溢出靠右缘
-/// 渐隐＋露半 chip 提示；AX 大字号回退换行完整显示。高度仍走显式
-/// 约束按实宽写入（#4162 定根：intrinsic 读 bounds 循环依赖冻高），
-/// 单行时恒一行高，第二行空占位根因一并消失。
-final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
+/// 编辑器 meta 单行容器（2026-12-22 153 真机根修，替代横滑版）：
+/// 横滑版地点取全文宽，长地名把天气/标签推出首屏、用户判「不显示」
+/// （153 真机复发，入口其实在横滑区外）。改钉位排布：日期固定最左、
+/// 天气/标签固定最右、地点在中间封顶单行截断，四项首屏恒全见；
+/// 完整地名点开选地点面板看、VoiceOver 读全。AX 大字号回退换行
+/// 完整显示（地点多行全文）。高度走显式约束按实宽写入
+/// （#4162 定根：intrinsic 读 bounds 循环依赖冻高）。
+final class BearyComposerMetaFlowView: UIView {
 
     /// 四项顺序即排布顺序（日期/地点/天气/标签）；赋值即入树重排。
-    /// 非 AX：首项钉左，其余进横滑区；AX：四项全回本容器换行。
+    /// 非 AX：日期钉左、天气/标签钉右、地点中间封顶；AX：四项换行。
     var items: [UIView] = [] {
         didSet {
             for item in items {
@@ -26,16 +28,11 @@ final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// item 实测口径（item, 可用宽）→ 尺寸；横滑项可用宽传极大值
-    /// 取单行全文宽（地点长名不截断，靠横滑看全），日期/AX 传容器宽。
+    /// item 实测口径（item, 可用宽）→ 尺寸；地点可用宽为中间封顶宽，
+    /// 其余传容器宽取全文宽。AX 时可用宽回容器宽、长名换行完整显示。
     var measureItem: ((UIView, CGFloat) -> CGSize)?
 
     private var heightConstraint: NSLayoutConstraint!
-    private let scrollView = UIScrollView()
-    private let fadeMask = CAGradientLayer()
-    /// 横滑内容总宽（layout 算出），渐隐与可滑判定共用。
-    private var contentWidth: CGFloat = 0
-    private var focusObserver: NSObjectProtocol?
 
     private var isAX: Bool {
         traitCollection.preferredContentSizeCategory.isAccessibilityCategory
@@ -45,39 +42,10 @@ final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
         super.init(frame: frame)
         heightConstraint = heightAnchor.constraint(equalToConstant: 32) // beary-lint: allow（chip 最小高 32 同值）
         heightConstraint.isActive = true
-        scrollView.showsHorizontalScrollIndicator = false
-        scrollView.showsVerticalScrollIndicator = false
-        scrollView.alwaysBounceVertical = false
-        scrollView.contentInsetAdjustmentBehavior = .never
-        // 点按优先、横滑可取消点按（默认 delays/canCancel 不动）；
-        // 方向锁定防横滑串成正文纵滑。
-        scrollView.isDirectionalLockEnabled = true
-        scrollView.delegate = self
-        // 右缘渐隐只做视觉 mask，不吃点按、不裁无障碍帧。
-        fadeMask.startPoint = CGPoint(x: 0, y: 0.5)
-        fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
-        scrollView.layer.mask = fadeMask
-        addSubview(scrollView)
-        // VoiceOver 聚焦屏外项时滚入可见区（避开渐隐带留 24 边距）。
-        focusObserver = NotificationCenter.default.addObserver(
-            forName: UIAccessibility.elementFocusedNotification, object: nil, queue: .main
-        ) { [weak self] note in
-            guard let self = self, !self.isAX,
-                  let focused = note.userInfo?[UIAccessibility.focusedElementUserInfoKey] as? UIView,
-                  focused.superview === self.scrollView else { return }
-            self.scrollView.scrollRectToVisible(
-                focused.frame.insetBy(dx: -24, dy: 0), animated: true) // beary-lint: allow（渐隐带宽同值）
-        }
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-
-    deinit {
-        if let focusObserver = focusObserver {
-            NotificationCenter.default.removeObserver(focusObserver)
-        }
     }
 
     func refresh() {
@@ -105,103 +73,32 @@ final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
         if abs(heightConstraint.constant - result.height) > 0.5 {
             heightConstraint.constant = result.height
         }
-        if isAX {
-            // AX 回退：四项全回本容器换行，横滑区藏起不参与。
-            scrollView.isHidden = true
-            for (item, frame) in result.frames {
-                if item.superview !== self { addSubview(item) }
-                if item.frame != frame { item.frame = frame }
-            }
-            return
+        for (item, frame) in result.frames {
+            if item.superview !== self { addSubview(item) }
+            if item.frame != frame { item.frame = frame }
         }
-        scrollView.isHidden = false
-        // 日期钉左；横滑区占其余宽，上下各扩 6 到 44 热区带
-        // （视觉行 32 居中，扩区落在既有上下间距内，与旧 Hit44 同口径）。
-        let dateFrame = result.frames.first?.1 ?? .zero
-        if let date = items.first {
-            if date.superview !== self { addSubview(date) }
-            if date.frame != dateFrame { date.frame = dateFrame }
-        }
-        let scrollX = dateFrame.maxX + BearySpace.sm
-        let scrollFrame = CGRect(x: scrollX, y: -6, // beary-lint: allow（44 热区扩带）
-                                 width: max(0, bounds.width - scrollX),
-                                 height: result.height + 12) // beary-lint: allow（44 热区扩带）
-        if scrollView.frame != scrollFrame { scrollView.frame = scrollFrame }
-        var x: CGFloat = 0
-        for (item, frame) in result.frames.dropFirst() {
-            if item.superview !== scrollView { scrollView.addSubview(item) }
-            let placed = CGRect(x: x, y: 6 + frame.minY, width: frame.width, height: frame.height) // beary-lint: allow（44 热区扩带）
-            if item.frame != placed { item.frame = placed }
-            x += frame.width + BearySpace.sm
-        }
-        contentWidth = result.frames.count > 1 ? x - BearySpace.sm : 0
-        let contentSize = CGSize(width: contentWidth, height: scrollFrame.height)
-        if scrollView.contentSize != contentSize { scrollView.contentSize = contentSize }
-        // 内容变窄/旋转后偏移夹回合法区，不留空白尾巴。
-        let maxOffset = max(0, contentWidth - scrollFrame.width)
-        if scrollView.contentOffset.x > maxOffset {
-            scrollView.contentOffset.x = maxOffset
-        }
-        scrollView.isScrollEnabled = contentWidth > scrollFrame.width + 0.5
-        updateFadeMask()
     }
 
-    /// 渐隐随偏移走：未滑到底右缘渐隐，滑过头左缘渐隐；
-    /// 够宽全显（iPad）无渐隐。mask 固定在视口，不随内容移动。
-    private func updateFadeMask() {
-        fadeMask.frame = scrollView.bounds
-        let viewport = scrollView.bounds.width
-        guard viewport > 0, contentWidth > viewport + 0.5 else {
-            fadeMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor]
-            fadeMask.locations = [0, 1]
-            return
-        }
-        let fade: CGFloat = 24 // beary-lint: allow（渐隐带宽）
-        let leftFade = min(fade, max(0, scrollView.contentOffset.x))
-        let rightRemaining = contentWidth - viewport - scrollView.contentOffset.x
-        let rightFade = min(fade, max(0, rightRemaining))
-        fadeMask.colors = [UIColor.clear.cgColor, UIColor.black.cgColor,
-                           UIColor.black.cgColor, UIColor.clear.cgColor]
-        fadeMask.locations = [0,
-                              NSNumber(value: Double(leftFade / viewport)),
-                              NSNumber(value: Double(1 - rightFade / viewport)),
-                              1]
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        updateFadeMask()
-    }
-
-    /// 44 热区：日期扩区在本容器坐标；横滑项扩区在滚动坐标，
-    /// point(inside:) 只认日期与横滑区本身，项的扩区由 scrollView
-    /// 44 高带承接（项视觉 32 居中，上下扩区都在带内）。
+    /// 44 热区：四项视觉高 32，上下扩区落在既有上下间距内；
+    /// point(inside:) 认任一项扩区，hitTest 先认实框、再认扩区，
+    /// 后排项（天气/标签）优先于地点扩区，不抢钉右入口。
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if super.point(inside: point, with: event) { return true }
-        if scrollView.frame.contains(point) { return true }
-        guard let date = items.first, !date.isHidden else { return false }
-        return BearyHit44.expandedRect(for: date.frame).contains(point)
+        return items.contains { !$0.isHidden && BearyHit44.expandedRect(for: $0.frame).contains(point) }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, alpha > 0.01, isUserInteractionEnabled else { return nil }
-        if isAX {
-            for item in items.reversed() where !item.isHidden {
-                let itemPoint = convert(point, to: item)
-                if item.bounds.contains(itemPoint) {
-                    return item.hitTest(itemPoint, with: event) ?? item
-                }
+        for item in items.reversed() where !item.isHidden {
+            let itemPoint = convert(point, to: item)
+            if item.bounds.contains(itemPoint) {
+                return item.hitTest(itemPoint, with: event) ?? item
             }
-            for item in items.reversed() where !item.isHidden {
-                if BearyHit44.expandedRect(for: item.frame).contains(point) {
-                    return item
-                }
-            }
-            return super.hitTest(point, with: event)
         }
-        if let date = items.first, !date.isHidden,
-           BearyHit44.expandedRect(for: date.frame).contains(point),
-           !scrollView.frame.contains(point) {
-            return date
+        for item in items.reversed() where !item.isHidden {
+            if BearyHit44.expandedRect(for: item.frame).contains(point) {
+                return item
+            }
         }
         return super.hitTest(point, with: event)
     }
@@ -213,8 +110,9 @@ final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// 排布：AX 换行流式（旧口径）；非 AX 单行——日期按容器宽实测，
-    /// 其余按全文宽实测，frames 的 x 仅作顺序宽累计（横滑区内重排）。
+    /// 排布：AX 换行流式（旧口径）；非 AX 钉位——日期左、天气/标签
+    /// 右、地点中间封顶。封顶宽＝容器宽－日期－天气－标签－三处间距，
+    /// 地点再长也只吃中间段，天气/标签永不被推出首屏。
     private func frames(forWidth width: CGFloat) -> (frames: [(UIView, CGRect)], height: CGFloat) {
         guard width > 0, !items.isEmpty else { return ([], 32) } // beary-lint: allow（chip 最小高 32 同值）
         let spacing = BearySpace.sm
@@ -247,18 +145,34 @@ final class BearyComposerMetaFlowView: UIView, UIScrollViewDelegate {
             }
             return (result, max(32, y - spacing)) // beary-lint: allow（chip 最小高 32 同值）
         }
-        var sizes: [(UIView, CGSize)] = []
-        for (index, item) in visible.enumerated() {
-            // 日期封顶容器宽不截断由实测取大保证；横滑项全文宽单行。
-            let maxWidth = index == 0 ? width : CGFloat.greatestFiniteMagnitude
-            sizes.append((item, itemSize(item, maxWidth: maxWidth)))
+        // 钉位排布认四项固定顺序；缺项时按可见项顺序同法排布。
+        var sizes: [ObjectIdentifier: CGSize] = [:]
+        for item in visible where item !== visible.dropFirst().first {
+            sizes[ObjectIdentifier(item)] = itemSize(item, maxWidth: width)
         }
-        let rowHeight = max(32, sizes.map { $0.1.height }.max() ?? 0) // beary-lint: allow（chip 最小高 32 同值）
+        let dateSize = visible.first.map { sizes[ObjectIdentifier($0)] ?? .zero } ?? .zero
+        let weatherSize = visible.count > 2 ? (sizes[ObjectIdentifier(visible[2])] ?? .zero) : .zero
+        let tagSize = visible.count > 3 ? (sizes[ObjectIdentifier(visible[3])] ?? .zero) : .zero
+        let locationCap = max(0, width - dateSize.width - weatherSize.width - tagSize.width - spacing * 3)
+        if visible.count > 1 {
+            sizes[ObjectIdentifier(visible[1])] = itemSize(visible[1], maxWidth: locationCap)
+        }
+        let rowHeight = max(32, sizes.values.map { $0.height }.max() ?? 0) // beary-lint: allow（chip 最小高 32 同值）
         var result: [(UIView, CGRect)] = []
-        var x: CGFloat = 0
-        for (item, size) in sizes {
+        for (index, item) in visible.enumerated() {
+            let size = sizes[ObjectIdentifier(item)] ?? .zero
+            let x: CGFloat
+            switch index {
+            case 0:
+                x = 0
+            case 1:
+                x = dateSize.width + spacing
+            case 2:
+                x = width - tagSize.width - spacing - weatherSize.width
+            default:
+                x = width - tagSize.width
+            }
             result.append((item, CGRect(x: x, y: (rowHeight - size.height) / 2, width: size.width, height: size.height)))
-            x += size.width + spacing
         }
         return (result, rowHeight)
     }
@@ -613,17 +527,17 @@ extension BearyComposerViewController {
 
     /// 底部元信息行搭建：固定在工具栏上方常显（2026-12-17 移出滚动内容），
     /// 日期（无框首项）＋定位钮（图钉＋地名）＋天气 pill＋标签 pill，
-    /// 日期钉左、右侧单行横滑（2026-12-21 Li 定版，AX 回退换行，
+    /// 日期钉左、天气/标签钉右、地点中间封顶（2026-12-22 153 根修，AX 回退换行，
     /// 见 BearyComposerMetaFlowView）。内容刷新见 refreshMetaRow。
     func buildMetaRow() {
         metaFlowView.translatesAutoresizingMaskIntoConstraints = false
         // 地点钮高＝标签行高、不拉满行高：标签 top/bottom 钉满钮，
         // 拉满 32 时字形在标签框内居中、图钉钉框顶，图钉中心比字形
-        // 高约 4pt（2026-12-20 截图实测）；横滑容器行内居中承接。
+        // 高约 4pt（2026-12-20 截图实测）；meta 容器行内居中承接。
         locationMetaButton.tintColor = BearyColors.gray
         // 地址完整显示（2026-12-13 Li 定）：不省略号截断，长地址换行。
         // 图钉＋标签自钉进 UIControl 容器：容器无 intrinsic，尺寸由
-        // 横滑容器按标签实测（见 measureItem）；用 UIButton 时其
+        // meta 容器按标签实测（见 measureItem）；用 UIButton 时其
         // intrinsic 不算自钉子视图，宽塌陷、地址逐字竖排。
         locationMetaIconView.image = BearyLocationIcon.image(pointSize: 16)
         locationMetaIconView.tintColor = BearyColors.gray
@@ -633,9 +547,10 @@ extension BearyComposerViewController {
         locationMetaLabel.font = BearyDynamicType.secondaryFont()
         locationMetaLabel.adjustsFontForContentSizeCategory = true
         locationMetaLabel.textColor = BearyColors.gray
-        locationMetaLabel.numberOfLines = 0
-        // 按字换行：长英文/数字 token 也能断行完整显示，不溢出不截断。
-        locationMetaLabel.lineBreakMode = .byCharWrapping
+        // 非 AX 单行封顶截断（天气/标签钉右恒可见，完整地名点开
+        // 面板看）；AX 在 refreshMetaRow 切回多行按字换行全文显示。
+        locationMetaLabel.numberOfLines = 1
+        locationMetaLabel.lineBreakMode = .byTruncatingTail
         locationMetaLabel.translatesAutoresizingMaskIntoConstraints = false
         locationMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         locationMetaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -709,9 +624,9 @@ extension BearyComposerViewController {
             chip.setContentHuggingPriority(.required, for: .vertical)
             chip.setContentCompressionResistancePriority(.required, for: .vertical)
         }
-        // 四项实测口径：尺寸只认 item 自身实测。日期封顶容器宽，
-        // 横滑项传极大可用宽取全文单行宽（地点长名不截断不换行，
-        // 靠横滑看全；AX 回退时可用宽回容器宽、长名换行完整显示）。
+        // 四项实测口径：尺寸只认 item 自身实测。日期/天气/标签取
+        // 全文宽，地点可用宽为中间封顶段（容器按钉位算好传入）；
+        // AX 回退时可用宽回容器宽、长名换行完整显示。
         // 高下限 32、天气/标签宽下限 76、日期宽下限 44。
         metaFlowView.measureItem = { [weak self] item, maxWidth in
             guard let self = self else { return .zero }
@@ -728,7 +643,11 @@ extension BearyComposerViewController {
             // （图标＋完整标题＋内边距）取大，帧宽永不小于全文宽。
             let intrinsic = item.intrinsicContentSize
             let minWidth: CGFloat = item === self.dateMetaButton ? 44 : 76 // beary-lint: allow（日期热区下限/四字入口下限）
-            return CGSize(width: min(maxWidth, max(minWidth, ceil(fitted.width), ceil(intrinsic.width))),
+            // titleEdgeInsets 不进 sizeThatFits/intrinsic（153 真机日期
+            // 尾字截断根因：左移 5pt 没算进帧宽、标题可用宽少 5pt）；
+            // 日期/天气/标签同款左移一并补算，帧宽永不小于全文宽。
+            let titleInsets = (item as? UIButton).map { $0.titleEdgeInsets.left + $0.titleEdgeInsets.right } ?? 0
+            return CGSize(width: min(maxWidth, max(minWidth, ceil(fitted.width), ceil(intrinsic.width)) + titleInsets),
                           height: max(32, ceil(fitted.height), ceil(intrinsic.height))) // beary-lint: allow（chip 最小高 32 同值）
         }
         metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
@@ -766,6 +685,10 @@ extension BearyComposerViewController {
     /// 展示审计 G5-07：天气 chip 只留静态图标＋气温，不再叠加动态 Lottie
     /// 表情（引用面板行的天气 Lottie 不动）；定位切换时的位移保留。
     func refreshMetaRow(animated: Bool = false) {
+        // 地点标签行数随字号档：AX 多行全文，非 AX 单行封顶截断。
+        let metaIsAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        locationMetaLabel.numberOfLines = metaIsAX ? 0 : 1
+        locationMetaLabel.lineBreakMode = metaIsAX ? .byCharWrapping : .byTruncatingTail
         // 天气入口常驻：五态都直接落终值显隐/alpha，不走淡入
         // （淡入残留只会把入口藏掉；2026-12-16 Li 真机能点看不见）。
         let showWeatherChip = {
@@ -896,7 +819,7 @@ extension BearyComposerViewController {
         tagMetaButton.isHidden = false
         tagMetaButton.alpha = 1
         tagMetaButton.transform = .identity
-        // 横滑重排：文案已落终值，只通知容器按实际宽重新实测
+        // 钉位重排：文案已落终值，只通知容器按实际宽重新实测
         // 排布、高度写显式约束驱动；不再手算
         // 宽度/定宽/切行，测量时序与抢宽问题整类删除。
         locationMetaLabel.invalidateIntrinsicContentSize()
