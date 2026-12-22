@@ -499,8 +499,6 @@ final class BearySettingsSync {
             guard entry.value == "system" || entry.value == "light" || entry.value == "dark" else { return false }
             BearyTheme.applyToKeyWindow(mode: entry.value)
             return true
-        case BearyTodayFocusStore.defaultsKey:
-            return BearyTodayFocusStore.applyRemoteValue(entry.value)
         default:
             // 未知键（服务端白名单先行、App 尚未落地）：不应用。
             return false
@@ -666,7 +664,6 @@ final class BearySettingsSync {
             ("beary_haptics_enabled", BearyHaptics.isEnabled ? "true" : "false"),
             ("beary_image_layout", BearyImageLayout.current.rawValue),
             (BearySettingsSyncKeys.themeKey, BearyTheme.mode),
-            (BearyTodayFocusStore.defaultsKey, BearyTodayFocusStore.storedValue),
         ]
         return values
     }
@@ -688,7 +685,6 @@ final class BearySettingsSync {
             ("beary_haptics_enabled", "true"),
             ("beary_image_layout", BearyImageLayout.row.rawValue),
             (BearySettingsSyncKeys.themeKey, "system"),
-            (BearyTodayFocusStore.defaultsKey, ""),
         ]
     }
 

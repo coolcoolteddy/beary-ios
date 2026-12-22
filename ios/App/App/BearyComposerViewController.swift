@@ -370,7 +370,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var onCloseRequest: (() -> Void)?
     /// 今天页内嵌模式（Li 2026-12-22）：编辑器就是今天页主体，不弹键盘、
     /// 无返回钮，输入停顿自动保存为今天的日记（见 scheduleTodayAutoSave）；
-    /// todayExtrasView（今日重点＋往年今天卡）挂内容栈末尾随正文滚。
+    /// todayExtrasView（往年今天卡）挂内容栈末尾随正文滚。
     var todayMode = false
     var todayExtrasView: UIView?
     var todayAutoSaveWorkItem: DispatchWorkItem?

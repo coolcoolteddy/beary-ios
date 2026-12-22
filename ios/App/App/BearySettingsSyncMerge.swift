@@ -48,8 +48,6 @@ enum BearySettingsSyncKeys {
         "beary_image_layout",
         themeKey,
         trashExpiryKey,
-        // 今日重点（今天页）：{dayKey, items} JSON，per-key LWW 同设置口径。
-        BearyTodayFocusStore.defaultsKey,
     ]
 
     /// 按账号分桶的全部键 = 可同步键。
