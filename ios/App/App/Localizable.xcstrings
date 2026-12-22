@@ -21,4 +21,6 @@
 "capture.widget.description":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Text, voice, or a photo straight into the editor."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"文字、语音、照片直达编辑器。"}}}},
 "capture.widget.name":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Quick capture"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"快速捕捉"}}}},
 "realtime.connecting":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Connecting to %@'s editor"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"正在连接到 %@ 的编辑器"}}}},
-"realtime.live":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Editing live with %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"与 %@ 实时编辑中"}}}}},"version":"1.0"}
+"realtime.live":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Editing live with %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"与 %@ 实时编辑中"}}}},
+"profile.heatmap.scope_month":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Month"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"本月"}}}},
+"profile.heatmap.scope_year":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Year"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"全年"}}}}},"version":"1.0"}

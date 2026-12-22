@@ -29,7 +29,7 @@ private final class BearyHeatmapCanvasView: UIView {
     }
 }
 
-final class BearyHeatmapView: UIView {
+final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// 旧周窗口常量保留：年度回顾小热力等仍引用周口径。
     static let weeks = 27
@@ -50,8 +50,13 @@ final class BearyHeatmapView: UIView {
     /// 涟漪态同单月满行高。UI 审查二轮第 28 项：轴高/单月名行高按字号动态算，
     /// 画布高把超出默认值的部分补上，点阵行距不被大字号挤压；默认不变。
     private func adaptiveCanvasHeight(monthCount: Int) -> CGFloat {
+        if isFullscreen {
+            return scope == .month
+                ? singleLabelHeight + CGFloat(singleMonthRows) * 64
+                : CGFloat(max(monthCount, 1)) * 52 + axisHeight
+        }
         switch monthCount {
-        case ...1: return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 36
+        case ...1: return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 44
         case 2...5: return CGFloat(monthCount) * 40
         default: return 40 + CGFloat(monthCount) * 15 + max(0, axisHeight - 16)
         }
@@ -72,6 +77,12 @@ final class BearyHeatmapView: UIView {
 
     /// 点某天：传北京日 key（yyyy-MM-dd），容器接线到时间线该日。
     var onSelectDay: ((String) -> Void)?
+    /// 范围：卡片默认本月（格子放大表情可读），可切换成年（近 12 个月）。
+    enum Scope { case month, year }
+    private(set) var scope: Scope = .month
+    var onScopeChange: ((Scope) -> Void)?
+    /// 全屏态：点格跳当天；卡片态点卡展开全屏。
+    var isFullscreen = false
 
     private let titleLabel: UILabel = {
         let label = UILabel()
@@ -89,7 +100,7 @@ final class BearyHeatmapView: UIView {
         label.font = BearyDynamicType.captionFont()
         label.adjustsFontForContentSizeCategory = true
         label.textColor = BearyColors.gray
-        label.textAlignment = .right
+        label.textAlignment = .left
         return label
     }()
 
@@ -104,10 +115,22 @@ final class BearyHeatmapView: UIView {
     }()
     private var legendHeightConstraint: NSLayoutConstraint?
 
+    private let scopeControl: BearyHit44SegmentedControl = {
+        let control = BearyHit44SegmentedControl(items: [
+            NSLocalizedString("profile.heatmap.scope_month", comment: ""),
+            NSLocalizedString("profile.heatmap.scope_year", comment: ""),
+        ])
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.selectedSegmentIndex = 0
+        return control
+    }()
     private let canvas = BearyHeatmapCanvasView()
     private var dayCounts: [String: Int] = [:]
+    /// 心情图：当天最后一篇的小熊回应 key（没选回应不入表，画原点）。
+    private var dayEmoteKeys: [String: String] = [:]
     /// 显示月份（首篇月 → 当前月，至多近 12 个月）；空数组＝零篇涟漪态。
     private var monthsList: [MonthRef] = []
+    private var allMonthsList: [MonthRef] = []
     private var todayYear = 0
     private var todayMonth = 0
     private var todayDay = 0
@@ -166,6 +189,11 @@ final class BearyHeatmapView: UIView {
 
         addSubview(titleLabel)
         addSubview(summaryLabel)
+        addSubview(scopeControl)
+        scopeControl.addTarget(self, action: #selector(scopeChanged), for: .valueChanged)
+        let cardTap = UITapGestureRecognizer(target: self, action: #selector(cardTapped))
+        cardTap.delegate = self
+        addGestureRecognizer(cardTap)
         // 图例行：少＋四档点＋多，靠右贴画布下方。
         let lessLabel = UILabel()
         lessLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -217,10 +245,14 @@ final class BearyHeatmapView: UIView {
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: summaryLabel.leadingAnchor, constant: -8),
-            summaryLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: scopeControl.leadingAnchor, constant: -8),
+            scopeControl.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            scopeControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            scopeControl.widthAnchor.constraint(equalToConstant: 104),
+            summaryLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            canvas.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            canvas.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
             canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
@@ -323,6 +355,14 @@ final class BearyHeatmapView: UIView {
 
     func configure(entries: [Entry]) {
         let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
+        // 心情图：按时间升序覆盖，同日多篇取最后一篇的回应。
+        var emotes: [String: String] = [:]
+        for entry in entries.sorted(by: { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }) {
+            guard let createdAt = entry.createdAt,
+                  let key = BearyBearResponse.currentKey(entry: entry) else { continue }
+            emotes[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: entry.diaryCalendar)] = key
+        }
+        dayEmoteKeys = emotes
         configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: nil, timeZone: calendar.timeZone)
     }
 
@@ -336,7 +376,9 @@ final class BearyHeatmapView: UIView {
         todayDay = today.day
         rotorIndex = nil
         monthFormatter = Self.makeDateFormatter(template: "MMM")
-        monthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
+        allMonthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
+        monthsList = scope == .month && !allMonthsList.isEmpty
+            ? [MonthRef(year: today.year, month: today.month)] : allMonthsList
         // 单月实际行数：显示月即当前月才按已过天数收；非当前月（历史月）
         // 按整月天数，不裁下半月。未来月 displayMonths 已钳到当前月，不入。
         if monthsList.count == 1, let ref = monthsList.first {
@@ -350,9 +392,10 @@ final class BearyHeatmapView: UIView {
         if monthsList.isEmpty {
             summaryLabel.text = nil
         } else {
-            summaryLabel.text = String(
-                format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
-                rangeTotal(), longestStreak())
+            summaryLabel.text = scope == .month
+                ? monthSummary(monthsList[0])
+                : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
+                         rangeTotal(), longestStreak())
         }
         updateCanvasAccessibilityLabel()
         canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
@@ -632,6 +675,19 @@ final class BearyHeatmapView: UIView {
                     context.fillPath()
                     continue
                 }
+                // 心情图：选了回应显示官方表情静态图，没选画原点。
+                let dayKey = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                if let emoteKey = dayEmoteKeys[dayKey],
+                   let image = BearyEmoteImages.image(for: emoteKey, dark: traitCollection.userInterfaceStyle == .dark),
+                   let cgImage = image.cgImage {
+                    let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+                    context.saveGState()
+                    context.translateBy(x: c.x, y: c.y)
+                    context.scaleBy(x: 1, y: -1)
+                    context.draw(cgImage, in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
+                    context.restoreGState()
+                    continue
+                }
                 let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1] * geo.scale
                 let wobble: CGFloat = [0.35, 0.45, 0.5, 0.5][min(n, 4) - 1] * geo.scale
                 let alpha: CGFloat = [0.55, 0.62, 0.70, 0.78][min(n, 4) - 1]
@@ -714,8 +770,89 @@ final class BearyHeatmapView: UIView {
 
     // MARK: - 点按与读屏
 
+    @objc private func scopeChanged() {
+        scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
+        onScopeChange?(scope)
+        guard todayYear > 0 else { return }
+        monthsList = scope == .month && !allMonthsList.isEmpty
+            ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
+        if monthsList.count == 1, let ref = monthsList.first {
+            let elapsedDays = (ref.year == todayYear && ref.month == todayMonth) ? todayDay : daysInMonth(ref)
+            singleMonthRows = max(1, min(4, (elapsedDays + columnsPerRow - 1) / columnsPerRow))
+        }
+        summaryLabel.text = monthsList.isEmpty ? nil : (scope == .month
+            ? monthSummary(monthsList[0])
+            : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
+                     rangeTotal(), longestStreak()))
+        rotorIndex = nil
+        updateCanvasAccessibilityLabel()
+        canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
+            self.superview?.layoutIfNeeded()
+        }
+        canvas.setNeedsDisplay()
+    }
+
+    func setScope(_ newScope: Scope) {
+        scope = newScope
+        scopeControl.selectedSegmentIndex = newScope == .month ? 0 : 1
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        !(touch.view is UIControl)
+    }
+
+    private var presentingFullscreen = false
+    @objc private func cardTapped() {
+        guard !isFullscreen, !monthsList.isEmpty else { return }
+        presentFullscreen()
+    }
+
+    private func presentFullscreen() {
+        guard !presentingFullscreen else { return }
+        presentingFullscreen = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.presentingFullscreen = false
+        }
+        var responder: UIResponder? = self
+        while let next = responder?.next {
+            if let vc = next as? UIViewController {
+                let full = BearyHeatmapFullscreenViewController(source: self)
+                full.modalPresentationStyle = .fullScreen
+                vc.present(full, animated: false)
+                return
+            }
+            responder = next
+        }
+    }
+
+    /// 全屏副本：同数据同范围，点格回调先关全屏再跳当天。
+    func makeFullscreenCopy(onSelect: @escaping (String) -> Void) -> BearyHeatmapView {
+        let copy = BearyHeatmapView()
+        copy.isFullscreen = true
+        copy.setScope(scope)
+        copy.dayEmoteKeys = dayEmoteKeys
+        copy.onScopeChange = { [weak self] newScope in
+            self?.setScope(newScope)
+            self?.scopeChangedFromFullscreen()
+        }
+        copy.onSelectDay = onSelect
+        copy.configure(dayCounts: dayCounts, earliestMs: nil)
+        return copy
+    }
+
+    private func scopeChangedFromFullscreen() {
+        guard todayYear > 0 else { return }
+        monthsList = scope == .month && !allMonthsList.isEmpty
+            ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
+        canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        canvas.setNeedsDisplay()
+    }
+
     @objc private func canvasTapped(_ gesture: UITapGestureRecognizer) {
         guard !monthsList.isEmpty else { return }
+        if !isFullscreen { presentFullscreen(); return }
         let point = gesture.location(in: canvas)
         let geo = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
         let monthIndex: Int
@@ -798,5 +935,97 @@ final class BearyHeatmapView: UIView {
         }
         // 该月无日记：转子点按留在原地，不跳进空时间线。
         return
+    }
+}
+
+
+/// 热力全屏：卡片快照共享元素展开（transform/opacity），Reduce Motion 直达；
+/// 内含同款热力视图，月/年切换、点格跳当天，关闭钮收回。
+final class BearyHeatmapFullscreenViewController: UIViewController {
+    private weak var source: BearyHeatmapView?
+    private var heatmap: BearyHeatmapView?
+    private var snapshot: UIView?
+    private var sourceFrame: CGRect = .zero
+
+    init(source: BearyHeatmapView) {
+        self.source = source
+        super.init(nibName: nil, bundle: nil)
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = BearyColors.surface1
+        guard let source else { return }
+        let heatmap = source.makeFullscreenCopy { [weak self] dayKey in
+            self?.dismiss(animated: false) { source.onSelectDay?(dayKey) }
+        }
+        self.heatmap = heatmap
+        view.addSubview(heatmap)
+        let close = BearyHit44Button(type: .system)
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.setImage(UIImage(systemName: "xmark"), for: .normal)
+        close.tintColor = BearyColors.ink
+        close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        view.addSubview(close)
+        NSLayoutConstraint.activate([
+            heatmap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 44),
+            heatmap.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            heatmap.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
+            close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            close.widthAnchor.constraint(equalToConstant: 44),
+            close.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard BearyMotion.animated(true), let source, let window = view.window,
+              let snap = source.snapshotView(afterScreenUpdates: false) else { return }
+        sourceFrame = source.convert(source.bounds, to: window)
+        snap.frame = sourceFrame
+        snap.layer.cornerRadius = BearyCorners.single
+        snap.clipsToBounds = true
+        view.addSubview(snap)
+        snapshot = snap
+        heatmap?.alpha = 0
+        let target = view.bounds.insetBy(dx: 16, dy: 60)
+        let scaleX = target.width / max(sourceFrame.width, 1)
+        let scaleY = target.height / max(sourceFrame.height, 1)
+        UIView.animate(withDuration: BearyMotion.screen, delay: 0,
+                       options: [.curveEaseOut], animations: {
+            snap.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
+                .translatedBy(x: (target.midX - self.sourceFrame.midX) / scaleX,
+                              y: (target.midY - self.sourceFrame.midY) / scaleY)
+            snap.alpha = 0
+            self.heatmap?.alpha = 1
+        }, completion: { _ in snap.removeFromSuperview(); self.snapshot = nil })
+    }
+
+    @objc private func closeTapped() {
+        guard BearyMotion.animated(true), let source, let window = view.window,
+              let snap = source.snapshotView(afterScreenUpdates: false) else {
+            dismiss(animated: false)
+            return
+        }
+        let target = view.bounds.insetBy(dx: 16, dy: 60)
+        snap.frame = source.convert(source.bounds, to: window)
+        snap.layer.cornerRadius = BearyCorners.single
+        snap.clipsToBounds = true
+        let scaleX = target.width / max(snap.frame.width, 1)
+        let scaleY = target.height / max(snap.frame.height, 1)
+        snap.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
+            .translatedBy(x: (target.midX - snap.frame.midX) / scaleX,
+                          y: (target.midY - snap.frame.midY) / scaleY)
+        snap.alpha = 0
+        view.addSubview(snap)
+        UIView.animate(withDuration: BearyMotion.screen, delay: 0,
+                       options: [.curveEaseInOut], animations: {
+            snap.transform = .identity
+            snap.alpha = 1
+            self.heatmap?.alpha = 0
+        }, completion: { _ in self.dismiss(animated: false) })
     }
 }
