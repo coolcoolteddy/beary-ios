@@ -345,10 +345,17 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         let merged = try XCTUnwrap(
             BearyDiaryAttachmentStore.applyRemoteAttachments(
                 [record], accountId: -1, excludedEntryIds: []))
-        XCTAssertEqual(merged.first?.size, Int64(bytes.count))
+        // applyRemote merges the whole local set (persistent
+        // tombstones included) sorted by attachmentId, so
+        // select this record by id, not by position.
+        XCTAssertEqual(
+            merged.first { $0.attachmentId == record.attachmentId }?.size,
+            Int64(bytes.count))
         let stored = BearyDiaryAttachmentStore.entryAttachments(
             entryId: entryId, accountId: -1)
-        XCTAssertEqual(stored.first?.size, bytes.count)
+        XCTAssertEqual(
+            stored.first { $0.id == record.attachmentId }?.size,
+            bytes.count)
         var corrected = record
         corrected.size = Int64(bytes.count)
         XCTAssertEqual(
