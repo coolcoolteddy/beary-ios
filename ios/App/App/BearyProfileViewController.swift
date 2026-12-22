@@ -357,8 +357,7 @@ class BearyProfileViewController: UIViewController {
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
-    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏），只在今天写了
-    /// 日记时以同外壳留独立留话行（见 renderThisDayWithEntries）。
+    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
@@ -443,238 +442,9 @@ class BearyProfileViewController: UIViewController {
         return stackValue
     }()
     var thisDayMainEntry: Entry?
-    /// 留话锚点篇 id（渲染时冻结）：有往年主显篇锚主显篇；往年无篇但今天
-    /// 写了锚今天篇（明年今天它即那年今日主显，等待/送达/服务端校验全走
-    /// 原流程）；两者皆无为 nil，独立留话行不渲染（无原篇不硬造流程）。
-    /// submit/revoke/retry 只读此冻结值，同步新篇/删篇不漂移。
-    var pastSelfAnchorEntryId: String?
-    /// 锚点是否为今天篇（独立留话行形态）：入口文案/提示语/chevron 据此切换。
-    var pastSelfAnchorIsTodayEntry = false
     /// 地图行是否有带地点日记（renderModules 按地图聚合同源谓词缓存，
     /// layoutModuleLayer 只读；切账号清零，加载未到齐不露行）。
     var mapEntryHasLocatedEntries = false
-
-    /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（官方 shuffle
-    /// 图标左侧 16pt + 文字，不用 icon_refresh 顶替）。
-    /// 过去的自己对话（不新开页）：送达卡在模块栈顶，那年今日卡内留话区在卡内。
-    /// 仅本人可见（isOwnProfile 门控）；游客 / 他人页整组隐藏，绝不渲染内容。
-    let pastSelfDeliveryCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("pastself.conversation_title", comment: ""))
-    let pastSelfDeliveryStack: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = BearySpace.lg
-        return stackValue
-    }()
-    let pastSelfThisDaySection: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = 10
-        stackValue.isHidden = true
-        return stackValue
-    }()
-    let pastSelfEntryIconView = PastSelfIconView(imagesetName: "icon_past_present", pointSize: 20)
-    lazy var pastSelfEntryButton: BearyHit44Button = {
-        let buttonValue = BearyHit44Button(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("pastself.leave_message_button", comment: ""), for: .normal)
-        // 审计-个人页设置：橙色正文对比度约 2.20:1 低于 AA，改深橙文字 token；
-        // 只改使用处颜色，不改橙色 token 值（橙底白字与图标 tint 不动）。
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.contentHorizontalAlignment = .leading
-        buttonValue.addTarget(self, action: #selector(pastSelfEntryTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-    let pastSelfEntryRow: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .horizontal
-        stackValue.spacing = BearySpace.sm
-        stackValue.alignment = .center
-        stackValue.isHidden = true
-        return stackValue
-    }()
-    /// 独立留话行行尾 chevron（官方 icon_chevron_right，与地图行同款）；
-    /// 卡内留话形态隐藏，独立行形态显示。
-    let pastSelfEntryChevronView: UIImageView = {
-        let imageView = BearyIconImageView.make(
-            image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16),
-            isHidden: true)
-        let chevronHeight = imageView.heightAnchor.constraint(equalToConstant: 16)
-        chevronHeight.priority = UILayoutPriority(rawValue: 998)
-        NSLayoutConstraint.activate([
-            imageView.widthAnchor.constraint(equalToConstant: 16),
-            chevronHeight,
-        ])
-        return imageView
-    }()
-    let pastSelfComposeView = PastSelfComposeView(placeholder: NSLocalizedString("pastself.compose_placeholder", comment: ""))
-    let pastSelfComposeHintLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.captionFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        return labelValue
-    }()
-    lazy var pastSelfComposeSubmitButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .primaryPill(.ink), title: NSLocalizedString("local_notifications.past_self.title", comment: ""))
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.addTarget(self, action: #selector(pastSelfComposeSubmitTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-    lazy var pastSelfComposeCancelButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("common.cancel", comment: ""))
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.addTarget(self, action: #selector(pastSelfComposeCancelTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-    let pastSelfComposeButtonsRow: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .horizontal
-        stackValue.spacing = 10
-        return stackValue
-    }()
-    let pastSelfComposeSection: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = BearySpace.sm
-        stackValue.isHidden = true
-        return stackValue
-    }()
-    let pastSelfWaitingStatusLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
-        labelValue.adjustsFontForContentSizeCategory = true
-        // 审计-个人页设置：橙色正文改深橙文字 token（同 pastSelfEntryButton，token 值不动）。
-        labelValue.textColor = BearyColors.ink
-        // r25-48：未同步后缀（“仅保存在本机，等待同步”）较长，允许多行换行。
-        labelValue.numberOfLines = 0
-        return labelValue
-    }()
-    /// r21-A13：已留话状态行的官方对勾图标（icon_check 15pt，ink tint，
-    /// 与编辑器草稿“已保存”状态组同口径）；文案只留文字，不再拼“✓”。
-    /// 资产缺失时图标隐藏，状态行只剩文案，不留空位。
-    let pastSelfWaitingStatusIconView: UIImageView = {
-        let check = BearyIconImages.image(named: "icon_check", pointSize: 15)
-        return BearyIconImageView.make(
-            image: check, tintColor: BearyColors.ink, isHidden: check == nil)
-    }()
-    let pastSelfWaitingStatusRow: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .horizontal
-        stackValue.spacing = BearySpace.iconTextGap
-        stackValue.alignment = .center
-        return stackValue
-    }()
-    /// 等待态同步说明（仅本设备行）：「仅保存在本设备，等待同步」；
-    /// 已同步行不显示（原句即已同步态）。失败时改由重试钮接替本行。
-    let pastSelfSyncPendingLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        labelValue.isHidden = true
-        return labelValue
-    }()
-    /// 等待态同步失败重试（仅网络/5xx 创建失败过的行）：点按即重发创建，
-    /// 在途守卫防重复提交。BearyHit44Button 保证 44pt 命中，不另占行高。
-    lazy var pastSelfSyncRetryButton: BearyHit44Button = {
-        let buttonValue = BearyHit44Button(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("profile.past_self_sync_failed", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.smallActionFont()
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.contentHorizontalAlignment = .left
-        buttonValue.isHidden = true
-        buttonValue.addTarget(self, action: #selector(pastSelfSyncRetryTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-    let pastSelfWaitingBodyLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.buttonRegularFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
-        labelValue.numberOfLines = 0
-        return labelValue
-    }()
-    lazy var pastSelfRevokeButton: UIButton = {
-        let buttonValue = BearyButton.make(style: .secondaryOutline(.regular), title: NSLocalizedString("pastself.withdraw_button", comment: ""))
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.addTarget(self, action: #selector(pastSelfRevokeTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-    let pastSelfWaitingSection: UIStackView = {
-        let stackValue = UIStackView()
-        stackValue.translatesAutoresizingMaskIntoConstraints = false
-        stackValue.axis = .vertical
-        stackValue.spacing = BearySpace.sm
-        stackValue.isHidden = true
-        return stackValue
-    }()
-    let pastSelfDueNoteLabel: UILabel = {
-        let labelValue = UILabel()
-        labelValue.translatesAutoresizingMaskIntoConstraints = false
-        labelValue.font = BearyDynamicType.secondaryFont()
-        labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.gray
-        labelValue.numberOfLines = 0
-        labelValue.isHidden = true
-        return labelValue
-    }()
-    /// 那年今日卡内是否正展开留话输入（切账号 / 换目标时复位，防草稿串到新目标）。
-    var pastSelfComposingThisDay = false
-    var pastSelfThisDayDraft = ""
-    var pastSelfThisDayDeliverOn = ""
-    /// 送达卡内正在「再回一句」的链 id（nil = 无展开）；草稿按链 id 存，防多串互串。
-    var pastSelfReplyingChainId: String?
-    var pastSelfReplyDrafts: [String: String] = [:]
-    /// 09：送达卡回复输入框按 chainId 缓存——服务端回包重建各节时复用
-    /// 同一个框，不再新建（新建会丢焦点与选区；正文由 pastSelfReplyDrafts 保住）。
-    /// 只留仍有节的串，renderPastSelfDelivery 末尾过滤。
-    var pastSelfReplyComposeViews: [String: PastSelfComposeView] = [:]
-    /// 创建在途守卫（按本地 id）：同步扫描与手动提交共用同一条创建任务——
-    /// 现行两者调同一函数、无守卫，每调一次即发一次 POST，同一行会重复
-    /// 创建；在途时后调者直接返回，等回包。
-    var pastSelfCreateInFlight: Set<String> = []
-    /// 创建失败过的本地 id（仅网络/5xx，见 pastSelfCreateErrorIsRetryable）：
-    /// 等待态行给「同步失败，点按重试」；业务码拒绝不进本集（不重试，
-    /// 行仍只显「仅保存在本设备，等待同步」）。只记内存——重启后个人页
-    /// 加载即重跑同步，失败会重新记入。
-    var pastSelfCreateFailedLocalIds: Set<String> = []
-    /// 待撤回确认的 id：创建未回包时点的撤回记本地 id（服务端从未签发该
-    /// id，不能拿本地 ps_… id 发撤回；创建回包一到即按服务端 id 补发，
-    /// 见 pastSelfPushCreate 成功分支）；服务端已知行点的撤回记服务端
-    /// id，撤回确认回包到了才提示「已撤回」（见 pastSelfPushRevoke）。
-    var pastSelfPendingRevokeLocalIds: Set<String> = []
-    /// 已送达留话 id（已在送达卡里出现过）：回前台 / 时间显著变化时复核
-    /// 日期，只有此前没出现过的刚到期 id 才滑入；旧行不再重复动画。
-    var pastSelfKnownDeliveredIds: Set<String> = []
-    /// 送达卡当前栈内各节的链 id（与 pastSelfDeliveryStack 子视图一一对应，
-    /// 供刚到期单节定点插入 / 原位替换时算位置；切目标时与展开态一起复位）。
-    var pastSelfDeliveredChainIds: [String] = []
-    /// 送达卡去年原篇栏的内联 GIF 覆盖层：[gif:] 在 UILabel 里只剩首帧，
-    /// 动画靠它逐帧换附件播；右栏今年留话没有图片 key，不配。按 chainId
-    /// 各配一个：一个覆盖层一次只能绑一个 label，多条链并存时单例后绑
-    /// 的会把先绑的视图帧算错。
-    var pastSelfOriginGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（文字按钮——
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
@@ -896,10 +666,6 @@ class BearyProfileViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
-        // 给明年的自己：回前台或系统时间显著变化（跨日 / 改时间）时复核送达日，
-        // 刚到期的那句滑入「已送达」（见 pastSelfRecheckDue，不走全量重建）。
-        NotificationCenter.default.addObserver(self, selector: #selector(pastSelfRecheckDue(_:)), name: UIApplication.willEnterForegroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(pastSelfRecheckDue(_:)), name: UIApplication.significantTimeChangeNotification, object: nil)
         // r17-C7：跨 0 点停留本页时「那年今天」按北京时间换日——系统跨日
         // 通知与回前台时都复核一次（见 checkBeijingDayRollover）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.significantTimeChangeNotification, object: nil)
@@ -942,7 +708,6 @@ class BearyProfileViewController: UIViewController {
             }
         }
         refreshThisDayRowGIFs()
-        refreshPastSelfOriginGIFs()
         // 那年今日/随机一篇卡片 GIF 跟帧刷新（卡宽落位后算附件矩形）。
         thisDayTitleGIFOverlay.update()
         thisDayBodyGIFOverlay.update()
@@ -1000,7 +765,6 @@ class BearyProfileViewController: UIViewController {
             // 超大字号单列：字号档变化时网格布局同步翻转（见 updateStatsGridLayout），
             // 再重算模块层高度。
             updateStatsGridLayout()
-            updatePastSelfSideRowsLayout()
             refreshFooter()
         }
     }

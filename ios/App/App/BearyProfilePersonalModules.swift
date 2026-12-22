@@ -46,7 +46,7 @@ enum BearyProfilePersonalLogic {
     /// 草稿 / 回收站条目服务端 author scope 本就不下发；本地若混入无 id 条目一律排除。
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     /// 暗格篇一律排除（2026-12-09 暗格）：热力图、写得最久的一段、最近四周
-    /// 的节奏、年度回顾、那年今日、PastSelf、随机回顾都经此处取数。
+    /// 的节奏、年度回顾、那年今日、随机回顾都经此处取数。
     /// 上锁篇内容一律排除（2026-12-11 日记上锁）：正文派生处不得露锁住的内容；
     /// 篇数／日期统计走 countableEntries（2026-12-19 Li 定上锁就应该记）。
     static func visibleEntries(_ entries: [Entry], isOwn: Bool, isMutualFriend: Bool = false) -> [Entry] {

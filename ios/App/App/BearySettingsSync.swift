@@ -481,8 +481,6 @@ final class BearySettingsSync {
             return applyNotification(entry, kind: .dailyReminder)
         case "beary.localNotifications.pastDay":
             return applyNotification(entry, kind: .pastDay)
-        case "beary.localNotifications.pastSelfDelivery":
-            return applyNotification(entry, kind: .pastSelfDelivery)
         case "beary.localNotifications.trashExpiry":
             return applyNotification(entry, kind: .trashExpiry)
         case "beary_sound_enabled":
@@ -661,7 +659,6 @@ final class BearySettingsSync {
             ("beary_app_language", BearyAppLanguage.mode.rawValue),
             ("beary.localNotifications.dailyReminder", BearyLocalNotifications.shared.isEnabled(.dailyReminder) ? "true" : "false"),
             ("beary.localNotifications.pastDay", BearyLocalNotifications.shared.isEnabled(.pastDay) ? "true" : "false"),
-            ("beary.localNotifications.pastSelfDelivery", BearyLocalNotifications.shared.isEnabled(.pastSelfDelivery) ? "true" : "false"),
             ("beary.localNotifications.trashExpiry", BearyLocalNotifications.shared.isEnabled(.trashExpiry) ? "true" : "false"),
             ("beary_sound_enabled", BearySoundPlayer.isEnabled ? "true" : "false"),
             ("beary_haptics_enabled", BearyHaptics.isEnabled ? "true" : "false"),
@@ -683,7 +680,6 @@ final class BearySettingsSync {
             ("beary_app_language", BearyAppLanguage.Mode.system.rawValue),
             ("beary.localNotifications.dailyReminder", "true"),
             ("beary.localNotifications.pastDay", "false"),
-            ("beary.localNotifications.pastSelfDelivery", "false"),
             (BearySettingsSyncKeys.trashExpiryKey, "true"),
             ("beary_sound_enabled", "true"),
             ("beary_haptics_enabled", "true"),

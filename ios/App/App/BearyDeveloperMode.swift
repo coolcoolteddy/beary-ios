@@ -184,23 +184,6 @@ final class BearyDeveloperMode {
         return e
     }
 
-    /// 过去的自己模拟送达卡：一句今天送达的假留话（id "dev-pastself-1"）。
-    /// chainId 须是真实可见原篇的 id（调用方取 visible.first），否则
-    /// 送达卡按“原篇已删”只显占位。
-    func makeFakePastSelfMessage(chainId: String, today: String) -> PastSelfMessage {
-        PastSelfMessage(
-            id: "dev-pastself-1",
-            originEntryId: chainId,
-            chainId: chainId,
-            authorId: SessionManager.shared.currentUser?.id ?? -1,
-            body: "（开发者模式预览）一年前留给自己的话，今天到了。",
-            createdAtMs: Date.nowMs,
-            deliverOn: today,
-            revokedAtMs: nil,
-            replyToMessageId: nil,
-            localOnly: true
-        )
-    }
 }
 
 /// 最近一次导入／导出结果（开发者模式诊断用）：只记时间与结果

@@ -51,10 +51,9 @@ extension BearyProfileViewController {
             thisDayCard.isHidden = true
             thisDayMainEntry = nil
         }
-        // 随机卡与过去的自己送达卡需要语料池，快照不渲染；重试行此时不显（刷新在途）。
+        // 随机卡需要语料池，快照不渲染；重试行此时不显（刷新在途）。
         // 卡片默认可见，不显式藏会在快照首屏带出空卡。
         randomCard.isHidden = true
-        pastSelfDeliveryCard.isHidden = true
         modulesRetryRow.isHidden = true
         let anyVisible = [heatmapView, statsCard, thisDayCard, yearCard].contains { !$0.isHidden }
         let modulesWasHidden = modulesContainer.isHidden

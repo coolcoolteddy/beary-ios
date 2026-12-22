@@ -347,20 +347,6 @@ struct EntryList: Decodable {
 
 
 
-/// 与过去的自己对话响应：列表 / 创建 / 撤回（模型见 BearyPastSelf.swift）。
-struct PastSelfListResponse: Decodable {
-    var messages: [PastSelfMessage]?
-}
-
-struct PastSelfCreateResponse: Decodable {
-    var ok: Bool?
-    var message: PastSelfMessage?
-}
-
-struct PastSelfOkResponse: Decodable {
-    var ok: Bool?
-}
-
 /// iCity 回收站恢复响应：服务端返回恢复后的实际可见性（published 0/1 或 is_public 二选一，
 /// 均缺失时调用方按“已恢复”通用文案 + 时间线重拉为准，不猜原态）。
 struct RestoreResponse: Decodable {

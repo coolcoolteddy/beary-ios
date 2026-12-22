@@ -126,8 +126,45 @@ extension BearyProfileViewController {
         return true
     }
 
+    /// 模块卡高度变化后重算表头与脚部（内含输入焦点保护）：
+    /// 卡住在脚部容器内，只重算表头会让旧脚部高度钉住。
+    func refreshModulesLayoutPreservingInputFocus() {
+        if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
+        refreshFooterPreservingInputFocus()
+    }
+
+    /// 脚部容器内正在输入的文本框：递归找 firstResponder 的
+    /// UITextView；没有则返回 nil。
+    func firstResponderTextView(in view: UIView) -> UITextView? {
+        if view.isFirstResponder, let textView = view as? UITextView {
+            return textView
+        }
+        for subview in view.subviews {
+            if let found = firstResponderTextView(in: subview) {
+                return found
+            }
+        }
+        return nil
+    }
+
+    /// 脚部重建会把模块容器摘到新容器（短暂离窗），正在输入的框会被迫
+    /// resign：先记下焦点与选区，重建后恢复，键盘不断。
+    func refreshFooterPreservingInputFocus() {
+        let editingTextView = firstResponderTextView(in: modulesContainer)
+        let editingSelection = editingTextView?.selectedRange
+        refreshFooter()
+        if let editingTextView = editingTextView,
+           let selection = editingSelection,
+           editingTextView.window != nil {
+            editingTextView.becomeFirstResponder()
+            let length = (editingTextView.text ?? "").utf16.count
+            let location = min(selection.location, length)
+            editingTextView.selectedRange = NSRange(location: location, length: min(selection.length, max(length - location, 0)))
+        }
+    }
+
     /// 开发者模式变化：日期 / 假日记改动走整页重拉（模块按新假日重算）；
-    /// 那年今日 / 过去的自己预览只重渲染模块；字号只重渲染模块（字号在 configure 时重算）。
+    /// 那年今日预览只重渲染模块；字号只重渲染模块（字号在 configure 时重算）。
     @objc func handleDevModeChanged(_ note: Notification) {
         let kind = (note.userInfo?["kind"] as? String) ?? ""
         switch kind {
@@ -135,11 +172,9 @@ extension BearyProfileViewController {
             reloadProfile()
         case "preview":
             renderThisDay(visible: modulesCorpus)
-            renderPastSelf(visible: pastSelfVisibleEntries())
         case "font":
             renderModules()
             renderThisDay(visible: modulesCorpus)
-            renderPastSelf(visible: pastSelfVisibleEntries())
         default:
             break
         }

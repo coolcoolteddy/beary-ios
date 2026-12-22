@@ -449,11 +449,6 @@ final class BearyDiaryImportCoordinator: NSObject {
         var message = String(
             format: NSLocalizedString("settings.backup.restore_message", comment: ""),
             counts.diaries, counts.drafts, counts.trash, counts.mediaFiles)
-        if counts.pastSelf > 0 {
-            message += " " + (NSString.localizedStringWithFormat(
-                NSLocalizedString("settings.backup.restore_past_self", comment: "") as NSString,
-                counts.pastSelf) as String)
-        }
         if package.manifest.missingMedia > 0 {
             message += " " + (NSString.localizedStringWithFormat(
                 NSLocalizedString("settings.backup.missing_media", comment: "") as NSString,
@@ -499,11 +494,6 @@ final class BearyDiaryImportCoordinator: NSObject {
                 String(format: NSLocalizedString("settings.backup.restored", comment: ""),
                        report.diaries, report.drafts, report.trash),
             ]
-            if report.pastSelf > 0 {
-                parts.append(NSString.localizedStringWithFormat(
-                    NSLocalizedString("settings.backup.restored_past_self", comment: "") as NSString,
-                    report.pastSelf) as String)
-            }
             if report.diariesSkippedNewer > 0 {
                 parts.append(NSString.localizedStringWithFormat(
                     NSLocalizedString("settings.backup.skipped_newer", comment: "") as NSString,

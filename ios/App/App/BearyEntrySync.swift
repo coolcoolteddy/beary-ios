@@ -130,7 +130,7 @@ extension Notification.Name {
     static let bearyLocalEntriesDidChange = Notification.Name("bearyLocalEntriesDidChange")
 }
 
-/// 日记／回收站之外的五条腿：各自在自己的单例／文件里跑数据面，
+/// 日记／回收站之外的七条腿：各自在自己的单例／文件里跑数据面，
 /// 成败统一汇报到 BearyEntrySync 的组合态（一个状态、一条发布广播），
 /// 不再各自静默失败。标题复用现行文案键，不新增 key。
 enum BearySyncLeg: String, CaseIterable {
@@ -140,7 +140,6 @@ enum BearySyncLeg: String, CaseIterable {
     case bookmark
     case profileAssets
     case attachments
-    case pastSelf
     case templates
 
     var title: String {
@@ -151,7 +150,6 @@ enum BearySyncLeg: String, CaseIterable {
         case .bookmark: return NSLocalizedString("drawer.favorites", comment: "")
         case .profileAssets: return NSLocalizedString("profile.page_title", comment: "")
         case .attachments: return NSLocalizedString("attachment.title", comment: "")
-        case .pastSelf: return NSLocalizedString("pastself.conversation_title", comment: "")
         case .templates: return NSLocalizedString("template.picker.title", comment: "")
         }
     }

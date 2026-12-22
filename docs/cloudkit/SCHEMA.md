@@ -157,9 +157,9 @@ schema 按清理口径建到 11；建议另开支给 attach 加上限（或确�
   recordName `attach-<attachmentId>`。明文身份 attachmentId/entryId/
   contentHash/size/updatedAt/deleted，fileName/storedName/mimeType 整包加密。
 
-## 2026-12-21 新增（摆设审计第 3/4/9 条同步补腿，待部署 Production）
+## 2026-12-21 新增（摆设审计第 3/4/9 条同步补腿，已部署 Production）
 
-部署后应为 12 类型（现行生产 11 类型含 PastSelfMessage，本批只加）。
+Production 现行 12 类型（2026-12-22 部署并回读核实，含退役的 PastSelfMessage）。
 顺序：先导入 Development 验证、部署 Production 并回读，再发写新
 字段的包；未部署时带新字段的保存被生产环境拒（日记/草稿/模板腿
 失败重试，本地数据不丢，LAN 不受影响）。旧客户端不写不读新字段；
@@ -175,8 +175,9 @@ schema 按清理口径建到 11；建议另开支给 attach 加上限（或确�
 - DiaryTemplate（5 字段）：`templateId STRING`、`updatedAt INT64`
   （毫秒）、`deleted INT64`（删除墓碑）、`payload STRING`、
   `encPayload BYTES`。recordName `template-<templateId>`。
-- PastSelfMessage 补记：2026-12-21 已部署 Production（11 类型
-  回读核实），仓库 schema.ckdb 此前漏记本批补上。
+- PastSelfMessage：2026-12-21 已部署 Production；2026-12-22
+  功能删除后退役——类型删不掉、保留定义，客户端停写停读、
+  拉到存量记录即登记删除，不再有新记录。
 
 ## 部署记录
 
@@ -184,7 +185,8 @@ schema 按清理口径建到 11；建议另开支给 attach 加上限（或确�
 |---|---|---|
 | 2026-12-20 09:48 | 新增 EntryPurge／EntryAttachment 两类型、DiaryBook 补封面四字段（只加不改） | Production 10 类型回读核实 |
 | 2026-12-21 | 新增 PastSelfMessage 类型（只加不改） | Production 11 类型回读核实 |
-| （待部署） | DiaryEntry 补 pinned/pinnedAt/emotes/transcriptText、Draft 补 mediaHashes/mediaAssets、新增 DiaryTemplate 类型 | 部署后回读 12 类型并在此追加 |
+| 2026-12-22 | DiaryEntry 补 pinned/pinnedAt/emotes/transcriptText、Draft 补 mediaHashes/mediaAssets、新增 DiaryTemplate 类型 | Production 12 类型、136 字段回读核实 |
+| 2026-12-22 | PastSelfMessage 退役（功能删除，类型保留） | 客户端停写停读、存量记录拉到即删 |
 
 规矩：schema 只加不改不删（生产已部署字段改名／改类型会拒旧客户端写入）；
 新字段先入本文件与 schema.ckdb、再导入 Development 验证、最后部署

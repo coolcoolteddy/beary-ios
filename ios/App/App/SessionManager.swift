@@ -579,7 +579,7 @@ final class SessionManager {
         // 单桶（2026-12-15）：注销只删服务器账号与登录态，本地日记
         // 不动（日记不认账号）。这里只清账号资产：转录同意/额度、
         // 小组件与本地通知归属、资料缓存、MCP key 元数据缓存与
-        // 去重记录、旧按账号分桶的最近搜索/留话残留键（单桶现行
+        // 去重记录、旧按账号分桶的最近搜索残留键（单桶现行
         // 键随日记留本机）。清本机日记走设置里独立的
         // 「清除本机数据」（Face ID＋二次确认），与注销是两个动作。
         BearyWidgetSnapshotWriter.purgeForDeletedAccount(accountId: accountId)
@@ -593,12 +593,10 @@ final class SessionManager {
         BearyProfileCache.purgeViewerBuckets(viewerId: accountId)
         // MCP 账号资产（第三轮审计第 15 项）：key 元数据缓存文件
         // （含用户起的 key 名）失效删除、去重记录整键删除；旧按
-        // 账号分桶的最近搜索/留话键精确删除（防 id 前缀误伤）。
+        // 账号分桶的最近搜索键精确删除（防 id 前缀误伤）。
         BearyMCPKeyMetadataCache.invalidate(accountId: accountId)
         UserDefaults.standard.removeObject(forKey: "beary.mcp.executed.\(accountId)")
         UserDefaults.standard.removeObject(forKey: "bearyRecentSearches_\(accountId)")
-        UserDefaults.standard.removeObject(forKey: "beary.pastSelf.v1.\(accountId)")
-        UserDefaults.standard.removeObject(forKey: "beary.pastSelf.v1.\(accountId).bak")
     }
 
     /// 注销共享媒体可删集：扫 Application Support 顶层条目里的

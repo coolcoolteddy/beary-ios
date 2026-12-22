@@ -28,11 +28,11 @@ extension BearyProfileViewController {
                 renderRandom(visible: pool)
                 // 随机卡内容换了高度：只重算表头脚部高度钉住旧值（与
                 // thisDay 展开同款），须一并重算脚部。
-                pastSelfRefreshLayout()
+                refreshModulesLayoutPreservingInputFocus()
             } else {
                 currentWalkEntry = nil
                 BearyMotion.setHidden(true, on: randomCard)
-                pastSelfRefreshLayout()
+                refreshModulesLayoutPreservingInputFocus()
                 BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
             }
             return
@@ -48,7 +48,7 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("profile.random.no_entries", comment: ""))
             renderRandom(visible: pool)
             // 藏卡改了脚部高度，一并重算脚部（同下换篇过渡）。
-            pastSelfRefreshLayout()
+            refreshModulesLayoutPreservingInputFocus()
             return
         }
         if pool.count <= 1 {
@@ -69,7 +69,7 @@ extension BearyProfileViewController {
     func animateRandomSwap(to entry: Entry) {
         guard let entryId = entry.id, !entryId.isEmpty else {
             renderRandom(visible: BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend))
-            pastSelfRefreshLayout()
+            refreshModulesLayoutPreservingInputFocus()
             return
         }
         randomWalkSwapEntryId = entryId
@@ -77,7 +77,7 @@ extension BearyProfileViewController {
             applyRandomEntryContent(entry)
             randomContentStack.alpha = 1
             randomThumbView.alpha = 1
-            pastSelfRefreshLayout()
+            refreshModulesLayoutPreservingInputFocus()
             randomWalkSwapEntryId = nil
             UIAccessibility.post(notification: .announcement, argument: randomContentStack.accessibilityLabel)
             return
@@ -89,7 +89,7 @@ extension BearyProfileViewController {
         UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: { // beary-lint: allow —— 2026-12-14 Li 定换篇弹簧 0.25/damping 0.7
             self.randomContentStack.alpha = 1
             self.randomThumbView.alpha = 1
-            self.pastSelfRefreshLayout()
+            self.refreshModulesLayoutPreservingInputFocus()
             self.view.layoutIfNeeded()
         }, completion: { [weak self] _ in
             guard let self = self, self.randomWalkSwapEntryId == entryId else { return }

@@ -3,9 +3,9 @@ import UIKit
 
 // 动态色 token（与 SceneDelegate 原生栏、网页三色制同值）。
 // 本文件刻意只依赖 UIKit、不引用任何 App 内类型，以便同时编进 App target
-// 与 BearyCoreTests target（与过去的自己单测共用；见 #555 修红）。
-// 原在 BearyNativeCommon.swift 内，#555 后 PastSelf 改走本 token，测试 target
-// 单独编译 BearyPastSelf.swift 时找不到它，故抽成独立文件、双 target 注册。
+// 与 BearyCoreTests target（双 target 共用；见 #555 修红）。
+// 原在 BearyNativeCommon.swift 内，测试 target 单独编译双 target
+// 文件时找不到它，故抽成独立文件、双 target 注册。
 
 enum BearyColors {
     static var ink: UIColor { UIColor { t in t.userInterfaceStyle == .dark ? UIColor(white: 0.92, alpha: 1) : .black } }
@@ -276,7 +276,7 @@ enum BearyColors {
 /// 0 方角、微元素（点／线／抓手／复选框小角）、引用卡走 small 8、
 /// 底 sheet 悬浮圆角上 28／下同心走 BearySheetChrome（不在此档）。
 /// 放本文件不放 BearyNativeCommon.swift：本文件双 target 共用（见文件头 #555 注释），
-/// BearyPastSelf.swift 在 BearyCoreTests target 内用它，#790 修红（test 找不到 BearyCorners）。
+/// BearyCoreTests target 内的双 target 文件用它，#790 修红（test 找不到 BearyCorners）。
 enum BearyCorners {
     /// 小圆角（2026-12-14 批1补档）：引用卡／小缩略图等 8 档，
     /// 此前无 token 是裸 8/9.5/10/11 散写的主因；新代码走本值，

@@ -33,8 +33,6 @@ enum BearyBackupPackage {
         var drafts: Int = 0
         var trash: Int = 0
         var templates: Int = 0
-        /// 留话条数（不含撤回墓碑）。旧包清单无此键，容缺解 0。
-        var pastSelf: Int = 0
         var settings: Int = 0
         var attachments: Int = 0
     }
@@ -335,13 +333,13 @@ private extension Data {
     }
 }
 
-// Counts 容缺解码：旧包清单缺后来新增的计数字段（如 pastSelf）
+// Counts 容缺解码：旧包清单缺后来新增的计数字段（如 attachments）
 // 时按 0 解，不整包拒绝；合成 Decodable 不用默认值，缺键即抛，
 // 故手写。放 extension 保住 memberwise 构造器。
 extension BearyBackupPackage.Counts {
     private enum CodingKeys: String, CodingKey {
         case diaries, mediaFiles, comments, snapshots, books, bookmarks
-        case drafts, trash, templates, pastSelf, settings, attachments
+        case drafts, trash, templates, settings, attachments
     }
 
     init(from decoder: Decoder) throws {
@@ -355,7 +353,6 @@ extension BearyBackupPackage.Counts {
         drafts = try container.decodeIfPresent(Int.self, forKey: .drafts) ?? 0
         trash = try container.decodeIfPresent(Int.self, forKey: .trash) ?? 0
         templates = try container.decodeIfPresent(Int.self, forKey: .templates) ?? 0
-        pastSelf = try container.decodeIfPresent(Int.self, forKey: .pastSelf) ?? 0
         settings = try container.decodeIfPresent(Int.self, forKey: .settings) ?? 0
         attachments = try container.decodeIfPresent(Int.self, forKey: .attachments) ?? 0
     }

@@ -595,7 +595,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.trashMirror = [:]
             self.purgeMirror = [:]
             self.attachmentMirror = [:]
-            self.pastSelfMirror = [:]
             self.templateMirror = [:]
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
@@ -1132,8 +1131,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 附件镜像：attachment id -> 最新 zone 附件记录
     /// （2026-12-20 严重3，含墓碑）。
     private var attachmentMirror: [String: CKRecord] = [:]
-    /// 留话镜像：message id -> 最新 zone 留话记录（含撤回墓碑）。
-    private var pastSelfMirror: [String: CKRecord] = [:]
     /// 模板镜像：template id -> 最新 zone 模板记录（含删除墓碑）。
     private var templateMirror: [String: CKRecord] = [:]
     /// profile-assets 镜像：zone 里那条单例记录，与 mirror 同生命周期。
@@ -1265,10 +1262,67 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return String(name.dropFirst("attach-".count))
     }
 
-    private func pastSelfId(from recordID: CKRecord.ID) -> String? {
-        let name = recordID.recordName
-        guard name.hasPrefix("pastself-") else { return nil }
-        return String(name.dropFirst("pastself-".count))
+    // MARK: - 已删功能 iCloud 存量清理（永久保留）
+    // 只认 recordName、不解 payload：旧设备仍可能把存量记录推回，
+    // 每次拉到即登记删除，永不进镜像／检查点。待删名只存 id 集
+    // （无正文），删确认后摘除；失败保留下轮重试，检查点推进
+    // 不会让云端正文失去删除机会。Production schema 类型删不掉，
+    // 停写停读＋删光记录，类型退役保留。
+    private static let legacyPurgeNamesKey =
+        "beary.pastSelf.purgeRecordNames.v1"
+    private static let legacySettingRecordName =
+        "setting-beary.localNotifications.pastSelfDelivery"
+
+    private static func isLegacyPurgeRecordName(_ name: String) -> Bool {
+        name.hasPrefix("pastself-") || name == legacySettingRecordName
+    }
+
+    private static func noteLegacyPurgeRecordNames(_ names: Set<String>) {
+        let legacy = names.filter(isLegacyPurgeRecordName)
+        guard !legacy.isEmpty else { return }
+        var stored = Set(UserDefaults.standard.stringArray(
+            forKey: legacyPurgeNamesKey) ?? [])
+        stored.formUnion(legacy)
+        UserDefaults.standard.set(
+            stored.sorted(), forKey: legacyPurgeNamesKey)
+    }
+
+    private static func clearLegacyPurgeRecordNames(_ names: Set<String>) {
+        var stored = Set(UserDefaults.standard.stringArray(
+            forKey: legacyPurgeNamesKey) ?? [])
+        let before = stored.count
+        stored.subtract(names)
+        guard stored.count != before else { return }
+        if stored.isEmpty {
+            UserDefaults.standard.removeObject(forKey: legacyPurgeNamesKey)
+        } else {
+            UserDefaults.standard.set(
+                stored.sorted(), forKey: legacyPurgeNamesKey)
+        }
+    }
+
+    /// 拉取后、加密对账与检查点提交前发删除；失败只记日志，
+    /// 待删名保留，下轮拉取重试。
+    private func purgeLegacyRecordsIfNeeded() async {
+        let names = UserDefaults.standard.stringArray(
+            forKey: Self.legacyPurgeNamesKey) ?? []
+        guard !names.isEmpty else { return }
+        let ids = names.map {
+            CKRecord.ID(recordName: $0, zoneID: BearyCloudKitRecord.zoneID())
+        }
+        stateLock.withLock {
+            for id in ids {
+                pendingSaves.removeValue(forKey: id)
+                pendingDeletes.insert(id)
+            }
+            engine?.state.add(pendingRecordZoneChanges:
+                ids.map { .deleteRecord($0) })
+        }
+        do {
+            try await sendPending()
+        } catch {
+            BearyLog.debug(tag: "BearyCloudKitSync", message: "legacy record purge failed, will retry")
+        }
     }
 
     private func templateId(from recordID: CKRecord.ID) -> String? {
@@ -1309,6 +1363,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         var restoredStateData: Data?
         var restoredMirrors: [String: [String: CKRecord]]?
         var restoredMirrorData: [String: [String: Data]] = [:]
+        var restoredMirrorDataDirty = false
         var restoredGeneration: Int64?
         if let checkpoint = BearyCloudKitCheckpointStore.load(
             fingerprint: fingerprint, zoneName: Self.zoneName) {
@@ -1321,6 +1376,15 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 restoredStateData = checkpoint.state.stateData
                 restoredMirrors = mirrors
                 restoredMirrorData = checkpoint.mirror.recordsByKind
+                // 旧检查点镜像文件里的已删功能 payload 摘掉，
+                // 标脏让下次提交重写文件，不留副本。
+                let strippedPastSelf =
+                    restoredMirrorData.removeValue(forKey: "pastSelf") != nil
+                let strippedSetting = restoredMirrorData["setting"]?
+                    .removeValue(forKey: Self.legacySettingRecordName) != nil
+                if strippedPastSelf || strippedSetting {
+                    restoredMirrorDataDirty = true
+                }
                 restoredGeneration = checkpoint.mirror.generation
             } else {
                 BearyCloudKitCheckpointStore.clear()
@@ -1352,10 +1416,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 trashMirror = restoredMirrors["trash"] ?? [:]
                 purgeMirror = restoredMirrors["purge"] ?? [:]
                 attachmentMirror = restoredMirrors["attachment"] ?? [:]
-                pastSelfMirror = restoredMirrors["pastSelf"] ?? [:]
                 templateMirror = restoredMirrors["template"] ?? [:]
                 profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
                 checkpointMirrorData = restoredMirrorData
+                if restoredMirrorDataDirty { checkpointMirrorDirty = true }
                 committedMirrorGeneration = restoredGeneration
                 lastCommittedStateData = restoredStateData
                 mirrorComplete = true
@@ -1523,7 +1587,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if let id = trashId(from: recordID) { return ("trash", id) }
         if let id = purgeId(from: recordID) { return ("purge", id) }
         if let id = attachmentId(from: recordID) { return ("attachment", id) }
-        if let id = pastSelfId(from: recordID) { return ("pastSelf", id) }
         if let id = templateId(from: recordID) { return ("template", id) }
         if isProfileAssetsRecord(recordID) {
             return ("profileAssets", recordID.recordName)
@@ -1543,7 +1606,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "trash": trashMirror[id] = record
         case "purge": purgeMirror[id] = record
         case "attachment": attachmentMirror[id] = record
-        case "pastSelf": pastSelfMirror[id] = record
         case "template": templateMirror[id] = record
         case "profileAssets": profileAssetsMirror = record
         default: break
@@ -1562,7 +1624,6 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         case "trash": trashMirror.removeValue(forKey: id)
         case "purge": purgeMirror.removeValue(forKey: id)
         case "attachment": attachmentMirror.removeValue(forKey: id)
-        case "pastSelf": pastSelfMirror.removeValue(forKey: id)
         case "template": templateMirror.removeValue(forKey: id)
         case "profileAssets": profileAssetsMirror = nil
         default: break
@@ -1602,9 +1663,20 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         _ recordsByKind: [String: [String: Data]]
     ) -> [String: [String: CKRecord]]? {
         var result: [String: [String: CKRecord]] = [:]
+        var legacyNames: Set<String> = []
         for (kind, records) in recordsByKind {
+            if kind == "pastSelf" {
+                // 旧检查点含已删功能镜像：只收 recordName 待删，
+                // payload 丢弃，不解码、不恢复。
+                legacyNames.formUnion(records.keys)
+                continue
+            }
             var byId: [String: CKRecord] = [:]
             for (recordName, data) in records {
+                if Self.isLegacyPurgeRecordName(recordName) {
+                    legacyNames.insert(recordName)
+                    continue
+                }
                 guard let record = try? NSKeyedUnarchiver.unarchivedObject(
                         ofClass: CKRecord.self, from: data),
                       record.recordID.recordName == recordName,
@@ -1612,11 +1684,15 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                       let mapped = mirrorKind(for: record.recordID),
                       mapped.kind == kind,
                       byId[mapped.id] == nil
-                else { return nil }
+                else {
+                    Self.noteLegacyPurgeRecordNames(legacyNames)
+                    return nil
+                }
                 byId[mapped.id] = record
             }
             result[kind] = byId
         }
+        Self.noteLegacyPurgeRecordNames(legacyNames)
         return result
     }
 
@@ -2045,6 +2121,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             didPullOnce = true
             mirrorComplete = true
         }
+        await purgeLegacyRecordsIfNeeded()
         // D21：镜像建好后先对账加密态（采纳云端标记／写标记／
         // 全量重写存量明文），再让各腿推拉——新机未恢复前推
         // 阶段已被写门拦住，不会先把明文冲上云。对账失败不拖
@@ -2285,9 +2362,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             records += trashMirror.values
             records += purgeMirror.values
             records += attachmentMirror.values
-            // 留话/模板同入 D21 对账集（此前留话漏在集外，
-            // 存量明文重写扫不到它——同类遗漏一并补）。
-            records += pastSelfMirror.values
+            // 模板同入 D21 对账集。
             records += templateMirror.values
             if let profileAssetsMirror { records.append(profileAssetsMirror) }
             return records
@@ -2739,42 +2814,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return drafts
     }
 
-    /// 留话镜像逐条校验：同草稿腿隔离口径（坏记录前 3 轮整腿
-    /// 失败、第 4 轮隔离）；隔离行不回显本地副本——回显会让
-    /// 调用方误记 deviceSynced，云端其实没确认这条。
-    static func validatedPastSelf(records: [CKRecord],
-                                  accountId: Int) throws -> [BearyPastSelfSyncRecord] {
-        let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
-        func expectedId(of record: CKRecord) -> String {
-            let name = record.recordID.recordName
-            return name.hasPrefix("pastself-") ? String(name.dropFirst("pastself-".count)) : name
-        }
-        BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "pastself",
-                                        liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
-        var messages: [BearyPastSelfSyncRecord] = []
-        for record in sortedRecords {
-            let id = expectedId(of: record)
-            guard let message = BearyCloudKitRecord.pastSelfRecord(from: record),
-                  message.messageId == id,
-                  BearyPastSelfSync.message(from: message) != nil else {
-                let quarantined = BearySyncDecodeQuarantine.recordFailure(
-                    accountId: accountId, road: "icloud", leg: "pastself",
-                    id: id, fingerprint: record.recordChangeTag ?? "")
-                guard quarantined else {
-                    throw BearySyncDecodeQuarantine.decodingError(
-                        road: "icloud", leg: "pastself", id: id)
-                }
-                BearyLog.debug(tag: "BearyCloudKitSync", "pastself item %@ undecodable, quarantined", id)
-                continue
-            }
-            BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
-                                            leg: "pastself", id: id)
-            messages.append(message)
-        }
-        return messages
-    }
-
-    /// 模板镜像逐条校验：同留话腿隔离口径（坏记录前 3 轮
+    /// 模板镜像逐条校验：同草稿腿隔离口径（坏记录前 3 轮
     /// 整腿失败、第 4 轮隔离不回显本地副本）。
     static func validatedTemplates(records: [CKRecord],
                                    accountId: Int) throws -> [BearyTemplateSyncRecord] {
@@ -3699,7 +3739,7 @@ extension BearyCloudKitSync {
         }
     }
 
-    /// 模板版先拉后推再拉：同留话腿判定。schema 未部署时
+    /// 模板版先拉后推再拉：同草稿腿判定。schema 未部署时
     /// 保存被拒、整腿失败，本地模板不丢，下轮重试。
     private func pushThenPullTemplates(_ local: [BearyTemplateSyncRecord]) async throws {
         try await ensureEngine()
@@ -3719,53 +3759,6 @@ extension BearyCloudKitSync {
                 enqueueSave(existing)
             } else {
                 enqueueSave(BearyCloudKitRecord.record(forTemplateRecord: template))
-            }
-        }
-        try await sendPending()
-        try await pullLatest()
-    }
-}
-
-// MARK: - BearySyncTransport: 留话
-
-extension BearyCloudKitSync {
-
-    func syncPastSelf(_ local: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
-        Task {
-            do {
-                try await pushThenPullPastSelf(local)
-                let records = stateLock.withLock { Array(pastSelfMirror.values) }
-                let remote = try Self.validatedPastSelf(records: records,
-                                                        accountId: accountId)
-                completion(.success(remote))
-            } catch {
-                completion(.failure(Self.apiError(from: error)))
-            }
-        }
-    }
-
-    /// 留话版先拉后推再拉：同草稿腿判定——本地比镜像新（或同
-    /// 毫秒墓碑胜）才入队，镜像记录解不出不推覆盖；发完再拉
-    /// 一次拿最新态回显。schema 未部署时保存被拒、整腿失败，
-    /// 本地行不记确认，下轮重试。
-    private func pushThenPullPastSelf(_ local: [BearyPastSelfSyncRecord]) async throws {
-        try await ensureEngine()
-        try await pullLatest()
-        for message in local {
-            let existing = stateLock.withLock { pastSelfMirror[message.messageId] }
-            let remote = existing.flatMap { BearyCloudKitRecord.pastSelfRecord(from: $0) }
-            if existing != nil && remote == nil { continue }
-            if let remote {
-                let localWins = message.updatedAt > remote.updatedAt
-                    || (message.updatedAt == remote.updatedAt
-                        && message.deleted != 0 && remote.deleted == 0)
-                guard localWins else { continue }
-            }
-            if let existing {
-                BearyCloudKitRecord.update(existing, withPastSelfRecord: message)
-                enqueueSave(existing)
-            } else {
-                enqueueSave(BearyCloudKitRecord.record(forPastSelfRecord: message))
             }
         }
         try await sendPending()
@@ -4626,6 +4619,12 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             }
             stateLock.withLock {
                 for modification in changes.modifications {
+                    if Self.isLegacyPurgeRecordName(
+                        modification.record.recordID.recordName) {
+                        Self.noteLegacyPurgeRecordNames(
+                            [modification.record.recordID.recordName])
+                        continue
+                    }
                     guard let (kind, id) = mirrorKind(
                         for: modification.record.recordID) else { continue }
                     setMirrorRecordLocked(
@@ -4633,6 +4632,12 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                     noteCheckpointRecordLocked(modification.record)
                 }
                 for deletion in changes.deletions {
+                    if Self.isLegacyPurgeRecordName(
+                        deletion.recordID.recordName) {
+                        Self.clearLegacyPurgeRecordNames(
+                            [deletion.recordID.recordName])
+                        continue
+                    }
                     guard let (kind, id) = mirrorKind(
                         for: deletion.recordID) else { continue }
                     removeMirrorRecordLocked(kind: kind, id: id)
@@ -4657,7 +4662,11 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             var assetMissingRecords: [CKRecord] = []
             stateLock.withLock {
                 for record in sent.savedRecords {
-                    if let (kind, id) = mirrorKind(for: record.recordID) {
+                    if Self.isLegacyPurgeRecordName(
+                        record.recordID.recordName) {
+                        Self.noteLegacyPurgeRecordNames(
+                            [record.recordID.recordName])
+                    } else if let (kind, id) = mirrorKind(for: record.recordID) {
                         setMirrorRecordLocked(kind: kind, id: id, record: record)
                         noteCheckpointRecordLocked(record)
                     }
@@ -4665,7 +4674,10 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                     if let entryId = entryId(from: record.recordID) { settledSaveIds.insert(entryId) }
                 }
                 for recordID in sent.deletedRecordIDs {
-                    if let (kind, id) = mirrorKind(for: recordID) {
+                    if Self.isLegacyPurgeRecordName(recordID.recordName) {
+                        Self.clearLegacyPurgeRecordNames(
+                            [recordID.recordName])
+                    } else if let (kind, id) = mirrorKind(for: recordID) {
                         removeMirrorRecordLocked(kind: kind, id: id)
                         noteCheckpointDeletionLocked(recordID)
                     }
@@ -4686,6 +4698,11 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 }
                 // failedRecordDeletes 是 [CKRecord.ID: CKError] 字典，不是结构体数组。
                 for (recordID, error) in sent.failedRecordDeletes {
+                    if Self.isLegacyPurgeRecordName(recordID.recordName),
+                       (error as? CKError)?.code == .unknownItem {
+                        Self.clearLegacyPurgeRecordNames(
+                            [recordID.recordName])
+                    }
                     pendingDeletes.remove(recordID)
                     lastSendErrors[recordID] = error
                     if let entryId = entryId(from: recordID),

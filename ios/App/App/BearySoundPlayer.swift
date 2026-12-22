@@ -2,7 +2,7 @@ import AVFoundation
 import UIKit
 
 // MARK: - 音效播放器（2026-10-29 音效包接入，Li 定用助理代码合成版）
-// 音频文件：App/Sounds/*.wav（本枚举 9 个，另 3 个 notif_* 归本地通知，Bundle.main Resources 平铺，
+// 音频文件：App/Sounds/*.wav（本枚举 9 个，另 2 个 notif_* 归本地通知，Bundle.main Resources 平铺，
 // 与 Lottie json 同款入包口径）；播放口径与 BearyHaptics 三件套同款：
 // 音效只叠加在震动之上、绝不替代震动；不拿减动效门控（减动效只管视觉，
 // 震动与音效照常给）；唯一门控是设置页“音效”开关 + 系统静音键。

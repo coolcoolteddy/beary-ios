@@ -117,50 +117,6 @@ extension BearyProfileViewController {
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
-        // —— 过去的自己对话（卡内留话区；仅本人渲染，见 renderPastSelf）：
-        // 入口行 + 输入区 + 已留话态 + 送达提示，四态互斥，由 renderPastSelf 开关。
-        pastSelfEntryRow.addArrangedSubview(pastSelfEntryIconView)
-        pastSelfEntryRow.addArrangedSubview(pastSelfEntryButton)
-        // 独立留话行形态（无往年篇、锚今天篇）行尾 chevron；卡内形态隐藏，
-        // 由 renderPastSelfThisDay 按语境开关。入口钮横向 hugging low 撑满
-        // 剩余行宽把 chevron 推到行尾，整行可点（旧 spacer 占宽时只有
-        // 文字宽可点、高约 20，点不进去）；行高最小 44 满足热区。
-        pastSelfEntryButton.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        pastSelfEntryRow.addArrangedSubview(pastSelfEntryChevronView)
-        pastSelfEntryRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
-        pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeSubmitButton)
-        pastSelfComposeButtonsRow.addArrangedSubview(pastSelfComposeCancelButton)
-        pastSelfComposeSection.addArrangedSubview(pastSelfComposeView)
-        pastSelfComposeSection.addArrangedSubview(pastSelfComposeHintLabel)
-        pastSelfComposeSection.addArrangedSubview(pastSelfComposeButtonsRow)
-        pastSelfWaitingStatusRow.addArrangedSubview(pastSelfWaitingStatusIconView)
-        pastSelfWaitingStatusRow.addArrangedSubview(pastSelfWaitingStatusLabel)
-        pastSelfWaitingSection.addArrangedSubview(pastSelfWaitingStatusRow)
-        pastSelfWaitingSection.addArrangedSubview(pastSelfSyncPendingLabel)
-        pastSelfWaitingSection.addArrangedSubview(pastSelfSyncRetryButton)
-        pastSelfWaitingSection.addArrangedSubview(pastSelfWaitingBodyLabel)
-        pastSelfWaitingSection.addArrangedSubview(pastSelfRevokeButton)
-        pastSelfThisDaySection.addArrangedSubview(pastSelfEntryRow)
-        pastSelfThisDaySection.addArrangedSubview(pastSelfComposeSection)
-        pastSelfThisDaySection.addArrangedSubview(pastSelfWaitingSection)
-        pastSelfThisDaySection.addArrangedSubview(pastSelfDueNoteLabel)
-        thisDayCard.contentStack.addArrangedSubview(pastSelfThisDaySection)
-        // UI 审查二轮 A10：固定 44 改最小 44＋竖向内边距，大字号随字长高；
-        // 默认 intrinsic 小于 44，视觉不变。
-        pastSelfComposeSubmitButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
-        pastSelfComposeCancelButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
-        pastSelfRevokeButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.sm, left: 0, bottom: BearySpace.sm, right: 0)
-        NSLayoutConstraint.activate([
-            pastSelfComposeSubmitButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
-            pastSelfComposeCancelButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
-            pastSelfRevokeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
-        ])
-        pastSelfComposeView.onTextChange = { [weak self] text in
-            self?.pastSelfThisDayDraft = text
-        }
-
-        // —— 过去的自己对话（送达卡；模块栈顶，见 renderPastSelfDelivery）。
-        pastSelfDeliveryCard.contentStack.addArrangedSubview(pastSelfDeliveryStack)
         NSLayoutConstraint.activate([
             thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).bearyPriority998(),
         ])
@@ -206,7 +162,6 @@ extension BearyProfileViewController {
             yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        modulesStack.addArrangedSubview(pastSelfDeliveryCard)
         modulesStack.addArrangedSubview(heatmapView)
         modulesStack.addArrangedSubview(statsCard)
         modulesStack.addArrangedSubview(thisDayCard)
@@ -216,7 +171,7 @@ extension BearyProfileViewController {
 
         // 全卡统一 surface1 底（Li 2026-12-17 定版，推翻 12-16 奇偶暖灰
         // 微差：暖档写死在卡上，藏卡后相邻还会撞色）；只留整卡轻按压。
-        for card in [pastSelfDeliveryCard, statsCard, thisDayCard, randomCard, yearCard] {
+        for card in [statsCard, thisDayCard, randomCard, yearCard] {
             card.bearyAddCardPressFeedback()
         }
         heatmapView.bearyAddCardPressFeedback()
@@ -229,7 +184,7 @@ extension BearyProfileViewController {
     func playModulesEntranceIfNeeded() -> Bool {
         guard !modulesEntrancePlayed, modulesCorpusComplete, !modulesCorpus.isEmpty,
               !modulesContainer.isHidden, view.window != nil else { return false }
-        let cards: [UIView] = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard]
+        let cards: [UIView] = [heatmapView, statsCard, thisDayCard, randomCard, yearCard]
             .filter { !$0.isHidden }
         guard !cards.isEmpty else { return false }
         modulesEntrancePlayed = true
@@ -314,16 +269,8 @@ extension BearyProfileViewController {
             modulesRetrying = true
             currentWalkEntry = nil
             lastWalkId = nil
-            pastSelfAnchorEntryId = nil
-            pastSelfAnchorIsTodayEntry = false
             mapEntryHasLocatedEntries = false
             thisDayExpanded = false
-            pastSelfComposingThisDay = false
-            pastSelfThisDayDraft = ""
-            pastSelfReplyingChainId = nil
-            pastSelfReplyDrafts = [:]
-            pastSelfKnownDeliveredIds = []
-            pastSelfDeliveredChainIds = []
             renderModules()
         }
         modulesGeneration += 1
@@ -342,9 +289,6 @@ extension BearyProfileViewController {
     /// 本地完整 → 本地为准到齐，不打服务器；
     /// 非云路线不完整 → 只本地部分态，不打服务器；
     /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
-    /// pastSelf 同步与语料分页解耦：本地两路都独立触发
-    /// pastSelfSyncFromServer（其内自带云路线门），停分页
-    /// 不误停 pastSelf。
     func loadLocalModulesCorpus(generation: Int, profileId: Int) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
@@ -383,7 +327,6 @@ extension BearyProfileViewController {
                     strongSelf.modulesAutoRetryUsed = false
                     strongSelf.renderModules()
                     strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
-                    strongSelf.pastSelfSyncFromServer(generation: generation)
                     return
                 }
                 guard BearySyncRouter.allowsBearyServerSync(accountId: profileId) else {
@@ -398,7 +341,6 @@ extension BearyProfileViewController {
                     strongSelf.modulesLoadFailed = false
                     strongSelf.modulesRetrying = false
                     strongSelf.renderModules()
-                    strongSelf.pastSelfSyncFromServer(generation: generation)
                     return
                 }
                 // 云路线本地不完整：旧口径服务端分页补齐；本地
@@ -468,7 +410,6 @@ extension BearyProfileViewController {
                         strongSelf.renderModules()
                         // r17-C7：确认到尾才覆盖快照（失败/部分语料分支不调）。
                         strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
-                        strongSelf.pastSelfSyncFromServer(generation: generation)
                     } else if let last = fresh.last, let lastCreatedAt = last.createdAt, let lastId = last.id {
                         strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation)
                     } else {
@@ -487,7 +428,6 @@ extension BearyProfileViewController {
                         strongSelf.renderModules()
                         // r17-C7：本分支是部分语料，不覆盖快照——快照只认上一次
                         // 到齐的聚合（见 saveStatsSnapshotIfNeeded），半截聚合不写回。
-                        strongSelf.pastSelfSyncFromServer(generation: generation)
                     }
                 case .failure(let error):
                     // 113：失败不再静默全灭——本轮已拉到的页进语料（旧全量语料在
@@ -536,7 +476,7 @@ extension BearyProfileViewController {
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
-                    for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+                    for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
                 }
@@ -548,7 +488,6 @@ extension BearyProfileViewController {
                 renderHeatmap(visible: countable)
                 renderStats(visible: countable)
                 renderThisDay(visible: visible)
-                renderPastSelf(visible: visible)
                 renderRandom(visible: visible)
                 renderYear(visible: countable)
             }
@@ -570,7 +509,7 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+            for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
                 BearyMotion.setHidden(true, on: card)
             }
             updateModulesRetryRow()
@@ -594,10 +533,9 @@ extension BearyProfileViewController {
         renderHeatmap(visible: countable)
         renderStats(visible: countable)
         renderThisDay(visible: visible)
-        renderPastSelf(visible: visible)
         renderRandom(visible: visible)
         renderYear(visible: countable)
-        let anyVisible = [pastSelfDeliveryCard, heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         // 整页空态按真日记判定：只有示例／暗格／占位也算没有日记，整页只显空态
         // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
         let showEmptyState = countable.isEmpty

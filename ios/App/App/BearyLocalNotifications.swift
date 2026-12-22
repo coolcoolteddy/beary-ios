@@ -3,7 +3,7 @@ import UserNotifications
 import UIKit
 
 /// 本地通知（2026-11-08 新增）：纯本机 UNUserNotificationCenter，不走后端、不需 $99 账号。
-/// 三种：每晚写日记提醒 / 那年今日 / 过去的自己送达，按本地数据定时重算。
+/// 三种：每晚写日记提醒 / 那年今日 / 回收站到期，按本地数据定时重算。
 /// 刷新幂等：按本地数据 + 开关重算，失效的待发送一律清掉再重排。
 /// 文案为初稿，Li 定夺后可改（见 PR 说明）。
 /// 已知局限：判定只读本机日文件；发布后单篇落盘是异步拉取（upsertPublished），
@@ -18,7 +18,6 @@ final class BearyLocalNotifications: NSObject {
     enum Kind: String, CaseIterable {
         case dailyReminder
         case pastDay
-        case pastSelfDelivery
         case trashExpiry
 
         var defaultsKey: String { "beary.localNotifications.\(rawValue)" }
@@ -28,7 +27,6 @@ final class BearyLocalNotifications: NSObject {
             switch self {
             case .dailyReminder: return NSLocalizedString("local_notifications.daily_reminder.title", comment: "")
             case .pastDay: return NSLocalizedString("widget.history.title", comment: "")
-            case .pastSelfDelivery: return NSLocalizedString("local_notifications.past_self.title", comment: "")
             // 种类标题一律走 catalog（i18n-guard 拦新增行裸中文）。
             case .trashExpiry: return NSLocalizedString("local_notifications.trash_expiry.title", comment: "")
             }
@@ -40,7 +38,6 @@ final class BearyLocalNotifications: NSObject {
             switch self {
             case .dailyReminder: return "notif_daily.wav"
             case .pastDay: return "notif_pastday.wav"
-            case .pastSelfDelivery: return "notif_pastself.wav"
             // 暂无专属音效文件，复用写日记提醒的风琴音；有专属 wav 后再换。
             case .trashExpiry: return "notif_daily.wav"
             }
@@ -58,7 +55,6 @@ final class BearyLocalNotifications: NSObject {
     private static let dailyIdentifierPrefix = "beary.local.daily-reminder-"
     private static func dailyIdentifier(forDayKey dayKey: String) -> String { dailyIdentifierPrefix + dayKey }
     private static let pastDayIdentifier = "beary.local.past-day"
-    private static let pastSelfPrefix = "beary.local.pastself-"
     /// 回收站到期提醒按触发日分条：标识 = 前缀 + 到期前一天的本地日（YYYY-MM-DD）。
     private static let trashExpiryIdentifierPrefix = "beary.local.trash-expiry-"
     /// 回收站保留期天数不在本文件写死：重算时按
@@ -69,18 +65,18 @@ final class BearyLocalNotifications: NSObject {
     /// 每晚提醒提前排几晚：7 晚（覆盖一周）。久未打开的 App 后台刷新会被
     /// 系统节流，只排一晚时断链即丢提醒。
     private static let dailyReminderDays = 7
-    /// 四类合计待发送上限：系统每 App 上限 64 条，超限静默丢远期；
+    /// 三类合计待发送上限：系统每 App 上限 64 条，超限静默丢远期；
     /// 裁到 60 留余量给测试／一次性通知，远期条目靠下轮重算补排。
     private static let maxPendingRequests = 60
     private static let morningHour = 9
 
     /// 长按通知的「写一笔」动作（2026-12-19 Li 定全按建议）：每晚
-    /// 21:00 提醒与早上 9:00 那年今日带此动作，直达编辑器；留话
-    /// 送达与回收站到期不带（点按进内容本身）。类别须在启动时注册，
+    /// 21:00 提醒与早上 9:00 那年今日带此动作，直达编辑器；回收站
+    /// 到期不带（点按进内容本身）。类别须在启动时注册，
     /// 见 SceneDelegate；动作标题随语言，注册时取当前文案。
     static let writeActionIdentifier = "beary.local.action.write"
     private static let writeCategoryIdentifier = "beary.local.category.write"
-    /// 无动作类别：留话送达／回收站到期／一次性通知用，只为带隐藏预览
+    /// 无动作类别：回收站到期／一次性通知用，只为带隐藏预览
     /// 占位文案——该占位是 UNNotificationCategory 的属性、经类别
     /// 初始化传入，UNMutableNotificationContent 上没有此属性。
     private static let plainCategoryIdentifier = "beary.local.category.plain"
@@ -105,7 +101,7 @@ final class BearyLocalNotifications: NSObject {
     private static func categoryIdentifier(for kind: Kind) -> String {
         switch kind {
         case .dailyReminder, .pastDay: return writeCategoryIdentifier
-        case .pastSelfDelivery, .trashExpiry: return plainCategoryIdentifier
+        case .trashExpiry: return plainCategoryIdentifier
         }
     }
 
@@ -172,8 +168,8 @@ final class BearyLocalNotifications: NSObject {
 
     /// 开关默认值：无已存值时，回收站到期提醒与 21:00 写日记提醒默认开
     /// （回收站 Li 2026-12-08 定；21:00 提醒 Li 2026-12-09 定默认开），
-    /// 其余两项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
-    /// 其余两项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
+    /// 其余一项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
+    /// 其余一项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
         if kind == .dailyReminder { migratePausedDailyReminderIfNeeded() }
@@ -206,7 +202,7 @@ final class BearyLocalNotifications: NSObject {
     /// （.authorized／.provisional）。旧弹窗点“好”只请求授权、不写开关值，三项默认开，
     /// 所以同时满足这两条的老用户就是之前在收提醒的人；没弹过弹窗的新用户、拒绝授权
     /// 的用户都不符合。只写无已存值的种类；已存值（手动改过开关）一律不动。
-    /// 待发送请求不作判定信号：每日提醒只排当晚一条、到期／留话只在有待办事件时才有
+    /// 待发送请求不作判定信号：每日提醒只排当晚一条、到期只在有待办事件时才有
     /// 待发送，查不到不代表没收过。
     /// 在 refreshAll 的授权回调里跑：授权状态现成，跑完再读开关；只跑一次（标记键防重复）。
     private func runLegacyDefaultMigrationIfNeeded(authorizationStatus: UNAuthorizationStatus) {
@@ -259,9 +255,9 @@ final class BearyLocalNotifications: NSObject {
 
     /// 门槛 4：写完第一篇日记后问一次。先弹自建说明卡，只留一个「继续」钮
     /// （HIG：授权前置说明卡只能一个按钮）；点后只开每日 21:00 写作提醒这一项
-    /// （其余三项仍关，留设置里按需开），再调系统框；不另设「暂时不用」钮，
+    /// （其余两项仍关，留设置里按需开），再调系统框；不另设「暂时不用」钮，
     /// 不想开的在设置里关通知开关。系统态已决定（已授权／已拒绝）或卡已弹过，
-    /// 均不再弹。说明卡先讲清五类提醒（各在设置里单独开关）；卡被已有弹窗挡住时
+    /// 均不再弹。说明卡先讲清三类提醒（各在设置里单独开关）；卡被已有弹窗挡住时
     /// 不记已展示，稍后重试。
     func promptAfterFirstEntryIfNeeded(from presenter: UIViewController) {
         promptAfterFirstEntryIfNeeded(from: presenter, retryCount: 0)
@@ -287,7 +283,7 @@ final class BearyLocalNotifications: NSObject {
                     BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.first_entry_prompt.confirm", comment: ""), style: .default) { [weak self, weak presenter] in
                         guard let self = self, let presenter = presenter else { return }
                         UserDefaults.standard.set(true, forKey: Self.firstEntryPromptShownKey)
-                        // 只开刚答应的写作提醒一项；其余三项不动（默认关，设置里按需开）。
+                        // 只开刚答应的写作提醒一项；其余两项不动（默认关，设置里按需开）。
                         self.setEnabled(true, for: .dailyReminder)
                         self.requestAuthorizationIfNeeded {
                             BearyToast.show(in: presenter.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) { [weak self] in
@@ -334,8 +330,6 @@ final class BearyLocalNotifications: NSObject {
             content.body = NSLocalizedString("local_notifications.daily_reminder.body", comment: "")
         case .pastDay:
             content.body = NSLocalizedString("local_notifications.past_day.test_body", comment: "")
-        case .pastSelfDelivery:
-            content.body = NSLocalizedString("local_notifications.past_self.test_body", comment: "")
         case .trashExpiry:
             content.body = NSLocalizedString("local_notifications.trash_expiry.test_body", comment: "")
         }
@@ -363,6 +357,7 @@ final class BearyLocalNotifications: NSObject {
     /// 幂等重算。非强制时 5 分钟内只刷一次（回前台高频触发时不反复读盘）；
     /// 发布 / 撤回 / 切号 / 开关翻转走强制。
     func refreshAll(force: Bool = false) {
+        purgeLegacyPastSelfNotifications()
         if !force, let last = lastRefreshAt, Date().timeIntervalSince(last) < 300 { return }
         lastRefreshAt = Date()
         // 代次先行：本次重算一旦开始，在途的旧重算提交即失效（第 5 项）；
@@ -403,6 +398,41 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
+    /// 已删功能的存量通知清理（永久保留、每进程一次）：旧版排的
+    /// 待发送与已送达按标识前缀／kind 撤掉，不读正文。更新后从未
+    /// 打开 App 的设备，已排通知到点仍会由系统弹出，首次打开即清。
+    private var didPurgeLegacyPastSelf = false
+    private func purgeLegacyPastSelfNotifications() {
+        stateLock.lock()
+        let shouldRun = !didPurgeLegacyPastSelf
+        didPurgeLegacyPastSelf = true
+        stateLock.unlock()
+        guard shouldRun else { return }
+        UserDefaults.standard.removeObject(
+            forKey: "beary.localNotifications.pastSelfDelivery")
+        let center = UNUserNotificationCenter.current()
+        func isLegacy(_ request: UNNotificationRequest) -> Bool {
+            request.identifier.hasPrefix("beary.local.pastself-")
+                || request.identifier.hasPrefix(
+                    "beary.local.test-pastSelfDelivery-")
+                || (request.content.userInfo["kind"] as? String)
+                    == "pastSelfDelivery"
+        }
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.filter(isLegacy).map(\.identifier)
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+        }
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications.map(\.request).filter(isLegacy)
+                .map(\.identifier)
+            if !ids.isEmpty {
+                center.removeDeliveredNotifications(withIdentifiers: ids)
+            }
+        }
+    }
+
     private func removeAllLocalPending(center: UNUserNotificationCenter, generation gen: UInt64) {
         // 快照与写盘分离：先取待发送快照，真正删除时回到串行队列再验一次代次，
         // 避免删除与新提交交错（第 5 项）。
@@ -418,7 +448,7 @@ final class BearyLocalNotifications: NSObject {
     }
 
     /// 注销清本地通知（本地化批4支14）：只撤 userInfo 归属注销
-    /// 账号的待发送与已送达（那年今日／留话正文含日记信息，账号
+    /// 账号的待发送与已送达（那年今日含日记信息，账号
     /// 没了不得再弹）；无归属的旧待发送一并撤（重算会按新身份
     /// 重排），测试通知不碰。先推进代次作废在途重算提交，删除走
     /// 串行提交队列；注销后 refreshAll 按游客重排同标识提醒时
@@ -460,7 +490,7 @@ final class BearyLocalNotifications: NSObject {
 
     /// 清除本机数据后清本地通知（第三轮审计第 15 项）：待发送与
     /// 已送达的 beary.local. 通知 userInfo 含日记归属（entryId/
-    /// 日期/留话 id），日记已全清不得残留或再弹；测试通知不碰。
+    /// 日期），日记已全清不得残留或再弹；测试通知不碰。
     /// 先推进代次作废在途旧重算提交，撤完待发送再 refreshAll
     /// 按空库重算（每晚提醒等与日记无关的期望集照常排回）。
     /// 已送达删除不走代次守卫：重算只加待发送、不会把它写回。
@@ -532,9 +562,9 @@ final class BearyLocalNotifications: NSObject {
         }
         let now = Date()
         let nowMs = Int(now.timeIntervalSince1970 * 1000)
-        // 四类触发墙钟全按设备本地时间排（21:00/9:00 设备时间定版）；
-        // 留话送达日是日期、9:00 按设备本地（R3-04 F1：触发分量时区
-        // 钉北京会让跨时区旅行后未打开 App 期间按北京墙钟响）。
+        // 三类触发墙钟全按设备本地时间排（21:00/9:00 设备时间定版；
+        // 触发分量时区钉北京会让跨时区旅行后未打开 App 期间按
+        // 北京墙钟响，R3-04 F1）。
         let localCalendar = Calendar.current
         // 存档读盘失败则本轮不重算（保留已排提醒，下次重算补上）；
         // 主线 loadAllEntries 自 #1069 起返回可选（读盘失败为 nil）。
@@ -548,19 +578,6 @@ final class BearyLocalNotifications: NSObject {
         } else if accountId == SessionManager.localAccountId {
             entries = Self.loadLocalBucketEntries(accountId: accountId)
         } else {
-            return
-        }
-        // 留话读盘区分“没有留话”和“读取失败”（loadOutcome）：损坏时本轮
-        // 不重算、不差分，保留已排提醒，下次重算补上——损坏不是撤回。
-        let pastSelfStore = PastSelfStore(userId: accountId)
-        let messages: [PastSelfMessage]
-        switch pastSelfStore.loadOutcome() {
-        case .empty:
-            messages = []
-        case .loaded(let loaded):
-            messages = loaded
-        case .corrupt:
-            BearyLog.debug(tag: "BearyLocalNotifications", message: "past-self store corrupt; keeping scheduled notifications")
             return
         }
         var desired: [DesiredRequest] = []
@@ -624,18 +641,7 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
-        // 4. 过去的自己送达：每句未撤回留话，送达日 9:00 各排一条；
-        // 送达日当天 9:00 前也排（卡片已在页上，提醒是让人点进去看）。
-        if enabled[.pastSelfDelivery] == true {
-            for message in messages {
-                guard message.revokedAtMs == nil,
-                      let fireDate = Self.dateOf(dayKey: message.deliverOn, hour: Self.morningHour, calendar: localCalendar),
-                      fireDate > now else { continue }
-                desired.append(DesiredRequest(identifier: Self.pastSelfPrefix + message.id, fireDate: fireDate, body: NSLocalizedString("local_notifications.past_self.body", comment: ""), kind: .pastSelfDelivery, userInfo: ["kind": Kind.pastSelfDelivery.rawValue, "accountId": accountId, "messageId": message.id, "entryId": message.originEntryId]))
-            }
-        }
-
-        // 5. 回收站到期提醒：每篇按 deletedAt + 门控保留天数算到期
+        // 3. 回收站到期提醒：每篇按 deletedAt + 门控保留天数算到期
         // （trashRetentionDays 由 refreshAll 按 BearyPlusGate 拍下传入：
         // Plus 90／免费 30／未知态 90；提醒日为到期前一天 9:00，
         // Plus 翻转广播触发强制重排按新天数校正）。
@@ -677,15 +683,15 @@ final class BearyLocalNotifications: NSObject {
             }
         }
 
-        // 早上三类同分钟不叠发：同触发时刻按回收站到期／留话送达／
-        // 那年今日错开 0／1／2 分钟，三条都保留、不静默丢弃任何一类。
-        let morningOrder: [Kind: Int] = [.trashExpiry: 0, .pastSelfDelivery: 1, .pastDay: 2]
+        // 早上两类同分钟不叠发：同触发时刻按回收站到期／那年今日
+        // 错开 0／1 分钟，两条都保留、不静默丢弃任何一类。
+        let morningOrder: [Kind: Int] = [.trashExpiry: 0, .pastDay: 1]
         var seenFireDates: Set<Date> = []
         var sameKindCount: [String: Int] = [:]
         for index in desired.indices {
             let item = desired[index]
             guard let offset = morningOrder[item.kind], seenFireDates.contains(item.fireDate) || desired.contains(where: { $0.fireDate == item.fireDate && $0.identifier != item.identifier }) else { continue }
-            // 同种类同晨多条（多封留话同日送达）在种类偏移上再按序号
+            // 同种类同晨多条在种类偏移上再按序号
             // 递增分钟，不再同分钟叠响（R3-04 F3）；序号封顶防跨小时漂移。
             let slotKey = "\(item.kind.rawValue)-\(item.fireDate.timeIntervalSince1970)"
             let ordinal = sameKindCount[slotKey, default: 0]
@@ -696,19 +702,10 @@ final class BearyLocalNotifications: NSObject {
             }
             seenFireDates.insert(item.fireDate)
         }
-        // 四类合计裁剪：30 天内送达的留话保底（情绪承诺不被那年今日
-        // 30 条+回收站挤出窗口，R3-04 F2），其余按触发时刻填满；
-        // 保底本身超限时按时刻取最近，仍守系统 60 条上限。
+        // 三类合计裁剪：超限按触发时刻取最近，守系统 60 条上限。
         if desired.count > Self.maxPendingRequests {
-            let horizon = now.addingTimeInterval(30 * 24 * 3600)
-            let reserved = desired
-                .filter { $0.kind == .pastSelfDelivery && $0.fireDate <= horizon }
-                .sorted { $0.fireDate < $1.fireDate }
-            let reservedIds = Set(reserved.map(\.identifier))
-            let rest = desired
-                .filter { !reservedIds.contains($0.identifier) }
-                .sorted { $0.fireDate < $1.fireDate }
-            desired = Array((reserved + rest).prefix(Self.maxPendingRequests))
+            desired = Array(desired.sorted { $0.fireDate < $1.fireDate }
+                .prefix(Self.maxPendingRequests))
         }
 
         // 第 5 项：差分提交走串行队列，提交前再验代次与账号；旧重算直接丢弃。
@@ -740,8 +737,7 @@ final class BearyLocalNotifications: NSObject {
     }
 
     /// 取消指定种类的全部待发送（第 4 项：不依赖归档，先行取消）。
-    /// 单条与前缀两种口径：每晚提醒与那年今日按日分条（前缀），
-    /// 留话按前缀。
+    /// 每晚提醒与那年今日按日分条（前缀）。
     /// 测试通知（beary.local.test-…）不属于任一种类，不会被取消。
     private func cancelKinds(_ kinds: [Kind], center: UNUserNotificationCenter, generation gen: UInt64) {
         center.getPendingNotificationRequests { [weak self] requests in
@@ -761,13 +757,12 @@ final class BearyLocalNotifications: NSObject {
         switch kind {
         case .dailyReminder: return id.hasPrefix(dailyIdentifierPrefix)
         case .pastDay: return id == pastDayIdentifier || id.hasPrefix(pastDayIdentifier + "-")
-        case .pastSelfDelivery: return id.hasPrefix(pastSelfPrefix)
         case .trashExpiry: return id.hasPrefix(trashExpiryIdentifierPrefix)
         }
     }
 
     /// 差分提交（第 5 项）：在串行队列上执行，提交前再验代次与账号；
-    /// 清掉失效的（已关开关 / 已删篇 / 已撤回 / 已过期），只提交新增
+    /// 清掉失效的（已关开关 / 已删篇 / 已过期），只提交新增
     /// 或变化的；触发时刻与正文都相同的已排提醒不再重复提交。
     /// 音效只在这里设一次（content.sound）：音效支按 kind 在此取专属音效文件。
     private func commitDesired(_ desired: [DesiredRequest], center: UNUserNotificationCenter, accountId: Int, generation gen: UInt64, calendar: Calendar) {
@@ -816,8 +811,7 @@ final class BearyLocalNotifications: NSObject {
     // MARK: - 点按路由（第 25 轮 60：点通知进内容；前台横幅由 SceneDelegate 的
     // willPresent 负责，点按由 SceneDelegate 的 didReceive 转发到这里）
 
-    /// 点按落点：写日记提醒进编辑器；留话送达进对应单篇（仍走
-    /// gotoEntry 的拉取＋可见性门）；那年今日进个人页（那年今日模块所在页）。
+    /// 点按落点：写日记提醒进编辑器；那年今日进个人页（那年今日模块所在页）。
     private static func openTarget(_ target: NotificationTarget) {
         guard let chrome = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
@@ -898,14 +892,6 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
                 return .pastDay(info["dayKey"] as? String)
             case .trashExpiry:
                 return .trash
-            case .pastSelfDelivery:
-                guard let messageId = info["messageId"] as? String,
-                      let entryId = info["entryId"] as? String, !entryId.isEmpty else { return nil }
-                // 可见性校验：留话已撤回或读不到时不路由（fail-closed）。
-                guard case .loaded(let messages) = PastSelfStore(userId: accountId).loadOutcome(),
-                      let message = messages.first(where: { $0.id == messageId }),
-                      message.revokedAtMs == nil else { return nil }
-                return .entry(entryId)
             }
         }()
         // 「写一笔」动作直达编辑器（今天已写也进编辑器，与提醒
