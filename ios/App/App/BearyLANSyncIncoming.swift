@@ -379,25 +379,6 @@ extension BearyLANSync {
                                errorCode: "failed", on: connection)
                 }
             }
-        case Self.opSyncPastSelf:
-            guard let dicts = payload["messages"] as? [[String: Any]],
-                  let list = BearyLANJSON.decode(BearyPastSelfSyncList.self, from: ["messages": dicts]) else {
-                reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                return
-            }
-            peerServer.serveSyncPastSelf(list.messages) { [weak self] result in
-                guard let self else { return }
-                switch result {
-                case .success(let merged):
-                    guard let dicts = BearyLANJSON.array(from: merged) else {
-                        self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
-                        return
-                    }
-                    self.reply(to: message, payload: ["messages": dicts], errorCode: nil, on: connection)
-                case .failure(let error):
-                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
-                }
-            }
         case Self.opSyncBooks:
             guard let setDict = payload["books"] as? [String: Any],
                   let set = BearyLANJSON.decode(BearyBookSyncSet.self, from: setDict) else {

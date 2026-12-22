@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 
-// O-2 拆分：置顶／归档／设置／评论／过去的自己／回收站操作（自 BearyAPI.swift 纯搬移，零行为变化）
+// O-2 拆分：置顶／归档／设置／评论／回收站操作（自 BearyAPI.swift 纯搬移，零行为变化）
 
 extension BearyAPI {
 
@@ -46,33 +46,6 @@ extension BearyAPI {
     func fetchDiaryNotes(entryId: String, completion: @escaping (Result<DiaryNotesResponse, APIError>) -> Void) {
         let safe = entryId.urlPathEscaped
         request("/beary/api/entries/\(safe)/notes", completion: completion)
-    }
-
-    // MARK: - 与过去的自己对话（后端契约；非 200 时调用方静默走本地存储）
-
-    /// 列表：GET /beary/api/past-self/messages → {messages: [...]}。
-    /// 服务端约束（后端施工时必做）：仅作者本人可读；绝不进广场、不发通知；
-    /// 原篇删除/私密不改行本身，可见性由客户端 viewerVisibility 每渲染重算。
-    func fetchPastSelfMessages(completion: @escaping (Result<PastSelfListResponse, APIError>) -> Void) {
-        request("/beary/api/past-self/messages", payloadDecoder: Self.pastSelfDecoder, completion: completion)
-    }
-
-    /// 留话：POST /beary/api/past-self/messages {origin_entry_id, body, deliver_on, client_req?}
-    /// → {ok, message}。服务端校验：原篇须为作者本人所有；同一链同一时间
-    /// 只允许一条未送达留话。client_req（#37 完整修复）：创建本地行时生成
-    /// 的稳定 UUID，创建与重试都带同一个；服务端按（作者，client_req）幂等
-    /// 重放已存在的那行，不再报业务码，列表回包也带回它。
-    func createPastSelfMessage(originEntryId: String, body: String, deliverOn: String, clientRequestId: String? = nil, completion: @escaping (Result<PastSelfCreateResponse, APIError>) -> Void) {
-        var jsonBody: [String: Any] = ["origin_entry_id": originEntryId, "body": body, "deliver_on": deliverOn]
-        if let clientRequestId, !clientRequestId.isEmpty { jsonBody["client_req"] = clientRequestId }
-        request("/beary/api/past-self/messages", method: "POST", jsonBody: jsonBody, payloadDecoder: Self.pastSelfDecoder, completion: completion)
-    }
-
-    /// 撤回：POST /beary/api/past-self/messages/:id/revoke → {ok}。
-    /// 服务端校验：仅作者、仅未送达行可撤回；已送达行撤回返回业务码。
-    func revokePastSelfMessage(id: String, completion: @escaping (Result<PastSelfOkResponse, APIError>) -> Void) {
-        let safe = id.urlPathEscaped
-        request("/beary/api/past-self/messages/\(safe)/revoke", method: "POST", payloadDecoder: Self.pastSelfDecoder, completion: completion)
     }
 
     /// 行为事件：POST /beary/api/events {event_type, target_id?, duration_ms?}。

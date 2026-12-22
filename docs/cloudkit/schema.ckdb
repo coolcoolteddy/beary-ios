@@ -172,9 +172,9 @@ DEFINE SCHEMA
         encPayload BYTES
     );
 
-    // 2026-12-21 留话同步新增（已部署 Production，仓库文件此前漏记）：
-    // PastSelfMessage 留话整集交换（撤回墓碑 deleted=1）。
-    // 明文身份 messageId/updatedAt/deleted，payload 整包加密。
+    // 2026-12-21 新增、2026-12-22 功能删除后退役：Production
+    // 类型删不掉，保留定义；客户端停写停读、拉到记录即删，
+    // 不再有新记录。明文身份 messageId/updatedAt/deleted。
 
     RECORD TYPE PastSelfMessage (
         messageId STRING,

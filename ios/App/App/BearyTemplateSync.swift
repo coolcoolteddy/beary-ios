@@ -4,7 +4,7 @@ import Foundation
 // 自定义模板进 iCloud + 局域网同步集，换机不丢、删除传播。
 // 此前模板只进备份包，手机建的模板 iPad 永远没有。
 //
-// 口径与留话/草稿腿一致：整集交换、per-id last-write-wins 按
+// 口径与草稿腿一致：整集交换、per-id last-write-wins 按
 // updatedAt 毫秒、同毫秒墓碑胜。删除墓碑存模板 State 内
 // （BearyDiaryTemplateStore.Tombstone），永不清理——清了长期
 // 离线设备会复活已删模板。预置模板不进集（xcstrings 本地有）。
@@ -35,7 +35,7 @@ final class BearyTemplateSync {
     static let shared = BearyTemplateSync()
     private init() {}
 
-    /// 本地改动后合批防抖（秒），与草稿/留话腿同口径。
+    /// 本地改动后合批防抖（秒），与草稿腿同口径。
     static let changeDebounceSeconds: TimeInterval = 3
 
     private let queue = DispatchQueue(label: "beary.templateSync")

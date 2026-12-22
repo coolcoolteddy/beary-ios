@@ -74,7 +74,7 @@ enum BearyAppLog {
         "settings", "verify", "beary", "books", "assign", "drafts",
         "entries", "archive", "notes", "pin", "unarchive", "unpin",
         "events", "images", "upload", "legal", "logout", "mcp-commands",
-        "result", "mcp-inbox", "ack", "past-self", "messages", "revoke",
+        "result", "mcp-inbox", "ack",
         "search", "tags", "trash", "restore", "mcp", "calls", "keys",
     ]
 

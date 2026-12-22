@@ -226,7 +226,7 @@ enum BearyBeijingDay {
 // 各处手写的毫秒除以 1000 再转 Date（`/ 1000` 与 `/ 1000.0` 混用）
 // 全部收敛到这里，算式语义一字未动。
 // 放本文件：App target 与 BearyCoreTests target 都编它（BearyNativeCommon.swift
-// 只进 App target，测试 target 编 BearyBeijingDay／BearyStarMap／BearyPastSelf
+// 只进 App target，测试 target 编 BearyBeijingDay 等双 target 文件
 // 时看不到放那里的定义）。
 extension Date {
     /// 毫秒时间戳（整型）→ Date。

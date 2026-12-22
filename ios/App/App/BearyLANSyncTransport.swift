@@ -660,27 +660,6 @@ extension BearyLANSync {
         }
     }
 
-    func syncPastSelf(_ local: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
-        guard let dicts = BearyLANJSON.array(from: local) else {
-            completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncPastSelf local records do not encode")))))
-            return
-        }
-        // 旧对端不识 opSyncPastSelf 回 unknown-op 失败，本腿
-        // 记失败重试，绝不凭空集清本地确认标志。
-        sendRequest(op: Self.opSyncPastSelf, payload: ["messages": dicts]) { result in
-            switch result {
-            case .success(let reply):
-                guard let list = reply.decodePayload(BearyPastSelfSyncList.self) else {
-                    completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncPastSelf reply does not decode")))))
-                    return
-                }
-                completion(.success(list.messages))
-            case .failure(let error):
-                completion(.failure(error))
-            }
-        }
-    }
-
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
         guard let dict = BearyLANJSON.dictionary(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncBooks local set does not encode")))))

@@ -868,8 +868,8 @@ extension BearySecuritySettingsViewController: ASAuthorizationControllerPresenta
 
 // MARK: - 通知子页
 
-/// 通知：权限没开／被拒时开权限行在上，四个细项开关（写日记
-/// 提醒、那年今日、留给明年的自己、回收站到期提醒）照常显示
+/// 通知：权限没开／被拒时开权限行在上，三个细项开关（写日记
+/// 提醒、那年今日、回收站到期提醒）照常显示
 /// 可拨（批3 6C）——拨动只存偏好、不发通知，授权后按所选
 /// 偏好生效；脚注说清这一层，不显假开状态。
 final class BearyNotificationSettingsViewController: BearySettingsSubpageViewController {
@@ -918,7 +918,6 @@ final class BearyNotificationSettingsViewController: BearySettingsSubpageViewCon
         let items: [(kind: BearyLocalNotifications.Kind, title: String, detail: String?)] = [
             (.dailyReminder, BearyLocalNotifications.Kind.dailyReminder.title, NSLocalizedString("local_notifications.daily_reminder.detail", comment: "")),
             (.pastDay, BearyLocalNotifications.Kind.pastDay.title, NSLocalizedString("local_notifications.past_day.detail", comment: "")),
-            (.pastSelfDelivery, NSLocalizedString("local_notifications.past_self.title", comment: ""), NSLocalizedString("settings.notifications.past_self_detail", comment: "")),
             (.trashExpiry, BearyLocalNotifications.Kind.trashExpiry.title, NSLocalizedString("local_notifications.trash_expiry.detail", comment: "")),
         ]
         var rows: [UIView] = []

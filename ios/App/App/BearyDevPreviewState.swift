@@ -12,7 +12,7 @@ enum BearyDevPreviewState {
 
     /// 假“今天”（年月日）；nil = 真实今天。
     /// 时间线 / 热力图读北京口径（BearyBeijingDay.todayComponents），
-    /// 个人页那年今日 / 过去的自己读本地口径（fakeTodayDate），两者同取此处。
+    /// 个人页那年今日读本地口径（fakeTodayDate），两者同取此处。
     static var fakeDay: (year: Int, month: Int, day: Int)?
 
     /// 假今天（本地日历 Date，正午，避开 DST 边界）；nil = 不旅行。
@@ -71,12 +71,6 @@ enum BearyDevPreviewState {
     /// 那年今日假数据预览（仅内存）：无往年日记时也亮一张假卡。
     static var pastDayPreview = false
 
-    /// 过去的自己模拟送达卡（仅内存）：在模块栈顶插一张假送达卡。
-    static var pastSelfDeliveryPreview = false
-
-    /// 模拟送达卡挂的原篇 id（渲染时记下，回复提交时凭此拦截写操作）。
-    static var fakePastSelfChainId: String?
-
     /// 塞 1000 篇假日记（仅内存）：各列表取数成功后写内存模型，不写磁盘快照。
     static var fakeEntriesEnabled = false
 
@@ -105,9 +99,6 @@ enum BearyDevPreviewState {
 
     /// 久未同步预览：展示态已同步、上次同步时间假成 10 天前。
     static var staleSyncPreview = false
-
-    /// 未同步预览：数据状态页留话未同步计数假成 3 条（主线无红点）。
-    static var unsyncedPreview = false
 
     /// 冲突副本预览：假冲突快照进列表与负一屏入口显隐。
     static var conflictPreview = false
@@ -146,8 +137,6 @@ enum BearyDevPreviewState {
         fontScale = 1.0
         networkSimulation = .normal
         pastDayPreview = false
-        pastSelfDeliveryPreview = false
-        fakePastSelfChainId = nil
         fakeEntriesEnabled = false
         forcedTimeline = .none
         forcedTrash = .none
@@ -155,7 +144,6 @@ enum BearyDevPreviewState {
         forcedMap = .none
         syncFailedPreview = false
         staleSyncPreview = false
-        unsyncedPreview = false
         conflictPreview = false
         trashExpiringPreview = false
         trashFakeRemovedIds = []

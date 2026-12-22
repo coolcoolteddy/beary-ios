@@ -66,8 +66,7 @@ final class BearyAPI {
     //   成功仍写缓存）；写请求成功即清全部 GET 缓存。
     // - 键含账号 id＋鉴权代次＋响应类型名＋path＋排序后 query：切号／
     //   退出／重登后旧缓存命中不了（代次已变），同 path 不同类型／
-    //   不同 query 也不串。同一 path＋query＋T 若解码器不同（现只有
-    //   PastSelf 端点用专属解码器，且 path 与通用解码调用无重叠），
+    //   不同 query 也不串。同一 path＋query＋T 若解码器不同，
     //   本键不区分解码器——新增同 path 异解码器调用方时须先补键。
     // - 取消语义（与既有搜索缓存命中回 nil 同款）：并入在途的调用方
     //   拿不到 task（返回 nil，无可取消的任务）；首发方取消任务时，
@@ -136,12 +135,6 @@ final class BearyAPI {
         self.session = session ?? Self.makeDedicatedSession()
         self.decoder = BearyJSON.decoder
     }
-
-    /// PastSelf 专用的 plain 解码器（不带 convertFromSnakeCase）。
-    /// PastSelfMessage 用显式 snake_case CodingKeys，与全局 convert 解码器
-    /// 叠加会 keyNotFound；PastSelf 三个端点的成功体只走本解码器，
-    /// 错误体仍走全局 decoder，全局 decoder 本身不动（其余类型依赖它）。
-    static let pastSelfDecoder = JSONDecoder()
 
     enum Scope {
         case timeline

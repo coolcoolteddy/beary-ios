@@ -454,14 +454,6 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
-    func serveSyncPastSelf(_ records: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
-        guard let merged = BearyPastSelfSync.shared.serveExchange(remote: records, accountId: accountId) else {
-            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "past-self store unavailable"]))))
-            return
-        }
-        completion(.success(merged))
-    }
-
     func serveSyncBooks(_ set: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
         guard let merged = BearyBookSync.shared.serveExchange(remote: set, accountId: accountId) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "book store unavailable"]))))

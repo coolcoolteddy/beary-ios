@@ -30,7 +30,7 @@ extension BearyEntrySync {
     }
 
     /// 一个入口（Li 2026-12-19 同步精简）：登录／切号、手动立即
-    /// 同步都走这里——选路只选一次，八条腿共用同一条路；各腿内部
+    /// 同步都走这里——选路只选一次，七条腿共用同一条路；各腿内部
     /// 去重／防抖不变。保存触发的单腿防抖（草稿／本／设置改动）
     /// 仍走各腿自己的 kick，那是一条腿的一轮、同样只选一次路。
     /// 回前台不再触发整轮同步（2026-12-21 Li 定），只留下拉手动。
@@ -46,13 +46,12 @@ extension BearyEntrySync {
             }
             return
         }
-        // 选路只选一次：本轮八条腿共用，不中途换路。
+        // 选路只选一次：本轮七条腿共用，不中途换路。
         let road = resolveRoad(accountId: userId, preferLAN: preferLAN)
         kickIfNeeded(userId: userId, force: force, preferLAN: preferLAN, road: road)
         if userId != BearyGuestLANIdentity.accountId {
             BearyDraftSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
             BearyBookSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
-            BearyPastSelfSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
         }
         // 模板单桶：游客 LAN 与登录 iCloud 都跑（摆设审计第 9 条）。
         BearyTemplateSync.shared.kickIfNeeded(userId: userId, force: force, road: road)
@@ -61,13 +60,12 @@ extension BearyEntrySync {
         }
     }
 
-    /// 退出登录一处复位：日记／草稿／本／留话四腿（设置分桶与 MCP
+    /// 退出登录一处复位：日记／草稿／本／模板四腿（设置分桶与 MCP
     /// 复位仍在 SceneDelegate，那两处带账号切换副作用）。
     func noteLoggedOutAll() {
         noteLoggedOut()
         BearyDraftSync.shared.noteLoggedOut()
         BearyBookSync.shared.noteLoggedOut()
-        BearyPastSelfSync.shared.noteLoggedOut()
         BearyTemplateSync.shared.noteLoggedOut()
     }
 

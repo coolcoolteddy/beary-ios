@@ -62,13 +62,6 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
             },
         ]))
 
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.past_self_section", comment: ""), rows: [
-            switchRow(title: NSLocalizedString("devmode.past_self_delivery_preview", comment: ""), detail: NSLocalizedString("devmode.past_self_delivery_preview_detail", comment: ""), isOn: BearyDevPreviewState.pastSelfDeliveryPreview) { isOn in
-                BearyDevPreviewState.pastSelfDeliveryPreview = isOn
-                BearyDeveloperMode.shared.postChange(kind: "preview")
-            },
-        ]))
-
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.time_travel_section", comment: ""), rows: [
             datePickerRow(),
             actionRow(title: NSLocalizedString("timeline.today_button", comment: "")) { [weak self] in

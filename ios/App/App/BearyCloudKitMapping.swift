@@ -53,7 +53,7 @@ enum BearyCloudKitRecord {
     private static let plaintextIdentityFields: Set<String> = [
         "entryId", "draftId", "bookId", "key",
         "createdAt", "updatedAt", "updatedAtMs", "deleted", "deletedAt",
-        "purgedAt", "attachmentId", "contentHash", "size", "messageId",
+        "purgedAt", "attachmentId", "contentHash", "size",
         "templateId", "mediaHashes",
         "updatedAt",
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
@@ -252,7 +252,6 @@ enum BearyCloudKitRecord {
         static let profileAssets = "ProfileAssets"
         static let purge = "EntryPurge"
         static let attachment = "EntryAttachment"
-        static let pastSelf = "PastSelfMessage"
         static let template = "DiaryTemplate"
     }
 
@@ -271,7 +270,6 @@ enum BearyCloudKitRecord {
     static func trashRecordName(entryId: String) -> String { "trash-\(entryId)" }
     static func purgeRecordName(entryId: String) -> String { "purge-\(entryId)" }
     static func attachmentRecordName(attachmentId: String) -> String { "attach-\(attachmentId)" }
-    static func pastSelfRecordName(messageId: String) -> String { "pastself-\(messageId)" }
     static func templateRecordName(templateId: String) -> String { "template-\(templateId)" }
     /// profile-assets 全集一条记录（单例，确定性名）：payload 存整集
     /// JSON，头像字节挂 CKAsset（字段 avatarAsset，引擎侧挂接）。
@@ -379,8 +377,8 @@ enum BearyCloudKitRecord {
         // 回应、清空转录靠显式值传播，缺字段只表示旧版没带。
         // 注意：生产 schema 须先部署 DiaryEntry 的 pinned／
         // pinnedAt／emotes／transcriptText 四字段（只加不改），
-        // 未部署时带这些字段的保存会被生产环境拒（同 PastSelf
-        // 口径，见 PR 说明）；旧版读到新字段忽略、写回时清掉，
+        // 未部署时带这些字段的保存会被生产环境拒（见 PR 说明）；
+        // 旧版读到新字段忽略、写回时清掉，
         // 本机保值（saveDay）兜底不丢。
         if let pinned = entry.pinned { fields["pinned"] = Int64(pinned) }
         // 取消置顶原子清 pinnedAt：pinned==0 时不带旧时刻，
@@ -554,44 +552,6 @@ enum BearyCloudKitRecord {
             payload: payload,
             updatedAt: updatedAt,
             deleted: deleted))
-    }
-
-    // MARK: - 留话 PastSelfMessage
-
-    /// 留话同步记录 -> CKRecord（含撤回墓碑：deleted=1、payload
-    /// 内正文已剥空；payload 经 writeFields 整包加密同正文口径）。
-    /// 注意：生产 CloudKit schema 须先部署 PastSelfMessage 类型
-    /// （messageId/updatedAt/deleted/payload/encPayload），否则
-    /// 保存会被生产环境拒、留话腿失败重试（见 PR 说明）。
-    static func record(forPastSelfRecord message: BearyPastSelfSyncRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
-        let record = CKRecord(
-            recordType: RecordType.pastSelf,
-            recordID: CKRecord.ID(recordName: pastSelfRecordName(messageId: message.messageId), zoneID: zoneID))
-        update(record, withPastSelfRecord: message)
-        return record
-    }
-
-    /// 已有留话记录就地更新（引擎推阶段用，带 server change token）。
-    static func update(_ record: CKRecord, withPastSelfRecord message: BearyPastSelfSyncRecord) {
-        guard record.recordType == RecordType.pastSelf else { return }
-        record["messageId"] = message.messageId as CKRecordValue
-        record["updatedAt"] = message.updatedAt as CKRecordValue
-        record["deleted"] = Int64(message.deleted) as CKRecordValue
-        writeFields(["payload": message.payload], into: record)
-    }
-
-    /// CKRecord -> 留话同步记录（payload 缺失即坏条目，墓碑亦然：
-    /// 墓碑 payload 含链元数据，缺了无法还原链）。
-    static func pastSelfRecord(from record: CKRecord) -> BearyPastSelfSyncRecord? {
-        guard record.recordType == RecordType.pastSelf,
-              let messageId = string(record, "messageId"),
-              let updatedAt = int64(record, "updatedAt"),
-              let payload = string(record, "payload") else { return nil }
-        return BearyPastSelfSyncRecord(
-            messageId: messageId,
-            updatedAt: updatedAt,
-            deleted: int64(record, "deleted").map(Int.init) ?? 0,
-            payload: payload)
     }
 
     // MARK: - 自定义模板 DiaryTemplate（摆设审计第 9 条）

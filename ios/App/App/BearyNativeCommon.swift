@@ -83,7 +83,7 @@ enum BearyProfileCover {
 }
 
 /// 圆角唯一档 BearyCorners 见 BearyColors.swift（#790 修红：本文件不在
-/// BearyCoreTests target 内，BearyPastSelf.swift 单测编不过；token 须放双 target
+/// BearyCoreTests target 内，双 target 文件单测编不过；token 须放双 target
 /// 共用文件，与 #555 把 BearyColors 抽出同款处理）。
 
 /// 底边距统一口径（视觉清单 Grok 项 1.2）：宽 ≥821 时 44（消息页口径）；

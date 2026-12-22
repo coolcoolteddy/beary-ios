@@ -382,8 +382,8 @@ final class BearyCloudKitMappingTests: XCTestCase {
     // MARK: - Setting
 
     func testSettingRoundTripAllWhitelistedKeys() {
-        // The 9 keys the app syncs today (PLAN §二.5; beary_image_layout
-        // waits for #3108 and is not in this list).
+        // A representative subset of the keys the app syncs today;
+        // the full whitelist lives in BearySettingsSyncMerge.
         let keys = [
             "beary_upload_quality",
             "beary_live_photo_autoplay_enabled",
@@ -391,7 +391,6 @@ final class BearyCloudKitMappingTests: XCTestCase {
             "beary_app_language",
             "beary.localNotifications.dailyReminder",
             "beary.localNotifications.pastDay",
-            "beary.localNotifications.pastSelfDelivery",
             "beary_sound_enabled",
         ]
         for key in keys {

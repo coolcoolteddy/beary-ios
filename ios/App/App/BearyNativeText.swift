@@ -105,7 +105,7 @@ enum BearyLocalizedDate {
     }
 
     /// 由年月日拼 Date：与格式化用同一时区（nil = 设备），中午 12 点拼，
-    /// 跨时区也不挪日。供插值型日期（那年今日／与过去的自己对话／周标题／
+    /// 跨时区也不挪日。供插值型日期（那年今日／周标题／
     /// ID 卡生日）非中文分支用。
     static func dateFromComponents(year: Int, month: Int, day: Int, timeZone: TimeZone? = nil) -> Date? {
         var comps = DateComponents()

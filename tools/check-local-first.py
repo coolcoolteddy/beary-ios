@@ -68,7 +68,7 @@ ALLOWED_HOSTS = {
     "apple.com", "www.apple.com", "apps.apple.com", "testflight.apple.com",
     "icloud.com",
 }
-GATE_TOKENS = ("allowsBearyServerSync", "pastSelfAllowsServerSync",
+GATE_TOKENS = ("allowsBearyServerSync",
                "allowsServerSync")
 API_RE = re.compile(r"\bBearyAPI\s*\.")
 SESSION_RE = re.compile(r"\bURLSession\b|\.dataTask\b|\bURLRequest\s*\(")

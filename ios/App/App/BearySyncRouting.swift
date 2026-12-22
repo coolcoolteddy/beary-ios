@@ -976,3 +976,57 @@ enum BearyLegacyThirdPartySyncCleanup {
         }
     }
 }
+
+/// 已删功能的本机存量清理（永久保留、每次启动幂等跑、不读正文）：
+/// 降级再升级、整机备份恢复都可能把旧键带回，故不设 done 标记。
+/// 清单：正文与墓碑台账键（单桶／旧账号桶／.bak）、通知开关键、
+/// 解码隔离账、设置桶与记账 meta 里的通知开关残值（含隔离副本）。
+enum BearyLegacyPastSelfCleanup {
+    private static let notificationKey =
+        "beary.localNotifications.pastSelfDelivery"
+
+    static func run() {
+        let defaults = UserDefaults.standard
+        for key in Array(defaults.dictionaryRepresentation().keys) {
+            if key.hasPrefix("beary.pastSelf.")
+                || key == notificationKey
+                || (key.hasPrefix("beary.sync.decodeQuarantine.")
+                    && key.hasSuffix(".pastself")) {
+                defaults.removeObject(forKey: key)
+                continue
+            }
+            if key.hasPrefix("beary_settings_bucket_")
+                || key.contains("beary_settings_sync_meta") {
+                scrubSettingsValue(forKey: key, defaults: defaults)
+            }
+        }
+    }
+
+    /// 设置桶／meta 是嵌套字典：递归摘掉通知开关那一项，
+    /// 其余原样写回；没摘到不动。
+    private static func scrubSettingsValue(
+        forKey key: String, defaults: UserDefaults
+    ) {
+        guard let value = defaults.object(forKey: key) else { return }
+        var changed = false
+        func scrub(_ any: Any) -> Any {
+            if var dict = any as? [String: Any] {
+                if dict.removeValue(forKey: notificationKey) != nil {
+                    changed = true
+                }
+                for (childKey, child) in dict {
+                    dict[childKey] = scrub(child)
+                }
+                return dict
+            }
+            if let array = any as? [Any] {
+                return array.map(scrub)
+            }
+            return any
+        }
+        let cleaned = scrub(value)
+        if changed {
+            defaults.set(cleaned, forKey: key)
+        }
+    }
+}

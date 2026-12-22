@@ -7,9 +7,8 @@ import Foundation
 /// 现全部改走这里。编码用 convertToSnakeCase、解码用 convertFromSnakeCase，
 /// 与 BearyAPI 解码端配对，往返不丢字段。
 ///
-/// 裸解码器／编码器各处不动——各有用途，PastSelf 等类型显式要求
-/// 不用 snake_case 转换（见 BearyAPI.swift pastSelfDecoder 处注释），
-/// 一刀切会改坏。只带 snake_case 策略的编解码一律走这里，不再各处
+/// 裸解码器／编码器各处不动——各有用途，显式 CodingKeys 的类型
+/// 不用 snake_case 转换，一刀切会改坏。只带 snake_case 策略的编解码一律走这里，不再各处
 /// 手写两行新建＋设策略；唯一例外是 BearyProfileAssetsSync 的编码器
 /// 还带 sortedKeys 输出格式，保留本地新建。
 ///

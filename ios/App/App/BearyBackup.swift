@@ -2,7 +2,7 @@ import Foundation
 
 // 真备份包（D25，可恢复闭环核心）：媒体原样字节＋全部集合
 // （评论／快照／日记本／收藏）＋草稿／回收站／模板／设置／
-// 留话（含撤回墓碑）／头像＋
+// 头像＋
 // 校验清单，打成一个 .zip 分享；导入侧认清单先逐文件校验
 // SHA-256，校验不过整包拒绝，校验过按原 id 合并恢复。
 // 口径守定版：不含暗格（篇、回收站条目、其集合记录一律不进
@@ -74,13 +74,6 @@ enum BearyBackup {
         var voice: [VoiceRef] = []
         var draftFiles: [DraftFileRef] = []
         var attachmentTombstones: [AttachmentTombstone] = []
-        /// 留话同步记录全集（含撤回墓碑台账）：走同步记录形而非
-        /// PastSelfMessage 原样——后者显式 snake_case CodingKeys
-        /// 与本包 convert 编解码器不兼容；同步记录已剥本地标志、
-        /// 撤回正文剥空，恢复走同一 LWW／墓碑合并。可选字段：
-        /// 旧包无此键解为 nil（合成 Decodable 不用默认值，非可选
-        /// 新字段会让旧包整包解码失败）。
-        var pastSelf: [BearyPastSelfSyncRecord]? = nil
         /// 头像记录（hash＋LWW 时间戳）：字节随 media 段按 hash
         /// 进包，恢复按 LWW 合并，不盖更新的头像。可选同上。
         var avatar: BearyAvatarSyncRecord? = nil
@@ -121,7 +114,6 @@ enum BearyBackup {
         var collections: Int = 0
         var drafts: Int = 0
         var trash: Int = 0
-        var pastSelf: Int = 0
         var templates: Int = 0
         var settings: Int = 0
         var mediaFiles: Int = 0
@@ -178,7 +170,6 @@ enum BearyBackup {
             collectRecords()
             guard !payload.diaries.isEmpty || !payload.drafts.isEmpty
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
-                    || !(payload.pastSelf ?? []).isEmpty
                     || !payload.collections.isEmpty else {
                 cleanup()
                 completion(.failure(ExportError.empty))
@@ -280,7 +271,6 @@ enum BearyBackup {
                             contentHash: $0.contentHash.isEmpty ? nil : $0.contentHash,
                             updatedAt: $0.updatedAt))
                 }
-            collectPastSelf(vaultIds: vaultIds)
             let avatar = BearyProfileAssetsStore.set(accountId: accountId).avatar
             payload.avatar = avatar.isEmpty ? nil : avatar
             payload.settings = BearySettingsSync.backupSnapshot()
@@ -291,37 +281,6 @@ enum BearyBackup {
             collectVoice(entries: entries, trash: trash)
             collectDraftFiles()
             collectTranscriptSidecars(entries: entries, trash: trash)
-        }
-
-        /// 留话全集进包：活行＋墓碑台账（行已被裁剪的墓碑仍带，
-        /// 恢复不复活已撤回正文）。只留本机原篇的留话照常进包
-        /// （只留本机篇本身进备份，与同步出集排除口径不同）；
-        /// 暗格／示例原篇的留话随原篇一并排除。存储损坏时整段
-        /// 缺失计入 missingMedia 明说不完整，不拿空集冒充。
-        private func collectPastSelf(vaultIds: Set<String>) {
-            let store = PastSelfStore(userId: accountId)
-            guard !store.isStoreCorrupt else {
-                missingMedia += 1
-                payload.pastSelf = []
-                return
-            }
-            func exportable(_ message: PastSelfMessage) -> Bool {
-                !vaultIds.contains(message.originEntryId)
-                    && !Entry.sampleEntryIds.contains(message.originEntryId)
-            }
-            var records: [BearyPastSelfSyncRecord] = []
-            var seen = Set<String>()
-            for message in store.loadAll() where exportable(message) {
-                guard let record = BearyPastSelfSync.record(for: message) else { continue }
-                records.append(record)
-                seen.insert(message.id)
-            }
-            for tombstone in store.tombstoneMessages()
-            where exportable(tombstone) && !seen.contains(tombstone.id) {
-                guard let record = BearyPastSelfSync.record(for: tombstone) else { continue }
-                records.append(record)
-            }
-            payload.pastSelf = records.sorted { $0.messageId < $1.messageId }
         }
 
         private func mediaKeys(entries: [Entry], trash: [TrashItem]) -> [String] {
@@ -632,7 +591,6 @@ enum BearyBackup {
                 drafts: payload.drafts.count,
                 trash: payload.trash.count,
                 templates: payload.templates.count,
-                pastSelf: (payload.pastSelf ?? []).filter { $0.deleted == 0 }.count,
                 settings: payload.settings.count,
                 attachments: payload.attachments.count)
             let manifest = BearyBackupPackage.Manifest(
@@ -1146,24 +1104,6 @@ enum BearyBackup {
             }
         } else if !payload.templates.isEmpty {
             report.failed += 1
-        }
-
-        // 留话：同步记录整集 LWW／墓碑合并（旧包无此段跳过，
-        // 不把缺失推断为删除）；暗格／示例原篇的夹带记录滤掉。
-        if let pastSelf = payload.pastSelf, !pastSelf.isEmpty, shouldContinue() {
-            let vaultEntryIds = Set(existing.filter { $0.isArchived }.compactMap { $0.id })
-            let records = pastSelf.filter { record in
-                guard let message = BearyPastSelfSync.message(from: record) else {
-                    return false
-                }
-                return !vaultEntryIds.contains(message.originEntryId)
-                    && !Entry.sampleEntryIds.contains(message.originEntryId)
-            }
-            if BearyPastSelfSync.shared.applyExchangeResult(records, accountId: accountId) {
-                report.pastSelf = records.filter { $0.deleted == 0 }.count
-            } else {
-                report.failed += 1
-            }
         }
 
         // 头像：LWW 合并（旧备份不盖更新的头像）；有 hash 却

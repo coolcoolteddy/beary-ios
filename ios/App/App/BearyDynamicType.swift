@@ -2,8 +2,8 @@ import CoreText
 import UIKit
 
 // Dynamic Type 缩放入口（只依赖 UIKit，不引用任何 App 内类型）。
-// 原在 BearyNativeCommon.swift 内；#579 后 PastSelf 改走本入口，测试 target
-// 单独编译 BearyPastSelf.swift 时找不到它（同 #555 修红 BearyColors 的原因），
+// 原在 BearyNativeCommon.swift 内；测试 target 单独编译双 target
+// 文件时找不到它（同 #555 修红 BearyColors 的原因），
 // 故抽成独立文件、双 target 注册。
 
 // MARK: - C8/C9：Dynamic Type 与骨架屏（C 批视觉线）
@@ -687,23 +687,5 @@ extension BearyDynamicType {
     /// 本批新立：11 regular 此前无角色；固定构图页 1 处留原写法。
     static func tinyCaptionFont() -> UIFont {
         scaledFont(for: UIFont.systemFont(ofSize: 11))
-    }
-}
-
-/// 输入框占位 label 工厂（第九遍扫查第 8 条）：DMChat 与 PastSelf 的占位四行
-/// （15pt scaled＋自适应字号＋灰＋文案）曾逐字相同，现收成一处。
-/// 各留自己的约束；行数与交互开关作参数，不一刀切——DMChat 默认单行，
-/// PastSelf 传 numberOfLines: 0、isUserInteractionEnabled: false。
-enum BearyPlaceholderLabel {
-    static func make(text: String, numberOfLines: Int = 1, isUserInteractionEnabled: Bool = false) -> UILabel {
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15))
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.gray
-        label.text = text
-        label.numberOfLines = numberOfLines
-        label.isUserInteractionEnabled = isUserInteractionEnabled
-        return label
     }
 }

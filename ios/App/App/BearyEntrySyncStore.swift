@@ -2722,7 +2722,7 @@ enum BearyEntrySyncStore {
             }
         }
         let keyPrefixes = ["beary.v2.bookmarks.", "beary.v2.bookmarks.removed.",
-                           "beary.v2.profileAssets.", "beary.pastSelf.v1."]
+                           "beary.v2.profileAssets."]
         for key in UserDefaults.standard.dictionaryRepresentation().keys {
             for prefix in keyPrefixes where key.hasPrefix(prefix) {
                 let rest = String(key.dropFirst(prefix.count))
@@ -2949,12 +2949,11 @@ enum BearyEntrySyncStore {
         let voiceOk = mergeLegacyVoiceSidecars(from: sourceAccountId)
         let draftsOk = BearyDraftStore.mergeLegacyDraftBucket(from: sourceAccountId)
         let profileOk = BearyProfileAssetsStore.mergeLegacySet(from: sourceAccountId)
-        let pastSelfOk = mergeLegacyPastSelf(from: sourceAccountId)
         let ownMediaOk = mergeLegacyOwnMedia(from: sourceAccountId)
         let snapshotCacheOk = mergeLegacySnapshotCache(from: sourceAccountId)
         outcome.sidecarsFailed = !(booksOk && attachmentsOk && bookmarksOk && trashOk
             && templatesOk && snapshotsOk && checkpointsOk && voiceOk && draftsOk
-            && profileOk && pastSelfOk && ownMediaOk && snapshotCacheOk)
+            && profileOk && ownMediaOk && snapshotCacheOk)
         return outcome
     }
 
@@ -3030,41 +3029,6 @@ enum BearyEntrySyncStore {
             } catch { ok = false }
         }
         return ok
-    }
-
-    /// PastSelf 留话：旧账号 key 数组与单桶按 id 并集（墓碑/撤回以
-    /// revokedAtMs 非空者胜的近似：同 id 留 revoked 或 updated 新者；
-    /// 解不出判负保留源键）。
-    private static func mergeLegacyPastSelf(from sourceAccountId: Int) -> Bool {
-        let sourceKey = "beary.pastSelf.v1.\(sourceAccountId)"
-        guard let sourceData = UserDefaults.standard.data(forKey: sourceKey) else { return true }
-        guard let source = BearyStoreSchema.decodeArrayStrict(
-            PastSelfMessage.self, from: sourceData, decoder: JSONDecoder())
-        else { return false }
-        let targetKey = "beary.pastSelf.v1.\(localBucketAccountId)"
-        var target: [PastSelfMessage] = []
-        if let targetData = UserDefaults.standard.data(forKey: targetKey) {
-            guard BearyStoreSchema.mayWrite(defaultsData: targetData),
-                  let decoded = BearyStoreSchema.decodeArray(
-                    PastSelfMessage.self, from: targetData, decoder: JSONDecoder())?.items
-            else { return false }
-            target = decoded
-        }
-        var byId: [String: PastSelfMessage] = [:]
-        for message in target { byId[message.id] = message }
-        for message in source {
-            if let existing = byId[message.id] {
-                if existing.revokedAtMs == nil && message.revokedAtMs != nil {
-                    byId[message.id] = message
-                }
-            } else {
-                byId[message.id] = message
-            }
-        }
-        let merged = byId.values.sorted { $0.createdAtMs < $1.createdAtMs }
-        guard let data = BearyStoreSchema.encodeArray(merged, encoder: JSONEncoder()) else { return false }
-        UserDefaults.standard.set(data, forKey: targetKey)
-        return UserDefaults.standard.data(forKey: targetKey) == data
     }
 
     private static func mergeLegacyEditCheckpoints(from sourceAccountId: Int) -> Bool {

@@ -17,6 +17,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 上次清除本机数据中途杀进程的补清（持久标记在才跑）。
         BearySettingsViewController.resumeClearLocalDataIfNeeded()
         BearyLegacyThirdPartySyncCleanup.runOnce()
+        BearyLegacyPastSelfCleanup.run()
         BearyBackgroundRefresh.registerAndSchedule()
         // 服务端回包叠本地锁态：BearyAPIDiary 在测试 target 里不能直引
         // BearyDiaryLock，启动时注入钩子（见 BearyAPIDiary.localLockOverlay）。

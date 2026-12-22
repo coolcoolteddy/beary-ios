@@ -42,7 +42,7 @@ extension BearySettingsViewController {
         // 按手绘包笔触自绘 icon_haptics（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
         let hapticsSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics", target: self, action: #selector(hapticsSwitchValueChanged(_:))).row
         // 通知行：点进通知子页（写日记提醒、那年今日、
-        // 留给明年的自己三个开关＋通知权限未开启提示）。
+        // 回收站到期三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
         let notificationContent = makeRow(title: NSLocalizedString("settings.notifications.title", comment: ""), iconName: "icon_bell", showChevron: true)
         let notificationButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.notifications.title", comment: ""), target: self, action: #selector(openNotificationSettingsPage))

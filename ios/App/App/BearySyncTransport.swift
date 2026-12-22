@@ -1321,17 +1321,6 @@ protocol BearySyncTransport: AnyObject {
     /// BearyDiaryAttachmentStore.applyRemoteAttachments.
     func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void)
 
-    // MARK: - Past-self messages
-
-    /// One past-self exchange: hand the transport this device's full
-    /// message set (live + revoke tombstones, device-only origins
-    /// already filtered) and get back the merged full set; the caller
-    /// applies it with BearyPastSelfSync.applyExchangeResult.
-    /// Per-id last-write-wins, tombstone wins an exact tie. iCloud
-    /// and LAN implement it; the dormant server road inherits the
-    /// loud-failure default (its past-self endpoints stay separate).
-    func syncPastSelf(_ local: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void)
-
     // MARK: - Custom templates
 
     /// One custom-template exchange: hand the transport this
@@ -1447,12 +1436,6 @@ extension BearySyncTransport {
     /// (server road): fail loudly instead of dropping the set.
     func syncAttachments(_ local: [BearyAttachmentSyncRecord], completion: @escaping (Result<[BearyAttachmentSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "attachment sync is not supported by this transport"]))))
-    }
-
-    /// Default no-op for roads that do not sync past-self messages
-    /// (server road): fail loudly instead of silently dropping the set.
-    func syncPastSelf(_ local: [BearyPastSelfSyncRecord], completion: @escaping (Result<[BearyPastSelfSyncRecord], APIError>) -> Void) {
-        completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "past-self sync is not supported by this transport"]))))
     }
 
     /// Default no-op for roads that do not sync templates
