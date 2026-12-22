@@ -202,6 +202,18 @@ extension BearyProfileViewController {
             moduleContentView.addSubview(photosView)
             totalHeight = photosY + photosView.frame.height
         }
+        // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
+        // 点进人物列表；地图行在其后。
+        let peopleView = BearyPeopleModule.make(entries: modulesCorpus, width: footerWidth) { [weak self] in
+            guard let self = self else { return }
+            let list = BearyPeopleListViewController()
+            let nav = UINavigationController(rootViewController: list)
+            nav.modalPresentationStyle = .fullScreen
+            self.present(nav, animated: true)
+        }
+        peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
+        moduleContentView.addSubview(peopleView)
+        totalHeight += 16 + peopleView.frame.height
         // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。

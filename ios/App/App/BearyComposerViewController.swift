@@ -1361,6 +1361,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var tagHashQueryRange: NSRange?
     /// 上次正文长（UTF-16）：删除缩短不触发自动选上，防删成短标签误切绑。
     var lastTagHashBodyLength = 0
+    /// 输入 @ 浮人物选择（2026-12-23 Li 定）：与 # 标签浮条同栈同款，
+    /// 选中插入 @名字 并关联本篇（档案提及按正文派生）。
+    let mentionBar = UIView()
+    let mentionScrollView = UIScrollView()
+    let mentionStackView = UIStackView()
+    var mentionQueryRange: NSRange?
+    var mentionNames: [String] = []
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     /// 记账横幅（2026-12-17）：记账区间收支实时汇总，点按写入文末。

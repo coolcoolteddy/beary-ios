@@ -130,7 +130,7 @@ extension BearyComposerViewController {
                 self.textView.becomeFirstResponder()
                 return false
             }
-            if textView === self.textView, handleTagHashReturnKey() {
+            if textView === self.textView, handleMentionReturnKey() || handleTagHashReturnKey() {
                 return false
             }
         }
@@ -1358,7 +1358,7 @@ extension BearyComposerViewController {
     ///（减动效或未进窗口时直设终值；条已不在内容栈，不再改内容高）。
     func refreshTransientBarContainer() {
         guard isViewLoaded else { return }
-        let visible = !imageUndoBar.isHidden || !tagHashBar.isHidden || !accountingBar.isHidden
+        let visible = !imageUndoBar.isHidden || !tagHashBar.isHidden || !mentionBar.isHidden || !accountingBar.isHidden
         if visible {
             guard transientBarContainer.isHidden || transientBarContainer.alpha < 1 else { return }
             transientBarContainer.layer.removeAllAnimations()
@@ -1386,7 +1386,7 @@ extension BearyComposerViewController {
                     self.transientBarContainer.transform = CGAffineTransform(translationX: 0, y: 8)
                 }, completion: { _ in
                     // 动画期间若又有条要显示，不抢藏。
-                    if self.imageUndoBar.isHidden && self.tagHashBar.isHidden && self.accountingBar.isHidden {
+                    if self.imageUndoBar.isHidden && self.tagHashBar.isHidden && self.mentionBar.isHidden && self.accountingBar.isHidden {
                         self.transientBarContainer.isHidden = true
                     }
                 })
