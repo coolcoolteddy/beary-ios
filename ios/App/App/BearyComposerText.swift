@@ -150,6 +150,10 @@ extension BearyComposerViewController {
         // GIF 覆盖层先刷新：打字移位／删记号时附件位置与覆盖视图同步，
         // 放 S10 高度早退前面（高度不变早退的那一拍也要跟位置）。
         refreshEditorGIFOverlays()
+        // 首行缩进例外段逐段校正（组词中不动，防光标跳）。
+        if BearyEditorPrefs.firstLineIndent, textView.markedTextRange == nil {
+            BearyEditorPrefs.applyFirstLineIndent(textView.textStorage, font: effectiveBodyFont)
+        }
         // 打 # 浮最近标签＋token 派生（2026-12-15 Li 定）。
         handleTagHashTextChange()
         scheduleAccountingRefresh()
@@ -298,6 +302,11 @@ extension BearyComposerViewController {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
+        // 首行缩进显示样式（2026-12-22）：typing 段先带 2em，
+        // 例外段由 applyFirstLineIndent 逐段清掉。
+        if BearyEditorPrefs.firstLineIndent {
+            paragraph.firstLineHeadIndent = effectiveBodyFont.pointSize * 2
+        }
         return paragraph
     }
 
@@ -306,9 +315,12 @@ extension BearyComposerViewController {
         let text = plain ?? ""
         bodyEmojiOnlyEnlarged = BearyText.isEmojiOnlyBodyText(text)
         let font = effectiveBodyFont
-        textView.attributedText = BearyText.inlineAttributedText(from: text, font: font, color: BearyColors.ink, paragraphStyle: bodyParagraphStyle(), dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames)
+        let styled = NSMutableAttributedString(attributedString: BearyText.inlineAttributedText(from: text, font: font, color: BearyColors.ink, paragraphStyle: bodyParagraphStyle(), dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames))
+        BearyEditorPrefs.applyFirstLineIndent(styled, font: font)
+        textView.attributedText = styled
         textView.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]
         updateCountLabel()
+        scheduleAccountingRefresh()
         // 回填后正文 GIF 覆盖层同步（附件重建过，位置要重算）。
         refreshEditorGIFOverlays()
     }

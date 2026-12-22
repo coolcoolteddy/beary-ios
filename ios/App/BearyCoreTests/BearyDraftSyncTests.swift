@@ -321,10 +321,19 @@ final class BearyDraftSyncTests: XCTestCase {
         let localWins = BearyDraftSync.merge(records: [makeRecord(for: localA)], localDrafts: [remoteB])
         XCTAssertTrue(localWins.upserts.isEmpty)
         XCTAssertEqual(localWins.forcePushIds, ["draft-tie-1"])
-        // 同版同毫秒不动。
+        // 同版同毫秒回读：内容不动，只记共同基线（双改判定用）；
+        // 基线记下后再同版合并才是真不动。
         let same = BearyDraftSync.merge(records: [makeRecord(for: localA)], localDrafts: [localA])
-        XCTAssertTrue(same.upserts.isEmpty)
+        XCTAssertEqual(same.upserts.count, 1)
+        XCTAssertEqual(same.upserts.first?.content, "aaa")
+        XCTAssertEqual(same.upserts.first?.syncBaseUpdatedAt, 2000)
         XCTAssertTrue(same.forcePushIds.isEmpty)
+        guard let basedLocal = same.upserts.first else {
+            return XCTFail("same-version readback should record the sync base")
+        }
+        let again = BearyDraftSync.merge(records: [makeRecord(for: localA)], localDrafts: [basedLocal])
+        XCTAssertTrue(again.upserts.isEmpty)
+        XCTAssertTrue(again.forcePushIds.isEmpty)
     }
 
     func testMergedSetEqualTimestampLiveLexicographicWins() {
@@ -406,5 +415,50 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(merged[0].updatedAt, 300)
         XCTAssertEqual(merged[1].deleted, 1)
         XCTAssertEqual(merged[2].deleted, 1)
+    }
+
+    func testMergeBothChangedSinceBaseKeepsConflictCopy() {
+        var local = makeDraft(id: "draft-conflict-1", content: "local edit", updatedAt: 2000)
+        local.syncBaseUpdatedAt = 1000
+        let remote = makeDraft(id: "draft-conflict-1", content: "remote edit", updatedAt: 3000)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: [local])
+        XCTAssertTrue(outcome.upserts.contains { $0.draftId.hasPrefix("draft-conflict-1-conflict-") && $0.content == "local edit" })
+        XCTAssertTrue(outcome.upserts.contains { $0.draftId == "draft-conflict-1" && $0.content == "remote edit" })
+    }
+
+    func testMergeSequentialRemoteWinNoConflictCopy() {
+        var local = makeDraft(id: "draft-conflict-2", content: "base", updatedAt: 1000)
+        local.syncBaseUpdatedAt = 1000
+        let remote = makeDraft(id: "draft-conflict-2", content: "remote edit", updatedAt: 3000)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: [local])
+        XCTAssertTrue(outcome.upserts.contains { $0.draftId == "draft-conflict-2" && $0.content == "remote edit" })
+        XCTAssertFalse(outcome.upserts.contains { $0.draftId.hasPrefix("draft-conflict-2-conflict-") })
+    }
+
+    func testMergeStaleBaseAdvancesOnReadbackNoFalseConflict() {
+        // 本地从基线 1000 改到 2000 并已推送：同版回读把基线
+        // 推进到 2000，之后对端顺序改到 3000 不造假冲突副本。
+        var local = makeDraft(id: "draft-seq-3", content: "v2", updatedAt: 2000)
+        local.syncBaseUpdatedAt = 1000
+        let readback = BearyDraftSync.merge(records: [makeRecord(for: local)], localDrafts: [local])
+        XCTAssertEqual(readback.upserts.first?.syncBaseUpdatedAt, 2000)
+        guard let based = readback.upserts.first else {
+            return XCTFail("stale base should advance on same-version readback")
+        }
+        let remote = makeDraft(id: "draft-seq-3", content: "v3", updatedAt: 3000)
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: [based])
+        XCTAssertTrue(outcome.upserts.contains { $0.draftId == "draft-seq-3" && $0.content == "v3" })
+        XCTAssertFalse(outcome.upserts.contains { $0.draftId.hasPrefix("draft-seq-3-conflict-") })
+    }
+
+    func testAutoWeatherLocationAloneHasNoContent() {
+        var draft = makeDraft(id: "draft-empty-1", content: "", updatedAt: 1000)
+        draft.weather = "sunny"
+        draft.weatherAutoFilled = true
+        draft.locationName = "Somewhere"
+        draft.locationAutoFilled = true
+        XCTAssertFalse(draft.hasContent)
+        draft.weatherAutoFilled = false
+        XCTAssertTrue(draft.hasContent)
     }
 }

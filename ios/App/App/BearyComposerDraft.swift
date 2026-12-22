@@ -256,46 +256,47 @@ extension BearyComposerViewController {
 
 
     func scheduleDraftSave() {
-        // 审计四轮增量 09：编辑模式不走草稿流，但走独立检查点（防崩溃丢修改，
-        // 见 saveEditCheckpointNow；防抖 400ms 与新建态同款）。
+        // 自动保存安静化（2026-12-22 Li 定）：输入期不显“保存中”，
+        // 写盘慢过 400ms 才显形（见 saveDraftNow），快存全程不闪。
+        // 5 秒上限：首次变脏起算，连打重置 400ms 防抖但不重置 5 秒，
+        // 崩溃最多丢最后 5 秒。编辑检查点同口径。
+        draftStatusHideWorkItem?.cancel()
+        draftStatusHideWorkItem = nil
+        if draftFirstDirtyAt == nil { draftFirstDirtyAt = Date() }
+        let elapsed = Date().timeIntervalSince(draftFirstDirtyAt ?? Date())
+        let delay = min(0.4, max(0.05, 5 - elapsed))
         if isEditMode {
             draftTimer?.invalidate()
-            draftTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+            draftTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
                 guard let self = self else { return }
+                self.draftTimer = nil
+                self.draftFirstDirtyAt = nil
                 self.saveEditCheckpointNow()
             }
             return
         }
-        // R14 P1-6：退出保存进行中不另起防抖保存——退出保存已在调用时拍下
-        // 最新快照，待保存计时器亦已由 setDraftExitSaving(true) 失效；此处
-        // 再排一笔只会多写一轮、并把状态行刷回“保存中…”盖住退出态。
-        // 程序性变化（图片上传完成等）仍由退出保存的版本复核兜底重存。
         if isDraftExitSaving { return }
-        // 防抖等待期先显“保存中…”（网页 queueSaveDraft 同款），落盘后由保存级别覆盖。
-        // D-G14：网页保存中态带 15px beary-loading 转圈图标（queueSaveDraft 的
-        // spin 图标 + “保存中…”），原 App 只出文字无图标；此处换 icon_refresh 图并转圈，
-        // 落盘后 updateDraftStatusLabel 会停转并换回对勾。
+        draftTimer?.invalidate()
+        draftTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.draftTimer = nil
+            self.draftFirstDirtyAt = nil
+            self.saveDraftNow()
+        }
+    }
+
+    /// 慢保存才显“保存中…”：saveDraftNow 入队后 400ms 未完成才调。
+    func showDraftSavingUI() {
+        draftSavingShown = true
         draftStatusGroup.isHidden = false
         draftStatusIcon.image = BearyIconImages.image(named: "icon_refresh", pointSize: 15)
         draftStatusIcon.tintColor = BearyColors.gray
         draftStatusIcon.isHidden = false
-        // 审计二轮 10：该 key 的转圈已在转时不重加——每次输入都删了重起会把
-        // 旋转相位反复归零；落盘后 updateDraftStatusLabel 的 stopSpin 不动。
         if draftStatusIcon.layer.animation(forKey: "bearyDraftSavingSpin") == nil {
             BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
         }
         draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
         draftStatusLabel.textColor = BearyColors.deepBlueText
-        draftTimer?.invalidate()
-        // 网页 queueSaveDraft 防抖 400ms（原先 500ms）。
-        // R14 P1-7：发火即清引用——此前一次性计时器发火后引用仍非空，
-        // draftTimer != nil 不能当“有待保存输入”的信号；清掉后它才是
-        // 真正的待保存标志（退后台补存只看它，见 flushPendingDraftSaveForBackground）。
-        draftTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
-            guard let self = self else { return }
-            self.draftTimer = nil
-            self.saveDraftNow()
-        }
     }
 
     /// Y6：切语言换根前冲刷待保存草稿——与切后台同款路径（新建态 saveDraftNow／
@@ -579,9 +580,11 @@ extension BearyComposerViewController {
         // 审计四轮增量 08（新口径）：本地文件完整的未上传图也算内容、也进草稿
         // （pending 态，重进时续传/重试），故空判定与落盘图片都看“有 key 或有
         // 本地文件”的图；连本地文件都没有的内存项仍不进草稿。
+        // 无用户内容不落盘（2026-12-22）：自动天气/地点无权单独建草稿，
+        // 空着退出换地方再进重新定位；手动选的才算内容。
         var hasRealContent = !trimmedContent().isEmpty
-            || selectedWeather != nil || selectedQuote != nil
-            || selectedLocation != nil || !headlineText.isEmpty || videoItem != nil || voiceItem != nil
+            || (selectedWeather != nil && !weatherIsAutoFilled) || selectedQuote != nil
+            || (selectedLocation != nil && !locationIsAutoFilled) || !headlineText.isEmpty || videoItem != nil || voiceItem != nil
             || !attachmentItems.isEmpty || selectedDiaryDate != nil || !selectedTags.isEmpty
         if !hasRealContent {
             for item in imageItems {
@@ -708,7 +711,11 @@ extension BearyComposerViewController {
             quoteDeleted: selectedQuote?.isDeleted ?? false,
             tzName: draftTimeZoneName,
             deviceOnly: composerDeviceOnly,
-            diaryDate: selectedDiaryDate)
+            diaryDate: selectedDiaryDate,
+            bookId: selectedBookId,
+            weatherAutoFilled: weatherIsAutoFilled,
+            locationAutoFilled: locationIsAutoFilled,
+            syncBaseUpdatedAt: draftSyncBaseUpdatedAt)
         // 快照里的图片在途态拍在主线程（内存态），整库写 + 回读验证走后台队列。
         var hasUnsavedImageSnapshot = false
         for item in imageItems {
@@ -732,6 +739,11 @@ extension BearyComposerViewController {
         let saveBaselineVersion = editorEditVersion
         // R14 P1-7：在途计数（回包时 endDraftSaveFlight，退后台补存据此等）。
         beginDraftSaveFlight()
+        draftSavingShown = false
+        draftSavingShowWorkItem?.cancel()
+        let showWork = DispatchWorkItem { [weak self] in self?.showDraftSavingUI() }
+        draftSavingShowWorkItem = showWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: showWork)
         BearyDraftStore.ioQueue.async { [weak self] in
             let writeSucceeded = BearyDraftStore.save(draft, forAccount: saveAccountId)
             // 保存级别跟随图片状态：有失败/未上传的图 = 1（已保存，图片还没上传完），否则 2；
@@ -757,15 +769,32 @@ extension BearyComposerViewController {
                 // “保存中…”留给新一轮的回包去覆盖成“已保存”。
                 // pill 宽度刷新与 completion 照常：pill 与内容无关，本次落盘
                 // 本身的成败关闭路径仍须知道。
+                self.draftSavingShowWorkItem?.cancel()
+                self.draftSavingShowWorkItem = nil
                 if self.currentDraftId == draftIdValue,
                    BearyDraftStore.currentAccountId == saveAccountId,
                    self.editorEditVersion == saveBaselineVersion {
                     if savedCurrentDraft == false {
                         self.draftStatusLevel = 0
-                    } else {
+                        self.updateDraftStatusLabel(animated: true)
+                    } else if self.draftSavingShown || self.isDraftExitSaving {
+                        // 显形过才短显已保存后淡出；快存不补闪。
                         self.draftStatusLevel = hasUnsavedImageSnapshot ? 1 : 2
+                        self.updateDraftStatusLabel(animated: true)
+                        if !self.isDraftExitSaving {
+                            let hideWork = DispatchWorkItem { [weak self] in
+                                guard let self = self else { return }
+                                self.draftStatusLevel = nil
+                                self.updateDraftStatusLabel()
+                            }
+                            self.draftStatusHideWorkItem = hideWork
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: hideWork)
+                        }
+                    } else {
+                        self.draftStatusLevel = nil
+                        self.updateDraftStatusLabel()
                     }
-                    self.updateDraftStatusLabel(animated: true)
+                    self.draftSavingShown = false
                 }
                 self.refreshDraftPillWidth()
                 // 原子写：失败时旧文件原样保留，故失败后回读仍命中本篇
@@ -801,7 +830,9 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async { [weak self] in self?.autoFillWeatherIfNeeded() }
                 return
             }
-            guard let draft = allDrafts.first else {
+            // 纯自动空稿不自动恢复（2026-12-22）：留在草稿箱可清理，
+            // 新编辑器重新定位，换地方地址自然更新。
+            guard let draft = allDrafts.first, draft.hasContent else {
                 // 无草稿即新编辑器：自动取当地天气（主线程调，见 autoFillWeatherIfNeeded）。
                 DispatchQueue.main.async { [weak self] in self?.autoFillWeatherIfNeeded() }
                 return
@@ -838,6 +869,10 @@ extension BearyComposerViewController {
                 self.draftClientReq = draft.clientReq
                 self.draftTimeZoneName = draft.tzName
                 self.selectedDiaryDate = draft.diaryDate
+                if let bookId = draft.bookId { self.selectedBookId = bookId }
+                self.weatherIsAutoFilled = draft.weatherAutoFilled ?? false
+                self.locationIsAutoFilled = draft.locationAutoFilled ?? false
+                self.draftSyncBaseUpdatedAt = draft.syncBaseUpdatedAt
                 // 只留本机（数据层）：旧草稿的状态原样承接，发布仍只存
                 // 本地；编辑页无开关可改，发布后走卡片 ••• 隐私流程改。
                 self.composerDeviceOnly = draft.deviceOnly
@@ -1276,10 +1311,10 @@ extension BearyComposerViewController {
     func hasEditorContent() -> Bool {
         if !headlineText.isEmpty { return true }
         if !trimmedContent().isEmpty { return true }
-        if selectedWeather != nil { return true }
+        // 自动天气/地点不算内容（2026-12-22）；手动选的才算。
+        if selectedWeather != nil && !weatherIsAutoFilled { return true }
         if selectedQuote != nil { return true }
-        // 批 E：只选了位置也算有内容（与天气/@/引用同口径），防丢弃流程把位置篇当空白扔掉。
-        if selectedLocation != nil { return true }
+        if selectedLocation != nil && !locationIsAutoFilled { return true }
         if !imageItems.isEmpty { return true }
         if videoItem != nil || voiceItem != nil || !attachmentItems.isEmpty { return true }
         if selectedDiaryDate != nil || !selectedTags.isEmpty { return true }
@@ -1317,6 +1352,10 @@ extension BearyComposerViewController {
         draftClientReq = nil
         draftTimeZoneName = nil
         selectedDiaryDate = nil
+        weatherIsAutoFilled = false
+        locationIsAutoFilled = false
+        draftSyncBaseUpdatedAt = nil
+        draftFirstDirtyAt = nil
         // P1-4：空白新篇重新计，已发布标记清掉。
         publishedCurrentDraft = false
         // 空白新篇不再继承上一篇的发布绑定。
@@ -1378,6 +1417,10 @@ extension BearyComposerViewController {
         draftClientReq = draft.clientReq
         draftTimeZoneName = draft.tzName
         selectedDiaryDate = draft.diaryDate
+        if let bookId = draft.bookId { selectedBookId = bookId }
+        weatherIsAutoFilled = draft.weatherAutoFilled ?? false
+        locationIsAutoFilled = draft.locationAutoFilled ?? false
+        draftSyncBaseUpdatedAt = draft.syncBaseUpdatedAt
         // 只留本机（数据层）：箱内切篇原样承接该草稿的状态。
         composerDeviceOnly = draft.deviceOnly
         // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，

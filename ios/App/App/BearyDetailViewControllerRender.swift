@@ -24,6 +24,7 @@ extension BearyDetailViewController {
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2（见 detailBodyAttributedText）。
         // 旧心情改位：心情缀正文末尾（见 detailBodyAttributedText）。
         refreshBodyAnnotations()
+        renderSmartCalc()
 
         renderImages()
         renderAttachments()
@@ -53,7 +54,9 @@ extension BearyDetailViewController {
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 内联心情：正文里的记号先转回熊脸附件（与编辑器同一中间层）。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
-        return BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        let styled = NSMutableAttributedString(attributedString: BearyText.inlineAttributedText(from: content, font: font, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images))
+        BearyEditorPrefs.applyFirstLineIndent(styled, font: font)
+        return styled
     }
 
     /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
@@ -71,6 +74,20 @@ extension BearyDetailViewController {
         let dark = traitCollection.userInterfaceStyle == .dark
         bodyMoodOverlay.attach(to: bodyLabel, dark: dark)
         titleMoodOverlay.attach(to: titleLabel, dark: dark)
+    }
+
+    func renderSmartCalc() {
+        guard BearyEditorPrefs.smartCalc else {
+            smartCalcLabel.isHidden = true
+            return
+        }
+        let items = BearySmartCalc.summarize(entry.content ?? "")
+        guard !items.isEmpty else {
+            smartCalcLabel.isHidden = true
+            return
+        }
+        smartCalcLabel.text = items.map { $0.summary }.joined(separator: " · ")
+        smartCalcLabel.isHidden = false
     }
 
     func renderHeaderMeta() {

@@ -652,6 +652,7 @@ extension BearySettingsViewController {
             .init(titleKey: "wishwall.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openWishWallPage), scrollTarget: nil),
             .init(titleKey: "settings.share_beary.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: nil, scrollTarget: dataFeedbackWrap),
             .init(titleKey: "settings.diagnostics.view_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openDiagnosticsPage), scrollTarget: nil),
+            .init(titleKey: "settings.editor.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openEditorSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.notifications.title", groupKey: "settings.general_group", keywordKeys: ["settings.search.keywords.notifications"], action: #selector(openNotificationSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.sound.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),
             .init(titleKey: "settings.haptics.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),

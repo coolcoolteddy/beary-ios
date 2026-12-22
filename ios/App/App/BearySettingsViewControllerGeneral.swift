@@ -48,7 +48,10 @@ extension BearySettingsViewController {
         let notificationButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.notifications.title", comment: ""), target: self, action: #selector(openNotificationSettingsPage))
         // 2026-10-29 第 10 项：通用组版本行已删，版本只留页底脚注一处
         // （见 buildVersionFooter，Bundle 动态读，不写死）。
+        let editorContent = makeRow(title: NSLocalizedString("settings.editor.title", comment: ""), iconName: "icon_edit", showChevron: true)
+        let editorButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.editor.title", comment: ""), target: self, action: #selector(openEditorSettingsPage))
         let rows: [UIView] = [
+            makeSettingsTappableRow(content: editorContent, button: editorButton),
             makeSettingsTappableRow(content: notificationContent, button: notificationButton),
             soundSwitchRow,
             hapticsSwitchRow,
@@ -448,6 +451,13 @@ extension BearySettingsViewController {
                 self?.refreshGeneralRowDetails()
             }, isSelected: mode == option.mode)
         })
+    }
+
+    @objc func openEditorSettingsPage() {
+        let vc = BearyEditorSettingsViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
+        presentSettingsPage(vc)
     }
 
     @objc func openNotificationSettingsPage() {

@@ -186,6 +186,16 @@ struct BearyDraft: Codable {
     /// 用户选定的日记日期（yyyy-MM-dd，按 tzName 计日；nil＝发布
     /// 当天。老草稿缺本键时按 nil 解码）。
     var diaryDate: String? = nil
+    /// 所属日记本（2026-12-22）：恢复回原本，不再靠“上次用的本”；
+    /// 老草稿缺键 nil＝未分类/沿用会话。仅选本不算内容。
+    var bookId: String? = nil
+    /// 天气/地点是否自动填入（来源随草稿存）：自动值无权单独建草稿；
+    /// 老草稿缺键 nil＝来源不明，按手动计（不静默删存量）。
+    var weatherAutoFilled: Bool? = nil
+    var locationAutoFilled: Bool? = nil
+    /// 上次与同步端共同基线的 updatedAt（秒）：双端都改过基线才冲突留副本；
+    /// 本机字段不同步。老草稿缺键 nil。
+    var syncBaseUpdatedAt: TimeInterval? = nil
 
     /// 有实质内容：空白篇（全空）不迁入、不展示为有效草稿。
     /// （旧口径“只选心情、没写字的日记不保存”随 entry.mood 字段删除而作废。）
@@ -195,7 +205,13 @@ struct BearyDraft: Codable {
         if !content.trimmed.isEmpty {
             return true
         }
-        if weather != nil || recipientId != nil || quoteId != nil {
+        // 自动天气/地点不算内容（2026-12-22 空草稿根治）；手动才算。
+        if (weather != nil && weatherAutoFilled != true)
+            || ((locationName != nil || locationLatitude != nil) && locationAutoFilled != true)
+            || recipientId != nil || quoteId != nil {
+            return true
+        }
+        if !(title ?? "").trimmed.isEmpty || !(tags ?? []).isEmpty || diaryDate != nil {
             return true
         }
         if let name = recipientName, !name.isEmpty {

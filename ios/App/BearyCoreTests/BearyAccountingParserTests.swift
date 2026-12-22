@@ -117,3 +117,41 @@ XCTAssertEqual(BearyAccountingParser.summarize(body)?.expenseCents, 1000)
         XCTAssertFalse(BearyAccountingParser.formatCents(Int.min).isEmpty)
     }
 }
+
+final class BearySmartCalcTests: XCTestCase {
+    func testExpressionAndPercent() {
+        let items = BearySmartCalc.summarize("(18+6)*2\n200*15%")
+        XCTAssertTrue(items.contains { $0.summary.hasSuffix("= 48") })
+        XCTAssertTrue(items.contains { $0.summary.hasSuffix("= 30") })
+    }
+    func testMoneyByCurrencyNotMixed() {
+        let items = BearySmartCalc.summarize("lunch $12.50\ncoffee $2.50\nticket €10")
+        XCTAssertTrue(items.contains { $0.summary == "$15" })
+        XCTAssertTrue(items.contains { $0.summary == "€10" })
+    }
+    func testUnitSumAndConversion() {
+        XCTAssertTrue(BearySmartCalc.summarize("5km + 500m").contains { $0.summary.hasSuffix("= 5.5km") })
+        XCTAssertTrue(BearySmartCalc.summarize("1m + 50cm").contains { $0.summary.hasSuffix("= 1.5m") })
+        XCTAssertTrue(BearySmartCalc.summarize("500m → km").contains { $0.summary.hasSuffix("0.5km") })
+        XCTAssertTrue(BearySmartCalc.summarize("36.5°C → °F").contains { $0.summary.hasSuffix("97.7°F") })
+    }
+    func testDateDiffAndDuration() {
+        XCTAssertTrue(BearySmartCalc.summarize("2026-12-01 → 2026-12-22").contains { $0.summary == "21d" })
+        XCTAssertTrue(BearySmartCalc.summarize("09:30 → 11:15").contains { $0.summary == "1h45m" })
+    }
+    func testAccountingSectionNotDoubleCounted() {
+        let open = "\u{3010}\u{8BB0}\u{8D26}\u{3011}"
+        let close = "\u{3010}/\u{8BB0}\u{8D26}\u{3011}"
+        let items = BearySmartCalc.summarize("\(open)\n- a ¥35\n\(close)\n- b ¥35")
+        // 区间内只进记账汇总，区间外 ¥35 单独一组，不双算区间那笔。
+        XCTAssertEqual(items.count, 2)
+    }
+    func testAmbiguousNotGuessed() {
+        XCTAssertTrue(BearySmartCalc.summarize("iPhone 15\n2026\ncall 12345").isEmpty)
+    }
+    func testLocaleNumbers() {
+        XCTAssertEqual(BearySmartCalc.parseNumber("1,234.56"), 1234.56)
+        XCTAssertEqual(BearySmartCalc.parseNumber("1.234,56"), 1234.56)
+        XCTAssertEqual(BearySmartCalc.parseNumber("1 234,56"), 1234.56)
+    }
+}

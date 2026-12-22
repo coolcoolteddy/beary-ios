@@ -55,6 +55,7 @@ extension BearyComposerViewController {
         accountingRefreshTimer?.invalidate()
         accountingRefreshTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
             self?.refreshAccountingBar()
+            self?.refreshSmartCalcBar()
         }
     }
 
@@ -125,5 +126,73 @@ extension BearyComposerViewController {
             searchStart = lineRange.location + lineRange.length
         }
         return nil
+    }
+}
+
+extension BearyComposerViewController {
+    func buildSmartCalcBar() {
+        smartCalcBar.backgroundColor = BearyColors.surface2
+        smartCalcBar.layer.cornerRadius = BearyCorners.single
+        smartCalcBar.layer.masksToBounds = true
+        smartCalcBar.translatesAutoresizingMaskIntoConstraints = false
+        smartCalcLabel.font = BearyDynamicType.secondaryFont()
+        smartCalcLabel.adjustsFontForContentSizeCategory = true
+        smartCalcLabel.textColor = BearyColors.ink
+        smartCalcLabel.numberOfLines = 0
+        smartCalcLabel.translatesAutoresizingMaskIntoConstraints = false
+        smartCalcBar.addSubview(smartCalcLabel)
+        NSLayoutConstraint.activate([
+            smartCalcBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            smartCalcLabel.leadingAnchor.constraint(equalTo: smartCalcBar.leadingAnchor, constant: BearySpace.cardInset),
+            smartCalcLabel.trailingAnchor.constraint(equalTo: smartCalcBar.trailingAnchor, constant: -BearySpace.cardInset),
+            smartCalcLabel.topAnchor.constraint(equalTo: smartCalcBar.topAnchor, constant: BearySpace.compactInset),
+            smartCalcLabel.bottomAnchor.constraint(equalTo: smartCalcBar.bottomAnchor, constant: -BearySpace.compactInset),
+        ])
+        let tap = UITapGestureRecognizer(target: self, action: #selector(didTapSmartCalcBar))
+        smartCalcBar.addGestureRecognizer(tap)
+        smartCalcBar.isAccessibilityElement = true
+        smartCalcBar.accessibilityTraits = .button
+        smartCalcBar.onActivate = { [weak self] in
+            guard let self = self, !self.smartCalcItems.isEmpty else { return false }
+            self.didTapSmartCalcBar()
+            return true
+        }
+        smartCalcBar.isHidden = true
+        transientBarStack.addArrangedSubview(smartCalcBar)
+    }
+
+    func refreshSmartCalcBar() {
+        guard isViewLoaded else { return }
+        guard BearyEditorPrefs.smartCalc else {
+            if !smartCalcBar.isHidden {
+                smartCalcBar.isHidden = true
+                refreshTransientBarContainer()
+            }
+            smartCalcItems = []
+            return
+        }
+        smartCalcItems = BearySmartCalc.summarize(committedContent())
+        guard !smartCalcItems.isEmpty else {
+            if !smartCalcBar.isHidden {
+                smartCalcBar.isHidden = true
+                refreshTransientBarContainer()
+            }
+            return
+        }
+        let summary = smartCalcItems.map { $0.summary }.joined(separator: " · ")
+        smartCalcLabel.text = smartCalcExpanded
+            ? summary + "\n" + smartCalcItems.flatMap { $0.details }.joined(separator: "\n")
+            : summary
+        smartCalcBar.accessibilityLabel = smartCalcLabel.text
+        if smartCalcBar.isHidden {
+            smartCalcBar.isHidden = false
+            refreshTransientBarContainer()
+        }
+    }
+
+    @objc func didTapSmartCalcBar() {
+        smartCalcExpanded.toggle()
+        refreshSmartCalcBar()
+        BearyHaptics.press()
     }
 }

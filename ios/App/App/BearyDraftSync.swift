@@ -115,6 +115,10 @@ struct BearyDraftSyncPayload: Codable {
     /// 语音字节内容哈希（voiceId 不是哈希，单列；字节落
     /// 媒体缓存后对端装回语音库）。老 payload 缺键 nil。
     var voiceHash: String? = nil
+    /// 日记本与自动值来源随草稿同步（2026-12-22）；老 payload 缺键 nil。
+    var bookId: String? = nil
+    var weatherAutoFilled: Bool? = nil
+    var locationAutoFilled: Bool? = nil
 }
 
 // MARK: - 合并结果
@@ -295,7 +299,10 @@ final class BearyDraftSync {
             attachments: draft.attachments,
             diaryDate: draft.diaryDate,
             mediaHashes: mediaHashes(for: draft, voiceHash: voiceHash),
-            voiceHash: voiceHash)
+            voiceHash: voiceHash,
+            bookId: draft.bookId,
+            weatherAutoFilled: draft.weatherAutoFilled,
+            locationAutoFilled: draft.locationAutoFilled)
         guard let data = try? BearyJSON.encoder.encode(payload) else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -353,6 +360,11 @@ final class BearyDraftSync {
         draft.voice = payload.voice
         draft.attachments = payload.attachments
         draft.diaryDate = payload.diaryDate
+        draft.bookId = payload.bookId
+        draft.weatherAutoFilled = payload.weatherAutoFilled
+        draft.locationAutoFilled = payload.locationAutoFilled
+        // 远端版即共同基线（冲突判定用，本机字段）。
+        draft.syncBaseUpdatedAt = TimeInterval(record.updatedAt) / 1000
         if let video = payload.video {
             var videoItem = BearyDraftVideoItem()
             videoItem.serverKey = video.serverKey
@@ -487,7 +499,31 @@ final class BearyDraftSync {
                 if BearySyncTieBreak.candidateWins(
                     candidateStamp: record.updatedAt, candidateKey: tieKey(of: record),
                     existingStamp: localMs, existingKey: tieKey(of: local)) {
+                    // 双端冲突留副本（2026-12-22）：本地与远端都改过共同
+                    // 基线且内容不同，本地版另存确定性 id 副本不覆盖；
+                    // 顺序同步（本地未改过基线）不造副本。
+                    let baseMs = local.syncBaseUpdatedAt.map { Int64(($0 * 1000).rounded()) }
+                    if let baseMs = baseMs, localMs != baseMs, record.updatedAt != baseMs,
+                       local.content != remote.content || (local.title ?? "") != (remote.title ?? "") {
+                        var copy = local
+                        copy.draftId = local.draftId + "-conflict-" + String(localMs)
+                        copy.clientReq = copy.draftId
+                        copy.syncBaseUpdatedAt = nil
+                        if localById[copy.draftId] == nil {
+                            outcome.upserts.append(copy)
+                            outcome.forcePushIds.insert(copy.draftId)
+                        }
+                    }
                     outcome.upserts.append(mergedDraft(remote: remote, local: local))
+                } else if tieKey(of: record) == tieKey(of: local),
+                          record.updatedAt == localMs,
+                          local.syncBaseUpdatedAt.map({ Int64(($0 * 1000).rounded()) }) != record.updatedAt {
+                    // 同版同毫秒回读：内容不动，共同基线推进到本版
+                    // （首次记下、旧基线过期也推进；不推进的话本地
+                    // 改过已推送后，对端顺序改版会被误判双改造副本）。
+                    var based = local
+                    based.syncBaseUpdatedAt = TimeInterval(record.updatedAt) / 1000
+                    outcome.upserts.append(based)
                 } else if BearySyncTieBreak.candidateWins(
                     candidateStamp: localMs, candidateKey: tieKey(of: local),
                     existingStamp: record.updatedAt, existingKey: tieKey(of: record)) {
