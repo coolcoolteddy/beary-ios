@@ -129,7 +129,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let oldGuestRecentSearchesKey = "bearyRecentSearches_guest"
     var recentSearchesKey: String {
         if let uid = SessionManager.shared.currentUser?.id {
-            return "bearyRecentSearches_local"
+            return "bearyRecentSearches_\(uid)"
         }
         return localRecentSearchesKey
     }

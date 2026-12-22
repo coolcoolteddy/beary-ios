@@ -527,7 +527,6 @@ final class BearySettingsSync {
     /// 纯本机显示／手感偏好，换机恢复应带过去，但不值得为它们
     /// 扩同步白名单（小组件摘录本就是纯本机口径）。
     private static let backupOnlyKeys: Set<String> = [
-        "beary_haptics_enabled",
         "beary_festival_fall_enabled",
         "beary_widget_show_excerpts",
         "beary.sync.pref.wifiOnly",
@@ -542,9 +541,8 @@ final class BearySettingsSync {
     /// 加密口径）；诊断／开发者模式（本机状态）；游客备份提示
     /// 与最近同步时刻（本机记账）。
     static func backupSnapshot() -> [(key: String, value: String)] {
+        // 振动已进分桶键（bucketValues），不在此重复 append。
         var values = bucketValues()
-        values.append(("beary_haptics_enabled",
-                       BearyHaptics.isEnabled ? "true" : "false"))
         values.append(("beary_festival_fall_enabled",
                        BearyFestivalFallSettings.isEnabled ? "true" : "false"))
         values.append(("beary_widget_show_excerpts",
@@ -567,10 +565,6 @@ final class BearySettingsSync {
     /// 远端同步永远带不进这些键）。未知值跳过回 false。
     private static func applyBackupOnly(_ entry: BearySettingsSyncEntry) -> Bool {
         switch entry.key {
-        case "beary_haptics_enabled":
-            guard let enabled = boolValue(entry.value) else { return false }
-            BearyHaptics.setEnabled(enabled)
-            return true
         case "beary_festival_fall_enabled":
             guard let enabled = boolValue(entry.value) else { return false }
             BearyFestivalFallSettings.setEnabled(enabled)
