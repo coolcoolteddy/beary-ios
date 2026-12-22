@@ -149,5 +149,7 @@ extension BearyDiaryCardCell {
             tableView.performFoldHeightUpdate(collapsing: collapsing, cell: self,
                                               at: indexPath, foldButtonContentY: foldButtonY)
         }
+        // 专家包 D 组 18-M18-02：钮题翻转读屏不自动重读，补播报展开态。
+        UIAccessibility.post(notification: .announcement, argument: NSLocalizedString(isExpanded ? "settings.faq.expanded" : "settings.faq.collapsed", comment: "Fold: expanded state"))
     }
 }

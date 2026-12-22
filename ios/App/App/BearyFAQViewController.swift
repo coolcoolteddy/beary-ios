@@ -89,5 +89,7 @@ final class BearyFAQViewController: BearySettingsSubpageViewController {
             }
         })
         sender.accessibilityValue = NSLocalizedString(expanded ? "settings.faq.expanded" : "settings.faq.collapsed", comment: "FAQ: expanded state")
+        // 专家包 D 组 18-M18-02：value 更新读屏不自动重读，补播报展开态。
+        UIAccessibility.post(notification: .announcement, argument: [sender.accessibilityLabel, sender.accessibilityValue].compactMap { $0 }.joined(separator: ": "))
     }
 }
