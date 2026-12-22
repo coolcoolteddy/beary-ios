@@ -107,6 +107,8 @@ extension BearySettingsViewController {
     func setDisclosureExpanded(_ disclosure: SettingsDisclosure, _ expanded: Bool, animated: Bool) {
         disclosure.isExpanded = expanded
         disclosure.headerButton.accessibilityValue = expanded ? NSLocalizedString("settings.faq.expanded", comment: "") : NSLocalizedString("settings.faq.collapsed", comment: "")
+        // 专家包 D 组 18-M18-02 同类横扫：value 更新读屏不自动重读，补播报。
+        UIAccessibility.post(notification: .announcement, argument: [disclosure.headerButton.accessibilityLabel, disclosure.headerButton.accessibilityValue].compactMap { $0 }.joined(separator: ": "))
         let apply = {
             disclosure.bodyStack.isHidden = !expanded
             disclosure.chevron.transform = expanded ? CGAffineTransform(rotationAngle: CGFloat.pi) : CGAffineTransform.identity

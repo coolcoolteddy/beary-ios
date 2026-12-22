@@ -1642,7 +1642,7 @@ extension BearyComposerViewController {
         tagHashBar.layer.cornerRadius = BearyCorners.single
         tagHashBar.layer.masksToBounds = true
         tagHashBar.translatesAutoresizingMaskIntoConstraints = false
-        tagHashBar.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        tagHashBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true // 专家包 D 组 06-M01/M05：大字号下限长高
         tagHashScrollView.showsHorizontalScrollIndicator = false
         tagHashScrollView.translatesAutoresizingMaskIntoConstraints = false
         tagHashStackView.axis = .horizontal
@@ -1660,7 +1660,7 @@ extension BearyComposerViewController {
             tagHashStackView.bottomAnchor.constraint(equalTo: tagHashScrollView.bottomAnchor),
             tagHashStackView.leadingAnchor.constraint(equalTo: tagHashScrollView.leadingAnchor),
             tagHashStackView.trailingAnchor.constraint(equalTo: tagHashScrollView.trailingAnchor),
-            tagHashStackView.heightAnchor.constraint(equalToConstant: 44),
+            tagHashStackView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         tagHashBar.isHidden = true
         transientBarStack.addArrangedSubview(tagHashBar)
@@ -1764,7 +1764,7 @@ extension BearyComposerViewController {
             chip.addTarget(self, action: #selector(didTapTagHashChip(_:)), for: .touchUpInside)
             chip.bearyAddPressFeedback()
             chip.translatesAutoresizingMaskIntoConstraints = false
-            chip.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             tagHashStackView.addArrangedSubview(chip)
         }
         if tagHashBar.isHidden {

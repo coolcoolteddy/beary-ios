@@ -695,7 +695,9 @@ enum BearySystemSheet {
             scrimView.backgroundColor = BearyColors.sheetScrim
             scrimView.alpha = 0
             scrimView.isAccessibilityElement = false
-            scrimView.accessibilityViewIsModal = true
+            // 专家包 D 组 18-M18-03 三模型复核：模态声明须挂内容容器，
+            // 挂在兄弟遮罩上会让读屏忽略其兄弟（含 sheet 本身）。
+            sheet.view.accessibilityViewIsModal = true
             padView.isUserInteractionEnabled = false
             padView.isAccessibilityElement = false
             padView.alpha = 0
