@@ -152,7 +152,11 @@ enum BearyProfilePersonalLogic {
     }
 
     static func writingStats(entries: [Entry], now: Date, calendar: Calendar) -> WritingStats {
-
+        // fail-closed（R3 11-01）：入口先按计档过滤，调用方
+        // 传全量也不把暗格／示例／占位算进统计；上锁仍计
+        // 篇数／日期，内容派生分支仍判 isFaceLocked 只计不露。
+        // 现调用方传 visible（计档子集），结果不变。
+        let entries = entries.filter { $0.isCountable }
         let total = entries.count
         let totalChars = entries.reduce(0) { $0 + ($1.isFaceLocked ? 0 : BearyText.plainTextWithoutInlineTokens($1.content ?? "").count) }
         // 2 小时桶。
