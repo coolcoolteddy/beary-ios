@@ -15,21 +15,18 @@ import UIKit
 // 七夕/中秋走系统农历（Calendar chinese，闰月不算），复活节走
 // Computus 算法，亡灵节 11/1–11/2 且只用花烛类表情、不用骷髅。
 
-/// 十三组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
+/// 十组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
 /// emote_picker.festival.<id>，不另加 key）。
 enum BearyFestival: String, CaseIterable {
     case newyear
-    case chuxi
     case spring
     case lantern
-    case qingming
     case easter
     case children
     case qixi
     case midautumn
     case halloween
     case dayofthedead
-    case dongzhi
     case christmas
 
     /// 节日名文案 key（复用选择器现成 key）。
@@ -41,18 +38,12 @@ enum BearyFestival: String, CaseIterable {
         case .newyear:
             return ["clockstrikesmidnight", "partypopper", "newyearclink", "sparklerstar",
                     "countdownskyburst", "balloonpair", "firstnewyearsunrise", "starwishjar"]
-        case .chuxi:
-            return ["evewholefish", "evehotpot", "evecouplets", "evefudiamond",
-                    "evevigilcandle", "evemidnightclock", "evetvshow", "evefamilyphoto"]
         case .spring:
             return ["lantern", "redenvelope", "firecracker", "liondance",
                     "ingot", "mandarinoranges", "chineseknot", "newyearfirework"]
         case .lantern:
             return ["revolvinglantern", "yuanxiaoinspoon", "rabbitpaperlantern", "goldfishlantern",
                     "lotuslampopens", "lanternsonwire", "rollyuanxiao", "floatinglanternreflection"]
-        case .qingming:
-            return ["qingtuan", "qingmingwillow", "whitechrysanthemum", "qingmingdrizzle",
-                    "oilpaperumbrella", "pearblossomrain", "swallowreturn", "springplowfield"]
         case .easter:
             return ["chickhatching", "eggdyedip", "easterbasket", "rabbitbehindfence",
                     "carrottug", "paintedeasteregg", "daffodilopens", "littlespringlamb"]
@@ -71,9 +62,6 @@ enum BearyFestival: String, CaseIterable {
         case .dayofthedead:
             return ["marigoldbloom", "pathofpetals", "marigoldarch", "ofrendacandles",
                     "papelpicadogarland", "basketofmarigolds", "marigoldflowercrown", "flowersonofrenda"]
-        case .dongzhi:
-            return ["dongzhieardumpling", "tangyuanbowl", "sesametangyuan", "rollingdough",
-                    "vinegarsaucer", "lambsouppot", "redbeanrice", "ninenineplum"]
         case .christmas:
             return ["christmastree", "snowglobe", "surprisegift", "jinglereindeer",
                     "snowflakecrystal", "twinchristmasbells", "candycanes", "christmasstocking"]
@@ -86,14 +74,10 @@ enum BearyFestival: String, CaseIterable {
         switch self {
         case .newyear:
             return [(255, 205, 110, 150), (230, 80, 90, 40), (90, 140, 255, 34)]
-        case .chuxi:
-            return [(240, 110, 60, 150), (210, 45, 45, 40), (255, 200, 90, 34)]
         case .spring:
             return [(245, 120, 70, 150), (220, 50, 50, 40), (255, 190, 80, 34)]
         case .lantern:
             return [(255, 170, 80, 150), (230, 70, 60, 40), (255, 210, 110, 34)]
-        case .qingming:
-            return [(170, 220, 170, 130), (140, 200, 220, 36), (255, 220, 170, 30)]
         case .easter:
             return [(255, 180, 200, 150), (140, 230, 180, 40), (150, 200, 255, 34)]
         case .children:
@@ -106,8 +90,6 @@ enum BearyFestival: String, CaseIterable {
             return [(255, 140, 50, 150), (150, 90, 220, 40), (110, 220, 140, 34)]
         case .dayofthedead:
             return [(255, 170, 60, 150), (230, 90, 160, 40), (80, 200, 190, 34)]
-        case .dongzhi:
-            return [(255, 190, 110, 145), (120, 160, 230, 38), (255, 150, 90, 34)]
         case .christmas:
             return [(255, 196, 107, 150), (229, 72, 77, 40), (46, 139, 87, 34)]
         }
@@ -122,13 +104,6 @@ enum BearyFestival: String, CaseIterable {
         var chinese = Calendar(identifier: .chinese)
         chinese.timeZone = calendar.timeZone
         let lunar = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
-        // 除夕是腊月最后一天（廿九或三十），不写死农历日：明天是正月初一即是。
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: date) {
-            let next = chinese.dateComponents([.month, .day, .isLeapMonth], from: tomorrow)
-            if next.isLeapMonth != true, next.month == 1, next.day == 1 {
-                return .chuxi
-            }
-        }
         if lunar.isLeapMonth != true, let month = lunar.month, let day = lunar.day {
             switch (month, day) {
             case (1, 1): return .spring
@@ -145,11 +120,6 @@ enum BearyFestival: String, CaseIterable {
         guard let year = gregorian.year, let month = gregorian.month, let day = gregorian.day else {
             return nil
         }
-        // 清明／冬至是节气（寿星公式，东八区口径）：单值判定里排在农历之后、
-        // 公历固定与复活节之前——清明撞复活节（如 2026-04-05）取清明，
-        // 冬至撞圣诞装扮期（12/1–25）当天取冬至，圣诞积雪戴帽另走独立判定。
-        if month == 4, day == solarTermDay(year: year, term: .qingming) { return .qingming }
-        if month == 12, day == solarTermDay(year: year, term: .dongzhi) { return .dongzhi }
         switch (month, day) {
         case (1, 1): return .newyear
         case (6, 1): return .children
@@ -163,24 +133,6 @@ enum BearyFestival: String, CaseIterable {
         let easter = easterSunday(year: year)
         if easter.month == month, easter.day == day { return .easter }
         return nil
-    }
-
-    enum SolarTerm { case qingming, dongzhi }
-
-    /// 节气日（寿星公式 [Y×0.2422+C]−[Y/4]，Y 为年份后两位）：
-    /// 清明 C 21 世纪 4.81／20 世纪 5.59；冬至 C 21 世纪 21.94／20 世纪
-    /// 22.60，1918 与 2021 年冬至结果减 1 日。日历角标与年报同公式，
-    /// 改一处三处同改。
-    static func solarTermDay(year: Int, term: SolarTerm) -> Int {
-        let y = year % 100
-        let constant: Double
-        switch term {
-        case .qingming: constant = year < 2000 ? 5.59 : 4.81
-        case .dongzhi: constant = year < 2000 ? 22.60 : 21.94
-        }
-        var day = Int(Double(y) * 0.2422 + constant) - y / 4
-        if term == .dongzhi, year == 1918 || year == 2021 { day -= 1 }
-        return day
     }
 
     /// 复活节（西方教会口径，Anonymous Gregorian Computus）。
@@ -886,8 +838,7 @@ enum BearyChristmasHat {
     /// 真实圣诞期间（不含开发者强制）：当季只自动切换一次的记账
     /// 只认真实日期，开发者测试不占用当季名额。
     private static var isRealChristmas: Bool {
-        // 独立按 12/1–25 判，不走 festival 单值：冬至当天单值取冬至，
-        // 积雪与戴帽仍在，不被顶掉。
+        // 独立按 12/1–25 判（圣诞装扮期定版），不走 festival 单值。
         var gregorian = Calendar(identifier: .gregorian)
         gregorian.timeZone = Calendar.current.timeZone
         let parts = gregorian.dateComponents([.month, .day], from: Date())

@@ -224,7 +224,7 @@ struct BearyCalendarDay {
 
 // MARK: - 节日正日标记（Li 2026-12-21 定 C 版：图标居中 24pt＋右下小日期，只标正日）
 
-/// 时间线月历／周条节日判定：口径与年报 festivalDefs 同源（19 节日），
+/// 时间线月历／周条节日判定：口径与年报 festivalDefs 同源（16 节日），
 /// 但只取正日一天、不取窗口（春节初一、国庆 10/1、圣诞 12/25 等）；
 /// 儿童节／亡灵节与圣诞装扮期不进月历，节日飘落口径不混入。
 /// 弱项三节（情人节／端午／重阳）现有表情小尺寸不可辨，暂缺视觉标记
@@ -283,15 +283,6 @@ enum BearyCalendarFestivalBadge {
     /// 国庆撞中秋）；读屏报全同日节日名，视觉贴最优先一款。
     private static func computeBadge(year: Int, month: Int, day: Int) -> Badge? {
         var candidates: [Candidate] = []
-        // 清明／冬至节气（寿星公式与 BearyFestival.solarTermDay 同口径）：
-        // 优先级 1 且先于公历固定入列，清明撞复活节（优先级 2）视觉取清明，
-        // 读屏仍报全同日节日名。
-        if month == 4, day == BearyFestival.solarTermDay(year: year, term: .qingming) {
-            candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.qingming", emoteKey: "qingtuan"))
-        }
-        if month == 12, day == BearyFestival.solarTermDay(year: year, term: .dongzhi) {
-            candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.dongzhi", emoteKey: "tangyuanbowl"))
-        }
         // 公历固定日。
         switch (month, day) {
         case (1, 1):
@@ -347,13 +338,6 @@ enum BearyCalendarFestivalBadge {
         // 4 月与 12 月不可能落农历节日正日，跳过换算。
         if month != 4, month != 12,
            let date = beijingCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
-            // 除夕：明天（北京时间）是正月初一即是，腊月廿九／三十都算。
-            if let tomorrow = beijingCalendar.date(byAdding: .day, value: 1, to: date) {
-                let next = chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: tomorrow)
-                if next.isLeapMonth != true, next.month == 1, next.day == 1 {
-                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.chuxi", emoteKey: "evewholefish"))
-                }
-            }
             let comps = chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: date)
             if comps.isLeapMonth != true, let lunarMonth = comps.month, let lunarDay = comps.day {
                 switch (lunarMonth, lunarDay) {
