@@ -47,8 +47,8 @@ extension BearyEntryImageViewerViewController {
             // 有 liveKey 但未就绪时也响应：加载中转圈可见，失败时长按重试；
             // startPlayback 返回 false（正在加载中）时不立压制窗，点按照常。
             guard liveOverlay?.hasLivePhoto == true || liveOverlay?.hasLiveKey == true else { return }
+            // 震动由 startPlayback 统一给（手动才震，自动播放不震）。
             livePlaybackStarted = liveOverlay?.startPlayback() ?? false
-            if livePlaybackStarted { BearyHaptics.selection() }
         } else if sender.state == .ended || sender.state == .cancelled {
             // 抬手后只屏蔽一次误触，不持续屏蔽后续主动点击。旧的 3 秒窗 +
             // ended 0.35 秒缩短分支一并删除：该分支对常规长按（按住 < 2.65 秒）

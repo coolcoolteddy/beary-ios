@@ -941,10 +941,8 @@ enum BearyLiveLongPress {
     /// 单覆盖层版（时间线缩略图/九宫格格子自带覆盖层，不走槽位数组）。
     static func handleLongPress(_ sender: UILongPressGestureRecognizer, overlay: BearyLivePhotoView) {
         if sender.state == .began {
-            // 播放/重试真触发才给轻触感（加载中长按不震、不立压制窗）。
-            if overlay.startPlayback() {
-                BearyHaptics.selection()
-            }
+            // 震动由 startPlayback 统一给（手动才震，自动播放不震）。
+            _ = overlay.startPlayback()
             // 抬手点按压制：播完抬手那次点按不进灯箱（3 秒覆盖按住时长）。
             overlay.suppressTapUntil = Date().addingTimeInterval(playbackSuppressDuration)
         } else if sender.state == .ended || sender.state == .cancelled {
@@ -1150,7 +1148,7 @@ final class BearyLivePhotoView: UIView {
                 // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
                 // 没点开的自动播默认静音，只有灯箱里的自动播带声。
                 if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
-                    self.play(withSound: self.autoplayWithSound)
+                    self.play(withSound: self.autoplayWithSound, haptic: false)
                 }
             } else {
                 // 失败仍亮角标（不静默退化成纯静态），但角标改写失败文案、
@@ -1189,7 +1187,11 @@ final class BearyLivePhotoView: UIView {
     /// 正在加载中（调用方不立抬手压制窗，点按照常）。
     /// 统一播放入口：每次开播前显式定静音，不依赖上次残留状态
     /// （自然播完不走 stopPlayback，残留有声会让下次自动播串声）。
-    private func play(withSound: Bool) {
+    /// haptic 只许手动入口传 true（2026-12-22 Li 定）：自动播放不震，
+    /// 长按/读屏主动播才震。震动收口在这里，调用方不再各自震，
+    /// 防自动播误带震动、防手动双震。
+    private func play(withSound: Bool, haptic: Bool) {
+        if haptic { BearyHaptics.selection() }
         liveView.isMuted = !withSound
         liveView.startPlayback(with: .full)
     }
@@ -1205,10 +1207,10 @@ final class BearyLivePhotoView: UIView {
         if liveView.livePhoto != nil {
             // Reduce Motion 不播（2026-12-15 Li 定）；长按仍算被消费，
             // 调用方照常压制抬手点按，不误进灯箱/多选。
-            guard !UIAccessibility.isReduceMotionEnabled else { return true }
+            guard !UIAccessibility.isReduceMotionEnabled else { BearyHaptics.selection(); return true }
             // 主动播（长按/读屏）有声：解静音后重新开播。不能先 stop 再播——
             // stop 的结束回调可能晚于新播放到达，delegate 会把新播放重新静音。
-            play(withSound: true)
+            play(withSound: true, haptic: true)
             return true
         }
         if isLoading {
@@ -1218,6 +1220,7 @@ final class BearyLivePhotoView: UIView {
             return false
         }
         configure(staticKey: staticKey, liveKey: liveKey)
+        BearyHaptics.selection()
         return true
     }
 }
