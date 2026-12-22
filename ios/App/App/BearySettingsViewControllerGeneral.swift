@@ -103,7 +103,8 @@ extension BearySettingsViewController {
 
     /// 自定义图标款式表：alternateName 为 nil 即默认官方图标；
     /// previewName 是设置页预览图（appiconset 本身读不回 UIImage）；
-    /// 默认与蜡笔水粉免费，其余 Plus（名称后带 · Plus，点按进 Plus 页）。
+    /// 默认与蜡笔水粉免费，其余 Plus（2026-12-22 Li 定：名称后不加 Plus，
+    /// 未开通时预览模糊＋居中锁，点按进 Plus 页；开通后清晰无锁）。
     private var appIconOptions: [(alternateName: String?, previewName: String, titleKey: String, isPlus: Bool)] {
         [
             (nil, "app_icon_preview_default", "settings.app_icon.default", false),
@@ -147,9 +148,10 @@ extension BearySettingsViewController {
         stack.spacing = BearySpace.md
         stack.alignment = .top
         let current = UIApplication.shared.alternateIconName
-        for (index, option) in appIconOptions.enumerated() {
-            stack.addArrangedSubview(makeAppIconItem(option, index: index, isCurrent: isCurrentAppIcon(option, current: current)))
+        appIconButtons = appIconOptions.enumerated().map { index, option in
+            makeAppIconItem(option, index: index, isCurrent: isCurrentAppIcon(option, current: current))
         }
+        appIconButtons.forEach { stack.addArrangedSubview($0) }
         let scroll = UIScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.showsHorizontalScrollIndicator = false
@@ -169,19 +171,83 @@ extension BearySettingsViewController {
         return row
     }
 
+    /// Plus 图标是否锁着：Plus 项且当前账号用不了 Plus 才锁（开通后
+    /// 清晰无锁；已选 Plus 图标到期同理回锁态，点按进 Plus 页续费）。
+    private func isAppIconLocked(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool)) -> Bool {
+        option.isPlus && !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
+    }
+
+    private func appIconSubview(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for subview in view.subviews {
+            if let hit = appIconSubview(identifier, in: subview) { return hit }
+        }
+        return nil
+    }
+
+    /// 锁态落到一格：模糊层与锁徽章同显同隐，无障碍名补已上锁＋
+    /// 开通提示（可见名称只写风格名，不加 Plus 字）。
+    private func applyAppIconLockState(to button: UIButton) {
+        let option = appIconOptions[button.tag]
+        let locked = isAppIconLocked(option)
+        appIconSubview("appIconLockBlur", in: button)?.isHidden = !locked
+        appIconSubview("appIconLockBadge", in: button)?.isHidden = !locked
+        let name = NSLocalizedString(option.titleKey, comment: "")
+        if locked {
+            button.accessibilityLabel = [name, NSLocalizedString("diary.locked.accessibility_label", comment: "")].joined(separator: "，")
+            button.accessibilityHint = NSLocalizedString("widget.locked.action", comment: "")
+        } else {
+            button.accessibilityLabel = name
+            button.accessibilityHint = nil
+        }
+    }
+
+    /// 回设置页重算锁态（刚开通／恢复购买／到期后不留旧模糊与锁）。
+    func refreshAppIconLockStates() {
+        appIconButtons.forEach { applyAppIconLockState(to: $0) }
+    }
+
     private func makeAppIconItem(_ option: (alternateName: String?, previewName: String, titleKey: String, isPlus: Bool), index: Int, isCurrent: Bool) -> UIButton {
         let name = NSLocalizedString(option.titleKey, comment: "")
         let imageView = UIImageView(image: UIImage(named: appIconPreviewName(option, current: UIApplication.shared.alternateIconName)))
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
-        imageView.layer.cornerRadius = BearyCorners.single
-        imageView.layer.borderWidth = 2
-        imageView.layer.bearyDynamicBorderColor = isCurrent ? BearyColors.deepOrangeText : nil
+        imageView.accessibilityIdentifier = "appIconPreviewImage"
         imageView.isAccessibilityElement = false
+        // 预览容器：图＋模糊＋锁＋选中环分层，模糊盖图不盖环与锁。
+        let preview = UIView()
+        preview.translatesAutoresizingMaskIntoConstraints = false
+        preview.clipsToBounds = true
+        preview.layer.cornerRadius = BearyCorners.single
+        preview.addSubview(imageView)
+        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        blur.accessibilityIdentifier = "appIconLockBlur"
+        blur.isUserInteractionEnabled = false
+        preview.addSubview(blur)
+        let badge = UIView()
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        badge.accessibilityIdentifier = "appIconLockBadge"
+        badge.backgroundColor = BearyColors.imageScrim
+        badge.layer.cornerRadius = 999
+        badge.isUserInteractionEnabled = false
+        let lock = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_lock", pointSize: 15),
+            tintColor: .white)
+        lock.isAccessibilityElement = false
+        badge.addSubview(lock)
+        preview.addSubview(badge)
+        let ring = UIView()
+        ring.translatesAutoresizingMaskIntoConstraints = false
+        ring.accessibilityIdentifier = "appIconSelectionRing"
+        ring.isUserInteractionEnabled = false
+        ring.layer.cornerRadius = BearyCorners.single
+        ring.layer.borderWidth = 2
+        ring.layer.bearyDynamicBorderColor = isCurrent ? BearyColors.deepOrangeText : nil
+        preview.addSubview(ring)
         let label = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, alignment: .center)
-        label.text = option.isPlus ? "\(name) · Plus" : name
-        let content = UIStackView(arrangedSubviews: [imageView, label])
+        label.text = name
+        let content = UIStackView(arrangedSubviews: [preview, label])
         content.translatesAutoresizingMaskIntoConstraints = false
         content.axis = .vertical
         content.spacing = BearySpace.sm
@@ -190,23 +256,43 @@ extension BearySettingsViewController {
         let button = UIButton(type: .custom)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.tag = index
-        button.accessibilityLabel = label.text
         if isCurrent { button.accessibilityTraits.insert(.selected) }
         button.addSubview(content)
         button.addTarget(self, action: #selector(appIconItemTapped(_:)), for: .touchUpInside)
         button.bearyAddPressFeedback()
         NSLayoutConstraint.activate([
-            imageView.widthAnchor.constraint(equalToConstant: 60),
-            imageView.heightAnchor.constraint(equalToConstant: 60),
+            preview.widthAnchor.constraint(equalToConstant: 60),
+            preview.heightAnchor.constraint(equalToConstant: 60),
+            imageView.topAnchor.constraint(equalTo: preview.topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: preview.bottomAnchor),
+            blur.topAnchor.constraint(equalTo: preview.topAnchor),
+            blur.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            blur.bottomAnchor.constraint(equalTo: preview.bottomAnchor),
+            badge.centerXAnchor.constraint(equalTo: preview.centerXAnchor),
+            badge.centerYAnchor.constraint(equalTo: preview.centerYAnchor),
+            badge.widthAnchor.constraint(equalToConstant: 28),
+            badge.heightAnchor.constraint(equalToConstant: 28),
+            lock.centerXAnchor.constraint(equalTo: badge.centerXAnchor),
+            lock.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
+            lock.widthAnchor.constraint(equalToConstant: 15),
+            lock.heightAnchor.constraint(equalToConstant: 15),
+            ring.topAnchor.constraint(equalTo: preview.topAnchor),
+            ring.leadingAnchor.constraint(equalTo: preview.leadingAnchor),
+            ring.trailingAnchor.constraint(equalTo: preview.trailingAnchor),
+            ring.bottomAnchor.constraint(equalTo: preview.bottomAnchor),
             content.topAnchor.constraint(equalTo: button.topAnchor),
             content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             content.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             content.bottomAnchor.constraint(equalTo: button.bottomAnchor),
             // UI 审查二轮 A7：固定宽 76 改最小宽，名称 intrinsic 更宽时
-            // （大字号／英文长名＋Plus 后缀）入口随字变宽，横滚排布不挤爆；
+            // （大字号／英文长名）入口随字变宽，横滚排布不挤爆；
             // 默认中文名宽小于 76，视觉不变。
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 76),
         ])
+        applyAppIconLockState(to: button)
         return button
     }
 
@@ -238,12 +324,14 @@ extension BearySettingsViewController {
         for case let button as UIButton in stack.arrangedSubviews {
             let option = appIconOptions[button.tag]
             let isCurrent = isCurrentAppIcon(option, current: current)
-            if let imageView = (button.subviews.first as? UIStackView)?.arrangedSubviews.first as? UIImageView {
+            if let imageView = appIconSubview("appIconPreviewImage", in: button) as? UIImageView {
                 BearyMotion.crossfade(imageView) {
-                    imageView.layer.bearyDynamicBorderColor = isCurrent ? BearyColors.deepOrangeText : nil
                     imageView.image = UIImage(named: self.appIconPreviewName(option, current: current))
                 }
             }
+            appIconSubview("appIconSelectionRing", in: button)?.layer.bearyDynamicBorderColor =
+                isCurrent ? BearyColors.deepOrangeText : nil
+            applyAppIconLockState(to: button)
             if isCurrent {
                 button.accessibilityTraits.insert(.selected)
             } else {
@@ -292,6 +380,7 @@ extension BearySettingsViewController {
         if let imageLayoutDetailLabel = imageLayoutDetailLabel { BearyLabelFade.setText(imageLayoutRowDetailText(), on: imageLayoutDetailLabel, duration: BearyMotion.micro) }
         themeRowButton?.accessibilityValue = themeDetailLabel?.text
         imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text
+        refreshAppIconLockStates()
     }
 
     /// 图片排版行尾文案（与选择器选项同词：横列／九宫格／轮播）。
