@@ -761,7 +761,10 @@ final class BearyPlusPageViewController: UIViewController {
                 }
                 return
             }
-            guard let value = effectivePrice(for: selectedPlan)?.value else {
+            // 日均按常规价算（R2-C G-31）：付费首期优惠价只管首期，
+            // 拿它算日均会把首期低价读成长年均摊；与省钱行同口径，
+            // 首期价本身仍在主价/CTA 显示、续费行写常规价。
+            guard let value = regularPrice(for: selectedPlan)?.value else {
                 // 价格未拉到：留一行占位保卡高恒定，不写日均金额。
                 pricePerDayLabel.text = " "
                 pricePerDayLabel.isAccessibilityElement = false
@@ -1831,8 +1834,26 @@ final class BearyPlusPageViewController: UIViewController {
         UIApplication.shared.open(url)
     }
 
-    /// 管理订阅：外跳苹果订阅管理页（取消/改档都在系统侧，App 内不做）。
+    /// 管理订阅：原生 StoreKit 管理页（取消/改档都在系统侧，App
+    /// 内不做；R2-C G-15 由网页外跳切原生，iPad 多 scene 也不串窗）。
+    /// 无 windowScene 或原生页拉起失败时回落苹果订阅管理网页。
     @objc private func manageSubscriptionTapped() {
+        guard let scene = view.window?.windowScene else {
+            openManageSubscriptionsWebPage()
+            return
+        }
+        Task { @MainActor in
+            do {
+                try await AppStore.showManageSubscriptions(in: scene)
+            } catch is CancellationError {
+                // 用户关掉原生管理页不算失败，不再外跳网页。
+            } catch {
+                openManageSubscriptionsWebPage()
+            }
+        }
+    }
+
+    private func openManageSubscriptionsWebPage() {
         guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else { return }
         UIApplication.shared.open(url)
     }
