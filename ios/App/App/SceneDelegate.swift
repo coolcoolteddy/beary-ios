@@ -52,8 +52,17 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 删了不影响已同步的日记与图片缓存）；只删此前缀的目录。
         if let base = BearyPaths.appSupport,
            let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            for name in names where name.hasPrefix("beary_offline_save_") {
-                try? FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            // 残留目录删除挪后台（R3 审计 18-M03）：该前缀全仓
+            // 零读者（离线保存已删），删多大的目录都不该堵首帧；
+            // 扫目录本身同步留着，下面的备份排除补设还要靠它。
+            let stale = names.filter { $0.hasPrefix("beary_offline_save_") }
+                .map { base.appendingPathComponent($0) }
+            if !stale.isEmpty {
+                DispatchQueue.global(qos: .utility).async {
+                    for url in stale {
+                        try? FileManager.default.removeItem(at: url)
+                    }
+                }
             }
         }
         // 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：存量文件

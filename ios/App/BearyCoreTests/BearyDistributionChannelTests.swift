@@ -25,6 +25,24 @@ final class BearyDistributionChannelTests: XCTestCase {
         XCTAssertFalse(BearyDistributionChannel.isTestFlight(channel: "", receiptFileName: "sandboxReceipt"))
     }
 
+    func testPublicAppURLOnlyStoreInstallGetsStorePage() {
+        // 正向确认商店安装才给商店页；TF／beta／无收据／
+        // 渠道缺失一律 TestFlight，公测期不错切死链。
+        XCTAssertEqual(BearyDistributionChannel.publicAppURLString(
+            channel: "appstore", receiptFileName: "receipt"),
+            BearyDistributionChannel.appStoreURLString)
+        for (channel, receipt) in [("appstore", "sandboxReceipt"),
+                                   ("appstore", nil),
+                                   ("beta", "receipt"),
+                                   (nil, "receipt"),
+                                   ("", nil)] as [(String?, String?)] {
+            XCTAssertEqual(BearyDistributionChannel.publicAppURLString(
+                channel: channel, receiptFileName: receipt),
+                BearyDistributionChannel.testFlightURLString,
+                "channel=\(String(describing: channel)) receipt=\(String(describing: receipt))")
+        }
+    }
+
     func testUnknownOrUnexpandedChannelFailsClosed() {
         XCTAssertFalse(BearyDistributionChannel.isTestFlight(channel: "Beta", receiptFileName: "sandboxReceipt"))
         XCTAssertFalse(BearyDistributionChannel.isTestFlight(channel: " beta", receiptFileName: "sandboxReceipt"))

@@ -39,6 +39,29 @@ enum BearyDistributionChannel {
         Bundle.main.object(forInfoDictionaryKey: infoPlistKey) as? String
     }
 
+    /// 公开下载链接（分享 Beary／更新回落共用，R3 审计
+    /// 12-G1／21-M02）：只有正向确认是商店安装（appstore
+    /// 渠道＋receipt 收据，与评分弹窗 canRequestReview 同
+    /// 口径）才给商店页；TF、beta 侧载、模拟器无收据、渠道
+    /// 缺失一律给公开 TestFlight——公测期商店页未上架，
+    /// fail-closed 的 isTestFlight 反推会把未知包导向死链，
+    /// 这里宁可晚切、不错切。上架后商店安装自动切商店页，
+    /// 不再靠发版当天手改硬编码。
+    static let testFlightURLString = "https://testflight.apple.com/join/CWkN8XuW"
+    static let appStoreURLString = "https://apps.apple.com/app/id6838536458"
+
+    static func publicAppURLString(channel: String?, receiptFileName: String?) -> String {
+        channel == "appstore" && receiptFileName == "receipt"
+            ? appStoreURLString : testFlightURLString
+    }
+
+    /// 当前包的公开下载链接。
+    static var currentPublicAppURLString: String {
+        publicAppURLString(
+            channel: current,
+            receiptFileName: Bundle.main.appStoreReceiptURL?.lastPathComponent)
+    }
+
     /// 当前包是否测试版。
     static var isCurrentTestFlight: Bool {
         isTestFlight(
