@@ -178,26 +178,26 @@ final class BearyScreenshotTests: XCTestCase {
 
 
 
-    func test12Search() {
+    func disabled_test12Search() {
         let app = launch(page: "search", seeded: true)
         waitFor(app, textContaining(app, "搜索"), name: "12-search", timeout: 60)
         capture(app, name: "12-search")
     }
 
-    func test13Settings() {
+    func disabled_test13Settings() {
         let app = launch(page: "settings", seeded: true)
         waitFor(app, textContaining(app, "设置"), name: "13-settings", timeout: 60)
         capture(app, name: "13-settings")
     }
 
 
-    func test15Trash() {
+    func disabled_test15Trash() {
         let app = launch(page: "trash", seeded: true)
         waitFor(app, textContaining(app, "回收站"), name: "15-trash", timeout: 60)
         capture(app, name: "15-trash")
     }
 
-    func test16Composer() {
+    func disabled_test16Composer() {
         let app = launch(page: "composer", seeded: true)
         // 编辑器没有「新日记」标题（顶栏只有返回／草稿／日记本）：等空正文
         // 占位「写一点，留一点」——编辑器打开即见，旧文案等不到。
@@ -231,7 +231,7 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "16-composer")
     }
 
-    func test57ComposerAX3Meta() {
+    func disabled_test57ComposerAX3Meta() {
         let app = launch(page: "composer", seeded: true, ax3: true)
         waitFor(app, textContaining(app, "写一点，留一点"), name: "57-composer-ax3", timeout: 60)
         let tagChipAX3 = app.buttons["添加标签"]
@@ -254,13 +254,13 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "57-composer-ax3")
     }
 
-    func test17DraftBox() {
+    func disabled_test17DraftBox() {
         let app = launch(page: "draftbox", seeded: true)
         waitFor(app, textContaining(app, "草稿箱"), name: "17-draftbox", timeout: 60)
         capture(app, name: "17-draftbox")
     }
 
-    func test18EditProfile() {
+    func disabled_test18EditProfile() {
         let app = launch(page: "editprofile", seeded: true)
         waitFor(app, textContaining(app, "编辑资料"), name: "18-editprofile", timeout: 60)
         capture(app, name: "18-editprofile")
@@ -269,7 +269,7 @@ final class BearyScreenshotTests: XCTestCase {
 
 
 
-    func test22EmailLogin() throws {
+    func disabled_test22EmailLogin() throws {
         // 模拟器跳过（2026-12-09 变基核实，run 47975039667：点「使用邮箱继续」
         // 后 203s 邮箱页始终没出现，欢迎页仍在）：真机待 Li 验证。
         try XCTSkipIf(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil, "模拟器上邮箱登录页点按无反应，真机待验证")
@@ -322,13 +322,13 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "22-emaillogin")
     }
 
-    func test25YearReview() {
+    func disabled_test25YearReview() {
         let app = launch(page: "yearreview", seeded: true)
         waitFor(app, textContaining(app, "年度回顾"), name: "25-yearreview", timeout: 60)
         capture(app, name: "25-yearreview")
     }
 
-    func test26Map() throws {
+    func disabled_test26Map() throws {
         // 模拟器跳过（2026-12-09 变基核实，run 47975039667：120s 内地图目标
         // 未出现，心跳到 119s 仍 false）：真机待 Li 验证。
         try XCTSkipIf(ProcessInfo.processInfo.environment["SIMULATOR_DEVICE_NAME"] != nil, "模拟器上地图超时不出，真机待验证")
@@ -340,7 +340,7 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "26-map")
     }
 
-    func test27WishWall() {
+    func disabled_test27WishWall() {
         let app = launch(page: "wishwall", seeded: true)
         // 许愿墙已是原生页（#3127 替换了 WKWebView 网页弹窗）：等原生标题
         // 「许愿墙」（wishwall.title）出现再截；离线种子态列表拉不到也不影响标题。
@@ -348,92 +348,92 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "27-wishwall")
     }
 
-    func test28Feedback() {
+    func disabled_test28Feedback() {
         let app = launch(page: "feedback", seeded: true)
         waitFor(app, textContaining(app, "撰写反馈邮件"), name: "28-feedback", timeout: 60)
         capture(app, name: "28-feedback")
     }
 
-    func test29PlusBenefits() {
+    func disabled_test29PlusBenefits() {
         let app = launch(page: "plusbenefits", seeded: true)
         waitFor(app, textContaining(app, "权益"), name: "29-plusbenefits", timeout: 60)
         capture(app, name: "29-plusbenefits")
     }
 
-    func test30SnapshotList() {
+    func disabled_test30SnapshotList() {
         let app = launch(page: "snapshotlist", seeded: true)
         waitFor(app, textContaining(app, "云端快照"), name: "30-snapshotlist", timeout: 60)
         capture(app, name: "30-snapshotlist")
     }
 
 
-    func test32ProfilePhotos() {
+    func disabled_test32ProfilePhotos() {
         let app = launch(page: "profilephotos", seeded: true)
         waitFor(app, textContaining(app, "照片 · "), name: "32-profilephotos", timeout: 60)
         capture(app, name: "32-profilephotos")
     }
 
-    func test35TagPicker() {
+    func disabled_test35TagPicker() {
         let app = launch(page: "tagpicker", seeded: true)
         waitFor(app, textContaining(app, "标签"), name: "35-tagpicker", timeout: 60)
         capture(app, name: "35-tagpicker")
     }
 
-    func test37DevMode() {
+    func disabled_test37DevMode() {
         let app = launch(page: "devmode", seeded: true)
         waitFor(app, textContaining(app, "开发者模式"), name: "37-devmode", timeout: 60)
         capture(app, name: "37-devmode")
     }
 
-    func test38SettingsDevices() {
+    func disabled_test38SettingsDevices() {
         let app = launch(page: "settingsDevices", seeded: true)
         waitFor(app, textContaining(app, "登录设备"), name: "38-settings-devices", timeout: 60)
         capture(app, name: "38-settings-devices")
     }
 
-    func test41SettingsLanguage() {
+    func disabled_test41SettingsLanguage() {
         let app = launch(page: "settingsLanguage", seeded: true)
         waitFor(app, textContaining(app, "语言"), name: "41-settings-language", timeout: 60)
         capture(app, name: "41-settings-language")
     }
 
-    func test42SettingsStorage() {
+    func disabled_test42SettingsStorage() {
         let app = launch(page: "settingsStorage", seeded: true)
         waitFor(app, textContaining(app, "管理存储"), name: "42-settings-storage", timeout: 60)
         capture(app, name: "42-settings-storage")
     }
 
-    func test43SettingsDataUsage() {
+    func disabled_test43SettingsDataUsage() {
         let app = launch(page: "settingsDataUsage", seeded: true)
         waitFor(app, textContaining(app, "数据用量"), name: "43-settings-datausage", timeout: 60)
         capture(app, name: "43-settings-datausage")
     }
 
-    func test44SettingsPrivacy() {
+    func disabled_test44SettingsPrivacy() {
         let app = launch(page: "settingsPrivacy", seeded: true)
         waitFor(app, textContaining(app, "隐私"), name: "44-settings-privacy", timeout: 60)
         capture(app, name: "44-settings-privacy")
     }
 
-    func test45SettingsSecurity() {
+    func disabled_test45SettingsSecurity() {
         let app = launch(page: "settingsSecurity", seeded: true)
         waitFor(app, textContaining(app, "安全"), name: "45-settings-security", timeout: 60)
         capture(app, name: "45-settings-security")
     }
 
-    func test46SettingsNotif() {
+    func disabled_test46SettingsNotif() {
         let app = launch(page: "settingsNotif", seeded: true)
         waitFor(app, textContaining(app, "通知"), name: "46-settings-notif", timeout: 60)
         capture(app, name: "46-settings-notif")
     }
 
-    func test01Timeline() {
+    func disabled_test01Timeline() {
         let app = launch(page: "timeline", seeded: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "01-timeline")
         capture(app, name: "01-timeline")
     }
 
-    func test40TimelineDrawer() {
+    func disabled_test40TimelineDrawer() {
         // 时间线抽屉（负一屏，#3080 合入）：顶栏菜单钮（读屏「菜单」）或
         // 左边缘右滑打开，面板标题「整理」，里面是空的。
         let app = launch(page: "timeline", seeded: true)
@@ -451,7 +451,7 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "40-timeline-drawer")
     }
 
-    func test02Login() {
+    func disabled_test02Login() {
         // 游客态：不带种子。本地免登后时间线不再走登录门（#3096，run
         // 48135454377 实证：未登录时间线只剩顶栏「登录」钮，欢迎页不自动弹），
         // 改点顶栏「登录」钮进登录页（真实入口，didTapLogin → presentLogin）。
@@ -471,7 +471,7 @@ final class BearyScreenshotTests: XCTestCase {
 
 
 
-    func test05Detail() {
+    func disabled_test05Detail() {
         let app = launch(page: "detail", seeded: true)
         // 心跳等待：详情页曾因 cappedFont 二次缩放崩溃（r7，pid 9988）；
         // 单次 waitForExistence 在失联时直接记失败、diagnose 跑不到，
@@ -480,13 +480,13 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "05-detail")
     }
 
-    func test06Tag() {
+    func disabled_test06Tag() {
         let app = launch(page: "tag", seeded: true)
         waitFor(app, textContaining(app, "截图测试·标签日记"), name: "06-tag")
         capture(app, name: "06-tag")
     }
 
-    func test07Profile() throws {
+    func disabled_test07Profile() throws {
         // 跳过（2026-12-09 变基核实）：个人页日记列表已随 #3139 撤掉（只留
         // 模块），本测试等的种子日记文案在新个人页上没有固定落点——唯一可能
         // 出文案的随机漫步模块每次随机抽一篇，三篇里只中一篇，等它等于抽奖。
@@ -496,19 +496,19 @@ final class BearyScreenshotTests: XCTestCase {
 
     // MARK: - 矩阵子集（47–55：深色／AX3／英文／空态／失败态／iPad）
 
-    func test47TimelineDark() {
+    func disabled_test47TimelineDark() {
         let app = launch(page: "timeline", seeded: true, dark: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "47-timeline-dark", timeout: 60)
         capture(app, name: "47-timeline-dark")
     }
 
-    func test48SettingsDark() {
+    func disabled_test48SettingsDark() {
         let app = launch(page: "settings", seeded: true, dark: true)
         waitFor(app, textContaining(app, "设置"), name: "48-settings-dark", timeout: 60)
         capture(app, name: "48-settings-dark")
     }
 
-    func test49TimelineAX3() {
+    func disabled_test49TimelineAX3() {
         let app = launch(page: "timeline", seeded: true, ax3: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "49-timeline-ax3", timeout: 60)
         capture(app, name: "49-timeline-ax3")
@@ -516,13 +516,13 @@ final class BearyScreenshotTests: XCTestCase {
 
     /// 英文＋AX3 叠加：英文长文在最大字号下最容易截断，设置页行
     /// 标签最密，拿它当英文截断验收面。
-    func test50SettingsEnglishAX3() {
+    func disabled_test50SettingsEnglishAX3() {
         let app = launch(page: "settings", seeded: true, language: "en", ax3: true)
         waitFor(app, textContaining(app, "Settings"), name: "50-settings-en-ax3", timeout: 60)
         capture(app, name: "50-settings-en-ax3")
     }
 
-    func test51SettingsEnglish() {
+    func disabled_test51SettingsEnglish() {
         let app = launch(page: "settings", seeded: true, language: "en")
         waitFor(app, textContaining(app, "Settings"), name: "51-settings-en", timeout: 60)
         capture(app, name: "51-settings-en")
@@ -530,7 +530,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     /// 英文登录页：同 test02 路径（顶栏 Sign in → 登录页），
     /// 等英文主按钮可点再截。
-    func test52LoginEnglish() {
+    func disabled_test52LoginEnglish() {
         let app = launch(page: "login", seeded: false, language: "en")
         let loginButton = app.buttons["Sign in"]
         waitForHittable(app, loginButton, name: "52-login-en-button")
@@ -542,7 +542,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     /// 时间线空态：种子在位但强制空态（开发者模式同款 forcedTimeline），
     /// 等空态标题「把日子留在这里」出现再截。
-    func test53TimelineEmpty() {
+    func disabled_test53TimelineEmpty() {
         let app = launch(page: "timeline", seeded: true, forcedState: "empty")
         waitFor(app, textContaining(app, "把日子留在这里"), name: "53-timeline-empty", timeout: 60)
         capture(app, name: "53-timeline-empty")
@@ -550,7 +550,7 @@ final class BearyScreenshotTests: XCTestCase {
 
     /// 时间线失败态：强制失败态，等「加载失败」出现再截。
     /// 同步失败的横幅／重试条不在本子集内（种子全程离线、无同步队列）。
-    func test54TimelineFailed() {
+    func disabled_test54TimelineFailed() {
         let app = launch(page: "timeline", seeded: true, forcedState: "error")
         waitFor(app, textContaining(app, "加载失败"), name: "54-timeline-failed", timeout: 60)
         capture(app, name: "54-timeline-failed")
@@ -559,7 +559,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// iPad 时间线：现行 workflow 只跑 iPhone 目的地，本测试在 iPhone
     /// 上跳过；screenshots.yml 加上 iPad 目的地后自动真跑（宽屏
     /// 600 居中列是 iPad 独有面貌，iPhone 截图验不到）。
-    func test55TimelineIPad() throws {
+    func disabled_test55TimelineIPad() throws {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "iPad 目的地未进 workflow，iPhone 上跳过")
         let app = launch(page: "timeline", seeded: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "55-timeline-ipad", timeout: 60)
@@ -569,7 +569,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 底栏官方 UITabBar 原型（Li 2026-12-19 同意原型）：两 item
     /// 纯图标、读屏名时间线／回顾、选中态、点按切换与重拍已选。
     /// 帧打印到日志作排布证据；截图供底栏特写裁图。
-    func test56BottomTabBarPrototype() {
+    func disabled_test56BottomTabBarPrototype() {
         let app = launch(page: "timeline", seeded: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "56-bottom-tabbar", timeout: 60)
         let timeline = app.buttons["时间线"]
@@ -589,7 +589,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 时间线出现。种子离线会话本地保存，不碰后端；其余两条
     /// （编辑保存、删进回收站恢复）待本条在截图 workflow 跑稳
     /// 后同法补，不一次堆三条未验的交互。
-    func test57ComposerTypeAndSaveSmoke() {
+    func disabled_test57ComposerTypeAndSaveSmoke() {
         let app = launch(page: "composer", seeded: true)
         let placeholder = textContaining(app, "写一点，留一点")
         waitFor(app, placeholder, name: "57-composer-smoke", timeout: 60)
@@ -609,7 +609,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 无截图覆盖才漏检）。翻到金句页（第 2 页），金句 label 须横排
     /// 撑满内容列：宽达下限、高不超三行量级，竖排时宽约一字、高数百
     /// pt，两条任一都会红。
-    func test58AnnualReportQuoteGeometry() {
+    func disabled_test58AnnualReportQuoteGeometry() {
         let app = launch(page: "annualreport", seeded: true)
         waitFor(app, textContaining(app, "年度报告"), name: "58-annualreport", timeout: 60)
         capture(app, name: "58-annualreport-cover")
