@@ -111,10 +111,12 @@ extension BearySettingsViewController {
         presentSettingsPage(BearyFAQViewController())
     }
 
-    /// 分享 Beary：系统分享面板带品牌句＋公测链接（无邀请奖励）；
-    /// 上架后把链接换成商店链接。呈现走 BearyShareSheet（iPad 锚点同年度报告）。
+    /// 分享 Beary：系统分享面板带品牌句＋公开下载链接（无邀请
+    /// 奖励）；链接按渠道自切换（商店安装给商店页、其余给公开
+    /// TestFlight，见 BearyDistributionChannel）。呈现走
+    /// BearyShareSheet（iPad 锚点同年度报告）。
     @objc func shareBearyTapped(_ sender: UIButton) {
-        guard let url = URL(string: "https://testflight.apple.com/join/CWkN8XuW") else { return }
+        guard let url = URL(string: BearyDistributionChannel.currentPublicAppURLString) else { return }
         let activity = UIActivityViewController(activityItems: [NSLocalizedString("settings.share_beary.message", comment: ""), url], applicationActivities: nil)
         BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
     }
