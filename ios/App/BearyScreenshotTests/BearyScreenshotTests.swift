@@ -623,6 +623,69 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "58-annualreport-quote")
     }
 
+    /// 植物引导逐帧证明（2026-12-22 重做）：四页静止 + 完成页 +
+    /// canopy 生长中段/全遮峰值。转场帧时序受 screenshot 本身耗时
+    /// 影响，峰值帧以深绿满屏为准。
+    func test59PlantOnboarding() {
+        let app = launch(page: "plantonboarding", seeded: false)
+        waitFor(app, textContaining(app, "今天，先写一句"), name: "59-plant-1", timeout: 60)
+        capture(app, name: "59-plant-1-write")
+        let cont = app.buttons["继续"]
+        waitForHittable(app, cont, name: "59-plant-continue", timeout: 30)
+        cont.tap()
+        Thread.sleep(forTimeInterval: 0.2)
+        captureImmediate(app, name: "59-plant-canopy-mid")
+        Thread.sleep(forTimeInterval: 0.3)
+        captureImmediate(app, name: "59-plant-canopy-peak")
+        waitFor(app, textContaining(app, "写完，再补齐"), name: "59-plant-2", timeout: 30)
+        capture(app, name: "59-plant-2-fill")
+        app.buttons["继续"].tap()
+        waitFor(app, textContaining(app, "先存在这台手机上"), name: "59-plant-3", timeout: 30)
+        capture(app, name: "59-plant-3-store")
+        app.buttons["继续"].tap()
+        waitFor(app, app.buttons["先免费开始"], name: "59-plant-4", timeout: 30)
+        capture(app, name: "59-plant-4-timeline")
+        app.buttons["先免费开始"].tap()
+        waitFor(app, textContaining(app, "写完了，进去看看"), name: "59-plant-5", timeout: 30)
+        capture(app, name: "59-plant-5-done")
+    }
+
+
+    /// 植物引导深色证明（2026-12-22 静态页改 App 内风格）：同
+    /// test59 四页+完成页，深色拍静止态查米色/绿残留与截断。
+    func test60PlantOnboardingDark() {
+        let app = launch(page: "plantonboarding", seeded: false, dark: true)
+        waitFor(app, textContaining(app, "今天，先写一句"), name: "60-plant-dark-1", timeout: 60)
+        capture(app, name: "60-plant-dark-1-write")
+        let cont = app.buttons["继续"]
+        waitForHittable(app, cont, name: "60-plant-dark-continue", timeout: 30)
+        cont.tap()
+        waitFor(app, textContaining(app, "写完，再补齐"), name: "60-plant-dark-2", timeout: 30)
+        capture(app, name: "60-plant-dark-2-fill")
+        app.buttons["继续"].tap()
+        waitFor(app, textContaining(app, "先存在这台手机上"), name: "60-plant-dark-3", timeout: 30)
+        capture(app, name: "60-plant-dark-3-store")
+        app.buttons["继续"].tap()
+        waitFor(app, app.buttons["先免费开始"], name: "60-plant-dark-4", timeout: 30)
+        capture(app, name: "60-plant-dark-4-timeline")
+        app.buttons["先免费开始"].tap()
+        waitFor(app, textContaining(app, "写完了，进去看看"), name: "60-plant-dark-5", timeout: 30)
+        capture(app, name: "60-plant-dark-5-done")
+    }
+
+    private func captureImmediate(_ app: XCUIApplication, name: String) {
+        let shot = app.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        if let dir = ProcessInfo.processInfo.environment["SCREENSHOT_OUTPUT_DIR"] {
+            let dirURL = URL(fileURLWithPath: dir)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try? shot.pngRepresentation.write(to: dirURL.appendingPathComponent(name + ".png"))
+        }
+    }
+
     /// 失联诊断：应用已退出（state=notRunning）时，XCUIScreen 截全屏
     /// （不依赖应用进程），把退出时间＋最后一次心跳附进 xcresult。
     /// diagnose() 此时跑不了（它要查应用层级），不要调它。
