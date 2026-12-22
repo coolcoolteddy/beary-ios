@@ -401,6 +401,8 @@ final class BearyTimelineCell: UITableViewCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
+        // N17：iPad 指针悬停高亮＋轻抬（触摸设备无 hover 事件，不受影响）。
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hoverChanged(_:))))
         backgroundColor = BearyColors.bg
         contentView.backgroundColor = BearyColors.bg
 
@@ -680,6 +682,28 @@ final class BearyTimelineCell: UITableViewCell {
     /// 2026-11-14 Li 定：点按／长按不再给内容列变色——原 U14 的
     /// setHighlighted（高亮时 cardView 改 surface2）已删；点按仍进详情
     /// （didSelectRowAt 不动），定位落点闪一下走 flashHighlight（不动）。
+
+    /// N17 悬停：底色 hov＋卡片与分割线同上移 2pt（减动效只变色）；
+    /// 多选态右移占用 cardView.transform，悬停不接管、结束也不复位它
+    /// 的 transform，防抹掉批量右移。复用复位在 prepareForReuse。
+    @objc private func hoverChanged(_ sender: UIHoverGestureRecognizer) {
+        guard BearyBatchSelectController.isAnyActive == false else { return }
+        switch sender.state {
+        case .began, .changed:
+            cardView.backgroundColor = BearyColors.hov
+            if UIAccessibility.isReduceMotionEnabled == false {
+                let lift = CGAffineTransform(translationX: 0, y: -2)
+                cardView.transform = lift
+                dividerView.transform = lift
+            }
+        case .ended, .cancelled, .failed:
+            cardView.backgroundColor = BearyColors.bg
+            cardView.transform = .identity
+            dividerView.transform = .identity
+        default:
+            break
+        }
+    }
 
     /// E3：天气标播 Lottie（共享 BearyWeatherLottie，卡片／详情同款；
     /// 映射走 BearyText.weatherLottieKey，night→moon）。

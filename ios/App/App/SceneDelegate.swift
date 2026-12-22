@@ -995,8 +995,9 @@ final class BearyChromeViewController: UIViewController {
     /// 搜索／回顾也进右栏后，park 只藏、回来源页才恢复，
     /// 不在别的右栏页上突然盖回来。
     var splitPaneOriginPage: ContainerPage?
-    /// 右栏空态一行字（分栏且右栏无内容时显，从简）。
-    var splitEmptyLabel: UILabel?
+    /// 右栏空态（分栏且右栏无内容时显）：统一 BearyStateView 形制
+    /// （N26，图标＋老文案 split.empty_hint，上三分之一）。
+    var splitEmptyLabel: BearyStateView?
     /// 左右栏分界线（贴左栏右缘；显隐见 refreshSplitDivider）。
     var splitDividerView: UIView?
     /// chrome 层分栏约束对登记表（2026-12-20 分栏收口）：顶栏实色层／

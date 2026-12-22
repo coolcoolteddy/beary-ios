@@ -294,6 +294,11 @@ final class BearyPlusPageViewController: UIViewController {
         if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
             priceBearImageView?.image = UIImage(named: traitCollection.userInterfaceStyle == .dark ? "emote_happy_dark" : "emote_happy")
         }
+        // N10：字号跨 AX 档时权益区宫格/单列跟着换（页开着改字号也生效）。
+        if previousTraitCollection?.preferredContentSizeCategory.isAccessibilityCategory
+            != traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            rebuildBenefitSection()
+        }
     }
 
     /// 页边距（截图版：标题／卡片／CTA 左右各 20pt）。
@@ -856,11 +861,19 @@ final class BearyPlusPageViewController: UIViewController {
         grid.axis = .vertical
         grid.spacing = BearySpace.md
         grid.alignment = .fill
-        let firstRowItems = Array(visibleBenefits.prefix(3)).map { (icon: $0.icon, name: $0.title) }
-        let secondRowItems = Array(visibleBenefits.dropFirst(3).prefix(3)).map { (icon: $0.icon, name: $0.title) }
-        grid.addArrangedSubview(benefitGridRow(items: firstRowItems))
-        if !secondRowItems.isEmpty {
-            grid.addArrangedSubview(benefitGridRow(items: secondRowItems))
+        // N10：AX 大字号三列挤字，改单列逐行（图标左、标题左对齐）；
+        // 非 AX 保持 3×2 宫格原样。字号跨档重建见 traitCollectionDidChange。
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            for benefit in visibleBenefits {
+                grid.addArrangedSubview(benefitGridItem(icon: benefit.icon, name: benefit.title, singleColumn: true))
+            }
+        } else {
+            let firstRowItems = Array(visibleBenefits.prefix(3)).map { (icon: $0.icon, name: $0.title) }
+            let secondRowItems = Array(visibleBenefits.dropFirst(3).prefix(3)).map { (icon: $0.icon, name: $0.title) }
+            grid.addArrangedSubview(benefitGridRow(items: firstRowItems))
+            if !secondRowItems.isEmpty {
+                grid.addArrangedSubview(benefitGridRow(items: secondRowItems))
+            }
         }
         let entry = benefitsEntryRow()
         wrap.addSubview(grid)
@@ -899,10 +912,10 @@ final class BearyPlusPageViewController: UIViewController {
         return row
     }
 
-    private func benefitGridItem(icon: String, name: String) -> UIView {
+    private func benefitGridItem(icon: String, name: String, singleColumn: Bool = false) -> UIView {
         let item = UIStackView()
         item.translatesAutoresizingMaskIntoConstraints = false
-        item.axis = .vertical
+        item.axis = singleColumn ? .horizontal : .vertical
         item.spacing = BearySpace.sm
         item.alignment = .center
         // 图标取不到（admin 填错名）时退到 icon_star，不留空位。
@@ -920,7 +933,7 @@ final class BearyPlusPageViewController: UIViewController {
         nameLabel.font = BearyDynamicType.secondaryFont()
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.textColor = BearyColors.ink
-        nameLabel.textAlignment = .center
+        nameLabel.textAlignment = singleColumn ? .left : .center
         nameLabel.numberOfLines = 0
         nameLabel.text = name
         nameLabel.isAccessibilityElement = false

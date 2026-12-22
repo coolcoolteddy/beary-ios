@@ -183,11 +183,59 @@ extension BearyTrashViewController {
     }
 
     func makeRowView(trashValue: TrashItem) -> UIView {
+        // N19 左滑露出删除：登记/批量/栈移除认容器，卡片是容器内
+        // 子视图，拖动只动卡片、露出容器内红色删除底（图标＋彻底
+        // 删除，右对齐、不可点、读屏隐藏——恢复/删除入口仍在行内
+        // 按钮与左滑菜单，松手行为不变：够距弹菜单、不直接删）。
+        let containerView = UIView()
+        containerView.translatesAutoresizingMaskIntoConstraints = false
+        let revealView = UIView()
+        revealView.backgroundColor = BearyColors.red
+        revealView.layer.cornerRadius = BearyCorners.single
+        revealView.isUserInteractionEnabled = false
+        revealView.isAccessibilityElement = false
+        revealView.accessibilityElementsHidden = true
+        revealView.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(revealView)
+        let revealStack = UIStackView()
+        revealStack.axis = .vertical
+        revealStack.alignment = .center
+        revealStack.spacing = BearySpace.xs
+        revealStack.translatesAutoresizingMaskIntoConstraints = false
+        let revealIcon = UIImageView(image: BearyIconImages.image(named: "icon_trash", pointSize: 20))
+        revealIcon.tintColor = .white
+        revealIcon.contentMode = .scaleAspectFit
+        let revealLabel = UILabel()
+        revealLabel.text = NSLocalizedString("trash.delete_permanently", comment: "")
+        revealLabel.font = BearyDynamicType.captionFont()
+        revealLabel.adjustsFontForContentSizeCategory = true
+        revealLabel.textColor = .white
+        revealLabel.numberOfLines = 0
+        revealLabel.textAlignment = .center
+        revealStack.addArrangedSubview(revealIcon)
+        revealStack.addArrangedSubview(revealLabel)
+        revealView.addSubview(revealStack)
+        NSLayoutConstraint.activate([
+            revealView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            revealView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+            revealView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            revealView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+            revealStack.centerYAnchor.constraint(equalTo: revealView.centerYAnchor),
+            revealStack.trailingAnchor.constraint(equalTo: revealView.trailingAnchor, constant: -BearySpace.lg),
+            revealStack.widthAnchor.constraint(lessThanOrEqualToConstant: 88),
+        ])
         let rowView = UIView()
         rowView.backgroundColor = BearyColors.surface1
         rowView.layer.borderWidth = 0
         rowView.layer.cornerRadius = BearyCorners.single
         rowView.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(rowView)
+        NSLayoutConstraint.activate([
+            rowView.topAnchor.constraint(equalTo: containerView.topAnchor),
+            rowView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor),
+            rowView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor),
+            rowView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor),
+        ])
 
         let innerStack = UIStackView()
         innerStack.axis = .vertical
@@ -213,7 +261,7 @@ extension BearyTrashViewController {
         // 摘要内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
         let gifOverlay = BearyInlineGIFOverlay()
         gifOverlay.attach(to: summaryLabel, gifKeys: displayImageKeys ?? [])
-        rowGIFOverlays[ObjectIdentifier(rowView)] = gifOverlay
+        rowGIFOverlays[ObjectIdentifier(containerView)] = gifOverlay
 
         summaryLabel.isAccessibilityElement = true
         summaryLabel.accessibilityLabel = trashSummary(trashValue)
@@ -337,7 +385,7 @@ extension BearyTrashViewController {
         drag.delegate = self
         rowView.addGestureRecognizer(drag)
         scrollView.panGestureRecognizer.require(toFail: drag)
-        return rowView
+        return containerView
     }
 
     /// 手势仲裁走 BearySwipeDrag 共享口径（与草稿箱同一份）。
@@ -346,8 +394,10 @@ extension BearyTrashViewController {
     }
 
     @objc func trashCardDragged(_ sender: UIPanGestureRecognizer) {
+        // 手势挂卡片、登记认容器（N19）：identifier 经卡片的容器反查。
         guard let rowView = sender.view,
-              let identifier = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
+              let containerView = rowView.superview,
+              let identifier = rowViewsByIdentifier.first(where: { $0.value === containerView })?.key,
               trashItems.contains(where: { $0.entryIdentifier == identifier }) else { return }
         switch sender.state {
         case .began:
@@ -370,7 +420,7 @@ extension BearyTrashViewController {
             let springVelocity = BearySwipeDrag.springVelocity(offset: offset, velocityX: sender.velocity(in: view).x)
             if offset <= -BearySwipeDrag.threshold {
                 resetTrashDragRow(rowView, initialSpringVelocity: springVelocity)
-                presentTrashActionMenu(identifier: identifier, rowView: rowView)
+                presentTrashActionMenu(identifier: identifier, rowView: containerView)
             } else {
                 resetTrashDragRow(rowView, initialSpringVelocity: springVelocity)
                 // 审计-时间线：拖动结束（未出菜单）时应用被冻结的静默刷新。

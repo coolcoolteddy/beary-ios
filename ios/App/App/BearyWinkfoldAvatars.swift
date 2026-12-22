@@ -100,14 +100,21 @@ enum BearyWinkfoldAvatars {
 
 // MARK: - 分组选择页
 
-final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate {
+final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegate, BearySystemSheetSizing {
     var onPick: ((UIImage, Data) -> Void)?
     private var collectionView: UICollectionView!
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // N38 自有 sheet 形制：无系统导航栏，抓手由 BearySystemSheet
+        // 给，标题走 sheet 小灰字（老文案），分组 header 只留组名。
         title = NSLocalizedString("editprofile.default_avatar", comment: "")
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = .clear
+        let titleLabel = UILabel()
+        BearySheetChrome.configureTitle(titleLabel)
+        titleLabel.text = NSLocalizedString("editprofile.default_avatar", comment: "")
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(titleLabel)
         let layout = UICollectionViewFlowLayout()
         layout.itemSize = CGSize(width: 72, height: 72)
         layout.minimumInteritemSpacing = BearySpace.md
@@ -115,13 +122,38 @@ final class BearyWinkfoldAvatarPickerViewController: UIViewController, UICollect
         layout.sectionInset = UIEdgeInsets(top: BearySpace.sm, left: BearySpace.lg, bottom: BearySpace.lg, right: BearySpace.lg)
         layout.headerReferenceSize = CGSize(width: 0, height: 36)
         collectionView = UICollectionView(frame: view.bounds, collectionViewLayout: layout)
-        collectionView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        collectionView.backgroundColor = BearyColors.bg
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.backgroundColor = .clear
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "cell")
         collectionView.register(UICollectionReusableView.self, forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader, withReuseIdentifier: "header")
         view.addSubview(collectionView)
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySpace.lg),
+            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            collectionView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+        ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreferredContentSize()
+    }
+
+    /// 内容高：标题＋collection 内容高＋底边距，封顶由系统 sheet
+    /// 88% 口径管，超高 collection 自己滚。
+    func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
+        let width = view.bounds.width > 0 ? view.bounds.width : BearySystemSheet.sheetWidth(for: self)
+        collectionView.layoutIfNeeded()
+        let contentHeight = BearySpace.lg + 24 + BearySpace.sm
+            + collectionView.collectionViewLayout.collectionViewContentSize.height
+        BearySystemSheet.applyPreferredContentSize(
+            CGSize(width: width, height: contentHeight + extraBottomInset), for: self)
     }
 
     func numberOfSections(in collectionView: UICollectionView) -> Int { BearyWinkfoldAvatars.groups.count }

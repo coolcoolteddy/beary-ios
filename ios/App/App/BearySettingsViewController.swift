@@ -132,6 +132,12 @@ final class BearySettingsViewController: UIViewController {
     // 点按不动仍走 touchUpInside。
     let scrollView = BearyCancellableScrollView()
     let contentStack = UIStackView()
+    /// 设置搜索（2026-12-22 Li 点头新功能）：顶部搜索框＋结果栈，
+    /// 输入实时匹配设置项，点结果直达子页或滚动到开关/危险行所在组。
+    let settingsSearchField = UITextField()
+    let settingsSearchResultsStack = UIStackView()
+    var settingsSearchMatchedActions: [Selector?] = []
+    var settingsSearchMatchedScrollTargets: [UIView?] = []
     let loadingView = BearyRefreshIconView()
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。

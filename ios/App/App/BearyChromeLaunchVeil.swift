@@ -47,6 +47,16 @@ extension BearyChromeViewController {
     func installLaunchVeil() {
         guard launchVeilView == nil else { return }
         let veil = UIView()
+        // N35：手动主题冷启不闪——veil 在 viewDidLoad 装、view 未进
+        // window，trait 是系统值；手动深/浅须按存档主题解析首帧，
+        // 先 override 再设底色/选标语资产。跟随系统时不 override。
+        // 系统 LaunchScreen 本身不读存档、仍随系统（iOS 限制），
+        // 本修只保证 App 首帧 veil 与手动主题一致。
+        switch BearyTheme.mode {
+        case "dark": veil.overrideUserInterfaceStyle = .dark
+        case "light": veil.overrideUserInterfaceStyle = .light
+        default: break
+        }
         veil.backgroundColor = BearyColors.bg
         // 启动 veil 穿透修复：veil 铺满全屏，旧口径 isUserInteractionEnabled = false
         // （88 包 H4，为解决“挡住点击”而关掉）会让动画期间的点按穿透到底层
@@ -78,7 +88,12 @@ extension BearyChromeViewController {
         let baseWidth = view.bounds.width > 0 ? view.bounds.width : bearyFallbackWidth(for: view)
         let sloganWidth: CGFloat = baseWidth <= 500 ? max(baseWidth - 40, 260) : min(baseWidth * 0.72, 880)
         let sloganHeight = sloganWidth * 360 / 2135
-        let dark = traitCollection.userInterfaceStyle == .dark
+        let dark: Bool
+        switch BearyTheme.mode {
+        case "dark": dark = true
+        case "light": dark = false
+        default: dark = traitCollection.userInterfaceStyle == .dark
+        }
         let slogan: UIView
         if UIAccessibility.isReduceMotionEnabled {
             // 减动效：不播 Lottie，直接挂停留帧 53 静帧（不是末帧 89，末帧是空白）。

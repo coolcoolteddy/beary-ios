@@ -272,6 +272,13 @@ final class BearyAppLockManager {
         evaluateForUnlock()
     }
 
+    /// N24：logo 定框高按当前资产宽高比（普通 620×220→28，
+    /// 圣诞戴帽 620×272→约 34.7，与顶栏同值）；图缺失回落 28。
+    private static func logoHeight(forWidth width: CGFloat, image: UIImage?) -> CGFloat {
+        guard let image = image, image.size.width > 0 else { return 28 }
+        return width * image.size.height / image.size.width
+    }
+
     private func makeLockOverlay() -> UIView {
         let overlay = UIView()
         overlay.backgroundColor = BearyColors.bg
@@ -343,7 +350,9 @@ final class BearyAppLockManager {
         contentHeightFitsStack.priority = .defaultHigh
         NSLayoutConstraint.activate([
             logo.widthAnchor.constraint(equalToConstant: 79),
-            logo.heightAnchor.constraint(equalToConstant: 28),
+            // N24：戴帽版画布更高（620×272），定框高按当前图宽高比推，
+            // 熊字不被 aspectFit 压小；普通版仍 79×28。
+            logo.heightAnchor.constraint(equalToConstant: Self.logoHeight(forWidth: 79, image: logo.image)),
             button.widthAnchor.constraint(equalToConstant: 220),
             scrollView.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.bottomAnchor),
@@ -475,7 +484,7 @@ final class BearyAppLockManager {
         shield.addSubview(logo)
         NSLayoutConstraint.activate([
             logo.widthAnchor.constraint(equalToConstant: 79),
-            logo.heightAnchor.constraint(equalToConstant: 28),
+            logo.heightAnchor.constraint(equalToConstant: Self.logoHeight(forWidth: 79, image: logo.image)),
             logo.centerXAnchor.constraint(equalTo: shield.centerXAnchor),
             logo.centerYAnchor.constraint(equalTo: shield.centerYAnchor),
         ])

@@ -239,6 +239,13 @@ extension BearySettingsViewController {
         buildVersionFooter()
 
         contentStack.addArrangedSubview(loadingView)
+        contentStack.addArrangedSubview(makeSettingsSearchBar())
+        settingsSearchResultsStack.translatesAutoresizingMaskIntoConstraints = false
+        settingsSearchResultsStack.axis = .vertical
+        settingsSearchResultsStack.spacing = BearySpace.xxl
+        settingsSearchResultsStack.alignment = .fill
+        settingsSearchResultsStack.isHidden = true
+        contentStack.addArrangedSubview(settingsSearchResultsStack)
         // 失败态覆盖层坐上三分之一：设置分组仍在下方可见，进内容栈
         // 会把整页分组顶下去，故只改位置不挪层。
         view.addSubview(failureStateView)
@@ -574,5 +581,155 @@ extension BearySettingsViewController {
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
+    }
+
+    // MARK: - 设置搜索
+
+    /// 顶部搜索框：surface2 圆角容器＋官方 icon_search＋共享搜索框工厂。
+    func makeSettingsSearchBar() -> UIView {
+        let wrap = UIView()
+        wrap.backgroundColor = BearyColors.surface2
+        wrap.layer.cornerRadius = BearyCorners.single
+        wrap.translatesAutoresizingMaskIntoConstraints = false
+        let icon = UIImageView(image: BearyIconImages.image(named: "icon_search", pointSize: 16))
+        icon.tintColor = BearyColors.gray
+        icon.contentMode = .scaleAspectFit
+        icon.isAccessibilityElement = false
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(icon)
+        BearySearchField.configure(
+            settingsSearchField,
+            placeholder: NSLocalizedString("settings.search.placeholder", comment: ""),
+            pointSize: 15, scaling: .scaled, delegate: nil,
+            changeTarget: self, changeAction: #selector(settingsSearchChanged))
+        settingsSearchField.clearButtonMode = .whileEditing
+        settingsSearchField.accessibilityLabel = NSLocalizedString("settings.search.placeholder", comment: "")
+        wrap.addSubview(settingsSearchField)
+        NSLayoutConstraint.activate([
+            wrap.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            icon.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: BearySpace.md),
+            icon.centerYAnchor.constraint(equalTo: wrap.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+            settingsSearchField.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: BearySpace.sm),
+            settingsSearchField.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -BearySpace.md),
+            settingsSearchField.topAnchor.constraint(equalTo: wrap.topAnchor),
+            settingsSearchField.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+        ])
+        scrollView.keyboardDismissMode = .onDrag
+        return wrap
+    }
+
+    /// 搜索索引一条：标题/组/别名都存 key、查询时现本地化（切语言
+    /// 不过期）；action 为纯进子页动作（直达），nil 时滚动到
+    /// scrollTarget 所在组（开关/危险/分享类不自动执行）。
+    private struct SettingsSearchEntry {
+        let titleKey: String
+        let groupKey: String?
+        let keywordKeys: [String]
+        let action: Selector?
+        let scrollTarget: UIView?
+    }
+
+    private var settingsSearchEntries: [SettingsSearchEntry] {
+        [
+            .init(titleKey: "plus.title", groupKey: nil, keywordKeys: [], action: #selector(openPlusPage), scrollTarget: nil),
+            .init(titleKey: "settings.sync.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.sync"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.storage_space.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.storage"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.import_export.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.import_export"], action: #selector(openImportExportPage), scrollTarget: nil),
+            .init(titleKey: "settings.clear_local_data.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
+            .init(titleKey: "settings.upload_quality.title", groupKey: "settings.media_group", keywordKeys: [], action: #selector(uploadQualityRowTapped), scrollTarget: nil),
+            .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.media_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
+            .init(titleKey: "settings.theme.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.search.keywords.theme"], action: #selector(openThemeSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.image_layout.title", groupKey: "settings.personalize.title", keywordKeys: [], action: #selector(imageLayoutRowTapped), scrollTarget: nil),
+            .init(titleKey: "settings.festival_fall.title", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
+            .init(titleKey: "settings.privacy.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.privacy"], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.security.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.security"], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.security.mcp_title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openMCPSettingsPage), scrollTarget: nil),
+            .init(titleKey: "editprofile.title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap),
+            .init(titleKey: "feedback.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFeedbackPage), scrollTarget: nil),
+            .init(titleKey: "settings.faq.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFAQPage), scrollTarget: nil),
+            .init(titleKey: "wishwall.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openWishWallPage), scrollTarget: nil),
+            .init(titleKey: "settings.share_beary.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: nil, scrollTarget: dataFeedbackWrap),
+            .init(titleKey: "settings.diagnostics.view_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openDiagnosticsPage), scrollTarget: nil),
+            .init(titleKey: "settings.notifications.title", groupKey: "settings.general_group", keywordKeys: ["settings.search.keywords.notifications"], action: #selector(openNotificationSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.sound.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),
+            .init(titleKey: "settings.haptics.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),
+            .init(titleKey: "settings.language.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openLanguageSettingsPage), scrollTarget: nil),
+        ]
+    }
+
+    @objc func settingsSearchChanged() {
+        let query = (settingsSearchField.text ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for view in settingsSearchResultsStack.arrangedSubviews {
+            settingsSearchResultsStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        settingsSearchMatchedActions = []
+        settingsSearchMatchedScrollTargets = []
+        guard query.isEmpty == false else {
+            settingsSearchResultsStack.isHidden = true
+            return
+        }
+        let matched = settingsSearchEntries.filter { entry in
+            var haystack = [entry.titleKey, NSLocalizedString(entry.titleKey, comment: "")]
+            if let groupKey = entry.groupKey {
+                haystack.append(NSLocalizedString(groupKey, comment: ""))
+            }
+            haystack += entry.keywordKeys.map { NSLocalizedString($0, comment: "") }
+            return haystack.joined(separator: " ").lowercased().contains(query)
+        }
+        settingsSearchResultsStack.isHidden = false
+        guard matched.isEmpty == false else {
+            let label = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+            label.text = NSLocalizedString("settings.search.no_results", comment: "")
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            settingsSearchResultsStack.addArrangedSubview(label)
+            return
+        }
+        var rows: [UIView] = []
+        for (index, entry) in matched.enumerated() {
+            let detail = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+            detail.text = entry.groupKey.map { NSLocalizedString($0, comment: "") }
+            let content = makeRow(
+                title: NSLocalizedString(entry.titleKey, comment: ""),
+                detailLabel: entry.groupKey == nil ? nil : detail,
+                showChevron: entry.action != nil)
+            let button = BearySettingsUI.makeCoverButton(
+                accessibilityLabel: NSLocalizedString(entry.titleKey, comment: ""),
+                target: self, action: #selector(settingsSearchResultTapped(_:)))
+            button.tag = index
+            rows.append(makeSettingsTappableRow(content: content, button: button))
+            settingsSearchMatchedActions.append(entry.action)
+            settingsSearchMatchedScrollTargets.append(entry.scrollTarget)
+        }
+        settingsSearchResultsStack.addArrangedSubview(
+            BearySettingsUI.makeGroupCard(title: nil, rows: rows).card)
+    }
+
+    @objc func settingsSearchResultTapped(_ sender: UIButton) {
+        guard sender.tag < settingsSearchMatchedActions.count else { return }
+        settingsSearchField.resignFirstResponder()
+        if let action = settingsSearchMatchedActions[sender.tag] {
+            _ = perform(action)
+            return
+        }
+        guard let target = settingsSearchMatchedScrollTargets[sender.tag] else { return }
+        // 开关/危险类只定位：清搜索、滚到所在组并短暂高亮，不自动执行。
+        settingsSearchField.text = nil
+        settingsSearchChanged()
+        view.layoutIfNeeded()
+        let frame = target.convert(target.bounds, to: scrollView)
+        scrollView.setContentOffset(
+            CGPoint(x: 0, y: max(frame.minY - BearySpace.lg, -scrollView.adjustedContentInset.top)),
+            animated: BearyMotion.animated(true))
+        target.layer.cornerRadius = BearyCorners.groupedCard
+        target.backgroundColor = BearyColors.hov
+        UIView.animate(withDuration: BearyMotion.normal, delay: BearyMotion.normal,
+                       options: [.curveEaseOut], animations: {
+            target.backgroundColor = .clear
+        })
     }
 }

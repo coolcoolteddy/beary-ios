@@ -186,11 +186,26 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        if navigationController?.viewControllers.count == 1, presentingViewController != nil {
-            // 全屏页左上角统一左箭头：此前是文字“关闭”，现改 icon_back
-            // （push 进栈时系统自带返回钮，本行只服务新起导航栈的根页）。
-            navigationItem.leftBarButtonItem = BearyNavigation.backItem(target: self, action: #selector(didTapClose))
+        // N40 两入口统一顶栏：根页（新导航栈）与 push 路（他人主页栈
+        // 藏导航栏）都走自有 BearyTopBar（玻璃圆＋居中标题浮在地图
+        // 上），系统导航栏两路都藏（viewWillAppear/Disappear 存恢复）。
+        let isRootEntry = navigationController?.viewControllers.count == 1 && presentingViewController != nil
+        let mapTopBar = BearyTopBar(title: NSLocalizedString("map.title", comment: ""), adaptiveHeight: true) { [weak self] in
+            if isRootEntry {
+                self?.didTapClose()
+            } else {
+                self?.didTapPushedBack()
+            }
         }
+        mapTopBar.backgroundColor = .clear
+        mapTopBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(mapTopBar)
+        NSLayoutConstraint.activate([
+            mapTopBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            mapTopBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            mapTopBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        mapTopBarView = mapTopBar
         mapView.translatesAutoresizingMaskIntoConstraints = false
         mapView.delegate = self
         mapView.showsUserLocation = false
@@ -292,33 +307,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             listEntryButton.heightAnchor.constraint(equalToConstant: 44),
         ])
 
-        // push 路悬浮返回钮：push 进他人主页 modal 导航栈那路，该栈隐藏
-        // 了系统导航栏，既无系统返回钮、也无自定义顶栏，只有边缘手势；
-        // 补一个左上角悬浮左箭头钮（40 返回玻璃圆，地图瓦片深浅不一、
-        // 纯图标易看不清），点按 pop 回上一页。根页路（新起导航栈）走
-        // 上方 navigationItem，不进本分支。
-        if navigationController?.viewControllers.count ?? 0 > 1 {
-            let pushedBackButton = BearyGlassButton.navCircle(type: .system)
-            pushedBackButton.translatesAutoresizingMaskIntoConstraints = false
-            if let backImage = BearyIconImages.image(named: "icon_back", pointSize: 24) {
-                pushedBackButton.setImage(backImage, for: .normal)
-            } else {
-                pushedBackButton.setTitle(NSLocalizedString("topbar.back", comment: ""), for: .normal)
-                pushedBackButton.setTitleColor(BearyColors.ink, for: .normal)
-            }
-            pushedBackButton.tintColor = BearyColors.ink
-            pushedBackButton.accessibilityLabel = NSLocalizedString("topbar.back", comment: "")
-            pushedBackButton.addTarget(self, action: #selector(didTapPushedBack), for: .touchUpInside)
-            pushedBackButton.bearyAddPressFeedback()
-            view.addSubview(pushedBackButton)
-            NSLayoutConstraint.activate([
-                pushedBackButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-                pushedBackButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-                pushedBackButton.widthAnchor.constraint(equalToConstant: 40),
-                pushedBackButton.heightAnchor.constraint(equalToConstant: 40),
-            ])
-        }
-
+        if let mapTopBarView { view.bringSubviewToFront(mapTopBarView) }
         // 先用调用方已加载的日记即时成图，再后台拉全量分页替换（不空等）。
         regroupAndGeocode()
         // 开发者模式变化：强制空态 / 报错态 / 加载态（见 handleDevModeChanged）。
@@ -376,7 +365,12 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        applyOpaqueNavigationBar()
+        // N40：藏系统导航栏，只留自有顶栏；进入前显隐存下出页恢复
+        // （push 进详情时 viewWillDisappear 恢复、回页再藏）。
+        if savedNavigationBarHidden == nil {
+            savedNavigationBarHidden = navigationController?.isNavigationBarHidden
+        }
+        navigationController?.setNavigationBarHidden(true, animated: animated)
         let currentViewerId = SessionManager.shared.currentUser?.id
         if currentViewerId != viewerIdAtOpen {
             // 切账号/登录翻转：数据按新账号重算重拉；
@@ -409,6 +403,10 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if let savedNavigationBarHidden {
+            navigationController?.setNavigationBarHidden(savedNavigationBarHidden, animated: animated)
+            self.savedNavigationBarHidden = nil
+        }
         restoreNavigationBarAppearance()
         // 页面退出（pop / dismiss）才取消：在途编码换代，CLGeocoder 取消后
         // 的回调即使到达也凭代次丢弃。进详情不算退出，不取消，返回后重拉
@@ -428,6 +426,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     var savedNavBarStandardAppearance: UINavigationBarAppearance?
     var savedNavBarScrollEdgeAppearance: UINavigationBarAppearance?
     var savedNavBarCompactAppearance: UINavigationBarAppearance?
+    /// N40 统一顶栏与进入前系统导航栏显隐（出页原样恢复）。
+    var mapTopBarView: BearyTopBar?
+    var savedNavigationBarHidden: Bool?
 
     // MARK: - 数据：全量取数走共用入口（上限 10 页防无界；不是轮询）
     // 分页与去重在加载器内；本页只持结果与续拉游标，重拉时 generation +1，
