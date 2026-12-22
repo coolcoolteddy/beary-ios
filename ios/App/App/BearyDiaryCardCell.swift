@@ -586,6 +586,10 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 点按用系统播放器播签名 URL；无 video_key/video_url 时隐藏（见 renderVideo）。
     let videoPlayerView = BearyVideoPlayerView()
 
+    /// 录音日记播放区（视频之后、图片条之前，与详情同序）；此前卡片
+    /// 没接录音条，带录音日记在卡片整区不显示。
+    let voicePlayerView = BearyVoicePlayerView()
+
     let imagesScrollView: UIScrollView = {
         let sv = UIScrollView()
         sv.translatesAutoresizingMaskIntoConstraints = false
@@ -673,7 +677,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 标题已移到头行栈作者行上方（展示审计 G4-10），不在此栈。
     lazy var bodyStack: BearyPassThroughStackView = {
         quoteView.translatesAutoresizingMaskIntoConstraints = false
-        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, imagesScrollView, carouselDotsView, inlineGridView, quoteView, locationStack, tagsScrollView, emoteFlowView])
+        let st = BearyPassThroughStackView(arrangedSubviews: [contentLabel, foldButton, videoPlayerView, voicePlayerView, imagesScrollView, carouselDotsView, inlineGridView, quoteView, locationStack, tagsScrollView, emoteFlowView])
         // 清单 18：中间栈透传回应行扩后热区（只认 emoteFlowView 内钮，其他行不动）。
         st.passThroughRoot = emoteFlowView
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -950,6 +954,9 @@ class BearyDiaryCardCell: UITableViewCell {
         separatorView.isHidden = false
         // 视频复用时停播并清封面，防串位到下一行。
         videoPlayerView.clear()
+        // 录音复用时停播隐藏，防串位到下一行。
+        voicePlayerView.clear()
+        voicePlayerView.shouldPlay = nil
         onImageTapped = nil
         onQuoteSelected = nil
         onEmoteChanged = nil

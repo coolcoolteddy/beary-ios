@@ -314,6 +314,9 @@ final class BearyTimelineCell: UITableViewCell {
     /// 视频日记区（与卡片同序：正文之后、图片条之前第一媒体位）；
     /// 此前时间线根本没接视频，带视频日记在首页整区不显示。
     private let videoPlayerView = BearyVideoPlayerView()
+    /// 录音日记区（视频之后、图片条之前，与详情同序）；此前时间线
+    /// 没接录音条，带录音日记在首页整区不显示。
+    private let voicePlayerView = BearyVoicePlayerView()
     private var thumbsColumnLeading: NSLayoutConstraint?
     private var thumbsColumnTrailing: NSLayoutConstraint?
     private var thumbsBleedLeading: NSLayoutConstraint?
@@ -508,7 +511,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, videoPlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, videoPlayerView, voicePlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -523,6 +526,7 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(14, after: contentLabel)
         // 视频区隐藏时 configure 把其后间距归零（栈会算隐藏行后间距）。
         cardStack.setCustomSpacing(0, after: videoPlayerView)
+        cardStack.setCustomSpacing(0, after: voicePlayerView)
         cardStack.setCustomSpacing(12, after: thumbsPlaceholder)
         cardStack.setCustomSpacing(12, after: carouselDotsView)
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
@@ -801,6 +805,9 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.isHidden = true
         // 视频复用停播清封面，防串位到下一行。
         videoPlayerView.clear()
+        // 录音复用停播隐藏，防串位到下一行。
+        voicePlayerView.clear()
+        voicePlayerView.shouldPlay = nil
         resolvedQuote = nil
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
@@ -837,6 +844,7 @@ final class BearyTimelineCell: UITableViewCell {
         carouselDotsView.accessibilityElementsHidden = false
         inlineGridView.accessibilityElementsHidden = false
         quoteCard.accessibilityElementsHidden = false
+        voicePlayerView.accessibilityElementsHidden = false
         timelineLocationStack.accessibilityElementsHidden = false
         timelineTagsScrollView.accessibilityElementsHidden = false
         // meta 行天气复位（2026-12-11：天气在 meta 行）：图标清图、文案清文、
@@ -1132,6 +1140,12 @@ final class BearyTimelineCell: UITableViewCell {
             videoPlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
         }
         cardStackReference?.setCustomSpacing(videoPlayerView.isHidden ? 0 : 12, after: videoPlayerView)
+        // 录音区：共用渲染（上锁整区清、多选态点按只点选不播放）。
+        bearyRenderVoice(entry: entry, into: voicePlayerView)
+        if !voicePlayerView.isHidden {
+            voicePlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
+        }
+        cardStackReference?.setCustomSpacing(voicePlayerView.isHidden ? 0 : 12, after: voicePlayerView)
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = Array((entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }.prefix(9))
@@ -1423,6 +1437,7 @@ final class BearyTimelineCell: UITableViewCell {
             weatherLabel.accessibilityElementsHidden = true
         }
         thumbsScrollView.accessibilityElementsHidden = locked
+        voicePlayerView.accessibilityElementsHidden = locked
         carouselDotsView.accessibilityElementsHidden = locked
         inlineGridView.accessibilityElementsHidden = locked
         quoteCard.accessibilityElementsHidden = locked

@@ -196,6 +196,8 @@ extension BearyDiaryCardCell {
         bodyStack.setCustomSpacing(14, after: foldButton)
         // 视频→图片条 12（与图片条→定位行同款；视频隐藏时 stack 自动忽略该间距，不留空隙）。
         bodyStack.setCustomSpacing(12, after: videoPlayerView)
+        // 录音→图片条 12（隐藏时 stack 自动忽略，不留空隙）。
+        bodyStack.setCustomSpacing(12, after: voicePlayerView)
         // 图片→定位 12（ChatGPT 间距跟进）：图片条与定位行中间隔着引用卡，
         // 两段相邻间距（图片→引用、引用→定位）各取 12（天气已并进定位行）；
         // 九宫格档时内联网格占图片条的位置，图片区→引用卡同样取 12。
