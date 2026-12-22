@@ -66,7 +66,10 @@ final class BearyPlusBenefitsStore {
     /// 权益清单刷新节流（专家审查 15）：24 小时内不重复拉服务端，
     /// 缓存／内置清单足够展示；过期才后台刷新，失败留旧值。
     private static let refreshTTL: TimeInterval = 24 * 3600
-    private let endpoint = URL(string: "https://teddyhn.com/api/account/plus-benefits")
+    // 端点走 BearyAPI 中央域名（R2-C P1-17），不另写一份硬编码
+    // 域名；拉取走 BearyAPI 专用会话（共享 cookie 存储），与全 App
+    // 网络口径一致。端点本身公开、游客可拉，见 refresh 注释。
+    private let endpoint = BearyAPI.baseURL.appendingPathComponent("api/account/plus-benefits")
 
     /// 当前清单（已按 order 排好，含隐藏项）；初始化时先读缓存。
     private(set) var benefits: [PlusBenefit] = BearyPlusBenefitsStore.defaultBenefits
@@ -100,12 +103,11 @@ final class BearyPlusBenefitsStore {
         // 端点公开不用登录（服务端注释「Plus 页未登录也能看」，已实测
         // 无登录 GET 200）：游客同样拉，admin 改清单游客 Plus 页也跟；
         // 旧注释「端点要登录、游客必 401」与服务端不符，已纠正。
-        guard let endpoint else { return }
         if let at = UserDefaults.standard.object(forKey: cacheAtKey) as? Date,
            Date().timeIntervalSince(at) < Self.refreshTTL { return }
         Task {
             do {
-                let (data, _) = try await URLSession.shared.data(from: endpoint)
+                let (data, _) = try await BearyAPI.shared.session.data(from: endpoint)
                 let decoded = try JSONDecoder().decode(PlusBenefitsResponse.self, from: data)
                 guard decoded.ok != false else { return }
                 let list = Self.normalize(decoded.benefits)
