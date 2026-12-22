@@ -78,10 +78,12 @@ enum BearyDiaryPin {
         currentPinnedEntryIds = ids
     }
 
-    /// 本人判定（isMine 或 authorId == 当前登录用户；游客本地篇
-    /// authorId == -1 且未登录同为本人，与详情页 isAuthor 同口径）。
+    /// 本人判定（单桶口径，与详情页 isAuthor 同口径）：本地桶篇
+    /// authorId == -1 不分登录态都是本人（日记不认账号，登录后
+    /// 不该反被判非本人）；其余认 isMine 或 authorId == 当前用户。
+    /// 读单桶的篇 loadDay 已归一 isMine，旧正号存量篇同样命中。
     static func isOwn(_ entry: Entry) -> Bool {
-        if entry.authorId == SessionManager.localAccountId && SessionManager.shared.currentUser == nil {
+        if entry.authorId == SessionManager.localAccountId {
             return true
         }
         return entry.isMine == true || (entry.authorId != nil && entry.authorId == SessionManager.shared.currentUser?.id)

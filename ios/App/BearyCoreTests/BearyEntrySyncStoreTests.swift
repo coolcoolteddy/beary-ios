@@ -42,6 +42,26 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(loaded?.first?.id, "e1")
     }
 
+    func testLoadDayNormalizesSingleBucketOwnership() {
+        // 单桶归一：存量篇 authorId 旧正号、isMine 旧会话 false，
+        // 读出即本人（详情评论／⋯ 不再被账号判定藏掉）；authorId
+        // 不改，嵌套 quote 的显式 false 不递归归一。
+        var entry = BearySyncTestHelpers.makeEntry(id: "legacy", createdAtMs: 1735689600000)
+        entry.authorId = 424242
+        entry.isMine = false
+        var quote = Quote(localEntry: entry)!
+        quote.id = "quoted"
+        quote.isMine = false
+        entry.quote = quote
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        let loaded = BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertEqual(loaded?.isMine, true)
+        XCTAssertEqual(loaded?.authorId, 424242)
+        XCTAssertEqual(loaded?.quote?.isMine, false)
+    }
+
     func testLoadRecentVisibleEntriesStopsAtLimitAndFilters() {
         // 引用选择页只读最近日文件：凑够 limit 即停，暗格/上锁/自身不进，
         // 结果按 createdAt 倒序截断；无存档回空（空态，不等服务器）。
