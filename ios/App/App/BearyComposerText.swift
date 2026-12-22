@@ -18,15 +18,99 @@ private final class BearyComposerImageAccessibilityElement: UIAccessibilityEleme
     }
 }
 
-/// 正文空态占位 label：点按热区上下各扩 12pt（单行灰字高不足 44pt
-/// 触控下限）、左右各扩 8pt；只扩命中判定，布局与基线对齐不动。
-/// 编辑态 isUserInteractionEnabled=false，扩区不生效。
+/// 正文空态占位 label：只有省略号可点（2026-12-22 Li 定）——点整句
+/// 很容易误填不想用的开头，改成点橙色省略号才填入，点句子其他地方
+/// 穿透到正文 textView 只聚焦、直接打字。命中区按省略号字形矩形算，
+/// 左右各扩 2pt、单行上下各扩 12pt（单行高扩到约 44pt；横向不硬扩 44，
+/// 免得盖住前面的字又变误填，读屏另有整句填入的自定义动作兜底）。
+/// 编辑态 isUserInteractionEnabled=false，本判定不生效。
 final class BearyComposerPlaceholderLabel: UILabel {
     /// VoiceOver 双击激活走同一填入入口（手势识别器不响应无障碍激活）。
     var onActivate: (() -> Bool)?
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -8, dy: -12).contains(point)
+    /// 省略号在 attributedText 里的 UTF-16 区间（setupBodyPlaceholder
+    /// 构建橙色 run 时同批记录，不事后搜字）；空 = 无可点省略号，
+    /// 整块穿透。区间或文案/字号/尺寸一变，命中矩形缓存即失效重算。
+    var ellipsisRanges: [NSRange] = [] {
+        didSet { cachedEllipsisHitRects = nil }
     }
+    override var attributedText: NSAttributedString? {
+        didSet { cachedEllipsisHitRects = nil }
+    }
+    override var font: UIFont! {
+        didSet { cachedEllipsisHitRects = nil }
+    }
+    private var cachedEllipsisHitRects: [CGRect]?
+    private var cachedBoundsSize: CGSize = .zero
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.size != cachedBoundsSize { cachedEllipsisHitRects = nil }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard !ellipsisRanges.isEmpty else { return false }
+        return ellipsisHitRects().contains { $0.contains(point) }
+    }
+
+    /// 省略号命中矩形（label 坐标系）：与绘制同源——同一份
+    /// attributedText、同一 textRect 原点与宽，逐 glyph 取矩形、
+    /// 同行相邻合并后再扩边；双省略号被折行切开时是两个小矩形，
+    /// 不求并集免得横跨整行又变整句可点。结果缓存，point(inside:)
+    /// 高频调用只查表；布局未稳（宽 0）时不缓存、返回空。
+    private func ellipsisHitRects() -> [CGRect] {
+        if let cached = cachedEllipsisHitRects, cachedBoundsSize == bounds.size {
+            return cached
+        }
+        guard bounds.width > 0, let attributed = attributedText, attributed.length > 0 else {
+            return []
+        }
+        let textRect = textRect(forBounds: bounds, limitedToNumberOfLines: numberOfLines)
+        guard textRect.width > 0 else { return [] }
+        let storage = NSTextStorage(attributedString: attributed)
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: textRect.width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.maximumNumberOfLines = numberOfLines
+        container.lineBreakMode = lineBreakMode
+        storage.addLayoutManager(layoutManager)
+        layoutManager.addTextContainer(container)
+        layoutManager.ensureLayout(for: container)
+        var glyphRects: [CGRect] = []
+        for range in ellipsisRanges {
+            let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            for glyphIndex in glyphRange.location..<(glyphRange.location + glyphRange.length) {
+                var rect = layoutManager.boundingRect(
+                    forGlyphRange: NSRange(location: glyphIndex, length: 1), in: container)
+                rect.origin.x += textRect.origin.x
+                rect.origin.y += textRect.origin.y
+                glyphRects.append(rect)
+            }
+        }
+        // 同行（y 接近）且横向相邻的字形矩形先合并，扩边只扩外圈。
+        var merged: [CGRect] = []
+        for rect in glyphRects.sorted(by: { ($0.minY, $0.minX) < ($1.minY, $1.minX) }) {
+            if let last = merged.last,
+               abs(last.minY - rect.minY) < 1,
+               rect.minX - last.maxX < 2 {
+                merged[merged.count - 1] = last.union(rect)
+            } else {
+                merged.append(rect)
+            }
+        }
+        // 多行时上下不扩：字形矩形已是整行高，再扩会盖住相邻行同列
+        // 的字、点那行也误填；单行才扩 12pt 凑约 44pt 高。
+        var lineCount = 0
+        layoutManager.enumerateLineFragments(
+            forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)) { _, _, _, _, _ in
+            lineCount += 1
+        }
+        let verticalExpansion: CGFloat = lineCount > 1 ? 0 : 12
+        let hitRects = merged.map { $0.insetBy(dx: -2, dy: -verticalExpansion) }
+        cachedEllipsisHitRects = hitRects
+        cachedBoundsSize = bounds.size
+        return hitRects
+    }
+
     override func accessibilityActivate() -> Bool {
         onActivate?() ?? false
     }
@@ -344,21 +428,28 @@ extension BearyComposerViewController {
 
     /// 占位搭建：新建且正文为空时 12 句句库随机一句作灰字占位（每次进
     /// 编辑器随机抽、本实例内不变，删空再现还是同一句；无换一句钮）；
-    /// 点灰字整句填入正文（见 emptyPromptTapped），直接打字灰字按
+    /// 只有点橙色省略号才整句填入正文（见 emptyPromptTapped 与
+    /// BearyComposerPlaceholderLabel 命中判定，2026-12-22 Li 定：点整句
+    /// 易误填不想用的开头），点句子其他地方穿透聚焦、直接打字灰字按
     /// updateCountLabel 现行口径淡出、不填入。编辑已有日记不出现随机句，
     /// 保留原占位「写一点，留一点」且不可点。句库文案走 xcstrings
     /// composer.empty_prompt_1...12（中英各 12 句，均以省略号收尾、
     /// 第 8 句双省略号）。
     func setupBodyPlaceholder() {
         placeholderLabel.numberOfLines = 0
+        // 命中矩形按左排算（见 BearyComposerPlaceholderLabel），对齐锁死
+        // 左对齐，不靠外部默认，免得短行省略号横向错位。
+        placeholderLabel.textAlignment = .left
         guard !isEditMode else {
             placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
+            placeholderLabel.ellipsisRanges = []
             placeholderLabel.isUserInteractionEnabled = false
             return
         }
         let keys = (1...12).map { "composer.empty_prompt_\($0)" }
         guard let key = keys.randomElement() else {
             placeholderLabel.text = NSLocalizedString("widget.empty.hint", comment: "")
+            placeholderLabel.ellipsisRanges = []
             placeholderLabel.isUserInteractionEnabled = false
             return
         }
@@ -380,14 +471,19 @@ extension BearyComposerViewController {
         )
         let nsPrompt = prompt as NSString
         var searchRange = NSRange(location: 0, length: nsPrompt.length)
+        var ellipsisRanges: [NSRange] = []
         while searchRange.length > 0 {
             let found = nsPrompt.range(of: "…", options: [], range: searchRange)
             if found.location == NSNotFound { break }
             attributed.addAttribute(.foregroundColor, value: BearyColors.deepOrangeText, range: found)
+            ellipsisRanges.append(found)
             let next = found.location + found.length
             searchRange = NSRange(location: next, length: nsPrompt.length - next)
         }
         placeholderLabel.attributedText = attributed
+        // 只有省略号可点填入：命中区间与橙色 run 同批记录（第 8 句
+        // 中间与句尾两处都可点，填入后光标仍停第一处）。
+        placeholderLabel.ellipsisRanges = ellipsisRanges
         placeholderLabel.isUserInteractionEnabled = true
         // 占位句不再与正文框双停：读屏隐藏，填入改挂正文框自定义动作。
         placeholderLabel.isAccessibilityElement = false
@@ -407,7 +503,7 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 点灰字整句填入：只在新建且正文为空时生效；insertText 走正常输入
+    /// 点省略号整句填入：只在新建且正文为空时生效；insertText 走正常输入
     /// 通道（textViewDidChange 照常刷发布态/草稿/高度），随后光标移到
     /// 第一处省略号位置（尾句即句尾）。键盘未起时先聚焦再填入。
     @objc func emptyPromptTapped() {

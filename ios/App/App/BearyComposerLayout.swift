@@ -616,7 +616,7 @@ extension BearyComposerViewController {
         // 占位灰走统一 gray token（旧 alpha(gray,0.7) 浅色仅约 3.0:1，
         // 不达 17pt 以下文字 4.5:1；2026-12-15 灰字统一）。
         placeholderLabel.textColor = BearyColors.gray
-        // 正文空态随机句（2026-12-19 Li 定）：新建随机一句、点灰字填入，
+        // 正文空态随机句（2026-12-19 Li 定）：新建随机一句、点省略号填入，
         // 编辑已有日记保留原占位；搭建与填入见 BearyComposerText.setupBodyPlaceholder。
         setupBodyPlaceholder()
         textView.translatesAutoresizingMaskIntoConstraints = false
