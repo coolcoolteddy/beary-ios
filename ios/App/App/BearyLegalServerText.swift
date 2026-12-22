@@ -59,11 +59,18 @@ enum BearyLegalServerText {
     }
 
     /// 取走待提示的重大变更说明（取后即清，只弹一次）；无则 nil。
+    /// 两种语言的键一并清（R2-C P1-19）：notice 按拉取时语言分桶
+    /// 存，期间切语言后旧语言键无人消费会永久残留；优先返回当前
+    /// 语言那条，只有旧语言那条时也返回它（重大变更仍须提示一次）。
     static func consumeChangeNotice(for doc: Doc) -> String? {
         let defaults = UserDefaults.standard
-        let notice = defaults.string(forKey: noticeKey(for: doc))
-        if notice != nil {
-            defaults.removeObject(forKey: noticeKey(for: doc))
+        var notice: String?
+        for language in [lang, lang == "zh" ? "en" : "zh"] {
+            let key = noticeKey(for: doc, language: language)
+            if notice == nil {
+                notice = defaults.string(forKey: key)
+            }
+            defaults.removeObject(forKey: key)
         }
         return notice
     }

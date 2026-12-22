@@ -152,6 +152,8 @@ enum BearySystemSheet {
     /// （BearyMotion.animated(true)）。presented 守卫仍归调用方。
     /// 整页不做悬浮留边（2026-12-13 悬浮圆角只管底部弹窗），保持原样。
     static func presentPageSheet(_ sheet: UIViewController, from presenter: UIViewController) {
+        sheet.loadViewIfNeeded()
+        sheet.view.accessibilityViewIsModal = true
         sheet.modalPresentationStyle = .pageSheet
         presenter.present(sheet, animated: BearyMotion.animated(true), completion: nil)
     }
@@ -171,6 +173,10 @@ enum BearySystemSheet {
         // 自己的 view.backgroundColor = .clear 先跑、本方法后跑，以这里为准。
         sheet.loadViewIfNeeded()
         sheet.view.backgroundColor = BearyColors.sheetBackground
+        // 读屏模态捕获在中央呈现口统一声明（R2-C P1-04）：各底 sheet
+        // 经 present/configure 到这里，不逐文件重复；悬浮背板安装时
+        // 亦会再声明一次，背板未装上（container 为空）时本处兜底。
+        sheet.view.accessibilityViewIsModal = true
         installAccessibilityFocusHandoff(for: sheet, presenter: sheet.presentingViewController)
         sheet.modalPresentationStyle = .pageSheet
         guard let spc = sheet.sheetPresentationController else { return }
