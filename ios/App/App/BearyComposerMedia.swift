@@ -362,6 +362,7 @@ extension BearyComposerViewController {
     /// 主线程只收结果）；非 HEVC/H.264／无视频轨等失败直接 toast，
     /// 不静默截断或转码。源 tmp 文件处理完即删。
     func handleVideoFile(url: URL) {
+        videoPickGeneration += 1
         guard videoItem == nil else {
             try? FileManager.default.removeItem(at: url)
             return
@@ -444,51 +445,93 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 压缩产物落盘（草稿图片目录，见 BearyDraftImageStore.saveDiaryVideo）
-    /// 后建视频项、起上传；落盘失败按保存失败处理。
+    /// 压缩产物落盘（草稿图片目录，整文件拷、不读进内存）后建
+    /// 视频项。落盘与封面解码走后台（专家07 M-07-02：此前主线程
+    /// Data(contentsOf:) 读整段 mp4 再原子写，插入大视频卡 UI）；
+    /// 回主线程凭选视频代次认领，过期结果删文件丢弃。
     func finishPickedVideo(compressed: BearyCompressedVideo) {
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-        guard let mp4Data = try? Data(contentsOf: compressed.fileURL), !mp4Data.isEmpty,
-              let saved = BearyDraftImageStore.saveDiaryVideo(data: mp4Data, posterData: compressed.posterData, forAccount: accountId),
-              let posterImage = UIImage(data: compressed.posterData) else {
+        let generation = videoPickGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
+                sourceURL: compressed.fileURL, posterData: compressed.posterData,
+                fileExtension: "mp4", forAccount: accountId)
             try? FileManager.default.removeItem(at: compressed.fileURL)
-            showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
-            return
+            let posterImage = saved.flatMap { _ in Self.decodedPosterImage(compressed.posterData) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, generation == self.videoPickGeneration,
+                      self.videoItem == nil, let saved = saved,
+                      let posterImage = posterImage else {
+                    if let saved = saved {
+                        BearyDraftImageStore.deleteDiaryVideo(
+                            videoFile: saved.videoFile, posterFile: saved.posterFile,
+                            accountId: accountId)
+                    }
+                    if self != nil, generation == self?.videoPickGeneration,
+                       self?.videoItem == nil {
+                        self?.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                    }
+                    return
+                }
+                let item = self.createVideoItem(
+                    duration: Int(compressed.duration.rounded()), width: compressed.width, height: compressed.height,
+                    posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
+                    serverKey: nil, posterKey: nil, uploading: true, failed: false)
+                self.setVideoItem(item)
+                self.startVideoUpload(for: item)
+                self.scheduleDraftSave()
+                self.updatePublishState()
+            }
         }
-        try? FileManager.default.removeItem(at: compressed.fileURL)
-        let item = createVideoItem(
-            duration: Int(compressed.duration.rounded()), width: compressed.width, height: compressed.height,
-            posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
-            serverKey: nil, posterKey: nil, uploading: true, failed: false)
-        setVideoItem(item)
-        startVideoUpload(for: item)
-        scheduleDraftSave()
-        updatePublishState()
     }
 
-    /// 原图产物落盘（草稿图片目录，整文件拷、不读进内存）后建视频项、
-    /// 闲置待保存／发布；落盘失败按保存失败处理。直通 tmp 文件与源 tmp 文件
-    /// 处理完即删。
+    /// 封面解码（后台调用）：preparingThumbnail 同步解码并缩到
+    /// 行内显示尺寸两倍（84pt×3 再留裁切余量），回主线程只贴图不再解码。
+    private static func decodedPosterImage(_ posterData: Data) -> UIImage? {
+        guard let image = UIImage(data: posterData) else { return nil }
+        return image.preparingThumbnail(of: CGSize(width: 504, height: 504)) ?? image
+    }
+
+    /// 原图产物落盘（草稿图片目录，整文件拷、不读进内存）后建
+    /// 视频项、闲置待保存／发布。落盘与封面解码走后台（同
+    /// finishPickedVideo）；直通 tmp 文件与源 tmp 文件处理完即删，
+    /// 回主线程凭代次认领，过期结果删文件丢弃。
     func finishPickedOriginalVideo(original: BearyOriginalVideo, sourceURL: URL) {
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-        defer {
+        let generation = videoPickGeneration
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
+                sourceURL: original.fileURL, posterData: original.posterData,
+                fileExtension: original.fileExtension, forAccount: accountId)
             try? FileManager.default.removeItem(at: original.fileURL)
             try? FileManager.default.removeItem(at: sourceURL)
+            let posterImage = saved.flatMap { _ in Self.decodedPosterImage(original.posterData) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, generation == self.videoPickGeneration,
+                      self.videoItem == nil, let saved = saved,
+                      let posterImage = posterImage else {
+                    if let saved = saved {
+                        BearyDraftImageStore.deleteDiaryVideo(
+                            videoFile: saved.videoFile, posterFile: saved.posterFile,
+                            accountId: accountId)
+                    }
+                    if self != nil, generation == self?.videoPickGeneration,
+                       self?.videoItem == nil {
+                        self?.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
+                    }
+                    return
+                }
+                let item = self.createVideoItem(
+                    duration: Int(original.duration.rounded()), width: original.width, height: original.height,
+                    posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
+                    serverKey: nil, posterKey: nil, uploading: true, failed: false,
+                    isOriginal: true, fileSize: original.fileSize, mimeType: original.mimeType)
+                self.setVideoItem(item)
+                self.startVideoUpload(for: item)
+                self.scheduleDraftSave()
+                self.updatePublishState()
+            }
         }
-        guard let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(sourceURL: original.fileURL, posterData: original.posterData, fileExtension: original.fileExtension, forAccount: accountId),
-              let posterImage = UIImage(data: original.posterData) else {
-            showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
-            return
-        }
-        let item = createVideoItem(
-            duration: Int(original.duration.rounded()), width: original.width, height: original.height,
-            posterImage: posterImage, localFile: saved.videoFile, posterFile: saved.posterFile,
-            serverKey: nil, posterKey: nil, uploading: true, failed: false,
-            isOriginal: true, fileSize: original.fileSize, mimeType: original.mimeType)
-        setVideoItem(item)
-        startVideoUpload(for: item)
-        scheduleDraftSave()
-        updatePublishState()
     }
 
     /// 视频错误 → toast 文案（key 见 composer.video.*，agent 拟、非 Li 定版）。
@@ -715,6 +758,7 @@ extension BearyComposerViewController {
     /// 删视频：取消在途上传、删本地 mp4 与封面、行撤下、重存草稿。
     /// 服务端孤 key 残留与图片同款已知可接受项，不调服务端删。
     func removeVideoItem() {
+        videoPickGeneration += 1
         guard let item = videoItem else { return }
         // 编辑态移除即记下（setupEditContent 二次回填不再加回原视频）。
         if isEditMode {
