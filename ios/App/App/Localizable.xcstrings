@@ -508,4 +508,8 @@
 "settings.search.keywords.sync":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"icloud lan sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"iCloud 局域网 同步"}}}},
 "settings.search.keywords.theme":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"dark light appearance night"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"深色 浅色 外观 夜间"}}}},
 "settings.search.no_results":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"No matching setting"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"没有找到这个设置"}}}},
-"settings.search.placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search Settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索设置"}}}}},"version":"1.0"}
+"settings.search.placeholder":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Search Settings"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"搜索设置"}}}},
+"settings.editor.first_line_indent":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"First-line indent"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"首行缩进"}}}},
+"settings.editor.preview":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keep your days here.\nWrite it down, and it grows."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"今天把日子留在这里。\n写下来，就慢慢长出来了。"}}}},
+"settings.editor.smart_calc":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Smart calculations"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"智能算法"}}}},
+"settings.editor.title":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Editor"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"编辑器"}}}}},"version":"1.0"}

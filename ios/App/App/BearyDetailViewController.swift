@@ -304,6 +304,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
     let bodyLabel = BearyAnnotationBodyTextView()
+    /// 智能算法汇总（2026-12-22）：正文下方一行派生结果，关时隐藏。
+    let smartCalcLabel: UILabel = {
+        let lb = UILabel()
+        lb.numberOfLines = 0
+        lb.isHidden = true
+        return lb
+    }()
     /// 批注手绘线覆盖层（盖正文、扩进页边距、不挡触摸）。
     let annotationLineOverlay = BearyAnnotationLineView()
     /// 选字点「批注」后待发送的锚点；发送或放弃即清。

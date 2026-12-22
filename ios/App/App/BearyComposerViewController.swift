@@ -1294,7 +1294,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let bookButton = BearyHit44Button(type: .custom)
     /// 本次写的日记归属的本 id；nil＝未分类，只活在本次编辑器会话里，退出即忘。
     /// 编辑模式初值是原篇当前归属（restoreLastUsedBook 填）。
-    var selectedBookId: String?
+    var selectedBookId: String? {
+        didSet {
+            guard isViewLoaded, oldValue != selectedBookId else { return }
+            // 只标脏不排保存：恢复承接不触发落盘，用户改本后退出保存/
+            // 下一次输入保存都会带上新 bookId。
+            editorEditVersion += 1
+        }
+    }
     /// 编辑模式用户亲手改过归属（选本/未分类/新建本）：保存成功后才落
     /// assign，没改过不重打归属时间戳、不盖对端并发改动；脏判定同认它。
     var bookSelectionChanged = false
@@ -1354,6 +1361,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let accountingWriteLabel = UILabel()
     var accountingRefreshTimer: Timer?
     var accountingCurrentSummary: BearyAccountingSummary?
+    /// 智能算法条（2026-12-22）：与记账横幅同住 transientBarStack，
+    /// 点按展开逐条明细；关时整条隐藏不解析。
+    let smartCalcBar = BearyActivateView()
+    let smartCalcLabel = UILabel()
+    var smartCalcExpanded = false
+    var smartCalcItems: [BearySmartCalcItem] = []
+    /// 自动保存安静化＋5 秒上限：首次变脏时刻、慢保存才显形的工作项。
+    var draftFirstDirtyAt: Date?
+    var draftSavingShowWorkItem: DispatchWorkItem?
+    var draftStatusHideWorkItem: DispatchWorkItem?
+    var draftSavingShown = false
+    /// 草稿同步共同基线（恢复时承接，保存时原样带回）。
+    var draftSyncBaseUpdatedAt: TimeInterval?
     let imageUndoLabel = UILabel()
     let imageUndoButton = BearyHit44Button(type: .system)
     // 状态行：草稿状态
@@ -1448,6 +1468,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildImageUndoBar()
         buildTagHashBar()
         buildAccountingBar()
+        buildSmartCalcBar()
         buildToolbarRow()
         buildStatusRow()
         buildQuoteSection()

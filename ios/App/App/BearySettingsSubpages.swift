@@ -630,3 +630,62 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
         }
     }
 }
+
+// MARK: - 编辑器设置（2026-12-22 Li 定：首行缩进＋智能算法，默认关）
+
+final class BearyEditorSettingsViewController: BearySettingsSubpageViewController {
+    private let previewLabel = UILabel()
+
+    init() {
+        super.init(title: NSLocalizedString("settings.editor.title", comment: ""))
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        previewLabel.numberOfLines = 0
+        previewLabel.font = BearyDynamicType.diaryBodyFont()
+        previewLabel.adjustsFontForContentSizeCategory = true
+        previewLabel.textColor = BearyColors.ink
+        refreshPreview()
+        let previewCard = makeGroupCard(title: nil, rows: [previewLabel])
+        let indentRow = BearySettingsUI.makeSwitchRow(
+            title: NSLocalizedString("settings.editor.first_line_indent", comment: ""),
+            detail: nil, isOn: BearyEditorPrefs.firstLineIndent,
+            target: self, action: #selector(indentSwitchChanged(_:))).row
+        let smartRow = BearySettingsUI.makeSwitchRow(
+            title: NSLocalizedString("settings.editor.smart_calc", comment: ""),
+            detail: nil, isOn: BearyEditorPrefs.smartCalc,
+            target: self, action: #selector(smartSwitchChanged(_:))).row
+        let group = makeGroupCard(title: NSLocalizedString("settings.editor.title", comment: ""),
+                                  rows: [indentRow, smartRow])
+        contentStack.addArrangedSubview(previewCard)
+        contentStack.addArrangedSubview(group)
+    }
+
+    private func refreshPreview() {
+        var text = NSLocalizedString("settings.editor.preview", comment: "")
+        if BearyEditorPrefs.smartCalc {
+            text += "\n" + BearySmartCalc.summarize("5km + 500m\n(18+6)*2").map { $0.summary }.joined(separator: " · ")
+        }
+        let attr = NSMutableAttributedString(string: text, attributes: [
+            .font: previewLabel.font as Any,
+            .foregroundColor: BearyColors.ink,
+        ])
+        BearyEditorPrefs.applyFirstLineIndent(attr, font: previewLabel.font)
+        previewLabel.attributedText = attr
+    }
+
+    @objc private func indentSwitchChanged(_ sender: UISwitch) {
+        BearyEditorPrefs.setFirstLineIndent(sender.isOn)
+        refreshPreview()
+    }
+
+    @objc private func smartSwitchChanged(_ sender: UISwitch) {
+        BearyEditorPrefs.setSmartCalc(sender.isOn)
+        refreshPreview()
+    }
+}
