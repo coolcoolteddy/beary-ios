@@ -792,11 +792,21 @@ enum BearyMarkdownExport {
                     guard let input = try? FileHandle(forReadingFrom: fileURL) else { return false }
                     var written: UInt64 = 0
                     var ok = true
-                    while true {
-                        let chunk = input.readData(ofLength: 1024 * 1024)
-                        if chunk.isEmpty { break }
-                        if !write(chunk) { ok = false; break }
-                        written += UInt64(chunk.count)
+                    var done = false
+                    while !done {
+                        // 每块一个 autoreleasepool（R3 审计 18-M01）：
+                        // 大文件逐块读写的临时 Data 不攒到整包结束。
+                        autoreleasepool {
+                            let chunk = input.readData(ofLength: 1024 * 1024)
+                            if chunk.isEmpty {
+                                done = true
+                            } else if !write(chunk) {
+                                ok = false
+                                done = true
+                            } else {
+                                written += UInt64(chunk.count)
+                            }
+                        }
                     }
                     try? input.close()
                     // 写出字节数与预先测得不一致（文件在导出中被改／删）
@@ -874,11 +884,17 @@ enum BearyMarkdownExport {
             defer { try? input.close() }
             var crc: UInt32 = 0xFFFFFFFF
             var size: UInt64 = 0
-            while true {
-                let chunk = input.readData(ofLength: 1024 * 1024)
-                if chunk.isEmpty { break }
-                crc = chunk.withUnsafeBytes { crc32Update(crc, bytes: $0) }
-                size += UInt64(chunk.count)
+            var done = false
+            while !done {
+                autoreleasepool {
+                    let chunk = input.readData(ofLength: 1024 * 1024)
+                    if chunk.isEmpty {
+                        done = true
+                    } else {
+                        crc = chunk.withUnsafeBytes { crc32Update(crc, bytes: $0) }
+                        size += UInt64(chunk.count)
+                    }
+                }
             }
             return (crc ^ 0xFFFFFFFF, size)
         }

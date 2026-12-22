@@ -65,9 +65,12 @@ enum BearyDisabledFeature: String {
 final class BearyForceUpdateCenter {
     static let shared = BearyForceUpdateCenter()
 
-    /// 上架前默认回落公开 TestFlight（商店页未上架，点了是死胡同）；
-    /// 上架当天切回商店页。服务端 config 有 update_url 时仍以服务端为准。
-    static let defaultUpdateURL = "https://testflight.apple.com/join/CWkN8XuW"
+    /// 默认回落公开下载链接：商店安装给商店页、其余给公开
+    /// TestFlight（渠道自切换，见 BearyDistributionChannel）；
+    /// 服务端 config 有 update_url 时仍以服务端为准。
+    static var defaultUpdateURL: String {
+        BearyDistributionChannel.currentPublicAppURLString
+    }
 
     private let minBuildKey = "beary_appconfig_min_build"
     private let latestBuildKey = "beary_appconfig_latest_build"
