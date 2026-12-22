@@ -288,6 +288,31 @@ enum BearyCorners {
     static let groupedCard: CGFloat = 16
 }
 
+/// 间距 token（视觉清单 Grok 项 1.1）：页面只引用 token，不再写散落数字。
+/// xs 组内间距 / sm 相关间距 / md 卡片内边距 / lg 页边距 / xxl 组间距 / xxxl 大间距（2026-12-15 Li 定删 20 档：页边距归 lg、组间距归 xxl）。
+/// 按钮内边距（图标-文字间距 6、横向内边距 12、chip 内边距、宽横向内边距 16）
+/// 同收本枚举，不另立 BearySpacing。原在 BearyNativeCommon.swift，
+/// R3-23 P3-01 移入本文件（双 target 共用，与 BearyCorners 同因）。
+enum BearySpace {
+    static let xs: CGFloat = 4
+    static let sm: CGFloat = 8
+    static let md: CGFloat = 12
+    static let lg: CGFloat = 16
+    static let xxl: CGFloat = 24
+    static let xxxl: CGFloat = 32
+    /// 卡内边距 14（设置卡／反馈卡／撤销条等卡内四边主流值）：语义内边距，
+    /// 不进通用间距档，新页面间距仍走 xs~xxxl。
+    static let cardInset: CGFloat = 14
+    /// 紧凑内边距 10（toast／气泡／小卡上下内边距主流值）：语义同 cardInset。
+    static let compactInset: CGFloat = 10
+    /// 紧贴间距 6（骨架行间／小元素贴边主流值）：语义同 cardInset。
+    static let tightGap: CGFloat = 6
+    static let iconTextGap: CGFloat = 6
+    static let pillHorizontalInset: CGFloat = 12
+    static let chipInsets = UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12) // beary-lint: allow
+    static let wideHorizontalInset: CGFloat = 16
+}
+
 /// 分割线视图唯一工厂（收口第 6 项）：divider 色＋dividerHeight 粗细
 /// 一处定，手搭 UIView＋backgroundColor＋粗细约束三件套全收进来；
 /// 缩进／位置／显隐仍归各页（左缩 49 的行间线由调用方约束决定）。

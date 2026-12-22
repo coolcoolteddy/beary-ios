@@ -70,29 +70,9 @@ enum BearyCameraPermission {
 
 // 动态色 token 见 BearyColors.swift（App 与 BearyCoreTests 双 target 共用，只依赖 UIKit）。
 
-/// 间距 token（视觉清单 Grok 项 1.1）：页面只引用 token，不再写散落数字。
-/// xs 组内间距 / sm 相关间距 / md 卡片内边距 / lg 页边距 / xxl 组间距 / xxxl 大间距（2026-12-15 Li 定删 20 档：页边距归 lg、组间距归 xxl）。
-/// 按钮内边距（图标-文字间距 6、横向内边距 12、chip 内边距、宽横向内边距 16）
-/// 同收本枚举，不另立 BearySpacing。
-enum BearySpace {
-    static let xs: CGFloat = 4
-    static let sm: CGFloat = 8
-    static let md: CGFloat = 12
-    static let lg: CGFloat = 16
-    static let xxl: CGFloat = 24
-    static let xxxl: CGFloat = 32
-    /// 卡内边距 14（设置卡／反馈卡／撤销条等卡内四边主流值）：语义内边距，
-    /// 不进通用间距档，新页面间距仍走 xs~xxxl。
-    static let cardInset: CGFloat = 14
-    /// 紧凑内边距 10（toast／气泡／小卡上下内边距主流值）：语义同 cardInset。
-    static let compactInset: CGFloat = 10
-    /// 紧贴间距 6（骨架行间／小元素贴边主流值）：语义同 cardInset。
-    static let tightGap: CGFloat = 6
-    static let iconTextGap: CGFloat = 6
-    static let pillHorizontalInset: CGFloat = 12
-    static let chipInsets = UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12) // beary-lint: allow
-    static let wideHorizontalInset: CGFloat = 16
-}
+/// 间距唯一档 BearySpace 见 BearyColors.swift（R3-23 P3-01：本文件
+/// 不在 BearyCoreTests target 内，token 须放双 target 共用文件，
+/// 与 BearyCorners 同款处理）。
 
 /// 个人页封面高（第二十四批第 4 项）：个人页（ProfileVC）与编辑资料页
 /// 共用同一值，改一处两处同步；编辑资料页裁剪窗比例按同一高算。
