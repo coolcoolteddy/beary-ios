@@ -143,4 +143,94 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertNotNil(data.range(of: Data("manifest.json".utf8)))
         XCTAssertNotNil(data.range(of: Data("media-bytes".utf8)))
     }
+
+    /// 包级往返（专家14 S-14-01）：data.json（含上锁/置顶/转录
+    /// 字段）＋ media/voice 二进制字节一起进清单校验与 zip，
+    /// 解回逐字节比对；篡改 voice 同尺寸一字节须报 hashMismatch。
+    /// 真 Builder 收集与恢复合并不在测试 target，本测只卡包格式层。
+    func testPackageFilesVerifyAndZipRoundTripBytes() throws {
+        let dataJSON = Data(
+            "{\"diaries\":[{\"id\":\"e1\",\"face_locked\":1,\"pinned\":1,\"transcript_text\":\"hello\"}]}".utf8)
+        let mediaBytes = Data([0xFF, 0xD8, 0x00, 0x10, 0xFF, 0xD9])
+        let voiceBytes = Data([0x00, 0x01, 0x02, 0xFF, 0xFE, 0x00])
+        let payloads: [(String, Data)] = [
+            ("data.json", dataJSON),
+            ("media/0001", mediaBytes),
+            ("voice/0001", voiceBytes),
+        ]
+        var filesOnDisk: [String: URL] = [:]
+        var records: [BearyBackupPackage.FileRecord] = []
+        for (name, bytes) in payloads {
+            let url = tempDir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try bytes.write(to: url)
+            filesOnDisk[name] = url
+            records.append(BearyBackupPackage.FileRecord(
+                path: name, bytes: Int64(bytes.count),
+                sha256: BearyBackupPackage.sha256(data: bytes)))
+        }
+        XCTAssertNil(BearyBackupPackage.verify(
+            manifest: manifest(files: records), filesOnDisk: filesOnDisk))
+
+        // 篡改 voice 一字节（同尺寸）：哈希校验须拦下。
+        var tampered = voiceBytes
+        tampered[0] = 0x7F
+        try tampered.write(to: filesOnDisk["voice/0001"]!)
+        XCTAssertEqual(
+            BearyBackupPackage.verify(
+                manifest: manifest(files: records), filesOnDisk: filesOnDisk),
+            .hashMismatch("voice/0001"))
+        try voiceBytes.write(to: filesOnDisk["voice/0001"]!)
+
+        // zip 写出后按本地头逐条解回，字节与原文一致。
+        let zipURL = tempDir.appendingPathComponent("roundtrip.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(
+            files: payloads.map { (name: $0.0, source: .data($0.1)) }, to: zipURL))
+        let extracted = Self.extractStoredZip(try Data(contentsOf: zipURL))
+        XCTAssertEqual(extracted.count, payloads.count)
+        for (name, bytes) in payloads {
+            XCTAssertEqual(extracted[name], bytes, name)
+        }
+        // data.json 解回后字段仍在（上锁/置顶/转录不丢）。
+        let decoded = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(extracted["data.json"]))
+                as? [String: Any])
+        let diary = try XCTUnwrap(
+            (decoded["diaries"] as? [[String: Any]])?.first)
+        XCTAssertEqual(diary["face_locked"] as? Int, 1)
+        XCTAssertEqual(diary["pinned"] as? Int, 1)
+        XCTAssertEqual(diary["transcript_text"] as? String, "hello")
+    }
+
+    /// 解析 STORED zip 本地头，取回每条目字节（测试专用，
+    /// 只认本包 writeZip 的无压缩格式）。
+    private static func extractStoredZip(_ data: Data) -> [String: Data] {
+        var result: [String: Data] = [:]
+        var offset = 0
+        func u16(_ at: Int) -> Int {
+            Int(data[at]) | (Int(data[at + 1]) << 8)
+        }
+        func u32(_ at: Int) -> Int {
+            Int(data[at]) | (Int(data[at + 1]) << 8)
+                | (Int(data[at + 2]) << 16) | (Int(data[at + 3]) << 24)
+        }
+        while offset + 30 <= data.count,
+              data[offset] == 0x50, data[offset + 1] == 0x4B,
+              data[offset + 2] == 0x03, data[offset + 3] == 0x04 {
+            let size = u32(offset + 18)
+            let nameLength = u16(offset + 26)
+            let extraLength = u16(offset + 28)
+            let nameStart = offset + 30
+            let dataStart = nameStart + nameLength + extraLength
+            guard dataStart + size <= data.count,
+                  let name = String(
+                    data: data[nameStart..<(nameStart + nameLength)],
+                    encoding: .utf8)
+            else { break }
+            result[name] = data[dataStart..<(dataStart + size)]
+            offset = dataStart + size
+        }
+        return result
+    }
 }

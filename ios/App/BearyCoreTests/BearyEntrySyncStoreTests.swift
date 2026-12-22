@@ -142,6 +142,69 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(result.skippedCount, 1)
     }
 
+    /// 按篇时区分组（专家14 S-14-03）：同一绝对时刻在不同
+    /// tzName 下归不同日；DST 跳时/回拨不偏日；非法/空时区
+    /// 回落 Asia/Shanghai（BearyBeijingDay.timeZone 口径）。
+    /// 时间戳均为绝对毫秒，不依赖测试机时区。
+    func testGroupByDayUsesEntryTimeZoneAndDST() {
+        func entry(_ id: String, _ ms: Int, _ tz: String?) -> Entry {
+            var e = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms)
+            e.tzName = tz
+            return e
+        }
+        // 2026-01-01 05:30 UTC：纽约 00:30（1月1日），上海 13:30（1月1日）；
+        // 2026-01-01 02:00 UTC：纽约 2025-12-31 21:00，上海 2026-01-01 10:00。
+        let sameMs = 1767232800000
+        var result = BearyEntrySyncStore.groupByDay([
+            entry("ny", sameMs, "America/New_York"),
+            entry("sh", sameMs, "Asia/Shanghai"),
+        ])
+        XCTAssertEqual(result.grouped["2025-12-31"]?.map({ $0.id }), ["ny"])
+        XCTAssertEqual(result.grouped["2026-01-01"]?.map({ $0.id }), ["sh"])
+
+        // 春季跳时 2026-03-08：01:30 EST 与 03:30 EDT 同归 3月8日。
+        result = BearyEntrySyncStore.groupByDay([
+            entry("before-gap", 1772951400000, "America/New_York"),
+            entry("after-gap", 1772955000000, "America/New_York"),
+        ])
+        XCTAssertEqual(
+            Set(result.grouped["2026-03-08"]?.map({ $0.id }) ?? []),
+            ["before-gap", "after-gap"])
+        XCTAssertEqual(result.grouped.keys.count, 1)
+
+        // 秋季回拨 2026-11-01：两个 01:30（EDT/EST）同归 11月1日，
+        // 绝对顺序不影响分组。
+        result = BearyEntrySyncStore.groupByDay([
+            entry("first-0130", 1793511000000, "America/New_York"),
+            entry("second-0130", 1793514600000, "America/New_York"),
+        ])
+        XCTAssertEqual(
+            Set(result.grouped["2026-11-01"]?.map({ $0.id }) ?? []),
+            ["first-0130", "second-0130"])
+        XCTAssertEqual(result.grouped.keys.count, 1)
+
+        // 非法/空/缺失时区回落上海：同 sameMs 归 2026-01-01。
+        result = BearyEntrySyncStore.groupByDay([
+            entry("bad", sameMs, "Not/AZone"),
+            entry("empty", sameMs, ""),
+            entry("nil", sameMs, nil),
+        ])
+        XCTAssertEqual(
+            Set(result.grouped["2026-01-01"]?.map({ $0.id }) ?? []),
+            ["bad", "empty", "nil"])
+
+        // 闰日跨时区：2024-02-29 15:30 UTC 上海已 23:30（2月29日），
+        // 2024-02-29 16:30 UTC 上海 3月1日 00:30、纽约仍 2月29日 11:30。
+        result = BearyEntrySyncStore.groupByDay([
+            entry("leap-sh", 1709220600000, "Asia/Shanghai"),
+            entry("mar-sh", 1709224200000, "Asia/Shanghai"),
+            entry("leap-ny", 1709224200000, "America/New_York"),
+        ])
+        XCTAssertEqual(result.grouped["2024-02-29"]?.compactMap({ $0.id }).sorted(),
+                       ["leap-ny", "leap-sh"])
+        XCTAssertEqual(result.grouped["2024-03-01"]?.map({ $0.id }), ["mar-sh"])
+    }
+
     // MARK: - 部分归档可读（离线搜索部分态）
 
     /// 帮手：不经 saveDay 直接写一日文件（绕开标记计数维护，专造
