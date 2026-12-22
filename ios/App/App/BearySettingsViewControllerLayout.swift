@@ -141,6 +141,10 @@ extension BearySettingsViewController {
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
         scrollView.showsVerticalScrollIndicator = false
+        // 搜索下拉露出：代理只做松手吸附；内容不满一屏（iPad）时
+        // 也能下拉，故 alwaysBounceVertical。
+        scrollView.delegate = self
+        scrollView.alwaysBounceVertical = true
         // 设置页底补画面（2026-11-29）：滚动容器贴边到底，不留安全区黑带——
         // contentInsetAdjustmentBehavior = .never，否则系统会自动在底部补 34pt
         // 安全区 inset，内容滚到底仍停在安全区顶、黑带还在。顶部不受影响：
@@ -620,6 +624,21 @@ extension BearySettingsViewController {
         return wrap
     }
 
+    /// 搜索默认藏起：以 Plus 卡顶边为界算隐藏偏移（搜索框高随
+    /// Dynamic Type 变，不写死数值）；首次布局把偏移设到 Plus
+    /// 贴顶（留 md 顶距，与无搜索时一致），搜索框整只在视口
+    /// 上方。下拉 1:1 露出，无显隐跳变；之后只更新吸附界，
+    /// 不再改偏移（子页返回、loading 收起走锚点保位）。
+    func applySettingsSearchHiddenOffset() {
+        guard scrollView.bounds.height > 0, plusWrap.superview != nil else { return }
+        let target = contentStack.frame.minY + plusWrap.frame.minY - BearySpace.md
+        guard target > 0 else { return }
+        settingsSearchHiddenOffset = target
+        guard settingsSearchInitialOffsetApplied == false else { return }
+        settingsSearchInitialOffsetApplied = true
+        scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+    }
+
     /// 搜索索引一条：标题/组/别名都存 key、查询时现本地化（切语言
     /// 不过期）；action 为纯进子页动作（直达），nil 时滚动到
     /// scrollTarget 所在组（开关/危险/分享类不自动执行）。
@@ -732,5 +751,21 @@ extension BearySettingsViewController {
                        options: [.curveEaseOut], animations: {
             target.backgroundColor = .clear
         })
+    }
+}
+
+// MARK: - 搜索下拉吸附
+
+extension BearySettingsViewController: UIScrollViewDelegate {
+    /// 松手时搜索框只露一半最难看：目标偏移落在藏起与全露之间
+    /// 时吸附到近的一端。正在输入/已有查询时不吸附（结果栈在
+    /// 搜索框下，吸附会把结果顶走）。
+    func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
+        guard scrollView === self.scrollView, settingsSearchHiddenOffset > 0 else { return }
+        guard settingsSearchField.isFirstResponder == false,
+              (settingsSearchField.text ?? "").isEmpty else { return }
+        let target = targetContentOffset.pointee.y
+        guard target > 0, target < settingsSearchHiddenOffset else { return }
+        targetContentOffset.pointee.y = target < settingsSearchHiddenOffset / 2 ? 0 : settingsSearchHiddenOffset
     }
 }

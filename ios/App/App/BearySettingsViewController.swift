@@ -138,6 +138,11 @@ final class BearySettingsViewController: UIViewController {
     let settingsSearchResultsStack = UIStackView()
     var settingsSearchMatchedActions: [Selector?] = []
     var settingsSearchMatchedScrollTargets: [UIView?] = []
+    /// 搜索默认藏起（2026-12-22 Li 定）：初始偏移把搜索框推到
+    /// 视口上方，下拉才露出；hiddenOffset 为 Plus 卡贴顶时的偏移，
+    /// 松手吸附用。只在首次布局应用一次，子页返回不重置。
+    var settingsSearchHiddenOffset: CGFloat = 0
+    var settingsSearchInitialOffsetApplied = false
     let loadingView = BearyRefreshIconView()
     // C5：主失败态走统一 BearyStateView（旧 failureWrap/failureLabel/文字重试钮退役；
     // 标题“加载失败”＋紧凑描边“重试”钮，动作仍是 loadAll；“请”字随旧文案并入动作）。
@@ -296,6 +301,7 @@ final class BearySettingsViewController: UIViewController {
         super.viewDidLayoutSubviews()
         updateColumnWidth()
         applySettingsLayoutGuard()
+        applySettingsSearchHiddenOffset()
     }
 
     /// 视觉批：设置页渐进披露的一组折叠（规范 §3：点按展开，展开动效走
