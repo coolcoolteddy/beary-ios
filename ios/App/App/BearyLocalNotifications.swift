@@ -211,11 +211,14 @@ final class BearyLocalNotifications: NSObject {
     /// 在 refreshAll 的授权回调里跑：授权状态现成，跑完再读开关；只跑一次（标记键防重复）。
     private func runLegacyDefaultMigrationIfNeeded(authorizationStatus: UNAuthorizationStatus) {
         guard !UserDefaults.standard.bool(forKey: Self.legacyDefaultMigrationDoneKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.legacyDefaultMigrationDoneKey)
+        // 标记只在判定成立后写：未授权/未弹首篇卡时不消耗迁移，
+        // 后续授权再跑（R3-04 F4）；写入走记账，与 setEnabled 同口径跨设备一致。
         guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
         guard UserDefaults.standard.bool(forKey: Self.firstEntryPromptShownKey) else { return }
+        UserDefaults.standard.set(true, forKey: Self.legacyDefaultMigrationDoneKey)
         for kind in Kind.allCases where UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
             UserDefaults.standard.set(true, forKey: kind.defaultsKey)
+            BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
         }
     }
 
@@ -529,9 +532,9 @@ final class BearyLocalNotifications: NSObject {
         }
         let now = Date()
         let nowMs = Int(now.timeIntervalSince1970 * 1000)
-        let calendar = BearyBeijingDay.calendar
-        // 21:00 写日记提醒与 9:00 那年今日按设备本地时间排；
-        // 过去的自己送达仍按北京时间（送达日按北京时间算），仍用 calendar。
+        // 四类触发墙钟全按设备本地时间排（21:00/9:00 设备时间定版）；
+        // 留话送达日是日期、9:00 按设备本地（R3-04 F1：触发分量时区
+        // 钉北京会让跨时区旅行后未打开 App 期间按北京墙钟响）。
         let localCalendar = Calendar.current
         // 存档读盘失败则本轮不重算（保留已排提醒，下次重算补上）；
         // 主线 loadAllEntries 自 #1069 起返回可选（读盘失败为 nil）。
@@ -626,7 +629,7 @@ final class BearyLocalNotifications: NSObject {
         if enabled[.pastSelfDelivery] == true {
             for message in messages {
                 guard message.revokedAtMs == nil,
-                      let fireDate = Self.dateOf(dayKey: message.deliverOn, hour: Self.morningHour, calendar: calendar),
+                      let fireDate = Self.dateOf(dayKey: message.deliverOn, hour: Self.morningHour, calendar: localCalendar),
                       fireDate > now else { continue }
                 desired.append(DesiredRequest(identifier: Self.pastSelfPrefix + message.id, fireDate: fireDate, body: NSLocalizedString("local_notifications.past_self.body", comment: ""), kind: .pastSelfDelivery, userInfo: ["kind": Kind.pastSelfDelivery.rawValue, "accountId": accountId, "messageId": message.id, "entryId": message.originEntryId]))
             }
@@ -678,27 +681,43 @@ final class BearyLocalNotifications: NSObject {
         // 那年今日错开 0／1／2 分钟，三条都保留、不静默丢弃任何一类。
         let morningOrder: [Kind: Int] = [.trashExpiry: 0, .pastSelfDelivery: 1, .pastDay: 2]
         var seenFireDates: Set<Date> = []
+        var sameKindCount: [String: Int] = [:]
         for index in desired.indices {
             let item = desired[index]
             guard let offset = morningOrder[item.kind], seenFireDates.contains(item.fireDate) || desired.contains(where: { $0.fireDate == item.fireDate && $0.identifier != item.identifier }) else { continue }
-            if offset > 0 {
-                desired[index].fireDate = item.fireDate.addingTimeInterval(TimeInterval(offset * 60))
+            // 同种类同晨多条（多封留话同日送达）在种类偏移上再按序号
+            // 递增分钟，不再同分钟叠响（R3-04 F3）；序号封顶防跨小时漂移。
+            let slotKey = "\(item.kind.rawValue)-\(item.fireDate.timeIntervalSince1970)"
+            let ordinal = sameKindCount[slotKey, default: 0]
+            sameKindCount[slotKey] = ordinal + 1
+            let totalOffset = offset + min(ordinal, 10)
+            if totalOffset > 0 {
+                desired[index].fireDate = item.fireDate.addingTimeInterval(TimeInterval(totalOffset * 60))
             }
             seenFireDates.insert(item.fireDate)
         }
-        // 四类合计裁剪：按触发时刻取最近 maxPendingRequests 条，
-        // 被裁的远期条目在下轮重算（回前台／后台刷新）时补排。
+        // 四类合计裁剪：30 天内送达的留话保底（情绪承诺不被那年今日
+        // 30 条+回收站挤出窗口，R3-04 F2），其余按触发时刻填满；
+        // 保底本身超限时按时刻取最近，仍守系统 60 条上限。
         if desired.count > Self.maxPendingRequests {
-            desired = Array(desired.sorted { $0.fireDate < $1.fireDate }.prefix(Self.maxPendingRequests))
+            let horizon = now.addingTimeInterval(30 * 24 * 3600)
+            let reserved = desired
+                .filter { $0.kind == .pastSelfDelivery && $0.fireDate <= horizon }
+                .sorted { $0.fireDate < $1.fireDate }
+            let reservedIds = Set(reserved.map(\.identifier))
+            let rest = desired
+                .filter { !reservedIds.contains($0.identifier) }
+                .sorted { $0.fireDate < $1.fireDate }
+            desired = Array((reserved + rest).prefix(Self.maxPendingRequests))
         }
 
         // 第 5 项：差分提交走串行队列，提交前再验代次与账号；旧重算直接丢弃。
-        // fireDate 是绝对时刻，commitDesired 拆分用的日历不改变触发时刻；
-        // 本地／北京的区别只在上面推算 fireDate 时的日历。
+        // fireDate 按设备本地墙钟推算，commitDesired 拆分也用本地日历：
+        // 触发分量带本地时区，跨时区后仍按当地 21:00/9:00 响（R3-04 F1）。
         let desiredSnapshot = desired
         commitQueue.async { [weak self] in
             guard let self = self else { return }
-            self.commitDesired(desiredSnapshot, center: center, accountId: accountId, generation: gen, calendar: calendar)
+            self.commitDesired(desiredSnapshot, center: center, accountId: accountId, generation: gen, calendar: localCalendar)
         }
     }
 
@@ -757,7 +776,9 @@ final class BearyLocalNotifications: NSObject {
         center.getPendingNotificationRequests { [weak self] requests in
             guard let self = self else { return }
             var pending: [String: UNNotificationRequest] = [:]
-            for request in requests where request.identifier.hasPrefix("beary.local.") {
+            // 开发者测试通知不进差分（与 purge 两函数同口径，R3-04 F6）。
+            for request in requests where request.identifier.hasPrefix("beary.local.")
+                && !request.identifier.hasPrefix("beary.local.test-") {
                 pending[request.identifier] = request
             }
             let stale = Set(pending.keys).subtracting(desiredIds)
@@ -821,7 +842,8 @@ final class BearyLocalNotifications: NSObject {
               let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
         let wanted = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
         let existing = trigger.dateComponents
-        return existing.year == wanted.year
+        return existing.timeZone == calendar.timeZone
+            && existing.year == wanted.year
             && existing.month == wanted.month
             && existing.day == wanted.day
             && existing.hour == wanted.hour
