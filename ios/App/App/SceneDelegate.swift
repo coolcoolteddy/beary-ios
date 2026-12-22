@@ -242,12 +242,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     // UNUserNotificationCenterDelegate：前台收到本地通知时显示横幅并播提示音
     //（默认不设 delegate 时前台静默投递）；点按见下方 didReceive 转发。
-    // 例外：正在编辑器里写时，每晚写日记提醒只进通知中心、不弹横幅不响铃，
-    // 不打断写作；其余种类照常横幅＋提示音。
+    // 例外：正在编辑器里写时，四类本地提醒都只进通知中心、不弹横幅
+    // 不响铃，不打断写作（R3-04 F8：晨间三类同晨连响同样打断）。
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let kind = notification.request.content.userInfo["kind"] as? String
-        if kind == BearyLocalNotifications.Kind.dailyReminder.rawValue,
-           findPresentedComposer() != nil {
+        if kind != nil, findPresentedComposer() != nil {
             completionHandler([.list])
             return
         }
