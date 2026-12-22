@@ -221,7 +221,7 @@ struct BearyCalendarDay {
     }
 }
 
-// MARK: - 节日正日标记（Li 2026-12-21 定 C 版：图标居中 24pt＋右下小日期，只标正日）
+// MARK: - 节日正日标记（Li 2026-12-22 改定：只留动态节日表情居中 24pt、去右下小日期，只标正日）
 
 /// 时间线月历／周条节日判定：口径与年报 festivalDefs 同源（16 节日），
 /// 但只取正日一天、不取窗口（春节初一、国庆 10/1、圣诞 12/25 等）；
@@ -369,14 +369,12 @@ enum BearyCalendarFestivalBadge {
 final class BearyCalendarDayButton: UIButton {
     private let numberLabel = UILabel()
     private let markView = BearyCalendarMarkView()
-    /// C 版节日态：图标居中占数字圆、日期缩成右下小字。小日期底晕是
-    /// 页面底色小圆盘，把小字与选中橙圈切开一圈细缝（预览 v1 几何）；
-    /// 图标本体（BearyEmoteView 静态帧）按 key 复用时整只替换。
-    private let festivalDateBackdrop = UIView()
-    private let festivalDateLabel = UILabel()
+    /// 节日态：动态表情居中占数字圆，不再叠右下小日期（Li 2026-12-22
+    /// 改定，推翻 12-21 C 版小日期）；表情本体按 key 复用时整只替换，
+    /// 可见时播、隐藏/AX 档停（减动效由 BearyEmoteView 内部落静态帧）。
     private var festivalBadgeView: BearyEmoteView?
     private var festivalBadgeKey: String?
-    /// 当前格是否走 C 版（有图标且非 AX 档）；configure 与 trait 变化共用。
+    /// 当前格是否走节日表情态（有图标且非 AX 档）；configure 与 trait 变化共用。
     private var showsFestivalCentered = false
     private(set) var dayValue: BearyCalendarDay?
 
@@ -395,26 +393,9 @@ final class BearyCalendarDayButton: UIButton {
         numberLabel.adjustsFontSizeToFitWidth = true
         numberLabel.minimumScaleFactor = 0.7
         markView.translatesAutoresizingMaskIntoConstraints = false
-        festivalDateBackdrop.backgroundColor = BearyColors.bg
-        festivalDateBackdrop.isHidden = true
-        festivalDateBackdrop.isUserInteractionEnabled = false
-        festivalDateBackdrop.isAccessibilityElement = false
-        festivalDateBackdrop.accessibilityElementsHidden = true
-        festivalDateLabel.isOpaque = false
-        festivalDateLabel.textAlignment = .center
-        // 封顶 11：非 AX 大字号档小日期不涨破圆右下几何（底晕压标记行/探邻格）。
-        festivalDateLabel.font = BearyDynamicType.cappedFont(for: UIFont.boldSystemFont(ofSize: 9), maximumPointSize: 11) // beary-lint: allow（C 版小日期 9 定档封顶 11）
-        festivalDateLabel.adjustsFontForContentSizeCategory = true
-        festivalDateLabel.isHidden = true
-        festivalDateLabel.isUserInteractionEnabled = false
-        festivalDateLabel.isAccessibilityElement = false
-        festivalDateLabel.accessibilityElementsHidden = true
-        // 层级：图标在数字 label 之下（选中橙圈压住图标边缘、圈不断），
-        // 小日期底晕与小字在 label 之上（底晕切开橙圈右下，预览口径）。
+        // 层级：表情在数字 label 之下（选中橙圈压住表情边缘、圈不断）。
         addSubview(numberLabel)
         addSubview(markView)
-        addSubview(festivalDateBackdrop)
-        addSubview(festivalDateLabel)
         NSLayoutConstraint.activate([
             numberLabel.topAnchor.constraint(equalTo: topAnchor, constant: 1), // beary-lint: allow
             numberLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -458,46 +439,44 @@ final class BearyCalendarDayButton: UIButton {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        // 大字号 AX 档隐藏图标与小日期、恢复主数字（读屏仍报节日名）：
-        // 重跑 configure 刷全量状态，不留主数字透明/小字残影。
+        // 大字号 AX 档隐藏表情、恢复主数字（读屏仍报节日名）：
+        // 重跑 configure 刷全量状态，不留主数字透明残影。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory,
            let dayValue {
             configure(day: dayValue)
         }
     }
 
-    /// C 版落位（预览 v1 几何按圆径等比）：图标 24pt 居中略上移给小日期
-    /// 让位；小日期中心锚圆心右下 (+11,+11)，底晕随字宽、底边只探圆底
-    /// 下约 1.7pt 且在标记行右侧，不压居中的篇数标记、不探邻格。
-    /// 不动格高与篇数点行。
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // BearyEmoteView 离窗自停、回窗不自起播：回窗强制重排，
+        // layoutFestivalBadge 凭 showsFestivalCentered 决定 play/stop，
+        // 切 tab/导航返回后表情不永久停在暂停帧。
+        if window != nil {
+            setNeedsLayout()
+        } else if festivalBadgeView?.isPlayingNow == true {
+            festivalBadgeView?.stop()
+        }
+    }
+
+    /// 节日表情落位：24pt 正居中数字圆（去小日期后不再上移让位），
+    /// 不动格高与篇数点行。AX 档/离窗时停播，不让明确看不见的格子
+    /// 继续跑 Lottie（祖先隐藏/滚出屏与全仓动态表情同口径，不在此
+    /// 单独钩）；play() 对已在播是空操作，layout 反复调用不会重播。
     private func layoutFestivalBadge() {
-        guard let badgeView = festivalBadgeView, showsFestivalCentered, bounds.width > 0 else {
+        guard let badgeView = festivalBadgeView, showsFestivalCentered, bounds.width > 0, window != nil else {
             festivalBadgeView?.isHidden = true
-            festivalDateBackdrop.isHidden = true
-            festivalDateLabel.isHidden = true
+            if festivalBadgeView?.isPlayingNow == true { festivalBadgeView?.stop() }
             return
         }
         badgeView.isHidden = false
-        festivalDateBackdrop.isHidden = false
-        festivalDateLabel.isHidden = false
         let circle = numberLabel.frame
         let scale = min(circle.width, circle.height) / 30
         let iconSize = 24 * scale
         badgeView.frame = CGRect(x: circle.midX - iconSize / 2,
-                                 y: circle.midY - iconSize / 2 - 3.3 * scale,
+                                 y: circle.midY - iconSize / 2,
                                  width: iconSize, height: iconSize)
-        let dateSize = festivalDateLabel.sizeThatFits(
-            CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude))
-        let dateCenter = CGPoint(x: circle.midX + 11 * scale, y: circle.midY + 11 * scale)
-        festivalDateLabel.frame = CGRect(x: dateCenter.x - dateSize.width / 2,
-                                         y: dateCenter.y - dateSize.height / 2,
-                                         width: dateSize.width, height: dateSize.height)
-        let backdropSize = CGSize(width: dateSize.width + 3 * scale,
-                                  height: dateSize.height + 1.5 * scale)
-        festivalDateBackdrop.frame = CGRect(x: dateCenter.x - backdropSize.width / 2,
-                                            y: dateCenter.y - backdropSize.height / 2,
-                                            width: backdropSize.width, height: backdropSize.height)
-        festivalDateBackdrop.layer.cornerRadius = backdropSize.height / 2
+        if !badgeView.isPlayingNow { badgeView.play() }
     }
 
     func configure(day: BearyCalendarDay) {
@@ -516,12 +495,11 @@ final class BearyCalendarDayButton: UIButton {
         let festivalNames = festivalBadge?.nameKeys
             .map { NSLocalizedString($0, comment: "") }
             .joined(separator: NSLocalizedString("timeline.calendar.festival_name_separator", comment: ""))
-        updateFestivalBadge(emoteKey: festivalBadge?.emoteKey)
-        // C 版只在有图标且非 AX 档成立；弱项三节/跨月/AX 走正常数字。
+        // 节日表情态只在有图标且非 AX 档成立；弱项三节/跨月/AX 走正常数字。
+        // 先算态再换装：AX 档创建即静态，不先起播再等 layout 停。
         showsFestivalCentered = festivalBadge?.emoteKey != nil
             && !traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        festivalDateLabel.text = String(day.day)
-        festivalDateLabel.font = BearyDynamicType.cappedFont(for: UIFont.boldSystemFont(ofSize: 9), maximumPointSize: 11) // beary-lint: allow（C 版小日期 9 定档封顶 11，字号档变化重算）
+        updateFestivalBadge(emoteKey: festivalBadge?.emoteKey, animated: showsFestivalCentered)
         // F3：格子补网页 aria 口径无障碍文案（空日“无日记”）。
         // P2：跨月占位格文案与视觉一致——视觉侧占位格标记被清（marks=[],
         // 见下）、选中态被 isOffMonth 分支压掉、且 isEnabled=false，
@@ -549,6 +527,7 @@ final class BearyCalendarDayButton: UIButton {
         }
         var dayTraits: UIAccessibilityTraits = [.button]
         if day.isSelected { dayTraits.insert(.selected) }
+        if !day.isEnabled { dayTraits.insert(.notEnabled) }
         accessibilityTraits = dayTraits
         if day.isToday { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.today_suffix", comment: "") }
         if day.isSelected { accessibilityLabel = (accessibilityLabel ?? "") + NSLocalizedString("timeline.calendar.selected_suffix", comment: "") }
@@ -594,28 +573,30 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 15)) // beary-lint: allow（日历日期 15 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
         }
-        // C 版收尾：小日期继承上面算出的状态色（选中/今天橙、禁用灰、
-        // 普通墨），主数字只留选中橙圈、文字透明；非 C 版全量复位，
-        // 复用与 AX 切换不留残影。
-        festivalDateLabel.textColor = numberLabel.textColor
+        // 节日表情态收尾：主数字只留选中橙圈、文字透明（日期只在读屏
+        // 文案里报）；非节日态全量复位，复用与 AX 切换不留残影。
         if showsFestivalCentered {
             numberLabel.textColor = .clear
         }
+        // 禁用节日（未来/空日）表情降透明度保留不可点提示（小日期灰色
+        // 状态提示随删小日期消失）；今天即使空日也满色。今天未选中无
+        // 橙字提示是「只留表情」的直接结果，不另加与选中圈撞义的标记。
+        festivalBadgeView?.alpha = (day.isEnabled || day.isToday) ? 1 : 0.45
         setNeedsLayout()
     }
-    /// 图标视图按 key 换装：同 key 复用不动，异 key 整只替换
-    /// （静态帧不播动画，减动效天然一致）；无图标摘掉不留残影。
-    private func updateFestivalBadge(emoteKey: String?) {
+    /// 表情视图按 key 换装：同 key 复用不动，异 key 整只替换为动态
+    /// 表情（减动效时 BearyEmoteView 内部只落静态完成帧）；无图标
+    /// 摘掉并停播，不留残影也不留看不见的动画。
+    private func updateFestivalBadge(emoteKey: String?, animated: Bool) {
         if festivalBadgeKey == emoteKey {
             return
         }
         festivalBadgeKey = emoteKey
-        festivalDateBackdrop.isHidden = true
-        festivalDateLabel.isHidden = true
+        if festivalBadgeView?.isPlayingNow == true { festivalBadgeView?.stop() }
         festivalBadgeView?.removeFromSuperview()
         festivalBadgeView = nil
         if let emoteKey {
-            let badgeView = BearyEmoteView(key: emoteKey, animated: false)
+            let badgeView = BearyEmoteView(key: emoteKey, animated: animated)
             badgeView.isUserInteractionEnabled = false
             badgeView.isAccessibilityElement = false
             badgeView.accessibilityElementsHidden = true
