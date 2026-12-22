@@ -194,7 +194,6 @@ final class BearySettingsViewController: UIViewController {
     var languageRowButton: UIButton?
     var themeRowButton: UIButton?
     var imageLayoutRowButton: UIButton?
-    var syncRowButton: UIButton?
     var plusEntryRowButton: UIButton?
     /// 个性化卡行尾文案（主题子页返回后 viewWillAppear 刷新，见 refreshPersonalizeRowDetails）。
     var themeDetailLabel: UILabel?
@@ -222,9 +221,6 @@ final class BearySettingsViewController: UIViewController {
     let exportRowButton = UIButton(type: .custom)
     let deleteRowButton = UIButton(type: .custom)
 
-    /// 同步状态行尾文案（存储与数据组，见 refreshSyncStatusRow）：四态＋
-    /// 上次同步时间＋待同步天数，状态变迁广播与进页时刷新。
-    let syncStatusDetailLabel = UILabel()
     /// 真备份导出（D25）：本地收集打包，不走服务端。
     var isBackingUp = false
     /// Markdown 导出（存储与数据组）：只读本地落盘，不走登录、不走服务端。
@@ -241,9 +237,6 @@ final class BearySettingsViewController: UIViewController {
     var storageDetailLabel: UILabel?
     /// 上传画质行尾文案（选择框选完当场刷新）。
     var uploadQualityDetailLabel: UILabel?
-    /// 同步状态行已读到的上次整合同步时间（两腿都 complete 时较晚的
-    /// updatedAt；离开已同步态即清掉，下次进已同步态重读）。
-    var syncStatusLastSyncDate: Date?
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -262,12 +255,6 @@ final class BearySettingsViewController: UIViewController {
         // 用户变化广播到达时补刷账号卡（登录／退出／/me 刷新改名改头像
         // 都走这里；直接刷新路径见 refreshAccountCard）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
-        // 同步状态行：状态变迁（同步中／已同步／失败）与发布后补拉待办
-        // 变迁（待同步天数）都实时跟进行尾文案，不弹提示。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidChange, object: nil)
-        // 游客轮次只发组合态发布广播，同步行靠它跟进游客态。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearySyncStateDidPublish, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handleSyncStateChanged), name: .bearyPendingRefetchDidChange, object: nil)
     }
 
     deinit {
@@ -282,7 +269,6 @@ final class BearySettingsViewController: UIViewController {
         refreshGeneralRowDetails()
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
-        refreshSyncStatusRow()
         // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
         // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不
         // 重发，刚买完（门已 Plus、详情还没到期日）照常 force。

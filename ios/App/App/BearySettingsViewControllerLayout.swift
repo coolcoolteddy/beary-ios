@@ -314,21 +314,13 @@ extension BearySettingsViewController {
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
-    /// 数据与同步卡（2026-12-15 五组版）：同步（行尾当前路＋状态，
-    /// 点进同步子页）／存储空间（行尾用量）／导入与导出（选择框直达，
+    /// 数据与同步卡（2026-12-15 五组版）：同步（点进同步子页）／存储空间（行尾用量）／导入与导出（选择框直达，
     /// 行尾显进度）／清除本机数据；修复数据收进存储子页。
     /// 图片画质／自动播放实况是媒体偏好，2026-12-21 起挪出本卡、
     /// 在其下单独成「媒体」组（行／动作／存储键不变）。
     func buildStorageDataSection() {
-        let syncStatusDetail = syncStatusDetailLabel
-        syncStatusDetail.font = BearyDynamicType.buttonRegularFont()
-        syncStatusDetail.adjustsFontForContentSizeCategory = true
-        syncStatusDetail.textColor = BearyColors.gray
-        syncStatusDetail.numberOfLines = 0
-        syncStatusDetail.textAlignment = .right
-        let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), detailLabel: syncStatusDetail, iconName: "icon_refresh", showChevron: true)
+        let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), iconName: "icon_refresh", showChevron: true)
         let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
-        syncRowButton = syncButton
         let storageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         storageDetailLabel = storageDetail
         let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), detailLabel: storageDetail, iconName: "icon_device", showChevron: true)
@@ -428,89 +420,12 @@ extension BearySettingsViewController {
         presentSettingsPage(vc)
     }
 
-    /// 同步行点按：进同步子页（当前路＋状态详情＋各路设置都在页内）。
+    /// 同步行点按：进同步子页（各路设置都在页内）。
     @objc func openSyncSettingsPage() {
         let vc = BearySyncSettingsViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
         presentSettingsPage(vc)
-    }
-
-    /// 同步状态行刷新（存储与数据组）：行尾只显当前同步状态，不撒谎——
-    /// 同步中显“正在同步…”，失败显失败腿（日记／回收站），已同步显
-    /// “已同步 · iCloud · 上次同步 …”（有路名时插路名；上次时间后台读盘，
-    /// 读不到只显状态＋路名）；从未同步过显“使用本地内容”。有发布后补拉
-    /// 待办的天数时后缀“N 天待同步”（pendingRefetchDayKeys，本启动的日记
-    /// 同步待办）。触发：进页（viewWillAppear）、状态变迁广播、待办变迁
-    /// 广播、切号。
-    func refreshSyncStatusRow() {
-        let sync = BearyEntrySync.shared
-        let state = sync.displaySyncState
-        let displayAccountId = sync.displayAccountId
-        if state != .synced {
-            syncStatusLastSyncDate = nil
-        }
-        syncStatusDetailLabel.text = syncStatusText(state: state, lastSync: syncStatusLastSyncDate, pendingDays: sync.pendingRefetchDayKeys.count, failedLegs: sync.displayFailedLegTitles, road: sync.currentRoadKind)
-        syncRowButton?.accessibilityValue = syncStatusDetailLabel.text
-        guard state == .synced, syncStatusLastSyncDate == nil else { return }
-        sync.lastCombinedSyncDate { [weak self] lastSync in
-            guard let self = self, let lastSync = lastSync else { return }
-            // 旧回包守卫：回包时账号已变或已离开已同步态即丢弃，
-            // 不覆盖失败／同步中，也不把旧账号时间写到新账号行上。
-            guard BearyEntrySync.shared.displayAccountId == displayAccountId,
-                  BearyEntrySync.shared.displaySyncState == .synced else { return }
-            self.syncStatusLastSyncDate = lastSync
-            self.syncStatusDetailLabel.text = self.syncStatusText(state: .synced, lastSync: lastSync, pendingDays: BearyEntrySync.shared.pendingRefetchDayKeys.count, failedLegs: BearyEntrySync.shared.displayFailedLegTitles, road: BearyEntrySync.shared.currentRoadKind)
-            self.syncRowButton?.accessibilityValue = self.syncStatusDetailLabel.text
-        }
-    }
-
-    /// 同步状态行尾文案（纯组合，不读盘）：状态文案＋（已同步时）路名＋
-    /// 上次同步时间＋（有待办天数时）待同步天数。失败腿为空时只显状态，
-    /// 不拼空腿名；本地路／云端路无路名（只显状态）。
-    func syncStatusText(state: BearySyncState, lastSync: Date?, pendingDays: Int, failedLegs: [String], road: BearySyncTransportKind) -> String {
-        let base: String
-        switch state {
-        case .syncing:
-            base = NSLocalizedString("settings.sync_status.syncing", comment: "")
-        case .failed:
-            let legs = failedLegs.joined(separator: NSLocalizedString("common.parallel_separator", comment: ""))
-            if legs.isEmpty {
-                base = state.displayText
-            } else {
-                base = String(format: NSLocalizedString("settings.sync_status.failed", comment: ""), state.displayText, legs)
-            }
-        case .synced:
-            let roadName: String? = {
-                switch road {
-                case .iCloud: return NSLocalizedString("settings.sync_status.road_icloud", comment: "")
-                case .lan: return NSLocalizedString("settings.sync_status.road_lan", comment: "")
-                default: return nil
-                }
-            }()
-            if let lastSync = lastSync {
-                let time = BearyText.monthDayHourMinuteFormatter.string(from: lastSync)
-                if let roadName {
-                    base = String(format: NSLocalizedString("settings.data_status.diary_last_sync_with_road", comment: ""), state.displayText, roadName, time)
-                } else {
-                    base = String(format: NSLocalizedString("settings.data_status.diary_last_sync", comment: ""), state.displayText, time)
-                }
-            } else if let roadName {
-                base = state.displayText + " · " + roadName
-            } else {
-                base = state.displayText
-            }
-        case .usingLocal:
-            base = state.displayText
-        }
-        guard pendingDays > 0 else { return base }
-        return base + " · " + (NSString.localizedStringWithFormat(NSLocalizedString("settings.sync_status.pending_days", comment: "") as NSString, pendingDays) as String)
-    }
-
-    /// 同步状态变迁／待办变迁广播：行尾状态实时跟进（失败不弹提示，
-    /// 只改行尾文案；重试由点按触发）。
-    @objc func handleSyncStateChanged(_ notification: Notification) {
-        refreshSyncStatusRow()
     }
 
     /// 账号与隐私（2026-12-15 五组版合并）：账号行（点进编辑资料，
