@@ -17,6 +17,12 @@ extension BearyDetailViewController: UIGestureRecognizerDelegate {
         // 评论行左滑只认横向主导：竖向为主时不开始，详情页纵滚照常。
         if gestureRecognizer.name == "commentSwipe",
            let pan = gestureRecognizer as? UIPanGestureRecognizer {
+            // R2 L-04：先看已发生的位移方向（shouldBegin 时速度可能
+            // 还没起来、接近 0 比较不稳），位移为零才回落速度。
+            let translation = pan.translation(in: pan.view)
+            if translation.x != 0 || translation.y != 0 {
+                return abs(translation.x) > abs(translation.y)
+            }
             let velocity = pan.velocity(in: pan.view)
             return abs(velocity.x) > abs(velocity.y)
         }

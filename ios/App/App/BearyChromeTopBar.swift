@@ -1638,6 +1638,8 @@ extension BearyChromeViewController {
             self.topGlass.transform = self.chromeTopBarTransform()
             self.topGlass.alpha = 1 - topProgress
             self.topGlass.isUserInteractionEnabled = topProgress < 0.5
+            // R2 G-28：收起过半与底栏/缝线同拍退读屏树，alpha=0 不自动退树。
+            self.topGlass.accessibilityElementsHidden = topProgress >= 0.5
             let bottomTransform = self.chromeBottomBarTransform()
             let bottomAlpha = 1 - self.chromeHideProgress
             self.bottomTabBar?.transform = bottomTransform
@@ -1649,6 +1651,7 @@ extension BearyChromeViewController {
             self.composeFabButton?.transform = bottomTransform
             self.composeFabButton?.alpha = bottomAlpha
             self.composeFabButton?.isUserInteractionEnabled = self.chromeHideProgress < 0.5
+            self.composeFabButton?.accessibilityElementsHidden = self.chromeHideProgress >= 0.5
             for cap in self.christmasSnowCaps {
                 cap.transform = bottomTransform
                 cap.alpha = bottomAlpha

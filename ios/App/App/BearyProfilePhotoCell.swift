@@ -10,6 +10,8 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         imageViewValue.contentMode = .scaleAspectFill
         imageViewValue.clipsToBounds = true
         imageViewValue.layer.cornerRadius = BearyCorners.single
+        // R2 G-08：用户照片不随 Smart Invert 反色（时间线/灯箱同口径）。
+        imageViewValue.accessibilityIgnoresInvertColors = true
         imageViewValue.backgroundColor = BearyColors.surface2
         return imageViewValue
     }()

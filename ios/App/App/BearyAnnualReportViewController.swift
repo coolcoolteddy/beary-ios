@@ -1824,6 +1824,8 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     private let topBarTitle = UILabel()
     private let topBarCloseButton = BearyGlassButton.navCircle(type: .system)
     private var segRow: AnnualReportPageControlView?
+    /// 本次翻页由进度段 adjustable 发起（其 value 已播报，落定不重复报）。
+    private var pageAnnouncementFromControl = false
     private var segFills: [UIView] = []
     private var currentIndex = 0
     /// 翻页动画的目标页：动画中 currentIndex 仍是出发页，落定才切换；
@@ -2135,10 +2137,13 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         row.accessibilityLabel = NSLocalizedString("annual_report.page_label", comment: "")
         row.onIncrement = { [weak self] in
             guard let self = self else { return }
+            // adjustable 自身会播报新 value，落定播报跳过防双报（封面除外）。
+            self.pageAnnouncementFromControl = true
             self.goToPage(min((self.targetIndex ?? self.currentIndex) + 1, self.pages.count - 1))
         }
         row.onDecrement = { [weak self] in
             guard let self = self else { return }
+            self.pageAnnouncementFromControl = true
             self.goToPage(max((self.targetIndex ?? self.currentIndex) - 1, 0))
         }
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -2298,6 +2303,17 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         currentIndex = clamped
         updateTopBar()
         updatePageAccessibility()
+        // R2 G-27：翻页落定播报页码（复用进度段 value 文案）；回封面时
+        // 进度段随顶栏隐藏，播报是唯一落点确认。焦点不强抢，滑动态势
+        // 翻页的用户焦点仍在原元素附近、由系统按新树落位。
+        let fromControl = pageAnnouncementFromControl
+        pageAnnouncementFromControl = false
+        if UIAccessibility.isVoiceOverRunning, !(fromControl && currentIndex > 0) {
+            UIAccessibility.post(
+                notification: .announcement,
+                argument: String(format: NSLocalizedString("annual_report.page_value", comment: ""),
+                                 currentIndex + 1, pages.count))
+        }
         // 入场已在目标确定时启动；这里不重复启动，避免动画重播一遍。
     }
 

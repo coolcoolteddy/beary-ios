@@ -612,6 +612,9 @@ private final class BearyCenterDialogViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // R2 viewIsModal：overFullScreen 居中弹窗捕获读屏焦点，
+        // 不穿透到底层（底 sheet 由 BearySystemSheet 统一挂，此处补齐）。
+        view.accessibilityViewIsModal = true
         view.backgroundColor = BearyColors.sheetScrim
         let tap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped(_:)))
         tap.delegate = self

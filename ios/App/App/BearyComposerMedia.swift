@@ -60,6 +60,9 @@ extension BearyComposerViewController {
     /// 视频行显隐：有视频项才显示；行高由内容撑起，不另钉高约束。
     func refreshVideoRowVisibility() {
         let shouldShow = videoItem != nil
+        // R2 G-13/G-34：显式归零 customSpacing（contentStack spacing=0，
+        // 现行无残留；写死防日后改栈间距时隐藏行留缝，图片条同口径）。
+        contentStack.setCustomSpacing(0, after: videoRowView)
         guard videoRowView.isHidden == shouldShow else { return }
         BearyMotion.setHidden(!shouldShow, on: videoRowView)
         updateTextViewHeight()
@@ -148,6 +151,7 @@ extension BearyComposerViewController {
             row.addArrangedSubview(removeButton)
             attachmentRowView.addArrangedSubview(row)
         }
+        contentStack.setCustomSpacing(0, after: attachmentRowView)
         BearyMotion.setHidden(attachmentItems.isEmpty, on: attachmentRowView)
         updateTextViewHeight()
         updatePreferredContentSize()
@@ -994,6 +998,7 @@ extension BearyComposerViewController {
     /// 语音行显隐：有录音项才显示；行高由内容撑起，不另钉高约束。
     func refreshVoiceRowVisibility() {
         let shouldShow = voiceItem != nil
+        contentStack.setCustomSpacing(0, after: voiceRowView)
         guard voiceRowView.isHidden == shouldShow else { return }
         BearyMotion.setHidden(!shouldShow, on: voiceRowView)
         updateTextViewHeight()

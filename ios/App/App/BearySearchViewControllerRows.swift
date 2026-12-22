@@ -88,6 +88,7 @@ extension BearySearchViewController {
             thumb.contentMode = .scaleAspectFill
             thumb.clipsToBounds = true
             thumb.layer.cornerRadius = BearyCorners.single
+            thumb.accessibilityIgnoresInvertColors = true
             thumb.layer.masksToBounds = true
             // 搜索首图重试走共享 bearyFeedLoadImage（BearyFeedRetryButton 型）：
             // 视觉一字不动——仍是 24pt icon_refresh、ink 色、无底色、无圆角、
