@@ -165,6 +165,16 @@ enum BearyBackup {
                 completion(.failure(ExportError.empty))
                 return
             }
+            // 本机已暂存文件必进 zip（STORED 原样字节）：可用空间
+            // 连这部分都不够时下载旧图也是白下，开工前先拦。
+            let stagedBytes = stagedFiles.reduce(Int64(0)) {
+                $0 + (FileManager.default.fileSize(at: $1.source) ?? 0)
+            }
+            guard hasDiskSpace(forBytes: stagedBytes) else {
+                cleanup()
+                completion(.failure(ExportError.buildFailed))
+                return
+            }
             fetchMissingMedia { [weak self] in
                 guard let self = self else {
                     completion(.failure(ExportError.buildFailed))
@@ -174,6 +184,19 @@ enum BearyBackup {
                     completion(self.finish())
                 }
             }
+        }
+
+        /// 磁盘预检（专家07 G-07-03）：zip 是 STORED 不压缩，
+        /// 新增占用约等于包内文件总字节＋每条目头开销；可用空间
+        /// 明显不够时提前失败，不做到一半写爆。查不到可用空间
+        /// 时放行（fail-open），写 zip 失败删半成品仍是主防线。
+        private func hasDiskSpace(forBytes required: Int64) -> Bool {
+            guard required > 0,
+                  let available = try? FileManager.default.temporaryDirectory
+                    .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                    .volumeAvailableCapacityForImportantUsage
+            else { return true }
+            return available >= required
         }
 
         private func cleanup() {
@@ -345,11 +368,19 @@ enum BearyBackup {
                 return
             }
             let group = DispatchGroup()
+            // 并发上限（专家07 M-07-01）：图片 Data 驻内存、视频每路
+            // 一个下载会话，全量发起会在大库导出时冲峰值；与 Markdown
+            // 导出同款 4 路信号量。wait 在 exportAll 的后台线程（非
+            // ioQueue、非主线程），signal 在 ioQueue 收尾恰好一次
+            // （成功/失败同走下面两个回调的 ioQueue 块）。
+            let mediaSlots = DispatchSemaphore(value: 4)
             for job in pendingDownloads {
+                mediaSlots.wait()
                 group.enter()
                 if job.isVideo {
                     Self.downloadVideo(url: job.url) { [weak self] fileURL in
                         guard let self = self else {
+                            mediaSlots.signal()
                             group.leave()
                             return
                         }
@@ -361,6 +392,7 @@ enum BearyBackup {
                             } else {
                                 self.missingMedia += 1
                             }
+                            mediaSlots.signal()
                             group.leave()
                         }
                     }
@@ -368,6 +400,7 @@ enum BearyBackup {
                 }
                 BearyImageLoader.shared.loadImageData(url: job.url) { [weak self] result in
                     guard let self = self else {
+                        mediaSlots.signal()
                         group.leave()
                         return
                     }
@@ -379,11 +412,13 @@ enum BearyBackup {
                             if (try? data.write(to: dest, options: .atomic)) != nil {
                                 self.payload.media.append(MediaRef(key: job.key, path: path))
                                 self.stagedFiles.append((name: path, source: dest))
+                                mediaSlots.signal()
                                 group.leave()
                                 return
                             }
                         }
                         self.missingMedia += 1
+                        mediaSlots.signal()
                         group.leave()
                     }
                 }
@@ -595,6 +630,15 @@ enum BearyBackup {
             ]
             for staged in stagedFiles {
                 zipFiles.append((name: staged.name, source: .file(staged.source)))
+            }
+            // 写 zip 前按实测总字节复检（含下载暂存与 data/manifest；
+            // 每条目留 512 字节头与中央目录开销）。
+            let requiredBytes = records.reduce(Int64(0)) { $0 + $1.bytes }
+                + Int64(manifestJSON.count)
+                + Int64(zipFiles.count) * 512
+            guard hasDiskSpace(forBytes: requiredBytes) else {
+                cleanup()
+                return .failure(ExportError.buildFailed)
             }
             let zipURL = Self.zipFileURL()
             guard BearyBackupPackage.writeZip(files: zipFiles, to: zipURL) else {

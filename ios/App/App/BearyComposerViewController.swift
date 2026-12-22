@@ -1011,6 +1011,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见
     /// startVideoUpload），上传中/失败拦截保存（见 didTapPublish）。
     var videoItem: ComposerVideoItem?
+    /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
+    /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
+    var videoPickGeneration = 0
     /// 编辑态用户已移除原篇视频（setupEditContent 二次回填时不再把原视频加回来）。
     var editVideoRemoved = false
     /// 视频行容器（contentStack 内、图片条之后）：无视频时隐藏、不占位。
