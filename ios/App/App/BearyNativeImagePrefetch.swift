@@ -597,9 +597,11 @@ extension UIImageView {
         let loadGeneration = bearyImageLoadGeneration + 1
         bearyImageLoadGeneration = loadGeneration
         // 缓存优先：内存里已有完整图时直接画，不再走 32px 小图；
-        // 磁盘里有原始字节时先同步解 32px 小图当模糊占位（下采样解码，快），
-        // 再走下面完整图刷新。两路都未命中时走原有小图→原图链。
-        // 同步只解 32px 小图，不同步解大图——滚动列表里大图解码不上主线程。
+        // 32px 小图也只同步读内存（首页卡修 2026-12-22：原走
+        // cachedImageIncludingDisk，内存未命中时在主线程同步读原图
+        // 全字节再解码，9 图行就是 9 次主线程读盘）；磁盘小图改走
+        // 下面已有的异步 tinyTask 后台解，首帧留固定尺寸空框、
+        // 小图毫秒级跟上，模糊到清晰的观感不变。
         if let full = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: downsampleToWidth) {
             self.image = full
             self.bearyImageFullLoaded = true
@@ -608,7 +610,7 @@ extension UIImageView {
             self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
-        if let tiny = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 32) {
+        if let tiny = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: 32) {
             self.image = tiny
             self.bearyShownImageKind = .thumbnail
             onSuccess?(tiny)

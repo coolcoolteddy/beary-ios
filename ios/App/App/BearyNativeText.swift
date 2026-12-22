@@ -692,6 +692,12 @@ enum BearyText {
     /// 的记号正则相同。
     /// 写日记页与卡片共用本实现（作曲侧私有副本已删）。
     static func isEmojiOnlyBodyText(_ plain: String) -> Bool {
+        // 性能快路：无记号且明显超长（3 个最复杂表情序列也远不到此长）
+        // 必非仅表情，跳过整篇正则替换＋过滤。时间线估高/configure 每行
+        // 多次调用，长正文逐行整篇扫描是首页滚动固定税。
+        if plain.utf16.count > 96, !plain.contains("[mood:"), !plain.contains("[gif:") {
+            return false
+        }
         let replaced: String
         if let regex = inlineTokenRegex {
             let ns = plain as NSString
@@ -733,6 +739,11 @@ enum BearyText {
     static func inlineAttributedText(from plain: String, font: UIFont, color: UIColor, paragraphStyle: NSParagraphStyle?, dark: Bool, gifImageKeys: [String]? = nil, gifFirstFrames: [String: UIImage]? = nil) -> NSAttributedString {
         var attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         if let paragraphStyle = paragraphStyle { attrs[.paragraphStyle] = paragraphStyle }
+        // 性能快路：无记号前缀必无匹配，跳过整篇正则扫描（绝大多数日记
+        // 无记号，时间线每行标题＋正文各扫一遍是滚动固定税）。
+        guard plain.contains("[mood:") || plain.contains("[gif:") else {
+            return NSAttributedString(string: plain, attributes: attrs)
+        }
         guard let regex = inlineTokenRegex else {
             return NSAttributedString(string: plain, attributes: attrs)
         }

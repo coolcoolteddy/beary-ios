@@ -1149,20 +1149,46 @@ extension BearyDiaryCardCell: UIScrollViewDelegate {
 // 其余按约束与 updateDiaryStackSpacing 的对照表逐项累加。引用卡/回应行等
 // 可变行取固定近似值，估算允许几十 pt 的误差，目标是把误差从 200pt 级
 // 降下来，不是逐像素复刻。
+/// 正文估高缓存：estimatedHeightForRowAt 在滚动/reload 时对同一行反复
+/// 调用，无缓存时每回全文 boundingRect 排版，是首页滚动固定税。
+/// 键含正文哈希＋宽＋行距口径＋字号；正文改了哈希即变，不串篇。
+private let bearyEstimatedTextHeightCache: NSCache<NSString, NSNumber> = {
+    let cache = NSCache<NSString, NSNumber>()
+    cache.countLimit = 1024
+    return cache
+}()
+
 extension BearyDiaryCardCell {
+
+    private static func cachedEstimatedTextHeight(
+        _ text: String, width: CGFloat, spacingKey: String, font: UIFont,
+        measure: () -> CGFloat
+    ) -> CGFloat {
+        var hasher = Hasher()
+        hasher.combine(text)
+        let key = "\(hasher.finalize())|\(text.utf16.count)|\(Int(width.rounded()))|\(spacingKey)|\(font.fontName)|\(font.pointSize)" as NSString
+        if let hit = bearyEstimatedTextHeightCache.object(forKey: key) {
+            return CGFloat(truncating: hit)
+        }
+        let height = measure()
+        bearyEstimatedTextHeightCache.setObject(NSNumber(value: Double(height)), forKey: key)
+        return height
+    }
 
     /// 正文纯文本高度：与 attributedBody 同款字体 + 行高倍数，只量文字本身，
     /// 不含心情缀尾附件（附件只占末行尾部，可忽略）。
     /// font 为 nil 时按 diaryBodyFont（17）量；时间线行走下面 lineSpacing 口径变体（与正文统一口径同 pitch）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineHeightMultiple: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
+        let resolvedFont = font ?? BearyDynamicType.diaryBodyFont()
+        return cachedEstimatedTextHeight(text, width: width, spacingKey: "m\(lineHeightMultiple)", font: resolvedFont) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = lineHeightMultiple
         paragraph.lineBreakMode = .byCharWrapping
         // L-02：与显示段落同口径（标点避头尾）。
         paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: text, attributes: [
-            .font: font ?? BearyDynamicType.diaryBodyFont(),
+            .font: resolvedFont,
             .paragraphStyle: paragraph,
         ])
         return attr.boundingRect(
@@ -1170,6 +1196,7 @@ extension BearyDiaryCardCell {
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).height
+        }
     }
 
     /// 正文纯文本高度（lineSpacing 口径）：与上面 lineHeightMultiple 版同款，
@@ -1177,13 +1204,15 @@ extension BearyDiaryCardCell {
     /// （行距 pitch 与正文统一口径同值，首行顶不垫空白）。
     static func estimatedTextHeight(_ text: String, width: CGFloat, lineSpacing: CGFloat, font: UIFont? = nil) -> CGFloat {
         guard !text.isEmpty, width > 0 else { return 0 }
+        let resolvedFont = font ?? BearyDynamicType.diaryBodyFont()
+        return cachedEstimatedTextHeight(text, width: width, spacingKey: "s\(lineSpacing)", font: resolvedFont) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = lineSpacing
         paragraph.lineBreakMode = .byCharWrapping
         // L-02：与显示段落同口径（标点避头尾）。
         paragraph.lineBreakStrategy = .pushOut
         let attr = NSAttributedString(string: text, attributes: [
-            .font: font ?? BearyDynamicType.diaryBodyFont(),
+            .font: resolvedFont,
             .paragraphStyle: paragraph,
         ])
         return attr.boundingRect(
@@ -1191,6 +1220,7 @@ extension BearyDiaryCardCell {
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             context: nil
         ).height
+        }
     }
 
     /// 单行高（与 measuredFoldOverflow 同款 "X" 量法，供折叠 6 行封顶用）。

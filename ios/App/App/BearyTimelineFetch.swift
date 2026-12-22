@@ -754,6 +754,12 @@ extension BearyTimelineViewController {
         }
         let knownIds = Set(timelineEntries.compactMap { $0.id })
         let nextPageSeq = timelineFirstPageSeq
+        // 首页卡修（2026-12-22）：本地分页落表走插行 diff（与服务器页
+        // applyTimelineNextPage 同口径），不再整表 reloadData——可见行
+        // 全部重配/重测高/图片 Lottie 重建正是滚动中一顿的来源。
+        // 本地篇本就在桶里，不需要 applyTimelineNextPage 尾部的
+        // mergeLocalOnlyIntoTimeline 全桶合并，故只借 diff 落表一段。
+        let oldSections = currentSections()
         dayDiskReadQueue.async { [weak self] in
             let local = self?.retiredLocalEntries(userId: userId) ?? []
             let older = local.filter { entry in
@@ -774,7 +780,18 @@ extension BearyTimelineViewController {
                 strongSelf.timelinePageFailed = false
                 strongSelf.timelinePageFailureCount = 0
                 strongSelf.timelinePageRetryNotBefore = nil
-                strongSelf.tableView.reloadData()
+                if let diff = strongSelf.appendedPageDiff(oldSections: oldSections),
+                   strongSelf.tableView.window != nil {
+                    strongSelf.staggerInsertOrder.removeAll()
+                    strongSelf.staggerInsertFirstLoad = false
+                    strongSelf.staggerQueueGeneration = strongSelf.staggerGeneration
+                    strongSelf.tableView.performBatchUpdates({
+                        if !diff.sections.isEmpty { strongSelf.tableView.insertSections(diff.sections, with: .none) }
+                        if !diff.rows.isEmpty { strongSelf.tableView.insertRows(at: diff.rows, with: .none) }
+                    }, completion: nil)
+                } else {
+                    strongSelf.tableView.reloadData()
+                }
                 strongSelf.updateChrome()
             }
         }
