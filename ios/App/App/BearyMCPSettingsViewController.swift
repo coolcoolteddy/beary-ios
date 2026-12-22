@@ -164,6 +164,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     deleteButton.accessibilityIdentifier = String(id)
                 }
                 deleteButton.addTarget(self, action: #selector(deleteTapped(_:)), for: .touchUpInside)
+                // 长名字／详情不得把删除钮挤出卡外（同复制行口径）。
+                deleteButton.setContentCompressionResistancePriority(.required, for: .horizontal)
                 deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
                 let row = UIStackView(arrangedSubviews: [textStack, bearySettingsRowSpacer(), deleteButton])
                 row.translatesAutoresizingMaskIntoConstraints = false

@@ -523,11 +523,14 @@ enum BearySettingsUI {
 
     // MARK: - 复制行（审查批3条56，MCP 两处逐字重复收口）
 
-    /// 文本＋复制钮行（MCP 接口地址／新 key 现行几何原样）。
+    /// 文本＋复制钮行（MCP 接口地址／新 key）。
+    /// 长无空格串（新 key）须按字断行、复制钮抗压缩拉满：两者默认同档
+    /// 时求解器压钮保标签，钮被挤到卡右缘只露残字（2026-12-22 真机）。
     static func makeCopyRow(text: String, target: Any?, action: Selector) -> UIStackView {
-        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
+        let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0, lineBreakMode: .byCharWrapping)
         label.text = text
         let copyButton = BearyHit44Button(type: .system)
+        copyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         copyButton.setTitle(NSLocalizedString("common.copy", comment: ""), for: .normal)
         copyButton.setTitleColor(BearyColors.ink, for: .normal)
         copyButton.titleLabel?.font = BearyDynamicType.secondaryFont()
