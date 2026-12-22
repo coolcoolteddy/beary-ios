@@ -4,7 +4,7 @@
 //
 //  Plus 权益清单（服务端可配置）：标题／说明／图标／顺序／显隐由 admin 改，
 //  App 读 GET /api/account/plus-benefits；有缓存先画缓存、后台再刷新；
-//  没网／没拿到配置时用内置默认（14 项全量）兜底。价格与 Plus 门判断不在此。
+//  没网／没拿到配置时用内置默认（15 项全量）兜底。价格与 Plus 门判断不在此。
 //  （2026-11-30：Plus 页权益清单 admin 可配置）
 //
 
@@ -36,16 +36,16 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 
     static func group(for id: String) -> BearyPlusBenefitGroup {
-        // 按定版 14 项映射（2026-12-20 加自定义图标／中号、大号小组件；
-        // 2026-12-21 删「优先内测」——无资格机制，宣称不存在）：
-        // 写日记 6／封面与外观 3／回顾与保障 5；
+        // 按定版 15 项映射（2026-12-20 加自定义图标／中号、大号小组件；
+        // 2026-12-22 Li 定恢复「优先内测」，服务端清单已恢复 15 项）：
+        // 写日记 6／封面与外观 3／回顾与保障 6；
         // 旧 id（upload／grid／calendar）已不在清单里，不再占映射。
         switch id {
         case "video_size", "pin", "tags", "diary_books", "mcp", "transcribe":
             return .diary
         case "image", "privacy_shield", "app_icon":
             return .cover
-        case "chart", "trash", "snapshot_retention", "support", "widget":
+        case "chart", "trash", "beta", "snapshot_retention", "support", "widget":
             return .review
         default:
             return .review
@@ -53,17 +53,16 @@ enum BearyPlusBenefitGroup: String, CaseIterable {
     }
 }
 
-/// Plus 权益清单 store：内置 14 项默认；启动读缓存、后台拉服务端刷新。
+/// Plus 权益清单 store：内置 15 项默认；启动读缓存、后台拉服务端刷新。
 final class BearyPlusBenefitsStore {
     static let shared = BearyPlusBenefitsStore()
     /// 服务端刷新落地后发；Plus 页重建权益区。
     static let didUpdateNotification = Notification.Name("BearyPlusBenefitsDidUpdate")
 
-    // v2（2026-12-20 补 15 项）：换 key 让旧 13 项缓存失效，升级后立即显
-    // 内置清单并重新拉服务端，不等 24h 节流过期。缓存里的旧 beta 项由
-    // normalize 滤掉，不必再换 key。
-    private let cacheKey = "beary_plus_benefits_cache_v2"
-    private let cacheAtKey = "beary_plus_benefits_cache_at_v2"
+    // v3（2026-12-22 恢复「优先内测」）：换 key 让旧 14 项缓存失效，升级后
+    // 立即显内置 15 项并重新拉服务端，不等 24h 节流过期。
+    private let cacheKey = "beary_plus_benefits_cache_v3"
+    private let cacheAtKey = "beary_plus_benefits_cache_at_v3"
     /// 权益清单刷新节流（专家审查 15）：24 小时内不重复拉服务端，
     /// 缓存／内置清单足够展示；过期才后台刷新，失败留旧值。
     private static let refreshTTL: TimeInterval = 24 * 3600
@@ -136,9 +135,6 @@ final class BearyPlusBenefitsStore {
                   let icon = item.icon.nonBlank else { continue }
             // 上锁／暗格永久免费（2026-12-21 Li 定）：服务端清单误加 lock/vault 类 id 也滤掉。
             guard !BearyPlusGateLogic.isFreeForeverBenefitID(id) else { continue }
-            // 「优先内测」已删（2026-12-21）：无内测资格机制，服务端
-            // 存量配置／本地缓存里残留的 beta 项一律滤掉，不回流展示。
-            guard id != "beta" else { continue }
             out.append(PlusBenefit(id: id, title: title, desc: desc, icon: icon, order: item.order, visible: item.visible))
         }
         return out.sorted { $0.order < $1.order }
@@ -165,9 +161,9 @@ private struct PlusBenefitsResponse: Decodable {
 }
 
 extension BearyPlusBenefitsStore {
-    /// 内置默认＝定版 14 项（2026-12-20 加自定义图标／中号、大号小组件，
+    /// 内置默认＝定版 15 项（2026-12-20 加自定义图标／中号、大号小组件，
     /// order 14/15 只进展开页；paywall 前 6 项 3×2 不变；order 8 的
-    /// 「优先内测」2026-12-21 删除，序号留空不重排，免服务端配置错位）。
+    /// 「优先内测」2026-12-22 恢复，与服务端清单同序同文案）。
     /// 文案走 xcstrings；
     /// 服务端配置若仍是旧顺序／旧文案，须同步到这份定版后下发。
     static let defaultBenefits: [PlusBenefit] = [
@@ -178,6 +174,7 @@ extension BearyPlusBenefitsStore {
         PlusBenefit(id: "chart", title: NSLocalizedString("plus.benefit.chart", comment: ""), desc: NSLocalizedString("plus.benefit.chart_desc", comment: ""), icon: "icon_chart", order: 5, visible: true),
         PlusBenefit(id: "tags", title: NSLocalizedString("plus.benefit.tags", comment: ""), desc: NSLocalizedString("plus.benefit.tags_desc", comment: ""), icon: "icon_tag", order: 6, visible: true),
         PlusBenefit(id: "trash", title: NSLocalizedString("plus.benefit.trash", comment: ""), desc: NSLocalizedString("plus.benefit.trash_desc", comment: ""), icon: "icon_trash", order: 7, visible: true),
+        PlusBenefit(id: "beta", title: NSLocalizedString("plus.benefit.beta", comment: ""), desc: NSLocalizedString("plus.benefit.beta_desc", comment: ""), icon: "icon_bolt", order: 8, visible: true),
         PlusBenefit(id: "snapshot_retention", title: NSLocalizedString("plus.benefit.snapshot_retention", comment: ""), desc: NSLocalizedString("plus.benefit.snapshot_retention_desc", comment: ""), icon: "icon_history", order: 9, visible: true),
         PlusBenefit(id: "diary_books", title: NSLocalizedString("plus.benefit.diary_books", comment: ""), desc: NSLocalizedString("plus.benefit.diary_books_desc", comment: ""), icon: "icon_diary", order: 10, visible: true),
         PlusBenefit(id: "mcp", title: NSLocalizedString("plus.benefit.mcp", comment: ""), desc: NSLocalizedString("plus.benefit.mcp_desc", comment: ""), icon: "icon_key", order: 11, visible: true),
