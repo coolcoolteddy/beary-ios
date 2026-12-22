@@ -655,14 +655,35 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
     /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
+    /// 上次覆盖层刷新时标题/正文是否带记号：无记号的普通日记
+    /// layoutSubviews 每轮不再走四覆盖层全文扫描（首页卡修
+    /// 2026-12-22）；从带记号切到无记号时清一次残留。
+    private var gifOverlaysHadTokens = false
+
     private func refreshGIFOverlays() {
         if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
             bodyGIFOverlay.clear()
             titleGIFOverlay.clear()
             bodyMoodOverlay.clear()
             titleMoodOverlay.clear()
+            gifOverlaysHadTokens = false
             return
         }
+        let titleText = currentEntry?.title ?? ""
+        let bodyText = currentEntry?.content ?? ""
+        let hasTokens = titleText.contains("[mood:") || titleText.contains("[gif:")
+            || bodyText.contains("[mood:") || bodyText.contains("[gif:")
+        guard hasTokens else {
+            if gifOverlaysHadTokens {
+                bodyGIFOverlay.clear()
+                titleGIFOverlay.clear()
+                bodyMoodOverlay.clear()
+                titleMoodOverlay.clear()
+                gifOverlaysHadTokens = false
+            }
+            return
+        }
+        gifOverlaysHadTokens = true
         let keys = currentEntry?.images ?? []
         bodyGIFOverlay.attach(
             to: contentLabel,
@@ -1081,12 +1102,13 @@ final class BearyTimelineCell: UITableViewCell {
         // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
         // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
+        let body = entry.content ?? ""
+        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: entry.content ?? ""))
+        paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
         // 2026-12-05 三套审查 L-02：标点避头尾（卡片 attributedBody 同款）。
         paragraph.lineBreakStrategy = .pushOut
-        let body = entry.content ?? ""
         // 审计 P2-12：标题行（卡片同款，空标题不占位；stack 里隐藏行不占高）。
         let trimmedTitle = (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（正文同款口径，2026-12-10 Li 定）；段落须自带截断模式，否则默认换行会盖掉 label 的截尾。
@@ -1107,7 +1129,7 @@ final class BearyTimelineCell: UITableViewCell {
                 string: body.trimmed.isEmpty ? "" : BearyDiaryLock.blankLines(rows),
                 attributes: [.font: BearyDynamicType.diaryBodyFont(), .paragraphStyle: paragraph])
         } else {
-            contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body), color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+            contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         }
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。

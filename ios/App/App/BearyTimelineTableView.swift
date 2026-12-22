@@ -26,7 +26,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 32)
         let text = entry.content ?? ""
-        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)), font: BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text))
+        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)
+        let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: bodyFont), font: bodyFont)
         let imageKeys = (entry.images ?? []).filter { !$0.isEmpty && !BearyGIF.isInlineImageKey($0, content: text, title: entry.title ?? "") }
         let hasImages = !imageKeys.isEmpty
         let hasTitle = !(entry.title ?? "").trimmed.isEmpty
@@ -273,7 +274,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // 110：相邻项图片预取——行将上屏时，把同组下一行与下一组首行
-        // 的头像/首张正文图经 BearyImageLoader 预热（内存 + 磁盘命中后
+        // 的首张正文图经 BearyImageLoader 预热（时间线无头像行，头像预取
+        // 是社交期残留、逐行白发加载，已删；内存 + 磁盘命中后
         // 主图秒出；只发加载请求，不改布局、不加骨架、不碰错峰队列，
         // 放在错峰逻辑之前、且不早退，保证每行都触发）。
         do {
@@ -290,9 +292,6 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                     upcoming.append(first)
                 }
                 for entry in upcoming {
-                    if let avatarURL = BearyImageURLs.avatarURL(entry.authorAvatar) {
-                        _ = BearyImageLoader.shared.load(url: avatarURL, downsampleToWidth: 40 * UIScreen.main.scale) { _ in }
-                    }
                     // 卡片糊同款：首图预热与时间线条同口径的全尺寸图。
                     if let firstKey = entry.images?.first, let imageURL = BearyImageURLs.imageURL(key: firstKey, thumb: false) {
                         // 112：预取与卡片展示同宽下采样（卡片 bearyStripWidth 同公式，
