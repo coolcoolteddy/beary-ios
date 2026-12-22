@@ -1165,6 +1165,13 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     @objc private func shareTapped() {
+        shareDiagnosticsZip(from: shareButton)
+    }
+
+    /// 分享反馈包：清单预览确认后系统分享 zip（只含诊断包，不含
+    /// 描述与图片）。「分享诊断日志」与「仅发送日志」无邮箱时共用，
+    /// 锚点走实际点按的按钮（iPad popover）。
+    private func shareDiagnosticsZip(from sourceView: UIButton) {
         setShareButtonsBusy(true)
         ensureZip { [weak self] ready in
             guard let self = self else { return }
@@ -1174,14 +1181,14 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             guard self.view.window != nil, self.presentedViewController == nil else { return }
             guard ready, let url = self.zipURL else {
                 BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_prepare_failed_retry", comment: ""))
-                self.playDenyShake(on: self.shareButton)
+                self.playDenyShake(on: sourceView)
                 return
             }
             self.confirmPackageExport(actionTitle: NSLocalizedString("feedback.share_diagnostics", comment: "")) { [weak self] in
                 guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
                 // 分享内容只含反馈包 zip 一个文件，不含描述与图片 / 视频。
                 let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                BearyShareSheet.present(sheet, from: self, sourceView: self.shareButton, sourceRect: self.shareButton.bounds) { [weak self] _, completed, _, _ in
+                BearyShareSheet.present(sheet, from: self, sourceView: sourceView, sourceRect: sourceView.bounds) { [weak self] _, completed, _, _ in
                     BearyAppLog.event(completed ? "feedback share completed" : "feedback share cancelled")
                     self?.cleanupZip()
                 }
@@ -1209,9 +1216,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                     self.presentLogOnlyComposer()
                 }
             } else {
-                // 仅发送日志无文字可复制，不走复制 fallback：toast 明说两条出路。
-                BearyToast.show(in: self.view, message: NSLocalizedString("feedback.email_not_configured_action", comment: ""))
-                BearyHaptics.rejectionWarning()
+                // 没配邮箱：日志包已生成，改走系统分享送出（与分享
+                // 诊断日志同包同清单预览），不只弹 toast 让日志卡死。
+                self.pendingMailKind = .submit
+                self.shareDiagnosticsZip(from: self.logOnlyButton)
             }
         }
     }

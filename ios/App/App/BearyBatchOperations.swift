@@ -442,8 +442,9 @@ enum BearyBatchOperations {
 
     private static func confirmVault(entries: [Entry], host: UIViewController,
                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        // 生物识别名随设备（面容 ID / 触控 ID / Optic ID），iPad 不写死面容。
         let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.vault_confirm_format", comment: "") as NSString,
-                             entries.count) as String
+                             entries.count, BearyAppLockSettings.biometryName) as String
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.vault_title", comment: ""),
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("batch.vault", comment: ""),
