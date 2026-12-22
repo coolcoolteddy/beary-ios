@@ -35,19 +35,9 @@ extension BearyDetailViewController {
         }
         let accountId = BearyDraftStore.currentAccountId
         let duration = BearyVoiceStore.duration(of: url) ?? 0
-        transcriptRowView.onInsert = { [weak self] text in
-            guard let self = self else { return false }
-            // 详情无光标：插入即 append 到正文末尾并落本地归档，
-            // 展开区不收起、按钮变已插入（定版同款）。
-            let body = self.entry.content ?? ""
-            self.entry.content = body.isEmpty ? text : body + "\n" + text
-            self.entry.transcriptText = self.transcriptRowView.currentRecord.transcriptText
-            if let accountId = accountId {
-                BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: self.entry)
-            }
-            self.renderAll()
-            return true
-        }
+        // 详情只查看转写：不显插入到光标处／云端精修（Li 2026-12-22 定）。
+        transcriptRowView.showsActions = false
+        transcriptRowView.onInsert = nil
         transcriptRowView.onRecordChanged = { [weak self] record in
             guard let self = self else { return }
             // 转录独立字段镜像进 Entry 并落盘，本地搜索据此可搜。

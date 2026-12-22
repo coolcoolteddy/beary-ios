@@ -670,10 +670,15 @@ enum BearyTranscriptService {
     }
 }
 
-/// 转录入口行（编辑器与详情同款）：44pt 状态行 + 可展开编辑区。
+/// 转录入口行（编辑器与详情同款）：44pt 状态行 + 可展开区。
 /// 调用方 configure 后行自理状态轮换；插入动作经 onInsert 交回调用方
-/// （编辑器插光标处、详情 append 正文），返回 true 才记已插入。
+/// （编辑器插光标处），返回 true 才记已插入。
+/// 详情页 showsActions=false：只查看转写，不显插入／云端精修、不可编辑。
 final class BearyTranscriptRowView: UIView, UITextViewDelegate {
+    /// 是否显示插入／云端精修操作行（详情页关，只留查看）。
+    var showsActions = true {
+        didSet { if key != nil { refresh() } }
+    }
     /// 插入回调：返回 true 表示已进正文（按钮变已插入、展开区不收起）。
     var onInsert: ((String) -> Bool)?
     /// 记录变更回调（落盘已由本行做；调用方同步草稿/Entry 镜像）。
@@ -686,6 +691,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let chevronView = UIImageView()
     private let expandStack = UIStackView()
+    private let actionRow = UIStackView()
     private let textView = UITextView()
     private let insertButton = BearyHit44Button(type: .system)
     private let refineButton = BearyHit44Button(type: .system)
@@ -767,7 +773,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         expandStack.alignment = .fill
         expandStack.isHidden = true
         expandStack.addArrangedSubview(textView)
-        let actionRow = UIStackView(arrangedSubviews: [insertButton, UIView(), refineButton])
+        actionRow.addArrangedSubview(insertButton)
+        actionRow.addArrangedSubview(UIView())
+        actionRow.addArrangedSubview(refineButton)
         actionRow.axis = .horizontal
         actionRow.alignment = .center
         expandStack.addArrangedSubview(actionRow)
@@ -886,9 +894,12 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         let text: String
         var chevronHidden = true
         var rowEnabled = true
+        // 转写为空（没说话）：不显灰块；详情无操作行时整区无可展开，
+        // 连 chevron 一起藏。编辑器仍留操作行，云端精修可再试一次。
+        let hasText = !(record.transcriptText ?? "").trimmed.isEmpty
         if record.state == .done {
             text = NSLocalizedString("transcript.done_view", comment: "")
-            chevronHidden = false
+            chevronHidden = !(hasText || showsActions)
         } else if record.state == .transcribing {
             text = NSLocalizedString("transcript.transcribing", comment: "")
             rowEnabled = false
@@ -907,12 +918,15 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         } else {
             spinner.stopAnimating()
         }
-        expandStack.isHidden = !(expanded && record.state == .done)
+        textView.isHidden = !hasText
+        textView.isEditable = showsActions
+        actionRow.isHidden = !showsActions
+        expandStack.isHidden = !(expanded && record.state == .done && (hasText || showsActions))
         if record.state == .done, textView.text != (record.transcriptText ?? "") {
             textView.text = record.transcriptText ?? ""
         }
         insertButton.setTitle(NSLocalizedString(record.inserted ? "transcript.inserted" : "transcript.insert", comment: ""), for: .normal)
-        insertButton.isEnabled = !record.inserted
+        insertButton.isEnabled = !record.inserted && hasText
         insertButton.accessibilityLabel = insertButton.title(for: .normal)
         refineButton.setTitle(NSLocalizedString("transcript.cloud_refine", comment: ""), for: .normal)
         refineButton.isHidden = record.source == "cloud"
