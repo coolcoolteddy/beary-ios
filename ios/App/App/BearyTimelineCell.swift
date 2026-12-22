@@ -305,6 +305,38 @@ final class BearyTimelineCell: UITableViewCell {
     private let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
+    /// 评论条数（2026-12-22 Li 定）：足行右端官方 icon_comment＋「n 条评论」，
+    /// 只露条数不露内容；无评论／暗格／上锁不进栈。点按整卡进详情看内容，
+    /// 本组不单独接手势、不加说明文字。
+    private let commentCountIconView: UIImageView = {
+        let v = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_comment", pointSize: 16),
+            tintColor: BearyColors.gray)
+        v.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        v.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        v.setContentHuggingPriority(.required, for: .horizontal)
+        v.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return v
+    }()
+    private let commentCountLabel: UILabel = {
+        let l = UILabel()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = BearyDynamicType.secondaryFont()
+        l.adjustsFontForContentSizeCategory = true
+        l.textColor = BearyColors.gray
+        l.setContentHuggingPriority(.required, for: .horizontal)
+        l.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return l
+    }()
+    private lazy var commentCountStack: UIStackView = {
+        let st = UIStackView(arrangedSubviews: [commentCountIconView, commentCountLabel])
+        st.translatesAutoresizingMaskIntoConstraints = false
+        st.axis = .horizontal
+        st.spacing = BearySpace.xs
+        st.alignment = .center
+        st.isAccessibilityElement = true
+        return st
+    }()
     /// 轮播出血占位（2026-12-17 Li 定首页轮播两侧不留空隙，照详情
     /// buildImages 同款）：占位进 cardStack 撑高／定间距，图片条本体挂
     /// cardView、上下钉占位，左右两套约束按档切换——轮播档贴
@@ -1358,6 +1390,23 @@ final class BearyTimelineCell: UITableViewCell {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
+        // 评论条数：只认本地活评论计数（详情同源）；暗格／上锁连条数不露，
+        // 无评论不进栈不占位。足行右端与回应 chip 分居两端。
+        let commentCount = (entry.isContentVisible && !locked)
+            ? BearyProfileAssetsStore.liveCommentCount(
+                entryId: entry.id ?? "", accountId: BearyCommentLocal.accountId)
+            : 0
+        if commentCount > 0 {
+            let text = String(
+                format: NSLocalizedString("timeline.comments.count", comment: ""),
+                commentCount)
+            commentCountLabel.text = text
+            commentCountStack.accessibilityLabel = text
+            footStack.addArrangedSubview(commentCountStack)
+        } else {
+            commentCountLabel.text = nil
+            commentCountStack.accessibilityLabel = nil
+        }
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)

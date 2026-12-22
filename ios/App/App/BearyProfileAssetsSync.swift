@@ -771,6 +771,15 @@ enum BearyProfileAssetsStore {
         set(accountId: accountId).liveComments(entryId: entryId)
     }
 
+    /// 某篇活评论条数（时间线卡片只露条数用）：不排序、只计数，
+    /// 集已解码缓存，逐行调用不重解码。
+    static func liveCommentCount(entryId: String, accountId: Int) -> Int {
+        guard !entryId.isEmpty else { return 0 }
+        return set(accountId: accountId).comments.reduce(0) {
+            $0 + (!$1.deleted && $1.entryId == entryId ? 1 : 0)
+        }
+    }
+
     /// 新增评论：带图时调用方须先经 storeAssetData 落盘校验字节
     /// （先落盘、后建记录，记录指向的字节本机恒在）。正文与图
     /// 至少其一、正文不超上限，否则回 nil 不建记录。uuid 缺省
