@@ -1743,6 +1743,7 @@ extension BearyComposerViewController {
         tagHashBar.isHidden = true
         transientBarStack.addArrangedSubview(tagHashBar)
         loadKnownTagNames()
+        buildMentionBar()
     }
 
     /// 已知标签装载：本地可见日记（暗格/上锁不露名）按篇时间倒序，
@@ -1783,6 +1784,7 @@ extension BearyComposerViewController {
     func handleTagHashTextChange() {
         guard textView.markedTextRange == nil else { return }
         updateTagHashBar()
+        updateMentionBar()
         // 提交重算时机：光标前一字是空白/标点（刚打完定界），或正文里
         // 已无任何 #token（整 token 删掉）；其余只加不解绑，删半个字
         // 不立即解绑。失焦提交在 textViewDidEndEditing。
@@ -2253,5 +2255,137 @@ final class BearyWeatherPickerSheetViewController: UIViewController, BearySystem
                 + BearySpace.lg + 52 + BearySpace.lg,
             extraBottomInset: extraBottomInset
         )
+    }
+}
+
+extension BearyComposerViewController {
+    // MARK: - 输入 @ 浮人物选择（2026-12-23 Li 定）
+
+    func buildMentionBar() {
+        mentionBar.backgroundColor = BearyColors.surface2
+        mentionBar.layer.cornerRadius = BearyCorners.single
+        mentionBar.layer.masksToBounds = true
+        mentionBar.translatesAutoresizingMaskIntoConstraints = false
+        mentionBar.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        mentionScrollView.showsHorizontalScrollIndicator = false
+        mentionScrollView.translatesAutoresizingMaskIntoConstraints = false
+        mentionStackView.axis = .horizontal
+        mentionStackView.spacing = BearySpace.sm // beary-lint: allow
+        mentionStackView.alignment = .center
+        mentionStackView.translatesAutoresizingMaskIntoConstraints = false
+        mentionBar.addSubview(mentionScrollView)
+        mentionScrollView.addSubview(mentionStackView)
+        NSLayoutConstraint.activate([
+            mentionScrollView.topAnchor.constraint(equalTo: mentionBar.topAnchor),
+            mentionScrollView.bottomAnchor.constraint(equalTo: mentionBar.bottomAnchor),
+            mentionScrollView.leadingAnchor.constraint(equalTo: mentionBar.leadingAnchor, constant: BearySpace.md),
+            mentionScrollView.trailingAnchor.constraint(equalTo: mentionBar.trailingAnchor, constant: -BearySpace.md),
+            mentionStackView.topAnchor.constraint(equalTo: mentionScrollView.topAnchor),
+            mentionStackView.bottomAnchor.constraint(equalTo: mentionScrollView.bottomAnchor),
+            mentionStackView.leadingAnchor.constraint(equalTo: mentionScrollView.leadingAnchor),
+            mentionStackView.trailingAnchor.constraint(equalTo: mentionScrollView.trailingAnchor),
+            mentionStackView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        mentionBar.isHidden = true
+        transientBarStack.addArrangedSubview(mentionBar)
+    }
+
+    func currentMentionQuery() -> (range: NSRange, text: String)? {
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        let cursor = min(max(textView.selectedRange.location, 0), ns.length)
+        guard textView.selectedRange.length == 0, cursor > 0 else { return nil }
+        var i = cursor - 1
+        while i >= 0, cursor - i <= 21 {
+            let ch = ns.substring(with: NSRange(location: i, length: 1))
+            if ch == "@" {
+                if i > 0 {
+                    let before = ns.substring(with: NSRange(location: i - 1, length: 1))
+                    guard before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil else { return nil }
+                }
+                return (NSRange(location: i, length: cursor - i),
+                        ns.substring(with: NSRange(location: i + 1, length: cursor - i - 1)))
+            }
+            if ch.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
+                || ch.rangeOfCharacter(from: .punctuationCharacters) != nil
+                || ch == "\u{FFFC}" {
+                return nil
+            }
+            i -= 1
+        }
+        return nil
+    }
+
+    func updateMentionBar() {
+        guard let query = currentMentionQuery() else {
+            hideMentionBar()
+            return
+        }
+        let q = query.text
+        var names = BearyPeopleStore.people().map { $0.name }
+            .filter { q.isEmpty || $0.hasPrefix(q) }
+        names = Array(names.prefix(5))
+        // 没建档的名字也能 @：最后一枚新建并关联。
+        if !q.isEmpty, !names.contains(q) { names.append(q) }
+        guard !names.isEmpty else {
+            hideMentionBar()
+            return
+        }
+        mentionQueryRange = query.range
+        mentionNames = names
+        for sub in mentionStackView.arrangedSubviews {
+            mentionStackView.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
+        for (idx, name) in names.enumerated() {
+            let chip = BearyHit44Button(type: .system)
+            BearyPillButton.configureDisplay(chip)
+            chip.setTitle("@" + name, for: .normal)
+            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.accessibilityLabel = name
+            chip.tag = idx
+            chip.addTarget(self, action: #selector(didTapMentionChip(_:)), for: .touchUpInside)
+            chip.bearyAddPressFeedback()
+            chip.translatesAutoresizingMaskIntoConstraints = false
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            mentionStackView.addArrangedSubview(chip)
+        }
+        if mentionBar.isHidden {
+            mentionBar.isHidden = false
+            refreshTransientBarContainer()
+        }
+    }
+
+    func hideMentionBar() {
+        mentionQueryRange = nil
+        guard !mentionBar.isHidden else { return }
+        mentionBar.isHidden = true
+        refreshTransientBarContainer()
+    }
+
+    @objc func didTapMentionChip(_ sender: UIButton) {
+        guard textView.markedTextRange == nil,
+              mentionNames.indices.contains(sender.tag),
+              let range = mentionQueryRange else { return }
+        let name = mentionNames[sender.tag]
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        guard range.location >= 0, range.location + range.length <= ns.length,
+              ns.substring(with: NSRange(location: range.location, length: 1)) == "@" else {
+            hideMentionBar()
+            return
+        }
+        BearyPeopleStore.addPerson(name: name)
+        hideMentionBar()
+        textView.becomeFirstResponder()
+        textView.selectedRange = range
+        textView.insertText("@\(name) ")
+    }
+
+    func handleMentionReturnKey() -> Bool {
+        guard textView.markedTextRange == nil, !mentionBar.isHidden,
+              let first = mentionStackView.arrangedSubviews.first as? UIButton else {
+            return false
+        }
+        didTapMentionChip(first)
+        return true
     }
 }
