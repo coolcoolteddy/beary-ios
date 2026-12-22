@@ -598,7 +598,7 @@ class BearyTimelineViewController: UIViewController {
         tv.estimatedRowHeight = 180
         tv.estimatedSectionHeaderHeight = 40
         tv.contentInset = UIEdgeInsets(top: 0, left: 0, bottom: BearyChrome.chromeBottomInset(includesFab: true, width: view.bounds.width, safeAreaBottom: view.safeAreaInsets.bottom), right: 0)
-        tv.scrollIndicatorInsets = tv.contentInset
+        tv.showsVerticalScrollIndicator = false
         // 顶栏透度批：与 Feed 同理，表框贴页顶（view.top），关自动调整使属性内边距即视觉顶距。
         tv.contentInsetAdjustmentBehavior = .never
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。

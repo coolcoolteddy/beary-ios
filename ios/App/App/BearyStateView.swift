@@ -375,6 +375,18 @@ final class BearyStateView: UIView {
     private var lastConfigureSignature: String?
 
     private func applyConfigure(kind: BearyStateKind, title: String?, subtitle: String?, iconName: String?, actionTitle: String?, actionStyle: BearyButtonStyle = .secondaryOutline(.regular), actionIconName: String? = nil, mood: BearyStateMood = .none, onAction: (() -> Void)? = nil) {
+        // 加载失败图标统一档（N22）：无图标／无线／刷新／搜索
+        // 一律 icon_cloud_off（重试钮另有 icon_refresh 区分）；
+        // 页语义图标（照片／星／历史／日记）保留区分内容类型。
+        let iconName: String? = {
+            guard kind == .error else { return iconName }
+            switch iconName {
+            case nil, "icon_wifi_off", "icon_refresh", "icon_search", "icon_cloud_off":
+                return "icon_cloud_off"
+            default:
+                return iconName
+            }
+        }()
         let isLoading = (kind == .loading)
         self.stateKind = kind
         self.hasIcon = iconName != nil && !isLoading

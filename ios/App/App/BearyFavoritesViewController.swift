@@ -84,6 +84,7 @@ final class BearyFavoritesViewController: UIViewController {
 
     private func buildViews() {
         scrollView.delaysContentTouches = false
+        scrollView.showsVerticalScrollIndicator = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         contentWrap.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical

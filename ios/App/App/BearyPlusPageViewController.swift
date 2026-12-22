@@ -119,6 +119,7 @@ final class BearyPlusPageViewController: UIViewController {
         let scrollValue = UIScrollView()
         scrollValue.translatesAutoresizingMaskIntoConstraints = false
         scrollValue.delaysContentTouches = false
+        scrollValue.showsVerticalScrollIndicator = false
         return scrollValue
     }()
 
@@ -1537,15 +1538,25 @@ final class BearyPlusPageViewController: UIViewController {
             } else {
                 renewText = NSLocalizedString("plus.plans.renew_note", comment: "")
             }
-            renewNoteLabel.text = renewText + "\n" + NSLocalizedString("plus.paywall.data_retention_note", comment: "")
+            renewNoteLabel.text = renewText + "\n" + NSLocalizedString("plus.paywall.data_retention_note", comment: "") + offlineGraceNoteSuffix()
         case .lifetime:
             // 卡内已写「一次付清 · 永久使用／无自动续费」，底部只留档位＋价不重复。
             if let display = regularPrice(for: .lifetime)?.display {
-                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display
+                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "") + " " + display + offlineGraceNoteSuffix()
             } else {
-                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "")
+                renewNoteLabel.text = NSLocalizedString(planNameKey(.lifetime), comment: "") + offlineGraceNoteSuffix()
             }
         }
+    }
+
+    /// 离线宽限明示行：状态未确认但宽限内功能仍可用时，
+    /// 在 CTA 下说明剩余天数，免得购买页与可用功能对不上。
+    private func offlineGraceNoteSuffix() -> String {
+        guard let days = BearyPlusGate.offlineGraceRemainingDays(
+            user: SessionManager.shared.currentUser) else { return "" }
+        return "\n" + (NSString.localizedStringWithFormat(
+            NSLocalizedString("plus.offline_grace_note", comment: "") as NSString,
+            days) as String)
     }
 
     /// 已开通到期行四态（2026-12-20 Li 预览点头）：续费中显

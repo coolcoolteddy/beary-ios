@@ -835,12 +835,16 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     private var curveHeightConstraint: NSLayoutConstraint?
     /// 本段已录时长（updateElapsed 每帧记）：超 10 秒取消先弹确认。
     private var recordingElapsed: TimeInterval = 0
+    /// error 态钮是否跳系统设置（麦克风被拒）：重试永远过不了，
+    /// 钮改「去系统设置」；回前台已授权则切回未录态。
+    private var errorOpensSettings = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.sheetBackground
         // 录音中途开减动效：脉冲停、红点常亮（UI133 N14）。
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChangedForDotPulse), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.secondaryFont()
@@ -1203,9 +1207,25 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     }
 
     /// 失败／太短：线拉平，原因摆明，重试或下滑关闭。
-    func showError(message: String) {
+    /// 麦克风被拒（opensSettings）钮改跳系统设置，不让重试死循环。
+    func showError(message: String, opensSettings: Bool = false) {
+        errorOpensSettings = opensSettings
         errorLabel.text = message
+        let title = NSLocalizedString(
+            opensSettings ? "settings.privacy.open_system_settings" : "composer.voice.retry",
+            comment: "")
+        retryButton.setTitle(title, for: .normal)
+        retryButton.accessibilityLabel = title
         applyState(.error)
+    }
+
+    /// 去系统设置授权后回前台：已授权就回未录态可直接开录，
+    /// 不停在「去系统设置」死循环。
+    @objc private func appWillEnterForeground() {
+        guard state == .error, errorOpensSettings,
+              AVAudioSession.sharedInstance().recordPermission == .granted else { return }
+        errorOpensSettings = false
+        applyState(.idle)
     }
 
     /// 播放卡当前在窗口里的位置（飞进编辑器的起点）。
@@ -1269,6 +1289,10 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
     @objc private func didTapRetry() {
         guard state == .error else { return }
+        if errorOpensSettings {
+            BearySystemSettings.open()
+            return
+        }
         applyState(.recording)
         onRetry?()
     }

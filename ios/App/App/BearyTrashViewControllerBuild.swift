@@ -12,6 +12,7 @@ extension BearyTrashViewController {
         scrollView.delegate = self
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
+        scrollView.showsVerticalScrollIndicator = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         contentWrap.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical

@@ -33,7 +33,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
     private let sampleCard = BearySettingsUI.makeCardView()
     private let emptyWrap = UIView()
     private let emptyStateView = BearyStateView()
-    private let confirmButton = BearyButton(style: .primaryPill(.orange), minimumHeight: 52)
+    private let confirmButton = BearyButton(style: .primaryPill(.orange))
     private var contentColumnWidth: NSLayoutConstraint?
     private var confirmColumnWidth: NSLayoutConstraint?
 
@@ -78,6 +78,7 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.delaysContentTouches = false
+        scrollView.showsVerticalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
@@ -148,14 +149,12 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             sampleStack.bottomAnchor.constraint(equalTo: sampleCard.bottomAnchor, constant: -16),
         ])
 
-        // 确认钮吸底：不在滚动区内，内容再长也够得着；高 52 满足 44 热区，
-        // 圆角走高一半的药丸口径。
+        // 确认钮吸底：不在滚动区内，内容再长也够得着；工厂档
+        // 44 高／圆角 12，与同流程手动映射确认钮同档（N27）。
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
         confirmButton.setTitle(NSLocalizedString("settings.import.confirm", comment: ""), for: .normal)
         confirmButton.addTarget(self, action: #selector(confirmButtonTapped), for: .touchUpInside)
         confirmButton.bearyAddPressFeedback()
-        let confirmHeight: CGFloat = 52
-        confirmButton.layer.cornerRadius = confirmHeight / 2
         NSLayoutConstraint.activate([
         ])
 
@@ -286,7 +285,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             emptyStateView.isHidden = false
             emptyWrap.isHidden = false
             confirmButton.isEnabled = false
-            BearyMotion.animateAlpha(confirmButton, to: 0.4)
             return
         }
         let startText = Self.dayString(ms: first.createdAtMs, tzName: first.tzName)
@@ -342,7 +340,6 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             // 将导入 0 篇（全是重复）：藏样例卡，不拿一篇不会导的当样例。
             BearyMotion.setHidden(true, on: sampleCard)
             confirmButton.isEnabled = false
-            BearyMotion.animateAlpha(confirmButton, to: 0.4)
         }
         // 样例抽最早一篇：标题一行（无标题时取正文前 40 字）、日期一行。
         let rawSampleTitle = !first.title.trimmed.isEmpty

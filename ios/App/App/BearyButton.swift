@@ -21,8 +21,7 @@ import UIKit
 // 内边距、拉伸防护。工厂钮出生即自带：最小高 = style.height（下限，
 // 不是定高）、上下内边距 sm／左右 lg（紧凑档 md）、纵向 hugging 960
 // 防栈余高拉伸、纵向抗压 required 防压扁截字，热区由 BearyHit44Button
-// 扩到 44。调用方不再重复下高约束；确需更高下限（如空态 48、导入
-// 确认 52）传 minimumHeight 或另加更大的最小高，两者取大不冲突。
+// 扩到 44。调用方不再重复下高约束；确需更高下限（如空态 48）传 minimumHeight 或另加更大的最小高，两者取大不冲突。
 // 默认字号（调用方可事后改 titleLabel?.font 覆盖）：pill/outline 常规 16 semibold，
 // 紧凑 14 semibold（搜索 CTA 同款；U8 起三款均走 scaledFont 不封顶，见 titleFont）；
 // 关闭钮文字兜底 15。
@@ -396,11 +395,16 @@ class BearyButton: BearyHit44Button {
     /// 不可点时一律本值，调用方不再各写 alpha 字面量。
     static let disabledAlpha: CGFloat = 0.4
 
-    /// 切可用态并同步视觉：禁用降到 disabledAlpha、可用恢复 1。
-    /// 只管 isEnabled＋alpha，标题／回调仍由调用方下。
+    /// 禁用视觉唯一档（N11）：isEnabled 一切就同步 alpha，
+    /// 调用方只写 isEnabled 也降到 disabledAlpha，不再两档并存；
+    /// 按压反馈松手只在 isEnabled 时恢复 alpha 1，不打架。
+    override var isEnabled: Bool {
+        didSet { if oldValue != isEnabled { alpha = isEnabled ? 1 : Self.disabledAlpha } }
+    }
+
+    /// 切可用态（视觉由 isEnabled 覆写同步，保留旧入口）。
     func setEnabledVisual(_ enabled: Bool) {
         isEnabled = enabled
-        alpha = enabled ? 1 : Self.disabledAlpha
     }
 
     /// 底部弹窗里的单独主按钮：surface2 微明度底、无外框线

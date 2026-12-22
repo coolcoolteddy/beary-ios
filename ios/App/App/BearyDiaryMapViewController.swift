@@ -227,6 +227,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         tableView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         tableView.delaysContentTouches = false
+        tableView.showsVerticalScrollIndicator = false
         // sheet 内列表透出面板 surface3，不用 insetGrouped 默认分组底
         // （深色与面板、脚部三色分层，2026-12-13 Li 真机报）。
         tableView.backgroundColor = .clear

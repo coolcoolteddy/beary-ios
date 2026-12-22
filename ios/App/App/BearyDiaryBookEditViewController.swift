@@ -173,15 +173,14 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             delegate: self,
             changeTarget: self,
             changeAction: #selector(nameChanged))
-        nameField.backgroundColor = BearyColors.surface2
-        nameField.layer.cornerRadius = BearyCorners.single
         // polish-p4-6：输入框绑读屏标签（占位文案同款 key）。
         nameField.accessibilityLabel = NSLocalizedString("books.name_placeholder", comment: "")
-        nameField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
-        nameField.leftViewMode = .always
-        nameField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: BearySpace.lg, height: 0))
-        // 右垫片只在非编辑态占位，编辑态让位系统清除钮。
-        nameField.rightViewMode = .unlessEditing
+        // 名字框走共享输入容器（N20）：标准高 48＋聚焦阴影，
+        // 左右内边距保原 lg；清除钮在容器内边距里让位。
+        let nameContainer = BearyInputContainer(
+            content: nameField,
+            insets: UIEdgeInsets(top: 0, left: BearySpace.lg, bottom: 0, right: BearySpace.lg),
+            fixedHeight: BearyInputMetrics.standardHeight)
 
         coverLabel.translatesAutoresizingMaskIntoConstraints = false
         coverLabel.font = BearyDynamicType.secondaryFont()
@@ -217,7 +216,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         saveButton.bearyAddPressFeedback()
 
         stackView.addArrangedSubview(titleLabel)
-        stackView.addArrangedSubview(nameField)
+        stackView.addArrangedSubview(nameContainer)
         stackView.addArrangedSubview(coverLabel)
         stackView.addArrangedSubview(collectionView)
         stackView.addArrangedSubview(fontLabel)
@@ -225,7 +224,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
         stackView.addArrangedSubview(chineseFontRow)
         stackView.addArrangedSubview(englishFontLabel)
         stackView.addArrangedSubview(englishFontRow)
-        stackView.setCustomSpacing(BearySpace.xxl, after: nameField)
+        stackView.setCustomSpacing(BearySpace.xxl, after: nameContainer)
         stackView.setCustomSpacing(BearySpace.xxl, after: collectionView)
         stackView.setCustomSpacing(BearySpace.sm, after: chineseFontLabel)
         stackView.setCustomSpacing(BearySpace.sm, after: englishFontLabel)
@@ -244,8 +243,6 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             stackView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: BearySpace.lg),
             stackView.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -BearySpace.lg),
             stackView.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -BearySpace.lg * 2),
-            // polish-p4-6：格高是最小高，大字号下随字长高不裁字。
-            nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
         ])
         collectionViewHeightConstraint = collectionView.heightAnchor.constraint(equalToConstant: 0)
         collectionViewHeightConstraint?.isActive = true

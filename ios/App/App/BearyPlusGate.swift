@@ -117,6 +117,28 @@ enum BearyPlusGate {
                                    nowMs: Date().timeIntervalSince1970 * 1000)
     }
 
+    /// 离线宽限剩余天数（向上取整、至少 1）：宽限截止与
+    /// plusUntil 到期取早者，不在宽限内回 nil。Plus 页明示用，
+    /// 不恒报 7 天高估权益期。
+    static func offlineGraceRemainingDays(user: MeUser?) -> Int? {
+        guard withinOfflineGrace(user: user) else { return nil }
+        let stored: BearyStoredAccount?
+        if let user, let userId = user.id {
+            stored = BearyAccountVault.shared.load(userId: userId)
+        } else {
+            stored = BearyAccountVault.shared.loadSingle()
+        }
+        guard let stored, let savedAtMs = stored.plusSavedAtMs else { return nil }
+        var deadlineMs = savedAtMs + Double(offlineGraceDays) * 24 * 3600 * 1000
+        if let until = stored.plusUntil, until < Int(deadlineMs),
+           until < permanentPlusUntilMs {
+            deadlineMs = Double(until)
+        }
+        let remainingMs = deadlineMs - Date().timeIntervalSince1970 * 1000
+        guard remainingMs > 0 else { return nil }
+        return max(1, Int(ceil(remainingMs / (24 * 3600 * 1000))))
+    }
+
     /// 功能门唯一入口：走真实 Plus 判断
     /// （2026-11-30 Li 定，TF 测内购用服务端 24 小时测试有效期；
     /// 上线期两死开关已删，2026-12-20 收口第 8 项）。

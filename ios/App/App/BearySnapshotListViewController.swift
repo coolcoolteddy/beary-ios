@@ -98,6 +98,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         tableView.backgroundColor = .clear
         // 列表 sheet 统一无分隔线（2026-11-18，规范 §1）。
         tableView.separatorStyle = .none
+        tableView.showsVerticalScrollIndicator = false
         tableView.rowHeight = Self.rowHeight
         tableView.estimatedRowHeight = Self.rowHeight
         tableView.dataSource = self

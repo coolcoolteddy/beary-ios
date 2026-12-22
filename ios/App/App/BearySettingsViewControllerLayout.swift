@@ -140,6 +140,7 @@ extension BearySettingsViewController {
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         scrollView.delaysContentTouches = false
+        scrollView.showsVerticalScrollIndicator = false
         // 设置页底补画面（2026-11-29）：滚动容器贴边到底，不留安全区黑带——
         // contentInsetAdjustmentBehavior = .never，否则系统会自动在底部补 34pt
         // 安全区 inset，内容滚到底仍停在安全区顶、黑带还在。顶部不受影响：
