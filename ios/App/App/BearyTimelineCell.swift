@@ -1453,23 +1453,9 @@ final class BearyTimelineCell: UITableViewCell {
                                kind: .text, fractions: titleRows + bodyRows,
                                titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区逐图产区域：图间空隙不产泡泡（整块 frame 会把空隙
-        // 连上，Li 2026-12-21 截图指出）；不加载原图。
-        if !inlineGridView.isHidden {
-            for (index, frame) in inlineGridView.tileFrames().enumerated() {
-                rects.append(.init(rect: inlineGridView.convert(frame, to: lockBlurView),
-                                   kind: .image, seed: seed &+ 202 &+ UInt64(index * 37)))
-            }
-        } else if !thumbsScrollView.isHidden {
-            if thumbImageViews.isEmpty, let imageFrame = frameInFoam(thumbsScrollView) {
-                rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
-            }
-            for (index, thumb) in thumbImageViews.enumerated() where !thumb.isHidden {
-                if let frame = frameInFoam(thumb) {
-                    rects.append(.init(rect: frame, kind: .image,
-                                       seed: seed &+ 202 &+ UInt64(index * 37)))
-                }
-            }
+        // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满），不加载原图。
+        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(thumbsScrollView) {
+            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
         }
         // 地址／标签小片：短档一截，绝不一整排。
         if let footFrame = frameInFoam(timelineLocationStack) {
