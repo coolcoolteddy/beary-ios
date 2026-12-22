@@ -41,6 +41,15 @@ enum BearyBackup {
         var path: String
     }
 
+    /// 转录 sidecar（分段文本／幂等键／失败码／来源指纹）：
+    /// key 为篇 id 或草稿 voiceId，path 为包内相对路径。
+    /// 主文本另有 Entry／草稿镜像兜底，sidecar 保的是断点
+    /// 续跑与不重复扣配额的状态（R3 15-02）。
+    struct TranscriptSidecarRef: Codable, Equatable {
+        var key: String
+        var path: String
+    }
+
     struct AttachmentTombstone: Codable, Equatable {
         var entryId: String
         var item: BearyDiaryAttachment
@@ -75,6 +84,10 @@ enum BearyBackup {
         /// 头像记录（hash＋LWW 时间戳）：字节随 media 段按 hash
         /// 进包，恢复按 LWW 合并，不盖更新的头像。可选同上。
         var avatar: BearyAvatarSyncRecord? = nil
+        /// 转录 sidecar 引用：可选字段，旧包无此键解为 nil
+        /// （恢复走镜像播种，主文本不丢）；旧版读新包忽略
+        /// 未知键，格式版本不升。
+        var transcriptSidecars: [TranscriptSidecarRef]? = nil
     }
 
     struct ExportReport {
@@ -277,6 +290,7 @@ enum BearyBackup {
             collectAttachments(entries: entries, trash: trash)
             collectVoice(entries: entries, trash: trash)
             collectDraftFiles()
+            collectTranscriptSidecars(entries: entries, trash: trash)
         }
 
         /// 留话全集进包：活行＋墓碑台账（行已被裁剪的墓碑仍带，
@@ -554,6 +568,33 @@ enum BearyBackup {
                             accountId: accountId))
                 }
             }
+        }
+
+        /// 转录 sidecar：只收包内篇／回收站篇／草稿引用的 key，
+        /// 不扫整个语音库（孤儿与暗格／示例的 sidecar 不顺手
+        /// 带出；entries／trash 已滤暗格与示例）。文件不存在
+        /// 不计数——镜像播种可重建 done 记录，缺 sidecar 不是
+        /// 媒体缺失。
+        private func collectTranscriptSidecars(entries: [Entry], trash: [TrashItem]) {
+            var keys: [String] = []
+            var seen = Set<String>()
+            func add(_ key: String?) {
+                guard let key = key, !key.isEmpty,
+                      seen.insert(key).inserted else { return }
+                keys.append(key)
+            }
+            for entry in entries { add(entry.id) }
+            for item in trash { add(item.id) }
+            for draft in payload.drafts { add(draft.voice?.voiceId) }
+            var refs: [TranscriptSidecarRef] = []
+            for key in keys {
+                guard let source = BearyTranscriptStore.existingSidecarURL(
+                        forKey: key, accountId: accountId) else { continue }
+                let path = nextPath(prefix: "transcript")
+                refs.append(TranscriptSidecarRef(key: key, path: path))
+                stagedFiles.append((name: path, source: source))
+            }
+            payload.transcriptSidecars = refs.isEmpty ? nil : refs
         }
 
         private func finish() -> Result<ExportReport, Error> {
@@ -956,6 +997,7 @@ enum BearyBackup {
         var draftsById: [String: BearyDraft] = [:]
         for draft in localDrafts { draftsById[draft.draftId] = draft }
         var winningDraftIds = Set<String>()
+        var draftsSaved = false
         for var draft in payload.drafts {
             // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
             if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
@@ -995,8 +1037,10 @@ enum BearyBackup {
                 winningDraftIds: winningDraftIds,
                 draftsById: draftsById, accountId: accountId,
                 report: &report)
-            if !BearyDraftStore.saveAll(
+            if BearyDraftStore.saveAll(
                 Array(draftsById.values), forAccount: accountId) {
+                draftsSaved = true
+            } else {
                 report.failed += 1
             }
         }
@@ -1008,6 +1052,7 @@ enum BearyBackup {
         // saveAll 拦回桶，暗格条目不恢复。
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         var trashById: [String: TrashItem] = [:]
+        var restoredTrashIds = Set<String>()
         for item in localTrash { trashById[item.id] = item }
         for var item in payload.trash where !item.isVaulted && !item.isSample {
             item.imageKeys = item.imageKeys?.compactMap { ($0.nonBlank).map { keyMap[$0] ?? $0 }?.nonBlank }
@@ -1020,12 +1065,53 @@ enum BearyBackup {
             if let local = trashById[item.id],
                (local.deletedAt ?? 0) >= (item.deletedAt ?? 0) { continue }
             trashById[item.id] = item
+            restoredTrashIds.insert(item.id)
             report.trash += 1
         }
         if report.trash > 0,
            !BearyTrashSyncStore.saveAll(
                accountId: accountId, items: Array(trashById.values)) {
             report.failed += 1
+            restoredTrashIds = []
+        }
+
+        // 转录 sidecar（R3 15-02）：只给本次实际写入的篇／
+        // 回收站篇／胜出且已落盘草稿配对落，不拿包内 id 集
+        // 合冒充（本机更新篇被保留时其 sidecar 不被旧包盖）。
+        // 本机已有记录且不旧于包内时保留本机（分段进度／
+        // 幂等键不回滚）；解码失败只跳过该条计 missingMedia，
+        // 不中断其余恢复、不覆盖本机记录。
+        if let sidecars = payload.transcriptSidecars, shouldContinue() {
+            var writtenKeys = restoredEntryIds.union(restoredTrashIds)
+            if draftsSaved {
+                for draftId in winningDraftIds {
+                    if let voiceId = draftsById[draftId]?.voice?.voiceId {
+                        writtenKeys.insert(voiceId)
+                    }
+                }
+            }
+            for ref in sidecars where writtenKeys.contains(ref.key) {
+                guard let source = package.filesOnDisk[ref.path],
+                      let data = try? Data(contentsOf: source),
+                      let record = try? JSONDecoder().decode(
+                          BearyTranscriptRecord.self, from: data) else {
+                    report.missingMedia += 1
+                    continue
+                }
+                // 本机空占位（无文本无分段）不挡包内有效记录，
+                // 哪怕它的 updatedAt 更新（镜像播种／建行时刻）。
+                if let local = BearyTranscriptStore.load(
+                        forKey: ref.key, accountId: accountId),
+                   local.updatedAt >= record.updatedAt,
+                   (local.transcriptText ?? "").isEmpty == false
+                       || local.segmentTexts.contains(where: { $0 != nil }) {
+                    continue
+                }
+                if !BearyTranscriptStore.saveRestored(
+                        record, forKey: ref.key, accountId: accountId) {
+                    report.missingMedia += 1
+                }
+            }
         }
 
         // R2 P1-16：段前查账号，切号后后续段不再写入。
