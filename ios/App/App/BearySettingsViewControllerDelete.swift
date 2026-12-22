@@ -7,6 +7,12 @@ import UIKit
 /// 清除本机数据的防重入标记（extension 不能加存储属性，文件级静态）。
 private enum BearyClearLocalDataState {
     static var isRunning = false
+    /// 清除进行中的持久标记（R2-C P1-18）：开始清前落盘、清净后
+    /// 删；中途杀进程残留 half-clean 时，下次冷启动凭它补清。
+    /// 只挂设置页清除入口，不挂 clearSingleBucketLocalData 本身——
+    /// D22 指纹门「清空本地再拉」复用同一清除口径，那条路清完要
+    /// 重新拉回数据，残留标记会在下次启动把拉回的数据再清掉。
+    static let inflightKey = "beary_clear_local_data_inflight"
 }
 
 extension BearySettingsViewController {
@@ -231,25 +237,53 @@ extension BearySettingsViewController {
         }
     }
 
+    /// 冷启动补清（R2-C P1-18）：上次清除中途杀进程、持久标记
+    /// 还在时，后台把清除补完并走同一套清后广播；无标记直接返回。
+    /// AppDelegate 启动时调，界面先按残留数据渲染、补清广播到后
+    /// 静默重拉，不阻塞启动。
+    static func resumeClearLocalDataIfNeeded() {
+        guard UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey),
+              !BearyClearLocalDataState.isRunning else { return }
+        BearyClearLocalDataState.isRunning = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let failures = clearSingleBucketLocalData()
+            DispatchQueue.main.async {
+                BearyClearLocalDataState.isRunning = false
+                if failures == 0 {
+                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
+                }
+                broadcastAfterClearLocalData()
+            }
+        }
+    }
+
+    /// 清后刷新走现有广播：时间线/合集靠同步完成广播静默重拉本地
+    /// （diaryFailed=false 才刷新），收藏与头像资产各走自己的变更
+    /// 广播；小组件快照立即重算，不留旧摘录。本地通知待发送/已
+    /// 送达含日记归属信息（entryId/日期），清后显式撤掉再按空库
+    /// 重算，不等下次重算差分。设置页当场刷新由调用方另做。
+    private static func broadcastAfterClearLocalData() {
+        BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
+        BearyBroadcast.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
+        BearyBroadcast.post(name: BearyProfileAssetsStore.changedName, object: nil)
+        BearyWidgetSnapshotWriter.refresh()
+        BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
+    }
+
     private func performClearLocalData() {
         guard !BearyClearLocalDataState.isRunning else { return }
         BearyClearLocalDataState.isRunning = true
+        UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
         DispatchQueue.global(qos: .userInitiated).async {
             let failures = Self.clearSingleBucketLocalData()
             DispatchQueue.main.async { [weak self] in
                 BearyClearLocalDataState.isRunning = false
+                // 清净才删持久标记；有失败留着，下次冷启动补清重试。
+                if failures == 0 {
+                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
+                }
+                Self.broadcastAfterClearLocalData()
                 guard let self = self else { return }
-                // 清后刷新走现有广播：时间线/合集靠同步完成广播静默
-                // 重拉本地（diaryFailed=false 才刷新），收藏与头像
-                // 资产各走自己的变更广播；小组件快照立即重算，
-                // 不留旧摘录。设置页同步状态行与存储用量当场刷新。
-                BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
-                BearyBroadcast.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
-                BearyBroadcast.post(name: BearyProfileAssetsStore.changedName, object: nil)
-                BearyWidgetSnapshotWriter.refresh()
-                // 本地通知待发送/已送达含日记归属信息（entryId/日期），
-                // 清后显式撤掉再按空库重算，不等下次重算差分。
-                BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
                 self.refreshSyncStatusRow()
                 DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                     let measured = BearyStorageMeter.measure()

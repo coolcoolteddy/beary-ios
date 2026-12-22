@@ -20,8 +20,11 @@ extension Notification.Name {
 final class SessionManager {
     static let shared = SessionManager()
 
-    /// 注销待清理标记（opt-B21）：注销成功先落标记再清本地，窗口内杀
-    /// App 后下次冷启动（本单例首次访问）补清，清完删标记。
+    /// 注销待清理标记（opt-B21）：旧版注销成功先落标记再清本地，
+    /// 窗口内杀 App 后下次冷启动（本单例首次访问）补清，清完删标记。
+    /// 单桶定版（2026-12-15）后新注销只删服务器、不再落此标记
+    /// （见 BearySettingsViewControllerDelete.confirmDeleteAccount）；
+    /// 本分支只为旧版升级兼容保留：旧标记一次性补清后自删，勿删。
     private static let pendingDeletionKey = "beary_pending_account_deletion_id"
 
     func markPendingAccountDeletion(accountId: Int) {
