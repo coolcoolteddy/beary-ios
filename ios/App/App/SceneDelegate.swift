@@ -997,8 +997,9 @@ final class BearyChromeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 新用户导入引导判定：须在示例播种（showPage 建时间线时）与
-        // 单桶迁移之前，先记下是不是全新安装、老用户当场排除。
+        // 植物引导判定：须在示例播种（showPage 建时间线时）与
+        // 单桶迁移之前，先分清全新安装与老用户（老用户也弹一次，
+        // 只是同步开关保持现状）。
         BearyImportOnboarding.captureLaunchEligibility()
         // 顶栏玻璃根因修复（2026-10-25）：顶栏玻璃帧为 view.top 至安全区+60，页面内容
         // （Feed/各页顶距均为安全区+60）从玻璃下方才开始，玻璃下方本无内容可透；此前容器
@@ -1226,9 +1227,12 @@ final class BearyChromeViewController: UIViewController {
         // veil 子视图盖住，但 veil 揭开动画会在引导层下空跑；现改为 veil 优先：
         // veil 仍在时由 removeLaunchVeil 完成时触发自动引导，veil 已不在时
         // （已播过／兜底已清）直接触发。
+        let veilWasPresent = launchVeilView != nil
         runLaunchVeilIfNeeded()
-        if launchVeilView == nil {
-            // 新用户导入引导优先于公告：弹了引导本轮不查公告，防叠弹。
+        // veil 本轮同步揭开（减动效）时 removeLaunchVeil 已触发过
+        // 引导/公告，这里不再二次触发，防弹了引导又查公告叠弹。
+        if !veilWasPresent, launchVeilView == nil {
+            // 植物引导优先于公告：弹了引导本轮不查公告，防叠弹。
             if !BearyImportOnboarding.presentIfNeeded(from: self) {
                 // App 公告栏：veil 已去后检查；拉取失败静默。
                 BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
