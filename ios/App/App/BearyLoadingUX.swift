@@ -436,8 +436,11 @@ final class BearyLoadMoreFooterView: UIView {
         case failed
     }
 
-    /// 2026-12-18 空距收紧 56 → 44（endMark 本高 44，脚部不再上下各留 6）。
-    static let height: CGFloat = 44
+    /// 脚部高 64：endMark 本高 44 居中，上下各留 10。sparkles 顶距
+    /// 脚部顶静态 11、漂浮上移 3 后 8（不贴上一行分割线）；波浪线
+    /// 底距脚部底 16。旧高 44 与 endMark 等高，sparkles 顶只距
+    /// 脚部顶 1、漂浮时越线 2（2026-12-22 标签页真机贴线实证）。
+    static let height: CGFloat = 64
 
     var onRetry: (() -> Void)?
 

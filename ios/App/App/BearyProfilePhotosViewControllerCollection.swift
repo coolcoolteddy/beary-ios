@@ -75,7 +75,7 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
         if indexPath.section == photosRetrySectionIndex, photosPageLoadFailed || photosFooterLoadingShown {
-            // 加载中三点与共享脚部同高 56；失败重试格保持 44。
+            // 加载中三点走共享脚部 height；失败重试格保持 44。
             let height: CGFloat = (photosFooterLoadingShown && !photosPageLoadFailed) ? BearyLoadMoreFooterView.height : 44
             return CGSize(width: collectionView.bounds.width, height: height)
         }

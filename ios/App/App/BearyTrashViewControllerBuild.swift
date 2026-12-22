@@ -101,7 +101,7 @@ extension BearyTrashViewController {
         failureStateView.configure(kind: .error, title: NSLocalizedString("trash.load_failed.title", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.retryTapped() })
 
         // 翻页脚部：广场同款三点加载态；失败仍走 loadMoreRetryWrap，
-        // 不接脚部 onRetry。56 高与广场脚部同高；藏起时 stack 自动收起。
+        // 不接脚部 onRetry。高走共享脚部 height；藏起时 stack 自动收起。
         loadMoreFooterView.translatesAutoresizingMaskIntoConstraints = false
         loadMoreFooterView.heightAnchor.constraint(equalToConstant: BearyLoadMoreFooterView.height).isActive = true
         loadMoreFooterView.isHidden = true
