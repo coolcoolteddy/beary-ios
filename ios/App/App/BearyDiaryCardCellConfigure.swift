@@ -127,6 +127,11 @@ extension BearyDiaryCardCell {
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
         // 视频日记：第一媒体位（图片条之前），见 renderVideo。
         renderVideo(entry: entry)
+        // 录音日记：视频之后、图片条之前（多选态点按只点选不播放）。
+        bearyRenderVoice(entry: entry, into: voicePlayerView)
+        if !voicePlayerView.isHidden {
+            voicePlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
+        }
         // 批 E：位置行（图片条之后、回应行之前）。
         refreshLocationRow(entry: entry)
         // 标签完整版（2026-11-18）：标签行（位置行之后、回应行之前）。
@@ -248,6 +253,12 @@ extension BearyDiaryCardCell {
         }
         // 图片条 216 高、按宽高比定宽（原 stripW 口径；94 包槽位复用 + 合并后补重试）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
+        // 视频／录音日记：个人页此前两区都没接（与 feed 同序补齐）。
+        renderVideo(entry: entry)
+        bearyRenderVoice(entry: entry, into: voicePlayerView)
+        if !voicePlayerView.isHidden {
+            voicePlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
+        }
         // 批 E：位置行（个人页模式同款，图片条之后、回应行之前）。
         refreshLocationRow(entry: entry)
         // 标签完整版（2026-11-18）：标签行（位置行之后、回应行之前）。
@@ -303,6 +314,7 @@ extension BearyDiaryCardCell {
         // （内容在泡沫下动／展开漏轮廓），揭示后恢复。
         imagesScrollView.isScrollEnabled = !locked
         videoPlayerView.isUserInteractionEnabled = !locked
+        voicePlayerView.isUserInteractionEnabled = !locked
         foldButton.isUserInteractionEnabled = !locked
         entryTitleLabel.accessibilityElementsHidden = locked
         bodyStack.accessibilityElementsHidden = locked

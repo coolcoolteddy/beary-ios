@@ -1331,6 +1331,8 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     private let currentLabel = UILabel()
     private let durationLabel = UILabel()
     private var player: AVAudioPlayer?
+    /// 多选态点按只点选不播放（卡片 configure 注入，与视频 shouldPlay 同口径）。
+    var shouldPlay: (() -> Bool)?
     private var duration: TimeInterval = 0
     private var progressTimer: Timer?
     private var isPlaying = false
@@ -1461,13 +1463,13 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     }
 
     override func accessibilityActivate() -> Bool {
-        guard player != nil else { return false }
+        guard player != nil, shouldPlay?() != false else { return false }
         didTapPlay()
         return true
     }
 
     @objc private func didTapPlay() {
-        guard let player = player else { return }
+        guard let player = player, shouldPlay?() != false else { return }
         if isPlaying {
             player.pause()
             BearySoundPlayer.restoreAmbientSession()
@@ -1519,6 +1521,32 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         curveView.setPlayedFraction(0)
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         BearySoundPlayer.restoreAmbientSession()
+    }
+}
+
+/// 卡片录音区共用渲染（时间线／日记卡同序：视频之后、图片条之前，
+/// 与详情 renderVoice 同口径）：此前两类卡片根本没接录音条，带录音
+/// 日记在首页整区不显示（2026-12-22 Li 真机反馈），只有详情／编辑器有。
+/// 无语音字段直接清（不扫语音库目录，防每行 configure 主线程扫盘拖卡
+/// 首页）；有字段才按详情同路取本地文件／物化哈希字节。上锁未揭示
+/// 整区清，不渲染不播（与 bearyRenderVideo 同口径）。
+func bearyRenderVoice(entry: Entry, into view: BearyVoicePlayerView) {
+    if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+        view.clear()
+        return
+    }
+    guard entry.voiceKey?.isEmpty == false
+            || entry.voiceDuration != nil
+            || entry.voiceFileExtension?.isEmpty == false,
+          let url = BearyVoiceStore.audioURL(for: entry, accountId: BearyDraftStore.currentAccountId) else {
+        view.clear()
+        return
+    }
+    let name = (entry.title?.isEmpty == false)
+        ? (entry.title ?? "")
+        : NSLocalizedString("composer.voice.default_name", comment: "")
+    if !view.configure(fileURL: url, name: name) {
+        view.clear()
     }
 }
 
