@@ -10,11 +10,13 @@ import Foundation
 /// 两路原语义），本支原 BearyDateMoveLogic 变基时去掉。
 
 /// MCP 可见篇口径（定版）：仅本机（deviceOnly）、暗格
-/// （archived）、上锁（faceLocked）、示例篇对 MCP 一律不可见，
+/// （archived）、上锁（faceLocked）、示例、占位篇对 MCP 一律不可见，
 /// 查／改／删／评论／快照／计数全走同一入口，与不存在不可区分。
 enum BearyMCPEntryVisibility {
     static func isVisible(_ entry: Entry, sampleEntryIds: Set<String>) -> Bool {
-        !entry.isDeviceOnly && entry.isContentVisible
+        // 占位篇（私密占位）同样不可见：isContentExposable 全排除
+        // 暗格/上锁/示例/占位（R3-05-03，此前占位漏进 MCP 计数）。
+        !entry.isDeviceOnly && entry.isContentExposable
             && !sampleEntryIds.contains(entry.id ?? "")
     }
 

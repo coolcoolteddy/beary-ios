@@ -201,6 +201,14 @@ enum BearyWidgetSnapshotWriter {
         // 统计篇含上锁（2026-12-19 Li 定），热力／篇数／连续走 countable。
         let visible = corpus.filter { $0.isContentExposable }
         let countable = corpus.filter { $0.isCountable }
+        // 统计锚点按最新 countable 篇时区（与个人页 reviewCalendar
+        // 同口径，R3-05-01）；内容面（那年今日/回访 dayKey）仍设备日。
+        let statsCalendar = countable.max { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }?.diaryCalendar ?? calendar
+        let statsParts = statsCalendar.dateComponents([.year, .month, .day], from: now)
+        let statsYear = statsParts.year ?? year
+        let statsMonth = statsParts.month ?? month
+        let statsDay = statsParts.day ?? day
+        let statsTodayNumber = BearyBeijingDay.dayNumber(year: statsYear, month: statsMonth, day: statsDay) ?? todayNumber
 
         // 按日计数（年月日按各篇自身时区，与设备今天的年月日比对）。
         var dayCounts: [Int: Int] = [:]
@@ -208,7 +216,7 @@ enum BearyWidgetSnapshotWriter {
         var yearCount = 0
         var weekCount = 0
         // 本周计数按 locale 周首日（美区周日、欧区/大陆周一），不写死周一。
-        let weekStartNumber: Int? = BearyBeijingDay.weekStartOf(year: year, month: month, day: day)
+        let weekStartNumber: Int? = BearyBeijingDay.weekStartOf(year: statsYear, month: statsMonth, day: statsDay)
             .flatMap { BearyBeijingDay.dayNumber(year: $0.year, month: $0.month, day: $0.day) }
         for entry in countable {
             guard let createdAt = entry.createdAt else { continue }
@@ -219,9 +227,9 @@ enum BearyWidgetSnapshotWriter {
                   let number = BearyBeijingDay.dayNumber(year: entryYear, month: entryMonth, day: entryDay)
             else { continue }
             dayCounts[number, default: 0] += 1
-            if entryYear == year {
+            if entryYear == statsYear {
                 yearCount += 1
-                if entryMonth == month { monthCount += 1 }
+                if entryMonth == statsMonth { monthCount += 1 }
             }
             if let weekStartNumber = weekStartNumber, number >= weekStartNumber, number <= weekStartNumber + 6 {
                 weekCount += 1
@@ -232,7 +240,7 @@ enum BearyWidgetSnapshotWriter {
             var chars: [Character] = []
             chars.reserveCapacity(days)
             for offset in stride(from: days - 1, through: 0, by: -1) {
-                let count = dayCounts[todayNumber - offset] ?? 0
+                let count = dayCounts[statsTodayNumber - offset] ?? 0
                 chars.append(Character(String(min(count, 3))))
             }
             return String(chars)
@@ -242,10 +250,10 @@ enum BearyWidgetSnapshotWriter {
         // （与 BearyProfilePersonalLogic.currentStreak 同口径，这里走日序号集合）。
         var streak = 0
         var cursor: Int?
-        if (dayCounts[todayNumber] ?? 0) > 0 {
-            cursor = todayNumber
-        } else if (dayCounts[todayNumber - 1] ?? 0) > 0 {
-            cursor = todayNumber - 1
+        if (dayCounts[statsTodayNumber] ?? 0) > 0 {
+            cursor = statsTodayNumber
+        } else if (dayCounts[statsTodayNumber - 1] ?? 0) > 0 {
+            cursor = statsTodayNumber - 1
         }
         while let current = cursor, (dayCounts[current] ?? 0) > 0 {
             streak += 1
@@ -296,7 +304,7 @@ enum BearyWidgetSnapshotWriter {
             longestStreak: longestStreak,
             yearCount: isPlus ? yearCount : 0,
             weekCount: weekCount,
-            wroteToday: (dayCounts[todayNumber] ?? 0) > 0,
+            wroteToday: (dayCounts[statsTodayNumber] ?? 0) > 0,
             memory: memory,
             history: history,
             appLockRedactAfterMs: redactAfterMs)

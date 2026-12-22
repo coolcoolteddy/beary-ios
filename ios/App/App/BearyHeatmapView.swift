@@ -300,19 +300,6 @@ final class BearyHeatmapView: UIView {
         return counts
     }
 
-    /// 窗口内按北京日计数（旧周窗口口径保留，供存量调用）。
-    static func counts(from entries: [Entry], windowStartNumber: Int, windowEndNumber: Int) -> [String: Int] {
-        var counts: [String: Int] = [:]
-        for entry in entries {
-            guard let createdAt = entry.createdAt else { continue }
-            let number = BearyBeijingDay.dayNumber(ofMs: createdAt)
-            guard number >= windowStartNumber, number <= windowEndNumber,
-                  let key = BearyBeijingDay.dayKey(ofMs: createdAt) else { continue }
-            counts[key, default: 0] += 1
-        }
-        return counts
-    }
-
     /// 墨色五档保留：年度回顾小热力按 level 取色、旧图例口径。
     static func color(forLevel level: Int) -> UIColor {
         switch level {
@@ -433,19 +420,20 @@ final class BearyHeatmapView: UIView {
         return total
     }
 
-    /// 最长连写（自然日连续，跨月不断；只算显示范围内至今）。
+    /// 最长连写（自然日连续，跨月不断；按全量 dayCounts 算，与统计卡
+    /// 全历史口径一致，不只算近 12 月显示窗，R3-05-02）。dayCounts 键
+    /// 为各篇自身时区定日的 yyyy-MM-dd；未来日不计。
     private func longestStreak() -> Int {
+        let todayKey = BearyBeijingDay.dayKey(year: todayYear, month: todayMonth, day: todayDay)
         var best = 0
         var run = 0
-        for ref in monthsList {
-            for day in 1...daysInMonth(ref) where !isFuture(ref, day: day) {
-                if count(ref, day: day) > 0 {
-                    run += 1
-                    best = max(best, run)
-                } else {
-                    run = 0
-                }
-            }
+        var previous: Int?
+        for key in dayCounts.keys.sorted() where key <= todayKey && (dayCounts[key] ?? 0) > 0 {
+            guard let (y, m, d) = BearyBeijingDay.parseDayKey(key),
+                  let number = BearyBeijingDay.dayNumber(year: y, month: m, day: d) else { continue }
+            run = (previous == number - 1) ? run + 1 : 1
+            best = max(best, run)
+            previous = number
         }
         return best
     }
@@ -791,9 +779,12 @@ final class BearyHeatmapView: UIView {
         for day in 1...daysInMonth(ref) where !isFuture(ref, day: day) {
             total += count(ref, day: day)
         }
+        // 转子朗读用完整年份，不读视觉缩写「26·1月」（R3-02-2）。
+        let spokenMonth = ref.year == todayYear ? monthString(ref)
+            : "\(ref.year)·\(monthFormatter.string(from: Self.noonDate(year: ref.year, month: ref.month, day: 1) ?? Date()))"
         return String(
             format: NSLocalizedString("profile.heatmap.month_summary_format", comment: ""),
-            monthString(ref), countText(forCount: total))
+            spokenMonth, countText(forCount: total))
     }
 
     private func openRotorMonthFirstWritingDay() {

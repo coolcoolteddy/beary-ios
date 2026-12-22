@@ -1015,6 +1015,12 @@ enum BearyDiaryAttachmentStore {
                 return tombstone
             }
         }
+        // 远端宣称 size 不可信：字节已验真在位的活项以实测
+        // 校正后再落 meta／回合并集，显示与下一轮推回都用
+        // 真值，不把错 size 写进 meta 永久挂着（R3 01 S-02）。
+        merged = merged.map {
+            correctingSize($0, accountId: accountId)
+        }
         // 墓碑表全量覆盖时保留排除篇的本地墓碑：它们不
         // 外发但永不清理，删了取消排除后远端附件会复活。
         // 读保留集＋合并＋写回同一把锁，与并发记墓碑不
@@ -1110,30 +1116,53 @@ enum BearyDiaryAttachmentStore {
     /// 全部附件。装入路径 installAttachmentFile/Bytes 的验哈希
     /// 保留——推错字节对端装入时仍会被哈希拦下；同 size 损坏
     /// 不再靠每轮哈希自愈，换来同步轮从读全部字节降到 stat。
+    /// size 是 contentHash 的派生值、远端宣称不可信（R3 审计
+    /// 01 S-02）：size 对不上但文件在位时整文件验哈希，哈希
+    /// 对得上即字节在位（宣称 size 写错不许让附件腿每轮判
+    /// 缺字节整腿失败）；哈希对不上仍按缺字节。验哈希只在
+    /// size 不符的异常路径跑，常态仍是 stat。
     static func presentByteURL(
         _ record: BearyAttachmentSyncRecord, accountId: Int?) -> URL? {
         // 溢出字节住媒体缓存（内容寻址，显示按图 key 读），
-        // 不住附件目录；size 对不上按缺字节下轮补。
+        // 不住附件目录。
+        let url: URL?
         if isOverflowRecord(record) {
-            guard let url = BearyCloudKitSync.localMediaFileURL(
-                    forKey: record.contentHash),
-                  let size = (try? FileManager.default
-                      .attributesOfItem(atPath: url.path))?[.size]
-                      as? NSNumber, size.int64Value == record.size
-            else { return nil }
-            return url
+            url = BearyCloudKitSync.localMediaFileURL(
+                forKey: record.contentHash)
+        } else {
+            let item = BearyDiaryAttachment(
+                id: record.attachmentId, fileName: record.fileName,
+                storedName: record.storedName, size: Int(record.size),
+                mimeType: record.mimeType)
+            url = entryFileURL(
+                for: item, entryId: record.entryId, accountId: accountId)
         }
-        let item = BearyDiaryAttachment(
-            id: record.attachmentId, fileName: record.fileName,
-            storedName: record.storedName, size: Int(record.size),
-            mimeType: record.mimeType)
-        guard let url = entryFileURL(
-            for: item, entryId: record.entryId, accountId: accountId),
+        guard let url,
               let size = (try? FileManager.default
-                  .attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
-              size.int64Value == record.size
+                  .attributesOfItem(atPath: url.path))?[.size]
+                  as? NSNumber
         else { return nil }
-        return url
+        if size.int64Value == record.size { return url }
+        return fileHash(at: url) == record.contentHash ? url : nil
+    }
+
+    /// 以实测字节数校正记录 size（远端宣称不可信，见
+    /// presentByteURL）：字节验真在位才校正，缺字节／哈希
+    /// 不符原样返回，不拿损坏文件的长度冒充真值。校正后
+    /// 的记录随 meta 落盘，下一轮同步以本机校正版推回对端
+    /// 收敛（merge 同戳不比 size，见 BearySyncTransport）。
+    static func correctingSize(
+        _ record: BearyAttachmentSyncRecord, accountId: Int?
+    ) -> BearyAttachmentSyncRecord {
+        guard record.deleted == 0,
+              let url = presentByteURL(record, accountId: accountId),
+              let size = (try? FileManager.default
+                  .attributesOfItem(atPath: url.path))?[.size]
+                  as? NSNumber, size.int64Value != record.size
+        else { return record }
+        var corrected = record
+        corrected.size = size.int64Value
+        return corrected
     }
 
     /// 本机缺字节的活项（文件不在或 size 对不上）。

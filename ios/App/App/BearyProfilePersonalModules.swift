@@ -163,14 +163,22 @@ enum BearyProfilePersonalLogic {
         var slotCounts = [Int: Int](minimumCapacity: 12)
         var moodCounts: [String: Int] = [:]
         var weatherCounts: [String: Int] = [:]
+        var moodLastSeen: [String: Int] = [:]
+        var weatherLastSeen: [String: Int] = [:]
         var writtenDays = Set<Date>()
         for entry in entries {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             let hour = entry.diaryCalendar.component(.hour, from: date)
             slotCounts[(hour / 2) * 2, default: 0] += 1
-            if !entry.isFaceLocked, let key = BearyText.firstMoodKey(in: entry.content ?? "") { moodCounts[key, default: 0] += 1 }
-            if !entry.isFaceLocked, let weather = entry.weather, !weather.isEmpty { weatherCounts[weather, default: 0] += 1 }
+            if !entry.isFaceLocked, let key = BearyText.firstMoodKey(in: entry.content ?? "") {
+                moodCounts[key, default: 0] += 1
+                moodLastSeen[key] = max(moodLastSeen[key] ?? 0, createdAt)
+            }
+            if !entry.isFaceLocked, let weather = entry.weather, !weather.isEmpty {
+                weatherCounts[weather, default: 0] += 1
+                weatherLastSeen[weather] = max(weatherLastSeen[weather] ?? 0, createdAt)
+            }
             if let dayStart = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) {
                 writtenDays.insert(dayStart)
             }
@@ -202,24 +210,21 @@ enum BearyProfilePersonalLogic {
             rhythmDaysPerWeek: rhythmDaysPerWeek(writtenDays: writtenDays, now: now, calendar: calendar),
             // 2026-11-21 最常心情改从正文 [mood:] 记号里算：每篇取正文首枚
             // 白名单内记号算一票（BearyText.firstMoodKey），不再依赖 entry.mood。
-            topMoodKey: topKey(moodCounts),
-            topWeatherKey: topKey(weatherCounts)
+            topMoodKey: topKey(moodCounts, lastSeen: moodLastSeen),
+            topWeatherKey: topKey(weatherCounts, lastSeen: weatherLastSeen)
         )
     }
 
-    /// 众数：计数最高者；平手取字典序最小 key（稳定，与插入序无关）。
-    private static func topKey(_ counts: [String: Int]) -> String? {
-        guard !counts.isEmpty else { return nil }
-        var bestKey: String?
-        var bestCount = 0
-        for key in counts.keys.sorted() {
-            let count = counts[key] ?? 0
-            if count > bestCount {
-                bestCount = count
-                bestKey = key
-            }
+    /// 众数：计数最高者；平手取最近一次出现者（R3-02-5，不再按
+    /// 字典序选与近期情绪无关的代表），再平手取字典序最小保稳定。
+    /// lastSeen 只记未上锁样本（内容派生不读锁篇）。
+    private static func topKey(_ counts: [String: Int], lastSeen: [String: Int]) -> String? {
+        counts.keys.max {
+            let lhs = (counts[$0] ?? 0, lastSeen[$0] ?? 0)
+            let rhs = (counts[$1] ?? 0, lastSeen[$1] ?? 0)
+            if lhs != rhs { return lhs < rhs }
+            return $0 > $1
         }
-        return bestKey
     }
 
     /// 最近四周的节奏：近 28 天内（相对 now，同一 calendar）写过的天数 ÷ 4，
@@ -409,7 +414,7 @@ enum BearyProfilePersonalLogic {
         "为什么", "时候", "今天", "明天", "昨天", "现在", "然后", "之后", "之前", "已经",
         "正在", "一起", "一点", "一些", "没有", "不是", "不要", "不能", "不会", "可是",
         "还是", "就是", "只有", "除了", "如果", "虽然", "尽管", "因为", "于是", "接着",
-        "首先", "其次", "最后", "总共", "其实", "特别", "非常", "很", "太", "更", "最",
+        "首先", "其次", "最后", "总共", "其实", "\u{771F}\u{7684}", "特别", "非常", "很", "太", "更", "最",
         "一个", "这个", "那个", "这里", "那里", "这样", "那样", "怎么", "什么", "谁",
         "哪", "吗", "吧", "呢", "啊", "呀", "哦", "嗯", "哈哈",
         // 英文高频功能词（小写形，判定前先折叠大小写）：只拦虚词，
@@ -474,6 +479,7 @@ enum BearyProfilePersonalLogic {
         var docCounts: [String: Int] = [:]
         var monthDocCounts: [String: [Int: Int]] = [:]
         var firstSeen: [String: Int] = [:]
+        var lastSeen: [String: Int] = [:]
         var order = 0
         let tokenizer = NLTokenizer(unit: .word)
         tokenizer.setLanguage(.simplifiedChinese)
@@ -494,6 +500,7 @@ enum BearyProfilePersonalLogic {
                 order += 1
                 guard isCountableWord(token) else { return true }
                 if firstSeen[token] == nil { firstSeen[token] = order }
+                lastSeen[token] = order
                 entryCounts[token, default: 0] += 1
                 return true
             }
@@ -509,7 +516,8 @@ enum BearyProfilePersonalLogic {
         let items = docCounts.map { (word: $0.key, docCount: $0.value, totalCount: totalCounts[$0.key] ?? 0, months: monthDocCounts[$0.key] ?? [:]) }.sorted {
             if $0.docCount != $1.docCount { return $0.docCount > $1.docCount }
             if $0.totalCount != $1.totalCount { return $0.totalCount > $1.totalCount }
-            return (firstSeen[$0.word] ?? 0) < (firstSeen[$1.word] ?? 0)
+            // 平手取最近出现（R3-17-N01），不再旧词霸榜。
+            return (lastSeen[$0.word] ?? 0) > (lastSeen[$1.word] ?? 0)
         }.prefix(effectiveLimit).map {
             WordprintItem(word: $0.word, docCount: $0.docCount, totalCount: $0.totalCount, monthDocCounts: $0.months)
         }
