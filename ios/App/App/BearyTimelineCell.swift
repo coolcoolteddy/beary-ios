@@ -300,6 +300,19 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
+    /// 收藏标（2026-12-22 Li 定）：已收藏篇足行小熊回应添加表情 +／
+    /// 已贴 chip 右侧实心书签，官方 icon_bookmark_fill＋bookmarkGold
+    /// （收藏选中金既定色），13pt；未收藏不进栈不占位。暗格/上锁
+    /// 同样显示在遮罩外，只露收藏态不露内容。收藏是书签，星只快照。
+    private let bookmarkIconView: UIImageView = {
+        let v = BearyIconImageView.make(
+            image: BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: 13),
+            tintColor: BearyColors.bookmarkGold,
+            isHidden: true)
+        v.accessibilityLabel = NSLocalizedString("timeline.foot.bookmarked", comment: "")
+        return v
+    }()
+
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
     /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
     private let lockBlurView = BearyDiaryLockBlurView()
@@ -882,6 +895,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
+        bookmarkIconView.isHidden = true
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
         titleLabel.accessibilityLabel = nil
@@ -1386,6 +1400,13 @@ final class BearyTimelineCell: UITableViewCell {
             add.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             footStack.addArrangedSubview(add)
             responseChipView = add
+        }
+        // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
+        // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
+        let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false
+        bookmarkIconView.isHidden = !bookmarked
+        if bookmarked {
+            footStack.addArrangedSubview(bookmarkIconView)
         }
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)

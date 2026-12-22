@@ -301,6 +301,12 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
     /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
     let moreButton = BearyGlassButton.navCircle(type: .custom)
+    /// 收藏标钮（2026-12-22 Li 定）：已收藏时回应行添加表情 +／已贴
+    /// chip 右侧实心书签（官方 icon_bookmark_fill＋bookmarkGold，
+    /// 与卡片同位），点按取消收藏；未收藏整钮隐藏不占位。
+    /// 挂进 emoteFlowView 流式排版，renderEmotes 重建后由
+    /// refreshBookmarkButton 重新挂回行末。
+    let bookmarkButton = BearyHit44Button(type: .custom)
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
     let bodyLabel = BearyAnnotationBodyTextView()
@@ -720,11 +726,35 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshBookmarkButton()
         // 无动画进页（animated:false）不走转场控制器，标题直接终态，
         // 防同一详情实例曾被拖走后重现时残留半透明。
         if !animated {
             applyTitleProgress(0)
         }
+    }
+
+    /// 收藏标显隐随当前收藏态（菜单里改过收藏回页也对得上）；
+    /// 已收藏且不在回应行里时挂到行末（+／chip 右侧）。
+    func refreshBookmarkButton() {
+        let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false
+        bookmarkButton.isHidden = !bookmarked
+        if bookmarked && bookmarkButton.superview !== emoteFlowView {
+            emoteFlowView.addSubview(bookmarkButton)
+        }
+        if bookmarked {
+            settleEmoteFlowHeight()
+            view.setNeedsLayout()
+        }
+    }
+
+    @objc func bookmarkTapped() {
+        guard let entryId = entry.id, !entryId.isEmpty,
+              BearyBookmarkStore.isBookmarked(entryId: entryId) else { return }
+        _ = BearyBookmarkStore.toggle(entryId: entryId)
+        BearyHaptics.selection()
+        refreshBookmarkButton()
+        BearyToast.show(in: view, message: NSLocalizedString("timeline.foot.unbookmarked", comment: ""))
     }
 
     override func viewDidAppear(_ animated: Bool) {

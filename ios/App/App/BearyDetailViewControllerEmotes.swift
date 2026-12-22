@@ -56,6 +56,9 @@ extension BearyDetailViewController {
             emoteFlowView.addSubview(add)
             if animateChip { BearyBearResponse.popIn(add) }
         }
+        // 收藏标（2026-12-22 Li 定）：重建清掉了全部子视图，已收藏时
+        // 重新挂回 +／chip 右侧；未收藏不挂不占位。
+        refreshBookmarkButton()
         emoteFlowView.isHidden = false
         settleEmoteFlowHeight()
         view.setNeedsLayout()

@@ -257,6 +257,20 @@ extension BearyDetailViewController {
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
         ])
+        // 收藏标钮（2026-12-22 Li 定挪位）：不再挂顶栏，配置好后由
+        // refreshBookmarkButton 按收藏态挂进回应行 +／chip 右侧；
+        // 未收藏隐藏且不进 flow，不占位。34×34 与 + 钮同档，热区
+        // BearyHit44Button 扩到 44。
+        bookmarkButton.setImage(BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: 20), for: .normal)
+        bookmarkButton.tintColor = BearyColors.bookmarkGold
+        bookmarkButton.adjustsImageWhenHighlighted = false
+        bookmarkButton.addTarget(self, action: #selector(bookmarkTapped), for: .touchUpInside)
+        bookmarkButton.accessibilityLabel = NSLocalizedString("timeline.foot.unbookmark", comment: "")
+        bookmarkButton.bearyAddPressFeedback()
+        bookmarkButton.isHidden = true
+        bookmarkButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        bookmarkButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        refreshBookmarkButton()
 
     }
 
