@@ -276,8 +276,14 @@ enum BearyEntrySyncStore {
                 // 游客下只比账号会把本人篇判成他人。顶层篇读出即归一
                 // isMine=true（不改 authorId、不递归 quote，引用显式
                 // false 原样保留）；落盘文件不回写，后续正常保存自然带上。
+                // placeholder 同属服务端 viewer 相对旗（非作者私密占位）：
+                // 本地桶里不成立，存量残留旗读出即清——否则引用选择页
+                // 把没上锁的本人篇整行显成「上锁日记」不可点（真上锁
+                // faceLocked 不动，仍被可见判定滤掉）。按来源清旗、
+                // 不按正文有无判，照片／语音篇正文可空。
                 var entry = entry
                 entry.isMine = true
+                entry.placeholder = nil
                 return entry
             }
         }
@@ -774,6 +780,12 @@ enum BearyEntrySyncStore {
     /// 标记只在发布成功后由 commitFullSync / finishDiaryRun 统一写）。
     private static func saveDayToDirectory(dayKey: String, entries: [Entry], directory: URL?) -> Bool {
         guard let dir = directory else { return false }
+        // 日文件写盘总收口（saveDay 活盘与 commitFullSync staging
+        // 都走这里）：placeholder 是服务端 viewer 相对旗，本地桶
+        // 只装自己的日记、永不落盘——入盘带旗（同步合并／编辑
+        // 回写）在此剥掉，存量脏旗靠 loadDay 读出归一自愈。
+        var entries = entries
+        for index in entries.indices { entries[index].placeholder = nil }
         guard let data = BearyStoreSchema.encodeArray(entries, encoder: BearyJSON.encoder) else { return false }
         let url = dir.appendingPathComponent("\(dayKey).json")
         do {

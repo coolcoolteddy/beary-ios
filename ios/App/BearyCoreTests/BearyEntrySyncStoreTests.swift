@@ -62,6 +62,41 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(loaded?.quote?.isMine, false)
     }
 
+    func testPlaceholderFlagNeverSurvivesLocalBucket() {
+        // placeholder 是服务端 viewer 相对旗（非作者私密占位），
+        // 本地桶只装自己的日记：存量脏文件读出清旗（引用选择页
+        // 不再把没上锁的本人篇显成「上锁日记」），新写盘不落旗；
+        // 真上锁 faceLocked 不受清旗影响，仍不进引用候选。
+        let dir = BearyEntrySyncStore.accountDir(accountId: testAccountId)!
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dirty = #"[{"id":"dirty","created_at":1735776000000,"content":"just posted","placeholder":true,"face_locked":0}]"#
+        XCTAssertTrue(FileManager.default.createFile(
+            atPath: dir.appendingPathComponent("2025-01-02.json").path,
+            contents: Data(dirty.utf8)))
+        var locked = BearySyncTestHelpers.makeEntry(id: "lock", createdAtMs: 1735772400000)
+        locked.faceLocked = 1
+        locked.placeholder = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [locked]))
+        let loadedDirty = BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-02")?.first
+        XCTAssertNil(loadedDirty?.placeholder)
+        XCTAssertEqual(loadedDirty?.isMine, true)
+        XCTAssertEqual(loadedDirty?.content, "just posted")
+        let loadedLocked = BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.first
+        XCTAssertNil(loadedLocked?.placeholder)
+        XCTAssertEqual(loadedLocked?.faceLocked, 1)
+        // 写盘清旗独立断言：直读原始文件，不经 loadDay 归一掩盖。
+        let raw = try? String(
+            contentsOf: dir.appendingPathComponent("2025-01-01.json"), encoding: .utf8)
+        XCTAssertEqual(raw?.contains("placeholder"), false)
+        let recent = BearyEntrySyncStore.loadRecentVisibleEntries(
+            accountId: testAccountId, limit: 50)
+        XCTAssertEqual(recent.map { $0.id }, ["dirty"])
+        XCTAssertNil(recent.first?.placeholder)
+    }
+
     func testLoadRecentVisibleEntriesStopsAtLimitAndFilters() {
         // 引用选择页只读最近日文件：凑够 limit 即停，暗格/上锁/自身不进，
         // 结果按 createdAt 倒序截断；无存档回空（空态，不等服务器）。
