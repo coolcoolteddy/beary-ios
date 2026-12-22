@@ -237,10 +237,11 @@ extension BearyComposerViewController {
         // 锚点、图片最高频前两位不动保肌肉记忆；语音/引用中频居中；
         // 文件最低频放末位。定位/标签在底部元信息行（地址/天气/标签
         // 同行，回显即入口），天气自动显示在元信息行。
+        configureToolButton(button: songToolButton, icon: BearyIconImages.image(named: "icon_music", pointSize: 24), label: NSLocalizedString("song.of_day", comment: ""), action: #selector(didTapSongTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton] {
+        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton, songToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -291,6 +292,7 @@ extension BearyComposerViewController {
         toolRow.addArrangedSubview(voiceToolButton)
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(fileToolButton)
+        toolRow.addArrangedSubview(songToolButton)
         // v6-6：正文区草稿保存文案组（draftStatusGroup，图标＋文案＋级别逻辑全在 buildStatusRow/
         // updateDraftStatusLabel）挪到工具栏右端（spacer 之后）；109：已保存态文案优先保全、
         // 320 宽兜底只留对勾（见 applyDraftStatusToolbarFit），不再先截断。组本身在 buildStatusRow
@@ -313,7 +315,7 @@ extension BearyComposerViewController {
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
         // 末钮（文件）后自定义间距 8（file→spacer），不占 toolRow.spacing 的 20。
-        toolRow.setCustomSpacing(8, after: fileToolButton)
+        toolRow.setCustomSpacing(8, after: songToolButton)
         toolRow.setCustomSpacing(0, after: spacer)
         toolbarToolRow = toolRow
         // U3：初始间距 20 同步五钮横向热区 cap（= 间距 / 2 = 10，相邻热区相接不叠）。
@@ -665,7 +667,17 @@ extension BearyComposerViewController {
             return CGSize(width: width,
                           height: max(32, ceil(fitted.height), ceil(intrinsic.height))) // beary-lint: allow（chip 最小高 32 同值）
         }
-        metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
+        BearyPillButton.configureDisplay(songMetaButton)
+        songMetaButton.addTarget(self, action: #selector(didTapSongMeta), for: .touchUpInside)
+        songMetaButton.bearyAddPressFeedback()
+        songMetaButton.setContentHuggingPriority(.required, for: .horizontal)
+        songMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        songMetaButton.setContentHuggingPriority(.required, for: .vertical)
+        songMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
+        if selectedSong == nil {
+            selectedSong = BearySongStore.song(entryId: editingEntry?.id ?? BearySongStore.pendingId)
+        }
+        metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton, songMetaButton]
         metaFlowView.setContentHuggingPriority(.required, for: .vertical)
         metaFlowView.setContentCompressionResistancePriority(.required, for: .vertical)
         // meta 行移出滚动内容、固定在工具栏上方常显（2026-12-17 Li 真机
@@ -700,6 +712,7 @@ extension BearyComposerViewController {
     /// 展示审计 G5-07：天气 chip 只留静态图标＋气温，不再叠加动态 Lottie
     /// 表情（引用面板行的天气 Lottie 不动）；定位切换时的位移保留。
     func refreshMetaRow(animated: Bool = false) {
+        refreshSongMeta()
         // 地点标签行数随字号档：AX 多行全文，非 AX 单行封顶截断。
         let metaIsAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         locationMetaLabel.numberOfLines = metaIsAX ? 0 : 1

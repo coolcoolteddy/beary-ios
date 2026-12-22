@@ -1290,6 +1290,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 否则删掉的附件会被 meta.json 重新加回来）。
     var editAttachmentsBackfilled = false
     let quoteToolButton = BearyComposerToolButton(type: .system)
+    /// 这一天的歌钮：工具栏末位，icon_music 手绘候选 2 号进库。
+    let songToolButton = BearyComposerToolButton(type: .system)
+    var selectedSong: BearySong?
+    let songMetaButton = BearyHit44Button(type: .system)
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
     let draftPillButton = BearyHit44Button(type: .custom)
