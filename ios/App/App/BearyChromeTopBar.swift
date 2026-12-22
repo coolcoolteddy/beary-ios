@@ -1805,35 +1805,46 @@ extension BearyChromeViewController {
     // 这里不再按扩展名过滤，认不出由导入链照常 toast。
     func handleOpenedFile(url: URL) -> Bool {
         guard url.isFileURL else { return false }
-        if BearyAppLockManager.shared.isColdLocked
+        // 冷启动锁与暖重锁都排队等解锁（与深链同口径）：暖重锁时
+        // 直接开导入预览会把页面开在锁屏覆盖层下面。
+        if BearyAppLockManager.shared.isLocked
             || presentedViewController != nil
             || isComposerPresented()
             || !BearyDiaryImportCoordinator.startImport(from: self, fileURL: url) {
-            if let pending = pendingOpenedFileURL, pending.path != url.path {
-                try? FileManager.default.removeItem(at: pending)
+            // 按到达顺序排队：多选打开的几份文件逐个导入，
+            // 不再只留最新一份、把先到的静默删掉。同路径不重复排。
+            if !pendingOpenedFileURLs.contains(where: { $0.path == url.path }) {
+                pendingOpenedFileURLs.append(url)
             }
-            pendingOpenedFileURL = url
             schedulePendingOpenedFileRetry()
         }
         return true
     }
 
-    /// 解锁后／栈空后执行排队的打开文件（只留最新一条）。
+    /// 解锁后／栈空后执行排队打开文件的队首一份；仍被挡时
+    /// handleOpenedFile 会把它重新排回队尾，轮询继续等。
     func flushPendingOpenedFile() {
-        guard let url = pendingOpenedFileURL else { return }
-        pendingOpenedFileURL = nil
+        guard !pendingOpenedFileURLs.isEmpty else { return }
+        let url = pendingOpenedFileURLs.removeFirst()
         _ = handleOpenedFile(url: url)
     }
 
     private func schedulePendingOpenedFileRetry() {
+        guard !pendingOpenedFileRetryScheduled else { return }
+        pendingOpenedFileRetryScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self = self, self.pendingOpenedFileURL != nil else { return }
-            if BearyAppLockManager.shared.isColdLocked
+            guard let self = self else { return }
+            self.pendingOpenedFileRetryScheduled = false
+            guard !self.pendingOpenedFileURLs.isEmpty else { return }
+            if BearyAppLockManager.shared.isLocked
                 || self.presentedViewController != nil
                 || self.isComposerPresented() {
                 self.schedulePendingOpenedFileRetry()
             } else {
                 self.flushPendingOpenedFile()
+                if !self.pendingOpenedFileURLs.isEmpty {
+                    self.schedulePendingOpenedFileRetry()
+                }
             }
         }
     }

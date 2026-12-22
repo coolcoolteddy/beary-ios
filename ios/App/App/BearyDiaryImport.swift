@@ -2244,17 +2244,46 @@ enum BearyDiaryImport {
     /// 旧口径（日键＋标题＋正文哈希）命中回落：只认同一时刻的篇，
     /// 且已有篇无图（补图场景）、本篇无图、本篇附件已全在已有篇
     /// 里、或已有篇附件是本篇子集（部分图补齐）时才算同一篇；同刻不同附件且已有篇有图的是另一篇，不合并。
+    /// 无时区信息的源文件按导入设备时区解析：换时区后重导同一份
+    /// 文件，时刻毫秒会整体平移、日键与墙钟不变——同日键同题同文
+    /// 且墙钟（年月日时分秒）相同也认同一篇，不翻倍；同日同文但
+    /// 墙钟不同的篇仍是两篇，不误合并。
     private static func legacyDuplicate(existingById: [String: Entry], existingByLegacyKey: [String: Entry],
                                         dayKey: String, title: String, content: String,
                                         parsed: ImportEntry, fingerprint: String) -> Entry? {
         let legacyId = legacyEntryId(dayKey: dayKey, title: title, content: content)
         let legacyKey = legacyDedupeKey(dayKey: dayKey, title: title, content: content)
         guard let existing = existingById[legacyId] ?? existingByLegacyKey[legacyKey],
-              existing.createdAt == parsed.createdAtMs else { return nil }
+              let existingMs = existing.createdAt,
+              existingMs == parsed.createdAtMs
+                || (existing.id?.hasPrefix("imp_") == true
+                    && existingMs % 1000 == parsed.createdAtMs % 1000
+                    && sameWallClock(existingMs: existingMs, existingTzName: existing.tzName,
+                                     parsedMs: parsed.createdAtMs, parsedTzName: parsed.tzName))
+        else { return nil }
         let existingImages = Set(existing.images ?? [])
         if existingImages.isEmpty || (parsed.photos.isEmpty && parsed.imageKeys.isEmpty) { return existing }
         let parsedKeys = Set(fingerprint.split(separator: ",").map(String.init))
         return parsedKeys.isSubset(of: existingImages) || existingImages.isSubset(of: parsedKeys) ? existing : nil
+    }
+
+    /// 两时刻在各自时区下的墙钟是否相同（年月日时分秒全等）。
+    /// 时区名认不出时不认同墙钟，走精确毫秒判重。
+    private static func sameWallClock(existingMs: Int, existingTzName: String?,
+                                      parsedMs: Int, parsedTzName: String?) -> Bool {
+        guard let existingTzName, let parsedTzName,
+              existingTzName != parsedTzName,
+              let existingTz = TimeZone(identifier: existingTzName),
+              let parsedTz = TimeZone(identifier: parsedTzName) else { return false }
+        var existingCalendar = Calendar(identifier: .gregorian)
+        existingCalendar.timeZone = existingTz
+        var parsedCalendar = Calendar(identifier: .gregorian)
+        parsedCalendar.timeZone = parsedTz
+        let fields: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        let a = existingCalendar.dateComponents(fields, from: Date(millisecondsSince1970: existingMs))
+        let b = parsedCalendar.dateComponents(fields, from: Date(millisecondsSince1970: parsedMs))
+        return a.year == b.year && a.month == b.month && a.day == b.day
+            && a.hour == b.hour && a.minute == b.minute && a.second == b.second
     }
 
     /// 附件指纹：各照片字节 SHA-256 hex（与媒体缓存内容哈希 key

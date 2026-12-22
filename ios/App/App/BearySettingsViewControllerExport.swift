@@ -261,6 +261,7 @@ extension BearySettingsViewController {
     func presentPartialExportConfirm(totalCount: Int, onContinue: @escaping () -> Void) {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.export.partial_title", comment: ""), message: NSString.localizedStringWithFormat(NSLocalizedString("settings.export.partial_message", comment: "") as NSString, totalCount) as String, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.export.continue_share", comment: ""), style: .default, handler: { onContinue() }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
     }
 
@@ -300,10 +301,11 @@ extension BearySettingsViewController {
                     self.presentMarkdownPhotoChoice(accountId: accountId, lockedVerified: false)
                     return
                 }
-                // 已有弹窗在途时 ConfirmSheet 会静默跳过、回调永不触发，
-                // 先复位导出态，别把按钮卡死在禁用态。
+                // 已有弹窗在途时不叠弹：复位导出态并明说失败可重试，
+                // 不静默吞掉这次点按（用户不知道要再点一次）。
                 guard self.presentedViewController == nil else {
                     self.finishMarkdownExportGate()
+                    self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                     return
                 }
                 BearyConfirmSheet.show(
@@ -350,6 +352,7 @@ extension BearySettingsViewController {
     private func presentMarkdownPhotoChoice(accountId: Int, lockedVerified: Bool) {
         guard presentedViewController == nil else {
             finishMarkdownExportGate()
+            showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
             return
         }
         BearyConfirmSheet.show(
@@ -405,12 +408,15 @@ extension BearySettingsViewController {
                         try? FileManager.default.removeItem(at: report.zipURL)
                         return
                     }
+                    // 生成期间用户可能已打开别的弹窗：从最上层呈现，
+                    // 不从已被遮住的设置页 present 被系统静默丢弃。
+                    let presenter = BearyPlusGate.topPresenter(from: self)
                     let activity = UIActivityViewController(activityItems: [report.zipURL], applicationActivities: nil)
-                    BearyShareSheet.present(activity, from: self, sourceView: self.view, sourceRect: CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1, height: 1)) { _, _, _, _ in
+                    BearyShareSheet.present(activity, from: presenter, sourceView: presenter.view, sourceRect: CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)) { _, _, _, _ in
                         try? FileManager.default.removeItem(at: report.zipURL)
                     }
                 }
-                if parts.isEmpty || self.presentedViewController != nil {
+                if parts.isEmpty {
                     share()
                 } else {
                     BearyConfirmSheet.show(
@@ -490,17 +496,18 @@ extension BearySettingsViewController {
                         try? FileManager.default.removeItem(at: report.zipURL)
                         return
                     }
+                    let presenter = BearyPlusGate.topPresenter(from: self)
                     let activity = UIActivityViewController(
                         activityItems: [report.zipURL], applicationActivities: nil)
                     BearyShareSheet.present(
-                        activity, from: self, sourceView: self.view,
+                        activity, from: presenter, sourceView: presenter.view,
                         sourceRect: CGRect(
-                            x: self.view.bounds.midX, y: self.view.bounds.midY,
+                            x: presenter.view.bounds.midX, y: presenter.view.bounds.midY,
                             width: 1, height: 1)) { _, _, _, _ in
                         try? FileManager.default.removeItem(at: report.zipURL)
                     }
                 }
-                if report.missingMedia > 0, self.presentedViewController == nil {
+                if report.missingMedia > 0 {
                     BearyConfirmSheet.show(
                         from: self,
                         title: NSLocalizedString("settings.export.partial_title", comment: ""),
