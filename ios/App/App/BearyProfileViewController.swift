@@ -1,4 +1,5 @@
 import UIKit
+import MapKit
 
 // ===== beary 原生「我的」页（只此一文件）=====
 // 2026-12-07 Li 定「头全撤，只留模块」：头部（封面／头像／名字／签名／
@@ -464,6 +465,18 @@ class BearyProfileViewController: UIViewController {
         imageView.isAccessibilityElement = false
         return imageView
     }()
+    /// 记忆回访第二张照片（无卡片改版：正文下双图并排露出来）。
+    let randomThumbView2: UIImageView = {
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = BearyColors.surface2
+        imageView.layer.cornerRadius = BearyCorners.single
+        imageView.isHidden = true
+        imageView.isAccessibilityElement = false
+        return imageView
+    }()
     let randomContentStack: BearyAccessibleContentStackView = {
         let stackValue = BearyAccessibleContentStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
@@ -565,6 +578,18 @@ class BearyProfileViewController: UIViewController {
         ])
         return rowValue
     }()
+    /// 年度回顾四张照片（无卡片改版露内容；只取可露篇，暗格上锁不进）。
+    let yearPhotoViews: [UIImageView] = (0..<4).map { _ in
+        let imageView = UIImageView()
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.backgroundColor = BearyColors.surface2
+        imageView.layer.cornerRadius = BearyCorners.single
+        imageView.isHidden = true
+        imageView.isAccessibilityElement = false
+        return imageView
+    }
     let yearSummaryLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
@@ -599,11 +624,23 @@ class BearyProfileViewController: UIViewController {
     let mapEntryRow: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = BearyColors.surface1
-        viewValue.layer.cornerRadius = BearyCorners.single
+        viewValue.backgroundColor = .clear
         viewValue.layer.borderWidth = 0
-        viewValue.clipsToBounds = true
+        viewValue.clipsToBounds = false
         return viewValue
+    }()
+
+    /// 地图小缩略（无卡片改版）：不可交互，只露定位点；点位只取可露篇
+    /// 坐标，暗格上锁地点不进（renderModules 填）。
+    let mapThumbnailView: MKMapView = {
+        let mapView = MKMapView()
+        mapView.translatesAutoresizingMaskIntoConstraints = false
+        mapView.isUserInteractionEnabled = false
+        mapView.showsUserLocation = false
+        mapView.layer.cornerRadius = BearyCorners.single
+        mapView.clipsToBounds = true
+        mapView.isAccessibilityElement = false
+        return mapView
     }()
 
     let mapEntryIconView: UIImageView = BearyIconImageView.make(

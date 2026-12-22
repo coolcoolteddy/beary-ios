@@ -1534,23 +1534,30 @@ final class BearyProfilePersonalModulesCard: UIView {
     init(title: String) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.surface1
+        // 无卡片改版（2026-12-23 Li 定）：无底色无圆角，标题+右箭头，
+        // 内容直接露出来（按照片模块样式）。
+        backgroundColor = .clear
         layer.borderWidth = 0
-        layer.cornerRadius = BearyCorners.single
-        clipsToBounds = true
+        clipsToBounds = false
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.sectionTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = title
-        contentStack.addArrangedSubview(titleLabel)
+        let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+        chevron.tintColor = BearyColors.gray
+        let titleRow = UIStackView(arrangedSubviews: [titleLabel, chevron])
+        titleRow.axis = .horizontal
+        titleRow.alignment = .center
+        titleRow.spacing = BearySpace.sm
+        contentStack.addArrangedSubview(titleRow)
         addSubview(contentStack)
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.cardInset),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.cardInset),
-            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            contentStack.topAnchor.constraint(equalTo: topAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 

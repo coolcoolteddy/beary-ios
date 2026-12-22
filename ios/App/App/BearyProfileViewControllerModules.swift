@@ -1,4 +1,5 @@
 import UIKit
+import MapKit
 
 // O-2 拆分：模块卡搭建／语料／渲染／重试（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
@@ -27,63 +28,25 @@ extension BearyProfileViewController {
     // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
 
     func buildPersonalModuleCards() {
-        // —— 写作统计（2026-12-14 Li 定删减+加项）：2×2 surface2 小块
-        // （总篇数／总字数／本月篇数／当前连续）+ 最近四周节奏行；
-        // 词汇指纹／最常写时段／最久一段／心情天气行已删。
-        func makeStatTile(valueLabel: UILabel, keyText: String) -> UIView {
-            let tile = UIView()
-            tile.translatesAutoresizingMaskIntoConstraints = false
-            tile.backgroundColor = BearyColors.surface2
-            tile.layer.cornerRadius = BearyCorners.single
-            tile.clipsToBounds = true
+        // —— 写作统计（无卡片改版 2026-12-23 Li 定）：只留总篇数+连续
+        // 天数两个大数字无底块，下接本月热力（热力视图自带月/年切换）。
+        func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
             let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
-            stack.translatesAutoresizingMaskIntoConstraints = false
             stack.axis = .vertical
             stack.spacing = 2 // beary-lint: allow
-            tile.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: tile.topAnchor, constant: 12),
-                stack.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 12),
-                stack.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -12),
-                stack.bottomAnchor.constraint(equalTo: tile.bottomAnchor, constant: -12),
-            ])
-            return tile
+            stack.alignment = .leading
+            return stack
         }
-        let statsRowTop = UIStackView(arrangedSubviews: [
-            makeStatTile(valueLabel: statsTotalValueLabel, keyText: NSLocalizedString("profile.stats.total_entries", comment: "")),
-            makeStatTile(valueLabel: statsCharsValueLabel, keyText: NSLocalizedString("profile.stats.total_characters", comment: "")),
+        let statsRow = UIStackView(arrangedSubviews: [
+            makeStatBlock(valueLabel: statsTotalValueLabel, keyText: NSLocalizedString("profile.stats.total_entries", comment: "")),
+            makeStatBlock(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.current_streak", comment: "")),
         ])
-        statsRowTop.axis = .horizontal
-        statsRowTop.distribution = .fillEqually
-        statsRowTop.spacing = BearySpace.sm
-        statsGridRowTop = statsRowTop
-        let statsRowBottom = UIStackView(arrangedSubviews: [
-            makeStatTile(valueLabel: statsMonthValueLabel, keyText: NSLocalizedString("profile.stats.this_month", comment: "")),
-            makeStatTile(valueLabel: statsStreakValueLabel, keyText: NSLocalizedString("profile.stats.current_streak", comment: "")),
-        ])
-        statsRowBottom.axis = .horizontal
-        statsRowBottom.distribution = .fillEqually
-        statsRowBottom.spacing = BearySpace.sm
-        statsGridRowBottom = statsRowBottom
-        let statsGridStack = UIStackView(arrangedSubviews: [statsRowTop, statsRowBottom])
-        statsGridStack.axis = .vertical
-        statsGridStack.spacing = BearySpace.sm
-        statsGridStack.translatesAutoresizingMaskIntoConstraints = false
-        statsCard.contentStack.addArrangedSubview(statsGridStack)
-        // —— 最近四周的节奏：网格下方单独一行（标签左、数值右）；
-        // 超大字号下仍保持横向（标签可换行，数值不换行）。
-        let statsRhythmKeyLabel = BearyProfilePersonalModulesCard.statKeyLabel(text: NSLocalizedString("profile.stats.rhythm", comment: ""))
-        statsRhythmKeyLabel.numberOfLines = 0
-        statsRhythmKeyLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        statsRhythmValueLabel.setContentHuggingPriority(.required, for: .horizontal)
-        let statsRhythmRow = UIStackView(arrangedSubviews: [statsRhythmKeyLabel, statsRhythmValueLabel])
-        statsRhythmRow.axis = .horizontal
-        statsRhythmRow.spacing = BearySpace.sm
-        statsCard.contentStack.addArrangedSubview(statsRhythmRow)
-        updateStatsGridLayout()
-
-        // —— 写作热力图：格子 + 月份名/星期名/图例/提示都在视图内；点某天走 onOpenTimelineDay 到时间线该日。
+        statsRow.axis = .horizontal
+        statsRow.distribution = .fillEqually
+        statsRow.spacing = BearySpace.md
+        statsCard.contentStack.addArrangedSubview(statsRow)
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
+        statsCard.contentStack.addArrangedSubview(heatmapView)
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
@@ -137,32 +100,46 @@ extension BearyProfileViewController {
             return true
         }
         randomContentStack.bearyAddRowPressFeedback()
-        let randomRow = UIStackView(arrangedSubviews: [randomContentStack, randomThumbView])
-        randomRow.axis = .horizontal
-        randomRow.spacing = BearySpace.md
-        randomRow.alignment = .top
+        let randomPhotosRow = UIStackView(arrangedSubviews: [randomThumbView, randomThumbView2])
+        randomPhotosRow.axis = .horizontal
+        randomPhotosRow.distribution = .fillEqually
+        randomPhotosRow.spacing = BearySpace.sm
         NSLayoutConstraint.activate([
-            randomThumbView.widthAnchor.constraint(equalToConstant: 72),
-            randomThumbView.heightAnchor.constraint(equalToConstant: 72).bearyPriority998(),
+            randomThumbView.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
+            randomThumbView2.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
         ])
         let randomThumbTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
         randomThumbView.isUserInteractionEnabled = true
         randomThumbView.addGestureRecognizer(randomThumbTap)
-        randomCard.contentStack.addArrangedSubview(randomRow)
+        randomThumbView2.isUserInteractionEnabled = true
+        randomThumbView2.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(randomContentTapped)))
+        randomCard.contentStack.addArrangedSubview(randomContentStack)
+        randomCard.contentStack.addArrangedSubview(randomPhotosRow)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
         randomCard.contentStack.addArrangedSubview(randomShuffleButton)
         NSLayoutConstraint.activate([
             randomShuffleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        // —— 年度回顾入口：当年累计行 + 进入年报最小版的钮。
+        // —— 年度回顾入口（无卡片改版）：累计行 + 四张照片露出来，
+        // 整区点按进年报（标题箭头即入口提示，不再单独放按钮行）。
         yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
-        yearCard.contentStack.addArrangedSubview(yearOpenButton)
-        NSLayoutConstraint.activate([
-            yearOpenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
-        ])
+        let yearPhotosRow = UIStackView(arrangedSubviews: yearPhotoViews)
+        yearPhotosRow.axis = .horizontal
+        yearPhotosRow.distribution = .fillEqually
+        yearPhotosRow.spacing = BearySpace.sm
+        for photoView in yearPhotoViews {
+            photoView.heightAnchor.constraint(equalTo: photoView.widthAnchor).bearyPriority998().isActive = true
+        }
+        yearCard.contentStack.addArrangedSubview(yearPhotosRow)
+        yearCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(yearReviewTapped)))
+        yearCard.isAccessibilityElement = true
+        yearCard.accessibilityTraits = .button
+        yearCard.accessibilityActivateHandler = { [weak self] in
+            self?.yearReviewTapped()
+            return true
+        }
 
-        modulesStack.addArrangedSubview(heatmapView)
         modulesStack.addArrangedSubview(statsCard)
         modulesStack.addArrangedSubview(thisDayCard)
         modulesStack.addArrangedSubview(randomCard)
@@ -464,6 +441,20 @@ extension BearyProfileViewController {
         // 不另用 visible 集以免行藏页有图。结果缓存供 frame 布局读，
         // 布局本身不重算聚合；未到齐分支由 layoutModuleLayer 守卫不露行。
         mapEntryHasLocatedEntries = !BearyLocationMap.groups(entries: modulesCorpus, viewerIsAuthor: isOwnProfile).isEmpty
+        // 地图小缩略点位：只取可露篇坐标（暗格上锁地点不进，比聚合口径更严）。
+        let mapCoordinates = modulesCorpus.filter { $0.isContentExposable }.compactMap { entry -> CLLocationCoordinate2D? in
+            guard let lat = entry.locationLatitude, let lng = entry.locationLongitude else { return nil }
+            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        }
+        mapThumbnailView.removeAnnotations(mapThumbnailView.annotations)
+        mapThumbnailView.addAnnotations(mapCoordinates.map { coordinate in
+            let annotation = MKPointAnnotation()
+            annotation.coordinate = coordinate
+            return annotation
+        })
+        if !mapCoordinates.isEmpty {
+            mapThumbnailView.showAnnotations(mapThumbnailView.annotations, animated: false)
+        }
         if modulesLoadFailed || modulesCorpusPartial {
             modulesEmptyStateView.isHidden = true
             // 113 失败态 / 新一轮 06 部分态：已有语料（本轮已拉页、旧全量、

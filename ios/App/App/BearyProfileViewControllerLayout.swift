@@ -39,18 +39,23 @@ extension BearyProfileViewController {
             mapEntryRow.addSubview(mapEntryIconView)
             mapEntryRow.addSubview(mapEntryLabel)
             mapEntryRow.addSubview(mapEntryChevronView)
+            mapEntryRow.addSubview(mapThumbnailView)
             mapEntryRow.addSubview(mapEntryButton)
             NSLayoutConstraint.activate([
-                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: BearySpace.cardInset),
-                mapEntryIconView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
+                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapEntryIconView.topAnchor.constraint(equalTo: mapEntryRow.topAnchor, constant: 2),
                 mapEntryIconView.widthAnchor.constraint(equalToConstant: 20),
                 mapEntryIconView.heightAnchor.constraint(equalToConstant: 20),
                 mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryIconView.trailingAnchor, constant: BearySpace.compactInset),
-                mapEntryLabel.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
-                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -BearySpace.cardInset),
-                mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryRow.centerYAnchor),
+                mapEntryLabel.centerYAnchor.constraint(equalTo: mapEntryIconView.centerYAnchor),
+                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
+                mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryIconView.centerYAnchor),
                 mapEntryChevronView.widthAnchor.constraint(equalToConstant: 16),
                 mapEntryChevronView.heightAnchor.constraint(equalToConstant: 16),
+                mapThumbnailView.topAnchor.constraint(equalTo: mapEntryIconView.bottomAnchor, constant: BearySpace.sm),
+                mapThumbnailView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapThumbnailView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
+                mapThumbnailView.bottomAnchor.constraint(equalTo: mapEntryRow.bottomAnchor),
                 mapEntryButton.topAnchor.constraint(equalTo: mapEntryRow.topAnchor),
                 mapEntryButton.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
                 mapEntryButton.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
@@ -201,9 +206,9 @@ extension BearyProfileViewController {
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。
         if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial) {
-            mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 12, width: max(footerWidth - 40, 0), height: 48)
+            mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 16, width: max(footerWidth - 40, 0), height: 196)
             moduleContentView.addSubview(mapEntryRow)
-            totalHeight += 12 + 48
+            totalHeight += 16 + 196
         }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)

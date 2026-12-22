@@ -162,19 +162,22 @@ extension BearyProfileViewController {
         randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         randomBodyLabel.isHidden = body.length == 0
         randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
-        // 右侧 72×72 缩略图：取首图，加载器失败回退原图（照片墙同口径）；
-        // 无图整块隐藏不占位，正文满宽。
-        if let firstKey = entry.images?.first, !firstKey.isEmpty {
-            randomThumbView.isHidden = false
-            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
-                randomThumbView.bearySetImage(url: nil)
-                randomThumbView.image = localImage
-            } else {
-                randomThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+        // 无卡片改版：正文下双图并排，取前两图；无图整行隐藏不占位。
+        let photoKeys = Array((entry.images ?? []).filter { !$0.isEmpty }.prefix(2))
+        for (index, thumbView) in [randomThumbView, randomThumbView2].enumerated() {
+            guard index < photoKeys.count else {
+                thumbView.isHidden = true
+                thumbView.bearySetImage(url: nil)
+                continue
             }
-        } else {
-            randomThumbView.isHidden = true
-            randomThumbView.bearySetImage(url: nil)
+            thumbView.isHidden = false
+            let key = photoKeys[index]
+            if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
+                thumbView.bearySetImage(url: nil)
+                thumbView.image = localImage
+            } else {
+                thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 200 * UIScreen.main.scale)
+            }
         }
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
     }
@@ -231,6 +234,24 @@ extension BearyProfileViewController {
         }
         BearyMotion.setHidden(false, on: yearCard)
         yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, yearEntries.count) as String
+        // 四张照片露出来：只取可露篇（暗格上锁不进），按篇序取前四图。
+        let yearPhotoKeys = Array(yearEntries.filter { $0.isContentExposable }
+            .flatMap { ($0.images ?? []).filter { !$0.isEmpty } }.prefix(4))
+        for (index, photoView) in yearPhotoViews.enumerated() {
+            guard index < yearPhotoKeys.count else {
+                photoView.isHidden = true
+                photoView.bearySetImage(url: nil)
+                continue
+            }
+            photoView.isHidden = false
+            let key = yearPhotoKeys[index]
+            if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
+                photoView.bearySetImage(url: nil)
+                photoView.image = localImage
+            } else {
+                photoView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 120 * UIScreen.main.scale)
+            }
+        }
         yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
     }
 }
