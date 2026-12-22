@@ -564,12 +564,17 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skipped = 0
         for raw in rawEntries {
+            // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径）；
+            // 带 Z／偏移的串不受时区参数影响。无效时区名回退本机。
+            let tzName = (raw["timeZone"] as? String)
+                .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
+                ?? TimeZone.current.identifier
             guard let dateString = raw["creationDate"] as? String,
-                  let date = parseDate(dateString, timeZone: .current) else {
+                  let date = parseDate(dateString,
+                                       timeZone: TimeZone(identifier: tzName) ?? .current) else {
                 skipped += 1
                 continue
             }
-            let tzName = (raw["timeZone"] as? String) ?? TimeZone.current.identifier
             let text = (raw["text"] as? String) ?? ""
             // 首行 "# …" 作标题并去掉；正文里的 dayone-moment 照片引用删掉
             // （照片另按 photos[] 附上，不留在正文里）。
@@ -1654,7 +1659,15 @@ enum BearyDiaryImport {
         for item in items {
             let titleText = (item["title"] as? String ?? "")
                 .trimmed
-            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: tz) }),
+            // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径，
+            // 同 Markdown 路）；无效时区名回退本机，tzName 一并回退
+            // 不存认不出的名字。
+            let tzName = (["timeZone", "timezone", "tz", "tzName", "tz_name"]
+                .compactMap { item[$0] as? String }.first)
+                .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
+                ?? tz.identifier
+            let entryTz = TimeZone(identifier: tzName) ?? tz
+            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz) }),
                   let body = bodyKeys.compactMap({ item[$0] as? String }).first,
                   !body.trimmed.isEmpty
                     || !titleText.isEmpty else {
@@ -1682,8 +1695,6 @@ enum BearyDiaryImport {
                     }
                 }
             }
-            let tzName = (["timeZone", "timezone", "tz", "tzName", "tz_name"].compactMap { item[$0] as? String }.first)
-                ?? tz.identifier
             var entry = ImportEntry(
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName,
@@ -1705,9 +1716,9 @@ enum BearyDiaryImport {
                 locationCity: item["location_city"] as? String,
                 locationStreet: item["location_street"] as? String,
                 transcriptText: item["transcript_text"] as? String,
-                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
-                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
-                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: tz).map { Int($0.timeIntervalSince1970 * 1000) },
+                archivedAtMs: parseDateValue(item["archived_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
+                faceLockedAtMs: parseDateValue(item["face_locked_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
+                pinnedAtMs: parseDateValue(item["pinned_at"] ?? "", timeZone: entryTz).map { Int($0.timeIntervalSince1970 * 1000) },
                 sourceEntryId: (item["id"] as? String).flatMap { $0.isEmpty ? nil : $0 })
             // 媒体候选（条1）：自家 JSON 的 images URL／image_keys、
             // live_videos、video、voice_key、quote、emotes 全认回；
@@ -3084,8 +3095,15 @@ enum BearyDiaryImport {
             var entries: [ImportEntry] = []
             var skipped = 0
             for item in items {
+                // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径）；
+                // 无效时区名回退本机，tzName 一并回退。
+                let tzName = (["timeZone", "timezone", "tz", "tzName"]
+                    .compactMap { stringValue(item[$0]) }.first)
+                    .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
+                    ?? tz.identifier
+                let entryTz = TimeZone(identifier: tzName) ?? tz
                 guard let rawDate = item[dateField],
-                      let date = parseDateValue(rawDate, timeZone: tz),
+                      let date = parseDateValue(rawDate, timeZone: entryTz),
                       let body = stringValue(item[bodyField]), !body.isEmpty else {
                     skipped += 1
                     continue
@@ -3097,8 +3115,6 @@ enum BearyDiaryImport {
                     tags = parsed.tags
                     skippedMedia = parsed.skipped
                 }
-                let tzName = (["timeZone", "timezone", "tz", "tzName"].compactMap { stringValue(item[$0]) }.first)
-                    ?? tz.identifier
                 // 未映射的媒体字段（条10）：手动映射只有日期／正文／
                 // 标题／标签／地点，媒体字段有值计未导，不静默丢。
                 for mediaKey in ["images", "image_keys", "photos", "attachments",
