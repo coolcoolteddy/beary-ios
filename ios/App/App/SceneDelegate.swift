@@ -912,6 +912,8 @@ final class BearyChromeViewController: UIViewController {
     var memoryVC: BearyMemoryViewController?
     var profileVC: BearyProfileViewController?
     var searchVC: BearySearchViewController?
+    /// 搜索页空闲预热只排一次（见 viewDidAppear）。
+    var searchPrewarmScheduled = false
     var profileGated = false
     /// 账号隔离 2 号：我页建造时绑定的账号 id（ensureProfileVC 写入）。
     /// onUserChanged 以它为准判定是否重建，不再只看 gated 态与当前页。
@@ -1260,6 +1262,21 @@ final class BearyChromeViewController: UIViewController {
             if !BearyImportOnboarding.presentIfNeeded(from: self) {
                 // App 公告栏：veil 已去后检查；拉取失败静默。
                 BearyAnnouncementCenter.shared.checkOnLaunch(from: self)
+            }
+        }
+        // 搜索打开卡修：首屏后空闲预热搜索页——懒建的建视图/约束/
+        // 最近搜索/快照渲染原本全挤在点搜索那一拍、淡入第一帧前。
+        // 延后到 veil/首屏错峰之后建好藏着，点开只剩淡入本身。
+        // 预热不聚焦键盘（聚焦只走进页 pageDidReturn），不改当前页；
+        // 已建或正开着搜索时 ensure 自行 no-op 返回现页。
+        if !searchPrewarmScheduled {
+            searchPrewarmScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self = self, self.searchVC == nil,
+                      self.currentPage != .search else { return }
+                _ = self.ensureSearchVC()
+                // 建好即定帧：首开 showPage 不再零帧全容器布局。
+                self.view.layoutIfNeeded()
             }
         }
     }

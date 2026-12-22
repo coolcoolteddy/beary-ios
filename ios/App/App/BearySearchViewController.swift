@@ -322,11 +322,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        // 网页 openSearch 会在 120ms 后聚焦输入框；原生页打开即聚焦，同口径。
-        if !searchFieldFocusedOnce {
-            searchFieldFocusedOnce = true
-            searchField.becomeFirstResponder()
-        }
+        // 首次聚焦改由容器进搜索页时 pageDidReturn 延后触发（见该处）：
+        // 预热建页也会走 viewDidAppear，在此聚焦会抢键盘；
+        // 且键盘升起与整页淡入同拍是打开卡的一环。
         // 审计 26-21：离页中断的那轮搜索返回后重发——框内有文本按当前文本重查，
         // 无文本退回初始态；非中断返回（看详情回来等）不重发。
         if searchInterruptedOnLeave {
