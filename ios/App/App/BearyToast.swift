@@ -76,8 +76,9 @@ fileprivate extension UIView {
 enum BearyToast {
 
     /// 去重合并（数据同步审阅 #5）：同一文案 3 秒内只出一条——失败回滚
-    /// 成串时只给第一条，后面的直接吞掉，不清掉旧 toast、不重置它的显示
-    /// 时长；去重是全局的（跨容器也只一条，跨容器同现多条正是要修的体感）。
+    /// 成串时只给第一条，后面的合并进在屏那条：续满显示时长并重播报
+    /// （R3-23 P2-03，长文案 4 秒档第 3 秒后触发若直接吞掉，反馈转眼
+    /// 就消失）；去重是全局的（跨容器也只一条，跨容器同现多条正是要修的体感）。
     /// 带动作入口的 toast（撤销等）是用户要点的，不参与去重。
     /// 只在主线程读写（show 本身就是 UIKit 调用）。
     private static let dedupWindow: TimeInterval = 3
@@ -109,6 +110,9 @@ enum BearyToast {
             if lastShownMessage == message, let at = lastShownAt,
                now.timeIntervalSince(at) < Self.dedupWindow,
                let shown = lastShownToast, shown.superview != nil, shown.alpha > 0 {
+                lastShownAt = now
+                shown.scheduleDismiss(after: displayDuration(for: message))
+                UIAccessibility.post(notification: .announcement, argument: message)
                 return
             }
             lastShownMessage = message
@@ -173,9 +177,7 @@ enum BearyToast {
         // 弱持有下旧视图提前移除后到点闭包为空操作。（阴影/描边不补，属样式 token。）
         toast.alpha = 0
         toast.bearyFadeIn()
-        DispatchQueue.main.asyncAfter(deadline: .now() + displayDuration(for: message, hasAction: hasAction)) { [weak toast] in
-            toast?.bearyFadeOutAndRemove()
-        }
+        toast.scheduleDismiss(after: displayDuration(for: message, hasAction: hasAction))
     }
 
     /// 服务端错误 toast（唯一拼装处）：优先服务端 message，其次 error，
@@ -505,6 +507,19 @@ private final class BearyToastView: BearyFloatingBar {
     private var actionHandler: (() -> Void)?
     /// 是否带动作入口（opt-B19：无动作新条不得顶掉它）。
     var hasActionEntry: Bool { actionButton != nil }
+    /// 到点淡出任务（R3-23 P2-03）：去重命中续时须能取消旧任务，
+    /// 故不用一次性 asyncAfter 闭包。
+    private var dismissWorkItem: DispatchWorkItem?
+
+    /// 排到点淡出（重排先取消旧任务）：show 首排与去重续时共用。
+    func scheduleDismiss(after delay: TimeInterval) {
+        dismissWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.bearyFadeOutAndRemove()
+        }
+        dismissWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
 
     init(message: String, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         super.init(frame: .zero)
@@ -523,6 +538,10 @@ private final class BearyToastView: BearyFloatingBar {
             button.titleLabel?.font = BearyDynamicType.buttonCompactFont()
             button.titleLabel?.adjustsFontForContentSizeCategory = true
             button.setTitleColor(BearyColors.ink, for: .normal)
+            // R3-23 P2-01 同类：单独聚焦动作钮时 hint 带正文语境，
+            // label 保持短动作名不拼全文。
+            button.accessibilityLabel = actionTitle
+            button.accessibilityHint = message
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
             actionButton = button
@@ -877,6 +896,10 @@ final class BearyDeleteUndoBar: BearyFloatingBar {
         messageLabel.numberOfLines = 0
         messageLabel.adjustsFontForContentSizeCategory = true
         undoButton.setTitle(undoTitle, for: .normal)
+        // R3-23 P2-01：单独聚焦撤销钮时 hint 带删除正文语境，
+        // label 保持短撤销名不拼全文（announcement 已拼正文）。
+        undoButton.accessibilityLabel = undoTitle
+        undoButton.accessibilityHint = message
         undoButton.setTitleColor(BearyColors.ink, for: .normal)
         undoButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         undoButton.titleLabel?.adjustsFontForContentSizeCategory = true

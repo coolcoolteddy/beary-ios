@@ -208,7 +208,7 @@ enum BearyBackup {
         private func cleanup() {
             try? FileManager.default.removeItem(at: stagingDir)
             for staged in stagedFiles
-            where staged.source.lastPathComponent.hasPrefix("beary-backup-video-") {
+            where staged.source.lastPathComponent.hasPrefix("backup-video-") {
                 try? FileManager.default.removeItem(at: staged.source)
             }
         }
@@ -435,34 +435,11 @@ enum BearyBackup {
         /// 旧服务端视频原字节下载暂存（验 https＋2xx＋视频
         /// MIME，错误页不冒充视频入包；与 Markdown 导出同口径）。
         private static func downloadVideo(url: URL, completion: @escaping (URL?) -> Void) {
-            guard url.scheme?.lowercased() == "https" else {
-                completion(nil)
-                return
-            }
-            let config = URLSessionConfiguration.default
-            config.urlCache = nil
-            let session = URLSession(configuration: config) // local-first: allow 用户主动备份时下载旧服务端视频原字节，与 Markdown 导出同口径
-            let task = session.downloadTask(with: url) { tempURL, response, _ in
-                defer { session.finishTasksAndInvalidate() }
-                guard let tempURL = tempURL,
-                      let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode),
-                      let mime = http.mimeType,
-                      mime.hasPrefix("video/") || mime == "application/octet-stream"
-                else {
-                    completion(nil)
-                    return
-                }
-                let dest = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("beary-backup-video-" + UUID().uuidString)
-                do {
-                    try FileManager.default.moveItem(at: tempURL, to: dest)
-                    completion(dest)
-                } catch {
-                    completion(nil)
-                }
-            }
-            task.resume()
+            // 与 Markdown 导出同款下载器（R3-14 M2）：https／2xx／
+            // 视频 MIME 校验＋资源超时＋按剩余空间动态预算。
+            BearyExportVideoDownloader.download(
+                url: url, toDirectory: FileManager.default.temporaryDirectory,
+                filePrefix: "backup-video-", completion: completion)
         }
 
         /// 附件字节：活篇＋回收站篇（恢复回收站后附件还在，
@@ -1209,5 +1186,105 @@ enum BearyBackup {
                 report.missingMedia += 1
             }
         }
+    }
+}
+
+// MARK: - 导出旧视频下载（真备份／Markdown 共用）
+
+/// 旧服务端视频原字节下载暂存（R3-14 M2）：此前两处各写一份
+/// URLSessionConfiguration.default——资源超时默认 7 天、无大小
+/// 上限，慢链占住 4 路信号量一槽拖长整单，异常大文件可写爆
+/// 盘。现在一份实现：请求超时 60 秒（无数据即断）、资源总
+/// 时限 30 分钟兜底；大小不设固定上限（Plus 视频不限、旧大
+/// 视频合法），改按开工时剩余可用空间动态预算——下载字节超
+/// 过可用空间一半即取消（另一半留给 zip 里那份拷贝），取不
+/// 到可用空间时不设预算。验 https＋2xx＋视频 MIME，错误页
+/// 不冒充视频入包；失败回 nil，调用方计缺失明说。回调在
+/// URLSession 串行委托队列，调用方自行切 ioQueue。
+final class BearyExportVideoDownloader: NSObject, URLSessionDownloadDelegate {
+    private let destDirectory: URL
+    private let filePrefix: String
+    private let byteBudget: Int64
+    private let completion: (URL?) -> Void
+    private var session: URLSession?
+    private var finished = false
+
+    private init(destDirectory: URL, filePrefix: String,
+                 completion: @escaping (URL?) -> Void) {
+        self.destDirectory = destDirectory
+        self.filePrefix = filePrefix
+        let available = try? destDirectory
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+        byteBudget = available.map { max($0 / 2, 0) } ?? Int64.max
+        self.completion = completion
+    }
+
+    static func download(url: URL, toDirectory directory: URL,
+                         filePrefix: String,
+                         completion: @escaping (URL?) -> Void) {
+        guard url.scheme?.lowercased() == "https" else {
+            completion(nil)
+            return
+        }
+        // session 强持有 delegate 到 invalidate，本对象随之存活
+        // 到下载收尾，不另建静态持有表。
+        let downloader = BearyExportVideoDownloader(
+            destDirectory: directory, filePrefix: filePrefix,
+            completion: completion)
+        let config = URLSessionConfiguration.default
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 1800
+        let session = URLSession(configuration: config, delegate: downloader,
+                                 delegateQueue: nil) // local-first: allow 用户主动备份／导出时下载旧服务端视频原字节
+        downloader.session = session
+        session.downloadTask(with: url).resume()
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64,
+                    totalBytesExpectedToWrite: Int64) {
+        if totalBytesWritten > byteBudget {
+            downloadTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didFinishDownloadingTo location: URL) {
+        guard let http = downloadTask.response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              let mime = http.mimeType,
+              mime.hasPrefix("video/") || mime == "application/octet-stream"
+        else {
+            finish(nil)
+            return
+        }
+        let dest = destDirectory.appendingPathComponent(
+            filePrefix + UUID().uuidString)
+        do {
+            try FileManager.default.moveItem(at: location, to: dest)
+            finish(dest)
+        } catch {
+            finish(nil)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didCompleteWithError error: Error?) {
+        // 成功路径已在 didFinishDownloadingTo 回调；此处只收
+        // 失败／取消／超时，finish 内部去重只回一次。
+        if error != nil {
+            finish(nil)
+        }
+        session.finishTasksAndInvalidate()
+        self.session = nil
+    }
+
+    private func finish(_ url: URL?) {
+        guard !finished else { return }
+        finished = true
+        completion(url)
     }
 }

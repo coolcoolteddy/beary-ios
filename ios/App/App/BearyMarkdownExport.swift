@@ -41,18 +41,47 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
             }
-            // 空间预检（10 主要 4）：本地媒体字节合计估 zip 量级，
-            // 可用空间明显不够开工即失败，不做到一半写盘失败才发现。
-            // 远端图大小未知不估，预检只拦确定不够的情形。
+            // 空间预检（10 主要 4，R3-14 M1 补全）：按峰值占用估——
+            // 图片／附件／语音先拷进暂存再写 zip，两份同时在盘计
+            // 双份；视频／实况本地原文件只引用、zip 写一份计单份。
+            // 远端媒体大小未知不估，预检只拦确定不够的情形（下界
+            // 预检，不保证通过即够）。同一文件多篇引用按路径去重。
             var estimatedBytes: Int64 = 0
             var estimatedKeys = Set<String>()
+            var estimatedPaths = Set<String>()
+            func addEstimate(url: URL, copies: Int64) {
+                guard estimatedPaths.insert(url.path).inserted,
+                      let size = FileManager.default.fileSize(at: url) else { return }
+                estimatedBytes += size * copies
+            }
             for entry in entries {
-                for key in (entry.images ?? []) + [entry.videoKey, entry.videoPosterKey, entry.voiceKey].compactMap({ $0 })
-                where estimatedKeys.insert(key).inserted {
-                    if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
-                       let size = FileManager.default.fileSize(at: url) {
-                        estimatedBytes += size
+                for key in entry.images ?? []
+                where !key.isEmpty && estimatedKeys.insert(key).inserted {
+                    if let url = BearyCloudKitSync.localMediaFileURL(forKey: key) {
+                        addEstimate(url: url, copies: 2)
                     }
+                }
+                let videoKeys = [entry.videoKey].compactMap { $0 }
+                    + Array((entry.liveVideos ?? [:]).values)
+                for key in videoKeys
+                where !key.isEmpty && estimatedKeys.insert(key).inserted {
+                    if let url = BearyCloudKitSync.localMediaFileURL(forKey: key) {
+                        addEstimate(url: url, copies: 1)
+                    }
+                }
+                guard let entryId = entry.id, !entryId.isEmpty else { continue }
+                for item in BearyDiaryAttachmentStore.entryAttachments(
+                    entryId: entryId, accountId: accountId) {
+                    if let url = BearyDiaryAttachmentStore.entryFileURL(
+                        for: item, entryId: entryId, accountId: accountId) {
+                        addEstimate(url: url, copies: 2)
+                    }
+                }
+                // 语音打包的是语音库那份拷贝（Builder 同口径），
+                // voiceKey 媒体缓存不进包，不重复计。
+                if let voiceURL = BearyVoiceStore.audioURL(
+                    forEntryId: entryId, accountId: accountId) {
+                    addEstimate(url: voiceURL, copies: 2)
                 }
             }
             if estimatedBytes > 0,
@@ -669,32 +698,15 @@ enum BearyMarkdownExport {
                 completion(local)
                 return
             }
-            guard let remoteURL = remoteURL, remoteURL.scheme?.lowercased() == "https" else {
+            guard let remoteURL = remoteURL else {
                 completion(nil)
                 return
             }
-            let config = URLSessionConfiguration.default
-            config.urlCache = nil
-            let session = URLSession(configuration: config)
-            let task = session.downloadTask(with: remoteURL) { tempURL, response, _ in
-                defer { session.finishTasksAndInvalidate() }
-                guard let tempURL = tempURL,
-                      let http = response as? HTTPURLResponse,
-                      (200...299).contains(http.statusCode),
-                      let mime = http.mimeType,
-                      mime.hasPrefix("video/") || mime == "application/octet-stream" else {
-                    completion(nil)
-                    return
-                }
-                let dest = stagingDir.appendingPathComponent("dl-" + UUID().uuidString)
-                do {
-                    try FileManager.default.moveItem(at: tempURL, to: dest)
-                    completion(dest)
-                } catch {
-                    completion(nil)
-                }
-            }
-            task.resume()
+            // 与真备份同款下载器（R3-14 M2）：https／2xx／视频 MIME
+            // 校验＋资源超时＋按剩余空间动态预算，错误页不冒充视频。
+            BearyExportVideoDownloader.download(
+                url: remoteURL, toDirectory: stagingDir,
+                filePrefix: "dl-", completion: completion)
         }
 
         /// zip 文件名：beary-导出-YYYY-MM-DD-HHmmss-<uuid8>.zip（时间戳＋uuid
