@@ -63,7 +63,7 @@ enum BearySyncSeamTiming {
     static let minSyncingShow: TimeInterval = 0.8
     /// 「已同步」停留（Li 2026-12-21：0.9 太长，改 0.6）。
     static let syncedLinger: TimeInterval = 0.6
-    /// 待同步／失败全线显一阵后收小字。
+    /// 待同步／失败全显一阵后收小字。
     static let collapseDelay: TimeInterval = 6
 }
 
@@ -763,8 +763,9 @@ extension BearyChromeViewController {
     /// 同步全程不冒线、完成也不闪「已同步」；浮现过才在完成时
     /// 填满显「已同步」停留后淡出（时长见
     /// BearySyncSeamTiming.syncedLinger）；
-    /// 待同步（已定真实同步路却还没同步成功）灰虚线、失败砖红
-    /// 实线，全线显一阵收成小字（Li 2026-12-21），占位不收回；
+    /// 待同步（已定真实同步路却还没同步成功）只橙点＋文字、
+    /// 失败砖红实线，显一阵收成小字（Li 2026-12-21），占位不收回；
+    /// 虚线只在下拉手势时出现（Li 2026-12-22 纠正）；
     /// 失败先自动重试一次，再败才显失败。无网络时代替待同步／
     /// 久未同步只留灰字「当前无网络」（Li 2026-12-19），联网
     /// 恢复自动退回。不点按（Li 2026-12-21）；冲突副本入口仍
@@ -806,7 +807,7 @@ extension BearyChromeViewController {
                 showSyncSeamOffline(seam)
                 return
             }
-            // 待同步虚线本就显示时网络恢复开同步：原地切同步中，
+            // 待同步本就显示时网络恢复开同步：原地切同步中，
             // 不先藏等 2.5 秒（Gemini 状态机边界 3）。
             if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale
                 || seam.currentKind == .offline {
@@ -824,7 +825,7 @@ extension BearyChromeViewController {
             // 态）：填色只认上传记录真完成率（待发集合为分母、
             // 服务端确认数为分子，新待发登记进来可回退，如实）；
             // 下载总数引擎不报，不编百分比，文案显已处理项数
-            // 随批次实时跳。无待发时只有虚线底条＋计数。
+            // 随批次实时跳。无待发时橙线为 0、只显计数文字。
             let work = sync.displaySyncWorkProgress
             seam.setSyncProgress(CGFloat(work?.uploadFraction ?? 0))
             let syncingText = (work?.processedCount ?? 0) > 0
@@ -1002,7 +1003,7 @@ extension BearyChromeViewController {
         syncSeamLingerWork = nil
     }
 
-    /// 待同步／失败收小字调度（Li 2026-12-21）：全线显
+    /// 待同步／失败收小字调度（Li 2026-12-21）：全显
     /// collapseDelay 后收成小字（去线去衬底，占位不收回、
     /// 内容不跳）；同态同文案重复广播不重置，文案变重新展开。
     /// 回调校验仍是同一态同一文案且不在下拉中才收，状态已变
@@ -1044,7 +1045,7 @@ extension BearyChromeViewController {
                               forceCompact: Bool = false,
                               morphText: Bool = true) {
         cancelSyncSeamLinger()
-        // 收小字口径：待同步／失败先全线、到时收小字；已收且
+        // 收小字口径：待同步／失败先全显、到时收小字；已收且
         // 同文案保持小字；文案变重新展开并重计时；其余态清掉。
         let compact: Bool
         if kind == .pending || kind == .failed {
@@ -1222,7 +1223,7 @@ extension BearyChromeViewController {
             }
             return
         }
-        // 同步中下拉不重复进度：只显正在同步（虚线＋真实填色），手势
+        // 同步中下拉不重复进度：只显正在同步（橙色真实填色），手势
         // 仍占缝线防状态机抢字，松手走 nil／begin 收尾。
         if BearyEntrySync.shared.displaySyncState == .syncing {
             syncSeamPullActive = true
@@ -1262,7 +1263,7 @@ extension BearyChromeViewController {
         seam.setPullDashedProgress(progress)
     }
 
-    /// 下拉过阈值松手：虚线底条出现、填色清零，之后跟真实
+    /// 下拉过阈值松手：虚线退场、填色清零，之后跟真实
     /// 同步进度走（Li 2026-12-21），不假填、不抖动。
     /// willSync 为 false 是时间线节流假完成（未真发 syncNow），完成不震。
     func beginPullSyncSeam(willSync: Bool = true) {
@@ -2055,7 +2056,7 @@ final class BearySyncSeamView: UIView {
     private let leftInk = CAShapeLayer()
     private let rightInk = CAShapeLayer()
     /// 同步中真实进度填色（0…1，宿主按上传记录真完成率
-    /// 驱动）：无待发恒 0 只显虚线底条；完成切已同步填满。
+    /// 驱动）：无待发恒 0 只显文字；完成切已同步填满。
     private(set) var syncProgress: CGFloat = 0
     /// 抽屉推开内容的位移（宿主 applyChromeContentTransforms 驱动）：
     /// 缝线钉内容区顶部随内容走，与按压轻缩合成同一 transform。
@@ -2298,8 +2299,8 @@ final class BearySyncSeamView: UIView {
             setInkStrokeEnd(0)
             break
         case .syncing:
-            // 虚线底条＋填色跟上传真完成率（Li 2026-12-21），
-            // 下载计数在文案里跳，无线字抖动。
+            // 只橙线填色跟上传真完成率（Li 2026-12-21），无虚线
+            // 底轨（Li 2026-12-22）；下载计数在文案里跳。
             setInkStrokeEnd(syncProgress)
         case .synced:
             setInkStrokeEnd(1)
@@ -2307,21 +2308,32 @@ final class BearySyncSeamView: UIView {
             setInkStrokeEnd(0)
         }
         if kind != .pull {
-            // 非下拉态虚线是完整底轨：下拉未满松手／填满松手
-            // 切过来都复位满格，不留跟手残段；关隐式动画直落。
+            // 非下拉态底线只失败态砖红实线满格，其余藏起（见下
+            // isHidden）；下拉未满松手／填满松手切过来都复位满格，
+            // 不留跟手残段；关隐式动画直落。
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             leftBase.strokeEnd = 1
             rightBase.strokeEnd = 1
             CATransaction.commit()
+        } else {
+            // 进下拉先藏虚线并清零，等 setPullDashedProgress 按
+            // 当前行程落位，免上一态满格残段闪现整条虚线。
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            leftBase.strokeEnd = 0
+            rightBase.strokeEnd = 0
+            CATransaction.commit()
         }
         // 久未同步／无网络只留小字（Li 2026-12-19），待同步／
         // 失败收小字同形（Li 2026-12-21）：线与衬底全藏。
         let textOnly = kind == .stale || kind == .offline || compact
-        // 下拉先填虚线、同步中虚线作底轨（Li 2026-12-21）；
-        // 橙线下拉藏起，松手后才显真实进度。
-        leftBase.isHidden = textOnly
-        rightBase.isHidden = textOnly
+        // 虚线只在下拉时渐填（Li 2026-12-22）：底线仅下拉
+        // （setPullDashedProgress 按行程显隐）与失败砖红实线
+        // 露面；待同步／同步中／已同步无底线，橙线下拉藏起、
+        // 松手后才显真实进度。
+        leftBase.isHidden = textOnly || kind != .failed
+        rightBase.isHidden = textOnly || kind != .failed
         leftInk.isHidden = textOnly || kind == .pull
         rightInk.isHidden = textOnly || kind == .pull
         backdrop.isHidden = textOnly
@@ -2345,6 +2357,9 @@ final class BearySyncSeamView: UIView {
     /// 进度填（Li 2026-12-21）。进度 0 时虚线藏起，免圆头
     /// 残点；跟手关隐式动画，不拖尾。
     func setPullDashedProgress(_ progress: CGFloat) {
+        // 迟到的下拉回调不复活虚线：已切非下拉态直接忽略，
+        // 不冲掉同步中真实进度（Li 2026-12-22 虚线只归下拉）。
+        guard kind == .pull, !isCompact else { return }
         leftInk.removeAnimation(forKey: "inkDraw")
         rightInk.removeAnimation(forKey: "inkDraw")
         let value = min(1, max(0, progress))
@@ -2428,7 +2443,7 @@ final class BearySyncSeamView: UIView {
         let base = (kind == .failed ? Self.failColor : Self.baseColor).resolvedColor(with: trait)
         leftBase.strokeColor = base.cgColor
         rightBase.strokeColor = base.cgColor
-        let dashed = kind == .pull || kind == .pending || kind == .syncing
+        let dashed = kind == .pull
         leftBase.lineDashPattern = dashed ? [5, 5] : nil
         rightBase.lineDashPattern = dashed ? [5, 5] : nil
         let ink = Self.inkColor.resolvedColor(with: trait)
