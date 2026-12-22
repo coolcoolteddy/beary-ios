@@ -2677,7 +2677,8 @@ private extension BearyAnnualReportViewController {
     }
 
     /// 内容列（左右 24、宽屏上限 600 居中，顶 = safeArea.top + top；
-    /// 高度由内部竖排决定）。
+    /// 高度由内部竖排决定）。fill 列内 arranged 件不得带 required
+    /// 定宽/分数宽（会反钉列宽竖排），定宽件先包容器再入列。
     func contentColumn(on page: UIView, top: CGFloat) -> UIStackView {
         let column = UIStackView()
         column.translatesAutoresizingMaskIntoConstraints = false
@@ -3337,13 +3338,22 @@ private extension BearyAnnualReportViewController {
         quote.attributedText = quoteText
         column.addArrangedSubview(quote)
         column.setCustomSpacing(34, after: quote)
+        // 波浪线定宽 64 不能直接进 fill 列：fill 把 arranged 两边钉满列宽，
+        // 定宽 required 反把整列钉成 64 宽、金句一字一行（153 真机）。
+        // 包一层容器，容器填满列宽、波浪线靠左定宽。
         let footWave = SquiggleView()
         footWave.translatesAutoresizingMaskIntoConstraints = false
+        let footWaveWrap = UIView()
+        footWaveWrap.translatesAutoresizingMaskIntoConstraints = false
+        footWaveWrap.addSubview(footWave)
         NSLayoutConstraint.activate([
             footWave.widthAnchor.constraint(equalToConstant: 64),
             footWave.heightAnchor.constraint(equalToConstant: 8),
+            footWave.topAnchor.constraint(equalTo: footWaveWrap.topAnchor),
+            footWave.bottomAnchor.constraint(equalTo: footWaveWrap.bottomAnchor),
+            footWave.leadingAnchor.constraint(equalTo: footWaveWrap.leadingAnchor),
         ])
-        column.addArrangedSubview(footWave)
+        column.addArrangedSubview(footWaveWrap)
         let happy = emoteView(key: "happy", size: AnnualReportMetrics.emoteHappySize)
         page.addSubview(happy)
         NSLayoutConstraint.activate([
@@ -4513,7 +4523,9 @@ private extension BearyAnnualReportViewController {
                 peakLabel.minimumScaleFactor = 0.7
                 peakLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
                 peakLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 36).isActive = true
-                peakLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+                // 不设最小宽 required：24 列等宽每列仅约 9，min 24 会与
+                // fillEqually 总宽 required 冲突被 solver 任意打破；
+                // 标签宽由文字决定、居中溢出邻列上方即可。
                 peakLabel.textColor = AnnualReportPalette.orangeText
                 peakLabel.text = String(format: NSLocalizedString("annual_report.hours_peak_label", comment: ""), peakHour)
                 col.addArrangedSubview(peakLabel)
@@ -4664,13 +4676,22 @@ private extension BearyAnnualReportViewController {
             line.translatesAutoresizingMaskIntoConstraints = false
             line.backgroundColor = index % 2 == 0 ? AnnualReportPalette.divider : AnnualReportPalette.track
             line.layer.cornerRadius = AnnualReportMetrics.msLineRadius
-            cardStack.addArrangedSubview(line)
+            // 线宽是栈宽的分数、fill 又把线两边钉满栈宽，分数<1 时
+            // 两式只在栈宽 0 处成立，整列被压窄竖排（153 真机）。
+            // 包容器填满栈宽，线在容器内按分数靠左。
+            let lineWrap = UIView()
+            lineWrap.translatesAutoresizingMaskIntoConstraints = false
+            lineWrap.addSubview(line)
+            cardStack.addArrangedSubview(lineWrap)
             NSLayoutConstraint.activate([
                 line.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.msLineHeight),
-                line.widthAnchor.constraint(equalTo: cardStack.widthAnchor, multiplier: fraction),
+                line.widthAnchor.constraint(equalTo: lineWrap.widthAnchor, multiplier: fraction),
+                line.topAnchor.constraint(equalTo: lineWrap.topAnchor),
+                line.bottomAnchor.constraint(equalTo: lineWrap.bottomAnchor),
+                line.leadingAnchor.constraint(equalTo: lineWrap.leadingAnchor),
             ])
             cardStack.setCustomSpacing(previousGap, after: previous)
-            previous = line
+            previous = lineWrap
             previousGap = AnnualReportMetrics.msLineGap
         }
         let ellipsis = UILabel()
@@ -5295,12 +5316,20 @@ private extension BearyAnnualReportViewController {
             let sep = SquiggleView()
             sep.translatesAutoresizingMaskIntoConstraints = false
             sep.alpha = 0.55
-            facts.addArrangedSubview(sep)
+            // 定宽 64 直接进 fill 的 facts 会把整列钉成 64 宽竖排
+            // （153 真机冷知识页）；包容器填满、分隔线靠左定宽。
+            let sepWrap = UIView()
+            sepWrap.translatesAutoresizingMaskIntoConstraints = false
+            sepWrap.addSubview(sep)
+            facts.addArrangedSubview(sepWrap)
             facts.setCustomSpacing(14, after: facts.arrangedSubviews[facts.arrangedSubviews.count - 2])
-            facts.setCustomSpacing(16, after: sep)
+            facts.setCustomSpacing(16, after: sepWrap)
             NSLayoutConstraint.activate([
                 sep.widthAnchor.constraint(equalToConstant: 64),
                 sep.heightAnchor.constraint(equalToConstant: 8),
+                sep.topAnchor.constraint(equalTo: sepWrap.topAnchor),
+                sep.bottomAnchor.constraint(equalTo: sepWrap.bottomAnchor),
+                sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor),
             ])
         }
         // 事实大字（34 衬线 semibold；数值橙、单位墨 18；感叹号 44）。
@@ -5951,7 +5980,7 @@ private final class BarView: UIView {
 /// 刻度条（书页装饰）：条数随宽自适应、封顶 60；高 12–34 确定性伪随机；
 /// 底色浅橙，每 3 条主橙、每 5 条蜜桃。
 private final class TicksView: UIView {
-    private var didBuild = false
+    private var builtWidth: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -5962,8 +5991,10 @@ private final class TicksView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard !didBuild, bounds.width > 0 else { return }
-        didBuild = true
+        // 宽变化（旋转/分屏/宽屏上限）按新宽重排，不锁首次布局的根数。
+        guard bounds.width > 0, abs(bounds.width - builtWidth) > AnnualReportMetrics.tickWidth + AnnualReportMetrics.tickGap else { return }
+        builtWidth = bounds.width
+        for subview in subviews { subview.removeFromSuperview() }
         let count = min(Int((bounds.width + AnnualReportMetrics.tickGap) / (AnnualReportMetrics.tickWidth + AnnualReportMetrics.tickGap)), 60)
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -5971,11 +6002,12 @@ private final class TicksView: UIView {
         stack.alignment = .bottom
         stack.spacing = AnnualReportMetrics.tickGap
         addSubview(stack)
+        // 只钉左不钉右：bar 定宽总和若两边钉满 ticks，会反钉整列宽
+        // （宽屏 60 根封顶时列被钉成 461 而非 600）。
         NSLayoutConstraint.activate([
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         for index in 0..<count {
             let height = 12 + CGFloat((index * 37) % 23)
