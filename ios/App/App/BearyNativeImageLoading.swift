@@ -124,6 +124,10 @@ enum BearyImageURLs {
 
     /// 日记图：key 是 R2 key（含 /）；thumb=true 取 key+'_t' 缩略图。
     static func imageURL(key: String, thumb: Bool) -> URL? {
+        // 示例日记 bundle: 本地 key 不是 R2 key：不拼服务器地址
+        // （拼出来恒 404、还亮失败重试）；渲染处走 bundledImage 直读，
+        // 没接的面拿 nil 显占位，不发注定失败的请求。
+        guard !key.hasPrefix(BearySampleDiaries.bundleImagePrefix) else { return nil }
         let full = thumb ? (key + "_t") : key
         let encoded = full.urlPathEscaped
         return URL(string: base + "/beary/api/images/" + encoded)

@@ -166,7 +166,12 @@ extension BearyProfileViewController {
         // 无图整块隐藏不占位，正文满宽。
         if let firstKey = entry.images?.first, !firstKey.isEmpty {
             randomThumbView.isHidden = false
-            randomThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
+                randomThumbView.bearySetImage(url: nil)
+                randomThumbView.image = localImage
+            } else {
+                randomThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
+            }
         } else {
             randomThumbView.isHidden = true
             randomThumbView.bearySetImage(url: nil)

@@ -212,6 +212,7 @@ extension BearyDiaryCardCell {
                 continue
             }
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
+                slot.bearySetImage(url: nil)
                 slot.image = localImage
                 imageSlotRetryButtons[imageIndex].isHidden = true
                 imageSlotRetryButtons[imageIndex].retryURL = nil

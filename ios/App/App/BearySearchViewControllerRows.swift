@@ -82,7 +82,7 @@ extension BearySearchViewController {
         // 首图包进 44×44 容器：图铺满容器，重试图标（与头像同款纯图标）
         // 44×44 居中压在图上；UIStackView 只排容器，图标不参与横排、不挤正文。
         // 行高随之调整：bodyRow 高度取正文与 44 缩略图之大（原私密行只有正文高）。
-        if let images = entry.images, let firstKey = images.first, let url = BearyImageURLs.imageURL(key: firstKey, thumb: true) {
+        if let images = entry.images, let firstKey = images.first, !firstKey.isEmpty {
             let thumb = UIImageView()
             thumb.translatesAutoresizingMaskIntoConstraints = false
             thumb.contentMode = .scaleAspectFill
@@ -120,7 +120,13 @@ extension BearySearchViewController {
             // blurUp: true 与 #2183 改走 BlurUp 后的 load() 同口径；重试由
             // bearyFeedPerformRetry（forceRetry）接管，代次守卫不再需要
             // （见文件末尾注释）。
-            bearyFeedLoadImage(into: thumb, url: url, retryButton: thumbRetryButton, blurUp: true)
+            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
+                thumb.image = localImage
+                thumbRetryButton.isHidden = true
+                thumbRetryButton.retryURL = nil
+            } else {
+                bearyFeedLoadImage(into: thumb, url: BearyImageURLs.imageURL(key: firstKey, thumb: true), retryButton: thumbRetryButton, blurUp: true)
+            }
             thumbWrapView = thumbWrap
             bodyRow.addArrangedSubview(thumbWrap)
         }
