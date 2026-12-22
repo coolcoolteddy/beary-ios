@@ -1862,32 +1862,41 @@ extension BearyChromeViewController {
     /// 执行（SceneDelegate onEveryUnlock 调 flushPendingDeepLink）。已有 modal 时一律排队等它
     /// 关闭再落点，不无确认收起任意 modal——导入预览／反馈／改资料／
     /// 配对等页的未保存进度不被深链静默丢弃（03 主要 1；编辑器原
-    /// 已同款排队，现统一到全部 modal）。只留最新一条。
+    /// 已同款排队，现统一到全部 modal）。FIFO 排队上限 5 条。
+    private func enqueuePendingDeepLink(_ route: BearyRoute) {
+        guard pendingDeepLinkRoutes.count < 5 else { return }
+        pendingDeepLinkRoutes.append(route)
+    }
+
     private func openRouteWhenReady(_ route: BearyRoute) {
         // 冷启动锁与暖重锁都排队等解锁（此前只认冷启动锁，暖重锁时
         // 深链会把页面开在锁屏覆盖层下面，解锁即见已开页面）。
         if BearyAppLockManager.shared.isLocked {
-            pendingDeepLinkRoute = route
+            enqueuePendingDeepLink(route)
             return
         }
         if presentedViewController != nil {
-            pendingDeepLinkRoute = route
+            enqueuePendingDeepLink(route)
             schedulePendingDeepLinkRetry()
             return
         }
         navigator.open(route)
     }
 
-    /// 解锁后／modal 关闭后执行排队的深链落点（只留最新一条）。
+    /// 解锁后／modal 关闭后逐个执行排队的深链落点；本条打开 modal
+    /// 后其余继续排队等关闭（重试轮询接续）。
     func flushPendingDeepLink() {
-        guard let route = pendingDeepLinkRoute else { return }
-        pendingDeepLinkRoute = nil
+        guard !pendingDeepLinkRoutes.isEmpty else { return }
+        let route = pendingDeepLinkRoutes.removeFirst()
         openRouteWhenReady(route)
+        if !pendingDeepLinkRoutes.isEmpty {
+            schedulePendingDeepLinkRetry()
+        }
     }
 
     private func schedulePendingDeepLinkRetry() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self = self, self.pendingDeepLinkRoute != nil else { return }
+            guard let self = self, !self.pendingDeepLinkRoutes.isEmpty else { return }
             if self.presentedViewController == nil {
                 self.flushPendingDeepLink()
             } else {
@@ -1917,11 +1926,11 @@ extension BearyChromeViewController {
         case .trash:
             // 回收站通知与深链同口径：暖重锁也排队，不开在覆盖层下。
             if BearyAppLockManager.shared.isLocked {
-                pendingDeepLinkRoute = .trash
+                enqueuePendingDeepLink(.trash)
             } else if presentedViewController == nil {
                 presentTrash()
             } else {
-                pendingDeepLinkRoute = .trash
+                enqueuePendingDeepLink(.trash)
                 schedulePendingDeepLinkRetry()
             }
         }
