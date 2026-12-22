@@ -269,6 +269,16 @@ enum BearyEntrySyncStore {
                 if seenIds.contains(entryId) { return false }
                 seenIds.insert(entryId)
                 return true
+            }.map { entry in
+                // 单桶归一（2026-12-22 详情评论／⋯ 消失）：本地桶只装
+                // 自己的日记，桶来源即本人证明。存量篇 authorId 可能是
+                // 旧账号正号、isMine 是旧会话相对值 nil／false，切号／
+                // 游客下只比账号会把本人篇判成他人。顶层篇读出即归一
+                // isMine=true（不改 authorId、不递归 quote，引用显式
+                // false 原样保留）；落盘文件不回写，后续正常保存自然带上。
+                var entry = entry
+                entry.isMine = true
+                return entry
             }
         }
         if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {

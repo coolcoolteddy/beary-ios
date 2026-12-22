@@ -44,7 +44,16 @@ extension BearyDetailViewController {
             merged.visibility = old.visibility
             merged.publishedAt = old.publishedAt
         }
+        let wasAuthor = isAuthor
         entry = merged
+        // 单桶口径：补拉整体替换可能把 isMine 冲回旧会话 false，
+        // 作者判定须按本地桶重查；变了就刷 ⋯ 与评论区，不等
+        // visibility 变化才刷（2026-12-22 评论／⋯ 消失同根）。
+        localBucketAuthorCache.removeAll()
+        if wasAuthor != isAuthor {
+            refreshAuthorActions()
+            updateCommentsSection()
+        }
         // 补拉到的服务端回应即新确认态（在途时 sync 不生效，确认态不动）。
         emoteSubmitter.sync(baseline: entry.emotes ?? [])
         // 单篇快照：后台补齐的新鲜数据即写盘（占位/拉黑态不写，见 saveDetailSnapshot）。

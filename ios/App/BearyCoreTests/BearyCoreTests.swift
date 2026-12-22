@@ -1220,6 +1220,25 @@ final class BearyDiaryPinAccountTests: XCTestCase {
         XCTAssertEqual(BearyDiaryPin.currentPinnedEntryIds, ["b_pinA"])
     }
 
+    func testPinOwnershipSingleBucketIgnoresLoginState() throws {
+        // 单桶：本地桶篇（authorId == -1）登录后仍是本人，
+        // 不因登录反被判非本人；旧正号 + isMine 归一同样本人；
+        // 他人正号无 isMine 仍非本人。
+        defer { SessionManager.shared.currentUser = nil }
+        try setUser(27)
+        var local = try bearyTestEntry(id: "b_local", createdAt: 1761000000000)
+        local.authorId = -1
+        XCTAssertTrue(BearyDiaryPin.isOwn(local))
+        var legacy = try bearyTestEntry(id: "b_legacy", createdAt: 1761000000000)
+        legacy.authorId = 424242
+        legacy.isMine = true
+        XCTAssertTrue(BearyDiaryPin.isOwn(legacy))
+        var other = try bearyTestEntry(id: "b_other", createdAt: 1761000000000)
+        other.authorId = 424242
+        other.isMine = false
+        XCTAssertFalse(BearyDiaryPin.isOwn(other))
+    }
+
     func testPinLimitCountsListAndMemoryTogether() throws {
         defer { try? clearPin(for: 1); SessionManager.shared.currentUser = nil }
         try setUser(1)

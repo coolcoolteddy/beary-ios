@@ -103,16 +103,30 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         entry.authorId == SessionManager.localAccountId
     }
 
+    /// 本地桶命中缓存（entry id → 是否在单桶里）：isAuthor 被评论／
+    /// 菜单／附件多处高频读，查盘只做一次；补拉整体替换 entry 后
+    /// 由 update(with:) 清缓存重查，防旧 false 钉死。
+    var localBucketAuthorCache: [String: Bool] = [:]
+
     /// 作者身份不快照：登录后按当前账号重算（本人篇的 ⋯ 菜单、
-    /// 评论／批注才跟得上新身份）。本地优先单桶下先认 isMine 与
-    /// 本地桶——切号／登录并入后 authorId 可能还是旧号或 -1，
-    /// 只比 authorId 会把本人篇的入口整组藏掉；真他人公开篇残留
-    /// isMine 非 true、authorId 是他人正号，仍判非作者、不放行。
+    /// 评论／批注才跟得上新身份）。单桶口径（2026-12-22）：日记
+    /// 不认账号、在本地桶里即本人——存量篇 authorId 可能是旧号、
+    /// isMine 可能是旧会话的 nil／false，游客／切号下只比账号会把
+    /// 评论与 ⋯ 整组藏掉（Li 真机）。占位篇恒非作者；不在本地桶
+    /// 的残留篇仍只认 isMine／-1／当前账号，不放行。
     var isAuthor: Bool {
+        guard entry.placeholder != true else { return false }
         if entry.isMine == true || isLocalBucketEntry { return true }
-        guard let authorId = entry.authorId,
-              let viewerId = SessionManager.shared.currentUser?.id else { return false }
-        return authorId == viewerId
+        if let authorId = entry.authorId,
+           let viewerId = SessionManager.shared.currentUser?.id,
+           authorId == viewerId { return true }
+        guard let entryId = entry.id, !entryId.isEmpty else { return false }
+        if let cached = localBucketAuthorCache[entryId] { return cached }
+        let hit = Self.localStoredEntry(
+            id: entryId, createdAt: entry.createdAt,
+            tzName: entry.tzName, authorId: entry.authorId) != nil
+        localBucketAuthorCache[entryId] = hit
+        return hit
     }
 
     /// R22-A1：详情落盘桶——进页时按当时账号钉住，不跟随后来的切号走；
