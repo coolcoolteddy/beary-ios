@@ -262,7 +262,14 @@ extension BearySettingsViewController {
     /// 广播；小组件快照立即重算，不留旧摘录。本地通知待发送/已
     /// 送达含日记归属信息（entryId/日期），清后显式撤掉再按空库
     /// 重算，不等下次重算差分。设置页当场刷新由调用方另做。
-    private static func broadcastAfterClearLocalData() {
+    static func broadcastAfterClearLocalData() {
+        // 专用清除广播先行：各页清内存缓存（时间线表/日缓存/月历、
+        // 回顾语料、抽屉篇数）并立即重拉空态，不等重启。借同步
+        // 广播带单桶号 -1 会被登录态按真号守卫丢弃，且清后读盘
+        // 为空与读盘失败同为 nil、同步刷新路会保留现表，故不能
+        // 只靠下一行。共享条目加载器的内存快照同批失效。
+        BearySharedEntryLoader.shared.invalidateAll()
+        BearyBroadcast.post(name: .bearyLocalDataDidClear, object: nil)
         BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
         BearyBroadcast.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
         BearyBroadcast.post(name: BearyProfileAssetsStore.changedName, object: nil)

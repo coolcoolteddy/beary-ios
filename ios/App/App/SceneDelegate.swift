@@ -656,15 +656,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 guard let self = self else { return }
                 // 清后刷新走现有广播（同设置页清除口径）：时间线／
                 // 收藏／头像资产／小组件不留旧内容。
-                NotificationCenter.default.post(
-                    name: .bearySyncDidComplete, object: nil,
-                    userInfo: ["accountId": SessionManager.localAccountId,
-                               "diaryFailed": false])
-                NotificationCenter.default.post(
-                    name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
-                NotificationCenter.default.post(
-                    name: BearyProfileAssetsStore.changedName, object: nil)
-                BearyWidgetSnapshotWriter.refresh()
+                BearySettingsViewController.broadcastAfterClearLocalData()
                 guard failures == 0 else {
                     if let window = self.window {
                         BearyToast.show(in: window, message: NSLocalizedString(

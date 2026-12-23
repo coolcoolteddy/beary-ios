@@ -115,6 +115,12 @@ extension Notification.Name {
     /// userInfo: ["accountId": Int, "diaryFailed": Bool]——日记腿失败时
     /// 盘上无新数据，接收方跳过刷新；回收站腿单独失败仍刷新。
     static let bearySyncDidComplete = Notification.Name("bearySyncDidComplete")
+    /// 清除本机数据完成广播（主线程发出）：单桶全清、不分账号，
+    /// 接收方不得按账号号过滤——此前借 bearySyncDidComplete 带
+    /// 单桶号 -1 广播，登录态时间线按真号守卫直接丢弃，清后
+    /// 旧日记仍挂在内存表上，退 App 重进才消失（2026-12-23
+    /// 真机）。收到即清内存缓存并重拉到空态。
+    static let bearyLocalDataDidClear = Notification.Name("bearyLocalDataDidClear")
     /// 发布后补拉待办变迁广播（主线程发出；时间线据此刷新当日面板）。
     /// userInfo: ["dayKey": String, "resolved": Bool]——resolved=true 指
     /// 该日待办已清干净（已落盘 / 已删 / 触顶摘除），时间线凭它决定是否
