@@ -1035,7 +1035,7 @@ enum BearyWeatherPrefetch {
     static func kick() {
         guard BearyAutoFetch.isWeatherEnabled, !inFlight else { return }
         if BearyAPI.cachedWeatherForInstantDisplay() != nil { return }
-        if let lastAttempt = lastAttempt, Date().timeIntervalSince(lastAttempt) < 300 { return }
+        if let lastAttempt = lastAttempt, Date().timeIntervalSince(lastAttempt) < 300 // beary-lint: allow（预取节流 5 分钟） { return }
         lastAttempt = Date()
         inFlight = true
         let finish = { inFlight = false }
