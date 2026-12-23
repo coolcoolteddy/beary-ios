@@ -11,10 +11,13 @@ import UniformTypeIdentifiers
 // largeTitleFont 大标题、heroInk/primaryPill(.orange) 主钮、
 // 编辑器 meta pill 选中态、BearySwitchStyle 开关、Plus 嵌块、
 // 编辑器附件/语音行、回顾热力色阶、BearyTopBar 返回玻璃圆。
-// 转场 canopy（Ember 规格细致版）：主茎 S 形抖动 + 5 分支 +
-// 64 叶（中部大两端小、角度种子抖动），生长 0.45s、峰值停
-// 0.08s 中点换页、退去 0.4s，总 0.93s；图层 ≤80；减动效
-// 0.25s 交叉淡化。
+// 转场 canopy 按空间「Beary 植物生长引导预览」源码 1:1 移植
+// （2026-12-23 Li 定）：400×800 slice 铺满，1 主藤环 + 14 支藤
+// + 110 叶 + 14 花 + 整页不透明绿幕，种子 20261222 同生成顺序；
+// 生长约 0.97s、停留 0.11s 换页、退去约 0.8s，总约 1.88s；
+// 减动效 140ms 淡出 + 200ms 淡入。动效 skill：rossark-motion
+// （种子错峰/变换只动 transform+opacity）、choreograph（重叠
+// 编排不排队）、animate（弹簧曲线原值）。
 // 数据：第二页继续时真存第一篇到本地日记（-1 单桶、localOrigin，
 // 与游客本地发布同口径）；跳过先存再走、不写不存空篇；草稿落
 // UserDefaults，杀进程重进恢复。游客零外联：本页不发任何网络
@@ -94,6 +97,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private var pageViews: [UIView] = []
     private var pageTitleLabels: [UILabel] = []
     private let primaryButton = BearyButton(style: .heroInk)
+    private let vineProgress = BearyPlantVineProgressView()
     private var footerBottomConstraint: NSLayoutConstraint?
 
     // 五页熊（poses-1to1 SVG 原样转 PDF 矢量资产，禁止重描）
@@ -123,7 +127,6 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let voiceButton = BearyHit44Button(type: .custom)
 
     // 第三页
-    private let savedLabel = UILabel()
     private let iCloudSwitch = UISwitch()
     private let lanSwitch = UISwitch()
 
@@ -157,14 +160,18 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let doneDateLabel = UILabel()
     private let gardenLayer = CALayer()
     private let washLayer = CALayer()
-    private var stemLayer = CAShapeLayer()
-    private var branchLayers: [(layer: CAShapeLayer, order: Double)] = []
-    private var leafLayers: [(layer: CALayer, birth: Double, rotation: Double)] = []
+    private var stemLayers: [(layer: CAShapeLayer, order: Double)] = []
+    private var leafLayers: [(layer: CALayer, edge: Double,
+                              jitter: Double, rotation: Double)] = []
+    private var flowerLayers: [(layer: CALayer, edge: Double,
+                                jitter: Double)] = []
         private var gardenBounds: CGRect = .zero
 
     init(host: UIViewController) {
         self.host = host
         super.init(nibName: nil, bundle: nil)
+        // 跟随系统外观，不继承宿主的深浅覆写，五页深浅一致。
+        overrideUserInterfaceStyle = .unspecified
         modalPresentationStyle = .fullScreen
         modalTransitionStyle = .crossDissolve
     }
@@ -198,6 +205,17 @@ final class BearyPlantOnboardingViewController: UIViewController,
         if !transitioning, gardenBounds != view.bounds {
             rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
         }
+        #if DEBUG
+        // Screenshot freeze: -BearyPlantCanopyFreeze <0-1> pins the
+        // canopy at one progress value so peak frames are captured
+        // deterministically instead of racing the 1.88s transition.
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-BearyPlantCanopyFreeze"),
+           idx + 1 < args.count, let progress = Double(args[idx + 1]),
+           view.bounds.width > 0 {
+            renderVineFrame(progress: progress)
+        }
+        #endif
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -269,7 +287,9 @@ final class BearyPlantOnboardingViewController: UIViewController,
 
         // 主钮不覆写工厂样式：heroInk（56 高、圆角 single、ink 底
         // bg 字）与 primaryPill(.orange)（橙底 onBrand 字）同高并排。
-        let footer = UIStackView(arrangedSubviews: [primaryButton])
+        vineProgress.translatesAutoresizingMaskIntoConstraints = false
+        vineProgress.heightAnchor.constraint(equalToConstant: 34).isActive = true // beary-lint: allow（页脚藤进度 280×34 规格）
+        let footer = UIStackView(arrangedSubviews: [vineProgress, primaryButton])
         footer.translatesAutoresizingMaskIntoConstraints = false
         footer.axis = .vertical
         footer.alignment = .fill
@@ -472,28 +492,35 @@ extension BearyPlantOnboardingViewController {
         _ = makePage(stack: buildDonePage())
     }
 
-    /// 熊原样矢量资产：探头卡推屏外、趴姿贴书写卡、坐姿右下、站姿居中。
+    /// 熊原样矢量资产：探头卡推屏外、趴姿标题右上、坐姿右下、站姿居中；
+    /// 第 3/4 页熊缩小避开内容与按钮（Li 2026-12-23 真机截图指出）。
     private func buildBears() {
-        let names = ["mascot_peek_right", "mascot_sit", "mascot_lean",
-                     "mascot_peek_left", "mascot_stand"]
+        // 探头姿态图里熊在深色卡一侧：右探头要用 peek_left
+        // （熊在卡左侧），把卡推到屏外只露一截，熊完整露在屏内；
+        // 左探头反之。此前名字与锚边同向，熊被推出屏、只剩灰块。
+        let names = ["mascot_peek_left", "mascot_sit", "mascot_lean",
+                     "mascot_peek_right", "mascot_stand"]
+        // 五姿态原图宽高比（poses-1to1），禁止拉成正方形。
+        let ratios: [CGFloat] = [313.0 / 318.0, 306.0 / 274.0, 303.0 / 348.0,
+                                 313.0 / 318.0, 408.0 / 242.0]
         for (index, name) in names.enumerated() {
-            let bear = UIImageView(image: UIImage(named: name))
+            let bear = UIImageView(image: UIImage(named: name)?.withRenderingMode(.alwaysOriginal))
             bear.translatesAutoresizingMaskIntoConstraints = false
             bear.contentMode = .scaleAspectFit
             bear.isUserInteractionEnabled = false
             bear.isAccessibilityElement = false
             contentContainer.addSubview(bear)
             bearViews.append(bear)
-            let width: CGFloat = index == 4 ? 150 : 190 // beary-lint: allow
+            let width: CGFloat = [210, 170, 92, 110, 150][index] // beary-lint: allow（熊姿态定宽）
             var constraints = [
                 bear.widthAnchor.constraint(equalToConstant: width),
-                bear.heightAnchor.constraint(equalTo: bear.widthAnchor),
+                bear.heightAnchor.constraint(equalTo: bear.widthAnchor, multiplier: ratios[index]),
             ]
             switch index {
-            case 0: // 右探头：深色卡在屏外
+            case 0: // 右探头：卡在屏外右侧只露一截，熊在屏内
                 constraints += [
                     bear.trailingAnchor.constraint(
-                        equalTo: contentContainer.trailingAnchor, constant: 118),
+                        equalTo: contentContainer.trailingAnchor, constant: 104),
                     bear.topAnchor.constraint(
                         equalTo: contentContainer.topAnchor, constant: BearySpace.xxl),
                 ]
@@ -504,18 +531,20 @@ extension BearyPlantOnboardingViewController {
                     bear.bottomAnchor.constraint(
                         equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
                 ]
-            case 2: // 趴书写卡上沿
+            case 2: // 趴姿缩小贴标题右上空位，不压书写卡与按钮
                 constraints += [
-                    bear.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
+                    bear.trailingAnchor.constraint(
+                        equalTo: contentContainer.trailingAnchor, constant: -BearySpace.lg),
                     bear.topAnchor.constraint(
-                        equalTo: contentContainer.topAnchor, constant: 118),
+                        equalTo: contentContainer.topAnchor),
                 ]
-            case 3: // 左探头：深色卡在屏外
+            case 3: // 左探头缩小贴左下空位：卡在屏外只露熊脸，
+                    // 不压副标题与同步行，页脚按钮在其下方不被挡
                 constraints += [
                     bear.leadingAnchor.constraint(
-                        equalTo: contentContainer.leadingAnchor, constant: -118),
-                    bear.topAnchor.constraint(
-                        equalTo: contentContainer.topAnchor, constant: BearySpace.xxl),
+                        equalTo: contentContainer.leadingAnchor, constant: -60),
+                    bear.bottomAnchor.constraint(
+                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
                 ]
             default: // 站姿居中
                 constraints += [
@@ -631,6 +660,25 @@ extension BearyPlantOnboardingViewController {
         cardStack.setCustomSpacing(6, after: textView)
         card.addSubview(cardStack)
         card.addSubview(placeholderLabel)
+        // 此前 cardStack/placeholder 零约束：文字叠在卡外左上角、
+        // 输入区没有可点面积。钉回卡内，整卡点按聚焦弹键盘。
+        NSLayoutConstraint.activate([
+            cardStack.topAnchor.constraint(
+                equalTo: card.topAnchor, constant: BearySpace.cardInset),
+            cardStack.leadingAnchor.constraint(
+                equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
+            cardStack.trailingAnchor.constraint(
+                equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
+            cardStack.bottomAnchor.constraint(
+                equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
+            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132),
+            placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor),
+            placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
+            placeholderLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
+        ])
+        card.isUserInteractionEnabled = true
+        card.addGestureRecognizer(UITapGestureRecognizer(
+            target: self, action: #selector(writeCardTapped)))
 
         let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
         stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
@@ -706,6 +754,10 @@ extension BearyPlantOnboardingViewController {
         textDidChange()
     }
 
+    @objc private func writeCardTapped() {
+        textView.becomeFirstResponder()
+    }
+
     @objc private func dismissKeyboard() {
         textView.resignFirstResponder()
     }
@@ -732,18 +784,6 @@ extension BearyPlantOnboardingViewController {
         storeTitleLabel = title
         let subtitle = makeSubtitle("onboarding.plant.subtitle_store")
         let card = makeCard()
-
-        let deviceTitle = makeRowTitle(String(
-            format: NSLocalizedString("onboarding.plant.this_device_format", comment: ""),
-            UIDevice.current.model))
-        let deviceDesc = makeRowDesc("onboarding.plant.desc_saved")
-        savedLabel.translatesAutoresizingMaskIntoConstraints = false
-        savedLabel.font = BearyDynamicType.secondarySemiboldFont()
-        savedLabel.adjustsFontForContentSizeCategory = true
-        savedLabel.textColor = BearyColors.gray
-        savedLabel.numberOfLines = 0
-        let deviceRow = makeRow([makeRowText(deviceTitle, deviceDesc),
-                                 BearySettingsUI.makeRowSpacer(), savedLabel])
 
         let iCloudTitle = makeRowTitle(
             NSLocalizedString("settings.icloud_sync.title", comment: ""))
@@ -800,7 +840,7 @@ extension BearyPlantOnboardingViewController {
         importOptionsStack = options
 
         let cardStack = UIStackView(arrangedSubviews: [
-            deviceRow, BearyDividerView.make(), iCloudRow,
+            iCloudRow,
             BearyDividerView.make(), lanRow,
             BearyDividerView.make(), importRow, options,
         ])
@@ -985,7 +1025,6 @@ extension BearyPlantOnboardingViewController {
         refreshVoiceButton()
         iCloudSwitch.isOn = BearyCloudKitSync.isEnabled
         lanSwitch.isOn = BearyLANSyncEnabled.isEnabled
-        refreshStorePage()
         updateSyncNote()
         nameField.text = displayName
         refreshDonePage()
@@ -1074,17 +1113,6 @@ extension BearyPlantOnboardingViewController {
             voiceWaveView.isRecording = false
             voiceButton.accessibilityLabel = NSLocalizedString(
                 "onboarding.plant.record_voice", comment: "")
-        }
-    }
-
-    private func refreshStorePage() {
-        if savedEntryId != nil {
-            savedLabel.text = NSLocalizedString(
-                "onboarding.plant.saved", comment: "")
-            savedLabel.textColor = BearyColors.ink
-        } else {
-            savedLabel.text = NSLocalizedString("onboarding.plant.not_saved_yet", comment: "")
-            savedLabel.textColor = BearyColors.gray
         }
     }
 
@@ -1204,7 +1232,6 @@ extension BearyPlantOnboardingViewController {
             showSaveFailed()
             return
         }
-        refreshStorePage()
         goToPage(3)
     }
 
@@ -1691,249 +1718,279 @@ extension BearyPlantOnboardingViewController {
     }
 }
 
-// MARK: - 藤蔓转场（Ember 规格：S 茎 + 5 分支 + 64 叶）
+// MARK: - 藤蔓转场（空间源码 1:1：15 藤 + 110 叶 + 14 花 + 绿幕）
 
 extension BearyPlantOnboardingViewController {
 
     private enum GardenTiming {
-        static let grow: CFTimeInterval = 0.45
-        static let hold: CFTimeInterval = 0.08
-        static let recede: CFTimeInterval = 0.4
+        static let grow: CFTimeInterval = 0.97
+        static let hold: CFTimeInterval = 0.11
+        static let recede: CFTimeInterval = 0.8
     }
 
     private func buildGarden() {
         gardenLayer.opacity = 0
+        gardenLayer.masksToBounds = true
         washLayer.opacity = 0
         gardenLayer.addSublayer(washLayer)
         view.layer.addSublayer(gardenLayer)
     }
 
-    /// SplitMix64 种子 RNG：同一页组合布局每次一致。
+    /// 空间同款 mulberry 种子 RNG（20261222）：同调用顺序逐片复现布局。
     private struct PlantRNG {
-        var state: UInt64
+        var state: UInt32
         mutating func next() -> Double {
-            state &+= 0x9E3779B97F4A7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-            z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-            return Double((z ^ (z >> 31)) >> 11) / 9007199254740992.0
-        }
-        mutating func range(_ low: Double, _ high: Double) -> Double {
-            low + next() * (high - low)
+            state &+= 0x6D2B79F5
+            var t = state
+            t = (t ^ (t >> 15)) &* (t | 1)
+            t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
+            return Double(t ^ (t >> 14)) / 4294967296.0
         }
     }
 
-    /// Catmull-Rom 采样 + 垂直正弦抖动，返回点与切线角。
-    private func sampleSpline(_ points: [CGPoint], phase: Double,
-                              jitter: CGFloat) -> [(point: CGPoint, angle: CGFloat)] {
-        var samples: [CGPoint] = []
-        let count = 220
-        for step in 0...count {
-            let t = Double(step) / Double(count)
-            let scaled = t * Double(points.count - 1)
-            let index = min(points.count - 2, Int(scaled))
-            let local = CGFloat(scaled - Double(index))
-            let p0 = points[max(0, index - 1)]
-            let p1 = points[index]
-            let p2 = points[index + 1]
-            let p3 = points[min(points.count - 1, index + 2)]
-            func axis(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat) -> CGFloat {
-                let t2 = local * local
-                let t3 = t2 * local
-                return 0.5 * ((2 * b) + (-a + c) * local
-                    + (2 * a - 5 * b + 4 * c - d) * t2
-                    + (-a + 3 * b - 3 * c + d) * t3)
-            }
-            samples.append(CGPoint(x: axis(p0.x, p1.x, p2.x, p3.x),
-                                   y: axis(p0.y, p1.y, p2.y, p3.y)))
-        }
-        var result: [(point: CGPoint, angle: CGFloat)] = []
-        for index in samples.indices {
-            let prev = samples[max(0, index - 1)]
-            let next = samples[min(samples.count - 1, index + 1)]
-            let angle = atan2(next.y - prev.y, next.x - prev.x)
-            let t = Double(index) / Double(samples.count - 1)
-            let offset = CGFloat(sin(t * 21 + phase) * 3.0
-                + sin(t * 47 + phase * 1.7) * 1.5) * jitter
-            let point = CGPoint(x: samples[index].x - sin(angle) * offset,
-                                y: samples[index].y + cos(angle) * offset)
-            result.append((point, angle))
-        }
-        return result
-    }
-
-    private func splinePath(_ samples: [(point: CGPoint, angle: CGFloat)]) -> UIBezierPath {
-        let path = UIBezierPath()
-        for (index, sample) in samples.enumerated() {
-            if index == 0 { path.move(to: sample.point) }
-            else { path.addLine(to: sample.point) }
-        }
-        return path
-    }
-
-    /// Ember 规格重建：主茎 S 形 + 5 分支 + 64 叶，种子按页组合。
+    /// 按空间 buildCanopy 原文重建：400×800 slice 居中裁切铺满整屏。
     private func rebuildGardenPaths(from: Int, to: Int) {
         gardenBounds = view.bounds
         gardenLayer.frame = view.bounds
         gardenLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        branchLayers = []
+        stemLayers = []
         leafLayers = []
+        flowerLayers = []
         let bounds = view.bounds
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let unit = bounds.width / 390
-        let mirror: CGFloat = to < from ? -1 : 1
-        var rng = PlantRNG(state: UInt64(1000 + from * 10 + to))
-        func mapped(_ x: Double, _ y: Double) -> CGPoint {
-            let nx = mirror > 0 ? x : 1 - x
-            return CGPoint(x: CGFloat(nx) * bounds.width,
-                           y: CGFloat(y) * bounds.height)
+        let scale = max(bounds.width / 400, bounds.height / 800)
+        let originX = (bounds.width - 400 * scale) / 2
+        let originY = (bounds.height - 800 * scale) / 2
+        func pt(_ x: Double, _ y: Double) -> CGPoint {
+            CGPoint(x: originX + CGFloat(x) * scale,
+                    y: originY + CGFloat(y) * scale)
         }
+        var rng = PlantRNG(state: 20261222)
 
-        washLayer.frame = bounds
-        washLayer.contents = BearyPlantPalette.washImage(size: bounds.size)?.cgImage
+        // 绿幕 wash：inset -4%，峰值不透明整页铺满。
+        washLayer.frame = CGRect(x: -bounds.width * 0.04,
+                                 y: -bounds.height * 0.04,
+                                 width: bounds.width * 1.08,
+                                 height: bounds.height * 1.08)
+        washLayer.contents = BearyPlantPalette.washImage(
+            size: washLayer.frame.size)?.cgImage
         washLayer.opacity = 0
         gardenLayer.addSublayer(washLayer)
 
-        // 主茎：归一化控制点 Catmull-Rom + 双频抖动，宽 3.5。
-        let control: [(Double, Double)] = [
-            (0.18, 1.06), (0.35, 0.78), (0.62, 0.58),
-            (0.38, 0.32), (0.65, 0.08), (0.78, -0.06),
+        // 藤：主藤环 1 条（宽 6 #1F7A45）+ 支藤 14 条（宽 3.6 奇偶色）。
+        func stemPath(_ segments: [(Double, Double, Double, Double,
+                                    Double, Double, Double, Double)]) -> UIBezierPath {
+            let path = UIBezierPath()
+            for (index, seg) in segments.enumerated() {
+                if index == 0 { path.move(to: pt(seg.0, seg.1)) }
+                path.addCurve(to: pt(seg.6, seg.7),
+                              controlPoint1: pt(seg.2, seg.3),
+                              controlPoint2: pt(seg.4, seg.5))
+            }
+            return path
+        }
+        let mainPath = UIBezierPath()
+        mainPath.move(to: pt(26, 774))
+        mainPath.addCurve(to: pt(30, 90), controlPoint1: pt(14, 560),
+                          controlPoint2: pt(16, 300))
+        mainPath.addCurve(to: pt(150, 16), controlPoint1: pt(36, 34),
+                          controlPoint2: pt(70, 18))
+        mainPath.addLine(to: pt(300, 14))
+        mainPath.addCurve(to: pt(390, 120), controlPoint1: pt(366, 14),
+                          controlPoint2: pt(388, 40))
+        mainPath.addCurve(to: pt(378, 716), controlPoint1: pt(394, 330),
+                          controlPoint2: pt(392, 560))
+        mainPath.addCurve(to: pt(268, 790), controlPoint1: pt(372, 772),
+                          controlPoint2: pt(340, 788))
+        mainPath.addLine(to: pt(120, 792))
+        mainPath.addCurve(to: pt(26, 774), controlPoint1: pt(62, 792),
+                          controlPoint2: pt(32, 788))
+        mainPath.close()
+        let branchPaths: [(Double, Double, Double, Double,
+                           Double, Double, Double, Double)] = [
+            (18, 150, 110, 190, 160, 260, 196, 360),
+            (382, 120, 300, 180, 252, 250, 216, 352),
+            (14, 430, 100, 420, 158, 392, 198, 404),
+            (388, 452, 302, 438, 252, 414, 210, 406),
+            (30, 700, 116, 650, 162, 570, 192, 470),
+            (374, 706, 292, 652, 246, 566, 218, 468),
+            (120, 16, 150, 120, 176, 220, 196, 330),
+            (292, 14, 262, 118, 240, 224, 220, 332),
+            (110, 790, 140, 690, 168, 580, 190, 486),
+            (300, 790, 268, 688, 242, 580, 220, 486),
+            (16, 300, 90, 320, 150, 356, 196, 392),
+            (386, 300, 312, 322, 256, 358, 214, 394),
+            (20, 580, 94, 556, 150, 500, 190, 448),
+            (384, 584, 310, 558, 258, 502, 218, 450),
         ]
-        let mainSamples = sampleSpline(
-            control.map { mapped($0.0, $0.1) },
-            phase: rng.range(0, 6.28), jitter: unit)
-        stemLayer = CAShapeLayer()
-        stemLayer.frame = bounds
-        stemLayer.path = splinePath(mainSamples).cgPath
-        stemLayer.fillColor = UIColor.clear.cgColor
-        stemLayer.strokeColor = BearyPlantPalette.hex(0x1F7A45).cgColor
-        stemLayer.lineWidth = 3.5 * unit
-        stemLayer.lineCap = .round
-        stemLayer.lineJoin = .round
-        stemLayer.strokeEnd = 0
-        gardenLayer.addSublayer(stemLayer)
-
-        // 5 分支：主茎 t 处 ±55° 向边缘弯，宽 2.2，长 110–150。
-        let branchT: [Double] = [0.18, 0.38, 0.58, 0.78, 0.92]
-        var branchSamples: [[(point: CGPoint, angle: CGFloat)]] = []
-        for (index, t) in branchT.enumerated() {
-            let origin = mainSamples[Int(t * Double(mainSamples.count - 1))]
-            let side: CGFloat = index % 2 == 0 ? 1 : -1
-            let direction = origin.angle + side * 0.96 * mirror
-            let length = CGFloat(rng.range(110, 150)) * unit
-            let mid = CGPoint(
-                x: origin.point.x + cos(direction) * length * 0.55,
-                y: origin.point.y + sin(direction) * length * 0.55)
-            let end = CGPoint(
-                x: origin.point.x + cos(direction + side * 0.35) * length,
-                y: origin.point.y + sin(direction + side * 0.35) * length)
-            let samples = sampleSpline(
-                [origin.point, mid, end],
-                phase: rng.range(0, 6.28), jitter: unit * 0.7)
-            branchSamples.append(samples)
-            let branch = CAShapeLayer()
-            branch.frame = bounds
-            branch.path = splinePath(samples).cgPath
-            branch.fillColor = UIColor.clear.cgColor
-            branch.strokeColor = BearyPlantPalette.hex(0x27854F).cgColor
-            branch.lineWidth = 2.2 * unit
-            branch.lineCap = .round
-            branch.strokeEnd = 0
-            gardenLayer.addSublayer(branch)
-            branchLayers.append((branch, t))
+        func addStem(_ path: UIBezierPath, width: CGFloat,
+                     color: UInt32, order: Double) {
+            let layer = CAShapeLayer()
+            layer.frame = bounds
+            layer.path = path.cgPath
+            layer.fillColor = UIColor.clear.cgColor
+            layer.strokeColor = BearyPlantPalette.hex(color).cgColor
+            layer.lineWidth = width * scale
+            layer.lineCap = .round
+            layer.lineJoin = .round
+            layer.strokeEnd = 0
+            gardenLayer.addSublayer(layer)
+            stemLayers.append((layer, order))
+        }
+        addStem(mainPath, width: 6, color: 0x1F7A45, order: 0)
+        for (index, seg) in branchPaths.enumerated() {
+            addStem(stemPath([seg]), width: 3.6,
+                    color: index % 2 == 0 ? 0x27854F : 0x1F7A45,
+                    order: 0.25 + Double(index % 5) * 0.09)
         }
 
-        // 64 叶：主茎 34 + 分支每条 6，中部大两端小，深浅 55/45。
-        struct LeafSpec {
-            var birth: Double
-            var position: CGPoint
-            var angle: CGFloat
-            var length: CGFloat
-            var deep: Bool
-            var variant: Int
+        // 叶位：周边 44（每点 rand 内缩、size）+ 网格 66（x/y 抖动、size）。
+        var leafPoints: [(x: Double, y: Double, size: Double)] = []
+        for index in 0..<44 {
+            let inset = 6 + rng.next() * 46
+            let size = 74 + rng.next() * 58
+            let distance = Double(index) / 44 * 2400
+            let x: Double
+            let y: Double
+            if distance < 400 {
+                x = distance; y = inset
+            } else if distance < 1200 {
+                x = 400 - inset; y = distance - 400
+            } else if distance < 1600 {
+                x = 400 - (distance - 1200); y = 800 - inset
+            } else {
+                x = inset; y = 800 - (distance - 1600)
+            }
+            leafPoints.append((x, y, size))
         }
-        var specs: [LeafSpec] = []
-        var sideSign: CGFloat = 1
-        for index in 0..<34 {
-            let t = (Double(index) + 0.5) / 34 + rng.range(-0.02, 0.02)
-            let clamped = min(0.99, max(0.01, t))
-            let sample = mainSamples[Int(clamped * Double(mainSamples.count - 1))]
-            if rng.next() < 0.15 { sideSign = -sideSign }
-            let spread = CGFloat(rng.range(0.66, 1.19))
-                + CGFloat(rng.range(-0.21, 0.21))
-            let sizeFactor = 0.8 + 0.5 * pow(sin(.pi * clamped), 0.7)
-            specs.append(LeafSpec(
-                birth: clamped,
-                position: sample.point,
-                angle: sample.angle + sideSign * spread,
-                length: CGFloat(rng.range(60, 88)) * CGFloat(sizeFactor) * unit,
-                deep: rng.next() < 0.55,
-                variant: Int(rng.next() * 8) % 8))
-            sideSign = -sideSign
-        }
-        for (index, samples) in branchSamples.enumerated() {
-            for leafIndex in 0..<6 {
-                let sub = (Double(leafIndex) + 0.5) / 6
-                let sample = samples[Int(sub * Double(samples.count - 1))]
-                let sign: CGFloat = leafIndex % 2 == 0 ? 1 : -1
-                specs.append(LeafSpec(
-                    birth: branchT[index] + sub * 0.1,
-                    position: sample.point,
-                    angle: sample.angle + sign * CGFloat(rng.range(0.66, 1.19)),
-                    length: CGFloat(rng.range(56, 92)) * unit,
-                    deep: rng.next() < 0.55,
-                    variant: Int(rng.next() * 8) % 8))
+        for gy in 0..<11 {
+            for gx in 0..<6 {
+                let x = 34 + Double(gx) * 66 + (rng.next() * 44 - 22)
+                let y = 36 + Double(gy) * 72 + (rng.next() * 46 - 23)
+                let size = 66 + rng.next() * 62
+                leafPoints.append((x, y, size))
             }
         }
-        specs.sort { $0.birth < $1.birth }
-        let deepGreens: [UInt32] = [0x1D7040, 0x256F45, 0x27854F]
-        let lightGreens: [UInt32] = [0x3CB36B, 0x57C47E, 0x2F9E5F]
-        for spec in specs {
+        // 逐叶取色/旋转/jitter（每叶 3 次 rand，顺序同空间）。
+        let leafColors: [UInt32] = [0x2E9E5B, 0x3CB36B, 0x57C47E,
+                                    0x27854F, 0x6FCE8F, 0x1F7A45, 0x45B96F]
+        var leafImages: [UInt32: CGImage?] = [:]
+        for point in leafPoints {
+            let color = leafColors[Int(rng.next() * 7) % 7]
+            let rotation = Double(Int(rng.next() * 360)) * .pi / 180
+            let jitter = rng.next()
+            let edge = min(min(point.x, 400 - point.x) / 200,
+                           min(point.y, 800 - point.y) / 400)
             let layer = CALayer()
-            let side = spec.length * 1.15
-            layer.bounds = CGRect(x: 0, y: 0, width: side, height: side)
-            layer.anchorPoint = CGPoint(x: 0.08, y: 0.5)
-            layer.position = spec.position
-            let palette = spec.deep ? deepGreens : lightGreens
-            layer.contents = BearyPlantPalette.leafImage(
-                size: side,
-                color: BearyPlantPalette.hex(palette[spec.variant % 3]),
-                variant: spec.variant)?.cgImage
+            let leafScale = CGFloat(point.size / 62) * scale
+            layer.bounds = CGRect(x: 0, y: 0, width: 46 * leafScale,
+                                  height: 64 * leafScale)
+            layer.anchorPoint = CGPoint(x: 0.5, y: 31.0 / 64.0)
+            layer.position = pt(point.x, point.y)
+            if leafImages[color] == nil {
+                leafImages[color] = BearyPlantPalette
+                    .canopyLeafImage(color: BearyPlantPalette.hex(color))?.cgImage
+            }
+            layer.contents = leafImages[color] ?? nil
+            layer.contentsScale = UIScreen.main.scale
             layer.opacity = 0
-            layer.transform = CATransform3DMakeRotation(spec.angle, 0, 0, 1)
+            layer.transform = CATransform3DMakeRotation(
+                CGFloat(rotation), 0, 0, 1)
             layer.setValue(0.001, forKeyPath: "transform.scale")
             gardenLayer.addSublayer(layer)
-            leafLayers.append((layer, spec.birth, Double(spec.angle)))
+            leafLayers.append((layer, edge, jitter, rotation))
+        }
+
+        // 花 14 朵：逐花 fx/fy/size/jitter，瓣色 i%4 循环，无旋转。
+        let petalColors: [UInt32] = [0xF97316, 0xF6A5C0, 0xFB923C, 0xF9C6D8]
+        var flowerImages: [UInt32: CGImage?] = [:]
+        for index in 0..<14 {
+            let fx = 30 + rng.next() * 340
+            let fy = 30 + rng.next() * 740
+            let size = 26 + rng.next() * 22
+            let jitter = rng.next()
+            let edge = min(min(fx, 400 - fx) / 200,
+                           min(fy, 800 - fy) / 400)
+            let color = petalColors[index % 4]
+            let layer = CALayer()
+            let diameter = CGFloat(39 * size / 30) * scale
+            layer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
+            layer.position = pt(fx, fy)
+            if flowerImages[color] == nil {
+                flowerImages[color] = BearyPlantPalette
+                    .canopyFlowerImage(petal: BearyPlantPalette.hex(color))?.cgImage
+            }
+            layer.contents = flowerImages[color] ?? nil
+            layer.contentsScale = UIScreen.main.scale
+            layer.opacity = 0
+            layer.setValue(0.001, forKeyPath: "transform.scale")
+            gardenLayer.addSublayer(layer)
+            flowerLayers.append((layer, edge, jitter))
         }
         gardenLayer.opacity = 0
     }
 
     #if DEBUG
-    /// 定格渲染任意进度帧（0–1 对应生长→峰值→退去），截图比对用。
+    /// 定格渲染任意进度帧（0–1 对应生长→停留→退去），截图比对用。
     func renderVineFrame(progress: Double) {
         rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
         gardenLayer.opacity = 1
         let total = GardenTiming.grow + GardenTiming.hold + GardenTiming.recede
         let time = progress * total
-        let growTiming = CAMediaTimingFunction(controlPoints: 0.215, 0.61, 0.355, 1)
-        _ = growTiming
-        stemLayer.strokeEnd = CGFloat(min(1, time / GardenTiming.grow))
-        for branch in branchLayers {
-            let start = branch.order * GardenTiming.grow
-            branch.layer.strokeEnd = CGFloat(
-                min(1, max(0, (time - start) / 0.18)))
-        }
-        washLayer.opacity = Float(min(1, time / GardenTiming.grow))
-        for leaf in leafLayers {
-            let begin = leaf.birth * 0.21
-            let local = min(1, max(0, (time - begin) / 0.24))
-            let scale = local < 0.65
-                ? 1.08 * local / 0.65
-                : 1.08 - 0.08 * (local - 0.65) / 0.35
-            leaf.layer.opacity = Float(min(1, local * 5))
-            leaf.layer.transform = CATransform3DMakeRotation(
-                CGFloat(leaf.rotation), 0, 0, 1)
-            leaf.layer.setValue(max(0.001, scale), forKeyPath: "transform.scale")
+        let retreatStart = GardenTiming.grow + GardenTiming.hold
+        func clamp01(_ value: Double) -> Double { min(1, max(0, value)) }
+        if time < retreatStart {
+            washLayer.opacity = Float(clamp01((time - 0.14) / 0.52))
+            for stem in stemLayers {
+                stem.layer.strokeEnd = CGFloat(
+                    clamp01((time - stem.order * 0.3) / 0.56))
+            }
+            for leaf in leafLayers {
+                let local = clamp01(
+                    (time - leaf.edge * 0.33 - leaf.jitter * 0.09) / 0.46)
+                let scale = local < 0.72
+                    ? 1.06 * local / 0.72
+                    : 1.06 - 0.06 * (local - 0.72) / 0.28
+                let rot = leaf.rotation + (local < 0.72
+                    ? -26 + 30 * local / 0.72
+                    : 4 - 4 * (local - 0.72) / 0.28) * .pi / 180
+                leaf.layer.opacity = local > 0 ? 1 : 0
+                leaf.layer.transform = CATransform3DMakeRotation(
+                    CGFloat(rot), 0, 0, 1)
+                leaf.layer.setValue(max(0.001, scale),
+                                    forKeyPath: "transform.scale")
+            }
+            for flower in flowerLayers {
+                let local = clamp01((time - 0.43 - flower.jitter * 0.16) / 0.38)
+                let scale = local < 0.7
+                    ? 1.15 * local / 0.7
+                    : 1.15 - 0.15 * (local - 0.7) / 0.3
+                flower.layer.opacity = local > 0 ? 1 : 0
+                flower.layer.setValue(max(0.001, scale),
+                                      forKeyPath: "transform.scale")
+            }
+        } else {
+            let t = time - retreatStart
+            washLayer.opacity = Float(1 - clamp01((t - 0.2) / 0.52))
+            for stem in stemLayers {
+                stem.layer.strokeEnd = CGFloat(
+                    1 - clamp01((t - 0.16 - (1 - stem.order) * 0.12) / 0.52))
+            }
+            for leaf in leafLayers {
+                let local = clamp01(
+                    (t - (1 - leaf.edge) * 0.3 - leaf.jitter * 0.07) / 0.4)
+                leaf.layer.opacity = local < 1 ? 1 : 0
+                leaf.layer.transform = CATransform3DMakeRotation(
+                    CGFloat(leaf.rotation + local * 30 * .pi / 180), 0, 0, 1)
+                leaf.layer.setValue(max(0.001, 1 - local),
+                                    forKeyPath: "transform.scale")
+            }
+            for flower in flowerLayers {
+                let local = clamp01((t - (1 - flower.edge) * 0.2) / 0.3)
+                flower.layer.opacity = local < 1 ? 1 : 0
+                flower.layer.setValue(max(0.001, 1 - local),
+                                      forKeyPath: "transform.scale")
+            }
         }
     }
     #endif
@@ -1951,6 +2008,7 @@ extension BearyPlantOnboardingViewController {
         for (offset, bear) in bearViews.enumerated() {
             bear.isHidden = offset != index
         }
+        vineProgress.currentPage = index
         updatePrimaryTitle()
         if animated, index < riseGroups.count, BearyMotion.animated(true) {
             let delays: [TimeInterval] = [0.02, 0.08, 0.16, 0.22]
@@ -1963,6 +2021,11 @@ extension BearyPlantOnboardingViewController {
                     item.alpha = 1
                     item.transform = .identity
                 }
+            }
+        }
+        if animated, index == 2 {
+            DispatchQueue.main.async { [weak self] in
+                self?.textView.becomeFirstResponder()
             }
         }
         if animated, UIAccessibility.isVoiceOverRunning,
@@ -1982,17 +2045,17 @@ extension BearyPlantOnboardingViewController {
     private func goToPage(_ index: Int) {
         guard !transitioning, index != page,
               index >= 0, index < Self.pageCount else { return }
-        // 减动效：0.25s 交叉淡化，无触觉，不建 canopy 动画。
+        // 减动效照空间：140ms 淡出、换页、200ms 淡入，无植物无触觉。
         guard BearyMotion.animated(true) else {
             transitioning = true
             setTransitionLocked(true)
-            UIView.animate(withDuration: 0.125, delay: 0, // beary-lint: allow
-                           options: [.curveEaseOut]) {
+            UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
+                           options: [.curveEaseIn]) {
                 self.pageViews[self.page].alpha = 0
             } completion: { _ in
                 self.showPage(index, animated: true)
                 self.pageViews[index].alpha = 0
-                UIView.animate(withDuration: 0.125, delay: 0, // beary-lint: allow
+                UIView.animate(withDuration: 0.2, delay: 0, // beary-lint: allow
                                options: [.curveEaseOut]) {
                     self.pageViews[index].alpha = 1
                 } completion: { _ in
@@ -2012,82 +2075,90 @@ extension BearyPlantOnboardingViewController {
         gardenLayer.opacity = 1
         CATransaction.commit()
 
-        // 生长 0.45s：茎尖领路、分支到达后描、叶滞后展开。
-        let growTiming = CAMediaTimingFunction(
-            controlPoints: 0.215, 0.61, 0.355, 1)
+        // 生长照空间 growCanopy：藤 560ms、叶 460ms 弹簧、花 380ms、
+        // 绿幕 520ms 延迟 140ms 铺满；全部重叠编排不排队。
+        let stemTiming = CAMediaTimingFunction(
+            controlPoints: 0.22, 1, 0.36, 1)
+        let springTiming = CAMediaTimingFunction(
+            controlPoints: 0.34, 1.45, 0.64, 1)
+        let retreatTiming = CAMediaTimingFunction(
+            controlPoints: 0.55, 0, 0.85, 0.4)
         addAnimation(to: washLayer, keyPath: "opacity", from: 0, to: 1,
-                     begin: now, duration: GardenTiming.grow,
-                     timing: growTiming)
-        addAnimation(to: stemLayer, keyPath: "strokeEnd", from: 0, to: 1,
-                     begin: now, duration: GardenTiming.grow,
-                     timing: growTiming)
-        for branch in branchLayers {
-            addAnimation(to: branch.layer, keyPath: "strokeEnd", from: 0, to: 1,
-                         begin: now + branch.order * GardenTiming.grow,
-                         duration: 0.18, timing: growTiming)
+                     begin: now + 0.14, duration: 0.52,
+                     timing: CAMediaTimingFunction(name: .easeOut))
+        for stem in stemLayers {
+            addAnimation(to: stem.layer, keyPath: "strokeEnd",
+                         from: 0, to: 1, begin: now + stem.order * 0.3,
+                         duration: 0.56, timing: stemTiming)
         }
         for leaf in leafLayers {
-            let begin = now + leaf.birth * 0.21
+            let begin = now + leaf.edge * 0.33 + leaf.jitter * 0.09
             addKeyAnimation(to: leaf.layer, keyPath: "transform.scale",
-                            values: [0.001, 1.08, 1], keyTimes: [0, 0.65, 1],
-                            begin: begin, duration: 0.24, timing: growTiming)
-            addKeyAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
-                            values: [leaf.rotation - 0.21, leaf.rotation, leaf.rotation],
-                            keyTimes: [0, 0.65, 1],
-                            begin: begin, duration: 0.24, timing: growTiming)
+                            values: [0.001, 1.06, 1], keyTimes: [0, 0.72, 1],
+                            begin: begin, duration: 0.46, timing: springTiming)
+            addKeyAnimation(
+                to: leaf.layer, keyPath: "transform.rotation.z",
+                values: [leaf.rotation - 26 * .pi / 180,
+                         leaf.rotation + 4 * .pi / 180, leaf.rotation],
+                keyTimes: [0, 0.72, 1],
+                begin: begin, duration: 0.46, timing: springTiming)
             addAnimation(to: leaf.layer, keyPath: "opacity", from: 0, to: 1,
-                         begin: begin, duration: 0.048,
-                         timing: CAMediaTimingFunction(name: .easeOut))
+                         begin: begin, duration: 0.01, timing: stemTiming)
+        }
+        for flower in flowerLayers {
+            let begin = now + 0.43 + flower.jitter * 0.16
+            addKeyAnimation(to: flower.layer, keyPath: "transform.scale",
+                            values: [0.001, 1.15, 1], keyTimes: [0, 0.7, 1],
+                            begin: begin, duration: 0.38, timing: springTiming)
+            addAnimation(to: flower.layer, keyPath: "opacity",
+                         from: 0, to: 1, begin: begin, duration: 0.01,
+                         timing: stemTiming)
         }
 
-        // 峰值中点 0.49s 换页 + 轻震，退去 0.4s 尖端先收。
-        let swapDelay = GardenTiming.grow + GardenTiming.hold / 2
+        // 绿幕铺满停留 110ms 后换页（看不见换页瞬间），随后退去。
+        let swapDelay = GardenTiming.grow + GardenTiming.hold
         DispatchQueue.main.asyncAfter(deadline: .now() + swapDelay) { [weak self] in
             guard let self = self, self.transitioning else { return }
             self.showPage(index, animated: true)
             UIImpactFeedbackGenerator(style: .light)
                 .impactOccurred(intensity: 0.5)
         }
-        let recedeStart = GardenTiming.grow + GardenTiming.hold
-        DispatchQueue.main.asyncAfter(deadline: .now() + recedeStart) { [weak self] in
-            guard let self = self, self.transitioning else { return }
-            let reveal = CACurrentMediaTime()
-            let recedeTiming = CAMediaTimingFunction(
-                controlPoints: 0.65, 0, 0.35, 1)
-            for leaf in self.leafLayers {
-                let begin = reveal + (1 - leaf.birth) * 0.22
-                self.addAnimation(to: leaf.layer, keyPath: "transform.scale",
-                                  from: 1, to: 0.001, begin: begin, duration: 0.18,
-                                  timing: recedeTiming)
-                self.addAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
-                                  from: CGFloat(leaf.rotation),
-                                  to: CGFloat(leaf.rotation + 0.14),
-                                  begin: begin, duration: 0.18, timing: recedeTiming)
-                self.addAnimation(to: leaf.layer, keyPath: "opacity",
-                                  from: 1, to: 0, begin: begin + 0.126,
-                                  duration: 0.054, timing: recedeTiming)
-            }
-            for branch in self.branchLayers {
-                self.addAnimation(to: branch.layer, keyPath: "strokeEnd",
-                                  from: 1, to: 0,
-                                  begin: reveal + (1 - branch.order) * 0.1,
-                                  duration: 0.24, timing: recedeTiming)
-            }
-            self.addAnimation(to: self.stemLayer, keyPath: "strokeEnd",
-                              from: 1, to: 0, begin: reveal + 0.06,
-                              duration: 0.34, timing: recedeTiming)
-            self.addAnimation(to: self.washLayer, keyPath: "opacity",
-                              from: 1, to: 0, begin: reveal,
-                              duration: GardenTiming.recede, timing: recedeTiming)
-            DispatchQueue.main.asyncAfter(
-                deadline: .now() + GardenTiming.recede + 0.03) { [weak self] in
-                guard let self = self else { return }
-                self.gardenLayer.sublayers?.forEach { $0.removeAllAnimations() }
-                self.gardenLayer.removeAllAnimations()
-                self.gardenLayer.opacity = 0
-                self.transitioning = false
-                self.setTransitionLocked(false)
-            }
+        // 退去照空间 retreatCanopy：中心叶花先收、藤与绿幕随后。
+        let reveal = now + swapDelay
+        for leaf in leafLayers {
+            let begin = reveal + (1 - leaf.edge) * 0.3 + leaf.jitter * 0.07
+            addAnimation(to: leaf.layer, keyPath: "transform.scale",
+                         from: 1, to: 0.001, begin: begin, duration: 0.4,
+                         timing: retreatTiming)
+            addAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
+                         from: CGFloat(leaf.rotation),
+                         to: CGFloat(leaf.rotation + 30 * .pi / 180),
+                         begin: begin, duration: 0.4, timing: retreatTiming)
+        }
+        for flower in flowerLayers {
+            addAnimation(to: flower.layer, keyPath: "transform.scale",
+                         from: 1, to: 0.001,
+                         begin: reveal + (1 - flower.edge) * 0.2,
+                         duration: 0.3, timing: retreatTiming)
+        }
+        for stem in stemLayers {
+            addAnimation(to: stem.layer, keyPath: "strokeEnd",
+                         from: 1, to: 0,
+                         begin: reveal + 0.16 + (1 - stem.order) * 0.12,
+                         duration: 0.52, timing: retreatTiming)
+        }
+        addAnimation(to: washLayer, keyPath: "opacity", from: 1, to: 0,
+                     begin: reveal + 0.2, duration: 0.52,
+                     timing: CAMediaTimingFunction(name: .easeIn))
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + swapDelay + GardenTiming.recede + 0.03) {
+            [weak self] in
+            guard let self = self else { return }
+            self.gardenLayer.sublayers?.forEach { $0.removeAllAnimations() }
+            self.gardenLayer.removeAllAnimations()
+            self.gardenLayer.opacity = 0
+            self.transitioning = false
+            self.setTransitionLocked(false)
         }
     }
 
@@ -2229,6 +2300,63 @@ enum BearyPlantPalette {
         }
     }
 
+
+    /// 空间叶形原文：M0,-31 C19,-19 23,9 0,33 C-23,9 -19,-19 0,-31，
+    /// 叶脉 M0,-26 C1,-8 1,12 0,29，白 55% 线宽 2.2（此处 2 倍绘制）。
+    static func canopyLeafImage(color: UIColor) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(
+            size: CGSize(width: 92, height: 128), format: format).image { _ in
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 46, y: 0))
+            path.addCurve(to: CGPoint(x: 46, y: 128),
+                          controlPoint1: CGPoint(x: 84, y: 24),
+                          controlPoint2: CGPoint(x: 92, y: 80))
+            path.addCurve(to: CGPoint(x: 46, y: 0),
+                          controlPoint1: CGPoint(x: 0, y: 80),
+                          controlPoint2: CGPoint(x: 8, y: 24))
+            path.close()
+            color.setFill()
+            path.fill()
+            UIColor.white.withAlphaComponent(0.55).setStroke()
+            let vein = UIBezierPath()
+            vein.move(to: CGPoint(x: 46, y: 10))
+            vein.addCurve(to: CGPoint(x: 46, y: 120),
+                          controlPoint1: CGPoint(x: 48, y: 46),
+                          controlPoint2: CGPoint(x: 48, y: 86))
+            vein.lineWidth = 4.4
+            vein.lineCapStyle = .round
+            vein.stroke()
+        }
+    }
+
+    /// 空间花原文：5 瓣圆环布半径 10、瓣 r=9.5，花心 r=6 #FFD166
+    /// （此处 2 倍绘制，画布 78）。
+    static func canopyFlowerImage(petal: UIColor) -> UIImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        return UIGraphicsImageRenderer(
+            size: CGSize(width: 78, height: 78), format: format).image { _ in
+            let center = CGPoint(x: 39, y: 39)
+            petal.setFill()
+            for index in 0..<5 {
+                let angle = CGFloat(index) / 5 * .pi * 2
+                let petalCenter = CGPoint(
+                    x: center.x + cos(angle) * 20,
+                    y: center.y + sin(angle) * 20)
+                UIBezierPath(ovalIn: CGRect(
+                    x: petalCenter.x - 19, y: petalCenter.y - 19,
+                    width: 38, height: 38)).fill()
+            }
+            hex(0xFFD166).setFill()
+            UIBezierPath(ovalIn: CGRect(
+                x: center.x - 12, y: center.y - 12,
+                width: 24, height: 24)).fill()
+        }
+    }
+
+    /// 空间绿幕原文：5 层 radial + linear 160deg，峰值不透明。
     static func washImage(size: CGSize) -> UIImage? {
         guard size.width > 0, size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
@@ -2240,31 +2368,53 @@ enum BearyPlantPalette {
             if let gradient = CGGradient(
                 colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
                 locations: [0, 0.55, 1]) {
+                // CSS linear-gradient(160deg)：自上顺时针 160 度方向。
+                let angle = 160 * CGFloat.pi / 180
+                let direction = CGPoint(x: sin(angle), y: -cos(angle))
+                let length = abs(size.width * direction.x)
+                    + abs(size.height * direction.y)
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
                 cg.drawLinearGradient(
-                    gradient, start: .zero,
-                    end: CGPoint(x: size.width, y: size.height), options: [])
+                    gradient,
+                    start: CGPoint(x: center.x - direction.x * length / 2,
+                                   y: center.y - direction.y * length / 2),
+                    end: CGPoint(x: center.x + direction.x * length / 2,
+                                 y: center.y + direction.y * length / 2),
+                    options: [.drawsBeforeStartLocation,
+                              .drawsAfterEndLocation])
             }
-            let blobs: [(UInt32, CGFloat, CGFloat, CGFloat)] = [
-                (0x2F9E5F, 0.18, 0.12, 0.55), (0x27854F, 0.85, 0.2, 0.5),
-                (0x1D7040, 0.5, 0.48, 0.62), (0x256F45, 0.15, 0.85, 0.55),
-                (0x2B8A52, 0.88, 0.88, 0.52),
+            // (色, cx%, cy%, rx, ry, 透明止点) 照空间 radial-gradient 原文，
+            // px 按 400×800 基准随画布缩放，椭圆用坐标变换绘制。
+            let blobs: [(UInt32, CGFloat, CGFloat, CGFloat, CGFloat, CGFloat)] = [
+                (0x2F9E5F, 0.12, 0.08, 420, 320, 0.62),
+                (0x27854F, 0.88, 0.14, 460, 360, 0.64),
+                (0x1D7040, 0.50, 0.52, 520, 420, 0.70),
+                (0x256F45, 0.10, 0.92, 460, 380, 0.64),
+                (0x2B8A52, 0.92, 0.90, 440, 360, 0.62),
             ]
             for blob in blobs {
-                let center = CGPoint(x: size.width * blob.1, y: size.height * blob.2)
-                let radius = max(size.width, size.height) * blob.3
-                let blobColors = [hex(blob.0).withAlphaComponent(0.85).cgColor,
-                                  hex(blob.0).withAlphaComponent(0).cgColor] as CFArray
-                if let gradient = CGGradient(
-                    colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: blobColors,
-                    locations: [0, 1]) {
-                    cg.drawRadialGradient(
-                        gradient, startCenter: center, startRadius: 0,
-                        endCenter: center, endRadius: radius, options: [])
-                }
+                let center = CGPoint(x: size.width * blob.1,
+                                     y: size.height * blob.2)
+                let radiusX = blob.3 * size.width / 432
+                let radiusY = blob.4 * size.height / 864
+                let blobColors = [hex(blob.0).cgColor,
+                                  hex(blob.0).withAlphaComponent(0).cgColor]
+                    as CFArray
+                guard let gradient = CGGradient(
+                    colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                    colors: blobColors,
+                    locations: [0, blob.5]) else { continue }
+                cg.saveGState()
+                cg.translateBy(x: center.x, y: center.y)
+                cg.scaleBy(x: radiusX, y: radiusY)
+                cg.drawRadialGradient(
+                    gradient, startCenter: .zero, startRadius: 0,
+                    endCenter: .zero, endRadius: 1,
+                    options: [.drawsAfterEndLocation])
+                cg.restoreGState()
             }
         }
     }
-
 }
 
 /// 角落藤：静止态常驻，6 叶 + 1 粉花，种子固定形状。
@@ -2413,7 +2563,7 @@ final class BearyPlantVineProgressView: UIView {
     private let fillLayer = CAShapeLayer()
     private let leafLayer = CALayer()
     private var nodeLayers: [CAShapeLayer] = []
-    private let nodeXs: [CGFloat] = [26, 102, 178, 254]
+    private let nodeXs: [CGFloat] = [26, 83, 140, 197, 254]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2427,7 +2577,7 @@ final class BearyPlantVineProgressView: UIView {
         }
         trackLayer.strokeColor = BearyPlantPalette.hex(0xCFE6D6).cgColor
         fillLayer.strokeColor = BearyPlantPalette.hex(0x2E9E5B).cgColor
-        for _ in 0..<4 {
+        for _ in 0..<5 {
             let node = CAShapeLayer()
             node.fillColor = BearyPlantPalette.hex(0xBCDCC6).cgColor
             layer.addSublayer(node)
@@ -2462,8 +2612,8 @@ final class BearyPlantVineProgressView: UIView {
 
     private func update(animated: Bool) {
         let originX = (bounds.width - 280) / 2
-        let fraction = CGFloat(min(max(currentPage, 0), 3)) / 3
-        let leafPosition = CGPoint(x: originX + nodeXs[min(max(currentPage, 0), 3)], y: 14)
+        let fraction = CGFloat(min(max(currentPage, 0), 4)) / 4
+        let leafPosition = CGPoint(x: originX + nodeXs[min(max(currentPage, 0), 4)], y: 14)
         if animated, BearyMotion.animated(true) {
             let fill = CABasicAnimation(keyPath: "strokeEnd")
             fill.fromValue = fillLayer.presentation()?.strokeEnd ?? fillLayer.strokeEnd
