@@ -409,6 +409,9 @@ enum BearyDiaryImport {
     }
 
     static func parseZip(data: Data) -> ParseResult? {
+        // 原生 v1 STORED 包先验证物理布局与容量；第三方、嵌套包
+        // 及不符合原生契约的输入继续走原有三道解压上限。
+        if let native = ZipReader.parseNativeBackup(data: data) { return native }
         let budget = ZipBudget()
         guard let extraction = ZipReader.extract(data: data, budget: budget) else {
             return budgetExceededResult(budget)
@@ -417,6 +420,9 @@ enum BearyDiaryImport {
     }
 
     static func parseZip(url: URL) -> ParseResult? {
+        // 原生 v1 STORED 包先验证物理布局与容量；第三方、嵌套包
+        // 及不符合原生契约的输入继续走原有三道解压上限。
+        if let native = ZipReader.parseNativeBackup(url: url) { return native }
         let budget = ZipBudget()
         guard let extraction = ZipReader.extract(url: url, budget: budget) else {
             return budgetExceededResult(budget)
@@ -3045,6 +3051,59 @@ enum BearyDiaryImport {
         }
 
         private static let streamChunkBytes = 1024 * 1024
+
+        static func parseNativeBackup(data: Data) -> ParseResult? {
+            let access = RandomAccess(size: data.count) { offset, count in
+                data.subdata(in: offset..<(offset + count))
+            }
+            return parseNativeBackup(access: access)
+        }
+
+        static func parseNativeBackup(url: URL) -> ParseResult? {
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+            defer { try? handle.close() }
+            guard let size = try? handle.seekToEnd(), size <= UInt64(Int.max) else { return nil }
+            let access = RandomAccess(size: Int(size)) { offset, count in
+                do {
+                    try handle.seek(toOffset: UInt64(offset))
+                    return try handle.read(upToCount: count)
+                } catch {
+                    return nil
+                }
+            }
+            return parseNativeBackup(access: access)
+        }
+
+        private static func parseNativeBackup(access: RandomAccess) -> ParseResult? {
+            let read: (Int, Int) -> Data? = { access.read(offset: $0, count: $1) }
+            guard let plan = BearyBackupPackage.nativeArchivePlan(
+                archiveBytes: access.size, read: read) else { return nil }
+
+            // 一旦认出且启用了原生容量，绝不降级成普通 JSON 导入。
+            // 仍需完整解包与原有逐文件 SHA 校验；失败整包拒绝。
+            let invalid = ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                      skippedMedia: 0, backupInvalid: true)
+            let incomplete = ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                                         skippedMedia: 0, extractionIncomplete: true)
+            let tempDirectory = BearyPaths.temporary
+                .appendingPathComponent("beary-import-\(UUID().uuidString)", isDirectory: true)
+            guard (try? FileManager.ensureDirectory(at: tempDirectory)) != nil else { return incomplete }
+            let available = try? tempDirectory.resourceValues(
+                forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+                .volumeAvailableCapacityForImportantUsage
+            guard let files = BearyBackupPackage.extractNativeArchive(
+                plan: plan, to: tempDirectory, availableBytes: available, read: read) else {
+                try? FileManager.default.removeItem(at: tempDirectory)
+                return incomplete
+            }
+            let entries = files.map { FileEntry(name: $0.key, data: Data(), fileURL: $0.value) }
+            guard case .success(let package)? = BearyBackup.parseRestorePackage(files: entries) else {
+                try? FileManager.default.removeItem(at: tempDirectory)
+                return invalid
+            }
+            return ParseResult(kind: .backup, entries: [], skippedEntries: 0,
+                               skippedMedia: 0, tempDirectory: tempDirectory, backup: package)
+        }
 
         static func extract(data: Data, budget: ZipBudget) -> Extraction? {
             let access = RandomAccess(size: data.count) { offset, count in

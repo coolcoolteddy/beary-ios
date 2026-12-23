@@ -142,6 +142,192 @@ enum BearyBackupPackage {
         return nil
     }
 
+    // MARK: - 真备份 v1 STORED 容量契约
+
+    /// 元数据仍需 JSON 解码，不能跟随流式媒体无限增大。data.json
+    /// 保留原单文件上限；manifest 生成路径短，64 MiB 足够经典 ZIP
+    /// 的全部条目。两端共用这些界限，不能导出后才发现无法恢复。
+    static let maxManifestBytes = 64 * 1024 * 1024
+    static let maxDataBytes = 256 * 1024 * 1024
+    private static let maxClassicZipBytes = Int64(UInt32.max)
+    private static let maxClassicZipEntries = Int(UInt16.max) - 1
+    private static let storedFlags: UInt16 = 0x0800
+
+    struct NativeCapacity: Equatable {
+        let localBytes: Int64
+        let centralBytes: Int64
+        let payloadBytes: Int64
+        let entryCount: Int
+        var archiveBytes: Int64 { localBytes + centralBytes + 22 }
+    }
+
+    /// 与 writeZip 的经典 ZIP 本地头/中央目录精确对账，不将
+    /// 第三方解压预算套到本机合法视频。路径与摘要也必须成套。
+    static func nativeCapacity(manifest: Manifest, manifestBytes: Int) -> NativeCapacity? {
+        guard manifest.format == formatName,
+              manifest.formatVersion > 0, manifest.formatVersion <= formatVersion,
+              manifest.encryption == "none",
+              manifestBytes > 0, manifestBytes <= maxManifestBytes,
+              manifest.files.count < maxClassicZipEntries
+        else { return nil }
+        let manifestNameBytes = Int64(manifestFileName.utf8.count)
+        var local = Int64(30) + manifestNameBytes + Int64(manifestBytes)
+        var central = Int64(46) + manifestNameBytes
+        var payload = Int64(manifestBytes)
+        var names = Set([manifestFileName])
+        for file in manifest.files {
+            let nameBytes = Int64(file.path.utf8.count)
+            let components = file.path.split(separator: "/", omittingEmptySubsequences: false)
+            guard nameBytes > 0, nameBytes <= Int64(UInt16.max),
+                  !file.path.contains("\\"),
+                  !components.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+                  names.insert(file.path).inserted,
+                  file.bytes >= 0, file.bytes <= maxClassicZipBytes,
+                  file.path != dataFileName || file.bytes <= Int64(maxDataBytes),
+                  file.sha256.utf8.count == 64,
+                  file.sha256.utf8.allSatisfy({
+                      (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+                  })
+            else { return nil }
+            local += 30 + nameBytes + file.bytes
+            central += 46 + nameBytes
+            payload += file.bytes
+            guard local <= maxClassicZipBytes, central <= maxClassicZipBytes else { return nil }
+        }
+        guard names.contains(dataFileName) else { return nil }
+        return NativeCapacity(localBytes: local, centralBytes: central,
+                              payloadBytes: payload, entryCount: names.count)
+    }
+
+    struct NativeEntry {
+        let path: String
+        let bodyOffset: Int
+        let bytes: Int
+    }
+
+    struct NativeArchivePlan {
+        let capacity: NativeCapacity
+        let entries: [NativeEntry]
+    }
+
+    /// 文件扩展名或自称 manifest 不是信任凭据。仅接受现有导出器
+    /// 的无压缩经典 ZIP 布局：本地头/中央目录一致、物理区间连续
+    /// 无重叠、精确覆盖清单、无尾部夹带。解包输出量不超过输入
+    /// 文件自身大小；伪造尺寸/重复指向同一条目/DEFLATE 均无法
+    /// 越过第三方预算。真正恢复仍由 verify 校验所有文件 SHA-256。
+    static func nativeArchivePlan(
+        archiveBytes: Int, read: (Int, Int) -> Data?
+    ) -> NativeArchivePlan? {
+        func exact(_ offset: Int, _ count: Int) -> Data? {
+            guard offset >= 0, count >= 0, offset <= archiveBytes,
+                  count <= archiveBytes - offset,
+                  let data = read(offset, count), data.count == count else { return nil }
+            return data
+        }
+        func u16(_ data: Data, _ offset: Int) -> Int {
+            let start = data.startIndex + offset
+            return Int(data[start]) | (Int(data[start + 1]) << 8)
+        }
+        func u32(_ data: Data, _ offset: Int) -> Int {
+            u16(data, offset) | (u16(data, offset + 2) << 16)
+        }
+        guard archiveBytes >= 22, let end = exact(archiveBytes - 22, 22),
+              u32(end, 0) == 0x06054B50, u16(end, 4) == 0, u16(end, 6) == 0,
+              u16(end, 8) == u16(end, 10), u16(end, 20) == 0
+        else { return nil }
+        let count = u16(end, 10)
+        let centralBytes = u32(end, 12)
+        let centralStart = u32(end, 16)
+        guard count >= 2, count <= maxClassicZipEntries,
+              centralStart + centralBytes == archiveBytes - 22,
+              let first = exact(0, 30), u32(first, 0) == 0x04034B50,
+              u16(first, 6) == Int(storedFlags), u16(first, 8) == 0,
+              u16(first, 28) == 0,
+              u32(first, 18) == u32(first, 22),
+              u32(first, 22) > 0, u32(first, 22) <= maxManifestBytes,
+              let name = exact(30, u16(first, 26)),
+              name == Data(manifestFileName.utf8),
+              let manifestData = exact(30 + name.count, u32(first, 22)),
+              let manifest = decodeManifest(manifestData),
+              let capacity = nativeCapacity(manifest: manifest, manifestBytes: manifestData.count),
+              capacity.archiveBytes == Int64(archiveBytes),
+              capacity.localBytes == Int64(centralStart),
+              capacity.centralBytes == Int64(centralBytes),
+              capacity.entryCount == count
+        else { return nil }
+
+        // nativeCapacity 已拒绝清单重复键及 manifest 自指。
+        var sizes = Dictionary(uniqueKeysWithValues: manifest.files.map { ($0.path, Int($0.bytes)) })
+        sizes[manifestFileName] = manifestData.count
+        var local = 0
+        var central = centralStart
+        var entries: [NativeEntry] = []
+        for _ in 0..<count {
+            guard local < centralStart, central < archiveBytes - 22,
+                  let c = exact(central, 46), u32(c, 0) == 0x02014B50,
+                  u16(c, 8) == Int(storedFlags), u16(c, 10) == 0,
+                  u32(c, 20) == u32(c, 24), u16(c, 30) == 0,
+                  u16(c, 32) == 0, u16(c, 34) == 0,
+                  u32(c, 42) == local,
+                  let header = exact(local, 30), u32(header, 0) == 0x04034B50,
+                  u16(header, 6) == Int(storedFlags), u16(header, 8) == 0,
+                  u32(header, 14) == u32(c, 16),
+                  u32(header, 18) == u32(c, 20), u32(header, 22) == u32(c, 24),
+                  u16(header, 26) == u16(c, 28), u16(header, 28) == 0,
+                  let localName = exact(local + 30, u16(header, 26)),
+                  let centralName = exact(central + 46, u16(c, 28)),
+                  localName == centralName,
+                  let path = String(data: localName, encoding: .utf8),
+                  let bytes = sizes.removeValue(forKey: path), bytes == u32(c, 24)
+            else { return nil }
+            let body = local + 30 + localName.count
+            guard body <= centralStart, bytes <= centralStart - body else { return nil }
+            entries.append(NativeEntry(path: path, bodyOffset: body, bytes: bytes))
+            local = body + bytes
+            central += 46 + localName.count
+        }
+        guard local == centralStart, central == archiveBytes - 22,
+              sizes.isEmpty else { return nil }
+        return NativeArchivePlan(capacity: capacity, entries: entries)
+    }
+
+    /// 只执行已通过物理布局校验的计划，临时文件名不用包内路径；
+    /// 逐块写盘，磁盘不足/读取截断立即失败。调用方统一清理目录，
+    /// 不将部分产物交给恢复。
+    static func extractNativeArchive(
+        plan: NativeArchivePlan, to directory: URL, availableBytes: Int64?,
+        read: (Int, Int) -> Data?
+    ) -> [String: URL]? {
+        if let availableBytes, availableBytes < plan.capacity.payloadBytes { return nil }
+        var files: [String: URL] = [:]
+        for (index, entry) in plan.entries.enumerated() {
+            let url = directory.appendingPathComponent("entry-\(index)")
+            guard FileManager.default.createFile(atPath: url.path, contents: nil),
+                  let output = try? FileHandle(forWritingTo: url) else { return nil }
+            var cursor = 0
+            var ok = true
+            while cursor < entry.bytes && ok {
+                autoreleasepool {
+                    let count = min(1024 * 1024, entry.bytes - cursor)
+                    guard let data = read(entry.bodyOffset + cursor, count), data.count == count else {
+                        ok = false
+                        return
+                    }
+                    do {
+                        try output.write(contentsOf: data)
+                        cursor += count
+                    } catch {
+                        ok = false
+                    }
+                }
+            }
+            do { try output.close() } catch { ok = false }
+            guard ok, cursor == entry.bytes else { return nil }
+            files[entry.path] = url
+        }
+        return files
+    }
+
     // MARK: - 最小 zip 写出（STORED，流式；与 Markdown 导出同口径）
 
     enum ZipSource {
@@ -153,7 +339,7 @@ enum BearyBackupPackage {
     /// 流式算 CRC＋大小再流式写出；条目或单文件超非 ZIP64
     /// 上限返回 false，调用方删半成品报失败，不出截断坏包。
     static func writeZip(files: [(name: String, source: ZipSource)], to zipURL: URL) -> Bool {
-        guard files.count < 65535 else { return false }
+        guard files.count <= maxClassicZipEntries else { return false }
         guard FileManager.default.createFile(atPath: zipURL.path, contents: nil),
               let out = try? FileHandle(forWritingTo: zipURL) else { return false }
         defer { try? out.close() }
@@ -188,7 +374,7 @@ enum BearyBackupPackage {
             var header = Data()
             header.append(contentsOf: [0x50, 0x4B, 0x03, 0x04])
             header.appendBackupZipUInt16(20)
-            header.appendBackupZipUInt16(0x0800)
+            header.appendBackupZipUInt16(storedFlags)
             header.appendBackupZipUInt16(0)
             header.appendBackupZipUInt16(dosTime)
             header.appendBackupZipUInt16(dosDate)
@@ -234,7 +420,7 @@ enum BearyBackupPackage {
             record.append(contentsOf: [0x50, 0x4B, 0x01, 0x02])
             record.appendBackupZipUInt16(20)
             record.appendBackupZipUInt16(20)
-            record.appendBackupZipUInt16(0x0800)
+            record.appendBackupZipUInt16(storedFlags)
             record.appendBackupZipUInt16(0)
             record.appendBackupZipUInt16(dosTime)
             record.appendBackupZipUInt16(dosDate)
