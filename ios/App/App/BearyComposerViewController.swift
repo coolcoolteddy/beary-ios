@@ -1716,6 +1716,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         switch state {
         case .idle, .disconnected:
             text = nil
+        case .unpaired:
+            text = NSLocalizedString("realtime.unpaired", comment: "")
         case .connecting(let name):
             text = String(format: NSLocalizedString("realtime.connecting", comment: ""), name)
         case .live(let name):

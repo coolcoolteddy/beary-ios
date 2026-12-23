@@ -618,7 +618,13 @@ final class BearyLANSyncSectionController: NSObject {
 
     private func startJoining() {
         viewModel.startJoining()
-        guard case .browsingJoin = viewModel.flow else { return }
+        guard case .browsingJoin = viewModel.flow else {
+            BearyToast.show(
+                in: hostViewController?.view ?? UIView(),
+                message: NSLocalizedString("settings.lan_sync.pair_failed_hint", comment: "")
+            )
+            return
+        }
         presentPairingSheet(mode: .join)
     }
 
@@ -1182,9 +1188,14 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
             codeLabel.isHidden = true
             failuresLabel.isHidden = true
             statusLabel.isHidden = false
-            statusLabel.text = NSLocalizedString("settings.lan_sync.pair_searching", comment: "")
+            statusLabel.text = NSLocalizedString(
+                viewModel.hasPendingScannedPairing
+                    ? "settings.lan_sync.scan_waiting_device"
+                    : "settings.lan_sync.pair_searching", comment: "")
             actionButton.setTitle(NSLocalizedString("settings.lan_sync.pair_action", comment: ""), for: .normal)
-            actionButton.setEnabledVisual(false)
+            // 不真禁用：禁用态点按零反馈，用户以为按钮坏了；
+            // 常开，点按由 actionTapped 明示还在找设备。
+            actionButton.setEnabledVisual(true)
         case .enteringCode(let endpoints):
             qrContainer.isHidden = true
             scanButton.isHidden = false
@@ -1320,7 +1331,14 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
                 return
             }
             let code = codeField.text ?? ""
-            guard viewModel.selectedJoinEndpoint != nil, code.count == BearyLANPairingPolicy.codeLength else {
+            guard viewModel.selectedJoinEndpoint != nil else {
+                BearyToast.show(in: view, message: NSLocalizedString(
+                    viewModel.hasPendingScannedPairing
+                        ? "settings.lan_sync.scan_waiting_device"
+                        : "settings.lan_sync.pair_no_device", comment: ""))
+                return
+            }
+            guard code.count == BearyLANPairingPolicy.codeLength else {
                 BearyToast.show(in: view, message: NSLocalizedString("settings.lan_sync.enter_code_message", comment: ""))
                 codeField.becomeFirstResponder()
                 return
@@ -1370,8 +1388,10 @@ final class BearyLANPairingSheetViewController: UIViewController, BearySystemShe
         scanner.modalPresentationStyle = .fullScreen
         scanner.onScanned = { [weak self] payload in
             guard let self else { return }
-            // 扫到直接配对：不回填数字，view-model 对上设备即 join，
-            // 还没浏览到就记下、浏览到自动配（见 applyScannedPairing）。
+            // 扫到直接配对：view-model 对上设备即 join，还没浏览到
+            // 就记下、浏览到自动配（见 applyScannedPairing）。码回填
+            // 输入框作可见反馈，自动配没走通时点配对钮也能手动提交。
+            self.codeField.text = payload.code
             self.viewModel.applyScannedPairing(payload)
             self.refresh()
         }
