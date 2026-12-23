@@ -28,7 +28,7 @@ extension BearyProfileViewController {
     // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
 
     func buildPersonalModuleCards() {
-        // —— 写作统计（无卡片改版 2026-12-23 Li 定）：只留总篇数+连续
+        // —— 写作统计（2026-12-23 Li 定）：只留总篇数+连续
         // 天数两个大数字无底块，下接本月热力（热力视图自带月/年切换）。
         func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
             let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
@@ -45,7 +45,13 @@ extension BearyProfileViewController {
         statsRow.distribution = .fillEqually
         statsRow.spacing = BearySpace.md
         statsCard.contentStack.addArrangedSubview(statsRow)
+        heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
+        // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
+        // 不重算则下方模块被盖住、点按落到错层。
+        heatmapView.onScopeChange = { [weak self] _ in
+            self?.refreshModulesLayoutPreservingInputFocus()
+        }
         statsCard.contentStack.addArrangedSubview(heatmapView)
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
@@ -53,8 +59,10 @@ extension BearyProfileViewController {
         thisDayContentStack.addArrangedSubview(thisDayMetaLabel)
         thisDayContentStack.addArrangedSubview(thisDayTitleLabel)
         thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
+        // 整卡点按（含标题/内边距）：按钮与标签横滚区由 delegate 放行不触发。
         let thisDayTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
-        thisDayContentStack.addGestureRecognizer(thisDayTap)
+        thisDayTap.delegate = self
+        thisDayCard.addGestureRecognizer(thisDayTap)
         // 读屏：内容栈整组一个按钮元素，双击与点按同路；名称由
         // renderThisDay 随主显篇赋值，空态切 staticText。
         thisDayContentStack.isAccessibilityElement = true
@@ -73,9 +81,7 @@ extension BearyProfileViewController {
             thisDayThumbView.widthAnchor.constraint(equalToConstant: 72),
             thisDayThumbView.heightAnchor.constraint(equalToConstant: 72).bearyPriority998(),
         ])
-        let thisDayThumbTap = UITapGestureRecognizer(target: self, action: #selector(thisDayContentTapped))
         thisDayThumbView.isUserInteractionEnabled = true
-        thisDayThumbView.addGestureRecognizer(thisDayThumbTap)
         thisDayCard.contentStack.addArrangedSubview(thisDayRow)
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
@@ -89,7 +95,8 @@ extension BearyProfileViewController {
         randomContentStack.addArrangedSubview(randomTitleLabel)
         randomContentStack.addArrangedSubview(randomBodyLabel)
         let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
-        randomContentStack.addGestureRecognizer(randomTap)
+        randomTap.delegate = self
+        randomCard.addGestureRecognizer(randomTap)
         // 读屏：同那年今日，整组按钮元素；名称由 applyRandomEntryContent
         // 随当前篇赋值，换一篇后名称同步更新。
         randomContentStack.isAccessibilityElement = true
@@ -102,17 +109,17 @@ extension BearyProfileViewController {
         randomContentStack.bearyAddRowPressFeedback()
         let randomPhotosRow = UIStackView(arrangedSubviews: [randomThumbView, randomThumbView2])
         randomPhotosRow.axis = .horizontal
-        randomPhotosRow.distribution = .fillEqually
+        randomPhotosRow.distribution = .fill
         randomPhotosRow.spacing = BearySpace.sm
+        // 每图恒半宽：只有一张时不被 fillEqually 拉满整行。
         NSLayoutConstraint.activate([
+            randomThumbView.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
+            randomThumbView2.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
             randomThumbView.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
             randomThumbView2.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
         ])
-        let randomThumbTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
         randomThumbView.isUserInteractionEnabled = true
-        randomThumbView.addGestureRecognizer(randomThumbTap)
         randomThumbView2.isUserInteractionEnabled = true
-        randomThumbView2.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(randomContentTapped)))
         randomCard.contentStack.addArrangedSubview(randomContentStack)
         randomCard.contentStack.addArrangedSubview(randomPhotosRow)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
@@ -121,14 +128,16 @@ extension BearyProfileViewController {
             randomShuffleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        // —— 年度回顾入口（无卡片改版）：累计行 + 四张照片露出来，
+        // —— 年度回顾入口：累计行 + 四张照片，
         // 整区点按进年报（标题箭头即入口提示，不再单独放按钮行）。
         yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
         let yearPhotosRow = UIStackView(arrangedSubviews: yearPhotoViews)
         yearPhotosRow.axis = .horizontal
-        yearPhotosRow.distribution = .fillEqually
+        yearPhotosRow.distribution = .fill
         yearPhotosRow.spacing = BearySpace.sm
+        // 每图恒四分之一宽：不足四张时不被 fillEqually 拉成大方块。
         for photoView in yearPhotoViews {
+            photoView.widthAnchor.constraint(equalTo: yearPhotosRow.widthAnchor, multiplier: 0.25, constant: -6).bearyPriority998().isActive = true
             photoView.heightAnchor.constraint(equalTo: photoView.widthAnchor).bearyPriority998().isActive = true
         }
         yearCard.contentStack.addArrangedSubview(yearPhotosRow)
@@ -148,7 +157,9 @@ extension BearyProfileViewController {
 
         // 全卡统一 surface1 底（Li 2026-12-17 定版，推翻 12-16 奇偶暖灰
         // 微差：暖档写死在卡上，藏卡后相邻还会撞色）；只留整卡轻按压。
-        for card in [statsCard, thisDayCard, randomCard, yearCard] {
+        // 统计卡本身不可点（点按只在热力区）：按压反馈只挂热力区，
+        // 与外卡不叠双层缩放；其余三卡整卡可点挂整卡。
+        for card in [thisDayCard, randomCard, yearCard] {
             card.bearyAddCardPressFeedback()
         }
         heatmapView.bearyAddCardPressFeedback()
@@ -161,7 +172,8 @@ extension BearyProfileViewController {
     func playModulesEntranceIfNeeded() -> Bool {
         guard !modulesEntrancePlayed, modulesCorpusComplete, !modulesCorpus.isEmpty,
               !modulesContainer.isHidden, view.window != nil else { return false }
-        let cards: [UIView] = [heatmapView, statsCard, thisDayCard, randomCard, yearCard]
+        // 热力在统计卡内：入场只播外卡一层，不与内层叠淡入/位移。
+        let cards: [UIView] = [statsCard, thisDayCard, randomCard, yearCard]
             .filter { !$0.isHidden }
         guard !cards.isEmpty else { return false }
         modulesEntrancePlayed = true
@@ -180,7 +192,7 @@ extension BearyProfileViewController {
                 card.alpha = 1
                 card.transform = .identity
             })
-            if card === heatmapView {
+            if card === statsCard {
                 DispatchQueue.main.asyncAfter(deadline: .now() + Double(index) * BearyMotion.moduleStagger) { [weak self] in
                     guard let self = self, !self.heatmapView.isHidden else { return }
                     self.heatmapView.playEntranceLineAnimation()
@@ -526,7 +538,7 @@ extension BearyProfileViewController {
         renderThisDay(visible: visible)
         renderRandom(visible: visible)
         renderYear(visible: countable)
-        let anyVisible = [heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         // 整页空态按真日记判定：只有示例／暗格／占位也算没有日记，整页只显空态
         // （2026-12-19 Li 定）；上锁篇是真日记，计入不空。
         let showEmptyState = countable.isEmpty
@@ -574,5 +586,21 @@ extension BearyProfileViewController {
         modulesRetrying = true
         updateModulesRetryRow()
         scheduleModulesRefresh()
+    }
+}
+
+// 整卡点按放行：触摸落在卡内按钮（展开/换一篇/标签 chip）或标签横滚区时，
+// 整卡 tap 不接收，子控件自己的点按/滚动照常。
+extension BearyProfileViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldReceive touch: UITouch) -> Bool {
+        var current = touch.view
+        while let candidate = current, candidate !== gestureRecognizer.view {
+            if candidate is UIControl || candidate is UIScrollView {
+                return false
+            }
+            current = candidate.superview
+        }
+        return true
     }
 }
