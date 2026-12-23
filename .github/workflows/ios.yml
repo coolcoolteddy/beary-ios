@@ -3,15 +3,21 @@ name: iOS build
 on:
   push:
     branches: [main]
+    # 纯文档改动不占 Mac（2026-12-23 CI 优化第 3 项）；混合改动照常跑。
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
     branches: [main]
+    # ready_for_review 才触发 Mac 编译（草稿只跑 Linux lint，见 build-test 的 if）；
+    # converted_to_draft 触发一轮全跳过 Mac 的 run，借 concurrency 顶掉在跑的 Mac run。
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    paths-ignore: ['**.md', 'docs/**']
   schedule:
-    - cron: '0 14 * * *'  # 每天 22:00（北京时间）打一次 sideload，验证 Release 打包
+    - cron: '0 14 * * *'  # 每天 22:00（北京时间）打一次 sideload，验证 Release 打包；同时跑一轮 main build-test 滚动写缓存
   workflow_dispatch:
 
 # CI 排队优化（2026-11-23）：同分支旧 run 自动取消，变基 force-push 后不再占 macOS 槽。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -20,7 +26,13 @@ jobs:
   # 主线 CI 只占 1 个（sideload 已解耦，不再每个 main commit 都打）。单轮变长（先编约 3 分钟、后测约 4 分钟，串行约 7 分钟），
   # 但占槽减半。测试命令与原 test job 一字不动，只是不再另起一个 job。
   build-test:
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    # 草稿 PR 不占 Mac（2026-12-23 CI 优化第 1 项）：专家写代码/自审期间只跑
+    # Linux 的 style-lint/i18n-guard，标记 Ready for review 后才编译+测试。
+    # schedule 是每晚 main 全量验证+滚动写 DerivedData 缓存（第 6 项）。
+    if: >-
+      github.event_name == 'push' || github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft == false)
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -28,32 +40,49 @@ jobs:
       # 共用前置见 .github/actions/ci-setup（SPM 缓存＋DerivedData 缓存＋
       # beary-ui 资产校验＋Node 22＋npm ci）。
       - name: CI setup (shared)
+        id: setup
         uses: ./.github/actions/ci-setup
         with:
           cache-deriveddata: 'true'
           deriveddata-key-prefix: deriveddata-simulator-
 
-      - name: Build for simulator (unsigned)
-        run: >
-          xcodebuild
-          -project ios/App/App.xcodeproj
-          -scheme App
-          -configuration Debug
-          -destination 'generic/platform=iOS Simulator'
-          -derivedDataPath build
-          CODE_SIGNING_ALLOWED=NO
-          build
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: beary-simulator-app
-          path: build/Build/Products/Debug-iphonesimulator/App.app
-
-      - name: Run unit tests (no host app)
+      # 精简编译链（2026-12-23 CI 优化第 7 项）：原来先 -scheme App build、
+      # 再 -scheme BearyCoreTests test，两次包解析+两次工程加载。App scheme 的
+      # Testables 已含 BearyCoreTests，合并为一次 xcodebuild test 只跑单测
+      # （-only-testing 限定，不跑截图测试），App 编译与单测同一次解析。
+      # 本支 PR CI 即 A/B：与改前单轮约 8 分钟对比，慢了就回退两段式。
+      - name: Build app and run unit tests
         run: |
           DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyCoreTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" CODE_SIGNING_ALLOWED=NO test -derivedDataPath build
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build -resultBundlePath build-test.xcresult CODE_SIGNING_ALLOWED=NO -only-testing:BearyCoreTests test
+
+      # 产物按需（第 8 项）：普通 PR 不上传模拟器 App，只在 main push 留一份
+      # 短期产物；PR 失败只上传 xcresult 诊断。
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: beary-simulator-app
+          path: build/Build/Products/Debug-iphonesimulator/App.app
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: beary-build-test-xcresult
+          path: build-test.xcresult
+          if-no-files-found: warn
+          retention-days: 7
+
+      # 缓存滚动写（第 6 项）：只在每晚 schedule / 手动 dispatch 时由 main 写
+      # 新一份 DerivedData（key 带 run_id），PR 与 main push 只读不写，
+      # 不再每个 PR 上传约 1.6GB 占槽。restore-keys 取最新一份。
+      - name: Save DerivedData cache (nightly rolling)
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: ${{ steps.setup.outputs.deriveddata-key }}-${{ github.run_id }}
 
   # 打包解耦（2026-12-08 Li 定，按 dsh 三步走）：sideload 不再每个 main commit 都打，
   # 改每天 22:00 定时一次＋workflow_dispatch 按需打（发版时手动打）。main CI 只剩
@@ -67,6 +96,7 @@ jobs:
       # 共用前置见 .github/actions/ci-setup（与 build-test job 同口径；
       # Release 配置单独一 key，不与 Debug 混用）。
       - name: CI setup (shared)
+        id: setup
         uses: ./.github/actions/ci-setup
         with:
           cache-deriveddata: 'true'
@@ -93,6 +123,14 @@ jobs:
         with:
           name: beary-ipa
           path: beary.ipa
+          retention-days: 14
+
+      - name: Save DerivedData cache (nightly rolling)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: ${{ steps.setup.outputs.deriveddata-key }}-${{ github.run_id }}
 
   # 多语言防回潮检查（地基 PR 新增）：只查本 PR diff 新增行里的硬编码中文，
   # 不扫存量——队里排队 PR 不会因此变红。脚本见 scripts/check-i18n-hardcoded.py，
