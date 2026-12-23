@@ -750,7 +750,16 @@ extension BearyAPI {
                 fetchedAt: fetchedAt)
     }
 
-    func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
+    /// 天气取数唯一入口。isAutomatic 默认 true（安全侧）：自动获取
+    /// 开关关时在取数层直接失败，不读缓存、不外发，调用点闸保留
+    /// 双保险。只有用户当次明确动作（如点重试 chip）才传 false，
+    /// 不被自动开关误伤；手动选天气不走此函数。绕过此闸的新增
+    /// isAutomatic: false 由 tools/check-local-first.py 拦截。
+    func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, isAutomatic: Bool = true, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
+        if isAutomatic, !BearyAutoFetch.isWeatherEnabled {
+            completion(.failure(NSError(domain: "BearyWeather", code: -5, userInfo: nil)))
+            return
+        }
         if let cached = Self.cachedRecentWeather(latitude: latitude, longitude: longitude) {
             completion(.success(cached))
             return
