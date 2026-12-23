@@ -57,6 +57,15 @@ enum BearyScreenshotSeed {
     static let peerUserId = 90002
     static let tagName = "日常"
 
+    /// 选歌页截图种子：最近选过三首演示歌。
+    static func seedRecentSongs() {
+        for song in [
+            BearySong(id: "seed-song-3", title: "光年之外", artist: "邓紫棋", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+            BearySong(id: "seed-song-2", title: "起风了", artist: "买辣椒也用券", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+            BearySong(id: "seed-song-1", title: "晴天", artist: "周杰伦", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+        ] { BearySongStore.recordRecent(song) }
+    }
+
     static var requestedPage: BearyScreenshotPage? {
         let args = ProcessInfo.processInfo.arguments
         guard let idx = args.firstIndex(of: "-BearyScreenshotPage"), idx + 1 < args.count else { return nil }
