@@ -692,10 +692,17 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
                 // 心情图：选了回应显示官方表情静态图，没选画原点。
                 let dayKey = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                // 节日回应只有 Lottie、无静态 imageset：静态图查不到时
+                // 渲染 Lottie 完成帧兜底，否则节日表情永远落回圆点
+                // （2026-12-23 真机：圣诞回应全是点）。
+                let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+                let dark = traitCollection.userInterfaceStyle == .dark
                 if let emoteKey = dayEmoteKeys[dayKey],
-                   let image = BearyEmoteImages.image(for: emoteKey, dark: traitCollection.userInterfaceStyle == .dark),
+                   let image = BearyEmoteImages.image(for: emoteKey, dark: dark)
+                       ?? BearyEmoteView.renderedStaticImage(
+                           for: emoteKey, dark: dark,
+                           size: CGSize(width: side, height: side)),
                    let cgImage = image.cgImage {
-                    let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
                     context.saveGState()
                     context.translateBy(x: c.x, y: c.y)
                     context.scaleBy(x: 1, y: -1)
@@ -816,7 +823,15 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldReceive touch: UITouch) -> Bool {
-        !(touch.view is UIControl)
+        // 分段器内部段视图不是 UIControl 本身，只查 touch.view 会漏：
+        // 整卡 tap 抢走触摸、取消分段器 tracking，本月/全年切不动
+        // （2026-12-23 真机）。沿祖先链查到本卡为止。
+        var view = touch.view
+        while let current = view, current !== self {
+            if current is UIControl { return false }
+            view = current.superview
+        }
+        return true
     }
 
     private var presentingFullscreen = false
