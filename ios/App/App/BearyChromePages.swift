@@ -185,6 +185,8 @@ extension BearyChromeViewController {
             presentScreenshotSubpage(BearySecuritySettingsViewController())
         case .settingsNotif:
             presentScreenshotSubpage(BearyNotificationSettingsViewController())
+        case .settingsEditor:
+            presentScreenshotSubpage(BearyEditorSettingsViewController())
         case .plantonboarding:
             let plant = BearyPlantOnboardingViewController(host: self)
             present(plant, animated: false)

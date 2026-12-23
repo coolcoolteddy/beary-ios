@@ -286,7 +286,9 @@ enum BearyEditorPrefs {
     static func applyFirstLineIndent(_ attr: NSMutableAttributedString, font: UIFont) {
         let ns = attr.string as NSString
         var start = 0
-        while start <= ns.length {
+        // 严格小于：文末无换行时 lineRange(文末) 返回最后一行整段，
+        // <= 会多跑一轮且 start 不推进、无限循环（154 编辑器设置卡死根因）。
+        while start < ns.length {
             let range = ns.lineRange(for: NSRange(location: start, length: 0))
             if range.length > 0 {
                 let line = ns.substring(with: range)
@@ -296,8 +298,9 @@ enum BearyEditorPrefs {
                 style.firstLineHeadIndent = (firstLineIndent && !indentExempt(line)) ? font.pointSize * 2 : 0
                 attr.addAttribute(.paragraphStyle, value: style, range: range)
             }
-            if range.length == 0 { break }
-            start = range.location + range.length
+            let next = range.location + range.length
+            guard next > start else { break }
+            start = next
         }
     }
 }
