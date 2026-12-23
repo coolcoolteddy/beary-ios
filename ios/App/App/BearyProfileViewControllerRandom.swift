@@ -117,7 +117,7 @@ extension BearyProfileViewController {
             // 语义字号补 adjusts 跟随字号档。
             let chip = BearyHit44Button(type: .system)
             chip.translatesAutoresizingMaskIntoConstraints = false
-            chip.setTitle("#" + tag, for: .normal)
+            chip.setTitle(tag, for: .normal)
             chip.titleLabel?.font = BearyDynamicType.secondaryFont()
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
             chip.setTitleColor(BearyColors.ink, for: .normal)
