@@ -717,6 +717,40 @@ final class BearyCloudKitSyncTests: XCTestCase {
             fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
     }
 
+    /// 清本机残留闸（专家 A 组）：clear() 必须递增 clearEpoch，
+    /// 清除前拍下代次的在途提交凭旧代次写不回来——只删文件
+    /// 不够，在途 commit 会把镜像＋token 整份写回盘上。
+    func testCheckpointClearEpochBlocksStaleSave() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let staleEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertGreaterThan(BearyCloudKitCheckpointStore.currentClearEpoch,
+                             staleEpoch)
+        let mirror = BearyCloudKitCheckpointStore.MirrorEnvelope(
+            version: BearyCloudKitCheckpointStore.currentVersion,
+            fingerprint: "fp-a", zoneName: "BearySync",
+            generation: 100,
+            recordsByKind: ["entry": ["entry-e1": Data([1, 2, 3])]],
+            savedAtMs: 1000)
+        let state = BearyCloudKitCheckpointStore.StateEnvelope(
+            version: BearyCloudKitCheckpointStore.currentVersion,
+            fingerprint: "fp-a", zoneName: "BearySync",
+            mirrorGeneration: 100,
+            stateData: Data([4, 5, 6]), savedAtMs: 1000)
+        XCTAssertFalse(BearyCloudKitCheckpointStore.saveMirror(
+            mirror, directory: dir, clearEpoch: staleEpoch))
+        XCTAssertFalse(BearyCloudKitCheckpointStore.saveState(
+            state, directory: dir, clearEpoch: staleEpoch))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(
+                "icloud-engine-mirror.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dir.appendingPathComponent(
+                "icloud-engine-state.json").path))
+    }
+
     // MARK: - Quiet probe (no-change sync bar suppression)
 
     func testHoldSyncingPublicationMatrix() {
