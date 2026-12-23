@@ -1053,11 +1053,17 @@ extension BearyComposerViewController {
         voiceRecorder?.cancel()
         voiceRecorder = nil
         let recorder = BearyVoiceRecorder()
+        let token = voiceSuccessToken
+        let documentGeneration = draftDocumentIdentity.generation
         recorder.onElapsed = { [weak self] elapsed, level in
-            self?.voiceRecordSheet?.updateElapsed(elapsed, level: level)
+            guard let self, self.voiceSuccessToken == token,
+                  self.draftDocumentIdentity.matches(documentGeneration) else { return }
+            self.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
         recorder.onFinish = { [weak self, weak recorder] result in
-            self?.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
+            guard let self, self.voiceSuccessToken == token,
+                  self.draftDocumentIdentity.matches(documentGeneration) else { return }
+            self.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
         }
         voiceRecorder = recorder
         recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
@@ -1180,6 +1186,7 @@ extension BearyComposerViewController {
         item.playerView.translatesAutoresizingMaskIntoConstraints = true
         item.playerView.frame = startFrame
         window.addSubview(item.playerView)
+        let documentGeneration = draftDocumentIdentity.generation
         UIView.animate(withDuration: BearyMotion.screen, delay: 0,
                        usingSpringWithDamping: BearyMotion.springDampingCalm,
                        initialSpringVelocity: 0,
@@ -1187,9 +1194,13 @@ extension BearyComposerViewController {
                        animations: {
             item.playerView.frame = targetFrame
         }, completion: { [weak self] _ in
-            guard let self = self else { return }
             item.playerView.removeFromSuperview()
             item.playerView.translatesAutoresizingMaskIntoConstraints = false
+            guard let self, self.draftDocumentIdentity.matches(documentGeneration),
+                  self.voiceItem === item else {
+                placeholder.removeFromSuperview()
+                return
+            }
             if let index = self.voiceRowView.arrangedSubviews.firstIndex(of: placeholder) {
                 self.voiceRowView.removeArrangedSubview(placeholder)
                 placeholder.removeFromSuperview()

@@ -883,6 +883,7 @@ final class BearyPublishCenter {
         } else if let draftIdValue = snapshot.draftId {
             BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: snapshot.accountId) { deleted in
                 guard deleted else { return }
+                BearyDraftSongStore.set(nil, draftId: draftIdValue)
                 BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
             }
         } else {
