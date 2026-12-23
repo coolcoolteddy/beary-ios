@@ -30,7 +30,7 @@ extension BearySettingsViewController {
     }
 
     /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
-    /// 登录引导行。MCP 行、账号更多折叠、退出登录随登录态显隐（游客藏）。
+    /// 登录引导行。MCP 行、注销末行、退出登录随登录态显隐（游客藏）。
     func refreshAccountCard() {
         for subview in accountRowsStack.arrangedSubviews {
             accountRowsStack.removeArrangedSubview(subview)
@@ -40,7 +40,8 @@ extension BearySettingsViewController {
         let isLoggedIn = user?.id != nil
         if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !isLoggedIn) }
         if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !isLoggedIn) }
-        if let accountDisclosureCard { setSettingsWrapHidden(accountDisclosureCard, !isLoggedIn) }
+        if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !isLoggedIn) }
+        if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !isLoggedIn) }
         setSettingsWrapHidden(accountActionWrap, !isLoggedIn)
         if let handle = user?.handle, !handle.isEmpty {
             uidFooterLabel.text = String(format: NSLocalizedString("settings.uid_format", comment: ""), handle)
@@ -149,9 +150,9 @@ extension BearySettingsViewController {
         return rowView
     }
 
-    /// 账号更多折叠（导出数据／注销，挂账号与隐私组下）＋退出登录
-    /// 独立块（帮助与反馈组下、页脚上方，预览口径）。账号行与编辑
-    /// 资料入口已并入账号与隐私组首行，不再单独成卡。
+    /// 注销行（账号与隐私卡末行灰字）＋退出登录独立块（帮助与
+    /// 反馈组下、页脚上方）。账号行与编辑资料入口在账号与隐私
+    /// 组首行，不单独成卡。
     func buildAccountActionSection() {
         accountActionWrap.translatesAutoresizingMaskIntoConstraints = false
         accountActionWrap.isHidden = true
@@ -164,7 +165,7 @@ extension BearySettingsViewController {
         deleteRowButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         deleteRowButton.titleLabel?.adjustsFontForContentSizeCategory = true
         deleteRowButton.addTarget(self, action: #selector(deleteButtonTapped), for: .touchUpInside)
-        // 退出登录独立块（2026-11-29 Li 定：移出账号卡，放账号更多下方；
+        // 退出登录独立块（2026-11-29 Li 定：移出账号卡独立成块；
         // 位置约束见本函数末尾，按钮样式与宽度不动）。
         let logoutRow = UIView()
         logoutRow.translatesAutoresizingMaskIntoConstraints = false
@@ -192,50 +193,15 @@ extension BearySettingsViewController {
             deleteSpinner.leadingAnchor.constraint(equalTo: deleteRowButton.trailingAnchor, constant: 8),
             deleteSpinner.centerYAnchor.constraint(equalTo: deleteRowButton.centerYAnchor),
         ])
-        // C2：备份与导出行（D25 入口合并：点开与数据组同一
-        // 选择框，真备份／分享格式／导入恢复一处标注范围），
-        // 承载在账号披露组内，与注销同组。
-        let exportTitle = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink)
-        exportTitle.text = NSLocalizedString("settings.backup_export.title", comment: "")
-        exportTitle.numberOfLines = 0 // P1-7：行正文标题多行
-        let exportDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-        exportDetailLabel = exportDetail
-        let exportStack = UIStackView(arrangedSubviews: [exportTitle, exportDetail])
-        exportStack.axis = .vertical
-        exportStack.spacing = BearySpace.xs
-        exportRowButton.translatesAutoresizingMaskIntoConstraints = false
-        exportRowButton.accessibilityLabel = NSLocalizedString("settings.backup_export.title", comment: "")
-        exportRowButton.addTarget(self, action: #selector(openImportExportPage), for: .touchUpInside)
-        let exportRow = UIStackView(arrangedSubviews: [makeRowIcon("icon_download"), exportStack])
-        exportRow.translatesAutoresizingMaskIntoConstraints = false
-        exportRow.axis = .horizontal
-        exportRow.spacing = BearySpace.md
-        exportRow.alignment = .center
-        let exportRowWrap = UIView()
-        exportRowWrap.translatesAutoresizingMaskIntoConstraints = false
-        exportRowWrap.addSubview(exportRow)
-        exportRowWrap.addSubview(exportRowButton)
-        exportRowWrap.bearyAddRowPressFeedback()
-        exportRow.translatesAutoresizingMaskIntoConstraints = false
+        // 注销末行塞进账号与隐私卡的容器（容器在
+        // buildPrivacySecuritySection 先建好占末行）。
+        deleteAccountRowContainer.addSubview(deleteRow)
         NSLayoutConstraint.activate([
-            exportRow.topAnchor.constraint(equalTo: exportRowWrap.topAnchor),
-            exportRow.leadingAnchor.constraint(equalTo: exportRowWrap.leadingAnchor),
-            exportRow.trailingAnchor.constraint(equalTo: exportRowWrap.trailingAnchor),
-            exportRow.bottomAnchor.constraint(equalTo: exportRowWrap.bottomAnchor),
-            exportRowButton.topAnchor.constraint(equalTo: exportRowWrap.topAnchor),
-            exportRowButton.leadingAnchor.constraint(equalTo: exportRowWrap.leadingAnchor),
-            exportRowButton.trailingAnchor.constraint(equalTo: exportRowWrap.trailingAnchor),
-            exportRowButton.bottomAnchor.constraint(equalTo: exportRowWrap.bottomAnchor),
+            deleteRow.topAnchor.constraint(equalTo: deleteAccountRowContainer.topAnchor),
+            deleteRow.leadingAnchor.constraint(equalTo: deleteAccountRowContainer.leadingAnchor),
+            deleteRow.trailingAnchor.constraint(equalTo: deleteAccountRowContainer.trailingAnchor),
+            deleteRow.bottomAnchor.constraint(equalTo: deleteAccountRowContainer.bottomAnchor),
         ])
-        // 视觉批：账号披露组——导出数据＋注销，体内排布为
-        // [分隔线，导出行包容器，分隔线，注销行包容器]。
-        let disclosureRows: [UIView] = [exportRowWrap, deleteRow]
-        let accountDisclosureValue = makeDisclosureCard(title: NSLocalizedString("settings.account.more_title", comment: ""), rows: disclosureRows)
-        accountDisclosureValue.headerButton.addTarget(self, action: #selector(accountDisclosureTapped), for: .touchUpInside)
-        accountDisclosure = accountDisclosureValue
-        accountDisclosureValue.card.translatesAutoresizingMaskIntoConstraints = false
-        accountDisclosureCard = accountDisclosureValue.card
-        accountSecurityWrap.addArrangedSubview(accountDisclosureValue.card)
         NSLayoutConstraint.activate([
             logoutRow.topAnchor.constraint(equalTo: accountActionWrap.topAnchor),
             logoutRow.leadingAnchor.constraint(equalTo: accountActionWrap.leadingAnchor),

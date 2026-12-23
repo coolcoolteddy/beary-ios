@@ -176,7 +176,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
-        // 中国大陆后重开也要生效）；语言子页切档发广播后重建根界面，使走
+        // 简体中文后重开也要生效）；语言切档发广播后重建根界面，使走
         // Bundle 的文案刷新。不重跑冷启动锁与 deep link（锁只冷启动一次，
         // deep link 只认启动意图）；旧根的通知订阅随旧根释放而失效
         // （block 订阅捕 weak self，iOS 9 起 selector 订阅自动注销）。

@@ -24,6 +24,10 @@ enum BearyStorageMeter {
         var media: Int64 = 0
         var data: Int64 = 0
         var other: Int64 = 0
+        /// 清除缓存真能清掉的字节（Caches 里非保护目录部分，
+        /// 与 clearAllCaches 同口径；持久媒体／旧媒体目录受保护
+        /// 不计）。存储页清缓存钮标这个数，不拿 appTotal 冒充。
+        var clearable: Int64 = 0
         /// 本 App 三类合计。
         var appTotal: Int64 { media + data + other }
         /// 设备总容量（字节），取不到为 0。
@@ -75,6 +79,12 @@ enum BearyStorageMeter {
                       values.isRegularFile == true else { continue }
                 let size = Int64(
                     values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+                let topLevel = fileURL.pathComponents.dropFirst(
+                    caches.pathComponents.count).first ?? ""
+                if topLevel != BearyCloudKitSync.mediaCacheFolder
+                    && topLevel != "lan-media" {
+                    result.clearable += size
+                }
                 if mediaPrefixes.contains(where: { fileURL.path.hasPrefix($0) }) {
                     result.media += size
                 } else {

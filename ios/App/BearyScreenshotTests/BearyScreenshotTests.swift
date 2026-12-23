@@ -429,10 +429,10 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "38-settings-devices")
     }
 
-    func test41SettingsLanguage() {
-        let app = launch(page: "settingsLanguage", seeded: true)
-        waitFor(app, textContaining(app, "语言"), name: "41-settings-language", timeout: 60)
-        capture(app, name: "41-settings-language")
+    func test41SettingsSync() {
+        let app = launch(page: "settingsSync", seeded: true)
+        waitFor(app, textContaining(app, "iCloud"), name: "41-settings-sync", timeout: 60)
+        capture(app, name: "41-settings-sync")
     }
 
     func test42SettingsStorage() {

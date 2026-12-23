@@ -505,7 +505,7 @@ extension FileManager {
 /// Keychain 通用密码项唯一入口：原先账号保管库／登出队列／许愿墙
 /// 设备 id／同步路由清理各手写 query 字典＋SecItem 调用（15 处），
 /// 收这里一处。只覆盖本机项口径（accessibleAfterFirstUnlock
-/// ThisDeviceOnly、不走 iCloud 钥匙串同步）；E2E 主密钥的
+/// ThisDeviceOnly、不走 iCloud 钥匙串同步）；旧同步主密钥的
 /// synchronizable 变体与局域网配对记录暂不走这里（分别等 #4092／
 /// #4073 落地后迁，免同文件冲突）。状态码原样返回，调用方各自的
 /// 分支（仅 duplicate 才 update／任意 add 失败都 update／失败日志）

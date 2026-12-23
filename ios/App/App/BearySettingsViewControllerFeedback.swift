@@ -18,9 +18,8 @@ extension BearySettingsViewController {
         developerModeSeparator?.isHidden = hidden
     }
 
-    /// 帮助与反馈（2026-12-15 五组版）：
-    /// 反馈置顶；许愿墙、常见问题各一行。诊断日志／
-    /// 开发者模式收进组底折叠，不再与常用行同级平铺。致谢入口在页底致谢块。
+    /// 帮助与反馈：反馈置顶；许愿墙、常见问题各一行。诊断
+    /// 日志／分享／开发者模式收进组底折叠。致谢入口在页底致谢块。
     func buildDataFeedbackSection() {
         let feedbackContent = makeRow(title: NSLocalizedString("feedback.title", comment: ""), iconName: "icon_comment", showChevron: true)
         let feedbackButton = UIButton(type: .custom)
@@ -37,41 +36,31 @@ extension BearySettingsViewController {
         // 点按开系统分享面板（非进子页），故不带行尾箭头，与开发者模式行同口径。
         let shareContent = makeRow(title: NSLocalizedString("settings.share_beary.title", comment: ""), iconName: "icon_share")
         let shareButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.share_beary.title", comment: ""), target: self, action: #selector(shareBearyTapped(_:)))
-        var helpRows: [UIView] = [
+        // 帮助组只剩反馈／许愿墙／常见问题（2026-12-23 设置整合：
+        // 分享并入下方「更多」折叠，操作按钮纯说明行删、进 FAQ）。
+        let helpRows: [UIView] = [
             makeSettingsTappableRow(content: feedbackContent, button: feedbackButton),
             makeSettingsTappableRow(content: wishContent, button: wishButton),
             makeSettingsTappableRow(content: faqContent, button: faqButton),
-            makeSettingsTappableRow(content: shareContent, button: shareButton),
         ]
-        // 操作按钮写日记：意图已随快速记录注册为 App Shortcut
-        // （快捷指令里叫「写一笔」），系统操作按钮只能由用户在系统
-        // 设置里绑定，App 内给一行引导、点按弹绑定步骤。iPad 无
-        // 操作按钮，不显此行；icon_plus 与右下角写作入口同义。
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            let actionContent = makeRow(title: NSLocalizedString("settings.action_button.title", comment: ""), iconName: "icon_plus")
-            let actionButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.action_button.title", comment: ""), target: self, action: #selector(openActionButtonGuide))
-            helpRows.append(makeSettingsTappableRow(content: actionContent, button: actionButton))
-        }
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.help_feedback.title", comment: ""), rows: helpRows)
         dataFeedbackWrap.addArrangedSubview(group.card)
-        // 组底折叠：诊断记录开关／诊断日志查看／开发者模式。
-        let diagSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.diagnostics.record_title", comment: ""), detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""), isOn: DiagFile.isEnabled, target: self, action: #selector(diagSwitchValueChanged(_:))).row
+        // 组底折叠：查看诊断日志（记录开关在诊断页内）／分享
+        // Beary／开发者模式。
         let diagContent = makeRow(title: NSLocalizedString("settings.diagnostics.view_title", comment: ""), iconName: "icon_list", showChevron: true)
         let diagButton = UIButton(type: .custom)
         diagButton.accessibilityLabel = NSLocalizedString("settings.diagnostics.view_title", comment: "")
         diagButton.addTarget(self, action: #selector(openDiagnosticsPage), for: .touchUpInside)
-        let devDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        devDetail.text = NSLocalizedString("settings.devmode_enabled_detail", comment: "")
-        let devContent = makeRow(title: NSLocalizedString("devmode.title", comment: ""), detailLabel: devDetail, iconName: "icon_sliders")
+        let devContent = makeRow(title: NSLocalizedString("devmode.title", comment: ""), iconName: "icon_sliders")
         let devButton = UIButton(type: .custom)
-        devButton.accessibilityLabel = NSLocalizedString("settings.devmode_enabled_accessibility", comment: "")
+        devButton.accessibilityLabel = NSLocalizedString("devmode.title", comment: "")
         devButton.addTarget(self, action: #selector(openDeveloperModePage), for: .touchUpInside)
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
         let moreRows: [UIView] = [
-            diagSwitchRow,
             makeSettingsTappableRow(content: diagContent, button: diagButton),
+            makeSettingsTappableRow(content: shareContent, button: shareButton),
             devRow,
         ]
         let moreDisclosure = makeDisclosureCard(title: NSLocalizedString("settings.help.more_title", comment: ""), rows: moreRows)
@@ -121,13 +110,6 @@ extension BearySettingsViewController {
         BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
     }
 
-    /// 操作按钮绑定引导：绑定动作在系统设置里完成，App 只能说明步骤。
-    @objc func openActionButtonGuide() {
-        BearyConfirmSheet.show(from: self,
-                               title: NSLocalizedString("settings.action_button.title", comment: ""),
-                               message: NSLocalizedString("settings.action_button.guide", comment: ""),
-                               actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""))])
-    }
 
     @objc func editProfileTapped() {
         onEditProfile?()

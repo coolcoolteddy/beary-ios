@@ -68,7 +68,7 @@ extension BearySettingsViewController {
     /// 不属本取消口径（见 PR 残留风险）。
     func cancelExportForAccountChange() {
         isExporting = false
-        exportRowButton.isEnabled = true
+        importExportRowButton?.isEnabled = true
         setExportProgress(nil)
         showToast(message: NSLocalizedString("settings.export.cancelled_account_switched", comment: ""))
     }
@@ -82,13 +82,13 @@ extension BearySettingsViewController {
     @objc func exportButtonTapped() {
         guard !isExporting else { return }
         isExporting = true
-        exportRowButton.isEnabled = false
+        importExportRowButton?.isEnabled = false
         BearyAppLockSettings.evaluate(
             reason: NSLocalizedString("settings.export.verify_reason", comment: "")) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isExporting = false
-                self.exportRowButton.isEnabled = true
+                self.importExportRowButton?.isEnabled = true
                 guard granted else { return }
                 self.beginJSONExport()
             }
@@ -130,7 +130,7 @@ extension BearySettingsViewController {
         }
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
-        exportRowButton.isEnabled = false
+        importExportRowButton?.isEnabled = false
         showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
         setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
         // 本地主文件与服务端附加并行：点按即后台预读本地篇，
@@ -171,7 +171,7 @@ extension BearySettingsViewController {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let startEpoch = BearyAPI.shared.authEpoch
         isExporting = true
-        exportRowButton.isEnabled = false
+        importExportRowButton?.isEnabled = false
         showToast(message: NSLocalizedString("settings.export.exporting", comment: ""))
         setExportProgress(NSLocalizedString("settings.export.exporting", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -186,7 +186,7 @@ extension BearySettingsViewController {
                 }
                 if local.entries.isEmpty && local.complete {
                     self.isExporting = false
-                    self.exportRowButton.isEnabled = true
+                    self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
                     return
@@ -200,7 +200,7 @@ extension BearySettingsViewController {
                     self.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries)
                 } else {
                     self.isExporting = false
-                    self.exportRowButton.isEnabled = true
+                    self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.presentPartialExportConfirm(totalCount: local.entries.count) { [weak self] in
                         self?.buildAndShareExport(user: guest, pin: pin, sessionsResp: nil, mineEntries: local.entries, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: local.complete ? "server_attachments_unavailable" : "local_archive_incomplete")
@@ -238,7 +238,7 @@ extension BearySettingsViewController {
                     }
                     if merged.isEmpty && local.complete {
                         self.isExporting = false
-                        self.exportRowButton.isEnabled = true
+                        self.importExportRowButton?.isEnabled = true
                         self.setExportProgress(nil)
                         self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
                         return
@@ -246,7 +246,7 @@ extension BearySettingsViewController {
                     var scopes = missingScopes
                     if !local.complete { scopes.append("local_entries") }
                     self.isExporting = false
-                    self.exportRowButton.isEnabled = true
+                    self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
                         self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: "server_attachments_unavailable")
@@ -267,7 +267,7 @@ extension BearySettingsViewController {
 
     func finishExportFailed() {
         isExporting = false
-        exportRowButton.isEnabled = true
+        importExportRowButton?.isEnabled = true
         setExportProgress(nil)
         showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
     }
@@ -278,8 +278,8 @@ extension BearySettingsViewController {
     /// 置“正在生成文件…”、文件写完（成功 present 前 / 失败 toast 前）才复原。
     func setExportProgress(_ text: String?) {
         DispatchQueue.main.async { [weak self] in
-            self?.exportDetailLabel?.text = text ?? ""
-            self?.exportRowButton.accessibilityValue = text
+            self?.importExportDetailLabel.text = text ?? ""
+            self?.importExportRowButton?.accessibilityValue = text
         }
     }
 
@@ -657,7 +657,7 @@ extension BearySettingsViewController {
                         // 取消则保持复原态。
                         if truncated {
                             self.isExporting = false
-                            self.exportRowButton.isEnabled = true
+                            self.importExportRowButton?.isEnabled = true
                             self.setExportProgress(nil)
                             self.presentPartialExportConfirm(totalCount: merged.count) { [weak self] in
                                 self?.buildAndShareExport(user: user, pin: pin, sessionsResp: sessionsResp, mineEntries: merged, sensitiveNoticeShown: true, truncated: true, truncatedScopes: scopes, truncatedReason: reason)
@@ -770,13 +770,13 @@ extension BearySettingsViewController {
             ], onDismissWithoutAction: { [weak self] in
                 guard let self = self else { return }
                 self.isExporting = false
-                self.exportRowButton.isEnabled = true
+                self.importExportRowButton?.isEnabled = true
                 self.setExportProgress(nil)
             })
             return
         }
         isExporting = true
-        exportRowButton.isEnabled = false
+        importExportRowButton?.isEnabled = false
         setExportProgress(NSLocalizedString("settings.export.generating_file", comment: ""))
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
@@ -847,7 +847,7 @@ extension BearySettingsViewController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.isExporting = false
-                    self.exportRowButton.isEnabled = true
+                    self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
@@ -877,7 +877,7 @@ extension BearySettingsViewController {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self else { return }
                     self.isExporting = false
-                    self.exportRowButton.isEnabled = true
+                    self.importExportRowButton?.isEnabled = true
                     self.setExportProgress(nil)
                     self.showToast(message: NSLocalizedString("settings.export.failed_retry", comment: ""))
                 }
@@ -893,13 +893,13 @@ extension BearySettingsViewController {
                     return
                 }
                 self.isExporting = false
-                self.exportRowButton.isEnabled = true
+                self.importExportRowButton?.isEnabled = true
                 self.setExportProgress(nil)
                 BearyDevLastTransfer.record(NSString.localizedStringWithFormat(NSLocalizedString("devmode.diag.export_json_done_format", comment: "") as NSString, mineEntries.count) as String)
                 let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
                 // S3：分享结束即删本次临时文件——完成、取消、失败路径都清，
                 // 不留导出 JSON 在 tmp 里；完成回调在分享面板收起后才跑，活动方已读完文件。
-                BearyShareSheet.present(activity, from: self, sourceView: self.exportRowButton, sourceRect: self.exportRowButton.bounds) { [weak self] _, _, _, _ in
+                BearyShareSheet.present(activity, from: self, sourceView: self.importExportRowButton ?? self.view, sourceRect: self.importExportRowButton?.bounds ?? self.view.bounds) { [weak self] _, _, _, _ in
                     try? FileManager.default.removeItem(at: fileURL)
                 }
             }

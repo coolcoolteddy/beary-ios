@@ -87,7 +87,7 @@ enum BearyHaptics {
 
 // MARK: - 左滑删除小工厂（Messages 通知行／会话行、DM 会话行三处同形骨架收一处）
 // Notifications 变体（乐观删行＋失败回滚）与 Timeline 极简形（无震动／guard／a11y）各留，不收。
-/// App 主动复制统一走本机剪贴板（localOnly）：MCP key／恢复码／诊断
+/// App 主动复制统一走本机剪贴板（localOnly）：MCP 密钥／诊断
 /// 日志／反馈正文等不经通用剪贴板同步到其他设备（隐私优先，
 /// 2026-12-19 Li 定）。系统文本选择复制不在此列。
 enum BearyClipboard {

@@ -21,8 +21,8 @@ import UIKit
 /// （DateFormatter 非线程安全，与既有静态 formatter 同约束）。
 enum BearyLocalizedDate {
     /// App 有效 locale（本地化规范 v4 §二）：language 与 region 分开。
-    /// language：中国大陆档→zh-Hans；English 档→en；跟随系统→系统首选语言属于 {zh, en} 时用它，否则用 en。
-    /// region：中国大陆档→CN；其余→系统地区。日期／数字／周起始日一律按 region 生成，不再用 Locale.current 混算。
+    /// language：简体中文档→zh-Hans；English 档→en；跟随系统→系统首选语言属于 {zh, en} 时用它，否则用 en。
+    /// region：简体中文档→CN；其余→系统地区。日期／数字／周起始日一律按 region 生成，不再用 Locale.current 混算。
     static var locale: Locale {
         // 语言判定单源 BearyLanguageResolver（2026-12-21
         // 第18项）：默认跟系统、中文取中文、其余兜底英文。
@@ -52,7 +52,7 @@ enum BearyLocalizedDate {
     }
 
     /// 一周首日（1=周日 … 7=周六），跟系统地区走，不受语言档影响
-    /// （本地化规范 §五：中国大陆档下也不固定周一）。取设备日历的
+    /// （本地化规范 §五：简体中文档下也不固定周一）。取设备日历的
     /// 首日（美国 1=周日，欧洲多数地区 2=周一）。只影响时间线周条／
     /// 月历的列对齐，不动时区口径。
     static var firstWeekday: Int {

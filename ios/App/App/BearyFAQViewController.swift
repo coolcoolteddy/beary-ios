@@ -4,8 +4,9 @@ import UIKit
 ///
 /// 入口在设置页「反馈与建议」卡（`BearySettingsViewControllerFeedback` 的
 /// `buildDataFeedbackSection`，放在「反馈与改进」之后、「开发者模式」之前）。
-/// 问答文案走 `settings.faq.*`（xcstrings），按现行口径写（2026-12-19）：本地优先，同步 iCloud 默认／局域网，
-/// 服务器不同步正文，加密默认关＋恢复码勿外发。
+/// 问答文案走 `settings.faq.*`（xcstrings）：本地优先，同步
+/// iCloud 默认／局域网，服务器不同步正文，同步走 iCloud
+/// 原生保护（云端加密已去掉）。
 final class BearyFAQViewController: BearySettingsSubpageViewController {
 
     // MARK: - 问答
