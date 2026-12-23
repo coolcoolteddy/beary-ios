@@ -145,20 +145,26 @@ final class BearyComposerMetaFlowView: UIView {
             }
             return (result, max(32, y - spacing)) // beary-lint: allow（chip 最小高 32 同值）
         }
-        // 钉位排布认四项固定顺序；缺项时按可见项顺序同法排布。
+        // 钉位排布认固定顺序（日期/地点/天气/标签/歌曲）：日期钉左、
+        // 地点其次吃剩余宽、其余尾项整组钉右按序排。尾项无底色无
+        // 内边距（2026-12-23 Li 定与日期/地点同级），占宽只剩文字
+        // 本身，地点封顶段随之变宽、短地址不再被压成省略号。
         var sizes: [ObjectIdentifier: CGSize] = [:]
         for item in visible where item !== visible.dropFirst().first {
             sizes[ObjectIdentifier(item)] = itemSize(item, maxWidth: width)
         }
         let dateSize = visible.first.map { sizes[ObjectIdentifier($0)] ?? .zero } ?? .zero
-        let weatherSize = visible.count > 2 ? (sizes[ObjectIdentifier(visible[2])] ?? .zero) : .zero
-        let tagSize = visible.count > 3 ? (sizes[ObjectIdentifier(visible[3])] ?? .zero) : .zero
-        let locationCap = max(0, width - dateSize.width - weatherSize.width - tagSize.width - spacing * 3)
+        let tail = Array(visible.dropFirst(2))
+        let tailWidth = tail.reduce(CGFloat(0)) { $0 + (sizes[ObjectIdentifier($1)]?.width ?? 0) }
+            + spacing * CGFloat(max(0, tail.count - 1))
+        let gaps = spacing * CGFloat(max(0, visible.count - 1))
+        let locationCap = max(0, width - dateSize.width - tailWidth - gaps)
         if visible.count > 1 {
             sizes[ObjectIdentifier(visible[1])] = itemSize(visible[1], maxWidth: locationCap)
         }
         let rowHeight = max(32, sizes.values.map { $0.height }.max() ?? 0) // beary-lint: allow（chip 最小高 32 同值）
         var result: [(UIView, CGRect)] = []
+        var tailX = width - tailWidth
         for (index, item) in visible.enumerated() {
             let size = sizes[ObjectIdentifier(item)] ?? .zero
             let x: CGFloat
@@ -167,10 +173,9 @@ final class BearyComposerMetaFlowView: UIView {
                 x = 0
             case 1:
                 x = dateSize.width + spacing
-            case 2:
-                x = width - tagSize.width - spacing - weatherSize.width
             default:
-                x = width - tagSize.width
+                x = tailX
+                tailX += size.width + spacing
             }
             result.append((item, CGRect(x: x, y: (rowHeight - size.height) / 2, width: size.width, height: size.height)))
         }
@@ -239,9 +244,13 @@ extension BearyComposerViewController {
         // 同行，回显即入口），天气自动显示在元信息行。
         configureToolButton(button: songToolButton, icon: BearyIconImages.image(named: "icon_music", pointSize: 24), label: NSLocalizedString("song.of_day", comment: ""), action: #selector(didTapSongTool))
         configureToolButton(button: quoteToolButton, icon: BearyIconImages.image(named: "icon_quote", pointSize: 24), label: NSLocalizedString("timeline.composer.quote", comment: ""), action: #selector(didTapQuoteTool))
+        // @ 人钮（2026-12-23 Li 定）：工具栏末位，官方 icon_at（与卡片/
+        // 详情 @ 行同款同义）；点按在光标处插入 @ 并弹人物浮条，
+        // 与正文打 @ 同一套逻辑（见 didTapMentionTool）。
+        configureToolButton(button: mentionToolButton, icon: BearyIconImages.image(named: "icon_at", pointSize: 24), label: NSLocalizedString("people.title", comment: ""), action: #selector(didTapMentionTool))
         toolbarContainer.translatesAutoresizingMaskIntoConstraints = false
         toolRow.translatesAutoresizingMaskIntoConstraints = false
-        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton, songToolButton] {
+        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton, songToolButton, mentionToolButton] {
             button.translatesAutoresizingMaskIntoConstraints = false
             button.widthAnchor.constraint(equalToConstant: 24).isActive = true
             button.heightAnchor.constraint(equalToConstant: 24).isActive = true
@@ -293,6 +302,7 @@ extension BearyComposerViewController {
         toolRow.addArrangedSubview(quoteToolButton)
         toolRow.addArrangedSubview(fileToolButton)
         toolRow.addArrangedSubview(songToolButton)
+        toolRow.addArrangedSubview(mentionToolButton)
         // v6-6：正文区草稿保存文案组（draftStatusGroup，图标＋文案＋级别逻辑全在 buildStatusRow/
         // updateDraftStatusLabel）挪到工具栏右端（spacer 之后）；109：已保存态文案优先保全、
         // 320 宽兜底只留对勾（见 applyDraftStatusToolbarFit），不再先截断。组本身在 buildStatusRow
@@ -315,7 +325,7 @@ extension BearyComposerViewController {
         toolRow.addArrangedSubview(spacer)
         toolRow.addArrangedSubview(draftStatusGroup)
         // 末钮（文件）后自定义间距 8（file→spacer），不占 toolRow.spacing 的 20。
-        toolRow.setCustomSpacing(8, after: songToolButton)
+        toolRow.setCustomSpacing(8, after: mentionToolButton)
         toolRow.setCustomSpacing(0, after: spacer)
         toolbarToolRow = toolRow
         // U3：初始间距 20 同步五钮横向热区 cap（= 间距 / 2 = 10，相邻热区相接不叠）。
@@ -531,6 +541,22 @@ extension BearyComposerViewController {
     /// 日期（无框首项）＋定位钮（图钉＋地名）＋天气 pill＋标签 pill，
     /// 日期钉左、天气/标签钉右、地点中间封顶（2026-12-22 153 根修，AX 回退换行，
     /// 见 BearyComposerMetaFlowView）。内容刷新见 refreshMetaRow。
+    /// meta 行轻量项样式（天气/标签/歌曲）：与日期/地点同字号同灰色、
+    /// 无底无框无内边距，热区由 meta 容器扩区承接（44）。
+    func configureMetaLight(_ button: UIButton) {
+        button.titleLabel?.font = BearyDynamicType.secondaryFont()
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.titleLabel?.numberOfLines = 1
+        button.titleLabel?.lineBreakMode = .byTruncatingTail
+        button.titleLabel?.adjustsFontSizeToFitWidth = false
+        button.setTitleColor(BearyColors.gray, for: .normal)
+        button.tintColor = BearyColors.gray
+        button.backgroundColor = .clear
+        button.layer.cornerRadius = 0
+        button.layer.masksToBounds = false
+        button.contentEdgeInsets = .zero
+    }
+
     func buildMetaRow() {
         metaFlowView.translatesAutoresizingMaskIntoConstraints = false
         // 地点钮高＝标签行高、不拉满行高：标签 top/bottom 钉满钮，
@@ -584,18 +610,18 @@ extension BearyComposerViewController {
         locationMetaButton.bearyAddPressFeedback()
         locationMetaButton.setContentHuggingPriority(.required, for: .horizontal)
         locationMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
-        // 天气 chip：与旧 chip 行同款 pill 样式（半高圆角、surface2 底、
-        // 内边距 7/12/7/12、13 号字）；点按弹选择器手动选，取数失败
-        // 变重试态时点按按存的坐标重取（见 didTapWeatherChip）。
-        BearyPillButton.configureDisplay(weatherChipButton)
+        // 天气/标签/歌曲与日期/地点同级（2026-12-23 Li 定）：灰字
+        // 灰图标、无底色无框，不再 surface2 灰底 pill 突出成方块；
+        // 无内边距占宽只剩文字，地点封顶段变宽不截断。
+        configureMetaLight(weatherChipButton)
         weatherChipButton.isHidden = true
         weatherChipButton.isUserInteractionEnabled = false
         weatherChipButton.addTarget(self, action: #selector(didTapWeatherChip), for: .touchUpInside)
         weatherChipButton.setContentHuggingPriority(.required, for: .horizontal)
         weatherChipButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 标签 chip：与天气 chip 同款 pill（surface2 底、全圆），图标 icon_tag；
-        // 内容由 refreshMetaRow 按 selectedTags 刷（添加标签／首枚 +N）。
-        BearyPillButton.configureDisplay(tagMetaButton)
+        // 标签项：同级灰字无底，图标 icon_tag；内容由 refreshMetaRow
+        // 按 selectedTags 刷（添加标签／首枚 +N，不带 #）。
+        configureMetaLight(tagMetaButton)
         tagMetaButton.addTarget(self, action: #selector(didTapTagTool), for: .touchUpInside)
         tagMetaButton.bearyAddPressFeedback()
         tagMetaButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -629,7 +655,7 @@ extension BearyComposerViewController {
         // 四项实测口径：尺寸只认 item 自身实测。日期/天气/标签取
         // 全文宽，地点可用宽为中间封顶段（容器按钉位算好传入）；
         // AX 回退时可用宽回容器宽、长名换行完整显示。
-        // 高下限 32、天气/标签宽下限 76、日期宽下限 44。
+        // 高下限 32、各项宽下限 44（热区）。
         metaFlowView.measureItem = { [weak self] item, maxWidth in
             guard let self = self else { return .zero }
             if item === self.locationMetaButton {
@@ -644,7 +670,7 @@ extension BearyComposerViewController {
             // 当前帧偏窄/标题已被压时可能回截后宽，与 intrinsic
             // （图标＋完整标题＋内边距）取大，帧宽永不小于全文宽。
             let intrinsic = item.intrinsicContentSize
-            let minWidth: CGFloat = item === self.dateMetaButton ? 44 : 76 // beary-lint: allow（日期热区下限/四字入口下限）
+            let minWidth: CGFloat = 44 // beary-lint: allow（meta 项热区下限；无底无内边距后不设 76 宽下限，地点让位空间回收）
             // titleEdgeInsets 不进 sizeThatFits/intrinsic（153 真机日期
             // 尾字截断根因：左移 5pt 没算进帧宽、标题可用宽少 5pt）；
             // 日期/天气/标签同款左移一并补算，帧宽永不小于全文宽。
@@ -667,7 +693,7 @@ extension BearyComposerViewController {
             return CGSize(width: width,
                           height: max(32, ceil(fitted.height), ceil(intrinsic.height))) // beary-lint: allow（chip 最小高 32 同值）
         }
-        BearyPillButton.configureDisplay(songMetaButton)
+        configureMetaLight(songMetaButton)
         songMetaButton.addTarget(self, action: #selector(didTapSongMeta), for: .touchUpInside)
         songMetaButton.bearyAddPressFeedback()
         songMetaButton.setContentHuggingPriority(.required, for: .horizontal)
@@ -760,7 +786,7 @@ extension BearyComposerViewController {
                 BearyLog.debug(tag: "BearyComposer", "selected weather chip icon missing key=%@", weather)
             }
             weatherChipButton.setImage(icon, for: .normal)
-            weatherChipButton.tintColor = BearyColors.ink
+            weatherChipButton.tintColor = BearyColors.gray
             weatherChipButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: icon == nil ? 0 : 5, bottom: 0, right: 0) // beary-lint: allow
             weatherChipButton.accessibilityLabel = selectedTemperature != nil ? String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), name, selectedTemperature!) : String(format: NSLocalizedString("composer.weather_accessibility", comment: ""), name)
             weatherChipButton.accessibilityTraits = .button
@@ -771,7 +797,7 @@ extension BearyComposerViewController {
             weatherChipButton.setTitle(String(format: NSLocalizedString("composer.weather_temp_only", comment: ""), displayTemp), for: .normal)
             weatherChipButton.setImage(nil, for: .normal)
             weatherChipButton.titleEdgeInsets = .zero
-            weatherChipButton.tintColor = BearyColors.ink
+            weatherChipButton.tintColor = BearyColors.gray
             weatherChipButton.accessibilityLabel = String(format: NSLocalizedString("composer.weather_accessibility_with_temp", comment: ""), "", displayTemp)
             weatherChipButton.accessibilityTraits = .button
             weatherChipButton.isUserInteractionEnabled = true
@@ -832,14 +858,14 @@ extension BearyComposerViewController {
         locationMetaButton.isHidden = false
         // 标签 chip：无标签「添加标签」，有标签首枚 +N（多枚折叠，点开选择器看全）。
         if let first = selectedTags.first {
-            tagMetaButton.setTitle(selectedTags.count > 1 ? "#\(first) +\(selectedTags.count - 1)" : "#\(first)", for: .normal)
+            tagMetaButton.setTitle(selectedTags.count > 1 ? "\(first) +\(selectedTags.count - 1)" : first, for: .normal)
             tagMetaButton.accessibilityLabel = selectedTags.joined(separator: "、")
         } else {
             tagMetaButton.setTitle(NSLocalizedString("timeline.composer.add_tag", comment: ""), for: .normal)
             tagMetaButton.accessibilityLabel = NSLocalizedString("timeline.composer.add_tag", comment: "")
         }
         tagMetaButton.setImage(BearyIconImages.image(named: "icon_tag", pointSize: 15), for: .normal)
-        tagMetaButton.tintColor = BearyColors.ink
+        tagMetaButton.tintColor = BearyColors.gray
         tagMetaButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 5, bottom: 0, right: 0) // beary-lint: allow
         // 元信息行常驻（地址/标签入口永在），不再整行隐藏；标签 chip
         // 显式落终值，防动效残留 alpha/isHidden 把入口藏掉。
@@ -1578,7 +1604,7 @@ extension BearyComposerViewController {
     static var draftStatusSlotWidth: CGFloat { 64 } // beary-lint: allow（最小宽槽定版值）
 
     /// 可见工具钮数：相机钮无相机设备时隐藏，间距段数随之少一段。
-    var visibleToolButtonCount: CGFloat { cameraToolButton.isHidden ? 5 : 6 }
+    var visibleToolButtonCount: CGFloat { cameraToolButton.isHidden ? 7 : 8 }
 
     func adaptiveToolbarToolRowSpacing(fixedWidth: CGFloat, containerWidth: CGFloat) -> CGFloat {
         let segments = visibleToolButtonCount - 1
@@ -1613,7 +1639,7 @@ extension BearyComposerViewController {
         if toolRow.spacing != spacing { toolRow.spacing = spacing }
         let cap = max(0, spacing / 2)
         // 热区 cap 只给除末钮外的 4 个钮：末钮右侧是 spacer/状态组（不可点），左侧邻钮已 cap。
-        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton] {
+        for button in [templateToolButton, imageToolButton, cameraToolButton, voiceToolButton, quoteToolButton, fileToolButton, songToolButton] {
             button.maxSideExpansion = cap
         }
     }
@@ -1837,7 +1863,7 @@ extension BearyComposerViewController {
         for name in matches {
             let chip = BearyHit44Button(type: .system)
             BearyPillButton.configureDisplay(chip)
-            chip.setTitle("#" + name, for: .normal)
+            chip.setTitle(name, for: .normal)
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.accessibilityLabel = name
             chip.tag = knownTagNames.firstIndex(of: name) ?? 0
@@ -2360,6 +2386,25 @@ extension BearyComposerViewController {
         guard !mentionBar.isHidden else { return }
         mentionBar.isHidden = true
         refreshTransientBarContainer()
+    }
+
+    /// 工具栏 @ 钮：在光标处插入 @（前字非空白时补空格保查询成立），
+    /// 随即走打 @ 同一套 updateMentionBar 弹人物浮条；选中插入
+    /// @名字 并关联、没建档打全名出新建 chip，均与打 @ 路径一致。
+    @objc func didTapMentionTool() {
+        guard textView.markedTextRange == nil else { return }
+        textView.becomeFirstResponder()
+        let ns = (textView.attributedText?.string ?? "") as NSString
+        let cursor = min(max(textView.selectedRange.location, 0), ns.length)
+        var prefix = "@"
+        if cursor > 0 {
+            let before = ns.substring(with: NSRange(location: cursor - 1, length: 1))
+            if before.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
+                prefix = " @"
+            }
+        }
+        textView.insertText(prefix)
+        updateMentionBar()
     }
 
     @objc func didTapMentionChip(_ sender: UIButton) {
