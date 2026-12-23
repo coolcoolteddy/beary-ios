@@ -199,7 +199,11 @@ extension BearyChromeViewController {
                 page == .paywallA ? .a : page == .paywallB ? .b : page == .paywallC ? .c : page == .paywallD ? .d : .e
             let vc = BearyPaywallPreviewViewController(variant: variant)
             vc.modalPresentationStyle = .fullScreen
-            present(vc, animated: false)
+            if let presented = presentedViewController {
+                presented.dismiss(animated: false) { self.present(vc, animated: false) }
+            } else {
+                present(vc, animated: false)
+            }
         }
     }
 
