@@ -535,7 +535,9 @@ extension UIImageView {
                 }
             case .failure(let err):
                 if case .notSynced = err {
-                    self.bearyShowUnsyncedBlurPlaceholder()
+                    // 已有图在屏（缓存图/占位图）时不盖毛玻璃——盖上去
+                    // 是把清晰图二次模糊（2026-12-23 时间线糊图）。
+                    if self.image == nil { self.bearyShowUnsyncedBlurPlaceholder() }
                 } else {
                     onFailure?(err)
                 }
@@ -581,14 +583,6 @@ extension UIImageView {
             bearyImageRequestFinished()
             return
         }
-        // 媒体迁移片6：未同步直接模糊占位，不走小图→原图两路
-        // 空转、不亮重试；同步到达后重配走正常本地读。
-        if BearyImageLoader.shared.isUnsyncedLocalImage(url: url) {
-            objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            bearyImageRequestFinished()
-            bearyShowUnsyncedBlurPlaceholder()
-            return
-        }
         // 不挂转圈：小图未到之前只留固定尺寸空框，小图一到即为模糊占位
         //（2026-11-22：转圈与模糊占位同时出现，去掉转圈；头像仍走
         // bearySetImage 的圈，不动）。
@@ -614,6 +608,22 @@ extension UIImageView {
             self.image = tiny
             self.bearyShownImageKind = .thumbnail
             onSuccess?(tiny)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            return
+        }
+        // 媒体迁移片6：未同步直接模糊占位，不走小图→原图两路
+        // 空转、不亮重试；同步到达后重配走正常本地读。排在内存缓存
+        // 之后（2026-12-23）：本机清数据/媒体未到但内存里已有完整图
+        // 或小图时先画已有的，不被未同步占位盖掉。
+        if BearyImageLoader.shared.isUnsyncedLocalImage(url: url) {
+            objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            bearyImageRequestFinished()
+            bearyShowUnsyncedBlurPlaceholder()
+            return
+        }
+        // 本机已有字节：不取 32px 小图，直接解完整图——占位只在真要
+        // 等网络时出现，本地图立刻清晰（2026-12-23 时间线糊图）。
+        if BearyImageLoader.shared.hasLocalImageBytes(url: url) {
             self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
@@ -680,7 +690,9 @@ extension UIImageView {
                 }
             case .failure(let err):
                 if case .notSynced = err {
-                    self.bearyShowUnsyncedBlurPlaceholder()
+                    // 小图已在屏时保留小图、不盖毛玻璃二次模糊；等同步
+                    // 到达后重配走本地读变清晰（2026-12-23 时间线糊图）。
+                    if self.image == nil { self.bearyShowUnsyncedBlurPlaceholder() }
                 } else {
                     onFailure?(err)
                 }
