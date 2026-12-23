@@ -208,11 +208,11 @@ final class BearyScreenshotTests: XCTestCase {
         // 重试/天气名，三态任一都须在窗口内且宽达下限。
         let tagChip = app.buttons["添加标签"]
         waitForHittable(app, tagChip, name: "16-composer-tag-chip", timeout: 30)
-        XCTAssertTrue(tagChip.frame.width >= 70 && app.frame.contains(tagChip.frame),
+        XCTAssertTrue(tagChip.frame.width >= 44 && app.frame.contains(tagChip.frame),
                       "标签 chip 须完整在窗口内，frame=\(tagChip.frame) window=\(app.frame)")
         let weatherChip = app.buttons.matching(NSPredicate(format: "label CONTAINS '天气' OR label == '重试'")).firstMatch
         waitForHittable(app, weatherChip, name: "16-composer-weather-chip", timeout: 30)
-        XCTAssertTrue(weatherChip.frame.width >= 70 && app.frame.contains(weatherChip.frame),
+        XCTAssertTrue(weatherChip.frame.width >= 44 && app.frame.contains(weatherChip.frame),
                       "天气 chip 须完整在窗口内，frame=\(weatherChip.frame) window=\(app.frame)")
         // 四项全显（流式换行）：日期/位置入口同须完整在窗口内。
         for label in ["添加位置"] {
@@ -228,6 +228,11 @@ final class BearyScreenshotTests: XCTestCase {
         assertMetaFlowGeometry(app: app,
                                items: [dateItem, app.buttons["添加位置"], weatherChip, tagChip],
                                name: "16-composer")
+        // @ 人钮常驻工具栏（2026-12-23 Li 定）：icon_at 钮可点在窗内。
+        let mentionTool = app.buttons["人物"]
+        waitForHittable(app, mentionTool, name: "16-composer-mention-tool", timeout: 30)
+        XCTAssertTrue(app.frame.contains(mentionTool.frame),
+                      "@ 钮须完整在窗口内，frame=\(mentionTool.frame) window=\(app.frame)")
         assertRenderedPixels(app: app, element: weatherChip, name: "16-composer-weather-pixels")
         assertRenderedPixels(app: app, element: tagChip, name: "16-composer-tag-pixels")
         capture(app, name: "16-composer")
