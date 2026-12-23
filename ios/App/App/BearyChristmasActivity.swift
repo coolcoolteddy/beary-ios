@@ -55,6 +55,7 @@ final class BearyChristmasActivityViewController: UIViewController {
     private weak var scrollView: UIScrollView?
 
     private let coinLabel = UILabel()
+    private let coinPill = UIView()
     private let statusLabel = UILabel()
     private let actionButton = UIButton(type: .system)
     private let costLabel = UILabel()
@@ -96,19 +97,19 @@ final class BearyChristmasActivityViewController: UIViewController {
     }
 
     private func buildUI() {
-        let close = BearyHit44Button(type: .system)
-        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 16), for: .normal)
-        close.tintColor = BearyColors.gray
-        close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
-        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
-        close.bearyAddPressFeedback()
-        close.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(close)
-
         let scroll = UIScrollView()
         scrollView = scroll
         scroll.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scroll)
+
+        // 关闭钮走官方液态玻璃圆工厂（与 Plus/年度报告/登录页同款），
+        // 且必须在 scroll 之后入树：旧写法先加关闭钮、后加全屏 scroll，
+        // scroll 盖住关闭钮，图标透过透明底看得见却点不到（2026-12-23 真机）。
+        let close = BearyButton.closeButton()
+        close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+        close.bearyAddPressFeedback()
+        close.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(close)
         let content = UIView()
         content.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(content)
@@ -158,9 +159,8 @@ final class BearyChristmasActivityViewController: UIViewController {
         coinLabel.adjustsFontForContentSizeCategory = true
         coinLabel.textAlignment = .center
         coinLabel.translatesAutoresizingMaskIntoConstraints = false
-        let coinPill = UIView()
+        // 圆角只能按高度一半（999 会把底色/边框裁空，活动币胶囊真机只剩字）。
         coinPill.backgroundColor = BearyColors.surface1
-        coinPill.layer.cornerRadius = 999
         coinPill.layer.borderWidth = 1.5
         coinPill.layer.borderColor = BearyChristmasPalette.gold.cgColor
         coinPill.translatesAutoresizingMaskIntoConstraints = false
@@ -186,7 +186,11 @@ final class BearyChristmasActivityViewController: UIViewController {
         actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
         actionButton.backgroundColor = BearyColors.ink
         actionButton.setTitleColor(BearyColors.bg, for: .normal)
-        actionButton.layer.cornerRadius = 999
+        actionButton.setTitleColor(BearyColors.bg, for: .disabled)
+        // 圆角按高度一半同步 + 统一按钮规则（hugging 防拉伸）：
+        // 旧 999 圆角把墨底裁空，白字压白底，币 0 禁用态整钮看不见。
+        BearyPillButton.applyHalfHeightRadius(actionButton)
+        actionButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
         actionButton.layer.borderWidth = 1.5
         actionButton.layer.borderColor = BearyChristmasPalette.gold.cgColor
         actionButton.addTarget(self, action: #selector(actionTapped), for: .touchUpInside)
@@ -268,7 +272,6 @@ final class BearyChristmasActivityViewController: UIViewController {
             coinLabel.trailingAnchor.constraint(equalTo: coinPill.trailingAnchor, constant: -BearySpace.lg),
             collection.widthAnchor.constraint(equalTo: stack.widthAnchor),
             actionButton.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52),
             rules.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
     }
@@ -290,6 +293,11 @@ final class BearyChristmasActivityViewController: UIViewController {
         item.isAccessibilityElement = true
         collectionViews.append(item)
         return item
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        coinPill.layer.cornerRadius = min(coinPill.bounds.height, coinPill.bounds.width) / 2
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -630,7 +638,7 @@ final class BearyChristmasGiftBoxView: UIView {
         lid.addSubview(lidRibbon)
         let knot = UIView()
         knot.backgroundColor = BearyChristmasPalette.gold
-        knot.layer.cornerRadius = 999
+        knot.layer.cornerRadius = 22 / 2 // beary-lint: allow（22 圆半高，999 会裁空）
         knot.layer.borderWidth = 1.5
         knot.layer.borderColor = BearyColors.ink.cgColor
         knot.translatesAutoresizingMaskIntoConstraints = false

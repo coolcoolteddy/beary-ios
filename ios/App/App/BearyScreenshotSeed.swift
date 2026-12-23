@@ -49,6 +49,7 @@ enum BearyScreenshotPage: String {
     case settingsEditor
     case plantonboarding
     case people
+    case christmas
 }
 
 #if DEBUG

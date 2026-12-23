@@ -194,6 +194,18 @@ extension BearyChromeViewController {
         case .plantonboarding:
             let plant = BearyPlantOnboardingViewController(host: self)
             present(plant, animated: false)
+        case .christmas:
+            // 圣诞活动币 0 态（2026-12-23 真机按钮不可见复现态）：
+            // 预置已开 1 款、币 0、今日已给币，进页不再给币，
+            // 主钮应为禁用态「今日没有币了」且可见，关闭玻璃圆可点。
+            var state = BearyChristmasActivityLogic.State()
+            state.opened = ["jinglereindeer"]
+            state.coins = 0
+            if let t = BearyChristmasActivityStore.todayBeijing() {
+                state.grantedDays = [BearyBeijingDay.dayKey(year: t.year, month: t.month, day: t.day)]
+            }
+            BearyChristmasActivityStore.save(state)
+            presentScreenshotSubpage(BearyChristmasActivityViewController())
         }
     }
 
