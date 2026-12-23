@@ -1122,8 +1122,22 @@ extension BearyTimelineViewController {
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
     func applySyncedLocalTimeline(_ sorted: [Entry]) {
         let shownCount = max(timelineEntries.count, firstPageLimit)
+        let shown = Array(sorted.prefix(shownCount))
+        // 同步完成不等于数据变了（2026-12-23 性能）：无新篇的轮次
+        // 此前照样整表 reloadData＋layoutIfNeeded，同步密时首页反复
+        // 重排重绘、点按被落表抢主线程。显示行 id＋updatedAt 序列
+        // 与现表全等且已是 loaded 态时只更新 hasMore，不碰表。
+        let unchanged = timelineState == .loaded
+            && shown.count == timelineEntries.count
+            && zip(shown, timelineEntries).allSatisfy {
+                $0.id == $1.id && $0.updatedAt == $1.updatedAt
+            }
+        if unchanged {
+            timelineHasMore = sorted.count > timelineEntries.count
+            return
+        }
         let offset = tableView.contentOffset
-        timelineEntries = Array(sorted.prefix(shownCount))
+        timelineEntries = shown
         timelineHasMore = sorted.count > timelineEntries.count
         timelineState = .loaded
         timelinePageFailed = false
