@@ -268,4 +268,58 @@ final class BearyI18nCatalogTests: XCTestCase {
         XCTAssertTrue(stack.isEmpty, "Catalog 原文括号不平衡，扫描失效")
         XCTAssertTrue(duplicates.isEmpty, "Catalog 有重复 JSON key（解析器取舍不一致会假绿）：\(duplicates.joined(separator: ", "))")
     }
+
+    /// 界面去油左移硬检查（2026-12-23）：已删的 42 个死文案键
+    /// （旧引导付费残键含硬编码价格、反馈电量/型号、周日键等）
+    /// 不得复活；新死键靠审计逐键核后往此表加。
+    func testRemovedDeadKeysStayRemoved() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let removed: [String] = [
+            "feedback.battery_level",
+            "feedback.battery_state",
+            "feedback.battery_charging",
+            "feedback.battery_not_charging",
+            "feedback.battery_full",
+            "feedback.device_model",
+            "feedback.no_email_copied_text_only",
+            "timeline.weekday.mon",
+            "timeline.weekday.tue",
+            "timeline.weekday.wed",
+            "timeline.weekday.thu",
+            "timeline.weekday.fri",
+            "timeline.weekday.sat",
+            "timeline.weekday.sun",
+            "onboarding.plant.plus_card_title",
+            "onboarding.plant.plus_card_detail",
+            "onboarding.plant.plus_line",
+            "onboarding.plant.free_button",
+            "onboarding.plant.free_line",
+            "onboarding.plant.trial_button",
+            "onboarding.plant.title_fill",
+            "onboarding.plant.subtitle_fill",
+            "onboarding.plant.chip_today",
+            "onboarding.plant.chip_ate",
+            "onboarding.plant.chip_tired",
+            "onboarding.plant.meta_footnote",
+            "onboarding.plant.voice_format",
+            "onboarding.plant.page_format",
+            "onboarding.import.title",
+            "onboarding.import.subtitle",
+            "onboarding.import.button",
+            "onboarding.import.skip",
+            "onboarding.import.footnote",
+            "onboarding.import.contact_prefix",
+            "date.month_day",
+            "common.parallel_separator",
+            "composer.draft_box_unavailable_while_editing",
+            "composer.empty_prompt.accessibility_hint",
+            "profile.stats.this_month",
+            "profile.stats.total_characters",
+            "template.picker.preset_section",
+            "widget.stats.streak",
+        ]
+        let revived = removed.filter { strings[$0] != nil }
+        XCTAssertTrue(revived.isEmpty, "死文案键复活：\(revived.joined(separator: ", "))")
+    }
 }
