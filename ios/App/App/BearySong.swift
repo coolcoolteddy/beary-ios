@@ -1,5 +1,4 @@
 import AVFoundation
-import MusicKit
 import ShazamKit
 import UIKit
 
@@ -35,6 +34,23 @@ enum BearySongStore {
         dict[entryId] = song
         if let data = try? JSONEncoder().encode(dict) {
             UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+
+    private static let recentKey = "beary.song.recent.v1"
+
+    static func recent() -> [BearySong] {
+        guard let data = UserDefaults.standard.data(forKey: recentKey),
+              let list = try? JSONDecoder().decode([BearySong].self, from: data) else { return [] }
+        return list
+    }
+
+    static func recordRecent(_ song: BearySong) {
+        var list = recent().filter { $0.id != song.id }
+        list.insert(song, at: 0)
+        list = Array(list.prefix(20))
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: recentKey)
         }
     }
 
@@ -109,6 +125,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     private let searchBar = UISearchBar()
     private let listenButton = UIButton(type: .system)
     private var searchTask: Task<Void, Never>?
+    private let statusLabel = UILabel()
+    private let emptyView = BearyStateView()
     private var shazamSession: SHSession?
     private var audioEngine: AVAudioEngine?
 
@@ -133,9 +151,17 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         tableView.delegate = self
         tableView.backgroundColor = .clear
         tableView.translatesAutoresizingMaskIntoConstraints = false
+        statusLabel.font = BearyDynamicType.captionFont()
+        statusLabel.textColor = BearyColors.gray
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        emptyView.configure(kind: .empty, title: NSLocalizedString("song.empty_hint", comment: ""),
+                            subtitle: nil, iconName: "icon_music", actionTitle: nil)
+        emptyView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(searchBar)
         view.addSubview(listenButton)
+        view.addSubview(statusLabel)
         view.addSubview(tableView)
+        view.addSubview(emptyView)
         NSLayoutConstraint.activate([
             searchBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             searchBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -143,11 +169,19 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
             listenButton.topAnchor.constraint(equalTo: searchBar.bottomAnchor, constant: BearySpace.sm),
             listenButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             listenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            tableView.topAnchor.constraint(equalTo: listenButton.bottomAnchor),
+            statusLabel.topAnchor.constraint(equalTo: listenButton.bottomAnchor),
+            statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: BearySpace.xs),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            emptyView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyView.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
+            emptyView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
+            emptyView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
+        showRecent()
         BearySongPlayer.shared.onChange = { [weak self] in self?.tableView.reloadData() }
     }
 
@@ -158,25 +192,95 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 
     @objc private func close() { dismiss(animated: true) }
 
+    private func showRecent() {
+        songs = BearySongStore.recent()
+        statusLabel.text = songs.isEmpty ? nil : NSLocalizedString("song.recent", comment: "")
+        emptyView.isHidden = !songs.isEmpty
+        tableView.reloadData()
+    }
+
     func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         searchTask?.cancel()
         let term = searchText.trimmingCharacters(in: .whitespaces)
-        guard !term.isEmpty else { songs = []; tableView.reloadData(); return }
+        guard !term.isEmpty else { showRecent(); return }
+        emptyView.isHidden = true
         searchTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            _ = await MusicAuthorization.request()
-            var request = MusicCatalogSearchRequest(term: term, types: [Song.self])
-            request.limit = 20
-            guard let response = try? await request.response(), !Task.isCancelled else { return }
-            let found = response.songs.map { song in
-                BearySong(id: song.id.rawValue, title: song.title, artist: song.artistName,
-                          artworkURL: song.artwork?.url(width: 120, height: 120)?.absoluteString,
-                          previewURL: song.previewAssets?.first?.url?.absoluteString,
-                          appleMusicURL: song.url?.absoluteString)
+            do {
+                let found = try await Self.searchCatalog(term: term)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.songs = found
+                    self?.statusLabel.text = found.isEmpty
+                        ? NSLocalizedString("song.no_results", comment: "") : nil
+                    self?.tableView.reloadData()
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    self?.songs = []
+                    self?.statusLabel.text = NSLocalizedString("song.search_failed", comment: "")
+                    self?.tableView.reloadData()
+                }
             }
-            await MainActor.run { self?.songs = found; self?.tableView.reloadData() }
         }
+    }
+
+    /// 目录搜索走 iTunes Search 公开接口：不依赖 MusicKit App 服务/授权/订阅，
+    /// 返回封面、预览音频与 Apple Music 链接。country=CN 的 iTunes 目录恒为空，
+    /// 本地区无结果时按语言兜底到 TW/HK/US（实测 2026-12-23）。
+    private struct ITunesResponse: Decodable {
+        struct Item: Decodable {
+            var trackId: Int?
+            var trackName: String?
+            var artistName: String?
+            var artworkUrl100: String?
+            var previewUrl: String?
+            var trackViewUrl: String?
+        }
+        var results: [Item]
+    }
+
+    private static func searchCatalog(term: String) async throws -> [BearySong] {
+        var countries: [String] = []
+        if let region = Locale.current.region?.identifier { countries.append(region) }
+        if Locale.current.language.languageCode?.identifier == "zh" { countries += ["TW", "HK"] }
+        countries.append("US")
+        var seen = Set<String>()
+        countries = countries.filter { seen.insert($0).inserted }
+        var lastError: Error?
+        for country in countries {
+            var components = URLComponents(string: "https://itunes.apple.com/search")!
+            components.queryItems = [
+                URLQueryItem(name: "term", value: term),
+                URLQueryItem(name: "media", value: "music"),
+                URLQueryItem(name: "entity", value: "song"),
+                URLQueryItem(name: "country", value: country),
+                URLQueryItem(name: "limit", value: "20"),
+            ]
+            guard let url = components.url else { continue }
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url) // local-first: allow song search/artwork
+                if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                    throw URLError(.badServerResponse)
+                }
+                let decoded = try JSONDecoder().decode(ITunesResponse.self, from: data)
+                let found = decoded.results.compactMap { item -> BearySong? in
+                    guard let title = item.trackName else { return nil }
+                    return BearySong(id: item.trackId.map(String.init) ?? title, title: title,
+                                     artist: item.artistName ?? "",
+                                     artworkURL: item.artworkUrl100,
+                                     previewURL: item.previewUrl,
+                                     appleMusicURL: item.trackViewUrl)
+                }
+                if !found.isEmpty { return found }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError { throw lastError }
+        return []
     }
 
     // MARK: - ShazamKit 听歌
@@ -214,6 +318,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
                              appleMusicURL: item.appleMusicURL?.absoluteString)
         DispatchQueue.main.async { [weak self] in
             self?.stopListening()
+            self?.emptyView.isHidden = true
+            self?.statusLabel.text = nil
             self?.songs = [song]
             self?.tableView.reloadData()
         }
@@ -262,6 +368,7 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        BearySongStore.recordRecent(songs[indexPath.row])
         onPick?(songs[indexPath.row])
         dismiss(animated: true)
     }
