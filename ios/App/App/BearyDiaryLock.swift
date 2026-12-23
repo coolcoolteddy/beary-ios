@@ -441,8 +441,10 @@ enum BearyDiaryLock {
 /// 2026-12-17 三方打磨：大小三角分布、透明度大小负相关、词簇预排
 /// 等比落点、基线平滑起伏、图片区更疏更淡、呼吸去缩放。
 /// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
+/// 平时一道柔光斜扫过（约 4 秒一轮，扫到处点叠亮微放大），
+/// 点按时涟漪自触点扩散、点被径向推开回弹（2026-12-23 Li 定 B+C）；
 /// 离屏／退后台／低电量／减动效冻结为静态泡泡。
-final class BearyDiaryLockBlurView: UIView {
+final class BearyDiaryLockBlurView: UIView, UIGestureRecognizerDelegate {
 
     /// 区域种类：决定圆点排法（文字成簇／图片散布／小片更小更灰）。
     enum RegionKind: Equatable {
@@ -469,6 +471,14 @@ final class BearyDiaryLockBlurView: UIView {
     private final class RegionView: UIView {
         /// 泡泡分 3 组静态图层，错相位微呼吸（见类注释）。
         let dotLayers: [CALayer] = (0..<3).map { _ in CALayer() }
+        /// 柔光斜扫的高亮副本：与 dotLayers 共用同一批静态图
+        /// （不另占内存），整组被一道斜向柔光带 mask 住平移扫过，
+        /// 扫到处点叠亮；容器同步微放大，带内点看着胀一下。
+        private let highlightContainer = CALayer()
+        private let highlightLayers: [CALayer] = (0..<3).map { _ in CALayer() }
+        private let sweepMask = CAGradientLayer()
+        private var sweepSize: CGSize = .zero
+        private var rippleRings: [CAShapeLayer] = []
         var kind: RegionKind = .text
         var fractions: [CGFloat] = []
         var titleFirstRow = false
@@ -490,6 +500,25 @@ final class BearyDiaryLockBlurView: UIView {
                 layer.contentsGravity = .resize
                 self.layer.addSublayer(layer)
             }
+            highlightContainer.frame = bounds
+            highlightContainer.opacity = 0.9
+            for layer in highlightLayers {
+                layer.frame = bounds
+                layer.contentsGravity = .resize
+                highlightContainer.addSublayer(layer)
+            }
+            // 柔光带：横向透明→白→透明的渐变，整体斜置；
+            // 静止时停在区域外（负位），减动效下不留亮带。
+            sweepMask.colors = [UIColor.clear.cgColor,
+                                UIColor.white.withAlphaComponent(0.55).cgColor,
+                                UIColor.clear.cgColor]
+            sweepMask.locations = [0, 0.5, 1]
+            sweepMask.startPoint = CGPoint(x: 0, y: 0.5)
+            sweepMask.endPoint = CGPoint(x: 1, y: 0.5)
+            sweepMask.transform = CATransform3DMakeRotation(-0.32, 0, 0, 1)
+            sweepMask.position = CGPoint(x: -1000, y: 0)
+            highlightContainer.mask = sweepMask
+            self.layer.addSublayer(highlightContainer)
         }
 
         /// 微动：3 组圆点错相位呼吸（透明度 0.92↔1、微漂 ±0.5pt，
@@ -525,9 +554,108 @@ final class BearyDiaryLockBlurView: UIView {
                 move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 layer.add(move, forKey: "dotDrift")
             }
+            startSweep(phase: phase)
+        }
+
+        /// 柔光斜扫：约 4 秒一轮，前约 1.7 秒光带自左斜扫到右，
+        /// 其余时间停在区外歇着；高亮容器同步 1→1.02→1 微放大。
+        /// 只动 mask 的 position 与容器 transform，不重绘静态图。
+        private func startSweep(phase: TimeInterval) {
+            let size = bounds.size
+            guard size.width > 1, size.height > 1 else { return }
+            sweepSize = size
+            let band = max(90, size.width * 0.38)
+            sweepMask.bounds = CGRect(x: 0, y: 0, width: band,
+                                      height: size.height * 1.8)
+            sweepMask.position = CGPoint(x: -band, y: size.height / 2)
+            let begin = CACurrentMediaTime()
+                - phase.truncatingRemainder(dividingBy: 4)
+            let sweep = CAKeyframeAnimation(keyPath: "position.x")
+            sweep.values = [-band, size.width + band, size.width + band]
+            sweep.keyTimes = [0, 0.42, 1]
+            sweep.duration = 4
+            sweep.repeatCount = .infinity
+            sweep.beginTime = begin
+            sweep.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut),
+                                     CAMediaTimingFunction(name: .linear)]
+            sweepMask.add(sweep, forKey: "sweep")
+            let swell = CAKeyframeAnimation(keyPath: "transform.scale")
+            swell.values = [1, 1.02, 1, 1]
+            swell.keyTimes = [0, 0.21, 0.42, 1]
+            swell.duration = 4
+            swell.repeatCount = .infinity
+            swell.beginTime = begin
+            swell.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut),
+                                     CAMediaTimingFunction(name: .easeInEaseOut),
+                                     CAMediaTimingFunction(name: .linear)]
+            highlightContainer.add(swell, forKey: "sweepSwell")
+        }
+
+        /// 点按涟漪：光环自触点扩散淡出，整组点以触点为心
+        /// 径向推开再回弹；只动 transform／opacity，播完自清。
+        /// 触点可落在区域外（整卡同波），环被区域圆角裁住。
+        func playRipple(at point: CGPoint) {
+            guard bounds.width > 1, bounds.height > 1 else { return }
+            let ring = CAShapeLayer()
+            let radius: CGFloat = 20
+            ring.path = UIBezierPath(
+                ovalIn: CGRect(x: point.x - radius, y: point.y - radius,
+                               width: radius * 2, height: radius * 2)).cgPath
+            ring.fillColor = UIColor.clear.cgColor
+            ring.strokeColor = BearyColors.lockMaskInk(dark: dark ?? false)
+                .withAlphaComponent(0.32).cgColor
+            ring.lineWidth = 6
+            ring.opacity = 0
+            layer.addSublayer(ring)
+            rippleRings.append(ring)
+            let corners = [CGPoint(x: 0, y: 0), CGPoint(x: bounds.width, y: 0),
+                           CGPoint(x: 0, y: bounds.height),
+                           CGPoint(x: bounds.width, y: bounds.height)]
+            let reach = corners.map {
+                hypot($0.x - point.x, $0.y - point.y)
+            }.max() ?? radius
+            let expand = CABasicAnimation(keyPath: "transform.scale")
+            // 缩放以触点为心：图层锚点移到触点再扩。
+            ring.anchorPoint = CGPoint(x: point.x / bounds.width,
+                                       y: point.y / bounds.height)
+            ring.frame = bounds
+            expand.fromValue = 1
+            expand.toValue = max(1, reach / radius)
+            expand.duration = 0.65
+            expand.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.4
+            fade.toValue = 0
+            fade.duration = 0.65
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            ring.add(expand, forKey: "rippleExpand")
+            ring.add(fade, forKey: "rippleFade")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self, weak ring] in
+                ring?.removeFromSuperlayer()
+                if let ring { self?.rippleRings.removeAll { $0 === ring } }
+            }
+            var push = CATransform3DIdentity
+            push = CATransform3DTranslate(push, point.x, point.y, 0)
+            push = CATransform3DScale(push, 1.045, 1.045, 1)
+            push = CATransform3DTranslate(push, -point.x, -point.y, 0)
+            for layer in dotLayers + highlightLayers {
+                let bounce = CAKeyframeAnimation(keyPath: "transform")
+                bounce.values = [CATransform3DIdentity, push, CATransform3DIdentity]
+                bounce.keyTimes = [0, 0.35, 1]
+                bounce.duration = 0.65
+                bounce.timingFunctions = [CAMediaTimingFunction(name: .easeOut),
+                                          CAMediaTimingFunction(name: .easeInEaseOut)]
+                layer.add(bounce, forKey: "dotRipple")
+            }
         }
 
         func stopDrift() {
+            // 涟漪不随微动开关存续：离屏／复用即清环摘动画。
+            for ring in rippleRings { ring.removeFromSuperlayer() }
+            rippleRings = []
+            for layer in dotLayers + highlightLayers {
+                layer.removeAnimation(forKey: "dotRipple")
+            }
             guard drifting else { return }
             drifting = false
             for layer in dotLayers {
@@ -536,14 +664,23 @@ final class BearyDiaryLockBlurView: UIView {
                 layer.opacity = 1
                 layer.transform = CATransform3DIdentity
             }
+            sweepMask.removeAnimation(forKey: "sweep")
+            sweepMask.position = CGPoint(x: -1000, y: bounds.height / 2)
+            highlightContainer.removeAnimation(forKey: "sweepSwell")
+            highlightContainer.transform = CATransform3DIdentity
         }
 
         required init?(coder: NSCoder) { return nil }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            for layer in dotLayers { layer.frame = bounds }
+            for layer in dotLayers + highlightLayers { layer.frame = bounds }
+            highlightContainer.frame = bounds
             renderDotsIfNeeded()
+            // 尺寸变了光带行程要重算，微动中按原相位重启斜扫。
+            if drifting, sweepSize != bounds.size {
+                startSweep(phase: driftPhase)
+            }
         }
 
         func applyAppearance(dark: Bool) {
@@ -569,6 +706,8 @@ final class BearyDiaryLockBlurView: UIView {
             for (index, layer) in dotLayers.enumerated() {
                 layer.contents = images[index].cgImage
                 layer.contentsScale = images[index].scale
+                highlightLayers[index].contents = images[index].cgImage
+                highlightLayers[index].contentsScale = images[index].scale
             }
             // 重画后若在微动，动画挂在图层上不受 contents 影响，无须重起。
             _ = driftPhase
@@ -613,6 +752,60 @@ final class BearyDiaryLockBlurView: UIView {
         // 离屏 cell 被移出层级 window 变 nil，微动随之停；
         // 滚回屏上 window 恢复再起。只在可见卡上跑。
         refreshDrift()
+    }
+
+    /// 点按涟漪的手势：遮罩本身不吃触摸（点按要穿到 cell 走
+    /// 验锁／进详情），识别器挂在父视图上、与既有手势并行且
+    /// 不取消触摸，只旁听点按位置播涟漪，不改原有点按去向。
+    private var tapRecognizer: UITapGestureRecognizer?
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        if tapRecognizer?.view !== superview {
+            if let tapRecognizer, let host = tapRecognizer.view {
+                host.removeGestureRecognizer(tapRecognizer)
+            }
+            tapRecognizer = nil
+            if let superview {
+                let tap = UITapGestureRecognizer(
+                    target: self, action: #selector(rippleTapped(_:)))
+                tap.cancelsTouchesInView = false
+                tap.delegate = self
+                superview.addGestureRecognizer(tap)
+                tapRecognizer = tap
+            }
+        }
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool { true }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldReceive touch: UITouch
+    ) -> Bool {
+        // 只旁听落在遮罩范围内的点按；按钮等控件上的点按不播。
+        guard lockedState == true, !isHidden, window != nil,
+              !UIAccessibility.isReduceMotionEnabled, !dissolving else {
+            return false
+        }
+        var view = touch.view
+        while let current = view {
+            if current is UIControl { return false }
+            view = current.superview
+        }
+        return bounds.contains(touch.location(in: self))
+    }
+
+    @objc private func rippleTapped(_ tap: UITapGestureRecognizer) {
+        guard lockedState == true, !isHidden, window != nil,
+              !UIAccessibility.isReduceMotionEnabled, !dissolving else { return }
+        let point = tap.location(in: self)
+        for region in regionViews where !region.isHidden {
+            region.playRipple(at: convert(point, to: region))
+        }
     }
 
     /// 微动启停总闸：上屏＋上锁可见＋非减动效＋非低电量
