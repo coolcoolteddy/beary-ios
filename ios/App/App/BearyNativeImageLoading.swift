@@ -1191,6 +1191,18 @@ final class BearyImageLoader {
         return true
     }
 
+    /// 本机是否已有这张图的字节（本地媒体缓存／本人持久库／图片磁盘缓存）：
+    /// 有字节时模糊到清晰不用先取 32px 小图，直接解完整图（2026-12-23
+    /// 时间线糊图：小图先到、完整图交付被竞态吞掉后永久停在模糊态）。
+    func hasLocalImageBytes(url: URL) -> Bool {
+        if let key = BearyCloudKitSync.contentHashKey(forImageURL: url),
+           BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return true }
+        if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return true }
+        if let file = diskFileURL(for: url, bucket: currentAccountId),
+           FileManager.default.fileExists(atPath: file.path) { return true }
+        return false
+    }
+
     /// 日记图是否只用 480px 缩略图（2026-12-21 首页糊根因）：
     /// 降档只为省流量——本机已有原图字节（本地内容哈希／本人
     /// 持久库／磁盘缓存）时不降，按槽宽下采样原图；蜂窝本身
@@ -1728,18 +1740,23 @@ final class BearyImageLoader {
             entry.rawKey = rawKey
             entry.rawId = rawId
         }
-        startRawLoad(attempt: 0)
+        // 先插表再订原始字节（2026-12-23 时间线糊图根因）：旧序先
+        // startRawLoad 后插表，原始字节若在插表前回包（同 URL 其他尺寸
+        // 已在途、本地读极快、主线程正忙于同步整表刷新时都可能），回包
+        // 的 live 核对见 inFlight 里还没有本记录，直接丢弃交付；随后插进
+        // 表的是一条永远等不到回包的死记录，之后同键加载全挂到它上面
+        // 一起等，时间线停在 32px 模糊小图、详情换个下采样宽却正常。
+        // 先插表后回包核对必过；插表与订原始字节之间被取消时 rawKey
+        // 尚为 nil，原始订阅成孤儿、回包见记录已摘表即退出，无害。
         inFlightLock.lock()
         if let existing = inFlight[key] {
-            // 插表竞态：已有后来者先插表，本次的尺寸记录直接丢弃（订阅挂到
-            // 已有的记录上；本次的原始订阅成孤儿，其完成回调见 inFlight 已
-            // 不是本记录即退出，不解码、不交付，随原始加载完成即摘除）。
             existing.subscribers.append((id: subscriberId, completion: completion))
             inFlightLock.unlock()
             return proxy
         }
         inFlight[key] = entry
         inFlightLock.unlock()
+        startRawLoad(attempt: 0)
         return proxy
     }
 }
