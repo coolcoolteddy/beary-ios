@@ -2137,3 +2137,241 @@ private final class DashedVerticalLineView: UIView {
         lineLayer.strokeColor = BearyColors.divider.cgColor
     }
 }
+
+#if DEBUG
+// 付费墙五版原生预览（2026-12-23 Li 定：用原生界面渲染选版）。
+// 只进 DEBUG、只经截图种子路由打开，生产无入口；价格为预览定版
+// ¥9/月、¥48/年、¥98 一次付清，未改商店价格与现行 Plus 页。
+final class BearyPaywallPreviewViewController: UIViewController {
+    enum Variant { case a, b, c, d, e }
+    private let variant: Variant
+    init(variant: Variant) { self.variant = variant; super.init(nibName: nil, bundle: nil) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func label(_ text: String, _ size: CGFloat, _ weight: UIFont.Weight = .regular,
+                       color: UIColor = BearyColors.ink, align: NSTextAlignment = .left,
+                       serif: Bool = false) -> UILabel {
+        let l = UILabel()
+        l.text = text; l.textColor = color; l.textAlignment = align; l.numberOfLines = 0
+        if serif, let d = UIFont.systemFont(ofSize: size, weight: weight).fontDescriptor.withDesign(.serif) {
+            l.font = UIFont(descriptor: d, size: size)
+        } else { l.font = .systemFont(ofSize: size, weight: weight) }
+        return l
+    }
+    private func stack(_ views: [UIView], axis: NSLayoutConstraint.Axis = .vertical,
+                       spacing: CGFloat = 12, align: UIStackView.Alignment = .fill) -> UIStackView {
+        let s = UIStackView(arrangedSubviews: views)
+        s.axis = axis; s.spacing = spacing; s.alignment = align
+        return s
+    }
+    private func card(_ content: UIView, bg: UIColor, radius: CGFloat = 16,
+                      border: UIColor? = nil, borderWidth: CGFloat = 0) -> UIView {
+        let v = UIView(); v.backgroundColor = bg; v.layer.cornerRadius = radius
+        if let border { v.layer.borderColor = border.cgColor; v.layer.borderWidth = borderWidth }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        v.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: v.topAnchor, constant: 14),
+            content.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -14),
+            content.leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: 16),
+            content.trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -16)])
+        return v
+    }
+    private func priceCard(_ name: String, _ price: String, _ sub: String,
+                           highlighted: Bool, dark: Bool = false) -> UIView {
+        let ink = dark ? UIColor.white : BearyColors.ink
+        let subColor = dark ? UIColor(white: 1, alpha: 0.65) : BearyColors.gray
+        let inner = stack([label(name, 13, .semibold, color: highlighted ? BearyColors.deepOrangeText : subColor),
+                           label(price, 22, .bold, color: ink),
+                           label(sub, 12, color: subColor)], spacing: 4)
+        return card(inner, bg: dark ? UIColor(white: 0.13, alpha: 1) : BearyColors.surface1,
+                    border: highlighted ? BearyColors.orange : nil, borderWidth: highlighted ? 2 : 0)
+    }
+    private func priceRow(dark: Bool = false) -> UIStackView {
+        let row = stack([priceCard("月付", "¥9", "每月", highlighted: false, dark: dark),
+                         priceCard("年付 · 主推", "¥48", "约 ¥4/月", highlighted: true, dark: dark),
+                         priceCard("一次付清", "¥98", "永久", highlighted: false, dark: dark)],
+                        axis: .horizontal, spacing: 10)
+        row.distribution = .fillEqually
+        return row
+    }
+    private func cta(_ title: String = "免费试 7 天", bg: UIColor = BearyColors.orange,
+                     fg: UIColor = .black) -> UIButton {
+        let b = UIButton(type: .system)
+        b.setTitle(title, for: .normal); b.setTitleColor(fg, for: .normal)
+        b.titleLabel?.font = .systemFont(ofSize: 17, weight: .bold)
+        b.backgroundColor = bg; b.layer.cornerRadius = 28
+        b.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        return b
+    }
+    private func header(dark: Bool = false) -> UIStackView {
+        let close = UIButton(type: .system)
+        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 20), for: .normal)
+        close.tintColor = dark ? .white : BearyColors.gray
+        close.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        close.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        let restore = label("恢复购买", 14, color: dark ? UIColor(white: 1, alpha: 0.8) : BearyColors.gray, align: .right)
+        return stack([close, restore], axis: .horizontal, spacing: 8, align: .center)
+    }
+    private func mascot(_ name: String, height: CGFloat) -> UIImageView {
+        let iv = UIImageView(image: UIImage(named: name))
+        iv.contentMode = .scaleAspectFit
+        iv.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return iv
+    }
+    private func footnote(dark: Bool = false) -> UILabel {
+        label("随时取消 · 订阅到期后，已有日记仍保留在本机。", 12,
+              color: dark ? UIColor(white: 1, alpha: 0.6) : BearyColors.gray, align: .center)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let body: UIStackView
+        switch variant {
+        case .a: body = buildA()
+        case .b: body = buildB()
+        case .c: body = buildC()
+        case .d: body = buildD()
+        case .e: body = buildE()
+        }
+        body.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(body)
+        NSLayoutConstraint.activate([
+            body.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            body.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            body.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+            body.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -16)])
+    }
+
+    // A Duolingo 时间线：竖线三节点讲清试用扣费
+    private func buildA() -> UIStackView {
+        view.backgroundColor = BearyColors.bg
+        func node(_ day: String, _ title: String, _ sub: String, filled: Bool) -> UIStackView {
+            let dot = UIView()
+            dot.backgroundColor = filled ? BearyColors.orange : BearyColors.surface2
+            dot.layer.cornerRadius = 11
+            dot.widthAnchor.constraint(equalToConstant: 22).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            let texts = stack([label(day, 12, .semibold, color: BearyColors.deepOrangeText),
+                               label(title, 17, .bold), label(sub, 14, color: BearyColors.gray)], spacing: 2)
+            return stack([dot, texts], axis: .horizontal, spacing: 14, align: .top)
+        }
+        let timeline = stack([
+            node("今天", "免费开通 Plus", "原图、长视频、更多日记本全解锁", filled: true),
+            node("第 5 天", "提前提醒你", "不想续费，随时取消", filled: false),
+            node("第 7 天", "¥48 / 年", "约 ¥4/月，取消后日记都在", filled: false)], spacing: 22)
+        return stack([header(),
+                      label("先免费试 7 天", 30, .bold),
+                      label("扣费前会提醒，不悄悄扣钱。", 16, color: BearyColors.gray),
+                      timeline, priceRow(), cta(), footnote()], spacing: 20)
+    }
+
+    // B Headspace 大图：橙渐变全屏＋坐姿大图＋白卡价格
+    private func buildB() -> UIStackView {
+        let grad = CAGradientLayer()
+        grad.colors = [UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 1).cgColor,
+                       UIColor(red: 1, green: 0.85, blue: 0.62, alpha: 1).cgColor]
+        grad.frame = view.bounds; grad.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        view.layer.insertSublayer(grad, at: 0)
+        let prices = card(priceRow(), bg: .white, radius: 20)
+        return stack([header(dark: true),
+                      label("把日子留在这里", 32, .bold, align: .center, serif: true),
+                      label("开通 Plus，写日记更尽兴", 16, color: UIColor(white: 0, alpha: 0.6), align: .center),
+                      mascot("mascot_sit", height: 230),
+                      prices,
+                      cta(bg: .black, fg: .white), footnote()], spacing: 18)
+    }
+
+    // C CalAI 扫描：黑底取景框＋2×2 数据卡
+    private func buildC() -> UIStackView {
+        view.backgroundColor = .black
+        let frame = UIView()
+        frame.layer.borderColor = BearyColors.orange.cgColor; frame.layer.borderWidth = 2
+        frame.layer.cornerRadius = 24
+        let bear = mascot("mascot_stand", height: 210)
+        bear.translatesAutoresizingMaskIntoConstraints = false
+        frame.addSubview(bear)
+        NSLayoutConstraint.activate([
+            bear.centerXAnchor.constraint(equalTo: frame.centerXAnchor),
+            bear.centerYAnchor.constraint(equalTo: frame.centerYAnchor),
+            frame.heightAnchor.constraint(equalToConstant: 250)])
+        func stat(_ big: String, _ small: String) -> UIView {
+            card(stack([label(big, 20, .bold, color: .white),
+                        label(small, 12, color: UIColor(white: 1, alpha: 0.6))], spacing: 2),
+                 bg: UIColor(white: 0.13, alpha: 1))
+        }
+        let grid = stack([stack([stat("原图", "HDR 不压缩"), stat("长视频", "不限时长")], axis: .horizontal, spacing: 10),
+                          stack([stat("90 天", "回收站保留"), stat("更多本", "日记本不限")], axis: .horizontal, spacing: 10)], spacing: 10)
+        grid.arrangedSubviews.forEach { ($0 as? UIStackView)?.distribution = .fillEqually }
+        return stack([header(dark: true),
+                      label("扫一扫，你的日记", 28, .bold, color: .white, align: .center),
+                      frame, grid, priceRow(dark: true), cta(), footnote(dark: true)], spacing: 16)
+    }
+
+    // D Strava 数据：大数字＋柱状图＋黑年付卡
+    private func buildD() -> UIStackView {
+        view.backgroundColor = BearyColors.bg
+        func bigNum(_ num: String, _ unit: String) -> UIStackView {
+            stack([label(num, 44, .bold), label(unit, 14, color: BearyColors.gray)], spacing: 2)
+        }
+        let nums = stack([bigNum("128", "连续天数"), bigNum("342", "篇日记"), bigNum("1,204", "张照片")],
+                         axis: .horizontal, spacing: 16)
+        nums.distribution = .fillEqually
+        let bars = UIStackView()
+        bars.axis = .horizontal; bars.spacing = 10; bars.alignment = .bottom; bars.distribution = .fillEqually
+        for h in [36.0, 58, 44, 82, 66, 104, 92] {
+            let bar = UIView(); bar.backgroundColor = BearyColors.orange; bar.layer.cornerRadius = 6
+            bar.heightAnchor.constraint(equalToConstant: h).isActive = true
+            bars.addArrangedSubview(bar)
+        }
+        bars.heightAnchor.constraint(equalToConstant: 110).isActive = true
+        let annual = card(stack([label("年付 · 主推", 13, .semibold, color: BearyColors.orange),
+                                 label("¥48 / 年", 28, .bold, color: .white),
+                                 label("约 ¥4/月 · 先免费试 7 天", 13, color: UIColor(white: 1, alpha: 0.65))], spacing: 4),
+                          bg: .black, radius: 18)
+        let others = stack([label("月付 ¥9", 15, .semibold, align: .center),
+                            label("一次付清 ¥98", 15, .semibold, align: .center)], axis: .horizontal, spacing: 10)
+        others.distribution = .fillEqually
+        return stack([header(),
+                      label("你的坚持，值得留住", 28, .bold),
+                      nums, bars,
+                      label("最近 7 天", 12, color: BearyColors.gray, align: .center),
+                      annual, others, cta(), footnote()], spacing: 18)
+    }
+
+    // E Flo 月历：圆点网格＋免费对比表
+    private func buildE() -> UIStackView {
+        view.backgroundColor = UIColor(red: 1, green: 0.965, blue: 0.93, alpha: 1)
+        let grid = UIStackView(); grid.axis = .vertical; grid.spacing = 10
+        for row in 0..<5 {
+            let r = UIStackView(); r.axis = .horizontal; r.spacing = 10; r.distribution = .fillEqually
+            for col in 0..<7 {
+                let dot = UIView()
+                let idx = row * 7 + col
+                dot.backgroundColor = idx % 3 == 0 ? BearyColors.orange
+                    : (idx % 3 == 1 ? UIColor(red: 1, green: 0.8, blue: 0.6, alpha: 1)
+                       : UIColor(white: 0.9, alpha: 1))
+                dot.layer.cornerRadius = 15
+                dot.heightAnchor.constraint(equalToConstant: 30).isActive = true
+                r.addArrangedSubview(dot)
+            }
+            grid.addArrangedSubview(r)
+        }
+        func compareRow(_ name: String, _ free: String, _ plus: String) -> UIStackView {
+            let row = stack([label(name, 15), label(free, 15, color: BearyColors.gray, align: .center),
+                             label(plus, 15, .bold, color: BearyColors.deepOrangeText, align: .center)],
+                            axis: .horizontal, spacing: 8)
+            row.distribution = .fillEqually
+            return row
+        }
+        let table = card(stack([compareRow("", "免费", "Plus"),
+                                compareRow("视频", "60 秒", "不限"),
+                                compareRow("回收站", "30 天", "90 天"),
+                                compareRow("日记本", "2 本", "更多")], spacing: 12),
+                         bg: .white, radius: 18)
+        return stack([header(),
+                      label("每一天，都算数", 28, .bold, serif: true),
+                      grid, table, priceRow(), cta(), footnote()], spacing: 18)
+    }
+}
+#endif

@@ -194,6 +194,12 @@ extension BearyChromeViewController {
         case .plantonboarding:
             let plant = BearyPlantOnboardingViewController(host: self)
             present(plant, animated: false)
+        case .paywallA, .paywallB, .paywallC, .paywallD, .paywallE:
+            let variant: BearyPaywallPreviewViewController.Variant =
+                page == .paywallA ? .a : page == .paywallB ? .b : page == .paywallC ? .c : page == .paywallD ? .d : .e
+            let vc = BearyPaywallPreviewViewController(variant: variant)
+            vc.modalPresentationStyle = .fullScreen
+            present(vc, animated: false)
         }
     }
 
