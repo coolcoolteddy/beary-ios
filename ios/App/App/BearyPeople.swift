@@ -341,7 +341,10 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         reload()
     }
 
-    private func reload() {
+    /// 只刷数据与表格，不触发扫描。扫描完成回调只能调它：
+    /// scanIfEnabled 在认人关/扫描中/无待扫时同步回调 completion，
+    /// 回调若再调 reload 会 reload→scan→completion→reload 无限递归栈溢出（154 真机闪退）。
+    private func refresh() {
         entries = BearyPeopleStore.visibleEntries()
         people = BearyPeopleStore.people().sorted { a, b in
             let la = BearyPeopleStore.mentions(of: a, in: entries).first?.createdAt ?? a.createdAt
@@ -350,7 +353,11 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         }
         unnamed = BearyPeopleStore.groups().filter { $0.personId == nil && !$0.ignored }
         tableView.reloadData()
-        BearyFaceScanner.scanIfEnabled(entries: entries) { [weak self] in self?.reload() }
+    }
+
+    private func reload() {
+        refresh()
+        BearyFaceScanner.scanIfEnabled(entries: entries) { [weak self] in self?.refresh() }
     }
 
     @objc private func addPersonTapped() {
