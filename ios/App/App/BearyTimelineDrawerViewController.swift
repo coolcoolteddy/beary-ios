@@ -246,6 +246,11 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleSyncDidComplete(_:)),
             name: .bearySyncDidComplete, object: nil)
+        // 清除本机数据：不分账号，抽屉关着也重算篇数/书目，
+        // 打开即空态不闪旧数。
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(handleLocalDataDidClear),
+            name: .bearyLocalDataDidClear, object: nil)
         // 暂停 scrub 的 effect 动画会被系统在进后台时丢弃，旧 animator
         // 写 fraction 不再驱动画面：进后台主动失效，回前台按 pending 重建。
         NotificationCenter.default.addObserver(
@@ -307,6 +312,10 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         } else {
             invalidateBlurAnimator()
         }
+    }
+
+    @objc private func handleLocalDataDidClear() {
+        reloadContent()
     }
 
     @objc private func handleSyncDidComplete(_ note: Notification) {

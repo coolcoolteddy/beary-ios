@@ -1072,6 +1072,17 @@ extension BearyTimelineViewController {
     /// 同步完成自动刷新：只认当前账号（游客为哨兵 -1）的广播，日记腿
     /// 失败时盘上无新数据跳过。正在滚动中先挂起，停稳
     /// 后由 consumePendingSyncRefreshIfNeeded 消费，不打扰滚动。
+    /// 清除本机数据后：内存日缓存/月历/筛选全失效，整表重拉到
+    /// 空态，不留旧日记挂屏（2026-12-23 真机：清后要退 App
+    /// 重进才消失）。reloadTimeline 自带模型重置与首拉。
+    @objc func handleLocalDataDidClear() {
+        pendingSyncRefresh = false
+        clearDayCacheForAccountChange()
+        reloadTimeline()
+        refreshWelcomeBackCard()
+        refreshGuestBackupCard()
+    }
+
     @objc func handleSyncDidComplete(_ note: Notification) {
         let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
         guard note.userInfo?["accountId"] as? Int == effectiveAccountId,

@@ -729,6 +729,9 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
+        // 清除本机数据：专用广播清内存缓存并重拉空态（同步广播带
+        // 单桶号会被真号守卫丢弃，见 bearyLocalDataDidClear）。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
         // 游客备份卡：在同步页开了 iCloud 后关页不走 viewWillAppear，
         // 靠同步状态发布重评估收卡（判定前置检查便宜，不读盘）。
         NotificationCenter.default.addObserver(self, selector: #selector(refreshGuestBackupCard), name: .bearySyncStateDidPublish, object: nil)
