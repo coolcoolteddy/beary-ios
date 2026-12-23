@@ -802,6 +802,7 @@ extension BearyTimelineViewController {
     /// 当日格子同语义（见未决风险）。
     func goToToday() {
         guard let today = BearyBeijingDay.todayComponents(timeZone: .current) else { return }
+        calendarCard.prepareReturnToToday()
         pendingStepFollow = false
         calendarAnchor = (year: today.year, month: today.month, day: today.day)
         calendarDisplayedMonth = (year: today.year, month: today.month)

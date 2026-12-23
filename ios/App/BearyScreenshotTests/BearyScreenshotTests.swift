@@ -512,6 +512,41 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "01-timeline")
     }
 
+    /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动统计。
+    /// 离线种子只有今天与邻近旧日；碰上周/月边界没有同月可点旧日时跳过。
+    func test66CalendarTodayStableHeader() throws {
+        let app = launch(page: "timeline", seeded: true, dark: true)
+        waitFor(app, textContaining(app, "截图测试·时间线"), name: "66-calendar-today", timeout: 60)
+        let today = app.buttons["calendar.returnToday"]
+        if today.exists && today.isHittable {
+            today.tap()
+        }
+        let stats = app.staticTexts["calendar.monthStats"]
+        waitFor(app, stats, name: "66-calendar-stats", timeout: 30)
+        let days = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "calendar.day."))
+        guard let selected = days.allElementsBoundByIndex.first(where: { $0.isSelected }) else {
+            throw XCTSkip("种子未建立今天选中态")
+        }
+        let monthPrefix = String(selected.identifier.prefix("calendar.day.".count + 7))
+        guard let past = days.allElementsBoundByIndex.first(where: {
+            $0.identifier.hasPrefix(monthPrefix) && $0.identifier < selected.identifier && $0.isEnabled && $0.isHittable
+        }) else {
+            throw XCTSkip("同周同月内没有可点的旧日种子")
+        }
+        let originalX = stats.frame.minX
+        past.tap()
+        waitForHittable(app, today, name: "66-calendar-return-button", timeout: 10)
+        XCTAssertEqual(stats.frame.minX, originalX, accuracy: 1, "显示今天按钮不能移动月统计")
+        XCTAssertTrue(past.isSelected)
+        capture(app, name: "66-calendar-away")
+        today.tap()
+        let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: today)
+        XCTAssertEqual(XCTWaiter().wait(for: [hidden], timeout: 10), .completed)
+        XCTAssertEqual(stats.frame.minX, originalX, accuracy: 1, "隐藏今天按钮不能移动月统计")
+        XCTAssertTrue(selected.isSelected)
+        capture(app, name: "66-calendar-today")
+    }
+
     func test40TimelineDrawer() {
         // 时间线抽屉（负一屏，#3080 合入）：顶栏菜单钮（读屏「菜单」）或
         // 左边缘右滑打开，面板标题「整理」，里面是空的。

@@ -829,19 +829,20 @@ extension BearyTimelineViewController {
         if calendarCard.setLoadFailed(!failedUncached.isEmpty || !failedStale.isEmpty, text: failedText) {
             refreshHeaderHeight()
         }
-        var parts: [String] = []
-        // 2026-12-06 本地优先收窄：篇数统计行不再分私密／公开（全部日记
-        // 均为私密，timeline.stats.summary 的「公开 %d」恒为 0、已过期）；
-        // 总篇数显示待后续 xcstrings 支补一个「共 %d 篇」单 key 再恢复，
-        // 本支先去掉整段计数。2026-12-09 留灯：连续天数也不再报，只留本月篇数。
+        // 标题紧邻月份时只显示紧凑篇数；读屏仍报完整“本月共 X 篇”。
+        // 没有可用数据时继续隐藏计数，不把未知态当成 0。
+        var text = ""
+        var accessibilityText: String?
         let anyVisibleFailed = visibleKeys.contains { calendarFailed.contains($0) && calendarCache[$0] == nil }
         if !anyVisibleFailed, let primaryKey = primaryStatsMonthKey(), let data = calendarCache[primaryKey] {
             let monthTotal = data.monthTotal ?? 0
-            parts.append(NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total", comment: "") as NSString, monthTotal) as String)
+            text = NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total_compact", comment: "") as NSString, monthTotal) as String
+            accessibilityText = NSString.localizedStringWithFormat(NSLocalizedString("timeline.stats.month_total", comment: "") as NSString, monthTotal) as String
         }
-        let text = parts.joined(separator: " · ")
         guard text != lastStatsLineSignature else { return }
         lastStatsLineSignature = text
+        calendarCard.statsLabel.accessibilityLabel = accessibilityText
+        calendarCard.statsLabel.isAccessibilityElement = accessibilityText != nil
         setLabelTextFaded(calendarCard.statsLabel, text)
     }
 
