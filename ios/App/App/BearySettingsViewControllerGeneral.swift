@@ -36,11 +36,15 @@ extension BearySettingsViewController {
         languageRowButton = languageButton
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
         // 图标走其余行同款 makeRow(iconName:)（icon_volume，手绘包现有款）。
-        let soundSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:))).row
+        let soundSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.sound.title", comment: ""), detail: nil, isOn: BearySoundPlayer.isEnabled, iconName: "icon_volume", target: self, action: #selector(soundSwitchValueChanged(_:)))
+        soundToggle = soundSwitch.toggle
+        let soundSwitchRow = soundSwitch.row
         // 2026-12-13 Li 定：振动开关与音效同组（默认开，关后全部触感反馈停，
         // 见 BearyHaptics 门控）。官方手绘包无振动图标，2026-12-14 Li 指出行缺图标，
         // 按手绘包笔触自绘 icon_haptics（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
-        let hapticsSwitchRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics", target: self, action: #selector(hapticsSwitchValueChanged(_:))).row
+        let hapticsSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics", target: self, action: #selector(hapticsSwitchValueChanged(_:)))
+        hapticsToggle = hapticsSwitch.toggle
+        let hapticsSwitchRow = hapticsSwitch.row
         // 通知行：点进通知子页（写日记提醒、那年今日、
         // 回收站到期三个开关＋通知权限未开启提示）。
         // 图标用官方包的 bell（铃铛）。
@@ -103,14 +107,78 @@ extension BearySettingsViewController {
         rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row)
         // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
         // 时间线飘一次；无现成图标不硬凑（图标须先与现有对过再定）。
-        let festivalFallRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, target: self, action: #selector(festivalFallSwitchChanged(_:))).row
-        rows.append(festivalFallRow)
+        let festivalFallSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, target: self, action: #selector(festivalFallSwitchChanged(_:)))
+        festivalFallToggle = festivalFallSwitch.toggle
+        rows.append(festivalFallSwitch.row)
+        // 恢复默认（D9 增量）：个性化卡末行，也能搜到；只覆盖
+        // 个性化／通用一组，确认后才动（见 restoreDefaultsTapped）。
+        rows.append(makeRestoreDefaultsRow())
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.personalize.title", comment: ""), rows: rows)
         personalizeWrap.addArrangedSubview(group.card)
     }
 
     @objc func festivalFallSwitchChanged(_ sender: UISwitch) {
         BearyFestivalFallSettings.setEnabled(sender.isOn)
+    }
+
+    // MARK: - 恢复默认（D9 增量，只覆盖个性化／通用一组）
+
+    /// 个性化卡末行入口：不借 icon_refresh（它在设置页表同步，借来
+    /// 会撞义），与清除本机数据行同口径无图标。
+    func makeRestoreDefaultsRow() -> UIView {
+        let content = makeRow(title: NSLocalizedString("settings.restore_defaults.title", comment: ""), showChevron: true)
+        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.restore_defaults.title", comment: ""), target: self, action: #selector(restoreDefaultsTapped))
+        return makeSettingsTappableRow(content: content, button: button)
+    }
+
+    @objc func restoreDefaultsTapped() {
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.restore_defaults.title", comment: ""), message: NSLocalizedString("settings.restore_defaults.message", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.restore_defaults.action", comment: ""), style: .default, handler: { [weak self] in
+                self?.performRestoreDefaults()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil),
+        ])
+    }
+
+    /// 只动个性化／通用：主题跟随系统、桌面图标默认（圣诞期回戴帽
+    /// 默认）、图片排版横列、节日飘落开；通知三项回默认（写日记
+    /// 提醒与回收站到期开、那年今日关，与设置同步默认值同口径）、
+    /// 音效开、振动开、语言跟随系统。账号／同步／隐私／数据一律
+    /// 不碰。原行开关与桌面图标选中态就地刷新，不重建卡；语言
+    /// 切换会重建根界面，放最后做。
+    private func performRestoreDefaults() {
+        BearyTheme.apply(mode: "system", window: view.window)
+        BearyImageLayout.setCurrent(.row)
+        BearyFestivalFallSettings.setEnabled(true)
+        festivalFallToggle?.setOn(true, animated: false)
+        if let alternate = UIApplication.shared.alternateIconName,
+           alternate != BearyChristmasHat.alternateIconName {
+            let targetName = BearyChristmasHat.isChristmasPeriod
+                ? BearyChristmasHat.alternateIconName
+                : nil
+            UIApplication.shared.setAlternateIconName(targetName) { [weak self] error in
+                guard error == nil, let self else { return }
+                BearyChristmasHat.noteManualIconSelection()
+                if let first = self.appIconButtons.first {
+                    self.refreshAppIconSelection(from: first)
+                }
+            }
+        }
+        BearyLocalNotifications.shared.setEnabled(true, for: .dailyReminder)
+        BearyLocalNotifications.shared.setEnabled(false, for: .pastDay)
+        BearyLocalNotifications.shared.setEnabled(true, for: .trashExpiry)
+        BearySoundPlayer.setEnabled(true)
+        soundToggle?.setOn(true, animated: false)
+        BearyHaptics.setEnabled(true)
+        hapticsToggle?.setOn(true, animated: false)
+        refreshPersonalizeRowDetails()
+        refreshGeneralRowDetails()
+        refreshSettingsSearchRecent()
+        if BearyAppLanguage.mode != .system {
+            BearyAppLanguage.setMode(.system)
+            return
+        }
+        BearyToast.show(in: view, message: NSLocalizedString("settings.restore_defaults.done", comment: ""))
     }
 
     /// 自定义图标款式表：alternateName 为 nil 即默认官方图标；

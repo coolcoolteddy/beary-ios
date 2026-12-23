@@ -137,6 +137,15 @@ final class BearySettingsViewController: UIViewController {
     let settingsSearchResultsStack = UIStackView()
     var settingsSearchMatchedActions: [Selector?] = []
     var settingsSearchMatchedScrollTargets: [UIView?] = []
+    /// 最近改动一行（D9 增量）：搜索框下只显设置同步记账里最近
+    /// 改的一项，点按直达；从未改过整行不显（见 Layout 刷新）。
+    let settingsSearchRecentStack = UIStackView()
+    var settingsSearchRecentAction: Selector?
+    var settingsSearchRecentScrollTarget: UIView?
+    /// 恢复默认就地刷新原行开关（D9 增量，build 时赋值）。
+    var soundToggle: UISwitch?
+    var hapticsToggle: UISwitch?
+    var festivalFallToggle: UISwitch?
     /// 搜索默认藏起（2026-12-22 Li 定）：初始偏移把搜索框推到
     /// 视口上方，下拉才露出；hiddenOffset 为 Plus 卡贴顶时的偏移，
     /// 松手吸附用。只在首次布局应用一次，子页返回不重置。
@@ -270,6 +279,7 @@ final class BearySettingsViewController: UIViewController {
         refreshGeneralRowDetails()
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
+        refreshSettingsSearchRecent()
         // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
         // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不
         // 重发，刚买完（门已 Plus、详情还没到期日）照常 force。

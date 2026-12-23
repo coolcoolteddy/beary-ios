@@ -240,6 +240,12 @@ extension BearySettingsViewController {
 
         contentStack.addArrangedSubview(loadingView)
         contentStack.addArrangedSubview(makeSettingsSearchBar())
+        settingsSearchRecentStack.translatesAutoresizingMaskIntoConstraints = false
+        settingsSearchRecentStack.axis = .vertical
+        settingsSearchRecentStack.spacing = BearySpace.sm
+        settingsSearchRecentStack.alignment = .fill
+        settingsSearchRecentStack.isHidden = true
+        contentStack.addArrangedSubview(settingsSearchRecentStack)
         settingsSearchResultsStack.translatesAutoresizingMaskIntoConstraints = false
         settingsSearchResultsStack.axis = .vertical
         settingsSearchResultsStack.spacing = BearySpace.xxl
@@ -554,24 +560,42 @@ extension BearySettingsViewController {
         let keywordKeys: [String]
         let action: Selector?
         let scrollTarget: UIView?
+        /// 设置同步记账键（最近改动一行按它对号；无记账的项为 nil）。
+        var recentKey: String? = nil
     }
 
     private var settingsSearchEntries: [SettingsSearchEntry] {
-        [
+        var entries: [SettingsSearchEntry] = [
             .init(titleKey: "plus.title", groupKey: nil, keywordKeys: [], action: #selector(openPlusPage), scrollTarget: nil),
             .init(titleKey: "settings.sync.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.sync"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.storage_space.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.storage"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.import_export.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.import_export"], action: #selector(openImportExportPage), scrollTarget: nil),
             .init(titleKey: "settings.clear_local_data.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
-            .init(titleKey: "settings.upload_quality.title", groupKey: "settings.personalize.title", keywordKeys: [], action: #selector(uploadQualityRowTapped), scrollTarget: nil),
-            .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
-            .init(titleKey: "settings.theme.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.search.keywords.theme"], action: #selector(openThemeSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.icloud_sync.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openSyncSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.lan_sync.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openSyncSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.sync_prefs.log_title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.sync_prefs.wifi_only"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.storage.clear_all_title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openStorageSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.repair.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.repair.subtitle"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.markdown_export.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openImportExportPage), scrollTarget: nil),
+            .init(titleKey: "settings.import.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openImportExportPage), scrollTarget: nil),
+            .init(titleKey: "settings.upload_quality.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.upload_quality.original", "settings.upload_quality.compressed"], action: #selector(uploadQualityRowTapped), scrollTarget: nil, recentKey: "beary_upload_quality"),
+            .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap, recentKey: "beary_live_photo_autoplay_enabled"),
+            .init(titleKey: "settings.theme.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.search.keywords.theme", "settings.theme.follow_system", "settings.theme.light_mode", "settings.theme.dark_mode"], action: #selector(openThemeSettingsPage), scrollTarget: nil, recentKey: BearySettingsSyncKeys.themeKey),
             .init(titleKey: "settings.app_icon.title", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
-            .init(titleKey: "settings.image_layout.title", groupKey: "settings.personalize.title", keywordKeys: [], action: #selector(imageLayoutRowTapped), scrollTarget: nil),
-            .init(titleKey: "settings.festival_fall.title", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
+            .init(titleKey: "settings.image_layout.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.image_layout.row", "settings.image_layout.grid", "settings.image_layout.carousel"], action: #selector(imageLayoutRowTapped), scrollTarget: nil, recentKey: "beary_image_layout"),
+            .init(titleKey: "settings.festival_fall.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.festival_fall.detail"], action: nil, scrollTarget: personalizeWrap),
+            .init(titleKey: "settings.restore_defaults.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.theme.title", "settings.app_icon.title", "settings.image_layout.title", "settings.notifications.title", "settings.sound.title", "settings.haptics.title", "settings.language.title"], action: #selector(restoreDefaultsTapped), scrollTarget: nil),
             .init(titleKey: "settings.privacy.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.privacy"], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.security.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.security"], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.security.mcp_title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openMCPSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.privacy.mask_title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.privacy.auto_location_title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.privacy.auto_location_detail"], action: #selector(openPrivacySettingsPage), scrollTarget: nil, recentKey: "beary_auto_fetch_location_enabled"),
+            .init(titleKey: "settings.privacy.auto_weather_title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.privacy.auto_weather_detail"], action: #selector(openPrivacySettingsPage), scrollTarget: nil, recentKey: "beary_auto_fetch_weather_enabled"),
+            .init(titleKey: "settings.privacy.transcript_title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.privacy.transcript_detail"], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.privacy.widget_excerpt_title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.privacy.widget_excerpt_detail"], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.devices.title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.applock.grace_title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.security.passkey_title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.security.passkey_add"], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
             .init(titleKey: "editprofile.title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap),
             .init(titleKey: "settings.account.delete_account", groupKey: "settings.account_privacy_group", keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap),
             .init(titleKey: "feedback.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFeedbackPage), scrollTarget: nil),
@@ -579,12 +603,26 @@ extension BearySettingsViewController {
             .init(titleKey: "wishwall.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openWishWallPage), scrollTarget: nil),
             .init(titleKey: "settings.share_beary.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: nil, scrollTarget: dataFeedbackWrap),
             .init(titleKey: "settings.diagnostics.view_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openDiagnosticsPage), scrollTarget: nil),
+            .init(titleKey: "settings.diagnostics.record_title", groupKey: "settings.help_feedback.title", keywordKeys: ["settings.diagnostics.record_detail"], action: nil, scrollTarget: dataFeedbackWrap),
+            .init(titleKey: "settings.help.more_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: nil, scrollTarget: dataFeedbackWrap),
+            .init(titleKey: "settings.credits.website", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openCreditsWebsite), scrollTarget: nil),
+            .init(titleKey: "login.welcome.legal_privacy_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openPrivacyText), scrollTarget: nil),
+            .init(titleKey: "login.welcome.legal_terms_title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openTermsText), scrollTarget: nil),
+            .init(titleKey: "settings.credits.third_party", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(acknowledgementsRowTapped), scrollTarget: nil),
             .init(titleKey: "settings.editor.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openEditorSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.notifications.title", groupKey: "settings.general_group", keywordKeys: ["settings.search.keywords.notifications"], action: #selector(openNotificationSettingsPage), scrollTarget: nil),
-            .init(titleKey: "settings.sound.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),
+            .init(titleKey: "local_notifications.daily_reminder.title", groupKey: "settings.general_group", keywordKeys: ["local_notifications.daily_reminder.detail"], action: #selector(openNotificationSettingsPage), scrollTarget: nil, recentKey: "beary.localNotifications.dailyReminder"),
+            .init(titleKey: "widget.history.title", groupKey: "settings.general_group", keywordKeys: ["local_notifications.past_day.detail"], action: #selector(openNotificationSettingsPage), scrollTarget: nil, recentKey: "beary.localNotifications.pastDay"),
+            .init(titleKey: "local_notifications.trash_expiry.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openNotificationSettingsPage), scrollTarget: nil, recentKey: BearySettingsSyncKeys.trashExpiryKey),
+            .init(titleKey: "settings.sound.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap, recentKey: "beary_sound_enabled"),
             .init(titleKey: "settings.haptics.title", groupKey: "settings.general_group", keywordKeys: [], action: nil, scrollTarget: generalNotifyWrap),
-            .init(titleKey: "settings.language.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openLanguageSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.language.title", groupKey: "settings.general_group", keywordKeys: [], action: #selector(openLanguageSettingsPage), scrollTarget: nil, recentKey: "beary_app_language"),
         ]
+        // 开发者模式行仅开启时入索引，与主页显隐同口径（D9 增量）。
+        if BearyDeveloperMode.shared.isEnabled {
+            entries.append(.init(titleKey: "devmode.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openDeveloperModePage), scrollTarget: nil))
+        }
+        return entries
     }
 
     @objc func settingsSearchChanged() {
@@ -598,8 +636,10 @@ extension BearySettingsViewController {
         settingsSearchMatchedScrollTargets = []
         guard query.isEmpty == false else {
             settingsSearchResultsStack.isHidden = true
+            refreshSettingsSearchRecent()
             return
         }
+        settingsSearchRecentStack.isHidden = true
         let matched = settingsSearchEntries.filter { entry in
             var haystack = [entry.titleKey, NSLocalizedString(entry.titleKey, comment: "")]
             if let groupKey = entry.groupKey {
@@ -648,6 +688,11 @@ extension BearySettingsViewController {
         // 开关/危险类只定位：清搜索、滚到所在组并短暂高亮，不自动执行。
         settingsSearchField.text = nil
         settingsSearchChanged()
+        scrollToSettingsGroup(target)
+    }
+
+    /// 滚到所在组并短暂高亮（搜索结果与最近改动一行共用）。
+    private func scrollToSettingsGroup(_ target: UIView) {
         view.layoutIfNeeded()
         let frame = target.convert(target.bounds, to: scrollView)
         scrollView.setContentOffset(
@@ -659,6 +704,55 @@ extension BearySettingsViewController {
                        options: [.curveEaseOut], animations: {
             target.backgroundColor = .clear
         })
+    }
+
+    /// 最近改动只显一行（D9 增量）：设置同步记账里时间戳最大、且
+    /// 索引里对得上号的那项；没有记账（从未改过）或正在搜索时
+    /// 整行不显，不占位。点按与搜索结果同口径直达/定位。
+    func refreshSettingsSearchRecent() {
+        for view in settingsSearchRecentStack.arrangedSubviews {
+            settingsSearchRecentStack.removeArrangedSubview(view)
+            view.removeFromSuperview()
+        }
+        settingsSearchRecentAction = nil
+        settingsSearchRecentScrollTarget = nil
+        let query = (settingsSearchField.text ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.isEmpty,
+              let recent = BearySettingsSync.mostRecentLocalChange(),
+              let entry = settingsSearchEntries.first(where: { $0.recentKey == recent.key }) else {
+            settingsSearchRecentStack.isHidden = true
+            return
+        }
+        settingsSearchRecentAction = entry.action
+        settingsSearchRecentScrollTarget = entry.scrollTarget
+        let title = BearySettingsUI.makeSectionTitle(
+            NSLocalizedString("settings.search.recent_title", comment: ""))
+        settingsSearchRecentStack.addArrangedSubview(title)
+        let detail = BearySettingsUI.makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray)
+        detail.text = entry.groupKey.map { NSLocalizedString($0, comment: "") }
+        let content = makeRow(
+            title: NSLocalizedString(entry.titleKey, comment: ""),
+            detailLabel: entry.groupKey == nil ? nil : detail,
+            showChevron: entry.action != nil)
+        let button = BearySettingsUI.makeCoverButton(
+            accessibilityLabel: NSLocalizedString(entry.titleKey, comment: ""),
+            target: self, action: #selector(settingsSearchRecentTapped))
+        settingsSearchRecentStack.addArrangedSubview(
+            BearySettingsUI.makeGroupCard(
+                title: nil,
+                rows: [makeSettingsTappableRow(content: content, button: button)]).card)
+        settingsSearchRecentStack.isHidden = false
+    }
+
+    @objc func settingsSearchRecentTapped() {
+        settingsSearchField.resignFirstResponder()
+        if let action = settingsSearchRecentAction {
+            _ = perform(action)
+            return
+        }
+        guard let target = settingsSearchRecentScrollTarget else { return }
+        scrollToSettingsGroup(target)
     }
 }
 
