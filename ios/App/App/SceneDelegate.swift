@@ -230,6 +230,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                     if let url = activity.webpageURL, chrome.handleDeepLink(url: url) { break }
                 }
             }
+            // 长按图标「写一笔」冷启动：与深链同一落点（锁未解先排队）。
+            if let shortcutItem = connectionOptions.shortcutItem {
+                _ = handleQuickWriteShortcut(shortcutItem)
+            }
             // 控制中心／快捷指令冷启动：消费意图留下的请求标记。
             consumeQuickWriteRequest()
             consumeCaptureRequest()
@@ -266,6 +270,35 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
               let url = URL(string: "beary://editor"),
               BearyQuickWriteRequest.consumeIfFresh() else { return }
         _ = chrome.handleDeepLink(url: url)
+    }
+
+    // MARK: - 长按图标菜单「写一笔」
+
+    /// 长按图标菜单只挂一枚「写一笔」（动态项，文案随语言走；
+    /// 图标用系统 compose，不自画）。每次回前台重挂，语言切换后自动跟随。
+    private func installQuickWriteShortcutItem() {
+        UIApplication.shared.shortcutItems = [
+            UIApplicationShortcutItem(
+                type: Self.quickWriteShortcutType,
+                localizedTitle: NSLocalizedString("local_notifications.action.write", comment: ""),
+                localizedSubtitle: nil,
+                icon: UIApplicationShortcutIcon(type: .compose),
+                userInfo: nil),
+        ]
+    }
+
+    private static let quickWriteShortcutType = "com.teddyhn.beary.write"
+
+    @discardableResult
+    private func handleQuickWriteShortcut(_ shortcutItem: UIApplicationShortcutItem) -> Bool {
+        guard shortcutItem.type == Self.quickWriteShortcutType,
+              let chrome = window?.rootViewController as? BearyChromeViewController,
+              let url = URL(string: "beary://editor") else { return false }
+        return chrome.handleDeepLink(url: url)
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem, completionHandler: @escaping (Bool) -> Void) {
+        completionHandler(handleQuickWriteShortcut(shortcutItem))
     }
 
     /// 消费捕捉意图标记，走深链落点（锁未解时排队等解锁）。
@@ -319,6 +352,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
         // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
         BearyWeatherPrefetch.kick()
+        // 长按图标菜单重挂（文案随语言）。
+        installQuickWriteShortcutItem()
         // 快速记录：消费意图标记。标记可能在回前台之后才由扩展
         // 进程写下，延迟再消费一次兜底；已消费时第二次读不到
         // 标记，无副作用。
