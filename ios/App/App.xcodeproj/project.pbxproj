@@ -9,6 +9,10 @@
 /* Begin PBXBuildFile section */
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
 		925D172940F3988068B7F344 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 1E35E2E363DA1FD3B0941CE4 /* PrivacyInfo.xcprivacy */; };
+		D06EC3D5EC304E2BB9514766 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 12D76D9D4EF54E87B19BDE44 /* PrivacyInfo.xcprivacy */; };
+		00FD53EDF7414770901ED599 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = FBD12DF042A245C8A7A6A24E /* PrivacyInfo.xcprivacy */; };
+		A1B617629B6142099C8377AC /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8E7E4D22AA5C40B4A4033556 /* PrivacyInfo.xcprivacy */; };
+		4A2CECD827DE461089CD2AF4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B2D6EA817C4D482F96E7EAE3 /* PrivacyInfo.xcprivacy */; };
 		99060793831946979576E79C /* BearyEntryImageViewerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F509C857697461EBD1A11F9 /* BearyEntryImageViewerViewController.swift */; };
 		47261F1FCD8BA97360E911B9 /* BearyEntryImageViewerZoomAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A09E5A6CFDC778D03DD895F /* BearyEntryImageViewerZoomAnimator.swift */; };
 		E5A76D86ABDB156BDB88B5EA /* BearyEntryImageViewerReturnAnimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73BE8B00DE328F256304858C /* BearyEntryImageViewerReturnAnimator.swift */; };
@@ -1290,6 +1294,10 @@
 		63F0D2A36DBF483901F63C49 /* BearySampleDiaries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySampleDiaries.swift; sourceTree = "<group>"; };
 		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
 		1E35E2E363DA1FD3B0941CE4 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		12D76D9D4EF54E87B19BDE44 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		FBD12DF042A245C8A7A6A24E /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		8E7E4D22AA5C40B4A4033556 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		B2D6EA817C4D482F96E7EAE3 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
@@ -3550,6 +3558,7 @@
 		7DD0D03E0A4DA70AB22BADEC /* BearyWidget */ = {
 			isa = PBXGroup;
 			children = (
+				B2D6EA817C4D482F96E7EAE3 /* PrivacyInfo.xcprivacy */,
 				9C9098AAE17120A511B6E47B /* BearyWidget.swift */,
 				4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */,
 				F4E33919DCC36DF17B7E92CD /* BearyWidgetSnapshotWriter.swift */,
@@ -3563,6 +3572,7 @@
 		C12212230000000000000016 /* BearyShareExtension */ = {
 			isa = PBXGroup;
 			children = (
+				8E7E4D22AA5C40B4A4033556 /* PrivacyInfo.xcprivacy */,
 				C12212230000000000000010 /* ShareViewController.swift */,
 				C12212230000000000000012 /* Info.plist */,
 				C12212230000000000000013 /* BearyShareExtension.entitlements */,
@@ -3581,6 +3591,7 @@
 		A12212210000000000000003 /* BearyWatch */ = {
 			isa = PBXGroup;
 			children = (
+				FBD12DF042A245C8A7A6A24E /* PrivacyInfo.xcprivacy */,
 				A12212210000000000000004 /* BearyWatchApp.swift */,
 				A12212210000000000000005 /* BearyWatchShared.swift */,
 				A12212210000000000000007 /* Info.plist */,
@@ -3593,6 +3604,7 @@
 		A12212220000000000000003 /* BearyWatchWidget */ = {
 			isa = PBXGroup;
 			children = (
+				12D76D9D4EF54E87B19BDE44 /* PrivacyInfo.xcprivacy */,
 				A12212220000000000000004 /* BearyWatchComplication.swift */,
 				A12212220000000000000005 /* Info.plist */,
 				A12212220000000000000006 /* Localizable.xcstrings */,
@@ -4383,6 +4395,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4A2CECD827DE461089CD2AF4 /* PrivacyInfo.xcprivacy in Resources */,
 				E5EFF4398F06520C236D172A /* Assets.xcassets in Resources */,
 				CCECB1355AF6AB84F9668483 /* Localizable.xcstrings in Resources */,
 			);
@@ -4400,6 +4413,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				00FD53EDF7414770901ED599 /* PrivacyInfo.xcprivacy in Resources */,
 				A12212210000000000000021 /* Assets.xcassets in Resources */,
 				A12212210000000000000022 /* Localizable.xcstrings in Resources */,
 			);
@@ -4409,6 +4423,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D06EC3D5EC304E2BB9514766 /* PrivacyInfo.xcprivacy in Resources */,
 				A12212220000000000000018 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -4417,6 +4432,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A1B617629B6142099C8377AC /* PrivacyInfo.xcprivacy in Resources */,
 				C12212230000000000000022 /* Localizable.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
