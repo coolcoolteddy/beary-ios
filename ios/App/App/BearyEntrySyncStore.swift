@@ -257,6 +257,33 @@ enum BearyEntrySyncStore {
     /// 读某日落盘：命中返回数组（含空数组文件），缺失/损坏返回 nil（调用方走网络）。
     /// r17-C2：活盘文件缺失/损坏时回落到上一份完整版本（.bak 桶里的同日文件）；
     /// 空数组文件仍是「已同步、该日为空」，只有活盘与 .bak 都无该日才算未同步。
+    /// 日文件解码缓存（2026-12-23 性能：首页/回顾每次出现、同步完成、
+    /// 日历与完整性判定都全量读日文件，此前每遍把全部日 JSON 在后台
+    /// 重解码一遍，50 篇也要逐日开文件＋解码＋去重归一，同步轮次密时
+    /// 后台队列与回主线程落表一起抖）。以活盘＋.bak 两文件
+    /// (size, mtime) 为指纹：指纹未变直接回上次解码结果（值类型 COW），
+    /// 任一文件被写（原子写必换 mtime/size）即失效重读，不钉旧数据。
+    /// nil（缺失/损坏）同样缓存：损坏日不反复解码隔离，文件一变即重试。
+    private struct DayCacheEntry {
+        var fingerprint: String
+        var entries: [Entry]?
+    }
+    private static var dayCache: [String: DayCacheEntry] = [:]
+    private static let dayCacheLock = NSLock()
+
+    private static func dayFileFingerprint(accountId: Int, dayKey: String) -> String {
+        func part(_ directory: URL?) -> String {
+            guard let directory else { return "-" }
+            let url = directory.appendingPathComponent("\(dayKey).json")
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+            else { return "-" }
+            let size = (attrs[.size] as? NSNumber)?.int64Value ?? -1
+            let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
+            return "\(size)@\(mtime)"
+        }
+        return part(accountDir(accountId: accountId)) + "|" + part(backupDir(accountId: accountId))
+    }
+
     static func loadDay(accountId: Int, dayKey: String) -> [Entry]? {
         // 读后按 id 去重（2026-12-13 同类审计）：日文件里一旦落了同 id
         // 重复，整表直读的当日面板/游客日历会重复显示/多计；首个为准，
@@ -287,10 +314,24 @@ enum BearyEntrySyncStore {
                 return entry
             }
         }
-        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
-            return deduped(live)
+        let fingerprint = dayFileFingerprint(accountId: accountId, dayKey: dayKey)
+        dayCacheLock.lock()
+        if let cached = dayCache[dayKey], cached.fingerprint == fingerprint {
+            dayCacheLock.unlock()
+            return cached.entries
         }
-        return deduped(loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)))
+        dayCacheLock.unlock()
+        let result: [Entry]?
+        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
+            result = deduped(live)
+        } else {
+            result = deduped(loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)))
+        }
+        dayCacheLock.lock()
+        if dayCache.count > 512 { dayCache.removeAll() }
+        dayCache[dayKey] = DayCacheEntry(fingerprint: fingerprint, entries: result)
+        dayCacheLock.unlock()
+        return result
     }
 
     /// 新一轮 06：本地已同步日记全量快照——读账号目录下全部 <YYYY-MM-DD>.json
