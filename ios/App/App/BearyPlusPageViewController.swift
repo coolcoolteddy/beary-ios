@@ -2145,6 +2145,8 @@ private final class DashedVerticalLineView: UIView {
 final class BearyPaywallPreviewViewController: UIViewController {
     enum Variant { case a, b, c, d, e }
     private let variant: Variant
+    private var gradientLayer: CAGradientLayer?
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); gradientLayer?.frame = view.bounds }
     init(variant: Variant) { self.variant = variant; super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -2271,7 +2273,8 @@ final class BearyPaywallPreviewViewController: UIViewController {
         let grad = CAGradientLayer()
         grad.colors = [UIColor(red: 1, green: 0.62, blue: 0.25, alpha: 1).cgColor,
                        UIColor(red: 1, green: 0.85, blue: 0.62, alpha: 1).cgColor]
-        grad.frame = view.bounds; grad.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+        grad.frame = view.bounds
+        gradientLayer = grad
         view.layer.insertSublayer(grad, at: 0)
         let prices = card(priceRow(), bg: .white, radius: 20)
         return stack([header(dark: true),

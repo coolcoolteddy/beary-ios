@@ -51,6 +51,13 @@
                BlueprintName = "BearyScreenshotTests"
                ReferencedContainer = "container:App.xcodeproj">
             </BuildableReference>
+            <SelectedTests>
+               <Test Identifier = "BearyScreenshotTests/BearyScreenshotTests/test63PaywallA"></Test>
+               <Test Identifier = "BearyScreenshotTests/BearyScreenshotTests/test64PaywallB"></Test>
+               <Test Identifier = "BearyScreenshotTests/BearyScreenshotTests/test65PaywallC"></Test>
+               <Test Identifier = "BearyScreenshotTests/BearyScreenshotTests/test66PaywallD"></Test>
+               <Test Identifier = "BearyScreenshotTests/BearyScreenshotTests/test67PaywallE"></Test>
+            </SelectedTests>
          </TestableReference>
       </Testables>
    </TestAction>
