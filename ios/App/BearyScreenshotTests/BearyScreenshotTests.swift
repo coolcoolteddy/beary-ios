@@ -757,11 +757,11 @@ final class BearyScreenshotTests: XCTestCase {
         add(textAttachment)
         print("[ScreenshotTests] \(name) APP EXITED at t=\(String(format: "%.1f", Date().timeIntervalSince(start)))s lastHeartbeat=\(lastHeartbeat)")
     }
-    func test63PaywallA() { paywallShot(page: "paywallA", name: "63-paywall-a", wait: "先免费试") }
-    func test64PaywallB() { paywallShot(page: "paywallB", name: "64-paywall-b", wait: "把日子留在这里") }
-    func test65PaywallC() { paywallShot(page: "paywallC", name: "65-paywall-c", wait: "扫一扫") }
-    func test66PaywallD() { paywallShot(page: "paywallD", name: "66-paywall-d", wait: "你的坚持") }
-    func test67PaywallE() { paywallShot(page: "paywallE", name: "67-paywall-e", wait: "每一天") }
+    func test00PaywallA() { paywallShot(page: "paywallA", name: "63-paywall-a", wait: "先免费试") }
+    func test00PaywallB() { paywallShot(page: "paywallB", name: "64-paywall-b", wait: "把日子留在这里") }
+    func test00PaywallC() { paywallShot(page: "paywallC", name: "65-paywall-c", wait: "扫一扫") }
+    func test00PaywallD() { paywallShot(page: "paywallD", name: "66-paywall-d", wait: "你的坚持") }
+    func test00PaywallE() { paywallShot(page: "paywallE", name: "67-paywall-e", wait: "每一天") }
     private func paywallShot(page: String, name: String, wait: String) {
         let app = launch(page: page, seeded: true)
         waitFor(app, textContaining(app, wait), name: name, timeout: 60)
