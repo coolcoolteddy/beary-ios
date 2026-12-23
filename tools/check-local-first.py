@@ -8,6 +8,8 @@
   host    新增硬编码 https:// 域名不在 ALLOWED_HOSTS。
   sdk     新增统计/崩溃 SDK import。
   widget  BearyWidget 新增任何联网调用（只读本地快照，无例外）。
+  weather 新增 isAutomatic: false（绕过自动天气开关闸）只许在
+          编辑器手动重试入口 BearyComposerToolbar.swift。
 行尾 `// local-first: allow <理由>` 单行放行，理由必填，
 且须同步登记规范册例外清单。
 
@@ -85,6 +87,11 @@ SYSTEM_NET_RE = re.compile(
 # URL(string:) 是同步数据直连任意 host，须过 allowedMediaURL。
 DATA_URL_RE = re.compile(r"URL\(string:\s*[^)]*(videoUrl|videoPosterUrl)")
 ALLOW_RE = re.compile(r"//\s*local-first:\s*allow\s+\S")
+# 天气纵深闸（08-N4）：fetchLocalWeather 默认 isAutomatic: true，
+# 开关关时取数层不外发；传 false 等于绕闸，只许用户当次明确
+# 动作的编辑器手动重试入口，其余新增一律拦（allow 标记不放行）。
+WEATHER_MANUAL_RE = re.compile(r"\bisAutomatic\s*:\s*false\b")
+WEATHER_MANUAL_ALLOWED = "ios/App/App/BearyComposerToolbar.swift"
 
 
 def is_swift(path):
@@ -157,6 +164,15 @@ def check(files, root, base):
         had_api = bool(old and API_RE.search(old))
         had_session = bool(old and SESSION_RE.search(old))
         for lineno, raw in added:
+            if (path != WEATHER_MANUAL_ALLOWED
+                    and WEATHER_MANUAL_RE.search(strip_comment(raw))):
+                problems.append((path, lineno, "weather",
+                                 "isAutomatic: false 绕过自动天气开关闸："
+                                 "自动路径走默认 true，只有用户当次明确"
+                                 "动作（如点重试 chip）才可传 false，且"
+                                 "只许在 BearyComposerToolbar.swift",
+                                 raw.strip()))
+                continue
             if ALLOW_RE.search(raw):
                 continue
             code = strip_comment(raw)

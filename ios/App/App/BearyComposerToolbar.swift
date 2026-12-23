@@ -1149,8 +1149,9 @@ extension BearyComposerViewController {
             weatherRetryAvailable = false
             weatherRetryCoordinates = nil
             weatherFetchGeneration += 1
+            // 用户点重试 chip 是当次明确动作，不受自动获取开关限制。
             fetchWeatherWith(latitude: coordinates.latitude, longitude: coordinates.longitude,
-                             generation: weatherFetchGeneration)
+                             generation: weatherFetchGeneration, isAutomatic: false)
             return
         }
         let sheet = BearyWeatherPickerSheetViewController(selectedKey: selectedWeather.map { BearyText.weatherStaticKey(for: $0) }) { [weak self] key in
@@ -1401,9 +1402,9 @@ extension BearyComposerViewController {
     /// 元信息行并保存草稿；失败静默（有坐标时亮重试 chip，见
     /// noteWeatherFetchFailed），不 toast、不编假数据。weatherKey 为 nil 时
     /// 整组不写（旧类型配新气温会存进草稿）。
-    func fetchWeatherWith(latitude: Double?, longitude: Double?, generation: Int) {
+    func fetchWeatherWith(latitude: Double?, longitude: Double?, generation: Int, isAutomatic: Bool = true) {
         beginWeatherPlaceholder(generation: generation)
-        BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude) { [weak self] result in
+        BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude, isAutomatic: isAutomatic) { [weak self] result in // local-first: allow 天气取数复用既有天气接口，自动开关闸在取数层，坐标 0.1°
             DispatchQueue.main.async {
                 guard let self = self, self.weatherFetchGeneration == generation else { return }
                 self.pickedLocationWeatherFetchInFlight = false
