@@ -620,7 +620,7 @@ final class BearyTimelineCell: UITableViewCell {
             // 的自带留白，不糊时间字；左缘取文字线左扩 8）。
             lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -8),
             lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
-            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: 8),
+            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
             lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: BearySpace.tightGap),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
@@ -1590,22 +1590,31 @@ final class BearyTimelineCell: UITableViewCell {
         if let textTop, let contentFrame = frameInFoam(contentLabel) {
             let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
             let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
-            rects.append(.init(rect: CGRect(x: 0, y: max(0, textTop - 2),
-                                width: lockBlurView.bounds.width,
+            rects.append(.init(rect: CGRect(x: 8, y: max(0, textTop - 2),
+                                width: lockBlurView.bounds.width - 16,
                                 height: contentFrame.maxY + 6 - max(0, textTop - 2)),
                                kind: .text, fractions: titleRows + bodyRows,
                                titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区：图片条或九宫格实际 frame（贴图片区，不撑满），不加载原图。
-        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(thumbsScrollView) {
-            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
+        // 图片区：逐张图实际 frame（不按滚动条全宽算，图外不撒点），
+        // 与滚动条可见区求交、带图片圆角裁剪，不加载原图。
+        if let gridFrame = frameInFoam(inlineGridView) {
+            rects.append(.init(rect: gridFrame, kind: .image, seed: seed &+ 202))
+        } else if let stripFrame = frameInFoam(thumbsScrollView) {
+            for thumb in thumbImageViews where !thumb.isHidden {
+                guard let thumbFrame = frameInFoam(thumb) else { continue }
+                let visible = thumbFrame.intersection(stripFrame)
+                guard visible.width > 1, visible.height > 1 else { continue }
+                rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
+                                   cornerRadius: thumb.layer.cornerRadius))
+            }
         }
         // 地址／标签小片：短档一截，绝不一整排。
         if let footFrame = frameInFoam(timelineLocationStack) {
             let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
                 + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
-            rects.append(.init(rect: CGRect(x: 0, y: footFrame.minY - 2,
-                                width: lockBlurView.bounds.width,
+            rects.append(.init(rect: CGRect(x: 8, y: footFrame.minY - 2,
+                                width: lockBlurView.bounds.width - 16,
                                 height: footFrame.height + 4),
                                kind: .meta,
                                fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],

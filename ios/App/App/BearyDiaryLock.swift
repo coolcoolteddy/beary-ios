@@ -434,9 +434,10 @@ enum BearyDiaryLock {
 /// 上锁卡片的泡泡遮罩：去掉深灰长条底与模糊盖法，泡泡直接落在
 /// 页面底色上；上锁态根本不渲染原文原图（cell 侧标题正文不赋文本、
 /// 图片不加载、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
-/// 泡泡很密档（满行约 38 点），大小错落、透明度分层、词间留空、
+/// 文字满行约 38 点，大小错落、透明度分层、词间留空、
 /// 基线微抖；行长按内容字数分档（见 bubbleFraction），地址单独
-/// 短档只给短截；图片区大一号半透明彩点散布不描轮廓。
+/// 短档只给短截；图片区与文字同尺寸同密度（2026-12-23 Li 定），
+/// 半透明彩点散布不描轮廓，严格裁在图片圆角内。
 /// 2026-12-17 三方打磨：大小三角分布、透明度大小负相关、词簇预排
 /// 等比落点、基线平滑起伏、图片区更疏更淡、呼吸去缩放。
 /// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
@@ -451,7 +452,7 @@ final class BearyDiaryLockBlurView: UIView {
     }
 
     struct Region: Equatable {
-        let rect: CGRect
+        var rect: CGRect
         let kind: RegionKind
         /// 每行行长比例（0–1，长度分档结果）；空时按区域高估行数满行。
         var fractions: [CGFloat] = []
@@ -459,6 +460,8 @@ final class BearyDiaryLockBlurView: UIView {
         var titleFirstRow: Bool = false
         /// 同篇稳定种子，泡泡排布恒定不闪变。
         var seed: UInt64 = 1
+        /// 区域圆角（图片区传图片圆角，泡泡裁在圆角内不溢出）。
+        var cornerRadius: CGFloat = 0
     }
 
     /// 单个遮罩区域：无底条无模糊，只有泡泡静态图层落页面底色；
@@ -479,6 +482,9 @@ final class BearyDiaryLockBlurView: UIView {
             super.init(frame: frame)
             isUserInteractionEnabled = false
             backgroundColor = .clear
+            // 泡泡（含呼吸漂移）严格裁在区域内，图片区再按圆角裁。
+            clipsToBounds = true
+            layer.cornerCurve = .continuous
             for layer in dotLayers {
                 layer.frame = bounds
                 layer.contentsGravity = .resize
@@ -756,25 +762,30 @@ final class BearyDiaryLockBlurView: UIView {
         case .image:
             // 降饱和暖色板，半透明散布在页面底色上。
             let palette = BearyColors.lockMaskPalette
-            // 更疏更淡：pitch 22 错行，径三角 7–14 封顶，alpha 与径负相关。
-            let imagePitch: CGFloat = 22
-            var gy = imagePitch / 2
+            // 与文字同尺寸同密度（2026-12-23 Li 定）：径同文字档
+            // 3.2–5.6、横步距约文字步距 9、行距 12 错行散布；
+            // 点心夹在区域内留半径＋漂移余量，圆角裁剪在 RegionView。
+            let imagePitchX: CGFloat = 9
+            let imagePitchY: CGFloat = 12
+            var gy = imagePitchY / 2
             var imageRow = 0
-            while gy < size.height - 4 {
-                var gx = imagePitch / 2 + (imageRow % 2 == 1 ? imagePitch / 2 : 0)
-                while gx < size.width - 4 {
-                    let diameter = rng.triangular(7, 14, mode: 10)
+            while gy < size.height - 3 {
+                var gx = imagePitchX / 2 + (imageRow % 2 == 1 ? imagePitchX / 2 : 0)
+                while gx < size.width - 3 {
+                    let diameter = rng.triangular(3.2, 5.6, mode: 4.4)
                     let color = palette[Int(rng.next() * CGFloat(palette.count)) % palette.count]
-                    let alpha = min(0.48, max(0.28,
-                        0.50 - (diameter - 7) * 0.022 + rng.range(-0.04, 0.04)))
-                    dots.append((CGPoint(x: min(size.width - diameter / 2 - 1,
-                                                max(diameter / 2 + 1, gx + rng.range(-5, 5))),
-                                         y: gy + rng.range(-5, 5)),
+                    let alpha = min(0.46, max(0.26,
+                        0.44 - (diameter - 3.2) * 0.05 + rng.range(-0.04, 0.04)))
+                    let inset = diameter / 2 + 1
+                    dots.append((CGPoint(x: min(size.width - inset,
+                                                max(inset, gx + rng.range(-2.2, 2.2))),
+                                         y: min(size.height - inset,
+                                                max(inset, gy + rng.range(-2.2, 2.2)))),
                                  diameter,
                                  color.withAlphaComponent(alpha)))
-                    gx += imagePitch
+                    gx += imagePitchX
                 }
-                gy += imagePitch * 0.92
+                gy += imagePitchY
                 imageRow += 1
             }
         }
@@ -823,7 +834,14 @@ final class BearyDiaryLockBlurView: UIView {
     func setRegions(_ newRegions: [Region]) {
         // 消散中不重摆区域（layout 触发会打断 mask 分带动画）。
         guard !dissolving else { return }
-        let cleaned = newRegions.filter { $0.rect.width > 1 && $0.rect.height > 1 }
+        // 区域先与遮罩 bounds 求交，调用方算宽了也不溢出遮罩外。
+        let cleaned = newRegions.compactMap { region -> Region? in
+            var clipped = region
+            if bounds.width > 1, bounds.height > 1 {
+                clipped.rect = region.rect.intersection(bounds)
+            }
+            return clipped.rect.width > 1 && clipped.rect.height > 1 ? clipped : nil
+        }
         guard cleaned != regions else { return }
         regions = cleaned
         while regionViews.count < cleaned.count {
@@ -838,6 +856,7 @@ final class BearyDiaryLockBlurView: UIView {
                 region.fractions = cleaned[index].fractions
                 region.titleFirstRow = cleaned[index].titleFirstRow
                 region.seed = cleaned[index].seed
+                region.layer.cornerRadius = cleaned[index].cornerRadius
                 region.frame = cleaned[index].rect
                 region.isHidden = false
                 region.setNeedsLayout()
