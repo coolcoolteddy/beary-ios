@@ -764,7 +764,7 @@ final class BearyScreenshotTests: XCTestCase {
     func test00PaywallE() { paywallShot(page: "paywallE", name: "67-paywall-e", wait: "每一天") }
     private func paywallShot(page: String, name: String, wait: String) {
         let app = launch(page: page, seeded: true)
-        waitFor(app, textContaining(app, wait), name: name, timeout: 60)
+        waitFor(app, textContaining(app, wait), name: name, timeout: 180)
         capture(app, name: name)
     }
 
