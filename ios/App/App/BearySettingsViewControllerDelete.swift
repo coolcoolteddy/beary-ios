@@ -311,6 +311,17 @@ extension BearySettingsViewController {
     /// 调用），故不 private；清除范围与设置页入口完全一致。
     static func clearSingleBucketLocalData() -> Int {
         var failures = 0
+        // iCloud 检查点镜像含日记记录副本、token 文件与之配对，
+        // 文件名不在下面前缀表里（icloud-engine-*）：显式走
+        // store 的 clear()，先递增 clearEpoch 挡下在途提交写回、
+        // 再删两文件，只加前缀行挡不住在途写。
+        BearyCloudKitCheckpointStore.clear()
+        // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
+        // 表／键表里：走人物 store 自己的清除入口（递增代次挡
+        // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。
+        if !BearyPeopleStore.clearAllLocalData() {
+            failures += 1
+        }
         let filePrefixes = [
             "beary_entry_sync_-1",
             "beary_trash_sync_-1",

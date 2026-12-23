@@ -34,12 +34,22 @@ enum BearyPeopleStore {
     private static let peopleKey = "beary.people.v1"
     private static let scanOnKey = "beary.people.photoRecognition"
     private static let queue = DispatchQueue(label: "beary.people.store")
+    /// 人脸组代次：关认人开关／全删时递增。在途扫描开扫时拍下
+    /// 代次、写回时比对，过期写整笔丢弃——关开关后在途扫描的
+    /// saveGroups 不许把已清的组写回来（与检查点 clearEpoch
+    /// 同口径）。代次读写经锁，扫描在后台队列、开关在主线程。
+    private static let generationLock = NSLock()
+    private static var groupsGeneration = 0
+
+    static var currentGroupsGeneration: Int {
+        generationLock.withLock { groupsGeneration }
+    }
 
     static var photoRecognitionOn: Bool {
         get { UserDefaults.standard.bool(forKey: scanOnKey) }
         set {
             UserDefaults.standard.set(newValue, forKey: scanOnKey)
-            if !newValue { saveGroups([]) }
+            if !newValue { clearGroups() }
         }
     }
 
@@ -95,9 +105,51 @@ enum BearyPeopleStore {
         return list
     }
 
-    static func saveGroups(_ list: [BearyFaceGroup]) {
+    /// 存人脸组。generation 为开扫／读组时拍下的代次（扫描路
+    /// 必传）；界面即时改组不传、按调用时当前代次。写在串行
+    /// 队列里落盘前再比对代次：排队期间关了开关／全删，过期
+    /// 写丢弃，不把已清的组写回来。
+    static func saveGroups(_ list: [BearyFaceGroup], generation: Int? = nil) {
         guard let url = groupsURL, let data = try? JSONEncoder().encode(list) else { return }
-        queue.async { try? data.write(to: url, options: .atomic) }
+        let expected = generation ?? currentGroupsGeneration
+        queue.async {
+            guard expected == currentGroupsGeneration else { return }
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    /// 清人脸组（关认人开关／全删共用）：先递增代次作废在途
+    /// 写，再经同一串行队列同步删文件——排在前面的写先落盘
+    /// 再被删、排在后面的过期写被代次挡下，两种时序都不残留。
+    /// 文件本就不存在算清净；删失败回 false 给调用方计数。
+    @discardableResult
+    static func clearGroups() -> Bool {
+        generationLock.withLock { groupsGeneration += 1 }
+        return queue.sync {
+            guard let url = groupsURL,
+                  FileManager.default.fileExists(atPath: url.path) else { return true }
+            do {
+                try FileManager.default.removeItem(at: url)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    /// 清除本机数据时的人物全删：人脸组文件＋人物档案键＋生日
+    /// 提醒（标题含人名）一并清。认人开关是设置，不在清除范围，
+    /// 不动。回 false 表示组文件没删掉，调用方计入失败数。
+    @discardableResult
+    static func clearAllLocalData() -> Bool {
+        let birthdayIds = people().map { "beary.people.birthday.\($0.id)" }
+        if !birthdayIds.isEmpty {
+            let center = UNUserNotificationCenter.current()
+            center.removePendingNotificationRequests(withIdentifiers: birthdayIds)
+            center.removeDeliveredNotifications(withIdentifiers: birthdayIds)
+        }
+        UserDefaults.standard.removeObject(forKey: peopleKey)
+        return clearGroups()
     }
 
     static func scheduleBirthdayReminder(_ person: BearyPerson) {
@@ -152,30 +204,33 @@ enum BearyFaceScanner {
             .filter { !$0.entryId.isEmpty }
         let known = Set(BearyPeopleStore.groups().flatMap { $0.photos })
         let todo = Array(refs.filter { !known.contains($0) }.prefix(200))
-        scanNext(todo, index: 0) {
+        // 开扫拍代次：扫描途中关开关／全删会递增代次，本轮写回
+        // 凭旧代次被丢弃，不把已清的人脸组写回来。
+        let generation = BearyPeopleStore.currentGroupsGeneration
+        scanNext(todo, index: 0, generation: generation) {
             scanning = false
             completion()
         }
     }
 
-    private static func scanNext(_ refs: [BearyFacePhotoRef], index: Int, done: @escaping () -> Void) {
+    private static func scanNext(_ refs: [BearyFacePhotoRef], index: Int, generation: Int, done: @escaping () -> Void) {
         guard index < refs.count, BearyPeopleStore.photoRecognitionOn else { done(); return }
         let ref = refs[index]
         guard let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) else {
-            scanNext(refs, index: index + 1, done: done)
+            scanNext(refs, index: index + 1, generation: generation, done: done)
             return
         }
         BearyImageLoader.shared.load(url: url, downsampleToWidth: 640) { image in
             DispatchQueue.global(qos: .utility).async {
                 if let image = image, let cg = image.cgImage {
-                    process(cgImage: cg, ref: ref)
+                    process(cgImage: cg, ref: ref, generation: generation)
                 }
-                DispatchQueue.main.async { scanNext(refs, index: index + 1, done: done) }
+                DispatchQueue.main.async { scanNext(refs, index: index + 1, generation: generation, done: done) }
             }
         }
     }
 
-    private static func process(cgImage: CGImage, ref: BearyFacePhotoRef) {
+    private static func process(cgImage: CGImage, ref: BearyFacePhotoRef, generation: Int) {
         let request = VNDetectFaceRectanglesRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         guard (try? handler.perform([request])) != nil,
@@ -214,7 +269,7 @@ enum BearyFaceScanner {
             groups.append(BearyFaceGroup(id: UUID().uuidString, personId: nil,
                                          photos: [ref], featureData: data, ignored: false))
         }
-        BearyPeopleStore.saveGroups(groups)
+        BearyPeopleStore.saveGroups(groups, generation: generation)
     }
 }
 
