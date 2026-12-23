@@ -483,6 +483,29 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "61-settings-editor")
     }
 
+    /// 圣诞活动币 0 态（2026-12-23 真机）：主钮禁用态须可见、
+    /// 关闭玻璃圆须可点真关闭（旧版主钮 999 圆角裁空、关闭钮被 scroll 盖住）。
+    func test63ChristmasActivityNoCoin() {
+        let app = launch(page: "christmas", seeded: true)
+        waitFor(app, textContaining(app, "集圣诞表情"), name: "63-christmas", timeout: 60)
+        let action = app.buttons["今日没有币了"]
+        var swipes = 0
+        while !(action.exists && action.isHittable) && swipes < 5 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(action.exists, "币 0 态主钮不存在")
+        XCTAssertFalse(action.isEnabled, "币 0 态主钮应为禁用态")
+        capture(app, name: "63-christmas-no-coin")
+        app.swipeDown()
+        let close = app.buttons["关闭"]
+        waitForHittable(app, close, name: "63-christmas-close", timeout: 30)
+        close.tap()
+        let gone = NSPredicate(format: "exists == false")
+        let exp = XCTNSPredicateExpectation(predicate: gone, object: textContaining(app, "集圣诞表情"))
+        XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 15), .completed, "点关闭后活动页未消失")
+    }
+
     func test01Timeline() {
         let app = launch(page: "timeline", seeded: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "01-timeline")
