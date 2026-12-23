@@ -1616,7 +1616,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             tagLabel.numberOfLines = 2
             tagLabel.lineBreakMode = .byWordWrapping
             tagLabel.textColor = BearyColors.ink
-            tagLabel.text = "#" + tag.name
+            tagLabel.text = tag.name
             tagLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
             tagLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 140).isActive = true
             tagLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
