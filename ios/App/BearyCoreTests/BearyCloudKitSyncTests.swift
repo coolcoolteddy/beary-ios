@@ -139,6 +139,28 @@ final class BearyCloudKitSyncTests: XCTestCase {
             localHasEntries: false))
     }
 
+    func testNoteCloudDataDeletedResetsGateKeepsFingerprint() {
+        BearyICloudAccountGate.recordBaseline("fp-current")
+        BearyICloudAccountGate.noteZoneReady()
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: true))
+        BearyICloudAccountGate.notePending(
+            reason: .zoneDeleted, currentFingerprint: "fp-current")
+        XCTAssertTrue(BearyICloudAccountGate.isPending)
+        // App 内主动删云端成功后：待确认清、指纹不动、给重建许可，
+        // 下次同步当新容器不弹确认；新区就绪后删区门恢复。
+        BearyICloudAccountGate.noteCloudDataDeleted()
+        XCTAssertFalse(BearyICloudAccountGate.isPending)
+        XCTAssertEqual(BearyICloudAccountGate.storedFingerprint, "fp-current")
+        XCTAssertFalse(BearyICloudAccountGate.zoneKnown)
+        XCTAssertTrue(BearyICloudAccountGate.zoneRecreateApproved)
+        XCTAssertFalse(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: true))
+        BearyICloudAccountGate.noteZoneReady()
+        XCTAssertTrue(BearyICloudAccountGate.zoneMissingNeedsGate(
+            localHasEntries: true))
+    }
+
     func testAccountGatePendingBlocksAvailabilityAndLocalOnlyKeepsFingerprint() {
         BearyICloudAccountGate.recordBaseline("fp-old")
         BearyICloudAccountGate.notePending(

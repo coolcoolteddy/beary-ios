@@ -191,6 +191,18 @@ enum BearyICloudAccountGate {
         zoneRecreateApproved = true
     }
 
+    /// 用户在 App 内主动删除云端数据（同步设置「删除云端数据」）
+    /// 成功后：旧检查点（镜像＋token）属于已删的区，清掉；指纹
+    /// 不动（还是同一个 iCloud 账号）；zone 标记清掉并给一次性
+    /// 重建许可——下次同步当新容器建区，不被当成外部删区再弹
+    /// 确认。待确认态一并清（删区正是用户刚确认过的动作）。
+    static func noteCloudDataDeleted() {
+        lock.withLock { pending = nil }
+        BearyCloudKitCheckpointStore.clear()
+        zoneKnown = false
+        zoneRecreateApproved = true
+    }
+
     /// 用户选仅本地：只清待确认态，指纹与 zone 标记原样保留——
     /// 日后重新打开 iCloud 开关，探针重新检出、再弹确认。
     static func dismissPending() {
@@ -429,6 +441,53 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
+    // MARK: - 删除云端数据
+
+    /// 删除云端数据失败原因：这台设备没开 iCloud（无 token／账号
+    /// 不可用）时单独一类，界面说清没有可删的，不冒充网络失败。
+    enum CloudDataDeleteError: Error {
+        case iCloudUnavailable
+    }
+
+    /// 删区进行中标记：删除期间本路整路停用（isAvailable／探针／
+    /// ensureEngine 三处把关），不许新轮次在删到一半时把 zone
+    /// 重建推回。调用方删前先停引擎丢 transport（同步设置页做，
+    /// 本文件在测试 target 里不直引用路由层）。
+    private static let deletingLock = NSLock()
+    private static var deletingCloudData = false
+
+    static var isDeletingCloudData: Bool {
+        deletingLock.withLock { deletingCloudData }
+    }
+
+    /// 删除 iCloud 云端全部数据：删整个 BearySync zone（日记／
+    /// 媒体／设置／墓碑都在区内，一并消失）。本机数据不动，同步
+    /// 开关不动；成功后重置本机同步状态（检查点镜像＋token 清、
+    /// 指纹门给重建许可、已删功能待删名清），下次同步当新容器。
+    /// 区本就不存在算成功（已删干净）。失败抛错、状态不重置，
+    /// 调用方给反馈可重试。
+    static func deleteCloudData() async throws {
+        guard FileManager.default.ubiquityIdentityToken != nil else {
+            throw CloudDataDeleteError.iCloudUnavailable
+        }
+        deletingLock.withLock { deletingCloudData = true }
+        defer { deletingLock.withLock { deletingCloudData = false } }
+        let container = CKContainer(identifier: containerIdentifier)
+        guard (try? await container.accountStatus()) == .available else {
+            throw CloudDataDeleteError.iCloudUnavailable
+        }
+        do {
+            _ = try await container.privateCloudDatabase.deleteRecordZone(
+                withID: BearyCloudKitRecord.zoneID())
+        } catch {
+            // 区已不存在即已删干净，不算失败；其余错误原样抛。
+            guard isZoneMissing(error) else { throw error }
+        }
+        BearyICloudAccountGate.noteCloudDataDeleted()
+        UserDefaults.standard.removeObject(forKey: legacyPurgeNamesKey)
+        BearyICloudSyncActivity.reset()
+    }
+
     // MARK: - BearySyncTransport
 
     let accountId: Int
@@ -445,6 +504,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     var isAvailable: Bool {
         // 指纹门待确认时整路不可用：选路走 LAN／本地，不推不拉。
         Self.isEnabled && accountUsable && !BearyICloudAccountGate.isPending
+            && !Self.isDeletingCloudData
     }
 
     init(accountId: Int) {
@@ -474,6 +534,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// onAvailabilityChanged。探针失败（离线等）标不可用，下一轮
     /// kick 经路由层重探（节流内跳过）。
     func refreshAvailability() {
+        // 删区进行中不探：探到 zone 缺失会误记删区待确认弹窗。
+        guard !Self.isDeletingCloudData else { return }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             accountUsable = false
             return
@@ -505,6 +567,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 无日记可直接建区）才算本路可用。检出换账号／删区时记
     /// 待确认并回 false——弹窗由 notePending 钩子触发。
     private func probeAccountGate() async -> Bool {
+        guard !Self.isDeletingCloudData else { return false }
         let container = CKContainer(identifier: Self.containerIdentifier)
         guard (try? await container.accountStatus()) == .available,
               let userRecordID = try? await container.userRecordID() else {
@@ -1341,6 +1404,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 不建引擎、不重建 zone——直达调用（远端副本删除等）同样
     /// 绕不过。zone 只在指纹门放行后建（新装／用户已确认）。
     private func ensureEngine() async throws {
+        // 删区进行中直达调用也挡下（暂停口径），不重建 zone。
+        if Self.isDeletingCloudData {
+            throw Self.accountGateError()
+        }
         if stateLock.withLock({ engine }) != nil {
             // 引擎已建但指纹门后来挂起（删区事件等）：照样挡下，
             // 不许借已建引擎继续推拉。

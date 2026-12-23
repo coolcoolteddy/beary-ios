@@ -317,8 +317,9 @@ extension BearySettingsViewController {
     }
 
     /// 数据与同步卡：同步（点进同步子页）／存储空间（行尾用量）／
-    /// 导入与导出（选择框直达，行尾显进度）／清除本机数据；
-    /// 修复数据收进存储子页。图片画质／自动播放实况在个性化卡
+    /// 导入与导出（选择框直达，行尾显进度）；修复数据收进存储子页。
+    /// 删除数据（本机／云端／都删）2026-12-23 并入同步页单入口，
+    /// 本卡不再单列清除本机行。图片画质／自动播放实况在个性化卡
     /// （2026-12-23 设置整合，媒体组并入个性化）。
     func buildStorageDataSection() {
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), iconName: "icon_refresh", showChevron: true)
@@ -343,17 +344,10 @@ extension BearySettingsViewController {
         let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), detailLabel: importExportDetailLabel, iconName: "icon_exchange", showChevron: true)
         let importExportButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.import_export.title", comment: ""), target: self, action: #selector(openImportExportPage))
         importExportRowButton = importExportButton
-        // 清除本机数据（2026-12-15 单桶定版）：卡末行，游客也可见
-        // （本组搭建不按登录态藏行）；注销只删服务器账号，清本机
-        // 日记走这一行。无现成垃圾桶图标可用，先不补图标、不带箭头
-        // （点按直接进确认，不进子页），图标待预览时与现有图标对过再定。
-        let clearLocalContent = makeRow(title: NSLocalizedString("settings.clear_local_data.title", comment: ""))
-        let clearLocalButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.clear_local_data.title", comment: ""), target: self, action: #selector(clearLocalDataButtonTapped))
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.data_sync_group", comment: ""), rows: [
             makeSettingsTappableRow(content: syncContent, button: syncButton),
             makeSettingsTappableRow(content: storageContent, button: storageButton),
             makeSettingsTappableRow(content: importExportContent, button: importExportButton),
-            makeSettingsTappableRow(content: clearLocalContent, button: clearLocalButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
     }
@@ -570,7 +564,7 @@ extension BearySettingsViewController {
             .init(titleKey: "settings.sync.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.sync"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.storage_space.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.storage"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.import_export.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.import_export"], action: #selector(openImportExportPage), scrollTarget: nil),
-            .init(titleKey: "settings.clear_local_data.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
+            .init(titleKey: "settings.delete_data.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.icloud_sync.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.lan_sync.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.sync_prefs.log_title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.sync_prefs.wifi_only"], action: #selector(openSyncSettingsPage), scrollTarget: nil),

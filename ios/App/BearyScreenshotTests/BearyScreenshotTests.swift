@@ -774,6 +774,18 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "65-song-picker-dark-recent")
     }
 
+    func test66SettingsSync() {
+        let app = launch(page: "settingsSync", seeded: true)
+        waitFor(app, textContaining(app, "删除数据"), name: "66-settings-sync", timeout: 60)
+        capture(app, name: "66-settings-sync")
+    }
+
+    func test67SettingsSyncDeleteData() {
+        let app = launch(page: "settingsSyncDeleteData", seeded: true)
+        waitFor(app, textContaining(app, "仅删本机"), name: "67-settings-sync-delete-data", timeout: 60)
+        capture(app, name: "67-settings-sync-delete-data")
+    }
+
     private func captureImmediate(_ app: XCUIApplication, name: String) {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)

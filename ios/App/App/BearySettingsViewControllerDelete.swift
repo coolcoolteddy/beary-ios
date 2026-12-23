@@ -204,38 +204,8 @@ extension BearySettingsViewController {
         }
     }
 
-    // MARK: - 清除本机数据（2026-12-15 单桶定版）
-
-    /// 入口在「数据与同步」卡末行，游客也可见。流程：确认清单 →
-    /// Face ID（App 锁同款 evaluate，生物识别或设备密码）→ 二次
-    /// 确认 → 后台按文件名前缀扫 Application Support 删除。
-    /// 账号、会员与设置不在清除范围；同步云端那份也不在这次清除里。
-    @objc func clearLocalDataButtonTapped() {
-        guard !BearyClearLocalDataState.isRunning else { return }
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.message", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.clear_local_data.continue_action", comment: ""), style: .destructive, handler: { [weak self] in
-                self?.verifyThenConfirmClearLocalData()
-            }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
-        ])
-    }
-
-    private func verifyThenConfirmClearLocalData() {
-        let reason = String(format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""), BearyAppLockSettings.biometryName)
-        BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
-            guard let self = self else { return }
-            guard success else {
-                self.showToast(message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
-                return
-            }
-            BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.clear_local_data.confirm_again_title", comment: ""), message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""), actions: [
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive, handler: { [weak self] in
-                    self?.performClearLocalData()
-                }),
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
-            ])
-        }
-    }
+    // MARK: - 清除本机数据（2026-12-15 单桶定版；入口 2026-12-23
+    // 并入同步页「删除数据」三选弹窗，本文件只留共享清除实现）
 
     /// 冷启动补清（R2-C P1-18）：上次清除中途杀进程、持久标记
     /// 还在时，后台把清除补完并走同一套清后广播；无标记直接返回。
@@ -277,27 +247,26 @@ extension BearySettingsViewController {
         BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
     }
 
-    private func performClearLocalData() {
-        guard !BearyClearLocalDataState.isRunning else { return }
+    /// 共享清除入口（同步页删除数据弹窗「仅删本机／都删」调用）：
+    /// 防重入＋持久标记＋后台清＋清后广播，失败数回调给调用方
+    /// 出结果提示与重试。已在清时回调 1（当失败，调用方给重试）。
+    static func performClearLocalDataShared(completion: @escaping (Int) -> Void) {
+        guard !BearyClearLocalDataState.isRunning else {
+            completion(1)
+            return
+        }
         BearyClearLocalDataState.isRunning = true
         UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
         DispatchQueue.global(qos: .userInitiated).async {
-            let failures = Self.clearSingleBucketLocalData()
-            DispatchQueue.main.async { [weak self] in
+            let failures = clearSingleBucketLocalData()
+            DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false
                 // 清净才删持久标记；有失败留着，下次冷启动补清重试。
                 if failures == 0 {
                     UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
                 }
-                Self.broadcastAfterClearLocalData()
-                guard let self = self else { return }
-                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                    let measured = BearyStorageMeter.measure()
-                    DispatchQueue.main.async {
-                        self?.storageDetailLabel?.text = BearyStorageMeter.formatted(bytes: measured.appTotal)
-                    }
-                }
-                self.showToast(message: NSLocalizedString(failures == 0 ? "settings.clear_local_data.done" : "settings.clear_local_data.failed", comment: ""))
+                broadcastAfterClearLocalData()
+                completion(failures)
             }
         }
     }

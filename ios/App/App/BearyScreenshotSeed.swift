@@ -47,6 +47,7 @@ enum BearyScreenshotPage: String {
     case settingsSecurity
     case settingsNotif
     case settingsEditor
+    case settingsSyncDeleteData
     case plantonboarding
     case people
     case christmas
