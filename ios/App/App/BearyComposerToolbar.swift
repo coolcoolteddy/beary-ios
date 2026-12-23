@@ -1410,7 +1410,7 @@ extension BearyComposerViewController {
                     self.weatherIsAutoFilled = true
                     self.selectedTemperature = fetched.temperature
                     if changed, self.weatherChipButton.window != nil {
-                        UIView.transition(with: self.weatherChipButton, duration: 0.25,
+                        UIView.transition(with: self.weatherChipButton, duration: 0.25, // beary-lint: allow（天气刷新淡入）
                                           options: [.transitionCrossDissolve, .allowUserInteraction]) {
                             self.refreshMetaRow()
                         }
