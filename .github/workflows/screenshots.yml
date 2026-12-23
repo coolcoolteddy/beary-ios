@@ -4,9 +4,20 @@ on:
   schedule:
     - cron: '30 14 * * *'  # 每天 22:30（北京时间）跑最新 main 的截图测试
   workflow_dispatch:
+    inputs:
+      tests:
+        description: '只跑这些截图测试（逗号分隔，如 test00PaywallA,test00PaywallB）；留空=全量，仅限 main'
+        required: false
+        type: string
+        default: ''
 
 # 截图测试拆独立 workflow（2026-12-11 定）：截图不卡合入，
 # 从 ios.yml 拆出后 main 门只看 build-test；截图每天定时跑最新 main + 按需手动跑。
+# 按需口径（2026-12-23 CI 优化第 3/4 项）：全量只跑每天 22:30 定时（main）；
+# 白天手动只跑改过的页面（tests 输入指定），预览分支不许手动全量——
+# 2026-12-23 当天 9 次手动全量 7 次被取消、占约 318 分钟 macOS runner，
+# 还和合入 build-test 抢同一批机器。同一分支新跑顶掉旧跑（concurrency），
+# 预览分支先稳定设计再跑，别刚启动又推新代码反复取消。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -23,6 +34,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: CI setup (shared)
+        id: setup
         uses: ./.github/actions/ci-setup
         with:
           cache-deriveddata: 'true'
@@ -31,13 +43,36 @@ jobs:
       - name: Run screenshot tests
         env:
           SCREENSHOT_OUTPUT_DIR: ${{ github.workspace }}/screenshots
+          ONLY_TESTS: ${{ inputs.tests }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
+          # 手动全量只许 main；非 main 手动必须指定 tests，只截改过的页面。
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -z "$ONLY_TESTS" ] && [ "$REF_NAME" != "main" ]; then
+            echo "::error::非 main 分支不跑全量截图。指定 tests 只跑改过的页面（如 test00PaywallA），全量等每天 22:30 定时或在 main 手动跑。"
+            exit 1
+          fi
+          ONLY_ARGS=()
+          if [ -n "$ONLY_TESTS" ]; then
+            IFS=',' read -ra NAMES <<< "$ONLY_TESTS"
+            for name in "${NAMES[@]}"; do
+              name="$(echo "$name" | tr -d '[:space:]')"
+              if ! [[ "$name" =~ ^test[0-9]+[A-Za-z0-9]*$ ]]; then
+                echo "::error::tests 格式不对：$name（应为 test 开头的方法名，逗号分隔）"
+                exit 1
+              fi
+              ONLY_ARGS+=("-only-testing:BearyScreenshotTests/BearyScreenshotTests/$name")
+            done
+            echo "按需截图：${ONLY_ARGS[*]}"
+          else
+            echo "全量截图（定时或 main 手动）"
+          fi
           DEVICE="iPhone 16"
           if ! xcrun simctl list devices available | grep -q "iPhone 16 ("; then
             DEVICE=$(xcrun simctl list devices available | grep -oE 'iPhone [^()]+' | head -n 1 | sed 's/ *$//')
           fi
           echo "Using simulator device: $DEVICE"
-          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO test
+          xcodebuild -project ios/App/App.xcodeproj -scheme BearyScreenshotTests -configuration Debug -destination "platform=iOS Simulator,name=$DEVICE" -derivedDataPath build -resultBundlePath build-screenshots/BearyScreenshotTests.xcresult CODE_SIGNING_ALLOWED=NO ${ONLY_ARGS[@]+"${ONLY_ARGS[@]}"} test
 
       # 导出步（r7 教训）：截图只以 XCTAttachment 附在 xcresult 里，
       # 测试写 SCREENSHOT_OUTPUT_DIR 基本写不出去（UI 测试跑在模拟器内
@@ -59,11 +94,21 @@ jobs:
           name: beary-screenshots
           path: screenshots/
           if-no-files-found: warn
+          retention-days: 14
 
+      # xcresult 上百 MB，只在失败时上传诊断（第 8 项）；成功只留截图。
       - name: Upload xcresult
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: beary-screenshots-xcresult
           path: build-screenshots/BearyScreenshotTests.xcresult
           if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save DerivedData cache (nightly rolling)
+        if: always() && github.event_name == 'schedule'
+        uses: actions/cache/save@v4
+        with:
+          path: build
+          key: ${{ steps.setup.outputs.deriveddata-key }}-${{ github.run_id }}
