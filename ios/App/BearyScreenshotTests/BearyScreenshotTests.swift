@@ -31,7 +31,7 @@ final class BearyScreenshotTests: XCTestCase {
     /// 矩阵维度（47–55 用）：语言／深色／AX3 最大字号／时间线强制态
     /// 都经启动参数传给 App 侧种子（BearyScreenshotSeed 解析），
     /// 默认值即原口径（简中、浅色、默认字号、无强制态）。
-    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil) -> XCUIApplication {
+    private func launch(page: String, seeded: Bool, language: String = "zh-Hans", dark: Bool = false, ax3: Bool = false, forcedState: String? = nil, extraArgs: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         var args = [
             "-BearyScreenshotPage", page,
@@ -42,6 +42,7 @@ final class BearyScreenshotTests: XCTestCase {
         if dark { args += ["-BearyScreenshotAppearance", "dark"] }
         if ax3 { args += ["-BearyScreenshotContentSize", "ax3"] }
         if let forcedState { args += ["-BearyScreenshotForcedState", forcedState] }
+        args += extraArgs
         app.launchArguments = args
         app.launch()
         return app
@@ -678,54 +679,64 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "58-annualreport-quote")
     }
 
-    /// 植物引导逐帧证明（2026-12-22 重做）：四页静止 + 完成页 +
-    /// canopy 生长中段/全遮峰值。转场帧时序受 screenshot 本身耗时
-    /// 影响，峰值帧以深绿满屏为准。
+    /// 植物引导五页证明（2026-12-23 真机翻车后更新到五页流程）：
+    /// 介绍→称呼→写第一篇→放哪儿→完成，含 canopy 中段/峰值帧。
     func test59PlantOnboarding() {
         let app = launch(page: "plantonboarding", seeded: false)
-        waitFor(app, textContaining(app, "今天，先写一句"), name: "59-plant-1", timeout: 60)
-        capture(app, name: "59-plant-1-write")
-        let cont = app.buttons["继续"]
-        waitForHittable(app, cont, name: "59-plant-continue", timeout: 30)
-        cont.tap()
-        Thread.sleep(forTimeInterval: 0.2)
-        captureImmediate(app, name: "59-plant-canopy-mid")
-        Thread.sleep(forTimeInterval: 0.3)
-        captureImmediate(app, name: "59-plant-canopy-peak")
-        waitFor(app, textContaining(app, "写完，再补齐"), name: "59-plant-2", timeout: 30)
-        capture(app, name: "59-plant-2-fill")
-        app.buttons["继续"].tap()
-        waitFor(app, textContaining(app, "先存在这台手机上"), name: "59-plant-3", timeout: 30)
-        capture(app, name: "59-plant-3-store")
-        app.buttons["继续"].tap()
-        waitFor(app, app.buttons["先免费开始"], name: "59-plant-4", timeout: 30)
-        capture(app, name: "59-plant-4-timeline")
-        app.buttons["先免费开始"].tap()
-        waitFor(app, textContaining(app, "写完了，进去看看"), name: "59-plant-5", timeout: 30)
+        waitFor(app, textContaining(app, "你好，我是 Beary"), name: "59-plant-1", timeout: 60)
+        capture(app, name: "59-plant-1-intro")
+        let next = app.buttons["下一步"]
+        waitForHittable(app, next, name: "59-plant-next", timeout: 30)
+        next.tap()
+        waitFor(app, textContaining(app, "怎么称呼你"), name: "59-plant-2", timeout: 30)
+        capture(app, name: "59-plant-2-name")
+        app.buttons["先跳过"].tap()
+        waitFor(app, textContaining(app, "今天，先写一句"), name: "59-plant-3", timeout: 30)
+        capture(app, name: "59-plant-3-write")
+        app.buttons["先跳过"].tap()
+        waitFor(app, textContaining(app, "先存在这台手机上"), name: "59-plant-4", timeout: 30)
+        capture(app, name: "59-plant-4-store")
+        app.buttons["下一步"].tap()
+        waitFor(app, app.buttons["进入时间线"], name: "59-plant-5", timeout: 30)
         capture(app, name: "59-plant-5-done")
     }
 
-
-    /// 植物引导深色证明（2026-12-22 静态页改 App 内风格）：同
-    /// test59 四页+完成页，深色拍静止态查米色/绿残留与截断。
+    /// 植物引导深色证明：同 test59 五页，深色拍静止态。
     func test60PlantOnboardingDark() {
         let app = launch(page: "plantonboarding", seeded: false, dark: true)
-        waitFor(app, textContaining(app, "今天，先写一句"), name: "60-plant-dark-1", timeout: 60)
-        capture(app, name: "60-plant-dark-1-write")
-        let cont = app.buttons["继续"]
-        waitForHittable(app, cont, name: "60-plant-dark-continue", timeout: 30)
-        cont.tap()
-        waitFor(app, textContaining(app, "写完，再补齐"), name: "60-plant-dark-2", timeout: 30)
-        capture(app, name: "60-plant-dark-2-fill")
-        app.buttons["继续"].tap()
-        waitFor(app, textContaining(app, "先存在这台手机上"), name: "60-plant-dark-3", timeout: 30)
-        capture(app, name: "60-plant-dark-3-store")
-        app.buttons["继续"].tap()
-        waitFor(app, app.buttons["先免费开始"], name: "60-plant-dark-4", timeout: 30)
-        capture(app, name: "60-plant-dark-4-timeline")
-        app.buttons["先免费开始"].tap()
-        waitFor(app, textContaining(app, "写完了，进去看看"), name: "60-plant-dark-5", timeout: 30)
+        waitFor(app, textContaining(app, "你好，我是 Beary"), name: "60-plant-dark-1", timeout: 60)
+        capture(app, name: "60-plant-dark-1-intro")
+        app.buttons["下一步"].tap()
+        waitFor(app, textContaining(app, "怎么称呼你"), name: "60-plant-dark-2", timeout: 30)
+        capture(app, name: "60-plant-dark-2-name")
+        app.buttons["先跳过"].tap()
+        waitFor(app, textContaining(app, "今天，先写一句"), name: "60-plant-dark-3", timeout: 30)
+        capture(app, name: "60-plant-dark-3-write")
+        app.buttons["先跳过"].tap()
+        waitFor(app, textContaining(app, "先存在这台手机上"), name: "60-plant-dark-4", timeout: 30)
+        capture(app, name: "60-plant-dark-4-store")
+        app.buttons["下一步"].tap()
+        waitFor(app, app.buttons["进入时间线"], name: "60-plant-dark-5", timeout: 30)
         capture(app, name: "60-plant-dark-5-done")
+    }
+
+    /// Canopy freeze frames: mid-grow and peak (flowers, full-bleed
+    /// wash) pinned via -BearyPlantCanopyFreeze, light and dark peak.
+    /// Peak progress = (0.97 grow + 0.055 hold) / 1.88 total.
+    func test61PlantOnboardingCanopyFreeze() {
+        let frames: [(String, String, Bool)] = [
+            ("0.16", "61-plant-canopy-mid", false),
+            ("0.545", "61-plant-canopy-peak", false),
+            ("0.545", "61-plant-dark-canopy-peak", true),
+        ]
+        for (progress, name, dark) in frames {
+            let app = launch(page: "plantonboarding", seeded: false, dark: dark,
+                             extraArgs: ["-BearyPlantCanopyFreeze", progress])
+            waitFor(app, textContaining(app, "你好，我是 Beary"), name: name, timeout: 60)
+            Thread.sleep(forTimeInterval: 1.0)
+            captureImmediate(app, name: name)
+            app.terminate()
+        }
     }
 
     private func captureImmediate(_ app: XCUIApplication, name: String) {
