@@ -736,6 +736,20 @@ extension BearyAPI {
         defaults.set(Date(), forKey: weatherRecentFetchedAtKey)
     }
 
+    /// 即时显示用最近缓存（2026-12-23 Li 定打开 App 预取、进编辑器
+    /// 不等网络）：不认格子，TTL 内任一格缓存先上屏，后台按当前
+    /// 坐标刷新到了再淡入更新；过期不给，绝不拿旧天气冒充此刻。
+    static func cachedWeatherForInstantDisplay() -> (weatherKey: String?, temperature: Int, fetchedAt: Date)? {
+        let defaults = UserDefaults.standard
+        guard let fetchedAt = defaults.object(forKey: weatherRecentFetchedAtKey) as? Date,
+              Date().timeIntervalSince(fetchedAt) <= weatherRecentCacheTTL,
+              defaults.object(forKey: weatherRecentTemperatureKey) != nil else { return nil }
+        let key = defaults.string(forKey: weatherRecentKeyKey)
+        return (weatherKey: (key?.isEmpty == false) ? key : nil,
+                temperature: defaults.integer(forKey: weatherRecentTemperatureKey),
+                fetchedAt: fetchedAt)
+    }
+
     func fetchLocalWeather(latitude: Double? = nil, longitude: Double? = nil, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
         if let cached = Self.cachedRecentWeather(latitude: latitude, longitude: longitude) {
             completion(.success(cached))
