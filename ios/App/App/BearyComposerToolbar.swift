@@ -1183,11 +1183,23 @@ extension BearyComposerViewController {
         // 只给今天的日记自动填：补记过去、编辑旧篇不挂今天的天气地点。
         guard currentDiaryDateKey() == diaryTodayKey() else { return }
         autoFillLocationIfNeeded()
-        guard BearyAutoFetch.isWeatherEnabled, selectedWeather == nil else { return }
+        guard BearyAutoFetch.isWeatherEnabled else { return }
+        // 预取缓存先上屏（2026-12-23 Li 定）：打开 App 已后台取好，
+        // 进编辑器立刻显示不等网络；手动选的天气不被缓存盖。
+        if selectedWeather == nil, let cached = BearyAPI.cachedWeatherForInstantDisplay(),
+           let key = cached.weatherKey {
+            selectedWeather = key
+            selectedTemperature = cached.temperature
+            weatherIsAutoFilled = true
+            refreshMetaRow()
+        }
+        // 已有手动天气不重取；自动填（含缓存上屏）继续后台刷新校准。
+        guard selectedWeather == nil || weatherIsAutoFilled else { return }
         // 选地点取数在途：不抢代次，等它落数（见 refreshWeatherForLocation）。
         guard !pickedLocationWeatherFetchInFlight else { return }
-        // 新篇自动填位置在途：位置落定后按坐标取天气，不在此另起 GPS。
-        guard !autoLocationFillInFlight else { return }
+        // 与自动填位置并行取天气（不再串行等精确位置＋逆地理编码，
+        // 那是进编辑器天气迟到的主因）；位置落定后按坐标再校准一次，
+        // 同格命中缓存即时返回。
         weatherFetchGeneration += 1
         let generation = weatherFetchGeneration
         if let location = selectedLocation, location.hasCoordinates,
@@ -1393,10 +1405,18 @@ extension BearyComposerViewController {
                         return
                     }
                     self.weatherDisplayOnlyTemperature = nil
+                    let changed = self.selectedWeather != key || self.selectedTemperature != fetched.temperature
                     self.selectedWeather = key
                     self.weatherIsAutoFilled = true
                     self.selectedTemperature = fetched.temperature
-                    self.refreshMetaRow()
+                    if changed, self.weatherChipButton.window != nil {
+                        UIView.transition(with: self.weatherChipButton, duration: 0.25,
+                                          options: [.transitionCrossDissolve, .allowUserInteraction]) {
+                            self.refreshMetaRow()
+                        }
+                    } else {
+                        self.refreshMetaRow()
+                    }
                     self.scheduleDraftSave()
                     self.updatePublishState()
                 case .failure(let error):
