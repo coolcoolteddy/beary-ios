@@ -223,6 +223,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             }
             if !coldHandled {
                 for activity in connectionOptions.userActivities {
+                    // 系统搜索点按（D11）：searchable item id 转深链，
+                    // 与网页 userActivity 同一条 handleDeepLink 链路。
+                    if let url = BearySpotlightIndex.deepLinkURL(from: activity),
+                       chrome.handleDeepLink(url: url) { break }
                     if let url = activity.webpageURL, chrome.handleDeepLink(url: url) { break }
                 }
             }
@@ -331,6 +335,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyChristmasHat.applyIconIfNeeded()
         // 主屏幕小组件：回前台重算快照（登录／切号／买 Plus／写完日记回来都经此刷新）。
         BearyWidgetSnapshotWriter.refresh()
+        // 系统搜索索引（D11）：回前台按修订号补重建（关着零动作）。
+        BearySpotlightIndex.install()
+        BearySpotlightIndex.refreshIfNeeded()
         // 门槛 4：首启不再问通知权限；写完第一篇日记后由 onPublished 接线问。
         // 隐私遮罩卡住修法：只在 willEnterForeground 撤遮罩不够——下拉通知中心/
         // 控制中心、系统权限弹框等只走 resignActive → becomeActive，根本不进后台，
@@ -397,6 +404,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
            let chrome = window?.rootViewController as? BearyChromeViewController,
            let url = URL(string: "beary://editor") {
             _ = chrome.handleDeepLink(url: url)
+            return
+        }
+        // 系统搜索点按（D11）：先认 searchable item，再走网页深链。
+        if let url = BearySpotlightIndex.deepLinkURL(from: userActivity),
+           let chrome = window?.rootViewController as? BearyChromeViewController,
+           chrome.handleDeepLink(url: url) {
             return
         }
         if let url = userActivity.webpageURL,

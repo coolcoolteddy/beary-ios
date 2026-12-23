@@ -259,6 +259,22 @@ enum BearyWidgetExcerpts {
     }
 }
 
+/// 系统搜索显示日记（隐私页，默认关，2026-12-20 D11 Li 定 opt-in）。
+/// 开时标题与日期进 Spotlight 索引（暗格/上锁/仅本机永不进），
+/// 关时删全部索引（调用点在 BearySpotlightIndex.setEnabled）。
+/// 纯本机偏好（索引是本机表面），不走设置同步，与小组件摘录同口径。
+enum BearySpotlightIndexing {
+    private static let key = "beary_spotlight_index_enabled"
+
+    static var isEnabled: Bool {
+        UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func setEnabled(_ enabled: Bool) {
+        UserDefaults.standard.set(enabled, forKey: key)
+    }
+}
+
 /// 编辑器设置（2026-12-22 Li 定）：首行缩进＋智能算法，默认都关。
 /// 本机偏好不进同步（换设备可不同）；原文永不改，缩进只走段落样式、
 /// 智能算法只派生汇总。字号/行距不做。
