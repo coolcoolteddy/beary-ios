@@ -142,6 +142,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var lineAnimationStart: CFTimeInterval = 0
     /// 画布高约束：按月数自适应（见 adaptiveCanvasHeight），下部不留空。
     private var canvasHeightConstraint: NSLayoutConstraint?
+    /// 卡内边距约束（嵌入统计卡时清零，见 setEmbeddedInCard）。
+    private var cardInsetConstraints: [NSLayoutConstraint] = []
     private var monthFormatter = BearyHeatmapView.makeDateFormatter(template: "MMM")
 
     override init(frame: CGRect) {
@@ -242,29 +244,42 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         summaryLabel.setContentHuggingPriority(.required, for: .horizontal)
         summaryLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
+        let insetConstraints = [
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
             titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            titleLabel.trailingAnchor.constraint(equalTo: scopeControl.leadingAnchor, constant: -8),
-            scopeControl.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             scopeControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            scopeControl.widthAnchor.constraint(equalToConstant: 104),
-            summaryLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            canvas.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
-            canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
             canvas.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             canvas.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            canvas.bottomAnchor.constraint(equalTo: legendStack.topAnchor, constant: -BearySpace.sm),
             legendStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             legendStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+        ]
+        cardInsetConstraints = insetConstraints
+        NSLayoutConstraint.activate(insetConstraints + [
+            titleLabel.trailingAnchor.constraint(equalTo: scopeControl.leadingAnchor, constant: -8),
+            scopeControl.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            scopeControl.widthAnchor.constraint(equalToConstant: 104),
+            summaryLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
+            canvas.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 8),
+            canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
+            canvas.bottomAnchor.constraint(equalTo: legendStack.topAnchor, constant: -BearySpace.sm),
         ])
         legendHeightConstraint = legendStack.heightAnchor.constraint(equalToConstant: 20).bearyPriority998()
         legendHeightConstraint?.isActive = true
         canvasHeightConstraint = canvas.heightAnchor.constraint(
             equalToConstant: adaptiveCanvasHeight(monthCount: 0)).bearyPriority998()
         canvasHeightConstraint?.isActive = true
+    }
+
+    /// 嵌入统计卡内（2026-12-23 排版审计）：自带卡底/圆角/16 内边距
+    /// 与外卡叠成卡中卡、标题错位 16——嵌入时全清，内边距由外卡统一给。
+    /// 全屏副本是新实例，不受影响。
+    func setEmbeddedInCard() {
+        backgroundColor = .clear
+        layer.cornerRadius = 0
+        clipsToBounds = false
+        cardInsetConstraints.forEach { $0.constant = 0 }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -677,10 +692,17 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 }
                 // 心情图：选了回应显示官方表情静态图，没选画原点。
                 let dayKey = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                // 节日回应只有 Lottie、无静态 imageset：静态图查不到时
+                // 渲染 Lottie 完成帧兜底，否则节日表情永远落回圆点
+                // （2026-12-23 真机：圣诞回应全是点）。
+                let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+                let dark = traitCollection.userInterfaceStyle == .dark
                 if let emoteKey = dayEmoteKeys[dayKey],
-                   let image = BearyEmoteImages.image(for: emoteKey, dark: traitCollection.userInterfaceStyle == .dark),
+                   let image = BearyEmoteImages.image(for: emoteKey, dark: dark)
+                       ?? BearyEmoteView.renderedStaticImage(
+                           for: emoteKey, dark: dark,
+                           size: CGSize(width: side, height: side)),
                    let cgImage = image.cgImage {
-                    let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
                     context.saveGState()
                     context.translateBy(x: c.x, y: c.y)
                     context.scaleBy(x: 1, y: -1)
@@ -772,8 +794,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func scopeChanged() {
         scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
-        onScopeChange?(scope)
-        guard todayYear > 0 else { return }
+        guard todayYear > 0 else { onScopeChange?(scope); return }
         monthsList = scope == .month && !allMonthsList.isEmpty
             ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
         if monthsList.count == 1, let ref = monthsList.first {
@@ -787,6 +808,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         rotorIndex = nil
         updateCanvasAccessibilityLabel()
         canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        // 画布高更新后再通知容器重算脚部高度，顺序反了算到旧高。
+        onScopeChange?(scope)
         UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
             self.superview?.layoutIfNeeded()
         }
@@ -800,7 +823,15 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldReceive touch: UITouch) -> Bool {
-        !(touch.view is UIControl)
+        // 分段器内部段视图不是 UIControl 本身，只查 touch.view 会漏：
+        // 整卡 tap 抢走触摸、取消分段器 tracking，本月/全年切不动
+        // （2026-12-23 真机）。沿祖先链查到本卡为止。
+        var view = touch.view
+        while let current = view, current !== self {
+            if current is UIControl { return false }
+            view = current.superview
+        }
+        return true
     }
 
     private var presentingFullscreen = false
@@ -836,6 +867,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         copy.onScopeChange = { [weak self] newScope in
             self?.setScope(newScope)
             self?.scopeChangedFromFullscreen()
+            // 回顾页脚部高度是 frame 现算：全屏里切了范围，源卡高度已变，
+            // 通知容器重算，免得关全屏后模块重叠/点按错位。
+            self?.onScopeChange?(newScope)
         }
         copy.onSelectDay = onSelect
         copy.configure(dayCounts: dayCounts, earliestMs: nil)

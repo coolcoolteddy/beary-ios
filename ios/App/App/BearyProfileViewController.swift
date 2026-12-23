@@ -465,7 +465,7 @@ class BearyProfileViewController: UIViewController {
         imageView.isAccessibilityElement = false
         return imageView
     }()
-    /// 记忆回访第二张照片（无卡片改版：正文下双图并排露出来）。
+    /// 记忆回访第二张照片（正文下双图并排）。
     let randomThumbView2: UIImageView = {
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -537,7 +537,7 @@ class BearyProfileViewController: UIViewController {
 
     /// 年度回顾入口卡：只本人可见；平时只显示今年已写篇数与连续天数，
     /// 点进年报最小版（BearyYearReviewViewController）。
-    let yearCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.year_review.title", comment: ""))
+    let yearCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.year_review.title", comment: ""), showsChevron: true)
     /// 113 模块分页失败重试行：surface2 底圆角行 + 灰字说明 + 现成重试 pill；
     /// 只在 modulesLoadFailed 时显，成功态永不进栈视觉（isHidden）。
     lazy var modulesRetryLabel: UILabel = {
@@ -578,7 +578,7 @@ class BearyProfileViewController: UIViewController {
         ])
         return rowValue
     }()
-    /// 年度回顾四张照片（无卡片改版露内容；只取可露篇，暗格上锁不进）。
+    /// 年度回顾四张照片（只取可露篇，暗格上锁不进）。
     let yearPhotoViews: [UIImageView] = (0..<4).map { _ in
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
@@ -624,13 +624,14 @@ class BearyProfileViewController: UIViewController {
     let mapEntryRow: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = .clear
+        viewValue.backgroundColor = BearyColors.surface1
+        viewValue.layer.cornerRadius = BearyCorners.single
         viewValue.layer.borderWidth = 0
-        viewValue.clipsToBounds = false
+        viewValue.clipsToBounds = true
         return viewValue
     }()
 
-    /// 地图小缩略（无卡片改版）：不可交互，只露定位点；点位只取可露篇
+    /// 地图小缩略：不可交互，只露定位点；点位只取可露篇
     /// 坐标，暗格上锁地点不进（renderModules 填）。
     let mapThumbnailView: MKMapView = {
         let mapView = MKMapView()
