@@ -322,6 +322,8 @@ final class BearyLANSyncViewModel {
     /// Cleared on cancel and once a join attempt starts, so a failed
     /// attempt never auto-retries against the attempt cap.
     private var pendingScannedPairing: BearyLANPairingQRPayload?
+    /// 已扫到码、还在等设备被浏览到（sheet 据此明示等待，不静默）。
+    var hasPendingScannedPairing: Bool { pendingScannedPairing != nil }
 
     /// 路由片喂的 LAN 同步进度（0…1）：未接前为 nil，状态行不带百分比。
     var lanSyncProgress: Double?
@@ -525,6 +527,11 @@ final class BearyLANSyncViewModel {
         flow = .browsingJoin
         emitStateChanged()
         browser.start()
+        scheduleBrowseTimeout(seconds: Self.browseTimeoutSeconds)
+    }
+
+    private func scheduleBrowseTimeout(seconds: TimeInterval) {
+        browseTimeoutWorkItem?.cancel()
         let timeout = DispatchWorkItem { [weak self] in
             self?.onMain { [weak self] in
                 guard let self, case .browsingJoin = self.flow else { return }
@@ -534,7 +541,7 @@ final class BearyLANSyncViewModel {
             }
         }
         browseTimeoutWorkItem = timeout
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.browseTimeoutSeconds, execute: timeout)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: timeout)
     }
 
     /// 加入方取消：停浏览、回闲态（sheet 下滑关闭同款）。
@@ -595,13 +602,21 @@ final class BearyLANSyncViewModel {
         switch flow {
         case .browsingJoin:
             pendingScannedPairing = payload
+            // 扫码后重新计时并放宽：原 10 秒从开页算，用户扫码
+            // 往往已耗掉大半，设备还没浏览到就超时失败、界面像
+            // 没反应（2026-12-23 真机）。
+            scheduleBrowseTimeout(seconds: 30)
+            emitStateChanged()
         case .enteringCode(let endpoints):
             pendingScannedPairing = payload
             joinPendingScannedPairingIfMatched(endpoints: endpoints)
+            emitStateChanged()
         case .failed:
             flow = .idle
             startJoining()
             pendingScannedPairing = payload
+            scheduleBrowseTimeout(seconds: 30)
+            emitStateChanged()
         default:
             break
         }
@@ -613,7 +628,10 @@ final class BearyLANSyncViewModel {
         if let peerID = pending.peerID {
             // peerID 精确对：同名多台也分得清；还没浏览到就等下一批，
             // 不退回按名字猜（猜错会配到另一台）。
+            // 只浏览到一台却对不上 peerID（TXT 还没透传/为空）也认
+            // 这一台：码的握手本身会验真伪，不再干等到超时。
             matched = endpoints.first { $0.peerID == peerID }
+                ?? (endpoints.count == 1 ? endpoints[0] : nil)
             guard matched != nil else { return }
         } else if let name = pending.deviceName {
             let sameName = endpoints.filter { $0.deviceName == name }

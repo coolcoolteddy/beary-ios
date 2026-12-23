@@ -144,6 +144,7 @@ final class BearyRealtimeDocument {
 
 enum BearyRealtimeState {
     case idle
+    case unpaired
     case connecting(peerName: String)
     case live(peerName: String)
     case disconnected
@@ -166,6 +167,8 @@ final class BearyRealtimeEditorSession {
     private var receiveBuffer = Data()
     private(set) var peerName: String?
     private var stopped = false
+    private var lastResults: Set<NWBrowser.Result> = []
+    private var retryDelay: TimeInterval = 2
 
     var onStateChange: ((BearyRealtimeState) -> Void)?
     var onRemoteText: ((String) -> Void)?
@@ -186,8 +189,17 @@ final class BearyRealtimeEditorSession {
 
     func start() {
         queue.async { [weak self] in
-            self?.startListener()
-            self?.startBrowser()
+            guard let self else { return }
+            // 没配对过任何设备时发现永远连不上，明确告诉用户，
+            // 不再静默无反应（2026-12-23 真机未触发）。
+            if BearyLANPairingManager.shared.pairedDevices(accountId: 0).isEmpty {
+                BearyLog.debug(tag: "Realtime", message: "start-no-paired-device")
+                DispatchQueue.main.async { [weak self] in
+                    self?.onStateChange?(.unpaired)
+                }
+            }
+            self.startListener()
+            self.startBrowser()
         }
     }
 
@@ -249,21 +261,33 @@ final class BearyRealtimeEditorSession {
             for: .bonjourWithTXTRecord(type: Self.serviceType, domain: nil),
             using: params)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let self, self.connection == nil, !self.stopped else { return }
-            for result in results {
-                guard case let .service(name, _, _, _) = result.endpoint,
-                      name != BearyLANPairingManager.shared.localPeerID,
-                      self.pairedDevice(peerId: name) != nil,
-                      // 双连接防撞：peerID 小的一方发起。
-                      BearyLANPairingManager.shared.localPeerID < name
-                else { continue }
-                let conn = NWConnection(to: result.endpoint, using: params) // local-first: allow same-account LAN realtime editor
-                self.adopt(conn, initiator: true, peerId: name)
-                break
-            }
+            guard let self, !self.stopped else { return }
+            self.lastResults = results
+            self.tryConnect()
         }
         browser.start(queue: queue)
         self.browser = browser
+    }
+
+    /// 从最近一次浏览结果里挑已配对对端发起连接。握手被拒/断线后
+    /// 浏览结果不会重发，必须靠缓存结果重试，否则会话永久死亡、
+    /// 只能关掉编辑器重开（2026-12-23 真机未触发根因之一）。
+    private func tryConnect() {
+        guard connection == nil, !stopped else { return }
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true
+        for result in lastResults {
+            guard case let .service(name, _, _, _) = result.endpoint,
+                  name != BearyLANPairingManager.shared.localPeerID,
+                  pairedDevice(peerId: name) != nil,
+                  // 双连接防撞：peerID 小的一方发起。
+                  BearyLANPairingManager.shared.localPeerID < name
+            else { continue }
+            BearyLog.debug(tag: "Realtime", message: "discovered-paired-peer-connecting")
+            let conn = NWConnection(to: result.endpoint, using: params) // local-first: allow same-account LAN realtime editor
+            adopt(conn, initiator: true, peerId: name)
+            break
+        }
     }
 
     private func pairedDevice(peerId: String) -> BearyLANPairedDevice? {
@@ -295,10 +319,16 @@ final class BearyRealtimeEditorSession {
         connection = nil
         sessionKey = nil
         peerName = nil
-        if !stopped {
-            DispatchQueue.main.async { [weak self] in
-                self?.onStateChange?(.disconnected)
-            }
+        guard !stopped else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.onStateChange?(.disconnected)
+        }
+        // 退避重试：不同篇/正文未对齐被拒时不狂连，同步对齐或
+        // 对方切到同一篇后下一轮重试自动连上。
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 30)
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.tryConnect()
         }
     }
 
@@ -338,10 +368,12 @@ final class BearyRealtimeEditorSession {
               message.proof == proof(psk: psk, nonce: nonce)
         else {
             // 未配对/不同篇/证明不过：直接断，不回任何内容。
+            BearyLog.debug(tag: "Realtime", message: "hello-rejected")
             connection?.cancel()
             return
         }
         peerName = device.peerDeviceName ?? "iPhone"
+        retryDelay = 2
         deriveKey(psk: psk, nonce: nonce)
         send(BearyRealtimeMessage(
             kind: "ready", textHash: textHash(document.text)))
@@ -437,10 +469,12 @@ final class BearyRealtimeEditorSession {
         case "ready":
             // 正文不一致先走现有同步对齐，不进实时（不改存储兜底）。
             if message.textHash == textHash(document.text) {
+                retryDelay = 2
                 DispatchQueue.main.async { [weak self] in
                     self?.onStateChange?(.live(peerName: self?.peerName ?? "iPhone"))
                 }
             } else {
+                BearyLog.debug(tag: "Realtime", message: "text-mismatch-wait-sync")
                 connection?.cancel()
             }
         case "ops":
