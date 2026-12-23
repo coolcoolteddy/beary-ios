@@ -974,6 +974,17 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         retryButton.addTarget(self, action: #selector(didTapRetry), for: .touchUpInside)
         retryButton.bearyAddPressFeedback()
 
+        // 五钮套工厂统一规则：纵向 hugging 960 防内容栈余高拉伸。
+        // 弹窗首帧 detent 偏高时余高曾全压到开始钮上，钮被拉成
+        // 高条、圆角随高变大超过钮宽一半，橙底不渲染、白字压白
+        // 底整颗看不见，高度落定才出现（Li 2026-12-23 真机复现，
+        // #4274 只降定高优先级未治拉伸）。最小高与原定高一致。
+        startButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
+        cancelButton.bearyApplyUnifiedButtonRules(minimumHeight: 56)
+        doneButton.bearyApplyUnifiedButtonRules(minimumHeight: 56)
+        transcribeButton.bearyApplyUnifiedButtonRules(minimumHeight: 48)
+        retryButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
+
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = BearyColors.ink
         spinner.hidesWhenStopped = true
@@ -992,17 +1003,23 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         contentStack.addArrangedSubview(startButton)
         contentStack.addArrangedSubview(recordingButtonsRow)
         contentStack.addArrangedSubview(retryButton)
+        // 栈尾弹性 spacer：detent 偏高时余高落到这里（钮下方空白），
+        // 不再拉伸标题／曲线／按钮。低 hugging 吃余高、抗压低可塌 0；
+        // 各状态末位视图后 customSpacing 0，fitting 不多算一档距。
+        let stackSpacer = UIView()
+        stackSpacer.translatesAutoresizingMaskIntoConstraints = false
+        stackSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
+        stackSpacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        contentStack.addArrangedSubview(stackSpacer)
+        for lastInState in [spinner, startButton, recordingButtonsRow, recordedStack, retryButton] {
+            contentStack.setCustomSpacing(0, after: lastInState)
+        }
         view.addSubview(contentStack)
         NSLayoutConstraint.activate([
             listeningDot.widthAnchor.constraint(equalToConstant: 8),
             listeningDot.heightAnchor.constraint(equalToConstant: 8).bearyPriority998(),
-            startButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).bearyPriority998(),
             cancelButton.widthAnchor.constraint(equalToConstant: 56),
-            cancelButton.heightAnchor.constraint(equalToConstant: 56).bearyPriority998(),
             doneButton.widthAnchor.constraint(equalToConstant: 56),
-            doneButton.heightAnchor.constraint(equalToConstant: 56).bearyPriority998(),
-            transcribeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).bearyPriority998(),
-            retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 52).bearyPriority998(),
             titleLabel.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
             titleLabel.trailingAnchor.constraint(equalTo: contentStack.trailingAnchor),
             curveView.leadingAnchor.constraint(equalTo: contentStack.leadingAnchor),
@@ -1043,7 +1060,9 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         // 背景不渲染，152 浅色下白字白图标压白底整颗看不见（深色靠
         // 白前景可见）；五钮同口径，字号长高时圆角跟高走。
         for button in [startButton, cancelButton, doneButton, transcribeButton, retryButton] {
-            button.layer.cornerRadius = button.bounds.height / 2
+            // 封顶钮宽一半：圆角超过宽一半时背景不渲染（与 999
+            // 裁空同族），瞬态尺寸异常时钮也不消失。
+            button.layer.cornerRadius = min(button.bounds.height, button.bounds.width) / 2
         }
         updatePreferredContentSize()
     }
