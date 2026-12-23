@@ -762,6 +762,18 @@ final class BearyScreenshotTests: XCTestCase {
         }
     }
 
+    func test64SongPicker() {
+        let app = launch(page: "songpicker", seeded: true)
+        waitFor(app, textContaining(app, "这一天的歌"), name: "64-song-picker", timeout: 60)
+        capture(app, name: "64-song-picker-recent")
+    }
+
+    func test65SongPickerDark() {
+        let app = launch(page: "songpicker", seeded: true, dark: true)
+        waitFor(app, textContaining(app, "这一天的歌"), name: "65-song-picker-dark", timeout: 60)
+        capture(app, name: "65-song-picker-dark-recent")
+    }
+
     private func captureImmediate(_ app: XCUIApplication, name: String) {
         let shot = app.screenshot()
         let attachment = XCTAttachment(screenshot: shot)
