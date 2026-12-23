@@ -465,6 +465,12 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "46-settings-notif")
     }
 
+    func test62PeopleList() {
+        let app = launch(page: "people", seeded: true)
+        waitFor(app, textContaining(app, "照片认人"), name: "62-people-list", timeout: 60)
+        capture(app, name: "62-people-list")
+    }
+
     func test61SettingsEditor() {
         let app = launch(page: "settingsEditor", seeded: true)
         waitFor(app, textContaining(app, "首行缩进"), name: "61-settings-editor", timeout: 60)

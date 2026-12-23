@@ -234,6 +234,11 @@ class BearyProfileViewController: UIViewController {
     /// 数据未变时复用旧视图，不重建、不重下图（防切 tab / 回填时墙闪一下）。
     var cachedPhotosFooterView: UIView?
     var cachedPhotosFooterSignature: String?
+    /// 人物模块缓存：签名未变复用同一视图与整卡按钮。layoutModuleLayer
+    /// 每次整层重建若都新建人物模块，同步广播频繁刷新时点按会在
+    /// touchDown 与 touchUp 之间被换掉按钮而取消，表现为点不进去。
+    var cachedPeopleModuleView: UIView?
+    var cachedPeopleModuleSignature: String?
     /// 审计-个人页设置：照片墙淡入去重——上次已淡入过的墙签名，签名不变不重播。
     var lastPhotosFooterFadeSignature: String?
     /// 第三轮第 7 项：照片墙单格加载失败的图 key 集合（失败格显“重试”文案，

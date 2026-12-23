@@ -159,6 +159,10 @@ extension BearyChromeViewController {
                 isMutualFriendValue: false,
                 isMutualFriendProvider: { false }
             ))
+        case .people:
+            let nav = UINavigationController(rootViewController: BearyPeopleListViewController())
+            nav.modalPresentationStyle = .fullScreen
+            present(nav, animated: BearyMotion.animated(true))
         case .tagpicker:
             BearyTagPicker.show(from: self, selected: [], onConfirm: { _ in })
         case .devmode:

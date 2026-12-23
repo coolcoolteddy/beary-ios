@@ -203,13 +203,24 @@ extension BearyProfileViewController {
             totalHeight = photosY + photosView.frame.height
         }
         // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
-        // 点进人物列表；地图行在其后。
-        let peopleView = BearyPeopleModule.make(entries: modulesCorpus, width: footerWidth) { [weak self] in
-            guard let self = self else { return }
-            let list = BearyPeopleListViewController()
-            let nav = UINavigationController(rootViewController: list)
-            nav.modalPresentationStyle = .fullScreen
-            self.present(nav, animated: true)
+        // 点进人物列表；地图行在其后。签名未变复用同一视图：整层重建
+        // 频繁时新建整卡按钮会取消进行中的点按（点不进去）。
+        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(BearyPeopleStore.groups().filter { $0.personId == nil && !$0.ignored }.count)|\(modulesCorpus.count)"
+        let peopleView: UIView
+        if let cached = cachedPeopleModuleView, cachedPeopleModuleSignature == peopleSignature {
+            peopleView = cached
+        } else {
+            peopleView = BearyPeopleModule.make(entries: modulesCorpus, width: footerWidth) { [weak self] in
+                guard let self = self else { return }
+                let list = BearyPeopleListViewController()
+                let nav = UINavigationController(rootViewController: list)
+                nav.modalPresentationStyle = .fullScreen
+                var presenter: UIViewController = self
+                while let presented = presenter.presentedViewController { presenter = presented }
+                presenter.present(nav, animated: true)
+            }
+            cachedPeopleModuleView = peopleView
+            cachedPeopleModuleSignature = peopleSignature
         }
         peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
         moduleContentView.addSubview(peopleView)
