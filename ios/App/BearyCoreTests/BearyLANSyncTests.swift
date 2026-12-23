@@ -75,6 +75,8 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     var entries: [Entry]
     var publishedBodies: [[String: Any]] = []
     var deletedIds: [String] = []
+    var replicaRevokedIds: [String] = []
+    var supportsReplicaRevoke = true
     var bookmarkRecords: [BearyBookmarkSyncRecord] = []
     private let lock = NSLock()
 
@@ -151,6 +153,17 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
     }
 
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.success(()))
+    }
+
+    func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard supportsReplicaRevoke else {
+            completion(.failure(.http(400, nil)))
+            return
+        }
+        lock.lock()
+        replicaRevokedIds.append(id)
+        lock.unlock()
         completion(.success(()))
     }
 
@@ -780,7 +793,80 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.map { $0.id }, ["lan-del-1"])
     }
 
+    func testReplicaWithdrawalRemovesOnlyReplicaAndNeverPublishesPurge() throws {
+        let id = "replica-\(UUID().uuidString)"
+        let otherId = "retained-\(UUID().uuidString)"
+        let dayMs = 1735660800000
+        let entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: dayMs)
+        var privateEntry = BearySyncTestHelpers.makeEntry(id: otherId, createdAtMs: dayMs)
+        privateEntry.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(
+            accountId: testAccountId, dayKey: "2025-01-01", entries: [entry, privateEntry]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(
+            accountId: testAccountId, items: [
+                BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: dayMs)
+            ]))
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: testAccountId))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("replica bytes".utf8).write(to: dir.appendingPathComponent("test.txt"))
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            BearyTombstoneStore.clearAll(accountId: testAccountId)
+        }
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        for _ in 0..<2 {
+            let result = expectation(description: "idempotent replica withdrawal")
+            server.serveRevokeReplica(id: id) {
+                if case .failure(let error) = $0 { XCTFail("withdrawal failed: \(error)") }
+                result.fulfill()
+            }
+            wait(for: [result], timeout: 3)
+        }
+        XCTAssertEqual(Set(BearyEntrySyncStore.loadDay(
+            accountId: testAccountId, dayKey: "2025-01-01")?.compactMap { $0.id } ?? []), [otherId])
+        XCTAssertFalse(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.contains { $0.id == id } ?? true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(id))
+        XCTAssertFalse(BearyDiaryAttachmentStore.attachmentTombstones().contains { $0.entryId == id })
+        // The same request must not remove a device-only diary on this peer.
+        let retained = expectation(description: "device-only copy stays on peer")
+        server.serveRevokeReplica(id: otherId) {
+            guard case .failure(.notFound) = $0 else {
+                XCTFail("device-only replica must be withheld")
+                retained.fulfill()
+                return
+            }
+            retained.fulfill()
+        }
+        wait(for: [retained], timeout: 3)
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(
+            accountId: testAccountId, byIds: [otherId])?.first?.isDeviceOnly == true)
+    }
+
     // MARK: Loopback sync round-trip
+
+    func testLoopbackReplicaWithdrawalUsesDistinctOperationAndFailsClosedForOldPeer() {
+        let harness = makeLoopbackHarness(serverEntries: [])
+        defer { harness.teardown() }
+        let success = expectation(description: "replica withdrawal op round-trip")
+        harness.client.revokeReplica(id: "replica-one") {
+            if case .failure(let error) = $0 { XCTFail("withdrawal failed: \(error)") }
+            success.fulfill()
+        }
+        wait(for: [success], timeout: 5)
+        XCTAssertEqual(harness.serverPeer.replicaRevokedIds, ["replica-one"])
+        XCTAssertTrue(harness.serverPeer.deletedIds.isEmpty)
+        harness.serverPeer.supportsReplicaRevoke = false
+        let older = expectation(description: "unsupported op must fail closed")
+        harness.client.revokeReplica(id: "replica-two") {
+            if case .success = $0 { XCTFail("unsupported peer must not acknowledge withdrawal") }
+            older.fulfill()
+        }
+        wait(for: [older], timeout: 5)
+        XCTAssertEqual(harness.serverPeer.replicaRevokedIds, ["replica-one"])
+        XCTAssertTrue(harness.serverPeer.deletedIds.isEmpty)
+    }
+
 
     func testLoopbackFetchEntriesIntoRealMergePath() {
         let dayMs = 1735660800000

@@ -65,6 +65,7 @@ final class BearyLANSync: BearySyncTransport {
     static let opUpdateEntry = "updateEntry"
     static let opDeleteEntry = "deleteEntry"
     static let opPurgeTrash = "purgeTrash"
+    static let opRevokeReplica = "revokeReplica"
     static let opRestoreTrash = "restoreTrash"
     static let opSyncBookmarks = "syncBookmarks"
     static let opSyncProfileAssets = "syncProfileAssets"

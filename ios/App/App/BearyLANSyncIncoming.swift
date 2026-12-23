@@ -174,6 +174,20 @@ extension BearyLANSync {
                     self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
                 }
             }
+        case Self.opRevokeReplica:
+            guard let id = payload["id"] as? String else {
+                reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                return
+            }
+            peerServer.serveRevokeReplica(id: id) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success:
+                    self.reply(to: message, payload: [:], errorCode: nil, on: connection)
+                case .failure(let error):
+                    self.reply(to: message, payload: nil, errorCode: Self.errorCode(for: error), on: connection)
+                }
+            }
         case Self.opRestoreTrash:
             guard let id = payload["id"] as? String else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)

@@ -337,12 +337,13 @@ enum BearySyncRouter {
 
 /// 「只留在这台手机」打开时，把这篇在各条已生效同步路上的已有副本
 /// 删掉：iCloud 删 CKRecord、WebDAV 删 entries／trash 文件、局域网
-/// 对端删帖并彻底删、服务端删篇并彻底删。只设本地标记不删远端，
+/// 对端撤销副本、服务端删篇并彻底删。只设本地标记不删远端，
 /// 其他设备照常看得到、对端改了还会合并回来，开关承诺落空。
 ///
-/// 每条路都是 deleteEntry（进回收站）＋ purgeTrash（彻底删）两步：
-/// 只删第一步，回收站副本里仍有完整正文。每步的 notFound 算成功
-/// （目标态已达成：那条路上本就没有这篇）。
+/// iCloud／兼容服务器路删除日记和回收站副本。LAN 用独立
+/// revokeReplica：不经过全局 purge 墓碑，也不发附件永久删除墓碑。
+/// 老对端不认识新 op 时保留 pending，不能回退到全局删除。
+/// 每条路的 notFound 算成功（目标态已达成）。
 ///
 /// 删不掉的路记进 pending 表（UserDefaults，按账号），隐私页明说
 /// 哪条路上还有副本并给重试；局域网对端连上／iCloud 变可用时自动
@@ -519,7 +520,12 @@ enum BearyDeviceOnlyRemotePurge {
                 completion(false)
                 return
             }
-            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
+            transport.revokeReplica(id: entryId) { result in
+                switch result {
+                case .success, .failure(.notFound): completion(true)
+                case .failure: completion(false)
+                }
+            }
         case .server:
             BearyAPI.shared.deleteEntry(id: entryId) { result in
                 switch result {
@@ -701,9 +707,31 @@ enum BearyTombstonePropagation {
         }
     }
 
+    /// Peer deletion authority is limited to syncable replicas. Both the
+    /// distinct LAN withdrawal and the legacy purge exchange use this gate.
+    /// Nil means the local scope is unreadable: do not perform destructive
+    /// remote work based on an assumed empty store.
+    static func nonRevocableReplicaIds(accountId: Int, entryIds: Set<String>) -> Set<String>? {
+        guard let live = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: entryIds) else {
+            return nil
+        }
+        let trash = BearyTrashSyncStore.loadAll(accountId: accountId)
+        if trash == nil {
+            let hasTrashFiles = [BearyTrashSyncStore.fileURL(accountId: accountId),
+                                 BearyTrashSyncStore.backupFileURL(accountId: accountId)]
+                .compactMap { $0 }.contains { FileManager.default.fileExists(atPath: $0.path) }
+            guard !hasTrashFiles else { return nil }
+        }
+        return Set(live.filter { !$0.isSyncable }.compactMap { $0.id })
+            .union((trash ?? []).filter {
+                entryIds.contains($0.id)
+                    && (!$0.isSyncable || $0.entrySnapshot?.isDeviceOnly == true)
+            }.map { $0.id })
+    }
+
     /// 收到远端 purge 墓碑：并入本机墓碑表（永不清理），
-    /// 合并集全部 id 对应的本机活篇／回收站条目／附件
-    /// 目录一并删掉——purge 恒胜离线编辑，删掉的本机
+    /// 合并集同步范围内 id 对应的本机活篇／回收站条目／附件
+    /// 目录一并删掉——只留本机不接受对端删除，普通 purge 恒胜离线编辑，删掉的本机
     /// 副本不再推回任何一路。已在册墓碑也删：上轮删
     /// 副本失败／副本后到时残留仍在，只删新 id 会漏。
     /// 删除幂等（篇不在即无操作）。调用方须在推阶段
@@ -712,9 +740,17 @@ enum BearyTombstonePropagation {
     @discardableResult
     static func applyRemotePurges(_ remote: [BearyPurgeSyncRecord],
                                   accountId: Int) -> Set<String> {
+        let candidateIds = Set(remote.map { $0.entryId }.filter { !$0.isEmpty })
+        guard !candidateIds.isEmpty,
+              let retainedIds = nonRevocableReplicaIds(accountId: accountId, entryIds: candidateIds) else {
+            return []
+        }
+        // Mixed-version peers may still send the old replica-purge tombstone.
+        // Filter before recording, not merely before removing the diary.
+        let accepted = remote.filter { !retainedIds.contains($0.entryId) }
         let newIds = BearyTombstoneStore.applyRemotePurges(
-            remote, accountId: accountId)
-        let mergedIds = Set(remote.map { $0.entryId }
+            accepted, accountId: accountId)
+        let mergedIds = Set(accepted.map { $0.entryId }
             .filter { !$0.isEmpty }).union(newIds)
         for entryId in mergedIds {
             _ = BearyEntrySyncStore.removeEntry(

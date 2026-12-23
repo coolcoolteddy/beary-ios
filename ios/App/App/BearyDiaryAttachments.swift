@@ -745,6 +745,24 @@ enum BearyDiaryAttachmentStore {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    /// 撤销某台设备的附件副本：与永久删除不同，绝不记录同步墓碑，
+    /// 否则墓碑回传会删掉保留在原设备的附件。
+    @discardableResult
+    static func revokeEntryAttachmentReplica(entryId: String, accountId: Int?) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId) else { return false }
+        do {
+            if FileManager.default.fileExists(atPath: dir.path) {
+                try FileManager.default.removeItem(at: dir)
+            }
+            bumpSyncCacheGeneration()
+            return true
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - 同步集（2026-12-20 严重3）
 
     /// 附件墓碑表键（attachmentId -> 记录 JSON；永不清理）。
