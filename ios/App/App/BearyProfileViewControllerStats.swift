@@ -32,7 +32,7 @@ extension BearyProfileViewController {
         return result
     }
 
-    /// 行文案回退的 attributed 版（非标题行）：那年今日展开列表行、去年的对话
+    /// 行文案回退的 attributed 版（非标题行）：那年今日展开列表行
     /// 原篇栏在正文为空时仍需一句行文案才可点/可读，故空标题时退正文摘要；
     /// 109：无标题又无正文时返回空串（行只剩日期/副文案可读，不编造文案）。
     func personalTitleAttributed(entry: Entry, font: UIFont) -> NSAttributedString {
