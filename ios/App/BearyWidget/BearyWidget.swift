@@ -143,6 +143,9 @@ struct BearyWidgetProvider: TimelineProvider {
 struct BearyWidgetEntryView: View {
     var entry: BearyWidgetTimelineEntry
     @Environment(\.widgetFamily) private var family
+    /// 专注模式「隐藏敏感内容」时系统置 .privacy：摘录视觉上由
+    /// privacySensitive 遮蔽，无障碍标签同步不读标题／摘录。
+    @Environment(\.redactionReasons) private var redactionReasons
 
     /// 快照相对条目日期过期天数（0＝当日；>0 降级；快照缺失为 0 走骨架）。
     private var staleDays: Int {
@@ -354,7 +357,7 @@ struct BearyWidgetEntryView: View {
             return "\(title), \(NSLocalizedString("widget.memory.empty.title", comment: ""))"
         }
         let date = Self.displayDateLabel(dayKey: memory.dayKey)
-        guard snapshot.showExcerpts else {
+        guard snapshot.showExcerpts, !redactionReasons.contains(.privacy) else {
             return "\(title), \(date), \(NSLocalizedString("widget.excerpt.hidden.hint", comment: ""))"
         }
         let body = [memory.title, memory.excerpt].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
@@ -467,10 +470,12 @@ struct BearyWidgetEntryView: View {
                             .fontWeight(.bold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(1)
+                            .privacySensitive()
                         Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
                             .font(Font.footnote.monospacedDigit())
                             .foregroundColor(Color(BearyColors.gray))
                             .lineLimit(2)
+                            .privacySensitive()
                     } else {
                         // 无标题摘录升档，与记忆卡同款。
                         Text(excerptText(excerpt: history.excerpt, hasImages: history.hasImages))
@@ -478,6 +483,7 @@ struct BearyWidgetEntryView: View {
                             .fontWeight(.semibold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(3)
+                            .privacySensitive()
                     }
                 } else {
                     // 摘录关两行式，与记忆卡同款。
@@ -542,16 +548,19 @@ struct BearyWidgetEntryView: View {
                             .fontWeight(.bold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(1)
+                            .privacySensitive()
                         Text(excerptText(excerpt: excerpt, hasImages: hasImages))
                             .font(Font.footnote.monospacedDigit())
                             .foregroundColor(Color(BearyColors.gray))
                             .lineLimit(2)
+                            .privacySensitive()
                     } else {
                         Text(excerptText(excerpt: excerpt, hasImages: hasImages))
                             .font(Font.subheadline.monospacedDigit())
                             .fontWeight(.semibold)
                             .foregroundColor(Color(BearyColors.ink))
                             .lineLimit(3)
+                            .privacySensitive()
                     }
                 } else {
                     Text(NSLocalizedString("widget.excerpt.hidden.memory", comment: ""))
@@ -578,6 +587,7 @@ struct BearyWidgetEntryView: View {
             .frame(width: 72, height: 72)
             .cornerRadius(BearyCorners.single)
             .clipped()
+            .privacySensitive()
             .accessibilityHidden(true)
     }
 
