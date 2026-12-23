@@ -195,7 +195,7 @@ final class BearyCalendarMarkView: UIView {
 
 // MARK: - 日历格子模型
 
-struct BearyCalendarDay {
+struct BearyCalendarDay: Equatable {
     var year: Int
     var month: Int
     var day: Int
@@ -377,6 +377,12 @@ final class BearyCalendarDayButton: UIButton {
     /// 当前格是否走节日表情态（有图标且非 AX 档）；configure 与 trait 变化共用。
     private var showsFestivalCentered = false
     private(set) var dayValue: BearyCalendarDay?
+    // 主网格用独立描边；横滑预览仍由各格自己画圈。
+    var drawsOwnSelectionRing = true
+
+    func selectionFrame(in view: UIView) -> CGRect {
+        numberLabel.convert(numberLabel.bounds, to: view)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -481,8 +487,8 @@ final class BearyCalendarDayButton: UIButton {
 
     func configure(day: BearyCalendarDay) {
         dayValue = day
-        // 选中圈与数字两者都瞬时（否决给圈加动画）：旧写法数字
-        // 淡入、圈瞬现，两者时钟不一致显拖沓。
+        accessibilityIdentifier = "calendar.day." + day.key
+        // 日期本身立即更新语义；主网格的单一选中圈由卡片统一移动。
         numberLabel.alpha = 1
         numberLabel.text = String(day.day)
         // 节日标记：本月节日正日一律标（未来日／空日也标，Li 2026-12-20
@@ -556,9 +562,11 @@ final class BearyCalendarDayButton: UIButton {
             numberLabel.textColor = BearyColors.deepOrangeText
             numberLabel.font = BearyDynamicType.scaledFont(for: UIFont.boldSystemFont(ofSize: 15)) // beary-lint: allow（日历选中日 15 bold 定档走 scaledFont 缩放）
             numberLabel.backgroundColor = .clear
-            numberLabel.layer.borderWidth = 1.5
-            // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
-            numberLabel.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
+            if drawsOwnSelectionRing {
+                numberLabel.layer.borderWidth = 1.5
+                // H-02：选中环描边走 deepOrangeText（橙描边白底仅 2.2:1）。
+                numberLabel.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
+            }
         } else if day.isToday {
             // 今天（未选中）只橙字、不描边，与选中日的橙圈区分。
             numberLabel.textColor = BearyColors.deepOrangeText
@@ -651,9 +659,14 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     private let monthNumberLabel = UILabel()
     private let titleTextStack = BearyCalendarTitleStackView()
     private let titleRow = UIStackView()
-    /// 本月篇数统计（2026-12-12 收紧：并入年月标题行右侧，不再单独占一行）。
+    /// 本月篇数与年月同组；今天入口占固定右侧槽位（Li 2026-12-23 定）。
     let statsLabel = UILabel()
     private let todayButton = BearyHit44Button(type: .system)
+    private var todayVisible = false
+    private let selectionRing = UIView()
+    private var selectedRingKey: String?
+    private var returnTodayPending = false
+    private weak var returnTodaySnapshot: UIView?
     /// 展开/收起钮（2026-12-08 Li 定：拖拽展开改按钮）：年月标题右侧小箭头，
     /// 周视图朝下（点开展开整月）、月视图朝上（点回收起回周条）；28×28 帧、
     /// Hit44 扩热区到 44；箭头方向由 render 的 updateToggleChevron 按模式刷。
@@ -789,16 +802,19 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         todayButton.translatesAutoresizingMaskIntoConstraints = false
         todayButton.backgroundColor = BearyColors.surface2
         todayButton.layer.cornerRadius = todayButtonHeight / 2
-        todayButton.titleLabel?.font = BearyDynamicType.smallBoldFont()
+        todayButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         todayButton.titleLabel?.adjustsFontForContentSizeCategory = true
         todayButton.setTitleColor(BearyColors.ink, for: .normal)
-        todayButton.setTitle(NSLocalizedString("timeline.today_button", comment: ""), for: .normal)
-        todayButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
+        todayButton.setTitle(NSLocalizedString("date.relative.today", comment: ""), for: .normal)
+        todayButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.sm, bottom: 0, right: BearySpace.sm)
         todayButton.accessibilityLabel = NSLocalizedString("timeline.today_button", comment: "")
         todayButton.addTarget(self, action: #selector(didTapToday), for: .touchUpInside)
         todayButton.bearyAddPressFeedback()
-        todayButton.isHidden = true
+        // 不切 isHidden：按钮透明时仍保留槽宽，显隐不重新分配标题行。
         todayButton.alpha = 0
+        todayButton.isUserInteractionEnabled = false
+        todayButton.isAccessibilityElement = false
+        todayButton.accessibilityIdentifier = "calendar.returnToday"
 
         // 展开/收起钮：官方包 icon_chevron_down 16pt 灰（设置页同款），点按走
         // 已有的 onToggleView（VC 的 toggleCalendarView）；箭头初态朝下（周视图），
@@ -831,7 +847,6 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         titleRow.addArrangedSubview(titleLeadingSpacer)
         titleRow.addArrangedSubview(titleTextStack)
         titleRow.addArrangedSubview(toggleButton)
-        titleRow.addArrangedSubview(titleSpacer)
         statsLabel.translatesAutoresizingMaskIntoConstraints = false
         statsLabel.font = BearyDynamicType.captionFont()
         statsLabel.adjustsFontForContentSizeCategory = true
@@ -840,9 +855,13 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         statsLabel.lineBreakMode = .byTruncatingTail
         statsLabel.setContentCompressionResistancePriority(.init(500), for: .horizontal)
         // 宽度不足时让步顺序：spacer 先归零、篇数（500）再截断、年月组最后。
-        titleTextStack.setContentCompressionResistancePriority(.required, for: .horizontal)
         todayButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        statsLabel.accessibilityIdentifier = "calendar.monthStats"
+        titleRow.setCustomSpacing(BearySpace.xs, after: toggleButton)
         titleRow.addArrangedSubview(statsLabel)
+        titleRow.addArrangedSubview(titleSpacer)
+        // 日期按钮保留完整文字；窄屏篇数先让步，年月组也可适度压缩。
+        titleTextStack.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleRow.addArrangedSubview(todayButton)
 
         // 星期头行走 App 语言统一入口（符号语言跟 App 语言档、首日跟系统地区，
@@ -878,6 +897,14 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         incomingGridStack.isHidden = true
         gridViewport.addSubview(gridStack)
         gridViewport.addSubview(incomingGridStack)
+        // 非 arrangedSubview：不参与网格尺寸、布局或读屏，随主网格跟手移动。
+        selectionRing.isUserInteractionEnabled = false
+        selectionRing.isAccessibilityElement = false
+        selectionRing.backgroundColor = .clear
+        selectionRing.layer.borderWidth = 1.5 // beary-lint: allow（日历既有选中环线宽）
+        selectionRing.layer.bearyDynamicBorderColor = BearyColors.deepOrangeText
+        selectionRing.isHidden = true
+        gridStack.addSubview(selectionRing)
         NSLayoutConstraint.activate([
             gridStack.topAnchor.constraint(equalTo: gridViewport.topAnchor),
             gridStack.leadingAnchor.constraint(equalTo: gridViewport.leadingAnchor),
@@ -914,15 +941,11 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             outer.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.lg),
             outer.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.lg),
             outer.bottomAnchor.constraint(equalTo: bottomAnchor),
-            todayButton.heightAnchor.constraint(equalToConstant: todayButtonHeight),
+            todayButton.heightAnchor.constraint(greaterThanOrEqualToConstant: todayButtonHeight),
         ])
         // 圣诞积雪（2026-12-16 Li 定，2026-12-19 改实时计算）：
-        // 日期整块——年月标题与本月篇数顶各一层薄雪（两套固定
-        // 种子脊线），节日期间显、过期藏，不挡触摸、底边贴标题
-        // 顶线两端垂边。判定与刷新在积雪层内；雪探出标题顶的量
-        // 靠上方 outerTop 的节日期间顶距容纳。
+        // 只保留年月主标题的节日积雪；篇数回归普通次级文字。
         BearyChristmasSnowCapView.install(on: titleTextStack, in: self, height: 22, overlap: 8, style: .title)
-        BearyChristmasSnowCapView.install(on: statsLabel, in: self, height: 18, overlap: 6, style: .stats)
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshSnowHeadroom),
             name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -1020,39 +1043,78 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         })
     }
 
-    /// “回到今天”小药丸显隐（VC 在每次 renderCalendar 末尾重算）：
-    /// 浮现淡入＋回弹缩放（0.35s、阻尼 0.7）、隐藏淡出后才 isHidden
-    /// （栈内不占位）；减动效直设终值。重复调用同态时直接返回，不重播。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        todayButton.layer.cornerRadius = todayButton.bounds.height / 2
+        gridStack.layoutIfNeeded()
+        updateSelectionRing(animated: false)
+    }
+
+    /// 固定槽位、透明度切换。目标态守卫与 beginFromCurrentState 使连续切日
+    /// 可以反向打断动画；无旧 completion 再把新状态隐藏。
     func setTodayButtonVisible(_ visible: Bool) {
-        if visible {
-            guard todayButton.isHidden || todayButton.alpha < 1 else { return }
-            todayButton.isHidden = false
-            if UIAccessibility.isReduceMotionEnabled {
-                todayButton.alpha = 1
-                todayButton.transform = .identity
-            } else {
-                todayButton.alpha = 0
-                todayButton.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, usingSpringWithDamping: BearyMotion.springDamping, initialSpringVelocity: 0.5, options: [.beginFromCurrentState], animations: {
-                    self.todayButton.alpha = 1
-                    self.todayButton.transform = .identity
-                }, completion: nil)
-            }
-        } else {
-            guard !todayButton.isHidden else { return }
-            if UIAccessibility.isReduceMotionEnabled {
-                todayButton.alpha = 0
-                todayButton.isHidden = true
-            } else {
-                UIView.animate(withDuration: BearyMotion.micro, animations: {
-                    self.todayButton.alpha = 0
-                    self.todayButton.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
-                }, completion: { _ in
-                    self.todayButton.isHidden = true
-                    self.todayButton.transform = .identity
-                })
-            }
+        guard todayVisible != visible else { return }
+        todayVisible = visible
+        todayButton.isUserInteractionEnabled = visible
+        todayButton.isAccessibilityElement = visible
+        let apply = {
+            self.todayButton.alpha = visible ? 1 : 0
+            self.todayButton.transform = visible ? .identity : CGAffineTransform(scaleX: 0.97, y: 0.97)
         }
+        guard window != nil, BearyMotion.animated(true) else {
+            todayButton.layer.removeAllAnimations()
+            apply()
+            todayButton.transform = .identity
+            return
+        }
+        if visible, todayButton.alpha == 0, todayButton.transform == .identity {
+            todayButton.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+        }
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: apply)
+    }
+
+    /// 同周/月选中日期改变时，只移动主网格的一只橙圈。旧动画可从当前
+    /// presentation 位置续跑；布局改变、跨网格或减动效则立即落位。
+    private func updateSelectionRing(animated: Bool) {
+        guard let key = selectedRingKey, let button = buttonByKey[key],
+              button.dayValue?.isOffMonth == false else {
+            selectionRing.layer.removeAllAnimations()
+            selectionRing.isHidden = true
+            return
+        }
+        let target = button.selectionFrame(in: gridStack)
+        guard target.width > 0, target.height > 0 else {
+            selectionRing.layer.removeAllAnimations()
+            selectionRing.isHidden = true
+            return
+        }
+        let wasHidden = selectionRing.isHidden
+        selectionRing.isHidden = false
+        guard wasHidden || selectionRing.frame != target else { return }
+        let apply = {
+            self.selectionRing.frame = target
+            self.selectionRing.layer.cornerRadius = min(target.width, target.height) / 2
+        }
+        if animated, !wasHidden, window != nil, BearyMotion.animated(true) {
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0,
+                           options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: apply)
+        } else {
+            selectionRing.layer.removeAllAnimations()
+            apply()
+        }
+    }
+
+    /// 返回今天可能发生跨周/月：仅本次用户动作请求网格交叉淡化；
+    /// 普通横滑仍使用现有跟手的双栈转场。
+    func prepareReturnToToday() {
+        // 作废尚未提交的横滑收尾，避免旧 completion 将日期切回历史月份。
+        returnTodaySnapshot?.removeFromSuperview()
+        horizontalDragGeneration += 1
+        horizontalDragState = .idle
+        calendarPanLockedHorizontal = false
+        resetHorizontalDragVisuals()
+        returnTodayPending = true
     }
 
     /// R15-L1：日历失败行显隐（任一可视月份失败即显，见 VC
@@ -1082,6 +1144,8 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     /// weekKeys：月视图入场错峰时要跳过的本周日期 key（网页 calStaggerMonthCells
     /// 口径：本周格子不加 .cal-in）。周视图下本参数无用。
     func render(days: [BearyCalendarDay], mode: ViewMode, weekKeys: Set<String> = []) {
+        let returnToday = returnTodayPending
+        returnTodayPending = false
         currentMode = mode
         updateToggleChevron()
         // 审计-时间线：月份回包增量——格子签名不变时不重建网格行（复用格子不重播错峰）；
@@ -1091,8 +1155,27 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 首渲染或周/月模式切换才错峰入场（见 lastRenderedMode）；
         // 同模式切月/切周、数据增量重渲一律直显。
         let staggerEntrance = lastRenderedMode == nil || lastRenderedMode != mode
+        let sameGrid = lastRenderedMode == mode && dayButtons.count == days.count && zip(dayButtons, days).allSatisfy { $0.0.dayValue?.key == $0.1.key }
+        let oldSelection = selectedRingKey
+        selectedRingKey = days.first { $0.isSelected && !$0.isOffMonth }?.key
         lastRenderedDaysSignature = daysSignature
         lastRenderedMode = mode
+        if sameGrid {
+            if oldSelection != selectedRingKey { returnTodaySnapshot?.removeFromSuperview() }
+            // 日期、同步篇数回包都复用原有行；只配置确实变化的格子。
+            for (button, day) in zip(dayButtons, days) where button.dayValue != day {
+                button.configure(day: day)
+            }
+            gridStack.layoutIfNeeded()
+            updateSelectionRing(animated: oldSelection != selectedRingKey)
+            return
+        }
+        // 跨月/周时只淡化日期区；旧快照非交互、不盖住标题和按钮。
+        returnTodaySnapshot?.removeFromSuperview()
+        let snapshot = returnToday && !staggerEntrance && window != nil && BearyMotion.animated(true)
+            ? gridStack.snapshotView(afterScreenUpdates: false) : nil
+        selectionRing.layer.removeAllAnimations()
+        selectionRing.isHidden = true
         // 日历卡底色与页面背景同色：周/月视图卡填充均走 BearyColors.bg（动态色，
         // 浅色白、深色纯黑，深浅自动跟随），与页面底无色差；卡片边线与圆角不动，
         // 日记卡等其他卡片一律不动。（#410 只改了月视图，周视图仍走 surface
@@ -1115,6 +1198,19 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
             button.layer.removeAllAnimations()
         }
         buildGridRows(days: days, mode: mode, weekKeys: weekKeys, into: gridStack, reuseButtons: true, staggerEntrance: staggerEntrance)
+        gridStack.bringSubviewToFront(selectionRing)
+        setNeedsLayout()
+        if let snapshot {
+            snapshot.frame = gridViewport.bounds
+            snapshot.backgroundColor = BearyColors.bg
+            snapshot.isUserInteractionEnabled = false
+            snapshot.accessibilityElementsHidden = true
+            gridViewport.addSubview(snapshot)
+            returnTodaySnapshot = snapshot
+            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .allowUserInteraction], animations: {
+                snapshot.alpha = 0
+            }, completion: { _ in snapshot.removeFromSuperview() })
+        }
     }
 
     /// 网格行构建（render 与跟手横滑的 incoming 共用）：按 days 建 7 列行
@@ -1157,6 +1253,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
                     } else {
                         button = BearyCalendarDayButton(frame: .zero)
                     }
+                    button.drawsOwnSelectionRing = !reuseButtons
                     button.configure(day: day)
                     button.removeFromSuperview()
                     row.addArrangedSubview(button)
@@ -1216,6 +1313,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleCalendarPan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            returnTodaySnapshot?.removeFromSuperview()
             // 新拖拽开始：作废在途的收尾动画（代次失效，其 completion 不再提交），
             // 视口复位到当前月——提交尚未发生，状态仍是旧月。
             horizontalDragGeneration += 1
@@ -1413,6 +1511,7 @@ final class BearyCalendarCardView: UIView, UIGestureRecognizerDelegate {
         // 5-22 第二道守卫：跨月占位格即使上层 isEnabled 漏算仍不可点，
         // 此处直接返回，不进 selectDay。
         guard !day.isOffMonth else { return }
+        returnTodaySnapshot?.removeFromSuperview()
         onSelectDay?(day)
     }
 }
