@@ -970,7 +970,7 @@ extension BearyComposerViewController {
                 tagLabel.lineBreakMode = .byTruncatingTail
                 tagLabel.isUserInteractionEnabled = false
                 tagLabel.attributedText = quotePanelHighlighted(NSAttributedString(
-                    string: matchedTags.map { "#\($0)" }.joined(separator: "  "),
+                    string: matchedTags.map { "\($0)" }.joined(separator: "  "),
                     attributes: [.font: BearyDynamicType.secondaryFont(), .foregroundColor: BearyColors.gray]))
                 matchedTagsLabel = tagLabel
             }
@@ -1265,7 +1265,7 @@ extension BearyComposerViewController {
                 $0.range(of: quotePanelSearchQuery, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             }
             if !matchedTags.isEmpty {
-                parts.append(matchedTags.map { "#\($0)" }.joined(separator: " "))
+                parts.append(matchedTags.map { "\($0)" }.joined(separator: " "))
             }
         }
         if imageCount > 0 {
