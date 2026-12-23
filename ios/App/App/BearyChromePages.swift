@@ -191,6 +191,10 @@ extension BearyChromeViewController {
             presentScreenshotSubpage(BearyNotificationSettingsViewController())
         case .settingsEditor:
             presentScreenshotSubpage(BearyEditorSettingsViewController())
+        case .songpicker:
+            BearyScreenshotSeed.seedRecentSongs()
+            let picker = BearySongPickerViewController()
+            BearySystemSheet.present(picker, from: self)
         case .plantonboarding:
             let plant = BearyPlantOnboardingViewController(host: self)
             present(plant, animated: false)
