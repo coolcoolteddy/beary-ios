@@ -166,6 +166,13 @@ final class BearySettingsSync {
         return [:]
     }
 
+    /// 最近改动一行（D9 增量）：记账 meta 里时间戳最大的一项；
+    /// 没有记账（从未改过）回 nil。只读既有记账，不新记一份。
+    static func mostRecentLocalChange() -> (key: String, updatedAtMs: Int64)? {
+        guard let latest = loadMeta().max(by: { $0.value < $1.value }), latest.value > 0 else { return nil }
+        return (latest.key, Int64(latest.value))
+    }
+
     /// 记账 meta 写：同存 last-good 供损坏自愈。
     private static func saveMeta(_ meta: [String: Double]) {
         UserDefaults.standard.set(meta, forKey: Self.metaDefaultsKey)
