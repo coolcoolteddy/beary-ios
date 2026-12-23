@@ -385,22 +385,31 @@ extension BearyDiaryCardCell {
             let y = max(0, textTop - 2)
             let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
             let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
-            rects.append(.init(rect: CGRect(x: 0, y: y, width: lockBlurView.bounds.width,
+            rects.append(.init(rect: CGRect(x: 8, y: y, width: lockBlurView.bounds.width - 16,
                                 height: contentFrame.maxY + 6 - y),
                                kind: .text, fractions: titleRows + bodyRows,
                                titleFirstRow: !titleRows.isEmpty, seed: seed))
         }
-        // 图片区：九宫格／图片条实际 frame（贴图片区，不撑满），不加载原图。
-        if let imageFrame = frameInFoam(inlineGridView) ?? frameInFoam(imagesScrollView) {
-            rects.append(.init(rect: imageFrame, kind: .image, seed: seed &+ 202))
+        // 图片区：逐张图实际 frame（不按滚动条全宽算，图外不撒点），
+        // 与滚动条可见区求交、带图片圆角裁剪，不加载原图。
+        if let gridFrame = frameInFoam(inlineGridView) {
+            rects.append(.init(rect: gridFrame, kind: .image, seed: seed &+ 202))
+        } else if let stripFrame = frameInFoam(imagesScrollView) {
+            for slot in imageSlots where !slot.isHidden {
+                guard let slotFrame = frameInFoam(slot) else { continue }
+                let visible = slotFrame.intersection(stripFrame)
+                guard visible.width > 1, visible.height > 1 else { continue }
+                rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
+                                   cornerRadius: slot.layer.cornerRadius))
+            }
         }
         // 地址／天气／标签小片：短档一截，绝不一整排。
         if let footFrame = frameInFoam(locationStack) {
             let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
                 + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
                 + ((entry.weather ?? "").isEmpty ? 0 : 3)
-            rects.append(.init(rect: CGRect(x: 0, y: footFrame.minY - 2,
-                                width: lockBlurView.bounds.width,
+            rects.append(.init(rect: CGRect(x: 8, y: footFrame.minY - 2,
+                                width: lockBlurView.bounds.width - 16,
                                 height: footFrame.height + 4),
                                kind: .meta,
                                fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],
