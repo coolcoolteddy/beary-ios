@@ -100,7 +100,7 @@ extension BearyProfileViewController {
     /// 同步回填（缓存命中）不走本函数，容器由 renderModules 统一算。
     func syncModulesContainerVisibilityAfterAsyncStats() {
         guard !modulesLoadFailed else { return }
-        let anyVisible = [heatmapView, statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
+        let anyVisible = [statsCard, thisDayCard, randomCard, yearCard].contains { !$0.isHidden }
         if anyVisible, modulesContainer.isHidden {
             modulesContainer.isHidden = false
             modulesHeightConstraint.isActive = false
