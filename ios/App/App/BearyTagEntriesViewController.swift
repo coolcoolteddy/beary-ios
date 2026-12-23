@@ -80,7 +80,7 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 与个人页 modal 顶栏同款：60pt＋返回钮＋居中标题。
     private lazy var topBarView: BearyTopBar = {
         // UI 审查二轮第 33 项：标签名可长，改自适应顶栏（最小 60、标题换行长高）。
-        BearyTopBar(title: "#" + tag, adaptiveHeight: true, onBack: { [weak self] in
+        BearyTopBar(title: tag, adaptiveHeight: true, onBack: { [weak self] in
             self?.backButtonTapped()
         })
     }()
@@ -102,7 +102,7 @@ final class BearyTagEntriesViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "#" + tag
+        title = tag
         view.backgroundColor = BearyColors.bg
 
         buildTopBar()
