@@ -129,10 +129,6 @@ extension BearySettingsViewController {
         setDisclosureExpanded(disclosure, !disclosure.isExpanded, animated: true)
     }
 
-    @objc func accountDisclosureTapped() {
-        guard let disclosure = accountDisclosure else { return }
-        setDisclosureExpanded(disclosure, !disclosure.isExpanded, animated: true)
-    }
 
     func buildLayout() {
         let topBar = BearyTopBar(title: NSLocalizedString("drawer.settings", comment: ""), backLeadingInset: 0, adaptiveHeight: true) { [weak self] in self?.closeButtonTapped() }
@@ -314,10 +310,10 @@ extension BearySettingsViewController {
         plusWrap.addArrangedSubview(plusGroup.card)
     }
 
-    /// 数据与同步卡（2026-12-15 五组版）：同步（点进同步子页）／存储空间（行尾用量）／导入与导出（选择框直达，
-    /// 行尾显进度）／清除本机数据；修复数据收进存储子页。
-    /// 图片画质／自动播放实况是媒体偏好，2026-12-21 起挪出本卡、
-    /// 在其下单独成「媒体」组（行／动作／存储键不变）。
+    /// 数据与同步卡：同步（点进同步子页）／存储空间（行尾用量）／
+    /// 导入与导出（选择框直达，行尾显进度）／清除本机数据；
+    /// 修复数据收进存储子页。图片画质／自动播放实况在个性化卡
+    /// （2026-12-23 设置整合，媒体组并入个性化）。
     func buildStorageDataSection() {
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), iconName: "icon_refresh", showChevron: true)
         let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
@@ -340,12 +336,7 @@ extension BearySettingsViewController {
         importExportDetailLabel.textAlignment = .right
         let importExportContent = makeRow(title: NSLocalizedString("settings.import_export.title", comment: ""), detailLabel: importExportDetailLabel, iconName: "icon_exchange", showChevron: true)
         let importExportButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.import_export.title", comment: ""), target: self, action: #selector(openImportExportPage))
-        let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        qualityDetail.text = uploadQualityDetailText()
-        uploadQualityDetailLabel = qualityDetail
-        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
-        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
-        let autoplayRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row
+        importExportRowButton = importExportButton
         // 清除本机数据（2026-12-15 单桶定版）：卡末行，游客也可见
         // （本组搭建不按登录态藏行）；注销只删服务器账号，清本机
         // 日记走这一行。无现成垃圾桶图标可用，先不补图标、不带箭头
@@ -359,13 +350,6 @@ extension BearySettingsViewController {
             makeSettingsTappableRow(content: clearLocalContent, button: clearLocalButton),
         ])
         storageDataWrap.addArrangedSubview(group.card)
-        // 媒体组（2026-12-21）：图片画质／自动播放实况单独成组，
-        // 紧贴数据与同步卡之下；两行建造与动作与挪出前一致。
-        let mediaGroup = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.media_group", comment: ""), rows: [
-            makeSettingsTappableRow(content: qualityContent, button: qualityButton),
-            autoplayRow,
-        ])
-        storageDataWrap.addArrangedSubview(mediaGroup.card)
     }
 
     func uploadQualityDetailText() -> String {
@@ -452,14 +436,21 @@ extension BearySettingsViewController {
         let mcpContent = makeRow(title: NSLocalizedString("settings.security.mcp_title", comment: ""), iconName: "icon_link", showChevron: true)
         let mcpButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.security.mcp_title", comment: ""), target: self, action: #selector(openMCPSettingsPage))
         let mcpRow = makeSettingsTappableRow(content: mcpContent, button: mcpButton)
+        // 注销作本卡末行灰字（2026-12-23 设置整合：「备份与导出」
+        // 重复行删、「账号更多」折叠取消）；行本体在
+        // buildAccountActionSection 建好后塞进容器，游客整行藏。
+        deleteAccountRowContainer.translatesAutoresizingMaskIntoConstraints = false
         let group = BearySettingsUI.makeGroupCard(title: NSLocalizedString("settings.account_privacy_group", comment: ""), rows: [
             accountRowsContainer,
             makeSettingsTappableRow(content: privacyContent, button: privacyButton),
             makeSettingsTappableRow(content: securityContent, button: securityButton),
             mcpRow,
+            deleteAccountRowContainer,
         ])
-        mcpRowWrapper = group.wrappers.last
-        mcpRowSeparator = group.separators.last
+        mcpRowWrapper = group.wrappers[group.wrappers.count - 2]
+        mcpRowSeparator = group.separators[group.separators.count - 2]
+        deleteAccountRowWrapper = group.wrappers.last
+        deleteAccountRowSeparator = group.separators.last
         accountSecurityWrap.addArrangedSubview(group.card)
         refreshAccountCard()
     }
@@ -572,15 +563,17 @@ extension BearySettingsViewController {
             .init(titleKey: "settings.storage_space.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.storage"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.import_export.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.search.keywords.import_export"], action: #selector(openImportExportPage), scrollTarget: nil),
             .init(titleKey: "settings.clear_local_data.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
-            .init(titleKey: "settings.upload_quality.title", groupKey: "settings.media_group", keywordKeys: [], action: #selector(uploadQualityRowTapped), scrollTarget: nil),
-            .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.media_group", keywordKeys: [], action: nil, scrollTarget: storageDataWrap),
+            .init(titleKey: "settings.upload_quality.title", groupKey: "settings.personalize.title", keywordKeys: [], action: #selector(uploadQualityRowTapped), scrollTarget: nil),
+            .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
             .init(titleKey: "settings.theme.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.search.keywords.theme"], action: #selector(openThemeSettingsPage), scrollTarget: nil),
+            .init(titleKey: "settings.app_icon.title", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
             .init(titleKey: "settings.image_layout.title", groupKey: "settings.personalize.title", keywordKeys: [], action: #selector(imageLayoutRowTapped), scrollTarget: nil),
             .init(titleKey: "settings.festival_fall.title", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap),
             .init(titleKey: "settings.privacy.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.privacy"], action: #selector(openPrivacySettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.security.title", groupKey: "settings.account_privacy_group", keywordKeys: ["settings.search.keywords.security"], action: #selector(openSecuritySettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.security.mcp_title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: #selector(openMCPSettingsPage), scrollTarget: nil),
             .init(titleKey: "editprofile.title", groupKey: "settings.account_privacy_group", keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap),
+            .init(titleKey: "settings.account.delete_account", groupKey: "settings.account_privacy_group", keywordKeys: [], action: nil, scrollTarget: accountSecurityWrap),
             .init(titleKey: "feedback.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFeedbackPage), scrollTarget: nil),
             .init(titleKey: "settings.faq.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openFAQPage), scrollTarget: nil),
             .init(titleKey: "wishwall.title", groupKey: "settings.help_feedback.title", keywordKeys: [], action: #selector(openWishWallPage), scrollTarget: nil),

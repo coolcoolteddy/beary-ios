@@ -61,63 +61,6 @@ func bearySettingsOptionContent(title: String, isSelected: Bool) -> UIStackView 
     BearySettingsUI.makeOptionContent(title: title, isSelected: isSelected)
 }
 
-// MARK: - 语言子页
-
-/// 语言：跟随系统、中国大陆、English 三档；跟随系统即跟随系统语言，
-/// 中国大陆即强制简体中文，English 即强制英文。切换即时生效（Bundle 覆盖＋重建根界面，
-/// 见 BearyAppLanguage；SceneDelegate 监听广播重建）。
-/// 设置页入口已改底部选择框（2026-12-15 五组版）；本页只留给
-/// 截图测试路由（BearyChromePages .settingsLanguage），不删类
-/// 是为不打破截图用例。
-final class BearyLanguageSettingsViewController: BearySettingsSubpageViewController {
-    init() { super.init(title: NSLocalizedString("settings.language.title", comment: "")) }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        render()
-    }
-
-    private func render() {
-        for view in contentStack.arrangedSubviews {
-            contentStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
-        let mode = BearyAppLanguage.mode
-        let systemRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.language.follow_system", comment: ""), isSelected: mode == .system), button: optionButton(title: NSLocalizedString("settings.language.follow_system", comment: ""), isSelected: mode == .system, action: #selector(systemTapped)))
-        let mainlandRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: NSLocalizedString("settings.language.mainland_china", comment: ""), isSelected: mode == .mainland), button: optionButton(title: NSLocalizedString("settings.language.mainland_china", comment: ""), isSelected: mode == .mainland, action: #selector(mainlandTapped)))
-        let englishRow = bearySettingsTappableRow(content: bearySettingsOptionContent(title: "English", isSelected: mode == .english), button: optionButton(title: "English", isSelected: mode == .english, action: #selector(englishTapped)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [systemRow, mainlandRow, englishRow]))
-        // 收尾说明：三行之后不再留大段空白（C-40/41），安静一行字收尾。
-        let footerNote = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-        footerNote.text = NSLocalizedString("settings.language.footer_note", comment: "")
-        contentStack.addArrangedSubview(footerNote)
-    }
-
-    private func optionButton(title: String, isSelected: Bool, action: Selector) -> UIButton {
-        // polish-p3-2：选项裸按钮绑标题标签，选中态加 selected trait（不只靠对勾）。
-        let button = BearySettingsUI.makeCoverButton(accessibilityLabel: title, target: self, action: action)
-        button.accessibilityTraits = isSelected ? [.button, .selected] : [.button]
-        return button
-    }
-
-    @objc private func systemTapped() {
-        BearyAppLanguage.setMode(.system)
-        render()
-    }
-
-    @objc private func mainlandTapped() {
-        BearyAppLanguage.setMode(.mainland)
-        render()
-    }
-
-    @objc private func englishTapped() {
-        BearyAppLanguage.setMode(.english)
-        render()
-    }
-}
-
 // MARK: - 管理存储页
 
 /// 彩色存储条：四段按各分类占 App 总量的比例排布（X 管理存储页同款）。
@@ -241,15 +184,13 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
             topStack.bottomAnchor.constraint(equalTo: topCard.bottomAnchor, constant: -16),
         ])
         contentStack.addArrangedSubview(topCard)
-        let rows: [UIView] = [
-            sizeRow(title: NSLocalizedString("settings.storage.media", comment: ""), sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.media) } ?? "–"),
-            sizeRow(title: NSLocalizedString("settings.storage.data", comment: ""), sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.data) } ?? "–"),
-            sizeRow(title: NSLocalizedString("settings.storage.other", comment: ""), sizeText: m.map { BearyStorageMeter.formatted(bytes: $0.other) } ?? "–"),
-        ]
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
         let clearButton = BearyHit44Button(type: .system)
         clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.setTitle(NSLocalizedString("settings.storage.clear_all_title", comment: ""), for: .normal)
+        // 清缓存标可清大小（与图例同测量口径，见 Measurement.clearable）。
+        clearButton.setTitle(m.map {
+            String(format: NSLocalizedString("settings.storage.clear_all_format", comment: ""),
+                   BearyStorageMeter.formatted(bytes: $0.clearable))
+        } ?? NSLocalizedString("settings.storage.clear_all_title", comment: ""), for: .normal)
         clearButton.setTitleColor(BearyColors.destructiveText, for: .normal)
         clearButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
         clearButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -258,15 +199,16 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.layer.cornerRadius = BearyCorners.single
         clearButton.addTarget(self, action: #selector(clearButtonTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()
-        clearButton.isEnabled = !isClearing && (m?.appTotal ?? 0) > 0
+        clearButton.isEnabled = !isClearing && (m?.clearable ?? 0) > 0
         clearButton.alpha = clearButton.isEnabled ? 1 : 0.5
         // UI 审查二轮 A4：固定 36 改最小 36＋竖向内边距，大字号随字长高；
         // 默认 intrinsic（13pt 行高约 16＋上下 xs）小于 36，视觉不变，热区仍由 Hit44 扩到 44。
         clearButton.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: 0, bottom: BearySpace.xs, right: 0)
         NSLayoutConstraint.activate([clearButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)])
-        contentStack.addArrangedSubview(clearButton)
-        // 修复数据收进存储子页底部（2026-12-15 五组版）：点按先确认
-        // 再跑，确认框写清后果；修复中行禁用，修完才解锁。
+        // 清除缓存与修复数据同卡（2026-12-23 设置整合）：清缓存
+        // 只清可重建的缓存，修复查完整性、重建索引；区别写在
+        // 各自副文案与确认框里。修复点按先确认再跑，修复中行
+        // 禁用，修完才解锁。
         let repairTitle = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
         repairTitle.text = NSLocalizedString("settings.repair.title", comment: "")
         let repairSubtitle = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
@@ -284,7 +226,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         repairButton.addTarget(self, action: #selector(repairRowTapped), for: .touchUpInside)
         repairButton.isEnabled = !isRepairing
         repairButton.alpha = isRepairing ? 0.5 : 1
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [bearySettingsTappableRow(content: repairContent, button: repairButton)]))
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [clearButton, bearySettingsTappableRow(content: repairContent, button: repairButton)]))
     }
 
     @objc private func repairRowTapped() {
@@ -331,9 +273,6 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         return stack
     }
 
-    private func sizeRow(title: String, sizeText: String) -> UIView {
-        BearySettingsUI.makeValueRow(title: title, sizeText: sizeText)
-    }
 
     @objc private func clearButtonTapped() {
         guard !isClearing else { return }
@@ -386,7 +325,10 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         // 隐私遮罩是 Plus 功能：非 Plus 行内明标 Plus，点开开关进
         // Plus 页时看得出是门控、不是坏了（桌面图标同款标记口径）。
         let canUsePlus = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
-        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: canUsePlus ? nil : "Plus", isOn: BearyAppLockSettings.isMaskEnabled && canUsePlus, target: self, action: #selector(maskSwitchChanged(_:)))
+        let maskDetail = canUsePlus
+            ? NSLocalizedString("settings.privacy.mask_detail", comment: "")
+            : NSLocalizedString("settings.privacy.mask_detail", comment: "") + " · Plus"
+        let (maskRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.mask_title", comment: ""), detail: maskDetail, isOn: BearyAppLockSettings.isMaskEnabled && canUsePlus, target: self, action: #selector(maskSwitchChanged(_:)))
         // 自动定位没系统权限时不显假开：开关态 = 偏好 && 已授权；
         // 权限被撤时读偏好即自动关档（见 BearyAutoFetch），恢复权限
         // 不自动复活，须在此再开。
@@ -395,7 +337,12 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_location_detail", comment: ""), isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_weather_detail", comment: ""), isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
         let (widgetExcerptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.widget_excerpt_title", comment: ""), detail: NSLocalizedString("settings.privacy.widget_excerpt_detail", comment: ""), isOn: BearyWidgetExcerpts.isEnabled, target: self, action: #selector(widgetExcerptSwitchChanged(_:)))
-        var rows: [UIView] = [maskRow, autoLocationRow, autoWeatherRow]
+        // 防窥一卡（遮罩＋小组件摘录）、数据采集一卡（定位＋
+        // 天气＋语音转录）（2026-12-23 设置整合）。
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.privacy.peek_group", comment: ""),
+            rows: [maskRow, widgetExcerptRow]))
+        var collectRows: [UIView] = [autoLocationRow, autoWeatherRow]
         // 语音转录同意只对登录账号有意义：云端转录要登录并按账号计
         // 配额，同意也按账号存。游客拨了存不下、用不了，看着像已授权
         // 发送录音却什么都没发生，故游客态整行隐藏（与安全页未登录
@@ -403,10 +350,11 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         // 在此可撤销，关掉后下次点转录重新弹框。
         if let accountId = SessionManager.shared.currentUser?.id {
             let (transcriptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.transcript_title", comment: ""), detail: NSLocalizedString("settings.privacy.transcript_detail", comment: ""), isOn: BearyTranscriptConsent.hasConsented(accountId: accountId), target: self, action: #selector(transcriptConsentSwitchChanged(_:)))
-            rows.append(transcriptRow)
+            collectRows.append(transcriptRow)
         }
-        rows.append(widgetExcerptRow)
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: rows))
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.privacy.collect_group", comment: ""),
+            rows: collectRows))
     }
 
     @objc private func maskSwitchChanged(_ sender: UISwitch) {
@@ -585,7 +533,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         let lockDetailText = BearyAppLockSettings.isEnabled ? NSLocalizedString("settings.security.lock_no_biometry_enabled", comment: "") : (lockAvailability.reason ?? NSLocalizedString("app_lock.biometry_unavailable", comment: ""))
         let lockRow = BearySettingsUI.makeSwitchRow(
             title: lockTitleText,
-            detail: lockAvailability.available ? (BearyAppLockSettings.isEnabled ? BearyAppLockSettings.graceNote : nil) : lockDetailText,
+            detail: lockAvailability.available ? nil : lockDetailText,
             isOn: BearyAppLockSettings.isEnabled,
             isEnabled: lockAvailability.available || BearyAppLockSettings.isEnabled,
             titleLines: 1,
@@ -613,7 +561,7 @@ final class BearySecuritySettingsViewController: BearySettingsSubpageViewControl
         } else if let passkeys = passkeys {
             addDetail = passkeys.isEmpty
                 ? NSLocalizedString("settings.security.passkey_empty", comment: "")
-                : String(format: NSLocalizedString("settings.security.passkey_count", comment: ""), passkeys.count)
+                : nil
         } else {
             addDetail = nil
         }

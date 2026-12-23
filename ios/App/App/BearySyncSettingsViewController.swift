@@ -2,13 +2,13 @@ import UIKit
 
 // MARK: - 同步页
 
-/// 同步（2026-12-20 轻版 v2，Li 点头预览）：只留 iCloud／局域网
-/// 两个开关，局域网开了同组内展开已配对设备在线行＋配对新设备，
-/// 不进新页。同步进度只在首页同步条显示，本页不显进度／上次
-/// 同步／立即同步。加密组与仅 WiFi 保留（无其他入口）；冲突
-/// 副本只在有冲突时出现动态组，平时整组消失。
+/// 同步：iCloud 开关（仅 Wi-Fi 同卡）／局域网开关，局域网开了
+/// 同组内展开已配对设备在线行＋配对新设备，不进新页。同步进度
+/// 只在首页同步条显示，本页不显进度／上次同步／立即同步。
+/// 冲突副本只在有冲突时出现动态组，平时整组消失。云端加密
+/// 已去掉（2026-12-23），同步走 iCloud 原生保护。
 final class BearySyncSettingsViewController: BearySettingsSubpageViewController {
-    /// 子页（加密页／冲突列表）的 EdgeDismiss 强持有（transitioningDelegate
+    /// 子页（冲突列表）的 EdgeDismiss 强持有（transitioningDelegate
     /// 弱引用；全页视差过渡，2026-11-30 Li 定所有页都这样改）。
     private var subpageEdgeDismiss: BearyEdgeDismissController?
 
@@ -27,11 +27,6 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         NotificationCenter.default.addObserver(
             self, selector: #selector(syncStateChanged),
             name: .bearySyncStateDidPublish, object: nil
-        )
-        // 加密状态／迁移进度变化刷新「加密」组行尾（片 4）。
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(syncStateChanged),
-            name: .bearySyncEncryptionStateDidChange, object: nil
         )
         render()
     }
@@ -84,18 +79,15 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         }
     }
 
-    /// 同步页内容签名：本页动态行（冲突、加密、iCloud 开关），
-    /// 任一变了才值得整页重建。局域网组自带签名、自刷自组。
+    /// 同步页内容签名：本页动态行（冲突、iCloud 开关），任一
+    /// 变了才值得整页重建。局域网组自带签名、自刷自组。
     private func syncPageSignature() -> String {
-        let encryption = BearySyncEncryptionController.shared.state
         let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(
             accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         ).snapshots.count
         return [
             String(BearyCloudKitSync.isEnabled),
             String(describing: iCloudAccountAvailable),
-            encryption.detailText,
-            String(encryption.showsRecoveryCodeRow),
             String(conflictCount),
         ].joined(separator: "|")
     }
@@ -131,10 +123,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             ) as String
             let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.deepOrangeText, lines: 0)
             titleLabel.text = title
-            let actionLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-            actionLabel.text = NSLocalizedString("settings.sync.conflicts_action", comment: "")
             let content = UIStackView(arrangedSubviews: [
-                titleLabel, BearySettingsUI.makeRowSpacer(), actionLabel,
+                titleLabel, BearySettingsUI.makeRowSpacer(),
                 BearySettingsUI.makeRowChevron(),
             ])
             content.axis = .horizontal
@@ -143,12 +133,12 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             let row = BearySettingsUI.makeTappableRow(
                 content: content,
                 accessibilityLabel: title,
-                accessibilityValue: actionLabel.text,
                 target: self, action: #selector(conflictsRowTapped), pressStyle: .buttonAlpha
             )
             contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [row]))
         }
-        // iCloud 开关单独一卡（轻版预览：无组标题、无说明行）。
+        // iCloud 开关＋仅 Wi-Fi 同卡（2026-12-23 设置整合：同步
+        // 设置组去组标题，仅 Wi-Fi 并入本卡；只影响自动同步）。
         let (iCloudRow, _) = bearySettingsSwitchContent(
             title: NSLocalizedString("settings.icloud_sync.title", comment: ""),
             detail: nil,
@@ -156,7 +146,14 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             target: self,
             action: #selector(iCloudSwitchChanged(_:))
         )
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [iCloudRow]))
+        let (wifiRow, _) = bearySettingsSwitchContent(
+            title: NSLocalizedString("settings.sync_prefs.wifi_only", comment: ""),
+            detail: NSLocalizedString("settings.sync_prefs.wifi_only_detail", comment: ""),
+            isOn: BearySyncPreferences.wifiOnly,
+            target: self,
+            action: #selector(wifiOnlyChanged(_:))
+        )
+        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [iCloudRow, wifiRow]))
         // iCloud 未开启说清（批3 6A）：开关关、或开关开但系统
         // iCloud 账号不可用，组下脚注各说一句后果与下一步；
         // 可用／未探明不加字，页面保持安静。
@@ -176,96 +173,18 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         // 局域网组：开关＋（开了才展开）设备在线行＋配对新设备，
         // 同组内展开，不进新页。
         contentStack.addArrangedSubview(lanSection.sectionView)
-        renderEncryptionGroup()
-        renderPreferencesCard()
-        // 同步去向两行实话（第25项）：一行说清同步到哪、正文不经
-        // Beary 服务器，一行说清只留本机不走；与上方 iCloud 关闭/
-        // 不可用脚注分工不同（那两句说当前状态，这两句说去向）。
-        for key in ["settings.sync.footnote", "settings.sync.device_only_footnote"] {
-            let label = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-            label.text = NSLocalizedString(key, comment: "")
-            contentStack.addArrangedSubview(label)
-        }
+        // 同步去向一段实话：同步到哪、正文不经 Beary 服务器、
+        // 只留本机不走；与上方 iCloud 关闭/不可用脚注分工不同
+        // （那两句说当前状态，这段说去向）。
+        let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
+        footnote.text = NSLocalizedString("settings.sync.footnote", comment: "")
+            + NSLocalizedString("settings.sync.device_only_footnote", comment: "")
+        contentStack.addArrangedSubview(footnote)
     }
 
-    /// 加密组（片 4，预览定版）：端到端加密行看状态（未开启／已开启／
-    /// 迁移中 x/y），恢复码行已开启才出现、验证身份后查看。默认关、
-    /// 不进 Plus；行不带图标，与本页现有行一致（锁图标与上锁日记撞义）。
-    private func renderEncryptionGroup() {
-        let state = BearySyncEncryptionController.shared.state
-        let title = NSLocalizedString("settings.sync_encryption.title", comment: "")
-        let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
-        titleLabel.text = title
-        let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: state.detailColor, lines: 0)
-        detailLabel.text = state.detailText
-        let content = UIStackView(arrangedSubviews: [
-            titleLabel, BearySettingsUI.makeRowSpacer(), detailLabel,
-            BearySettingsUI.makeRowChevron(),
-        ])
-        content.axis = .horizontal
-        content.spacing = BearySpace.md
-        content.alignment = .center
-        var rows: [UIView] = [BearySettingsUI.makeTappableRow(
-            content: content,
-            accessibilityLabel: title,
-            accessibilityValue: state.detailText,
-            target: self, action: #selector(encryptionRowTapped), pressStyle: .buttonAlpha
-        )]
-        if state.showsRecoveryCodeRow {
-            let recoveryTitle = NSLocalizedString("settings.sync_encryption.recovery_code", comment: "")
-            let recoveryDetail = NSLocalizedString("settings.sync_encryption.recovery_code_view", comment: "")
-            rows.append(BearySettingsUI.makeTappableRow(
-                content: bearySettingsNavContent(title: recoveryTitle, detail: recoveryDetail),
-                accessibilityLabel: recoveryTitle,
-                accessibilityValue: recoveryDetail,
-                target: self, action: #selector(recoveryCodeRowTapped), pressStyle: .buttonAlpha
-            ))
-        }
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: NSLocalizedString("settings.sync_encryption.group", comment: ""),
-            rows: rows
-        ))
-        // 开启确认文案（方案定版原样）作组下注脚，与预览一致。
-        let encryptionFootnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
-        encryptionFootnote.text = NSLocalizedString("settings.sync_encryption.enable_note", comment: "")
-        contentStack.addArrangedSubview(encryptionFootnote)
-    }
 
-    @objc private func encryptionRowTapped() {
-        subpageEdgeDismiss = bearyPresentSyncEncryptionSubpage(
-            BearySyncEncryptionViewController(), from: self
-        )
-    }
 
-    @objc private func recoveryCodeRowTapped() {
-        bearyShowSyncRecoveryCode(
-            from: self, controller: BearySyncEncryptionController.shared
-        ) { [weak self] edgeDismiss in
-            self?.subpageEdgeDismiss = edgeDismiss
-        }
-    }
 
-    /// 同步设置（2026-12-19 精简）：只留仅 WiFi，本机偏好，
-    /// 只管自动轮次。
-    private func renderPreferencesCard() {
-        func switchRow(titleKey: String, detailKey: String, isOn: Bool, action: Selector) -> UIStackView {
-            bearySettingsSwitchContent(
-                title: NSLocalizedString(titleKey, comment: ""),
-                detail: NSLocalizedString(detailKey, comment: ""),
-                isOn: isOn, target: self, action: action
-            ).row
-        }
-        let rows: [UIView] = [
-            switchRow(titleKey: "settings.sync_prefs.wifi_only",
-                      detailKey: "settings.sync_prefs.wifi_only_detail",
-                      isOn: BearySyncPreferences.wifiOnly,
-                      action: #selector(wifiOnlyChanged(_:))),
-        ]
-        contentStack.addArrangedSubview(makeGroupCard(
-            title: NSLocalizedString("settings.sync_prefs.title", comment: ""),
-            rows: rows
-        ))
-    }
 
     @objc private func wifiOnlyChanged(_ sender: UISwitch) {
         BearySyncPreferences.wifiOnly = sender.isOn

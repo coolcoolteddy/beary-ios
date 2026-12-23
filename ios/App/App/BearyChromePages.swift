@@ -172,8 +172,8 @@ extension BearyChromeViewController {
             present(devVC, animated: BearyMotion.animated(true))
         case .settingsDevices:
             presentScreenshotSubpage(BearyDevicesViewController(sessions: nil, failed: false, countText: nil))
-        case .settingsLanguage:
-            presentScreenshotSubpage(BearyLanguageSettingsViewController())
+        case .settingsSync:
+            presentScreenshotSubpage(BearySyncSettingsViewController())
         case .settingsStorage:
             presentScreenshotSubpage(BearyStorageSettingsViewController())
         case .settingsDataUsage:

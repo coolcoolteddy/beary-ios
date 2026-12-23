@@ -1,7 +1,7 @@
 import UIKit
 
-/// 设置页「MCP」：管理给豆包等 MCP 客户端用的 API key（2026-12-09 Li 定，服务端已上线）。
-/// 接口地址＋key 列表＋新建／删除；完整 key 只在建好那一刻当页显示一次，
+/// 设置页「MCP」：管理给豆包等 MCP 客户端用的密钥（2026-12-09 Li 定，服务端已上线）。
+/// 接入地址＋密钥列表＋新建／删除；完整密钥只在建好那一刻当页显示一次，
 /// 离开本页即不再显示，不写盘、不记日志。
 final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     /// key 列表（nil = 还没拉到；空数组 = 已确认没有）。
@@ -102,9 +102,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        // 接口地址行（带复制按钮）。
+        // 接入地址行（带标签＋复制按钮，不再裸 URL）。
         let endpointRow = BearySettingsUI.makeCopyRow(text: NSLocalizedString("settings.security.mcp_endpoint", comment: ""), target: self, action: #selector(endpointCopyTapped(_:)))
-        contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [endpointRow]))
+        contentStack.addArrangedSubview(makeGroupCard(
+            title: NSLocalizedString("settings.security.mcp_endpoint_title", comment: ""),
+            rows: [endpointRow]))
 
         // 刚建好的完整 key（只显示一次，附复制按钮）。
         if let freshKey = freshKey {
@@ -112,7 +114,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
             contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_new_key", comment: ""), rows: [keyRow]))
         }
 
-        // key 列表：新建行＋每行一个 key（名字／前缀／创建时间／最后使用／调用次数／状态）。
+        // 密钥列表：新建行＋每行一把密钥（名字／前缀／创建时间／最后使用／权限；调用次数只在下方调用记录看）。
         var keyRows: [UIView] = []
         let createDetail: String?
         if keysFailed {
@@ -124,7 +126,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 ? NSLocalizedString(freshKey == nil
                     ? "settings.security.mcp_not_connected"
                     : "settings.security.mcp_empty", comment: "")
-                : String(format: NSLocalizedString("settings.security.mcp_count", comment: ""), keys.count)
+                : nil
         } else {
             createDetail = nil
         }
@@ -147,7 +149,6 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     details.append(NSLocalizedString("settings.security.mcp_never_used", comment: ""))
                 }
                 details.append(NSLocalizedString(item.scope == "read" ? "settings.security.mcp_scope_read" : "settings.security.mcp_scope_write", comment: ""))
-                details.append(NSString.localizedStringWithFormat(NSLocalizedString("settings.security.mcp_calls", comment: "") as NSString, max(0, item.callCount ?? 0)) as String)
                 let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 detailLabel.text = details.joined(separator: "\n")
                 let textStack = UIStackView(arrangedSubviews: [nameLabel, detailLabel])
@@ -175,7 +176,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                 keyRows.append(row)
             }
         }
-        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_title", comment: ""), rows: keyRows))
+        contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_keys_title", comment: ""), rows: keyRows))
 
         // 发给 Agent（2026-12-15 Li 定预览 v3）：一句话＋指南链接＋密钥，
         // 复制后发给 agent 照指南接入。刚新建时复制带完整密钥（只在内存），
@@ -187,7 +188,11 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         if callsFailed {
             let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
             label.text = NSLocalizedString("settings.security.mcp_calls_failed", comment: "")
+            let retryButton = BearyButton.retryInline()
+            retryButton.addTarget(self, action: #selector(callsRetryTapped), for: .touchUpInside)
+            retryButton.bearyAddPressFeedback()
             callRows.append(label)
+            callRows.append(retryButton)
         } else if let calls = calls {
             if calls.isEmpty {
                 let label = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
@@ -202,7 +207,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
                     details.append(BearyLocalizedDate.shortDateTimeString(from: Date(millisecondsSince1970: time)))
                 }
                 if let status = call.status.nonBlank {
-                    details.append(status)
+                    details.append(Self.localizedCallStatus(status))
                 }
                 let detailLabel = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0, lineBreakMode: .byTruncatingTail)
                 detailLabel.text = details.joined(separator: " · ")
@@ -216,6 +221,28 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
         if !callRows.isEmpty {
             contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("settings.security.mcp_calls_title", comment: ""), rows: callRows))
         }
+    }
+
+    /// 调用状态本地化：服务端英文状态词映射中文，未知原样显示
+    /// 不编造。
+    private static func localizedCallStatus(_ status: String) -> String {
+        switch status.lowercased() {
+        case "ok", "success", "succeeded", "completed":
+            return NSLocalizedString("settings.security.mcp_call_status_ok", comment: "")
+        case "error", "failed", "failure":
+            return NSLocalizedString("settings.security.mcp_call_status_failed", comment: "")
+        case "pending", "queued":
+            return NSLocalizedString("settings.security.mcp_call_status_pending", comment: "")
+        default:
+            return status
+        }
+    }
+
+    @objc private func callsRetryTapped() {
+        callsFailed = false
+        calls = nil
+        render()
+        refreshCalls()
     }
 
     // MARK: - 发给 Agent
@@ -367,6 +394,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     private func createKey(name: String?, scope: String, didRetryAfter403: Bool = false) {
         guard !isCreatingKey else { return }
+        // 名称只占位不预填；留空按默认名建（与占位一致）。
+        let name = (name?.nonBlank) ?? NSLocalizedString("settings.security.mcp_default_name", comment: "")
         isCreatingKey = true
         BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
             DispatchQueue.main.async {
@@ -484,7 +513,7 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 }
 
 // ===== 新建 key 底 sheet（UI 审查第二轮 17：系统 alert 带输入框迁移）=====
-// 一张底 sheet 内完成：名称输入（预填默认名“豆包”，留空也按默认建）
+// 一张底 sheet 内完成：名称输入（只占位“豆包”，留空按默认名建）
 // ＋只读（默认）／读写两行选择，点行即按该 scope 建。无底部「取消」，
 // 抓手下滑／遮罩点按即取消。结构仿 BearyInputSheet（滚动表单区＋
 // 底部固定卡、键盘顶升、进场聚焦）。
@@ -538,7 +567,6 @@ private final class BearyMCPCreateKeySheetViewController: UIViewController, Bear
             autocapitalizationType: .none,
             returnKeyType: .done,
             delegate: self)
-        nameField.text = NSLocalizedString("settings.security.mcp_default_name", comment: "")
         nameField.clearButtonMode = .whileEditing
         nameField.accessibilityLabel = NSLocalizedString("settings.security.mcp_create", comment: "")
         let container = BearyInputContainer(content: nameField)

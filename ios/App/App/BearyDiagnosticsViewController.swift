@@ -90,8 +90,18 @@ final class BearyDiagnosticsViewController: UIViewController {
         let textInset: CGFloat = 20
         textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: textInset, bottom: BearySpace.md, right: textInset)
 
+        // 记录开关在本页内（2026-12-23 设置整合：设置主页「更多」
+        // 只留查看入口）；只存档，DiagFile 写入时实时读档。
+        let recordRow = BearySettingsUI.makeSwitchRow(
+            title: NSLocalizedString("settings.diagnostics.record_title", comment: ""),
+            detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""),
+            isOn: DiagFile.isEnabled,
+            target: self, action: #selector(recordSwitchChanged(_:))).row
+        recordRow.translatesAutoresizingMaskIntoConstraints = false
+
         view.addSubview(topBar)
         view.addSubview(actionRow)
+        view.addSubview(recordRow)
         view.addSubview(textView)
         topBarView = topBar
         // 审计第 2 项：顶栏与正文列同宽居中，宽度由 updateSubpageColumnWidths
@@ -103,7 +113,10 @@ final class BearyDiagnosticsViewController: UIViewController {
             topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             actionRow.topAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 8),
             actionRow.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 20),
-            textView.topAnchor.constraint(equalTo: actionRow.bottomAnchor, constant: 8),
+            recordRow.topAnchor.constraint(equalTo: actionRow.bottomAnchor, constant: 8),
+            recordRow.leadingAnchor.constraint(equalTo: topBar.leadingAnchor, constant: 20),
+            recordRow.trailingAnchor.constraint(equalTo: topBar.trailingAnchor, constant: -20),
+            textView.topAnchor.constraint(equalTo: recordRow.bottomAnchor, constant: 8),
             textView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             textView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
         ])
@@ -169,6 +182,10 @@ final class BearyDiagnosticsViewController: UIViewController {
                 BearyMotion.setHidden(false, on: self.copyButton)
             }
         }
+    }
+
+    @objc private func recordSwitchChanged(_ sender: UISwitch) {
+        UserDefaults.standard.set(sender.isOn, forKey: DiagFile.enabledDefaultsKey)
     }
 
     @objc private func closeTapped() {

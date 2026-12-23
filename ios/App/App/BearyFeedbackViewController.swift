@@ -755,8 +755,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 附件增减／日志包就绪或失效／回前台时刷新（见 refreshAttachUI、
     /// ensureZip、cleanupZip、viewWillAppear）。
     private func refreshSubmitHint() {
-        // 2026-12-19 FAQ 批：恢复码勿贴提示常驻提交钮下，三分支都带。
-        let noRecoveryCode = NSLocalizedString("feedback.no_recovery_code", comment: "Feedback: never paste recovery code")
+        // 密钥勿贴提示常驻提交钮下，三分支都带（恢复码已随
+        // 云端加密去掉，提示改指 MCP 密钥等凭据）。
+        let noRecoveryCode = NSLocalizedString("feedback.no_secret_hint", comment: "Feedback: never paste keys")
         guard MFMailComposeViewController.canSendMail() else {
             // 无邮件账号时主按钮改走系统分享（文字＋附件＋日志包一起
             // 分享出去），按钮标题与提示同步说清，不再只复制文字丢附件。

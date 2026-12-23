@@ -240,7 +240,7 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
         ]))
 
 
-        // 新增诊断（2026-12-19 Li 点头预览）：同步／加密／积雪／重弹／
+        // 新增诊断（2026-12-19 Li 点头预览）：同步／旧密文迁移／积雪／重弹／
         // 示例／导入导出日志。只在开发者模式页出现；危险动作二次确认，
         // 示例清理只删 sample-1/2/3，不碰真日记。
         let syncInfo = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.ink, lines: 0)
@@ -764,8 +764,12 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                            + "\n\n" + lines.joined(separator: "\n\n"))
     }
 
+    /// 旧密文迁移状态（云端加密已去掉）：本机曾开启标记还在
+    /// 说明迁移未完成；主密钥在位才能把云端旧密文解回明文。
     private func devEncryptionSummary() -> String {
-        let state = BearySyncEncryptionController.shared.state.detailText
+        let state = BearySyncEncryption.legacyWasEnabled
+            ? NSLocalizedString("devmode.diag.encryption_legacy_pending", comment: "")
+            : NSLocalizedString("devmode.diag.encryption_legacy_done", comment: "")
         let recovery = BearySyncEncryption.masterKey() != nil
             ? NSLocalizedString("devmode.diag.recovery_set", comment: "")
             : NSLocalizedString("devmode.diag.recovery_unset", comment: "")

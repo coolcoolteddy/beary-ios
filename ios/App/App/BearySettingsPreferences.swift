@@ -132,7 +132,7 @@ enum BearyAutoFetch {
     }
 }
 
-/// 主题（个性化 → 主题子页）：跟随系统（默认开）＋浅色/深色。
+/// 主题（个性化 → 主题选择框）：跟随系统（默认开）＋浅色/深色。
 /// 与旧三段滑块同款持久化与应用路径（beary_theme_mode + 窗口 override）。
 enum BearyTheme {
     static let defaultsKey = "beary_theme_mode"
@@ -166,7 +166,7 @@ enum BearyTheme {
     }
 }
 
-/// 语言（通用 → 语言子页）：跟随系统 / 中国大陆（强制简体中文）/ English（强制英文）。
+/// 语言（通用 → 语言选择框）：跟随系统 / 简体中文（强制）/ English（强制英文）。
 /// 实现：Bundle 子类覆盖 localizedString，切换后重建根界面即时生效，
 /// 不靠重启、不靠退出重进。String Catalog（.xcstrings）编译后走
 /// Bundle.main 的字符串表，子类覆盖对其生效。

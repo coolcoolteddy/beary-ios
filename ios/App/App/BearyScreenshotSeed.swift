@@ -40,7 +40,7 @@ enum BearyScreenshotPage: String {
     case tagpicker
     case devmode
     case settingsDevices
-    case settingsLanguage
+    case settingsSync
     case settingsStorage
     case settingsDataUsage
     case settingsPrivacy

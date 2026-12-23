@@ -1,104 +1,67 @@
 import CloudKit
 import XCTest
 
-// ===== Sync E2E encryption slice 2 tests =====
+// ===== Legacy sync-encryption migration tests =====
 //
-// Container round-trip / dual-read plaintext / AAD binding, and
-// CloudKit mapping encPayload write + dual-read. Encryption state
-// is global
-// (UserDefaults flag + test key), so every test restores it.
+// Cloud encryption was removed 2026-12-23: new writes are always
+// plaintext, and records/assets sealed by older versions must
+// still decrypt (dual-read) and migrate back to plaintext in
+// place. Fixtures seal with the container directly, the way the
+// old write path did. Key state is global (test key + legacy
+// flag), so every test restores it.
 
 final class BearySyncEncryptionTransportTests: XCTestCase {
 
-    private var savedEnabled: Bool = false
     private let keyData = Data(repeating: 0x2A, count: 32)
     private let otherKeyData = Data(repeating: 0x7B, count: 32)
+    private var savedLegacyFlag = false
 
     override func setUp() {
         super.setUp()
-        savedEnabled = BearySyncEncryption.isEnabled
-        BearySyncEncryption.isEnabled = false
+        savedLegacyFlag = BearySyncEncryption.legacyWasEnabled
         BearySyncEncryption.testKeyData = keyData
     }
 
     override func tearDown() {
-        BearySyncEncryption.isEnabled = savedEnabled
+        UserDefaults.standard.set(
+            savedLegacyFlag, forKey: BearySyncEncryption.enabledDefaultsKey)
         BearySyncEncryption.testKeyData = nil
         super.tearDown()
     }
 
-    // MARK: - Container
+    private func seal(_ plain: Data, logicalPath: String) throws -> Data {
+        try BearySyncEncryptionContainer.encrypt(
+            plain, key: BearySyncMasterKey(data: keyData)!,
+            logicalPath: logicalPath)
+    }
 
-    func testContainerRoundTripAndHeader() throws {
+    // MARK: - Container dual-read
+
+    func testLegacyContainerDecryptsAndDualReadPassesPlaintext() throws {
         let plain = Data("diary body".utf8)
-        let sealed = try BearySyncEncryption.encrypt(
-            plain, logicalPath: "/Beary/entries/2026-12/e1.json")
+        let sealed = try seal(plain, logicalPath: "icloud/entry-e1/encPayload")
         XCTAssertTrue(BearySyncEncryption.isEncrypted(sealed))
-        XCTAssertEqual(sealed.prefix(8), Data("BEARYENC".utf8))
-        XCTAssertEqual(sealed[8], 1)
-        XCTAssertEqual(
-            sealed.subdata(in: 10..<18),
-            BearySyncEncryption.keyID(forKeyData: keyData))
         XCTAssertNil(sealed.range(of: plain))
-        let back = try BearySyncEncryption.decrypt(
-            sealed, logicalPath: "/Beary/entries/2026-12/e1.json")
-        XCTAssertEqual(back, plain)
+        XCTAssertEqual(
+            try BearySyncEncryption.decryptIfEncrypted(
+                sealed, logicalPath: "icloud/entry-e1/encPayload"), plain)
+        XCTAssertEqual(
+            try BearySyncEncryption.decryptIfEncrypted(plain, logicalPath: "p"),
+            plain)
     }
 
-    func testSamePlaintextEncryptsDifferently() throws {
-        let plain = Data("same".utf8)
-        let first = try BearySyncEncryption.encrypt(plain, logicalPath: "p")
-        let second = try BearySyncEncryption.encrypt(plain, logicalPath: "p")
-        XCTAssertNotEqual(first, second)
-    }
-
-    func testAADBindingRejectsSwappedPath() throws {
-        let sealed = try BearySyncEncryption.encrypt(
-            Data("body".utf8), logicalPath: "/Beary/entries/e1.json")
+    func testLegacyContainerWrongKeyOrPathRejected() throws {
+        let sealed = try seal(Data("body".utf8), logicalPath: "icloud/entry-e1/encPayload")
         XCTAssertThrowsError(try BearySyncEncryption.decrypt(
-            sealed, logicalPath: "/Beary/entries/e2.json"))
-    }
-
-    func testTamperAndWrongKeyRejected() throws {
-        var sealed = try BearySyncEncryption.encrypt(
-            Data("body".utf8), logicalPath: "p")
-        sealed[sealed.count - 1] ^= 0xFF
-        XCTAssertThrowsError(try BearySyncEncryption.decrypt(sealed, logicalPath: "p"))
-
-        let good = try BearySyncEncryption.encrypt(Data("body".utf8), logicalPath: "p")
+            sealed, logicalPath: "icloud/entry-e2/encPayload"))
         BearySyncEncryption.testKeyData = otherKeyData
-        XCTAssertThrowsError(try BearySyncEncryption.decrypt(good, logicalPath: "p")) { error in
+        XCTAssertThrowsError(try BearySyncEncryption.decrypt(
+            sealed, logicalPath: "icloud/entry-e1/encPayload")) { error in
             XCTAssertEqual(error as? BearySyncEncryption.Failure, .keyMismatch)
         }
     }
 
-    func testDualReadPlaintextPassthrough() throws {
-        let plain = Data("{\"id\":\"e1\"}".utf8)
-        XCTAssertFalse(BearySyncEncryption.isEncrypted(plain))
-        XCTAssertEqual(
-            try BearySyncEncryption.decryptIfEncrypted(plain, logicalPath: "p"), plain)
-    }
-
-    func testEncryptForUploadDisabledPassthroughEnabledSeals() throws {
-        let plain = Data("body".utf8)
-        XCTAssertEqual(
-            try BearySyncEncryption.encryptForUpload(plain, logicalPath: "p"), plain)
-        BearySyncEncryption.isEnabled = true
-        let sealed = try BearySyncEncryption.encryptForUpload(plain, logicalPath: "p")
-        XCTAssertTrue(BearySyncEncryption.isEncrypted(sealed))
-    }
-
-    func testEnabledWithoutKeyFailsInsteadOfPlaintext() {
-        BearySyncEncryption.isEnabled = true
-        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
-        XCTAssertThrowsError(try BearySyncEncryption.encryptForUpload(
-            Data("body".utf8), logicalPath: "p")) { error in
-            XCTAssertEqual(error as? BearySyncEncryption.Failure, .keyMissing)
-        }
-        XCTAssertFalse(BearySyncEncryption.isReadyToWrite)
-    }
-
-    func testFileChunkedRoundTripAndPlaintextPassthrough() throws {
+    func testLegacyFileDecryptsAndPlaintextPassesThrough() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("beary-enc-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -109,21 +72,22 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
         let plain = Data(repeating: 0xAB, count: 100_000)
         try plain.write(to: plainURL)
 
-        try BearySyncEncryption.encryptFile(
-            at: plainURL, to: cipherURL, logicalPath: "/Beary/media/abc")
+        try BearySyncEncryptionContainer.encryptFile(
+            at: plainURL, to: cipherURL,
+            key: BearySyncMasterKey(data: keyData)!,
+            logicalPath: "icloud/entry-e1/image0")
         XCTAssertTrue(BearySyncEncryption.isEncryptedFile(at: cipherURL))
         try BearySyncEncryption.decryptFileIfEncrypted(
-            at: cipherURL, to: backURL, logicalPath: "/Beary/media/abc")
+            at: cipherURL, to: backURL, logicalPath: "icloud/entry-e1/image0")
         XCTAssertEqual(try Data(contentsOf: backURL), plain)
 
-        // Legacy plaintext media file passes through unchanged.
         let legacyURL = dir.appendingPathComponent("legacy.bin")
         try BearySyncEncryption.decryptFileIfEncrypted(
-            at: plainURL, to: legacyURL, logicalPath: "/Beary/media/abc")
+            at: plainURL, to: legacyURL, logicalPath: "icloud/entry-e1/image0")
         XCTAssertEqual(try Data(contentsOf: legacyURL), plain)
     }
 
-    // MARK: - CloudKit mapping
+    // MARK: - CloudKit mapping migration
 
     private func makeEntry() -> Entry {
         let fields: [String: Any] = [
@@ -137,150 +101,96 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
         return try! JSONDecoder().decode(Entry.self, from: data)
     }
 
-    func testMappingEntryEncryptedNoPlaintextFields() {
-        BearySyncEncryption.isEnabled = true
-        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
-            return XCTFail("entry should map")
-        }
-        XCTAssertNotNil(record[BearyCloudKitRecord.encryptedPayloadField] as? Data)
-        XCTAssertNil(record["content"])
-        XCTAssertNil(record["title"])
-        XCTAssertNil(record["tags"])
-        XCTAssertNil(record["locationName"])
-        XCTAssertNil(record["images"])
-        // Identity / ordering fields stay readable for merge decisions.
-        XCTAssertEqual(record["entryId"] as? String, "e1")
-        XCTAssertEqual((record["updatedAt"] as? NSNumber)?.int64Value, 1735693200000)
-        let back = BearyCloudKitRecord.entry(from: record)
-        XCTAssertEqual(back?.content, "secret body")
-        XCTAssertEqual(back?.title, "secret title")
-        XCTAssertEqual(back?.locationName, "secret place")
-        XCTAssertEqual(back?.images, ["abc123"])
+    /// Rebuild a record the way the old encrypted write path left
+    /// it: sensitive fields sealed into encPayload, identity
+    /// fields plaintext.
+    private func makeLegacyEncryptedEntryRecord() throws -> CKRecord {
+        let record = try XCTUnwrap(BearyCloudKitRecord.record(for: makeEntry()))
+        let sensitive: [String: Any] = [
+            "content": "secret body", "title": "secret title",
+            "tags": ["daily"], "locationName": "secret place",
+            "locationLatitude": 29.86, "locationLongitude": 121.62,
+            "images": ["abc123"],
+        ]
+        for key in sensitive.keys { record[key] = nil }
+        let json = try JSONSerialization.data(withJSONObject: sensitive)
+        record[BearyCloudKitRecord.encryptedPayloadField] = try seal(
+            json, logicalPath: "icloud/entry-e1/encPayload") as CKRecordValue
+        return record
     }
 
-    func testMappingDualReadsLegacyPlaintextRecordWhileEnabled() {
-        BearySyncEncryption.isEnabled = false
+    func testNewWritesArePlaintextEvenWithLegacyFlagSet() {
+        UserDefaults.standard.set(
+            true, forKey: BearySyncEncryption.enabledDefaultsKey)
         guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
             return XCTFail("entry should map")
         }
         XCTAssertEqual(record["content"] as? String, "secret body")
         XCTAssertNil(record[BearyCloudKitRecord.encryptedPayloadField])
-        BearySyncEncryption.isEnabled = true
         XCTAssertEqual(BearyCloudKitRecord.entry(from: record)?.content, "secret body")
     }
 
-    func testMappingSettingBookmarkBookAssignmentEncrypted() {
-        BearySyncEncryption.isEnabled = true
-        let setting = BearySettingsSyncEntry(
-            key: "beary_sound_enabled", value: "true", updatedAtMs: 1735689600000)
-        let settingRecord = BearyCloudKitRecord.record(for: setting)
-        XCTAssertNil(settingRecord["value"])
-        XCTAssertEqual(BearyCloudKitRecord.setting(from: settingRecord), setting)
-
-        let bookmark = BearyBookmarkSyncRecord(
-            entryId: "e1", bookmarkedAt: 1735689600000, deleted: 1)
-        guard let bookmarkRecord = BearyCloudKitRecord.record(forBookmark: bookmark) else {
-            return XCTFail("bookmark should map")
-        }
-        XCTAssertNil(bookmarkRecord["bookmarkedAt"])
-        XCTAssertNil(bookmarkRecord["deleted"])
-        XCTAssertEqual(BearyCloudKitRecord.bookmark(from: bookmarkRecord), bookmark)
-
-        var book = BearyDiaryBook(id: "book-1", name: "Work", coverTheme: "china",
-                                  createdAt: 1735689600)
-        book.updatedAt = 1735693200
-        book.sortOrder = 2
-        let bookRecord = BearyCloudKitRecord.record(for: book)
-        XCTAssertNil(bookRecord["name"])
-        XCTAssertEqual(BearyCloudKitRecord.book(from: bookRecord)?.name, "Work")
-        XCTAssertEqual(BearyCloudKitRecord.book(from: bookRecord)?.sortOrder, 2)
-
-        let assignment = BearyBookAssignmentChange(
-            entryId: "e1", bookId: "book-1", updatedAt: 1735689600000)
-        let assignmentRecord = BearyCloudKitRecord.record(forAssignment: assignment)
-        XCTAssertNil(assignmentRecord["bookId"])
-        XCTAssertEqual(
-            BearyCloudKitRecord.assignmentChange(from: assignmentRecord), assignment)
-    }
-
-    func testMappingEnabledWithoutKeyWritesNoPlaintext() {
-        BearySyncEncryption.isEnabled = true
-        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
-        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
-            return XCTFail("entry should map")
-        }
-        XCTAssertNil(record["content"])
-        XCTAssertNil(record["title"])
-        // Empty placeholder payload: undecodable, never plaintext.
-        XCTAssertEqual(
-            (record[BearyCloudKitRecord.encryptedPayloadField] as? Data)?.count, 0)
-        XCTAssertNil(BearyCloudKitRecord.entry(from: record))
-    }
-
-    // MARK: - D21 marker + legacy plaintext rewrite
-
-    func testEncryptionMarkerStaysPlaintextReadableWhileEnabled() {
-        BearySyncEncryption.isEnabled = true
-        let keyIDHex = BearySyncEncryption.keyID(forKeyData: keyData)
-            .map { String(format: "%02x", $0) }.joined()
-        let marker = BearyCloudKitRecord.encryptionMarkerRecord(
-            keyIDHex: keyIDHex, updatedAtMs: 1735689600000)
-        XCTAssertTrue(BearyCloudKitRecord.isEncryptionMarker(marker))
-        // A fresh device without the key must still read the marker.
-        XCTAssertEqual(
-            BearyCloudKitRecord.encryptionMarkerKeyIDHex(from: marker), keyIDHex)
-        XCTAssertNil(marker[BearyCloudKitRecord.encryptedPayloadField])
-        XCTAssertFalse(BearyCloudKitRecord.needsPlaintextRewrite(marker))
-        // Not a syncable setting: the settings leg filters it out.
-        XCTAssertFalse(BearySettingsSyncKeys.isSyncable(
-            BearyCloudKitRecord.encryptionMarkerKey))
-    }
-
-    func testLegacyPlaintextRecordRewritesToEncryptedInPlace() {
-        BearySyncEncryption.isEnabled = false
-        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
-            return XCTFail("entry should map")
-        }
-        XCTAssertTrue(BearyCloudKitRecord.needsPlaintextRewrite(record))
-        BearySyncEncryption.isEnabled = true
-        XCTAssertTrue(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
-        XCTAssertFalse(BearyCloudKitRecord.needsPlaintextRewrite(record))
+    func testLegacyEncryptedRecordDualReads() throws {
+        let record = try makeLegacyEncryptedEntryRecord()
         XCTAssertTrue(BearyCloudKitRecord.hasEncryptedPayload(record))
         XCTAssertNil(record["content"])
-        XCTAssertNil(record["title"])
-        XCTAssertNil(record["locationName"])
-        XCTAssertEqual(record["entryId"] as? String, "e1")
         let back = BearyCloudKitRecord.entry(from: record)
         XCTAssertEqual(back?.content, "secret body")
         XCTAssertEqual(back?.title, "secret title")
         XCTAssertEqual(back?.locationName, "secret place")
         XCTAssertEqual(back?.images, ["abc123"])
-        // Idempotent: a second pass has nothing left to rewrite.
-        XCTAssertFalse(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
     }
 
-    func testRewriteRefusesWithoutKeyAndKeepsPlaintextForRetry() {
-        BearySyncEncryption.isEnabled = false
-        guard let record = BearyCloudKitRecord.record(for: makeEntry()) else {
-            return XCTFail("entry should map")
-        }
-        BearySyncEncryption.isEnabled = true
-        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
-        XCTAssertFalse(BearyCloudKitRecord.encryptPlaintextRecordInPlace(record))
-        XCTAssertTrue(BearyCloudKitRecord.needsPlaintextRewrite(record))
+    func testLegacyEncryptedRecordMigratesToPlaintextInPlace() throws {
+        let record = try makeLegacyEncryptedEntryRecord()
+        XCTAssertTrue(BearyCloudKitRecord.decryptRecordInPlace(record))
+        XCTAssertFalse(BearyCloudKitRecord.hasEncryptedPayload(record))
+        XCTAssertNil(record[BearyCloudKitRecord.encryptedPayloadField])
         XCTAssertEqual(record["content"] as? String, "secret body")
+        XCTAssertEqual(record["title"] as? String, "secret title")
+        XCTAssertEqual(record["entryId"] as? String, "e1")
+        let back = BearyCloudKitRecord.entry(from: record)
+        XCTAssertEqual(back?.content, "secret body")
+        XCTAssertEqual(back?.images, ["abc123"])
+        // Idempotent: a plaintext record has nothing to migrate.
+        XCTAssertTrue(BearyCloudKitRecord.decryptRecordInPlace(record))
     }
 
-    func testCloudDetectionAdoptsEnabledState() {
-        let savedKeyID = BearySyncEncryption.cloudKeyIDHex
-        defer { BearySyncEncryption.cloudKeyIDHex = savedKeyID }
-        BearySyncEncryption.isEnabled = false
-        BearySyncEncryption.cloudKeyIDHex = nil
-        XCTAssertTrue(BearySyncEncryption.noteCloudEncryptionDetected(
-            keyIDHex: "0123456789abcdef"))
-        XCTAssertTrue(BearySyncEncryption.isEnabled)
-        XCTAssertEqual(BearySyncEncryption.cloudKeyIDHex, "0123456789abcdef")
-        XCTAssertFalse(BearySyncEncryption.noteCloudEncryptionDetected(
-            keyIDHex: "0123456789abcdef"))
+    func testMigrationWithoutKeyKeepsCiphertextForRetry() throws {
+        let record = try makeLegacyEncryptedEntryRecord()
+        BearySyncEncryption.testKeyData = Data(repeating: 1, count: 16)
+        XCTAssertFalse(BearyCloudKitRecord.decryptRecordInPlace(record))
+        // Ciphertext untouched: never overwritten with empty fields.
+        XCTAssertTrue(BearyCloudKitRecord.hasEncryptedPayload(record))
+        XCTAssertNil(record["content"])
+        XCTAssertNil(BearyCloudKitRecord.entry(from: record))
+    }
+
+    func testLegacyMarkerRecognizedAndNotSyncable() {
+        let marker = CKRecord(
+            recordType: BearyCloudKitRecord.RecordType.setting,
+            recordID: CKRecord.ID(
+                recordName: BearyCloudKitRecord.settingRecordName(
+                    key: BearyCloudKitRecord.encryptionMarkerKey),
+                zoneID: BearyCloudKitRecord.zoneID()))
+        marker["key"] = BearyCloudKitRecord.encryptionMarkerKey as CKRecordValue
+        XCTAssertTrue(BearyCloudKitRecord.isEncryptionMarker(marker))
+        XCTAssertFalse(BearyCloudKitRecord.hasEncryptedPayload(marker))
+        XCTAssertFalse(BearySettingsSyncKeys.isSyncable(
+            BearyCloudKitRecord.encryptionMarkerKey))
+    }
+
+    func testClearLegacyStateDropsFlagAndBookkeeping() {
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: BearySyncEncryption.enabledDefaultsKey)
+        defaults.set("abcd", forKey: "beary.sync.e2e.cloudKeyID")
+        defaults.set(3, forKey: "beary.sync.e2e.rewriteRemaining")
+        defaults.set(true, forKey: "beary.sync.e2e.markerRemovalPending")
+        XCTAssertTrue(BearySyncEncryption.legacyWasEnabled)
+        BearySyncEncryption.clearLegacyEncryptionState()
+        XCTAssertFalse(BearySyncEncryption.legacyWasEnabled)
+        XCTAssertNil(defaults.object(forKey: "beary.sync.e2e.cloudKeyID"))
+        XCTAssertNil(defaults.object(forKey: "beary.sync.e2e.rewriteRemaining"))
+        XCTAssertNil(defaults.object(forKey: "beary.sync.e2e.markerRemovalPending"))
     }
 }

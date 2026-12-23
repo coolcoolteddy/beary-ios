@@ -170,7 +170,7 @@ enum BearyDiaryAttachmentStore {
     /// 视频按附件式逐条走 EntryAttachment 独立记录（iCloud 与
     /// LAN 同一条附件腿），前 12 槽保留兼容旧包，本地图片清单
     /// 与字节永不截断。不新增 CloudKit 类型/字段：顺序与类型
-    /// 编码进既有 fileName 字段（E2E 开启时随 writeFields 整包
+    /// 编码进既有 fileName 字段（旧版开启加密时随 writeFields 整包
     /// 进 encPayload，明文时是既有字段），字节挂既有 asset。
     /// 旧版 App 不认 storedName 形状会整条丢弃溢出记录，前
     /// 12 张照常显示，不写坏附件 meta。

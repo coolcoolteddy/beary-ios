@@ -107,7 +107,6 @@ final class BearySettingsViewController: UIViewController {
     var auxDataAccountId: Int?
     var isDeleting = false
     var isExporting = false
-    var exportDetailLabel: UILabel? // 2026-10-29：导出进度提示落点（导出行副文案）
     /// 内容列宽：直接由 view.bounds 派生的必需约束（替代旧的
     /// frameLayoutGuide 750 宽约束 + 600 上限开关两约束协商）。列宽是
     /// view.bounds 的纯函数，首个布局轮次即最终值，不再经多轮约束收敛
@@ -151,8 +150,10 @@ final class BearySettingsViewController: UIViewController {
     /// （账号与隐私组结构常驻，只换账号行内容，不整组消失）。
     var mcpRowWrapper: UIView?
     var mcpRowSeparator: UIView?
-    /// 账号更多折叠卡（导出数据／注销）：游客藏起，登录才显。
-    var accountDisclosureCard: UIView?
+    /// 注销末行容器（账号与隐私卡末行）：游客整行连分隔线藏。
+    let deleteAccountRowContainer = UIView()
+    var deleteAccountRowWrapper: UIView?
+    var deleteAccountRowSeparator: UIView?
     /// 五组容器（2026-12-15 Li 定设置页重组）：plusWrap = [Plus]、
     /// personalizeWrap = [个性化]、generalNotifyWrap = [通用]、
     /// storageDataWrap = [数据与同步]、accountSecurityWrap =
@@ -178,7 +179,6 @@ final class BearySettingsViewController: UIViewController {
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。
     var helpMoreDisclosure: SettingsDisclosure?
-    var accountDisclosure: SettingsDisclosure?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
     /// UID 页底行（2026-12-17 Li 定：UID 挪设置页底部，只读）。
@@ -188,14 +188,14 @@ final class BearySettingsViewController: UIViewController {
     // Plus 分组
     /// Plus 页入口行尾文案（未开通／至到期日／永久有效，随 fillPlusDetail 更新）。
     let plusEntryLabel = UILabel()
-    /// 通用卡行尾文案（语言子页返回后 viewWillAppear 刷新，见 refreshGeneralRowDetails）。
+    /// 通用卡行尾文案（语言选择框选完刷新，见 refreshGeneralRowDetails）。
     var languageDetailLabel: UILabel?
     /// polish-p3-3：行尾 detail 同步进覆盖钮 accessibilityValue，钮须留引用随刷新更新。
     var languageRowButton: UIButton?
     var themeRowButton: UIButton?
     var imageLayoutRowButton: UIButton?
     var plusEntryRowButton: UIButton?
-    /// 个性化卡行尾文案（主题子页返回后 viewWillAppear 刷新，见 refreshPersonalizeRowDetails）。
+    /// 个性化卡行尾文案（主题选择框选完刷新，见 refreshPersonalizeRowDetails）。
     var themeDetailLabel: UILabel?
     /// 主题行图标（随档位切：跟随系统 theme_auto／浅色 sun／深色 moon，
     /// 子页返回时与行尾文案一起刷新，见 refreshPersonalizeRowDetails）。
@@ -214,11 +214,12 @@ final class BearySettingsViewController: UIViewController {
     /// 审计 E2 第 23 项：注销请求期的忙碌图标（既有刷新图标，灰 tint 贴合注销灰字）。
     let deleteSpinner = BearyRefreshIconView()
 
-    // C3：退出登录独立居中常规钮（#74 BearyButton 工厂 secondaryOutline 常规款，
-    // 不另起样式）；导出行复用 exportRowButton（安全组内行，isEnabled 由导出流程控制）；
-    // 注销账户复用 deleteRowButton，改弱化灰字文本钮置于页底（行为一字不动）。
+    // 退出登录独立居中常规钮（BearyButton 工厂 secondaryOutline
+    // 常规款，不另起样式）；注销账户复用 deleteRowButton，弱化
+    // 灰字置账号与隐私卡末行（行为一字不动）。
     let logoutStandaloneButton = BearyButton(style: .secondaryOutline(.regular))
-    let exportRowButton = UIButton(type: .custom)
+    /// 导入与导出行覆盖钮：导出流程拿它当忙碌锁＋分享面板锚点。
+    var importExportRowButton: UIButton?
     let deleteRowButton = UIButton(type: .custom)
 
     /// 真备份导出（D25）：本地收集打包，不走服务端。

@@ -371,13 +371,6 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        var countLabelView: UILabel?
-        if let count = countText {
-            let countLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
-            countLabel.text = count
-            countLabelView = countLabel
-            contentStack.addArrangedSubview(countLabel)
-        }
         var rows: [UIView] = []
         if sessions == nil && !loadFailed {
             // 自拉进行中：先显加载行，不闪空态（回包后 render 重绘）。
@@ -433,13 +426,6 @@ final class BearyDevicesViewController: BearySettingsSubpageViewController {
            view.window != nil, !UIAccessibility.isReduceMotionEnabled {
             deviceRowsAnimated = true
             guard BearyMotion.isPageTransitionActive(self) == false else { return }
-            // 116：计数文案随数据到达只淡入本身（无位移）。
-            if let countLabelView = countLabelView {
-                countLabelView.alpha = 0
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut], animations: {
-                    countLabelView.alpha = 1
-                })
-            }
             var delay: TimeInterval = 0
             for row in rows {
                 let targetAlpha = row.alpha
@@ -654,14 +640,15 @@ final class BearyEditorSettingsViewController: BearySettingsSubpageViewControlle
         let previewCard = makeGroupCard(title: nil, rows: [previewLabel])
         let indentRow = BearySettingsUI.makeSwitchRow(
             title: NSLocalizedString("settings.editor.first_line_indent", comment: ""),
-            detail: nil, isOn: BearyEditorPrefs.firstLineIndent,
+            detail: NSLocalizedString("settings.editor.first_line_indent_detail", comment: ""),
+            isOn: BearyEditorPrefs.firstLineIndent,
             target: self, action: #selector(indentSwitchChanged(_:))).row
         let smartRow = BearySettingsUI.makeSwitchRow(
             title: NSLocalizedString("settings.editor.smart_calc", comment: ""),
-            detail: nil, isOn: BearyEditorPrefs.smartCalc,
+            detail: NSLocalizedString("settings.editor.smart_calc_detail", comment: ""),
+            isOn: BearyEditorPrefs.smartCalc,
             target: self, action: #selector(smartSwitchChanged(_:))).row
-        let group = makeGroupCard(title: NSLocalizedString("settings.editor.title", comment: ""),
-                                  rows: [indentRow, smartRow])
+        let group = makeGroupCard(title: nil, rows: [indentRow, smartRow])
         contentStack.addArrangedSubview(previewCard)
         contentStack.addArrangedSubview(group)
     }

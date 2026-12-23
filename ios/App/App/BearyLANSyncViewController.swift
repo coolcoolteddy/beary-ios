@@ -208,15 +208,10 @@ final class BearyLANSyncSectionController: NSObject {
     // MARK: - Same-account discovery card
 
     private func renderSameAccountCard() {
+        // 只在有候选时才渲染本卡（见 render），无空态分支。
         var rows: [UIView] = []
-        if discoveryCandidates.isEmpty {
-            rows.append(BearySettingsUI.makeFullWidthRow(
-                text: NSLocalizedString("settings.lan_sync.same_account_empty", comment: "")
-            ))
-        } else {
-            for (index, candidate) in discoveryCandidates.enumerated() {
-                rows.append(makeSameAccountRow(candidate: candidate, index: index))
-            }
+        for (index, candidate) in discoveryCandidates.enumerated() {
+            rows.append(makeSameAccountRow(candidate: candidate, index: index))
         }
         sectionView.addArrangedSubview(BearySettingsUI.makeGroupCard(
             title: NSLocalizedString("settings.lan_sync.same_account_title", comment: ""),
@@ -706,7 +701,7 @@ final class BearyLANSyncSectionController: NSObject {
 
 // MARK: - 设备行（左滑露取消配对）
 
-/// 已配对设备行：左滑露出右侧“取消配对”，再滑/点行身收回；
+/// 已配对设备行：点行身进取消配对确认，左滑露出右侧“取消配对”；
 /// 读屏走 accessibilityCustomActions 直接取消配对，不依赖手势。
 final class BearyLANDeviceRowView: UIView {
 
@@ -746,9 +741,18 @@ final class BearyLANDeviceRowView: UIView {
         textStack.spacing = BearySpace.xs
         textStack.alignment = .fill
 
+        // 行尾箭头明示可点：点行身进取消配对确认（左滑仍可用），
+        // 不再只靠左滑无提示。
+        let chevron = BearySettingsUI.makeRowChevron()
+        let contentRow = UIStackView(arrangedSubviews: [textStack, chevron])
+        contentRow.translatesAutoresizingMaskIntoConstraints = false
+        contentRow.axis = .horizontal
+        contentRow.spacing = BearySpace.md
+        contentRow.alignment = .center
+
         contentView.translatesAutoresizingMaskIntoConstraints = false
         contentView.backgroundColor = BearyColors.surface1
-        contentView.addSubview(textStack)
+        contentView.addSubview(contentRow)
         addSubview(contentView)
 
         contentLeading = contentView.leadingAnchor.constraint(equalTo: leadingAnchor)
@@ -757,10 +761,10 @@ final class BearyLANDeviceRowView: UIView {
             contentView.topAnchor.constraint(equalTo: topAnchor),
             contentView.bottomAnchor.constraint(equalTo: bottomAnchor),
             contentView.widthAnchor.constraint(equalTo: widthAnchor),
-            textStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.sm),
-            textStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            textStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            textStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.sm),
+            contentRow.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.sm),
+            contentRow.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            contentRow.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            contentRow.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.sm),
             deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
             deleteButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             deleteButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -797,7 +801,11 @@ final class BearyLANDeviceRowView: UIView {
     }
 
     @objc private func contentTapped() {
-        if isRevealed { hideDelete(animated: true) }
+        if isRevealed {
+            hideDelete(animated: true)
+        } else {
+            onUnpair?()
+        }
     }
 
     @objc private func deleteTapped() {

@@ -23,10 +23,10 @@ extension BearySettingsViewController {
     }
 
 
-    /// 通用卡——通知／音效／振动／语言（2026-12-15 五组版：
-    /// 通知置顶、语言沉底；语言改底部选择框，不再占子页）。
+    /// 通用卡——编辑器／通知／音效／振动／语言（语言走底部
+    /// 选择框，不占子页）。
     func buildGeneralSection() {
-        // 语言行：点进语言子页（跟随系统、中国大陆、English 三档）。
+        // 语言行：点开底部选择框（跟随系统、简体中文、English 三档）。
         // 图标用官方包的 language（双文种字形）；地球 icon_globe 是公开可见性图标，一图两义，2026-11-19 Li 定改掉。
         let languageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         languageDetail.text = languageRowDetailText()
@@ -61,10 +61,10 @@ extension BearySettingsViewController {
         generalNotifyWrap.addArrangedSubview(group.card)
     }
 
-    /// 个性化卡——主题／桌面图标／图片排版（2026-12-15 五组版提到
-    /// 最前；主题改底部选择框，桌面图标横排点击就换）。
+    /// 个性化卡——主题／桌面图标／图片排版／图片画质／自动播放
+    /// 实况／节日飘落（主题改底部选择框，桌面图标横排点击就换）。
     func buildPersonalizeSection() {
-        // 主题行：点进主题子页（跟随系统／浅色／深色三档）。
+        // 主题行：点开底部选择框（跟随系统／浅色／深色三档）。
         // 图标随档位切（跟随系统 theme_auto 半明半暗圆／浅色 sun／深色 moon），
         // 子页返回时与行尾文案一起刷新（refreshPersonalizeRowDetails）。
         let themeDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
@@ -92,6 +92,15 @@ extension BearySettingsViewController {
             rows.append(makeAppIconRow())
         }
         rows.append(makeSettingsTappableRow(content: imageLayoutContent, button: imageLayoutButton))
+        // 图片画质／自动播放实况（2026-12-23 设置整合：媒体组并入
+        // 个性化，行／动作／存储键不变，动作在 Layout 文件）。
+        let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
+        qualityDetail.text = uploadQualityDetailText()
+        uploadQualityDetailLabel = qualityDetail
+        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
+        let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
+        rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
+        rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row)
         // 节日飘落开关（2026-12-15 Li 定版）：默认开，节日当天首次进
         // 时间线飘一次；无现成图标不硬凑（图标须先与现有对过再定）。
         let festivalFallRow = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.festival_fall.title", comment: ""), detail: NSLocalizedString("settings.festival_fall.detail", comment: ""), isOn: BearyFestivalFallSettings.isEnabled, target: self, action: #selector(festivalFallSwitchChanged(_:))).row
@@ -352,7 +361,7 @@ extension BearySettingsViewController {
         }
     }
 
-    /// 主题行尾文案（与主题子页选项同词：跟随系统／浅色模式／深色模式）。
+    /// 主题行尾文案（与主题选择框选项同词：跟随系统／浅色模式／深色模式）。
     func themeRowDetailText() -> String {
         switch BearyTheme.mode {
         case "light": return NSLocalizedString("settings.theme.light_mode", comment: "")
@@ -361,7 +370,7 @@ extension BearySettingsViewController {
         }
     }
 
-    /// 语言行尾文案（与语言子页选项同词：跟随系统／中国大陆／English）。
+    /// 语言行尾文案（与选择框选项同词：跟随系统／简体中文／English）。
     func languageRowDetailText() -> String {
         switch BearyAppLanguage.mode {
         case .system: return NSLocalizedString("settings.language.follow_system", comment: "")
@@ -370,13 +379,13 @@ extension BearySettingsViewController {
         }
     }
 
-    /// 子页返回后刷新通用卡行尾文案（语言在子页里改，回来即跟上）。
+    /// 刷新通用卡行尾文案（语言在选择框里改，选完即跟上）。
     func refreshGeneralRowDetails() {
         if let languageDetailLabel = languageDetailLabel { BearyLabelFade.setText(languageRowDetailText(), on: languageDetailLabel, duration: BearyMotion.micro) }
         languageRowButton?.accessibilityValue = languageDetailLabel?.text
     }
 
-    /// 子页返回后刷新个性化卡行尾文案（主题在子页里改，回来即跟上；图片排版同）。
+    /// 刷新个性化卡行尾文案（主题／图片排版在选择框里改，选完即跟上）。
     func refreshPersonalizeRowDetails() {
         if let themeDetailLabel = themeDetailLabel { BearyLabelFade.setText(themeRowDetailText(), on: themeDetailLabel, duration: BearyMotion.micro) }
         themeRowIconView?.image = BearyIconImages.image(named: themeRowIconName(), pointSize: 18)
@@ -544,11 +553,6 @@ extension BearySettingsViewController {
         }
     }
 
-    /// D2：诊断日志开关——只存档；DiagFile 每次写入时实时读档，关后新写入即停
-    ///（关前已入队的一两条在途写入可能仍落盘，属队列时序，不新产生写入）。
-    @objc func diagSwitchValueChanged(_ sender: UISwitch) {
-        UserDefaults.standard.set(sender.isOn, forKey: DiagFile.enabledDefaultsKey)
-    }
 
     /// 94 包：诊断日志专门页（与设置页同款淡入 + 上移；chrome 不在时退系统过渡）。
     @objc func openDiagnosticsPage() {

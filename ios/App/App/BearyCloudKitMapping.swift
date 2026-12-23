@@ -33,16 +33,12 @@ import Foundation
 // 本地模型 -> 服务端记录（现成函数）-> CKRecord；反向亦然。合并函数
 // （mergedDraft／Book.merge）不用改，P1 的引擎直接复用。
 
-// 端到端加密片2：开启时每条记录的敏感字段整包编 JSON 加密进
-// encPayload（Data，容器格式见 BearySyncEncryption，AAD 绑
-// recordName），明文字段只留身份/排序/比对必需的 id 与时间戳
+// 旧版开启加密时敏感字段整包加密进 encPayload（Data，容器
+// 格式见 BearySyncEncryption，AAD 绑 recordName）；2026-12-23
+// 云端加密去掉后新写明文，旧 encPayload 只双读＋迁移。
 // （及 profile-assets 的内容哈希，引擎判定挂 asset 用）；
-// 未开启时字段布局与现行完全一致。读侧双读：有 encPayload 先
-// 解密取字段，没有按旧明文字段读（迁移期兼容；D21 起开启后
-// 引擎全量重写存量明文，见 encryptPlaintextRecordInPlace 与
-// 启用标记 encryptionMarkerKey）。注意：生产 CloudKit schema 须先在 Dashboard 部署
-// encPayload 字段，否则开启加密后的保存会被生产环境拒（同
-// coverFont 口径，片4开启流程前置条件）。
+// 新写一律明文字段；读侧双读旧 encPayload（有则解密取字段，
+// 没有按明文字段读），旧密文由引擎一次性迁移重写为明文。
 enum BearyCloudKitRecord {
 
     /// 加密载荷字段名（Data 容器）。
@@ -59,41 +55,30 @@ enum BearyCloudKitRecord {
         "avatarHash", "avatarUpdatedAt", "commentHashes", "coverHash",
     ]
 
-    /// 敏感字段整包写入：开启加密编 JSON -> 容器 -> encPayload，
-    /// 并清掉同名明文字段（就地更新旧明文记录时不留残留）；
-    /// 未开启逐字段明文写并清 encPayload（关闭后回滚口径，片3
-    /// 逐个解密替换时靠此）。加密失败（开启但无密钥）写空容器
-    /// 占位、绝不回落明文——引擎 sendPending/nextBatch 有密钥门，
-    /// 占位记录不会被发出去冲掉云端好记录。
+    /// 字段明文写入并清 encPayload（2026-12-23 云端加密去掉，
+    /// 新写一律明文；旧密文记录迁移重写时靠此把解密字段落回
+    /// 明文字段）。读侧仍双读旧 encPayload，见 decryptedFields。
     private static func writeFields(_ fields: [String: Any], into record: CKRecord) {
-        guard BearySyncEncryption.isEnabled else {
-            record[encryptedPayloadField] = nil
-            for (key, value) in fields {
-                // 显式转换：Any 里的 Int64/Double 动态转 CKRecordValue
-                // 协议不走 NSNumber 桥接，会静默 nil 丢字段。
-                switch value {
-                case let string as String:
-                    record[key] = string as CKRecordValue
-                case let strings as [String]:
-                    record[key] = strings as CKRecordValue
-                case let int as Int64:
-                    record[key] = NSNumber(value: int) as CKRecordValue
-                case let double as Double:
-                    record[key] = NSNumber(value: double) as CKRecordValue
-                default:
-                    record[key] = nil
-                }
+        record[encryptedPayloadField] = nil
+        for (key, value) in fields {
+            // 显式转换：Any 里的 Int64/Double 动态转 CKRecordValue
+            // 协议不走 NSNumber 桥接，会静默 nil 丢字段。解密回来的
+            // 数字是 NSNumber，原样挂回。
+            switch value {
+            case let string as String:
+                record[key] = string as CKRecordValue
+            case let strings as [String]:
+                record[key] = strings as CKRecordValue
+            case let number as NSNumber:
+                record[key] = number as CKRecordValue
+            case let int as Int64:
+                record[key] = NSNumber(value: int) as CKRecordValue
+            case let double as Double:
+                record[key] = NSNumber(value: double) as CKRecordValue
+            default:
+                record[key] = nil
             }
-            return
         }
-        for key in fields.keys { record[key] = nil }
-        let logicalPath = "icloud/\(record.recordID.recordName)/\(encryptedPayloadField)"
-        guard let json = try? JSONSerialization.data(withJSONObject: fields),
-              let sealed = try? BearySyncEncryption.encrypt(json, logicalPath: logicalPath) else {
-            record[encryptedPayloadField] = Data() as CKRecordValue
-            return
-        }
-        record[encryptedPayloadField] = sealed as CKRecordValue
     }
 
     /// 解密字段缓存：同一记录读侧逐字段取（entry 约 25 个字段），
@@ -133,14 +118,11 @@ enum BearyCloudKitRecord {
         return !fields.isEmpty
     }
 
-    // MARK: - D21 启用标记与存量明文重写
+    // MARK: - 旧加密启用标记与密文迁移（2026-12-23 加密去掉）
 
-    /// 云端启用标记的 Setting key（recordName `setting-__e2e__`）。
-    /// 复用现行 Setting 类型与 key/value/updatedAtMs 字段，不新增
-    /// CloudKit schema；不在设置同步白名单内，设置腿双向都过滤，
-    /// 只由引擎在拉取后对账维护。value 明文存 keyID 十六进制
-    /// （与每个密文容器头里的 keyID 同一份标识，不是密钥），
-    /// 新机没钥匙也能读到「云端已加密、要哪把钥匙」。
+    /// 旧版云端启用标记的 Setting key（recordName `setting-__e2e__`）。
+    /// 不再写入；引擎拉取后见到就删（见 reconcileLegacyEncryption
+    /// AfterPull）。不在设置同步白名单内，设置腿双向都过滤。
     static let encryptionMarkerKey = "__e2e__"
 
     static func isEncryptionMarker(_ record: CKRecord) -> Bool {
@@ -148,83 +130,26 @@ enum BearyCloudKitRecord {
             && record.recordID.recordName == settingRecordName(key: encryptionMarkerKey)
     }
 
-    /// 标记记录：value 恒明文（绕开 writeFields 的整包加密），
-    /// encPayload 恒清——标记本身不含任何日记内容。
-    static func encryptionMarkerRecord(
-        keyIDHex: String, updatedAtMs: Int64,
-        existing: CKRecord? = nil, zoneID: CKRecordZone.ID = zoneID()
-    ) -> CKRecord {
-        let record = existing ?? CKRecord(
-            recordType: RecordType.setting,
-            recordID: CKRecord.ID(
-                recordName: settingRecordName(key: encryptionMarkerKey), zoneID: zoneID))
-        record["key"] = encryptionMarkerKey as CKRecordValue
-        record["value"] = keyIDHex as CKRecordValue
-        record["updatedAtMs"] = updatedAtMs as CKRecordValue
-        record[encryptedPayloadField] = nil
-        return record
-    }
-
-    static func encryptionMarkerKeyIDHex(from record: CKRecord) -> String? {
-        guard isEncryptionMarker(record) else { return nil }
-        return record["value"] as? String
-    }
-
-    /// 记录是否带非空加密载荷（空 Data 是无密钥占位，不算密文）。
+    /// 记录是否带非空加密载荷（空 Data 是旧版无密钥占位，不算
+    /// 密文、也不迁移——占位从未发出，云端不应有，见到保持原样）。
     static func hasEncryptedPayload(_ record: CKRecord) -> Bool {
         guard let sealed = record[encryptedPayloadField] as? Data else { return false }
         return !sealed.isEmpty
     }
 
-    /// 记录里仍以明文躺着的敏感字段（身份白名单与 asset 字段
-    /// 除外；asset 字节由引擎另查）。值不是 JSON 可编类型时
-    /// 回 nil——调用方宁可留待下轮，绝不丢字段硬加密。
-    private static func plaintextSensitiveFields(_ record: CKRecord) -> [String: Any]? {
-        var fields: [String: Any] = [:]
-        for key in record.allKeys() {
-            if key == encryptedPayloadField || plaintextIdentityFields.contains(key) {
-                continue
-            }
-            switch record[key] {
-            case let string as String:
-                fields[key] = string
-            case let strings as [String]:
-                fields[key] = strings
-            case let number as NSNumber:
-                fields[key] = number
-            case is CKAsset, is [CKAsset]:
-                continue
-            default:
-                return nil
-            }
-        }
-        return fields
-    }
-
-    /// 存量判定：无加密载荷且还有敏感明文字段 = 待重写。
-    /// 只有身份字段的墓碑记录不含内容，不算存量明文。
-    /// asset 明文不在此判（要读文件头，引擎侧查）。
-    static func needsPlaintextRewrite(_ record: CKRecord) -> Bool {
-        if isEncryptionMarker(record) || hasEncryptedPayload(record) { return false }
-        guard let fields = plaintextSensitiveFields(record) else { return true }
-        return !fields.isEmpty
-    }
-
-    /// 就地把存量明文记录的敏感字段整包加密进 encPayload 并清
-    /// 明文字段（与正常写入同格式、同 AAD）。调用方须传副本：
-    /// 发送失败时镜像仍是明文原样，下轮重试。开启且有密钥才
-    /// 能调（writeFields 无密钥只写空占位，此处先拦）。成功
-    /// 回 true；无可加密字段（纯墓碑／只剩 asset）回 false。
+    /// 就地把旧密文记录的 encPayload 解密落回明文字段并清载荷
+    /// （调用方传副本，发送失败镜像仍是密文原样、下轮重试）。
+    /// 无载荷回 true（无事可做）；解不开（本机没密钥／密钥对
+    /// 不上）回 false 且不改记录，等有密钥的设备迁，绝不拿
+    /// 空字段覆盖云端密文。
     @discardableResult
-    static func encryptPlaintextRecordInPlace(_ record: CKRecord) -> Bool {
-        guard BearySyncEncryption.isEnabled,
-              BearySyncEncryption.masterKeyData() != nil,
-              !isEncryptionMarker(record),
-              !hasEncryptedPayload(record),
-              let fields = plaintextSensitiveFields(record),
-              !fields.isEmpty else { return false }
+    static func decryptRecordInPlace(_ record: CKRecord) -> Bool {
+        guard hasEncryptedPayload(record) else { return true }
+        guard let fields = decryptedFields(record), !fields.isEmpty else {
+            return false
+        }
         writeFields(fields, into: record)
-        return hasEncryptedPayload(record)
+        return !hasEncryptedPayload(record)
     }
 
     /// 字段原始值：加密记录先查解密字典，身份字段可回落明文；
@@ -824,7 +749,7 @@ enum BearyCloudKitRecord {
     /// 回收站条目 -> CKRecord：整条 TrashItem 编 JSON 进 payload
     /// （字段增减靠 TrashItem 容缺解码）。完整 entrySnapshot
     /// 随同步腿走（摆设审计第 6 条：跨设备恢复靠它还原标签／
-    /// 天气／地点／视频／语音／引用／置顶／回应／转录；E2E 时
+    /// 天气／地点／视频／语音／引用／置顶／回应／转录；旧加密时
     /// payload 整包进 encPayload）。只留本机条目整条不进腿
     /// （isSyncable 门）；快照里的 deviceOnly／localOrigin
     /// 纯本地标记剥掉，暗格／上锁标记保留（与日记腿同口径，
@@ -949,7 +874,7 @@ enum BearyCloudKitRecord {
     /// entryId/contentHash/size/updatedAt/deleted，引擎判
     /// 缺字节与墓碑不依赖解密），fileName/storedName/
     /// mimeType 经 writeFields 整包加密；字节挂 asset 由
-    /// 引擎 attach（E2E 加密容器同媒体腿）。生产 schema
+    /// 引擎 attach（旧密文容器同媒体腿）。生产 schema
     /// 须先部署 EntryAttachment 类型（与 EntryPurge 同批）。
     /// 内容哈希判定（64 位十六进制，与媒体腿 isContentHash
     /// 同口径；本文件进测试 target，不引引擎文件）。
