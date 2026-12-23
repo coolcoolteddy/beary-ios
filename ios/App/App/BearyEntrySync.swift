@@ -322,6 +322,13 @@ final class BearyEntrySync {
     /// 轮次离开同步态时由 publish 清掉，下一轮从零数。
     let syncWorkLock = NSLock()
     var syncWorkProgressByAccount: [Int: BearySyncWorkProgress] = [:]
+    /// 进度广播合并（2026-12-23 性能）：noteSyncWork 每批记录都
+    /// 往主线程发一广播，观察方（同步条刷新/文案 morph）逐批重排；
+    /// 同步大批时主线程被进度刷新淹没。按账号合并到至多约 4 次/秒，
+    /// 窗口内变化只排一次尾随广播，最后一批计数不丢（观察方读
+    /// displaySyncWorkProgress 现值）。以下两表只在 syncWorkLock 内读写。
+    var syncWorkLastPublishAtByAccount: [Int: TimeInterval] = [:]
+    var syncWorkPublishScheduledAccounts: Set<Int> = []
 
     /// 展示用真实进度，口径同 displaySyncState。
     var displaySyncWorkProgress: BearySyncWorkProgress? {
@@ -338,6 +345,43 @@ final class BearyEntrySync {
             return progress != before
         }
         guard changed else { return }
+        let now = Date().timeIntervalSince1970
+        // 0=立刻发，1=排一次尾随，2=尾随已排、本次合并掉。
+        let action: Int = syncWorkLock.withLock {
+            let last = syncWorkLastPublishAtByAccount[accountId] ?? 0
+            if now - last >= 0.25 {
+                syncWorkLastPublishAtByAccount[accountId] = now
+                return 0
+            }
+            if syncWorkPublishScheduledAccounts.contains(accountId) {
+                return 2
+            }
+            syncWorkPublishScheduledAccounts.insert(accountId)
+            return 1
+        }
+        if action == 0 {
+            Self.postSyncWorkProgress(accountId: accountId)
+            return
+        }
+        // 窗口内已排尾随的重复变化不重复排；尾随到时清标记并
+        // 记发布时刻，下一批重新计窗。
+        guard action == 1 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self else { return }
+            let shouldPost: Bool = self.syncWorkLock.withLock {
+                guard self.syncWorkPublishScheduledAccounts.remove(accountId) != nil
+                else { return false }
+                self.syncWorkLastPublishAtByAccount[accountId] =
+                    Date().timeIntervalSince1970
+                return true
+            }
+            if shouldPost {
+                Self.postSyncWorkProgress(accountId: accountId)
+            }
+        }
+    }
+
+    private static func postSyncWorkProgress(accountId: Int) {
         DispatchQueue.main.async {
             BearyBroadcast.post(
                 name: .bearySyncStateDidPublish, object: nil,
