@@ -337,11 +337,14 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         let (autoLocationRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_location_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_location_detail", comment: ""), isOn: BearyAutoFetch.isLocationEnabled && locationAuthorized, target: self, action: #selector(autoLocationSwitchChanged(_:)))
         let (autoWeatherRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.auto_weather_title", comment: ""), detail: NSLocalizedString("settings.privacy.auto_weather_detail", comment: ""), isOn: BearyAutoFetch.isWeatherEnabled, target: self, action: #selector(autoWeatherSwitchChanged(_:)))
         let (widgetExcerptRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.widget_excerpt_title", comment: ""), detail: NSLocalizedString("settings.privacy.widget_excerpt_detail", comment: ""), isOn: BearyWidgetExcerpts.isEnabled, target: self, action: #selector(widgetExcerptSwitchChanged(_:)))
-        // 防窥一卡（遮罩＋小组件摘录）、数据采集一卡（定位＋
-        // 天气＋语音转录）（2026-12-23 设置整合）。
+        // 系统搜索（D11）：默认关；开只进标题/日期，暗格/上锁/仅本机
+        // 永不进，关即删索引——说明文案把三条都写明，不假开。
+        let (spotlightRow, _) = bearySettingsSwitchContent(title: NSLocalizedString("settings.privacy.spotlight_title", comment: ""), detail: NSLocalizedString("settings.privacy.spotlight_detail", comment: ""), isOn: BearySpotlightIndexing.isEnabled, target: self, action: #selector(spotlightSwitchChanged(_:)))
+        // 防窥一卡（遮罩＋小组件摘录＋系统搜索）、数据采集一卡
+        // （定位＋天气＋语音转录）（2026-12-23 设置整合）。
         contentStack.addArrangedSubview(makeGroupCard(
             title: NSLocalizedString("settings.privacy.peek_group", comment: ""),
-            rows: [maskRow, widgetExcerptRow]))
+            rows: [maskRow, widgetExcerptRow, spotlightRow]))
         var collectRows: [UIView] = [autoLocationRow, autoWeatherRow]
         // 语音转录同意只对登录账号有意义：云端转录要登录并按账号计
         // 配额，同意也按账号存。游客拨了存不下、用不了，看着像已授权
@@ -415,6 +418,11 @@ final class BearyPrivacySettingsViewController: BearySettingsSubpageViewControll
         BearyWidgetExcerpts.setEnabled(sender.isOn)
         // 立即重写快照并 reload：关时旧摘录／缩略图当场剥离清理，不等回前台。
         BearyWidgetSnapshotWriter.refresh()
+    }
+
+    @objc private func spotlightSwitchChanged(_ sender: UISwitch) {
+        // 开即建索引、关即删全部索引（BearySpotlightIndex 内部串行）。
+        BearySpotlightIndex.setEnabled(sender.isOn)
     }
 
     @objc private func transcriptConsentSwitchChanged(_ sender: UISwitch) {

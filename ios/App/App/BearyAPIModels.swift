@@ -222,6 +222,14 @@ struct Entry: Codable {
     /// 正文（2026-12-19 Li 定），暗格、占位、示例不计。
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
+    /// 系统搜索（Spotlight）可进（2026-12-20 D11，Li 定 opt-in）：
+    /// 内容可露档（暗格、上锁、占位、示例全排除）之外，仅本机
+    /// （deviceOnly/localOrigin）也永不进；进索引的也只写标题与
+    /// 日期（见 BearySpotlightIndex）。
+    var isSpotlightIndexable: Bool {
+        guard let id = id, !id.isEmpty else { return false }
+        return isContentExposable && !isLocalOnly
+    }
     /// 地图安全投影：上锁篇进地图前剥掉标题/正文/媒体/标签等内容字段，
     /// 只留 id/日期/时区/地点/锁态——地图 VC 物理上拿不到原文，
     /// 行渲染只显上锁占位。未上锁篇原样返回。
