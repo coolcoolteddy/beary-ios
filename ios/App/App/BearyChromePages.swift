@@ -185,6 +185,15 @@ extension BearyChromeViewController {
             presentScreenshotSubpage(BearySecuritySettingsViewController())
         case .settingsNotif:
             presentScreenshotSubpage(BearyNotificationSettingsViewController())
+        case .songpicker:
+            // 选歌页 v4 证明：种子最近选过三首（演示数据），悬浮六成。
+            for song in [
+                BearySong(id: "seed-song-3", title: "光年之外", artist: "邓紫棋", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+                BearySong(id: "seed-song-2", title: "起风了", artist: "买辣椒也用券", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+                BearySong(id: "seed-song-1", title: "晴天", artist: "周杰伦", artworkURL: nil, previewURL: nil, appleMusicURL: nil),
+            ] { BearySongStore.recordRecent(song) }
+            let picker = BearySongPickerViewController()
+            BearySystemSheet.present(picker, from: self)
         case .plantonboarding:
             let plant = BearyPlantOnboardingViewController(host: self)
             present(plant, animated: false)
