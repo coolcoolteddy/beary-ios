@@ -312,6 +312,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         BearyAppLog.event("app foreground")
+        // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
+        // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
+        BearyWeatherPrefetch.kick()
         // 快速记录：消费意图标记。标记可能在回前台之后才由扩展
         // 进程写下，延迟再消费一次兜底；已消费时第二次读不到
         // 标记，无副作用。

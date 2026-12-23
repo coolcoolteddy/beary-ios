@@ -1020,3 +1020,46 @@ final class BearyOneShotLocation: NSObject, CLLocationManagerDelegate {
         }
     }
 }
+
+
+/// 天气预取（2026-12-23 Li 定）：打开 App／回前台时后台取位置＋天气
+/// 进最近缓存，进编辑器直接用缓存立刻显示，不等网络。口径：自动获取
+/// 天气开关关不预取；定位开关关或未授权不发 GPS（未决定不弹权限框，
+/// 预取不抢首问），天气走 IP 回落；坐标请求前 0.1° 取整（取数层）。
+/// 节流：缓存 TTL 内新鲜不取、在途不重入、5 分钟内不重复尝试
+/// （通知中心上下拉等 becomeActive 不刷请求）。
+enum BearyWeatherPrefetch {
+    private static var inFlight = false
+    private static var lastAttempt: Date?
+
+    static func kick() {
+        guard BearyAutoFetch.isWeatherEnabled, !inFlight else { return }
+        if BearyAPI.cachedWeatherForInstantDisplay() != nil { return } // local-first: allow 天气预取复用既有天气接口，开关关不发，坐标 0.1°
+        if let lastAttempt = lastAttempt, Date().timeIntervalSince(lastAttempt) < 300 { return } // beary-lint: allow（预取节流 5 分钟）
+        lastAttempt = Date()
+        inFlight = true
+        let finish = { inFlight = false }
+        let authorized = CLLocationManager().authorizationStatus == .authorizedWhenInUse
+            || CLLocationManager().authorizationStatus == .authorizedAlways
+        guard BearyAutoFetch.isLocationEnabled, authorized else {
+            BearyAPI.shared.fetchLocalWeather(latitude: nil, longitude: nil) { _ in // local-first: allow 天气预取复用既有天气接口，开关关不发，坐标 0.1°
+                DispatchQueue.main.async { finish() }
+            }
+            return
+        }
+        BearyOneShotLocation.request { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .coordinate(let latitude, let longitude, _):
+                    BearyAPI.shared.fetchLocalWeather(latitude: latitude, longitude: longitude) { _ in // local-first: allow 天气预取复用既有天气接口，开关关不发，坐标 0.1°
+                        DispatchQueue.main.async { finish() }
+                    }
+                case .denied, .unavailable:
+                    BearyAPI.shared.fetchLocalWeather(latitude: nil, longitude: nil) { _ in // local-first: allow 天气预取复用既有天气接口，开关关不发，坐标 0.1°
+                        DispatchQueue.main.async { finish() }
+                    }
+                }
+            }
+        }
+    }
+}

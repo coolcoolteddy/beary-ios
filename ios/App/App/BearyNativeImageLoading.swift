@@ -23,7 +23,7 @@ enum BearyTagChip {
     ) -> UIButton {
         let chip = makeButton()
         chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.setTitle("#" + tag + titleSuffix, for: .normal)
+        chip.setTitle(tag + titleSuffix, for: .normal)
         // 可见改动 B 组：标签 chip 全站一副长相（surface2 底、灰字、
         // 全圆、统一内边距），调用方传入的圆角/内边距不再各行其是。
         _ = cornerRadius

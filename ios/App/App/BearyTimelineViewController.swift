@@ -509,7 +509,7 @@ class BearyTimelineViewController: UIViewController {
         }()
         let oldHeaderHeight = headerContainer.frame.height
         if let tag = selectedTagFilter {
-            var text = "#" + tag
+            var text = tag
             if let selectedBookId = selectedBookId {
                 let accountId = SessionManager.shared.currentUser?.id ?? -1
                 if let bookName = BearyDiaryBookStore.loadState(accountId: accountId).books
