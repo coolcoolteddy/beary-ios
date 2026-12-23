@@ -251,7 +251,7 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         countries = countries.filter { seen.insert($0).inserted }
         var lastError: Error?
         for country in countries {
-            var components = URLComponents(string: "https://itunes.apple.com/search")!
+            var components = URLComponents(string: "https://itunes.apple.com/search")! // local-first: allow song catalog search
             components.queryItems = [
                 URLQueryItem(name: "term", value: term),
                 URLQueryItem(name: "media", value: "music"),
