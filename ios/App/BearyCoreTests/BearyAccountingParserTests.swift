@@ -124,6 +124,17 @@ final class BearySmartCalcTests: XCTestCase {
         XCTAssertTrue(items.contains { $0.summary.hasSuffix("= 48") })
         XCTAssertTrue(items.contains { $0.summary.hasSuffix("= 30") })
     }
+    func testExpressionDepthAndLengthCaps() {
+        let atCap = String(repeating: "(", count: 64) + "1+2" + String(repeating: ")", count: 64)
+        XCTAssertTrue(BearySmartCalc.summarize(atCap).contains { $0.summary.hasSuffix("= 3") })
+        let overDepth = String(repeating: "(", count: 65) + "1+2" + String(repeating: ")", count: 65)
+        XCTAssertTrue(BearySmartCalc.summarize(overDepth).isEmpty)
+        let hugeNesting = String(repeating: "(", count: 10000) + "1+1" + String(repeating: ")", count: 10000)
+        XCTAssertTrue(BearySmartCalc.summarize(hugeNesting).isEmpty)
+        let overLength = String(repeating: "1+", count: 10000) + "1"
+        XCTAssertTrue(BearySmartCalc.summarize(overLength).isEmpty)
+        XCTAssertTrue(BearySmartCalc.summarize("(18+6)*2").contains { $0.summary.hasSuffix("= 48") })
+    }
     func testMoneyByCurrencyNotMixed() {
         let items = BearySmartCalc.summarize("lunch $12.50\ncoffee $2.50\nticket €10")
         XCTAssertTrue(items.contains { $0.summary == "$15" })

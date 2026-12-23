@@ -260,7 +260,9 @@ enum BearySmartCalc {
     private static func expression(_ line: String) -> BearySmartCalcItem? {
         var s = line.replacingOccurrences(of: " ", with: "")
         if s.hasSuffix("=") { s = String(s.dropLast()) }
-        guard s.range(of: #"^\d{4}-\d{1,2}-\d{1,2}$"#, options: .regularExpression) == nil,
+        // Overlong input degrades to "not calculated", same as a parse failure.
+        guard s.count <= ExprParser.maxLength,
+              s.range(of: #"^\d{4}-\d{1,2}-\d{1,2}$"#, options: .regularExpression) == nil,
               s.range(of: #"^[\d.,+\-*/()%]+$"#, options: .regularExpression) != nil,
               s.contains(where: { "+-*/".contains($0) }),
               s.contains(where: { $0.isNumber }) else { return nil }
@@ -394,8 +396,13 @@ enum BearySmartCalc {
 }
 
 private struct ExprParser {
+    // Caps keep pathological nesting off the main-thread stack; exceeding
+    // either cap fails the parse, so the line is simply not calculated.
+    static let maxLength = 512
+    static let maxDepth = 64
     var chars: [Character]
     var pos = 0
+    var depth = 0
     var atEnd: Bool { pos >= chars.count }
     mutating func parseExpr() -> Double? {
         guard var v = parseTerm() else { return nil }
@@ -423,8 +430,11 @@ private struct ExprParser {
         guard pos < chars.count else { return nil }
         var v: Double
         if chars[pos] == "(" {
+            depth += 1
+            guard depth <= Self.maxDepth else { return nil }
             pos += 1
             guard let inner = parseExpr(), pos < chars.count, chars[pos] == ")" else { return nil }
+            depth -= 1
             pos += 1; v = inner
         } else {
             var num = ""
