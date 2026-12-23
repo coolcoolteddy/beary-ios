@@ -191,6 +191,14 @@ extension BearyChromeViewController {
             presentScreenshotSubpage(BearyNotificationSettingsViewController())
         case .settingsEditor:
             presentScreenshotSubpage(BearyEditorSettingsViewController())
+        case .settingsSyncDeleteData:
+            // 同步页＋删除数据三选弹窗同框：先全屏呈现同步页，
+            // 入场落定后走行点按同款入口弹三选（只弹不删，默认不选）。
+            let syncVC = BearySyncSettingsViewController()
+            presentScreenshotSubpage(syncVC)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak syncVC] in
+                syncVC?.deleteDataRowTapped()
+            }
         case .songpicker:
             BearyScreenshotSeed.seedRecentSongs()
             let picker = BearySongPickerViewController()
