@@ -194,6 +194,17 @@ extension BearyLANSync {
         }
     }
 
+    /// Only remove this peer's replica, never send deleteEntry/purgeTrash
+    /// as a fallback to an older peer; that would create a global tombstone.
+    func revokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        sendRequest(op: Self.opRevokeReplica, payload: ["id": id]) { result in
+            switch result {
+            case .success: completion(.success(()))
+            case .failure(let error): completion(.failure(error))
+            }
+        }
+    }
+
     func restoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         sendRequest(op: Self.opRestoreTrash, payload: ["id": id]) { result in
             switch result {

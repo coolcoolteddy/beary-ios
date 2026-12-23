@@ -25,6 +25,7 @@ protocol BearyLANPeerServing: AnyObject {
     func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void)
     func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
     func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+    func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
     func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
 
     /// One bookmark exchange: merge the caller's full set into this peer's
@@ -74,6 +75,12 @@ protocol BearyLANPeerServing: AnyObject {
 }
 
 extension BearyLANPeerServing {
+
+    /// Replica withdrawal is not a global purge. A peer without this op
+    /// fails closed so the caller keeps the pending withdrawal.
+    func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(.failure(.http(400, nil)))
+    }
 
     /// Default for peers that do not serve restore (test fakes):
     /// fail loudly so the caller's pending restore record stays.

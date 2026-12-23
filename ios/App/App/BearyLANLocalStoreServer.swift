@@ -362,6 +362,37 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(()))
     }
 
+    /// Only withdraw local replicas; do not create diary or attachment
+    /// tombstones. This is retryable and idempotent even if a preceding
+    /// attempt removed only part of the replica.
+    func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard BearyDiaryAttachmentStore.isValidSyncId(id) else {
+            completion(.failure(.http(400, nil)))
+            return
+        }
+        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+            let accountId = self.accountId
+            guard let protectedIds = BearyTombstonePropagation.nonRevocableReplicaIds(
+                accountId: accountId, entryIds: [id]) else {
+                completion(.failure(.network(URLError(.cannotOpenFile))))
+                return
+            }
+            // A device-exclusive diary or trash snapshot belongs to this
+            // device. Never delete it or its attachments on a peer request.
+            guard !protectedIds.contains(id) else {
+                completion(.failure(.notFound))
+                return
+            }
+            guard BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: id),
+                  BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id),
+                  BearyDiaryAttachmentStore.revokeEntryAttachmentReplica(entryId: id, accountId: accountId) else {
+                completion(.failure(.network(URLError(.cannotWriteToFile))))
+                return
+            }
+            completion(.success(()))
+        }
+    }
+
     func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
         let trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let item = trash.first(where: { $0.id == id })

@@ -760,6 +760,44 @@ final class BearyCloudKitMappingTests: XCTestCase {
             accountId: accountId, byIds: Set(["residual-1"]))?.first)
     }
 
+    /// A mixed-version peer may return the old global purge record for a
+    /// replica withdrawal. Protect the origin before storing the tombstone.
+    func testLegacyReplicaPurgeCannotDeleteDeviceOnlyOrigin() {
+        let accountId = 987654334
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer {
+            BearyTombstoneStore.clearAll(accountId: accountId)
+            _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: "only-local-origin")
+            _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: "regular-remote")
+            _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: "local-trash-origin")
+        }
+        var local = makeEntry([
+            "id": "only-local-origin",
+            "content": "private source retained",
+            "createdAt": 1735689600000,
+            "updatedAt": 1735689600000
+        ])
+        local.deviceOnly = true
+        let regular = makeEntry([
+            "id": "regular-remote", "content": "regular replica",
+            "createdAt": 1735689600000, "updatedAt": 1735689600000
+        ])
+        var localTrash = BearySyncTestHelpers.makeTrashItem(id: "local-trash-origin", deletedAtMs: 1735689600000)
+        localTrash.isDeviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: local))
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: regular))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: [localTrash]))
+        let received = ["only-local-origin", "regular-remote", "local-trash-origin"].map {
+            BearyPurgeSyncRecord(entryId: $0, purgedAt: 777, deviceId: "old-peer")
+        }
+        XCTAssertEqual(BearyTombstonePropagation.applyRemotePurges(received, accountId: accountId), ["regular-remote"])
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ["only-local-origin"])?.first?.isDeviceOnly == true)
+        XCTAssertTrue(BearyTrashSyncStore.loadAll(accountId: accountId)?.contains { $0.id == "local-trash-origin" } == true)
+        XCTAssertNil(BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ["regular-remote"])?.first)
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: accountId), ["regular-remote"])
+        XCTAssertEqual(Set(BearyTombstoneStore.purgeRecords(accountId: accountId).map { $0.entryId }), ["regular-remote"])
+    }
+
     /// 附件记录往返（身份明文＋meta 整包）。storedName
     /// 须是本机实际生成的 UUID 形（saveDraftFile 唯一
     /// 生成口）：非 UUID 形是毒记录，解码整条丢弃。
