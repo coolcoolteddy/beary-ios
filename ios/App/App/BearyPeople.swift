@@ -321,6 +321,10 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         title = NSLocalizedString("people.title", comment: "")
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .add, target: self, action: #selector(addPersonTapped))
+        // 全屏呈现无下滑关闭：左上玻璃圆关闭钮（无它进了出不来）。
+        let closeButton = BearyButton.closeButton()
+        closeButton.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
+        navigationItem.leftBarButtonItem = UIBarButtonItem(customView: closeButton)
         tableView.backgroundColor = BearyColors.bg
         tableView.separatorStyle = .none
         tableView.dataSource = self

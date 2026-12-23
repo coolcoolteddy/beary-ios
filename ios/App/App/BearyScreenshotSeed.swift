@@ -48,6 +48,7 @@ enum BearyScreenshotPage: String {
     case settingsNotif
     case settingsEditor
     case plantonboarding
+    case people
 }
 
 #if DEBUG
