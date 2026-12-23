@@ -1531,33 +1531,39 @@ final class BearyProfilePersonalModulesCard: UIView {
         return stack
     }()
 
-    init(title: String) {
+    /// 微明度卡片（2026-12-23 Li 定改回）：surface1 底、12 圆角、
+    /// 内边距上下 12／左右 cardInset。showsChevron 只给整卡点按的
+    /// 入口卡（年度回顾）留标题右箭头作入口提示，其余卡不带。
+    init(title: String, showsChevron: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        // 无卡片改版（2026-12-23 Li 定）：无底色无圆角，标题+右箭头，
-        // 内容直接露出来（按照片模块样式）。
-        backgroundColor = .clear
+        backgroundColor = BearyColors.surface1
         layer.borderWidth = 0
-        clipsToBounds = false
+        layer.cornerRadius = BearyCorners.single
+        clipsToBounds = true
         let titleLabel = UILabel()
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.sectionTitleFont()
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = title
-        let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
-        chevron.tintColor = BearyColors.gray
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, chevron])
-        titleRow.axis = .horizontal
-        titleRow.alignment = .center
-        titleRow.spacing = BearySpace.sm
-        contentStack.addArrangedSubview(titleRow)
+        if showsChevron {
+            let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+            chevron.tintColor = BearyColors.gray
+            let titleRow = UIStackView(arrangedSubviews: [titleLabel, chevron])
+            titleRow.axis = .horizontal
+            titleRow.alignment = .center
+            titleRow.spacing = BearySpace.sm
+            contentStack.addArrangedSubview(titleRow)
+        } else {
+            contentStack.addArrangedSubview(titleLabel)
+        }
         addSubview(contentStack)
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: topAnchor),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.cardInset),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.cardInset),
+            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
         ])
     }
 
