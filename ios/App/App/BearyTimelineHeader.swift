@@ -13,6 +13,8 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
 
     private let dateLabel = UILabel()
     private let quoteLabel = UILabel()
+    private var redactedHeight: NSLayoutConstraint?
+    var isRedacted: Bool { redactedHeight != nil }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -69,6 +71,7 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(dateText: String, quote: String?) {
+        restoreAfterRedaction()
         dateLabel.text = dateText
         quoteLabel.text = quote.map { "“\($0)”" }
         quoteLabel.isHidden = quote == nil
@@ -78,6 +81,36 @@ final class BearyWelcomeBackCardView: UIView, UIGestureRecognizerDelegate {
         accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: NSLocalizedString("common.close", comment: ""), target: self, selector: #selector(closeViaAccessibilityAction))
         ]
+    }
+
+    /// Withdraw private content immediately without shifting the list's
+    /// header while a newer archive read is pending.
+    func redactKeepingHeight() {
+        if !isHidden, bounds.height > 0, redactedHeight == nil {
+            let hold = heightAnchor.constraint(equalToConstant: bounds.height)
+            hold.priority = UILayoutPriority(999)
+            hold.isActive = true
+            redactedHeight = hold
+        }
+        clearSensitiveContent()
+        alpha = 0
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+    }
+
+    func restoreAfterRedaction() {
+        redactedHeight?.isActive = false
+        redactedHeight = nil
+        alpha = 1
+        isUserInteractionEnabled = true
+        accessibilityElementsHidden = false
+    }
+
+    func clearSensitiveContent() {
+        dateLabel.text = nil
+        quoteLabel.text = nil
+        accessibilityLabel = nil
+        accessibilityCustomActions = nil
     }
 
     override func accessibilityActivate() -> Bool {
@@ -541,6 +574,7 @@ extension BearyTimelineViewController {
         if !decelerate {
             prefetchNextScreen()
             consumePendingSyncRefreshIfNeeded()
+            consumeDeferredWelcomeBack()
         }
     }
 
@@ -554,6 +588,7 @@ extension BearyTimelineViewController {
         }
         prefetchNextScreen()
         consumePendingSyncRefreshIfNeeded()
+        consumeDeferredWelcomeBack()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -568,6 +603,7 @@ extension BearyTimelineViewController {
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         consumePendingLocateHighlight()
+        consumeDeferredWelcomeBack()
     }
 
     func buildHeader() {
@@ -615,7 +651,8 @@ extension BearyTimelineViewController {
         welcomeBackCard.translatesAutoresizingMaskIntoConstraints = false
         welcomeBackCard.isHidden = true
         welcomeBackCard.onTap = { [weak self] in
-            guard let self, let entry = self.welcomeBackEntry else { return }
+            guard let self, let entry = self.welcomeBackEntry, entry.isContentVisible,
+                  self.welcomeBackPresentedScope == self.currentWelcomeBackScope else { return }
             // 假锚点不进详情页。
             if entry.id?.hasPrefix("dev-fake") == true { return }
             self.onOpenEntry?(entry)
@@ -856,16 +893,19 @@ extension BearyTimelineViewController {
     /// 回来卡片已展示过的日记 id（UserDefaults）：展示即记，写新日记前不再重复显示。
     private static let welcomeBackShownEntryIdKey = "beary.welcomeBack.shownForEntryId"
 
-    /// 评估是否显示回来卡片：最新一篇距今天超过 7 天、且未对这篇展示过时
-    /// 显示；读盘失败保持现状（不闪现、不闪藏）。
-    /// 布局跳动批 9：首次评估同步读本地库定版（viewDidLoad、首帧布局前），
-    /// 卡片首帧即在终位，不异步插入表头顶走日历与日记；后续重评估（回页／
-    /// 发布后）走后台——已展示标记保证同一篇不重复插入，发布后只会收起。
-    /// 入口：viewDidLoad、viewWillAppear、发布新日记落盘后（写了新日记卡即消失）。
+    private var currentWelcomeBackScope: WelcomeBackScope? {
+        guard let accountId = SessionManager.shared.currentUser?.id else { return nil }
+        return WelcomeBackScope(accountId: accountId, authEpoch: SessionManager.shared.currentAuthEpoch)
+    }
+
+    /// The first evaluation must not decode the archive on the main thread.
+    /// Keep one in-flight read for the current identity and apply only its
+    /// newest generation; a delayed insertion waits until the header is safe.
     func refreshWelcomeBackCard() {
-        // 留灯回来卡预览（开发者模式难触发）：假锚点 30 天前，
-        // 不读本地库、不写已展示标记（见 showWelcomeBackCard 假 id 守卫）。
+        welcomeBackRefreshWork?.cancel()
+        welcomeBackRefreshWork = nil
         if BearyDevPreviewState.welcomeBackPreview {
+            invalidateWelcomeBackRead()
             var fake = Entry()
             fake.id = "dev-fake-welcome-back"
             fake.content = NSLocalizedString("devmode.trigger.welcome_back_fake_content", comment: "")
@@ -874,67 +914,176 @@ extension BearyTimelineViewController {
             showWelcomeBackCard(entry: fake, date: fakeDate)
             return
         }
-        guard let accountId = SessionManager.shared.currentUser?.id else {
-            welcomeBackFirstEvaluated = true
+        guard let scope = currentWelcomeBackScope else {
             hideWelcomeBackCard()
             return
         }
-        if !welcomeBackFirstEvaluated {
-            welcomeBackFirstEvaluated = true
-            if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
-                evaluateWelcomeBack(entries: entries)
-            }
+        if welcomeBackPresentedScope != nil && welcomeBackPresentedScope != scope {
+            hideWelcomeBackCard()
+        }
+        if welcomeBackActiveRead?.scope == scope { return }
+        if welcomeBackDeferred?.read.scope == scope {
+            consumeDeferredWelcomeBack()
             return
         }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
-            DispatchQueue.main.async { [weak self] in
-                self?.evaluateWelcomeBack(entries: entries)
+        welcomeBackGeneration &+= 1
+        let read = WelcomeBackRead(scope: scope, generation: welcomeBackGeneration)
+        welcomeBackActiveRead = read
+        dayDiskReadQueue.async { [weak self] in
+            let revision = BearyEntrySyncStore.archiveRevision(accountId: scope.accountId)
+            let snapshot = BearyEntrySyncStore.loadWelcomeBackArchive(accountId: scope.accountId)
+            let latest = snapshot?.latestVisible
+            let readable = snapshot != nil
+            let stable = revision > 0 && BearyEntrySyncStore.archiveRevision(accountId: scope.accountId) == revision
+            DispatchQueue.main.async {
+                guard let self, self.welcomeBackActiveRead == read,
+                      self.welcomeBackGeneration == read.generation,
+                      self.currentWelcomeBackScope == scope,
+                      !BearyDevPreviewState.welcomeBackPreview else { return }
+                self.welcomeBackActiveRead = nil
+                // The small revision marker is the publication gate, not
+                // just a background-read check: a store change can be ahead
+                // of its queued main-thread mutation notification. Unknown
+                // revisions also cannot authorize a convenience quote.
+                guard stable,
+                      BearyEntrySyncStore.archiveRevision(accountId: scope.accountId) == revision else {
+                    self.redactWelcomeBackPresentation()
+                    self.finishWelcomeBackWithoutCandidate()
+                    return
+                }
+                // A strict miss suppresses only this convenience quote.
+                // It does not imply an empty archive or consume a shown mark.
+                guard readable else {
+                    self.redactWelcomeBackPresentation()
+                    self.finishWelcomeBackWithoutCandidate()
+                    return
+                }
+                self.evaluateWelcomeBack(latest: latest, read: read, revision: revision)
             }
         }
     }
 
-    /// 留灯判定本体（同步首评与后台重评估共用，主线程调用）。
-    private func evaluateWelcomeBack(entries: [Entry]) {
-        // 锚点取最新一篇非暗格日记：暗格篇不做锚点、不引用（Li 2026-12-09 21:10 定；
-        // 原话引用只留 App 内回来卡片，且绝不引暗格的）。无可引用的上一篇时卡片藏起。
-        // 上锁篇同样不做锚点、不引用（2026-12-11 日记上锁）：留灯卡片不得引锁住的原话。
-        guard let latest = entries.first(where: { $0.isContentVisible }),
+    private func evaluateWelcomeBack(latest: Entry?, read: WelcomeBackRead, revision: Int) {
+        guard let latest, latest.isContentVisible, let id = latest.id, !id.isEmpty,
               let createdAt = latest.createdAt else {
-            hideWelcomeBackCard()
+            finishWelcomeBackWithoutCandidate()
             return
         }
         let latestDate = Date(millisecondsSince1970: createdAt)
         let calendar = latest.diaryCalendar
-        let latestDay = calendar.startOfDay(for: latestDate)
-        let today = calendar.startOfDay(for: Date())
-        let gap = calendar.dateComponents([.day], from: latestDay, to: today).day ?? 0
-        let shownId = UserDefaults.standard.string(forKey: Self.welcomeBackShownEntryIdKey)
-        guard gap > 7, let id = latest.id else {
-            hideWelcomeBackCard()
+        let gap = calendar.dateComponents([.day], from: calendar.startOfDay(for: latestDate),
+                                          to: calendar.startOfDay(for: Date())).day ?? 0
+        guard gap > 7 else {
+            finishWelcomeBackWithoutCandidate()
             return
         }
-        if id == shownId {
-            // 已展示过：正显示着同一篇就留着不动（回页不闪藏）；
-            // 否则（重建后回来、或已 × 关掉）不再重复显示。
-            if welcomeBackEntry?.id != id {
-                hideWelcomeBackCard()
+        let shownId = UserDefaults.standard.string(forKey: Self.welcomeBackShownEntryIdKey)
+        let alreadyPresentedHere = welcomeBackPresentedScope == read.scope && welcomeBackPresentedId == id
+        guard id != shownId || alreadyPresentedHere else {
+            finishWelcomeBackWithoutCandidate()
+            return
+        }
+        if welcomeBackEntry?.id == id, welcomeBackCardView?.isHidden == false { return }
+        welcomeBackDeferred = (read, revision, latest, latestDate)
+        consumeDeferredWelcomeBack()
+    }
+
+    private var canApplyWelcomeBackAtTop: Bool {
+        isViewLoaded && view.window != nil && !view.isHidden &&
+            UIApplication.shared.applicationState == .active &&
+            view.window?.windowScene?.activationState == .foregroundActive &&
+            presentedViewController == nil &&
+            view.window?.rootViewController?.presentedViewController == nil &&
+            tableView.window != nil && tableView.tableHeaderView === headerContainer &&
+            !tableView.isTracking && !tableView.isDragging && !tableView.isDecelerating &&
+            !isCustomPullRefreshing &&
+            abs(tableView.contentOffset.y + tableView.adjustedContentInset.top) <= 1
+    }
+
+    func consumeDeferredWelcomeBack() {
+        guard canApplyWelcomeBackAtTop else { return }
+        guard let candidate = welcomeBackDeferred else {
+            if welcomeBackCardView?.isRedacted == true,
+               welcomeBackActiveRead == nil, welcomeBackRefreshWork == nil {
+                clearWelcomeBackPresentation()
             }
             return
         }
-        showWelcomeBackCard(entry: latest, date: latestDate)
+        guard candidate.read.scope == currentWelcomeBackScope,
+              candidate.read.generation == welcomeBackGeneration,
+              candidate.entry.isContentVisible, welcomeBackCardView != nil else {
+            welcomeBackDeferred = nil
+            return
+        }
+        // The candidate may have waited through a scroll or another page.
+        // Recheck the tiny live revision marker immediately before revealing
+        // it. A stale/unknown revision drops the quote, without a refresh loop
+        // or consuming the one-time displayed marker.
+        guard candidate.revision > 0,
+              BearyEntrySyncStore.archiveRevision(accountId: candidate.read.scope.accountId) == candidate.revision else {
+            redactWelcomeBackPresentation()
+            finishWelcomeBackWithoutCandidate()
+            return
+        }
+        welcomeBackDeferred = nil
+        welcomeBackPresentedScope = candidate.read.scope
+        welcomeBackPresentedId = candidate.entry.id
+        showWelcomeBackCard(entry: candidate.entry, date: candidate.date)
+    }
+
+    private func invalidateWelcomeBackRead() {
+        welcomeBackGeneration &+= 1
+        welcomeBackActiveRead = nil
+        welcomeBackDeferred = nil
+        welcomeBackRefreshWork?.cancel()
+        welcomeBackRefreshWork = nil
+    }
+
+    private func scheduleWelcomeBackRefresh() {
+        welcomeBackRefreshWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refreshWelcomeBackCard() }
+        welcomeBackRefreshWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyMotion.micro, execute: work)
+    }
+
+    /// The store reports a physical or logical account. An active/pending
+    /// quote must be revoked on any relevant mutation before a new disk read.
+    /// Coalesce write bursts; no full scan for a card with no active projection.
+    @objc func handleWelcomeBackArchiveChange(_ note: Notification) {
+        guard !BearyDevPreviewState.welcomeBackPreview else { return }
+        guard let scope = currentWelcomeBackScope else { hideWelcomeBackCard(); return }
+        if let accountId = note.userInfo?["accountId"] as? Int,
+           accountId != scope.accountId, accountId != SessionManager.localAccountId { return }
+        guard welcomeBackEntry != nil || welcomeBackDeferred != nil ||
+              welcomeBackActiveRead != nil || welcomeBackRefreshWork != nil else { return }
+        invalidateWelcomeBackRead()
+        redactWelcomeBackPresentation()
+        scheduleWelcomeBackRefresh()
+    }
+
+    @objc func handleWelcomeBackSceneActivation(_ note: Notification) {
+        guard let scene = note.object as? UIScene, scene === viewIfLoaded?.window?.windowScene else { return }
+        consumeDeferredWelcomeBack()
+    }
+
+    @objc func handleWelcomeBackIdentityChange() {
+        hideWelcomeBackCard()
+        refreshWelcomeBackCard()
     }
 
     @objc func handlePublishedEntryLanded() {
+        // New writes invalidate any old deferred quote even if the store
+        // notification has not reached this controller yet.
+        invalidateWelcomeBackRead()
+        redactWelcomeBackPresentation()
         refreshWelcomeBackCard()
         refreshGuestBackupCard()
     }
 
     private func showWelcomeBackCard(entry: Entry, date: Date) {
-        // 暗格篇绝不进卡片（fail-closed；正常只由已过滤的锚点调入）。
-        // 上锁篇同样绝不进卡片（2026-12-11 日记上锁）。
-        guard entry.isContentVisible, let id = entry.id else { return }
-        if welcomeBackEntry?.id == id, welcomeBackCardView?.isHidden == false { return }
+        guard entry.isContentVisible, let id = entry.id,
+              let card = welcomeBackCardView else { return }
+        if welcomeBackEntry?.id == id, !card.isHidden { return }
         let calendar = entry.diaryCalendar
         let timeZone = calendar.timeZone
         let year = calendar.component(.year, from: date)
@@ -945,22 +1094,47 @@ extension BearyTimelineViewController {
         let dateText = String(format: NSLocalizedString("timeline.welcome_back.last_wrote", comment: ""), dateString)
         let quote = BearyText.lastSentence(of: entry.content ?? "")
         welcomeBackEntry = entry
-        welcomeBackCardView?.configure(dateText: dateText, quote: quote)
-        welcomeBackCardView?.isHidden = false
-        // 假锚点不写已展示标记，关预览后真实卡片口径不变。
+        card.configure(dateText: dateText, quote: quote)
+        card.isHidden = false
+        // Only a genuinely inserted card is marked shown. A deferred or
+        // developer-preview candidate never consumes this one-time marker.
         if !id.hasPrefix("dev-fake") {
             UserDefaults.standard.set(id, forKey: Self.welcomeBackShownEntryIdKey)
         }
         refreshHeaderHeight()
     }
 
-    func hideWelcomeBackCard() {
-        guard welcomeBackCardView?.isHidden == false else { return }
-        welcomeBackCardView?.isHidden = true
+    private func redactWelcomeBackPresentation() {
         welcomeBackEntry = nil
+        guard let card = welcomeBackCardView, !card.isHidden else { return }
+        if card.bounds.height > 0 { card.redactKeepingHeight() }
+        else { clearWelcomeBackPresentation() }
+    }
+
+    private func finishWelcomeBackWithoutCandidate() {
+        invalidateWelcomeBackRead()
+        welcomeBackPresentedScope = nil
+        welcomeBackPresentedId = nil
+        if welcomeBackCardView?.isRedacted == true && !canApplyWelcomeBackAtTop { return }
+        clearWelcomeBackPresentation()
+    }
+
+    private func clearWelcomeBackPresentation() {
+        welcomeBackEntry = nil
+        guard let card = welcomeBackCardView else { return }
+        card.clearSensitiveContent()
+        card.restoreAfterRedaction()
+        guard !card.isHidden else { return }
+        card.isHidden = true
         refreshHeaderHeight()
     }
 
+    func hideWelcomeBackCard() {
+        invalidateWelcomeBackRead()
+        welcomeBackPresentedScope = nil
+        welcomeBackPresentedId = nil
+        clearWelcomeBackPresentation()
+    }
 
     // MARK: - 游客备份提示轻卡
 

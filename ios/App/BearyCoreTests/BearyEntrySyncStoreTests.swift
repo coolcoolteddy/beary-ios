@@ -273,6 +273,41 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         try! data.writeAtomically(to: url)
     }
 
+    func testWelcomeBackAnchorUsesOnlyUniqueStrictLiveVisibleEntries() throws {
+        let old = BearySyncTestHelpers.makeEntry(id: "old-quote", createdAtMs: 1735689600000)
+        var locked = BearySyncTestHelpers.makeEntry(id: "locked", createdAtMs: 1735776000000)
+        locked.faceLocked = 1
+        var archived = BearySyncTestHelpers.makeEntry(id: "vault", createdAtMs: 1735862400000)
+        archived.archived = 1
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
+            "2025-01-01": [old], "2025-01-02": [locked], "2025-01-03": [archived]
+        ]))
+        let anchor = BearyEntrySyncStore.loadWelcomeBackArchive(accountId: testAccountId)?.latestVisible
+        XCTAssertEqual(anchor?.id, old.id)
+        XCTAssertEqual(anchor?.isMine, true)
+        // Same ID across days is ambiguous even when the ordinary list's
+        // deduplicated count still matches its complete marker.
+        var duplicate = old
+        duplicate.faceLocked = 1
+        writeDayFileRaw(dayKey: "2025-01-04", entries: [duplicate])
+        XCTAssertNil(BearyEntrySyncStore.loadWelcomeBackArchive(accountId: testAccountId))
+    }
+
+    func testWelcomeBackAnchorNeverFallsBackToUnreadableLiveDay() throws {
+        let old = BearySyncTestHelpers.makeEntry(id: "old-unlocked", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-01": [old]]))
+        let live = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        let backupDay = backup.appendingPathComponent("2025-01-01.json")
+        if FileManager.default.fileExists(atPath: backupDay.path) { try FileManager.default.removeItem(at: backupDay) }
+        try FileManager.default.copyItem(at: live, to: backupDay)
+        try Data("not json".utf8).writeAtomically(to: live)
+        // General timeline recovery remains unchanged, quote must fail closed.
+        XCTAssertEqual(BearyEntrySyncStore.loadAllEntries(accountId: testAccountId)?.first?.id, old.id)
+        XCTAssertNil(BearyEntrySyncStore.loadWelcomeBackArchive(accountId: testAccountId))
+    }
+
     func testLoadReadableEntriesSkipsUnrecoverableDay() {
         // 两日全量提交（标记总数 2）；随后把其中一日活盘文件写坏
         // （本支是全新账号、无 .bak 可回落，该日不可恢复）。

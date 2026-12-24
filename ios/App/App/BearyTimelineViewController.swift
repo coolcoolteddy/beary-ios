@@ -676,8 +676,20 @@ class BearyTimelineViewController: UIViewController {
     /// 评估见 refreshWelcomeBackCard）；点卡片进那篇，× 关掉。
     var welcomeBackCardView: BearyWelcomeBackCardView?
     var welcomeBackEntry: Entry?
-    /// 留灯卡首评是否已同步完成（布局跳动批 9：首评同步定版，见 refreshWelcomeBackCard）。
-    var welcomeBackFirstEvaluated = false
+    struct WelcomeBackScope: Equatable {
+        let accountId: Int
+        let authEpoch: Int
+    }
+    struct WelcomeBackRead: Equatable {
+        let scope: WelcomeBackScope
+        let generation: UInt64
+    }
+    var welcomeBackGeneration: UInt64 = 0
+    var welcomeBackActiveRead: WelcomeBackRead?
+    var welcomeBackDeferred: (read: WelcomeBackRead, revision: Int, entry: Entry, date: Date)?
+    var welcomeBackPresentedScope: WelcomeBackScope?
+    var welcomeBackPresentedId: String?
+    var welcomeBackRefreshWork: DispatchWorkItem?
     /// 游客备份提示轻卡（视图见 BearyTimelineHeader.BearyGuestBackupCardView，
     /// 评估见 refreshGuestBackupCard）；guestBackupEntryCount 是上次评估
     /// 的本地篇数，× 关闭时记给第二次阈值用。
@@ -727,6 +739,9 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         // 留灯·回来卡片：发布新日记落盘后重评估（写了新日记卡即消失）。
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackArchiveChange(_:)), name: .bearyLocalEntriesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackIdentityChange), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackSceneActivation(_:)), name: UIScene.didActivateNotification, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
         // 清除本机数据：专用广播清内存缓存并重拉空态（同步广播带
@@ -860,6 +875,11 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        consumeDeferredWelcomeBack()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
     }
@@ -869,6 +889,8 @@ class BearyTimelineViewController: UIViewController {
     /// 故容器 showPage 在离页/进页时显式调这两个钩子
     ///（栏恢复已有 showPage 的 setBarsVisible/setHeaderVisible 兜底，不重复）。
     func pageDidEnter() {
+        refreshWelcomeBackCard()
+        consumeDeferredWelcomeBack()
         // 80 包 A5：进页恢复可见行表情播放（与 stopVisibleEmotes 对称）。
         resumeVisibleEmotes()
         // 节日飘落（2026-12-15 Li 定版）：节日当天首次进时间线飘一次；
@@ -981,6 +1003,9 @@ class BearyTimelineViewController: UIViewController {
     }
 
     deinit {
+        welcomeBackRefreshWork?.cancel()
+        NotificationCenter.default.removeObserver(self, name: .bearyLocalEntriesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIScene.didActivateNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)

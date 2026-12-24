@@ -378,6 +378,43 @@ enum BearyEntrySyncStore {
         return deduped
     }
 
+    /// A convenience quote needs the actual current live archive, unlike
+    /// the recoverable timeline display. No fallback, repair, quarantine,
+    /// cache, or second full read; a damaged/ambiguous archive omits the card.
+    struct WelcomeBackArchive {
+        let latestVisible: Entry?
+    }
+
+    static func loadWelcomeBackArchive(accountId: Int) -> WelcomeBackArchive? {
+        guard let marker = loadCompletion(accountId: accountId),
+              let dir = accountDir(accountId: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+        var ids = Set<String>()
+        var latestVisible: Entry?
+        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let entries = BearyStoreSchema.decodeArrayStrict(Entry.self, from: data,
+                                                                  decoder: BearyJSON.decoder) else { return nil }
+            for entry in entries {
+                // Duplicate IDs can retain conflicting privacy states after
+                // a partially completed move; do not pick a convenient copy.
+                guard let id = entry.id, !id.isEmpty, ids.insert(id).inserted else { return nil }
+                guard entry.isContentVisible else { continue }
+                if let latest = latestVisible {
+                    let created = entry.createdAt ?? 0
+                    let oldCreated = latest.createdAt ?? 0
+                    guard created > oldCreated || (created == oldCreated && id > (latest.id ?? "")) else { continue }
+                }
+                var normalized = entry
+                normalized.isMine = true
+                normalized.placeholder = nil
+                latestVisible = normalized
+            }
+        }
+        guard ids.count == marker.entryCount else { return nil }
+        return WelcomeBackArchive(latestVisible: latestVisible)
+    }
+
     /// 本地是否完整（loadAllEntries 非 nil 的轻量版）：只数去重后
     /// 条数与标记比对，不合并排序、不保留全部 Entry；任一日损坏
     /// 或总数对不上回 false。同步读盘，调用方须在后台队列调。

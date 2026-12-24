@@ -1078,6 +1078,7 @@ extension BearyTimelineViewController {
     @objc func handleLocalDataDidClear() {
         pendingSyncRefresh = false
         clearDayCacheForAccountChange()
+        hideWelcomeBackCard()
         reloadTimeline()
         refreshWelcomeBackCard()
         refreshGuestBackupCard()

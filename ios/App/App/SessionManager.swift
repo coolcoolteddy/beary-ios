@@ -111,6 +111,8 @@ final class SessionManager {
     var onNetworkUnstable: (() -> Void)?
 
     private let api = BearyAPI.shared
+    /// Read-only local authentication generation for asynchronous UI projections.
+    var currentAuthEpoch: Int { api.authEpoch }
 
     /// TF 早期支持认领终局标记（按账号）：服务端回 granted／already／
     /// ineligible／claimed_by_other／closed 任一终局即落标记，本机
