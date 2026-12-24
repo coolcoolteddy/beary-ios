@@ -147,23 +147,11 @@ extension BearySettingsViewController {
     /// 不碰。原行开关与桌面图标选中态就地刷新，不重建卡；语言
     /// 切换会重建根界面，放最后做。
     private func performRestoreDefaults() {
+        guard !BearySettingsIconChange.shared.isPending else { return }
         BearyTheme.apply(mode: "system", window: view.window)
         BearyImageLayout.setCurrent(.row)
         BearyFestivalFallSettings.setEnabled(true)
         festivalFallToggle?.setOn(true, animated: false)
-        if let alternate = UIApplication.shared.alternateIconName,
-           alternate != BearyChristmasHat.alternateIconName {
-            let targetName = BearyChristmasHat.isChristmasPeriod
-                ? BearyChristmasHat.alternateIconName
-                : nil
-            UIApplication.shared.setAlternateIconName(targetName) { [weak self] error in
-                guard error == nil, let self else { return }
-                BearyChristmasHat.noteManualIconSelection()
-                if let first = self.appIconButtons.first {
-                    self.refreshAppIconSelection(from: first)
-                }
-            }
-        }
         BearyLocalNotifications.shared.setEnabled(true, for: .dailyReminder)
         BearyLocalNotifications.shared.setEnabled(false, for: .pastDay)
         BearyLocalNotifications.shared.setEnabled(true, for: .trashExpiry)
@@ -174,11 +162,44 @@ extension BearySettingsViewController {
         refreshPersonalizeRowDetails()
         refreshGeneralRowDetails()
         refreshSettingsSearchRecent()
+        let current = UIApplication.shared.alternateIconName
+        // Preserve the existing default/seasonal equivalence; a custom icon
+        // requires an actual system receipt before the full restore succeeds.
+        let target: String? = (current == nil || current == BearyChristmasHat.alternateIconName)
+            ? current : (BearyChristmasHat.isChristmasPeriod ? BearyChristmasHat.alternateIconName : nil)
+        let window = view.window
+        let scene = window?.windowScene
+        requestSettingsIcon(target) { [weak window, weak scene] outcome in
+            // Language may have rebuilt the root by the time the icon receipt
+            // arrives. Show the actual result in the initiating scene only.
+            DispatchQueue.main.async {
+                guard let window, let scene, window.windowScene === scene,
+                      scene.activationState == .foregroundActive || scene.activationState == .foregroundInactive else { return }
+                let message = outcome == .failed
+                    ? NSLocalizedString("common.operation_failed_retry", comment: "")
+                    : NSLocalizedString("settings.restore_defaults.done", comment: "")
+                BearyToast.show(in: window, message: message)
+            }
+        }
         if BearyAppLanguage.mode != .system {
             BearyAppLanguage.setMode(.system)
-            return
         }
-        BearyToast.show(in: view, message: NSLocalizedString("settings.restore_defaults.done", comment: ""))
+    }
+
+    /// Shared path for the two manual Settings actions. Receipt bookkeeping
+    /// must not depend on the prior controller surviving a language rebuild.
+    private func requestSettingsIcon(_ target: String?, completion: @escaping (BearySettingsIconChange.Outcome) -> Void) {
+        let app = UIApplication.shared
+        let scene = viewIfLoaded?.window?.windowScene
+        BearySettingsIconChange.shared.start(target: target, current: { app.alternateIconName },
+             canChange: app.supportsAlternateIcons,
+             request: { name, reply in app.setAlternateIconName(name, completionHandler: reply) }) { [weak scene] outcome in
+            if outcome == .changed { BearyChristmasHat.noteManualIconSelection() }
+            // Only a currently visible Settings page in the initiating scene
+            // may refresh. The event carries no old icon payload: re-read UIKit.
+            if let scene { BearyBroadcast.post(name: BearySettingsIconChange.didFinishNotification, object: scene) }
+            completion(outcome)
+        }
     }
 
     /// 自定义图标款式表：alternateName 为 nil 即默认官方图标；
@@ -228,6 +249,7 @@ extension BearySettingsViewController {
         stack.spacing = BearySpace.md
         stack.alignment = .top
         let current = UIApplication.shared.alternateIconName
+        renderedAppIconName = current
         appIconButtons = appIconOptions.enumerated().map { index, option in
             makeAppIconItem(option, index: index, isCurrent: isCurrentAppIcon(option, current: current))
         }
@@ -377,6 +399,7 @@ extension BearySettingsViewController {
     }
 
     @objc func appIconItemTapped(_ sender: UIButton) {
+        guard !BearySettingsIconChange.shared.isPending else { return }
         let option = appIconOptions[sender.tag]
         if option.isPlus, !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
             openPlusPage()
@@ -390,17 +413,37 @@ extension BearySettingsViewController {
         let targetName = (option.alternateName == nil && BearyChristmasHat.isChristmasPeriod)
             ? BearyChristmasHat.alternateIconName
             : option.alternateName
-        UIApplication.shared.setAlternateIconName(targetName) { [weak self, weak sender] error in
-            guard error == nil, let self, let sender else { return }
-            BearyChristmasHat.noteManualIconSelection()
-            self.refreshAppIconSelection(from: sender)
+        let scene = view.window?.windowScene
+        requestSettingsIcon(targetName) { [weak self, weak scene] outcome in
+            guard let self, let scene, let view = self.viewIfLoaded, view.window?.windowScene === scene else { return }
+            if outcome == .failed {
+                BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
         }
     }
 
-    /// 换图标成功后把橙描边与选中无障碍态移到当前款（同排按钮逐个刷）。
-    private func refreshAppIconSelection(from tapped: UIButton) {
-        guard let stack = tapped.superview as? UIStackView else { return }
+    @objc func handleSettingsIconReceipt(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene,
+              viewIfLoaded?.window?.windowScene === scene else { return }
+        refreshAppIconProjection()
+    }
+
+    /// Appearance and receipts share the fresh UIKit projection; skip image
+    /// crossfades when the actual icon is unchanged, but always refresh locks.
+    func refreshAppIconProjection() {
+        guard let first = appIconButtons.first else { return }
         let current = UIApplication.shared.alternateIconName
+        guard current != renderedAppIconName else {
+            refreshAppIconLockStates()
+            return
+        }
+        refreshAppIconSelection(from: first, current: current)
+    }
+
+    /// 换图标成功后把橙描边与选中无障碍态移到当前款（同排按钮逐个刷）。
+    private func refreshAppIconSelection(from tapped: UIButton, current: String?) {
+        guard let stack = tapped.superview as? UIStackView else { return }
+        renderedAppIconName = current
         for case let button as UIButton in stack.arrangedSubviews {
             let option = appIconOptions[button.tag]
             let isCurrent = isCurrentAppIcon(option, current: current)
@@ -460,7 +503,7 @@ extension BearySettingsViewController {
         if let imageLayoutDetailLabel = imageLayoutDetailLabel { BearyLabelFade.setText(imageLayoutRowDetailText(), on: imageLayoutDetailLabel, duration: BearyMotion.micro) }
         themeRowButton?.accessibilityValue = themeDetailLabel?.text
         imageLayoutRowButton?.accessibilityValue = imageLayoutDetailLabel?.text
-        refreshAppIconLockStates()
+        refreshAppIconProjection()
     }
 
     /// 图片排版行尾文案（与选择器选项同词：横列／九宫格／轮播）。
