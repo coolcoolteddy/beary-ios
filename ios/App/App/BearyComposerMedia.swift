@@ -965,6 +965,7 @@ extension BearyComposerViewController {
                 insertLocation = (self.textView.text as NSString?)?.length ?? 0
                 self.textView.text = (self.textView.text ?? "") + text
             }
+            self.refreshFullBodyIndentation()
             if !UIAccessibility.isReduceMotionEnabled, !text.isEmpty {
                 let inserted = NSRange(location: insertLocation, length: (text as NSString).length)
                 let storage = self.textView.textStorage
