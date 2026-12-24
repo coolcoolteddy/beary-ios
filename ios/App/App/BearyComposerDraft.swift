@@ -280,6 +280,7 @@ extension BearyComposerViewController {
     /// 不重做保存链路）。后台执行时间不足时用后台任务兜底：保存完成（或系统
     /// 到期）即结束任务；版本未变说明冲刷后无新输入，不重复写盘。
     @objc func flushDraftBeforeBackground() {
+        cancelImageReorderPreview()
         // 审计四轮增量 09：编辑模式不写草稿，但冲刷检查点（防最后 400ms
         // 窗口内切后台/被杀丢修改；与新建态同款后台任务兜底）。
         if isEditMode {
@@ -1333,6 +1334,7 @@ extension BearyComposerViewController {
 
     /// 只拆视图不删文件（切草稿时旧篇文件仍归旧篇所有，删文件只在丢弃/发布成功时做）。
     func removeAllImageViews() {
+        cancelImageReorderPreview()
         // 切篇时在途的选图准备一并作废——旧批的项不再记入待定集
         //（其后台回调仍会走 stillThere 门，不再收尾旧批）。
         pendingChoiceAwaiting = []

@@ -2186,3 +2186,63 @@ final class BearySettingsIconChangeTests: XCTestCase {
         XCTAssertFalse(gate.isPending)
     }
 }
+
+
+final class BearyImageReorderTransactionTests: XCTestCase {
+    private let scope = BearyImageReorderScope(documentGeneration: 1,
+        ownerAccountId: 101, currentAccountId: 101, authEpoch: 5)
+
+    func testPreviewDoesNotMutateCanonicalOrderAndCancelNeverCommits() {
+        let canonical = ["a", "b", "c"]
+        var transaction = BearyImageReorderTransaction(original: canonical, scope: scope)
+        XCTAssertTrue(transaction.move("a", to: 2))
+        XCTAssertEqual(transaction.preview, ["b", "c", "a"])
+        XCTAssertEqual(canonical, ["a", "b", "c"])
+        XCTAssertNil(transaction.committedOrder(current: canonical, scope: scope, ended: false))
+        XCTAssertEqual(transaction.committedOrder(current: canonical, scope: scope, ended: true), ["b", "c", "a"])
+    }
+
+    func testCloseConfirmationAndAllFreezeReasonsRejectLateEnd() {
+        let canonical = [1, 2, 3]
+        var transaction = BearyImageReorderTransaction(original: canonical, scope: scope)
+        XCTAssertTrue(transaction.move(1, to: 2))
+        for flags in [[true, false, false, false, false], [false, true, false, false, false],
+                      [false, false, true, false, false], [false, false, false, true, false],
+                      [false, false, false, false, true]] {
+            let admitted = BearyImageReorderAdmission.allows(isClosing: flags[0], isPublishing: flags[1],
+                isDraftExitSaving: flags[2], editOriginFrozen: flags[3], originMismatch: flags[4])
+            XCTAssertFalse(admitted)
+            XCTAssertNil(transaction.committedOrder(current: canonical, scope: scope, ended: admitted))
+        }
+        XCTAssertTrue(BearyImageReorderAdmission.allows(isClosing: false, isPublishing: false,
+            isDraftExitSaving: false, editOriginFrozen: false, originMismatch: false))
+    }
+
+    func testNoOpAndRestoredPositionDoNotWrite() {
+        let canonical = [1, 2, 3]
+        var transaction = BearyImageReorderTransaction(original: canonical, scope: scope)
+        XCTAssertFalse(transaction.move(1, to: 0))
+        XCTAssertFalse(transaction.move(4, to: 1))
+        XCTAssertFalse(transaction.move(1, to: 3))
+        XCTAssertNil(transaction.committedOrder(current: canonical, scope: scope, ended: true))
+        XCTAssertTrue(transaction.move(1, to: 2))
+        XCTAssertTrue(transaction.move(1, to: 0))
+        XCTAssertNil(transaction.committedOrder(current: canonical, scope: scope, ended: true))
+    }
+
+    func testMembershipOrDocumentAuthorityChangeCannotRestoreOrCommitOldOrder() {
+        let canonical = ["a", "b", "c"]
+        var transaction = BearyImageReorderTransaction(original: canonical, scope: scope)
+        XCTAssertTrue(transaction.move("a", to: 1))
+        for current in [["b", "c"], ["a", "b", "c", "d"], ["c", "b", "a"], ["x", "y", "z"]] {
+            XCTAssertNil(transaction.committedOrder(current: current, scope: scope, ended: true))
+        }
+        let changed = [BearyImageReorderScope(documentGeneration: 2, ownerAccountId: 101, currentAccountId: 101, authEpoch: 5),
+            BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 202, currentAccountId: 101, authEpoch: 5),
+            BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 101, currentAccountId: 202, authEpoch: 5),
+            BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 101, currentAccountId: 101, authEpoch: 6)]
+        for now in changed {
+            XCTAssertNil(transaction.committedOrder(current: canonical, scope: now, ended: true))
+        }
+    }
+}
