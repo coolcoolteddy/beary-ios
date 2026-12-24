@@ -107,4 +107,67 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
             ["new", "old"])
     }
 
+    // P11-01：测试热力绘制实际消费的投影，而不是另造一份 UI 判定。
+    private func heatmapEntry(_ id: String, ms: Int = 1_700_000_000_000,
+                              response: String? = nil, locked: Bool = false,
+                              tz: String = "UTC") -> Entry {
+        var e = entry(id: id, content: "synthetic", createdAt: ms, faceLocked: locked ? 1 : nil)
+        e.tzName = tz
+        e.emotes = response.map { [EmoteCount(emote: $0, count: 1, mine: true)] }
+        return e
+    }
+
+    private func heatmapResponse(_ entry: Entry) -> String? {
+        XCTAssertTrue(entry.isContentExposable, "Locked or excluded source must not be inspected")
+        return entry.emotes?.first(where: { $0.mine == true })?.emote
+    }
+
+    func testHeatmapLockedAndResponseLessLatestAreDots() throws {
+        let first = heatmapEntry("a", response: "happy")
+        let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: first.tzName))
+        let locked = heatmapEntry("b", ms: 1_700_000_000_000 + 1, response: "cry", locked: true)
+        let empty = heatmapEntry("c", ms: 1_700_000_000_000 + 2)
+        let visible = BearyHeatmapProjection.make(from: [first], responseKey: heatmapResponse)
+        XCTAssertEqual(visible.dayCounts, [day: 1])
+        XCTAssertEqual(visible.dayEmoteKeys, [day: "happy"])
+        for (entries, count) in [([locked], 1), ([first, locked], 2), ([first, empty], 2)] {
+            let projection = BearyHeatmapProjection.make(from: entries, responseKey: heatmapResponse)
+            XCTAssertEqual(projection.dayCounts, [day: count])
+            XCTAssertTrue(projection.dayEmoteKeys.isEmpty)
+        }
+    }
+
+    func testHeatmapEqualTimestampAndCountOnlyProjection() throws {
+        let first = heatmapEntry("a", response: "happy")
+        let later = heatmapEntry("z")
+        let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: first.tzName))
+        for entries in [[first, later], [later, first]] {
+            let dots = BearyHeatmapProjection.make(from: entries, responseKey: heatmapResponse)
+            XCTAssertEqual(dots.dayCounts, [day: 2])
+            XCTAssertTrue(dots.dayEmoteKeys.isEmpty)
+        }
+        let countOnly = BearyHeatmapProjection.make(from: [first])
+        XCTAssertEqual(countOnly.dayCounts, [day: 1])
+        XCTAssertTrue(countOnly.dayEmoteKeys.isEmpty)
+    }
+
+    func testHeatmapDiaryTimeZoneAndEligibility() throws {
+        var local = heatmapEntry("local", response: "happy", tz: "Pacific/Kiritimati")
+        local.deviceOnly = true
+        let west = heatmapEntry("west", response: "love", tz: "Pacific/Honolulu")
+        var archived = heatmapEntry("vault", response: "cry")
+        archived.archived = 1
+        var placeholder = heatmapEntry("hidden", response: "cry")
+        placeholder.placeholder = true
+        let sample = heatmapEntry("sample-1", response: "cry")
+        let missingID = heatmapEntry("", response: "cry")
+        let all = [local, west, archived, placeholder, sample, missingID]
+        let dayLocal = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: local.tzName))
+        let dayWest = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: west.tzName))
+        XCTAssertNotEqual(dayLocal, dayWest)
+        let projection = BearyHeatmapProjection.make(from: all, responseKey: heatmapResponse)
+        XCTAssertEqual(projection.dayCounts, [dayLocal: 1, dayWest: 1])
+        XCTAssertEqual(projection.dayEmoteKeys, [dayLocal: "happy", dayWest: "love"])
+    }
+
 }
