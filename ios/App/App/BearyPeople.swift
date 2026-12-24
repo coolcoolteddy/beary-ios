@@ -692,8 +692,8 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
             guard let exposure, exposure.scope.isCurrent(), unnamed.indices.contains(indexPath.row) else { return cell }
             let group = unnamed[indexPath.row]
             cell.textLabel?.text = NSLocalizedString("people.unnamed.title", comment: "")
-            cell.detailTextLabel?.text = String(
-                format: NSLocalizedString("people.unnamed.photos_format", comment: ""), group.photos.count)
+            cell.detailTextLabel?.text = NSString.localizedStringWithFormat(
+                NSLocalizedString("people.unnamed.photos_format", comment: "") as NSString, group.photos.count) as String
             cell.accessoryType = .disclosureIndicator
             let proof = exposure
             if let ref = group.photos.first, proof.allows(ref),
@@ -722,7 +722,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
                 cell.textLabel?.text = person.name
                 cell.detailTextLabel?.text = mentions.isEmpty
                     ? NSLocalizedString("people.no_mentions", comment: "")
-                    : String(format: NSLocalizedString("people.mentions_format", comment: ""), mentions.count)
+                    : NSString.localizedStringWithFormat(NSLocalizedString("people.mentions_format", comment: "") as NSString, mentions.count) as String
                 cell.accessoryType = .disclosureIndicator
             }
         default:
@@ -960,8 +960,8 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             if photoRefs.isEmpty {
                 cell.textLabel?.text = NSLocalizedString("people.detail.no_photos", comment: "")
             } else {
-                cell.textLabel?.text = String(
-                    format: NSLocalizedString("people.detail.photos_format", comment: ""), photoRefs.count)
+                cell.textLabel?.text = NSString.localizedStringWithFormat(
+                    NSLocalizedString("people.detail.photos_format", comment: "") as NSString, photoRefs.count) as String
                 let strip = makePhotoStrip()
                 strip.frame = CGRect(x: 16, y: 44, width: tableView.bounds.width - 32, height: 76)
                 cell.contentView.addSubview(strip)
