@@ -55,8 +55,8 @@ final class BearyPeoplePublicationFence {
 //
 // 第四轮审计 02：写盘一律报告成败——
 //   - saveDay / saveAll 返回 Bool，编码、建目录、原子写任一步失败即 false；
-//   - 写完回读校验：解码后 id 序列与写入一致才算成功（原子写失败时旧文件
-//     完整保留，回读到的是旧内容，id 序列对不上即判失败，不谎报成功）；
+//   - 写完直接回读主文件的完整字节；缓存、备份和仅匹配 ID 的旧内容
+//     都不能充当写入回执。
 //   - commitFullSync 只有全部日期写盘成功才清理旧日文件、才返回 true，
 //     任一日失败时保旧盘（写失败的那几天仍在新集合里，不会被清掉，
 //     其余已写好的日期照常保留），下次 kick 重跑即可对齐。
@@ -973,10 +973,10 @@ enum BearyEntrySyncStore {
         }
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
-        guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
-        // 回读校验：id 序列与写入一致才算成功。
-        guard let roundTripped = loadDay(accountId: accountId, dayKey: dayKey),
-              roundTripped.map({ $0.id }) == resolved.map({ $0.id }) else { return false }
+        // The receipt proves the exact resolved primary bytes, not a cached
+        // or backup projection with the same IDs. Side effects only follow it.
+        guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
+                                 directory: accountDir(accountId: accountId)) != nil else { return false }
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
         // 例外：游客/本地桶没有同步轮次来写标记，无标记时读侧
         // （loadAllEntries/loadReadableEntries）恒 nil，本地日记在合集/
@@ -1020,31 +1020,63 @@ enum BearyEntrySyncStore {
         }
     }
 
-    /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记——
-    /// 标记只在发布成功后由 commitFullSync / finishDiaryRun 统一写）。
-    private static func saveDayToDirectory(dayKey: String, entries: [Entry], directory: URL?) -> Bool {
-        guard let dir = directory else { return false }
-        // 日文件写盘总收口（saveDay 活盘与 commitFullSync staging
-        // 都走这里）：placeholder 是服务端 viewer 相对旗，本地桶
-        // 只装自己的日记、永不落盘——入盘带旗（同步合并／编辑
-        // 回写）在此剥掉，存量脏旗靠 loadDay 读出归一自愈。
-        var entries = entries
-        for index in entries.indices { entries[index].placeholder = nil }
-        guard let data = BearyStoreSchema.encodeArray(entries, encoder: BearyJSON.encoder) else { return false }
-        let url = dir.appendingPathComponent("\(dayKey).json")
-        do {
-            try FileManager.ensureDirectory(at: dir)
-            try data.writeAtomically(to: url)
-            return true
-        } catch {
-            return false
-        }
+    /// The receipt is specific to one physical destination and its precise
+    /// encoded bytes. It is not an account lease or an entry-version CAS.
+    struct DayWriteReceipt {
+        fileprivate let path: String
+        fileprivate let byteCount: Int
+        fileprivate let digest: Data
     }
 
-    /// 写盘校验：回读解码并比对篇数（发布完整索引前的最后一道关）。
-    private static func verifyDayFile(dayKey: String, expectedCount: Int, directory: URL?) -> Bool {
-        guard let entries = loadDayFile(dayKey: dayKey, directory: directory) else { return false }
-        return entries.count == expectedCount
+    private static func primaryDayBytes(at url: URL) -> Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Single-file publication receipt, also used by the staging writer.
+    /// The injected writer is restricted to synthetic tests; production
+    /// uses the original atomic file replacement.
+    static func writeVerifiedDayFile(entries: [Entry], to url: URL,
+                                     write: (Data, URL) throws -> Void = { try $0.writeAtomically(to: $1) }) -> DayWriteReceipt? {
+        // A viewer-specific placeholder is never persisted in a diary day.
+        var persisted = entries
+        for index in persisted.indices { persisted[index].placeholder = nil }
+        guard let intended = BearyStoreSchema.encodeArray(persisted, encoder: BearyJSON.encoder) else { return nil }
+        do {
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            try write(intended, url)
+        } catch { return nil }
+        guard let actual = primaryDayBytes(at: url), actual == intended,
+              BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: actual,
+                                                           decoder: BearyJSON.decoder) != nil else { return nil }
+        return DayWriteReceipt(path: url.standardizedFileURL.path, byteCount: actual.count,
+                               digest: Data(SHA256.hash(data: actual)))
+    }
+
+    /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记）。
+    private static func saveDayToDirectory(dayKey: String, entries: [Entry],
+                                           directory: URL?) -> DayWriteReceipt? {
+        guard isDayKey(dayKey), let dir = directory else { return nil }
+        return writeVerifiedDayFile(entries: entries, to: dir.appendingPathComponent("\(dayKey).json"))
+    }
+
+    /// Verify the exact set and individual receipts immediately before a
+    /// staged archive is published. Keep only a hash and length per day,
+    /// rather than retaining all encoded diary bytes in memory.
+    static func verifyStagedDayReceipts(directory: URL, receipts: [String: DayWriteReceipt]) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: directory.path),
+              attributes[.type] as? FileAttributeType == .typeDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              receipts.keys.allSatisfy(isDayKey),
+              Set(names) == Set(receipts.keys.map { $0 + ".json" }) else { return false }
+        for (day, receipt) in receipts {
+            let url = directory.appendingPathComponent(day + ".json")
+            guard url.standardizedFileURL.path == receipt.path,
+                  let actual = primaryDayBytes(at: url), actual.count == receipt.byteCount,
+                  Data(SHA256.hash(data: actual)) == receipt.digest else { return false }
+        }
+        return true
     }
 
     /// 崩溃恢复：活盘缺失且 .bak 存在时把上一份完整版本搬回活盘。
@@ -1382,34 +1414,28 @@ enum BearyEntrySyncStore {
                 }
             }
         }
+        var receipts: [String: DayWriteReceipt] = [:]
         for (dayKey, entries) in grouped {
-            guard saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
+            guard let receipt = saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
                 removeCompletion(accountId: accountId)
                 return false
             }
+            receipts[dayKey] = receipt
         }
         for dayKey in oldKeys where grouped[dayKey] == nil {
-            guard saveDayToDirectory(dayKey: dayKey, entries: [], directory: staging) else {
+            guard let receipt = saveDayToDirectory(dayKey: dayKey, entries: [], directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
                 removeCompletion(accountId: accountId)
                 return false
             }
+            receipts[dayKey] = receipt
         }
-        // 逐文件回读校验（解码成功且篇数一致）——写盘校验成功才发布。
-        for (dayKey, entries) in grouped {
-            guard verifyDayFile(dayKey: dayKey, expectedCount: entries.count, directory: staging) else {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
-        }
-        for dayKey in oldKeys where grouped[dayKey] == nil {
-            guard verifyDayFile(dayKey: dayKey, expectedCount: 0, directory: staging) else {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
+        // No count-only proof or tolerant fallback may publish staging.
+        guard verifyStagedDayReceipts(directory: staging, receipts: receipts) else {
+            try? FileManager.default.removeItem(at: staging)
+            removeCompletion(accountId: accountId)
+            return false
         }
         // 换盘：活盘 → .bak（保留上一份完整版本），staging → 活盘。
         BearyPeoplePublicationFence.shared.begin()
