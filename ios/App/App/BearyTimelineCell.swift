@@ -300,25 +300,14 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
-    /// 收藏标（2026-12-22 Li 定）：已收藏篇足行小熊回应添加表情 +／
-    /// 已贴 chip 右侧实心书签，官方 icon_bookmark_fill＋bookmarkGold
-    /// （收藏选中金既定色），13pt；未收藏不进栈不占位。暗格/上锁
-    /// 同样显示在遮罩外，只露收藏态不露内容。收藏是书签，星只快照。
-    private let bookmarkIconView: UIImageView = {
-        let v = BearyIconImageView.make(
-            image: BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: 13),
-            tintColor: BearyColors.bookmarkGold,
-            isHidden: true)
-        v.accessibilityLabel = NSLocalizedString("timeline.foot.bookmarked", comment: "")
-        return v
-    }()
+    /// 收藏标在已有更多按钮左侧；保留固定槽位，仅图标显隐。
+    private let bookmarkIconView = BearyBookmarkMarkerView(frame: .zero)
 
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
     /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
     private let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
-    private weak var bookmarkTrailingSpacer: UIView?
 
     /// 评论条数（2026-12-22 Li 定）：足行右端官方 icon_comment＋「n 条评论」，
     /// 只露条数不露内容；无评论／暗格／上锁不进栈。点按整卡进详情看内容，
@@ -897,8 +886,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
-        bookmarkIconView.isHidden = true
-        bookmarkTrailingSpacer = nil
+        bookmarkIconView.setMarked(false)
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
         titleLabel.accessibilityLabel = nil
@@ -1145,6 +1133,7 @@ final class BearyTimelineCell: UITableViewCell {
         metaStack.addArrangedSubview(metaSpacer)
         // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
         // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
+        metaStack.addArrangedSubview(bookmarkIconView)
         metaStack.addArrangedSubview(moreButton)
         // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
@@ -1434,7 +1423,6 @@ final class BearyTimelineCell: UITableViewCell {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
-        bookmarkTrailingSpacer = spacer
         refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
         // 评论条数：只认本地活评论计数（详情同源）；暗格／上锁连条数不露，
         // 无评论不进栈不占位。足行右端与回应 chip 分居两端。
@@ -1458,28 +1446,9 @@ final class BearyTimelineCell: UITableViewCell {
         applyLockAppearance(entry: entry)
     }
 
-    /// Reconcile just the marker, never rebuild or reload the diary card.
-    /// The spacer is the same insertion anchor used by configure, retaining
-    /// the existing response/song/marker order and reserved geometry.
+    /// Update only the existing fixed marker slot, never the row geometry.
     func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
-        let bookmarked = projection.contains(currentEntry?.id)
-        let attached = bookmarkIconView.superview === footStack
-        if bookmarked {
-            guard let spacer = bookmarkTrailingSpacer,
-                  let index = footStack.arrangedSubviews.firstIndex(where: { $0 === spacer }) else { return }
-            if !attached {
-                bookmarkIconView.isHidden = false
-                footStack.insertArrangedSubview(bookmarkIconView, at: index)
-            } else {
-                bookmarkIconView.isHidden = false
-            }
-        } else {
-            bookmarkIconView.isHidden = true
-            if attached {
-                footStack.removeArrangedSubview(bookmarkIconView)
-                bookmarkIconView.removeFromSuperview()
-            }
-        }
+        bookmarkIconView.setMarked(projection.contains(currentEntry?.id))
     }
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，

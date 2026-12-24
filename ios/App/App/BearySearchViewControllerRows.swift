@@ -2,7 +2,34 @@ import UIKit
 
 // O-2 拆分：结果行搭建＋行点击＋高亮文本＋日期（自 BearySearchViewController.swift 纯搬移，零行为变化）
 
+final class BearySearchBookmarkRow: UIButton {
+    let bookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
+}
+
 extension BearySearchViewController {
+    func bindFreshSearchBookmarkMarkers(entries: [Entry]) {
+        guard BearyDevPreviewState.forcedSearch == .none else { return }
+        for entry in entries {
+            guard let id = entry.id, let row = entryRowById[id] as? BearySearchBookmarkRow else { continue }
+            if let projection = bookmarkPresentationProjection,
+               projection.owner == searchBookmarkDataOwner,
+               projection.owner == BearyBookmarkStore.currentOwner() {
+                row.bookmarkMarker.bind(entryId: id, projection: projection)
+            } else {
+                row.bookmarkMarker.clearBinding()
+            }
+            row.bookmarkMarker.updateAccessibilityValue(on: row)
+        }
+    }
+
+    func refreshSearchBookmarkMarkers(_ projection: BearyBookmarkProjection) {
+        bookmarkPresentationProjection = projection
+        for case let row as BearySearchBookmarkRow in entryRowById.values {
+            row.bookmarkMarker.refresh(projection)
+            row.bookmarkMarker.updateAccessibilityValue(on: row)
+        }
+    }
+
 
 
     /// 日记行：网页 .srch-entry——padding 14/16（Q1 行内边距统一）、底边 1 line；meta 行 gap 7（作者 14 bold、
@@ -11,7 +38,7 @@ extension BearySearchViewController {
     /// 公开组 meta 为“作者 + 日期 + · 我的（本人时）”。
     func makeEntryRow(entry: Entry, query: String) -> UIButton? {
         guard let entryId = entry.id else { return nil }
-        let row = UIButton(type: .custom)
+        let row = BearySearchBookmarkRow(type: .custom)
         row.translatesAutoresizingMaskIntoConstraints = false
 
         let metaStack = UIStackView()
@@ -175,6 +202,15 @@ extension BearySearchViewController {
         let separator = BearyDividerView.make()
 
         metaStack.addArrangedSubview(dateLabel)
+        let bookmarkSpacer = UIView()
+        bookmarkSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        metaStack.addArrangedSubview(bookmarkSpacer)
+        metaStack.addArrangedSubview(row.bookmarkMarker)
+        if let projection = bookmarkPresentationProjection,
+           projection.owner == searchBookmarkDataOwner,
+           projection.owner == BearyBookmarkStore.currentOwner() {
+            row.bookmarkMarker.bind(entryId: entryId, projection: projection)
+        }
 
         var columnViews: [UIView] = [metaStack, titleLabel, bodyRow]
         if let tagsScrollView = tagsScrollView {
@@ -251,6 +287,7 @@ extension BearySearchViewController {
             entryA11yParts.append(String(format: NSLocalizedString("tag.chip.accessibility_label", comment: ""), tags.joined(separator: "、")))
         }
         row.accessibilityLabel = entryA11yParts.joined(separator: "，")
+        row.bookmarkMarker.updateAccessibilityValue(on: row)
         entryButtons.append(row)
         rowEntryIds.append(entryId)
         return row
@@ -270,6 +307,7 @@ extension BearySearchViewController {
     // MARK: - 账号切换
 
     @objc func handleUserChanged() {
+        searchBookmarkDataOwner = nil
         searchSeq += 1
         resetSearchPagination()
         clearResultRows()

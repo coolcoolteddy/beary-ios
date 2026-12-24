@@ -288,6 +288,7 @@ extension BearyComposerViewController {
         config.selection = .ordered
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
+        bindVideoPicker(picker)
         present(picker, animated: BearyMotion.animated(true))
     }
 
@@ -450,6 +451,17 @@ extension BearyComposerViewController {
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: BearyMotion.animated(true))
+        guard !results.isEmpty else {
+            cancelVideoPicker(picker)
+            return
+        }
+        guard let presentation = consumeVideoPicker(picker) else { return }
+        if presentation.replacementItem != nil {
+            if let result = results.first {
+                handleVideoPickerResult(result, presentation: presentation)
+            }
+            return
+        }
         // 视频分流用到的本轮标记：didRouteVideo 本轮已接一段视频；两个 toast
         // 各只弹一次（多余视频／超限照片都只提示一次，不逐条弹）。
         var didRouteVideo = false
@@ -469,7 +481,7 @@ extension BearyComposerViewController {
                     }
                 } else {
                     didRouteVideo = true
-                    handleVideoPickerResult(result)
+                    handleVideoPickerResult(result, presentation: presentation)
                 }
                 continue
             }

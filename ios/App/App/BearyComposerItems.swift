@@ -11,6 +11,9 @@ final class ComposerVideoItem {
     var serverKey: String?
     var posterKey: String?
     var duration: Int
+    var checkpointDurationKnown = true
+    var validationTicket: BearyDraftImageStore.VideoPairTicket?
+    var draftMediaLease: BearyDraftMediaLeaseRegistry.Lease?
     var width: Int
     var height: Int
     var localFile: String?

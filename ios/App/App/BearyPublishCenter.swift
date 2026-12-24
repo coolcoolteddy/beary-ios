@@ -114,6 +114,28 @@ struct PublishSnapshot {
     var videoFileSize: Int = 0
     var videoWidth: Int = 0
     var videoHeight: Int = 0
+
+    /// Checked at the last writer too: snapshots can outlive editor state
+    /// or originate from the retry queue. Partial arrays cannot mean no video.
+    func checkedVideoMedia() -> (intent: BearyDraftVideoRecovery.Intent, ticket: BearyDraftImageStore.VideoPairTicket?) {
+        if videoLocalFiles.isEmpty {
+            if let video {
+                return BearyDraftImageStore.validatedVideoIntent(BearyDraftVideoItem(
+                    serverKey: video.key, posterKey: video.posterKey, duration: video.duration),
+                    accountId: accountId)
+            }
+            return (videoDuration == nil ? .none : .unresolved, nil)
+        }
+        guard videoLocalFiles.count == 2, let duration = videoDuration else { return (.unresolved, nil) }
+        return BearyDraftImageStore.validatedVideoIntent(BearyDraftVideoItem(
+            localFile: videoLocalFiles[0], serverKey: video?.key,
+            posterKey: video?.posterKey, posterFile: videoLocalFiles[1], duration: duration),
+            accountId: accountId)
+    }
+
+    func checkedVideoIntent() -> BearyDraftVideoRecovery.Intent {
+        checkedVideoMedia().intent
+    }
 }
 
 /// 交接给发布中心的图片（按编辑器图片条顺序）：已有服务端 key 的
@@ -726,27 +748,9 @@ final class BearyPublishCenter {
         // 片3：无同步路的任务已在 start() 分流本地待同步，不进
         // 本处；防御性 transport 缺失时停单保留草稿，绝不回落
         // 服务器上传、也不发无视频版。
-        let hasLocalVideo = snapshot.videoLocalFiles.count >= 2 && snapshot.videoDuration != nil
-        if hasLocalVideo {
-            guard let transport = runningJob.transport else {
-                fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
-                return
-            }
-            uploadTransportVideoForPost(runningJob, transport: transport, progressHandler: progressHandler, step: step)
-            return
-        }
-        if snapshot.videoLocalFiles.count >= 2, snapshot.video == nil {
-            // 有本地视频文件却无时长、无旧 key：传不了也发不了，
-            // 停单保留草稿，不静默丢视频（正常快照时长与文件同源，
-            // 本分支只防手工构造的坏快照）。
-            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
-            return
-        }
-        if snapshot.video != nil {
-            // 只有旧预传 key、无本地文件：旧口径不变（进
-            // uploadTransportVideoForPost，本地文件缺失即停单；
-            // server key 对端认不得，不直发）。transport 缺失
-            // 同样停单保留草稿，不回落服务器直发旧 key。
+        // Route every nonempty video intent through the background validator.
+        // Do not parse AVAsset metadata on the main queue.
+        if !snapshot.videoLocalFiles.isEmpty || snapshot.video != nil || snapshot.videoDuration != nil {
             guard let transport = runningJob.transport else {
                 fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
                 return
@@ -764,24 +768,51 @@ final class BearyPublishCenter {
     /// 文件缺失同样失败（视频是本篇的一部分，不是可丢的附件）。
     private func uploadTransportVideoForPost(_ runningJob: RunningJob, transport: BearySyncTransport, progressHandler: @escaping (Int64, Int64) -> Void, step: Int) {
         let snapshot = runningJob.job.snapshot
-        guard let accountId = snapshot.accountId,
-              snapshot.videoLocalFiles.count >= 2,
-              let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: snapshot.videoLocalFiles[0], accountId: accountId),
-              let posterURL = BearyDraftImageStore.diaryVideoFileURL(for: snapshot.videoLocalFiles[1], accountId: accountId),
-              let posterData = try? Data(contentsOf: posterURL), !posterData.isEmpty,
-              let posterImage = UIImage(data: posterData),
-              let fileSize = FileManager.default.fileSize(at: videoURL),
-              let duration = snapshot.video?.duration ?? snapshot.videoDuration else {
-            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
-            return
+        let epoch = BearyAPI.shared.authEpoch
+        let key = snapshot.draftId ?? snapshot.clientReq
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak runningJob] in
+            let checked = snapshot.checkedVideoMedia()
+            var prepared: (ticket: BearyDraftImageStore.VideoPairTicket, duration: Int,
+                           width: Int, height: Int, fileSize: Int64, posterData: Data)?
+            if case .localPair(_, _, let duration) = checked.intent,
+               let ticket = checked.ticket,
+               let posterData = try? Data(contentsOf: ticket.posterURL), !posterData.isEmpty,
+               let posterImage = UIImage(data: posterData),
+               let fileSize = FileManager.default.fileSize(at: ticket.videoURL), fileSize > 0,
+               ticket.isCurrent() {
+                let width = Int(posterImage.size.width), height = Int(posterImage.size.height)
+                if width > 0, height > 0 {
+                    prepared = (ticket, duration, width, height, fileSize, posterData)
+                }
+            }
+            let result = prepared
+            DispatchQueue.main.async {
+                guard let self = self, let runningJob = runningJob,
+                      !runningJob.finished, self.running[key] === runningJob else { return }
+                guard epoch == BearyAPI.shared.authEpoch,
+                      snapshot.originAccountId == nil || snapshot.originAccountId == BearyAPI.shared.authAccountId else {
+                    self.fail(runningJob, message: self.accountMismatchMessage())
+                    return
+                }
+                guard let result, result.ticket.isCurrent() else {
+                    self.fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
+                    return
+                }
+                self.sendValidatedTransportVideo(runningJob, transport: transport,
+                    ticket: result.ticket, duration: result.duration, width: result.width,
+                    height: result.height, fileSize: result.fileSize, posterData: result.posterData,
+                    progressHandler: progressHandler, step: step)
+            }
         }
-        let width = Int(posterImage.size.width)
-        let height = Int(posterImage.size.height)
-        guard width > 0, height > 0 else {
-            fail(runningJob, message: Self.message(forPublishError: .server("video unavailable", nil)))
-            return
-        }
-        let mimeType = snapshot.videoLocalFiles[0].hasSuffix(".mov") ? "video/quicktime" : "video/mp4"
+    }
+
+    private func sendValidatedTransportVideo(_ runningJob: RunningJob, transport: BearySyncTransport,
+                                             ticket: BearyDraftImageStore.VideoPairTicket,
+                                             duration: Int, width: Int, height: Int, fileSize: Int64,
+                                             posterData: Data, progressHandler: @escaping (Int64, Int64) -> Void,
+                                             step: Int) {
+        let videoURL = ticket.videoURL
+        let mimeType = videoURL.pathExtension.lowercased() == "mov" ? "video/quicktime" : "video/mp4"
         transport.uploadMediaFile(
             fileURL: videoURL, mimeType: mimeType, duration: duration,
             width: width, height: height, fileSize: Int(fileSize), posterData: posterData,
@@ -979,15 +1010,8 @@ final class BearyPublishCenter {
                 }
             }
         }
-        if !snapshot.videoLocalFiles.isEmpty {
-            let videoFiles = snapshot.videoLocalFiles
-            let videoAccountId = snapshot.accountId
-            BearyDraftStore.ioQueue.async {
-                for name in videoFiles {
-                    BearyDraftImageStore.delete(name, accountId: videoAccountId)
-                }
-            }
-        }
+        BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(snapshot.videoLocalFiles,
+            accountId: snapshot.accountId)
         BearyHaptics.publishSuccess()
         BearySoundPlayer.play(.publishSuccess)
         if let pill = runningJob.pill, pill === currentPill {
@@ -2024,52 +2048,29 @@ extension BearyPublishCenter {
         // server key 兜底后删本地文件；封面同理）。
         var videoKey: String?
         var videoPosterKey: String?
-        let videoDuration: Int? = snapshot.video?.duration ?? snapshot.videoDuration
-        let videoFiles = snapshot.videoLocalFiles
-        if let videoFile = videoFiles.first {
-            guard let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: videoFile, accountId: accountId),
-                  let videoSize = Self.fileSize(of: videoURL),
-                  let videoHash = try? BearyCloudKitSync.cacheMediaFile(at: videoURL, totalBytes: videoSize, progress: nil, isCancelled: { false }) else {
-                return nil
-            }
-            if let oldKey = snapshot.video?.key, !BearyCloudKitSync.isContentHash(oldKey) {
-                keysToDelete.append(oldKey)
-            }
+        var videoDuration: Int?
+        switch snapshot.checkedVideoIntent() {
+        case .none:
+            break
+        case .unresolved:
+            return nil
+        case .uploadedReference(let key, let posterKey, let duration):
+            videoKey = key
+            videoPosterKey = posterKey
+            videoDuration = duration
+        case .localPair(let videoName, let posterName, let duration):
+            guard let videoURL = BearyDraftImageStore.diaryVideoFileURL(for: videoName, accountId: accountId),
+                  let posterURL = BearyDraftImageStore.diaryVideoFileURL(for: posterName, accountId: accountId),
+                  let videoSize = Self.fileSize(of: videoURL), videoSize > 0,
+                  let posterSize = Self.fileSize(of: posterURL), posterSize > 0,
+                  let videoHash = try? BearyCloudKitSync.cacheMediaFile(at: videoURL, totalBytes: videoSize, progress: nil, isCancelled: { false }),
+                  let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { false })
+            else { return nil }
+            if let prior = snapshot.video?.key, !BearyCloudKitSync.isContentHash(prior) { keysToDelete.append(prior) }
+            if let prior = snapshot.video?.posterKey, !BearyCloudKitSync.isContentHash(prior) { keysToDelete.append(prior) }
             videoKey = videoHash
-            if videoFiles.count > 1, let posterFile = videoFiles.dropFirst().first {
-                guard let posterURL = BearyDraftImageStore.fileURL(for: posterFile, accountId: accountId),
-                      let posterSize = Self.fileSize(of: posterURL),
-                      let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { false }) else {
-                    return nil
-                }
-                if let oldPoster = snapshot.video?.posterKey,
-                   !BearyCloudKitSync.isContentHash(oldPoster) {
-                    keysToDelete.append(oldPoster)
-                }
-                videoPosterKey = posterHash
-            } else if let oldPoster = snapshot.video?.posterKey {
-                // 无本地封面文件、只有旧封面 key：原样保留作占位
-                // （本地化批3 E，离线不作发布前置），不整单失败。
-                videoPosterKey = oldPoster
-            }
-        } else if let oldVideo = snapshot.video {
-            // 无本地文件、只有旧 key：原样保留作占位引用发布
-            // 成功（本地化批3 E）——离线/取不到字节不作发布
-            // 前置，草稿不丢；在线时仍可按 key 取视频，缺失
-            // 显占位。内容哈希与 server key 同口径。
-            videoKey = oldVideo.key
-            videoPosterKey = oldVideo.posterKey
-        }
-        // 有视频意图（本地文件或旧 key）却组不出本地引用：整单
-        // 失败保留草稿，不发一篇没视频的日记假成功。
-        if (!videoFiles.isEmpty || snapshot.video != nil), videoKey == nil {
-            return nil
-        }
-        // 非游客视频条目须带时长与封面才算完整本地引用；缺任一
-        // 整单失败保留草稿，不发缺件版（游客旧口径不变）。
-        if videoKey != nil, !snapshot.localBucket,
-           videoDuration == nil || videoPosterKey == nil {
-            return nil
+            videoPosterKey = posterHash
+            videoDuration = duration
         }
         // 删草稿原文件前的最后一道校验：所有哈希引用须已有校验
         // 通过的持久副本（只有旧 Caches 副本的同步迁入再判）。

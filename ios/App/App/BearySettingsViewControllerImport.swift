@@ -271,7 +271,7 @@ final class BearyDiaryImportCoordinator: NSObject {
             // 探测时才读文件，且限大小（超限不读、直接 toast）。
             let result = BearyDiaryImport.parse(url: url, fileName: url.lastPathComponent)
             var structure: BearyDiaryImport.UnrecognizedStructure?
-            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true) {
+            if result == nil || (result?.entries.isEmpty == true && result?.backup == nil && result?.backupInvalid != true && result?.budgetExceeded != true && result?.extractionIncomplete != true && result?.protectionRejectedEntries == 0) {
                 result?.cleanupTempFiles()
                 let size = Int(FileManager.default.fileSize(at: url) ?? 0)
                 if size <= BearyDiaryImport.maxTextFileBytes,
@@ -370,6 +370,13 @@ final class BearyDiaryImportCoordinator: NSObject {
                     self.presenter?.showToast(message: NSLocalizedString("settings.import.durian_empty", comment: ""))
                     return
                 }
+                if let result = result, result.protectionRejectedEntries > 0 {
+                    result.cleanupTempFiles()
+                    self.resetDiaryImportState()
+                    presenter.showToast(message: NSLocalizedString("settings.import.empty", comment: "")
+                        + " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), result.skippedEntries))
+                    return
+                }
                 guard let structure = structure else {
                     self.resetDiaryImportState()
                     let lower = url.lastPathComponent.lowercased()
@@ -402,7 +409,7 @@ final class BearyDiaryImportCoordinator: NSObject {
                 // 未登录不发请求。云端分析为可选：每次导入都独立明示
                 // 脱敏非 100%，用户点确认才发，取消走手动映射，
                 // 不因曾经同意过而默认自动发送。
-                if accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
+                if !structure.allowsCloudAnalysis || accountId == SessionManager.localAccountId || SessionManager.shared.cloudSessionExpired {
                     self.presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
                 } else {
                     BearyConfirmSheet.show(
@@ -521,17 +528,19 @@ final class BearyDiaryImportCoordinator: NSObject {
         // 预告要读本机全量日记算重复，走后台算完再弹预览，首帧数字即准；
         // 顺序传 result.entries 原序，与 runImport 实际导入顺序一致。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let forecast = BearyDiaryImport.previewForecast(
+            var forecast = BearyDiaryImport.previewForecast(
                 entries: result.entries, accountId: accountId,
                 batchSkippedMedia: result.skippedMedia,
                 batchSkippedVoice: result.skippedVoice,
                 batchSkippedVideo: result.skippedVideo)
+            forecast.otherSkipped += result.skippedEntries
+            let finalForecast = forecast
             DispatchQueue.main.async {
                 guard let self = self else {
                     result.cleanupTempFiles()
                     return
                 }
-                let preview = BearyDiaryImportPreviewViewController(entries: result.entries, forecast: forecast)
+                let preview = BearyDiaryImportPreviewViewController(entries: result.entries, forecast: finalForecast)
                 preview.modalPresentationStyle = .fullScreen
                 preview.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate
                 preview.onConfirm = { [weak self, weak preview] in
@@ -558,6 +567,10 @@ final class BearyDiaryImportCoordinator: NSObject {
     /// 缺日期／正文时不采信建议，纯手动；AI 不可用／限流／断网时带一句
     /// 提示回落手动。未登录（401）等其余失败静默回落手动。
     private func analyzeThenMap(structure: BearyDiaryImport.UnrecognizedStructure, accountId: Int) {
+        guard structure.allowsCloudAnalysis else {
+            presentManualMapping(structure: structure, suggestion: nil, noteKey: nil, accountId: accountId)
+            return
+        }
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
         let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
@@ -699,7 +712,11 @@ final class BearyDiaryImportCoordinator: NSObject {
         let built = BearyDiaryImport.buildEntries(from: structure, mapping: mapping)
         guard !built.entries.isEmpty else {
             resetDiaryImportState()
-            presenter?.showToast(message: NSLocalizedString("settings.import.empty", comment: ""))
+            let empty = NSLocalizedString("settings.import.empty", comment: "")
+            let message = built.skipped > 0
+                ? empty + " · " + String(format: NSLocalizedString("settings.import.skipped", comment: ""), built.skipped)
+                : empty
+            presenter?.showToast(message: message)
             return
         }
         let result = BearyDiaryImport.ParseResult(

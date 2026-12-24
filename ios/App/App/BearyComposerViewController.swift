@@ -905,6 +905,26 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// saveDraftNow 落盘成功才发首个会改变服务端状态的请求（P1-5），
     /// 保证服务端幂等键在任何请求发出前已持久化（不只是入队）。
     func makePublishSnapshot(trimmed: String) -> PublishSnapshot? {
+        let intent = currentVideoIntent()
+        guard intent != .unresolved, !hasVideoUploading() else {
+            if intent == .unresolved, let item = videoItem, !item.uploading {
+                markVideoFailed(item)
+                updatePublishState()
+            }
+            showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
+            return nil
+        }
+        let files: [String]
+        let duration: Int?
+        let reference: EntryVideo?
+        switch intent {
+        case .none: files = []; duration = nil; reference = nil
+        case .localPair(let video, let poster, let seconds):
+            files = [video, poster]; duration = seconds; reference = uploadedVideo()
+        case .uploadedReference(let key, let posterKey, let seconds):
+            files = []; duration = seconds; reference = EntryVideo(key: key, posterKey: posterKey, duration: seconds)
+        case .unresolved: return nil
+        }
         if draftClientReq == nil {
             draftClientReq = BearyDraftStore.newClientReq()
         }
@@ -956,8 +976,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             // key 在时带上）；本地文件＋时长＋原图参数进快照，
             // 发布中心 POST 前据此上传（见 runPost），本地文件
             // 随成功清理。
-            video: uploadedVideo(),
-            videoLocalFiles: videoLocalFiles(),
+            video: reference,
+            videoLocalFiles: files,
             attachments: attachmentItems,
             voice: voiceItem.map {
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
@@ -966,7 +986,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             bookId: selectedBookId,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
-            videoDuration: videoItem?.duration,
+            videoDuration: duration,
             videoIsOriginal: videoItem?.isOriginal ?? false,
             videoMimeType: videoItem?.mimeType,
             videoFileSize: videoItem?.fileSize ?? 0,
@@ -1011,6 +1031,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 图片长按拖动排序在途项（nil=未拖）；拖动结束时刻供点按手势
     /// 吞掉拖后误触的预览打开（长按抬手与点按同帧到达）。
     var draggingImageItem: ComposerImageItem?
+    var imageReorderTransaction: BearyImageReorderTransaction<ObjectIdentifier>?
+    var imageDragScrollWasEnabled = true
     var imageDragStartX: CGFloat = 0
     var imageDragEndedAt: TimeInterval = 0
     /// 视频日记（单段，最长 60 秒）：nil=无视频；非 nil 即视频行在位。
@@ -1021,6 +1043,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
     /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
     var videoPickGeneration = 0
+    var videoPickerBinding = BearyVideoPickerBinding()
     /// 编辑态用户已移除原篇视频（setupEditContent 二次回填时不再把原视频加回来）。
     var editVideoRemoved = false
     /// 视频行容器（contentStack 内、图片条之后）：无视频时隐藏、不占位。
@@ -1157,6 +1180,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// / selectionRects 探针均以其为准），显式建栈恢复该语义，使 caretRect
     /// 覆盖成为实际光标来源；附件、typingAttributes、输入法行为与原默认
     /// 栈一致，buildTextArea 里 textContainer 的 padding/inset 设定不动。
+    var indentationEdits = BearyIndentationEdits()
     let textView: BearyBodyTextView = {
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
@@ -1647,6 +1671,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelImageReorderPreview()
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
@@ -1701,6 +1726,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             let cursor = self.textView.selectedRange
             self.applyingRemoteText = true
             self.textView.text = text
+            self.refreshFullBodyIndentation()
             let location = min(cursor.location, (text as NSString).length)
             self.textView.selectedRange = NSRange(location: location, length: 0)
             self.applyingRemoteText = false

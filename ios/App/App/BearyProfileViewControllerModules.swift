@@ -4,6 +4,38 @@ import MapKit
 // O-2 拆分：模块卡搭建／语料／渲染／重试（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
 extension BearyProfileViewController {
+    private func bookmarkMetaRow(label: UILabel, marker: BearyBookmarkMarkerView) -> UIView {
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [label, spacer, marker])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.sm
+        return row
+    }
+
+    func refreshReviewBookmarkMarkers(_ projection: BearyBookmarkProjection) {
+        bookmarkPresentationProjection = projection
+        if thisDayMainEntry == nil { thisDayBookmarkMarker.clearBinding() }
+        else { thisDayBookmarkMarker.refresh(projection) }
+        thisDayBookmarkMarker.updateAccessibilityValue(on: thisDayContentStack)
+        if currentWalkEntry == nil { randomBookmarkMarker.clearBinding() }
+        else { randomBookmarkMarker.refresh(projection) }
+        randomBookmarkMarker.updateAccessibilityValue(on: randomContentStack)
+    }
+
+    func bindReviewBookmarkMarker(_ marker: BearyBookmarkMarkerView, entryId: String?,
+                                  sourceOwner: BearyBookmarkProjection.Owner?, row: UIView) {
+        if let sourceOwner, let projection = bookmarkPresentationProjection,
+           projection.owner == sourceOwner,
+           sourceOwner == BearyBookmarkStore.currentOwner() {
+            marker.bind(entryId: entryId, projection: projection)
+        } else {
+            marker.clearBinding()
+        }
+        marker.updateAccessibilityValue(on: row)
+    }
+
 
 
     /// 头像加载（含失败回退）：起手先藏重试图标 + 藏首字母（与旧行为一致，
@@ -61,7 +93,7 @@ extension BearyProfileViewController {
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
-        thisDayContentStack.addArrangedSubview(thisDayMetaLabel)
+        thisDayContentStack.addArrangedSubview(bookmarkMetaRow(label: thisDayMetaLabel, marker: thisDayBookmarkMarker))
         thisDayContentStack.addArrangedSubview(thisDayTitleLabel)
         thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
         // 整卡点按（含标题/内边距）：按钮与标签横滚区由 delegate 放行不触发。
@@ -96,7 +128,7 @@ extension BearyProfileViewController {
         ])
 
         // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
-        randomContentStack.addArrangedSubview(randomMetaLabel)
+        randomContentStack.addArrangedSubview(bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker))
         randomContentStack.addArrangedSubview(randomTitleLabel)
         randomContentStack.addArrangedSubview(randomBodyLabel)
         let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
@@ -274,6 +306,7 @@ extension BearyProfileViewController {
     /// 非云路线不完整 → 只本地部分态，不打服务器；
     /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
     func loadLocalModulesCorpus(generation: Int, profileId: Int) {
+        let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
             let local = completeEntries
@@ -284,6 +317,9 @@ extension BearyProfileViewController {
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
                       profileId == strongSelf.modulesProfileId else { return }
+                // Bind only the accepted local read, not whichever identity happens to render it.
+                strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId
+                    && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
                 if strongSelf.isGuestProfile {
@@ -327,6 +363,8 @@ extension BearyProfileViewController {
                     strongSelf.renderModules()
                     return
                 }
+                // Mixed legacy server corpus has no single current local source proof.
+                strongSelf.reviewBookmarkCorpusOwner = nil
                 // 云路线本地不完整：旧口径服务端分页补齐；本地
                 // 先到先部分态画本地语料，服务端到齐后并集全量。
                 strongSelf.mergeModulesCorpus()
