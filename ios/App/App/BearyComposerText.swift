@@ -1056,6 +1056,8 @@ extension BearyComposerViewController {
     @objc func didLongPressImageItem(_ gesture: UILongPressGestureRecognizer) {
         guard let container = gesture.view,
               let item = imageItems.first(where: { $0.container === container }) else { return }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let liftScale: CGFloat = reduceMotion ? 1 : 1.06
         switch gesture.state {
         case .began:
             guard imageItems.count > 1, draggingImageItem == nil,
@@ -1065,14 +1067,18 @@ extension BearyComposerViewController {
             imageScrollView.isScrollEnabled = false
             imageStackView.bringSubviewToFront(container)
             BearyHaptics.medium()
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                container.transform = CGAffineTransform(scaleX: 1.06, y: 1.06)
+            if reduceMotion {
+                UIView.performWithoutAnimation { container.transform = .identity }
+            } else {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    container.transform = CGAffineTransform(scaleX: liftScale, y: liftScale)
+                }
             }
         case .changed:
             guard draggingImageItem === item else { return }
             let translation = CGPoint(x: gesture.location(in: imageStackView).x - imageDragStartX, y: 0)
             container.transform = CGAffineTransform(translationX: translation.x, y: 0)
-                .scaledBy(x: 1.06, y: 1.06)
+                .scaledBy(x: liftScale, y: liftScale)
             // 槽位宽 = 单项 84 + 间距 8；手指中心落进哪槽就换到哪。
             let slotWidth: CGFloat = 92
             let centerX = container.center.x + translation.x
@@ -1088,21 +1094,29 @@ extension BearyComposerViewController {
             imageStackView.insertArrangedSubview(container, at: target)
             // 换位后槽位中心变了：平移量扣掉槽位差，图仍停在手指下；
             // 其余项动画让位。
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                self.view.layoutIfNeeded()
+            if reduceMotion {
+                UIView.performWithoutAnimation { self.view.layoutIfNeeded() }
+            } else {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    self.view.layoutIfNeeded()
+                }
             }
             let slotDelta = container.center.x - centerBefore
             imageDragStartX += slotDelta
             container.transform = CGAffineTransform(translationX: translation.x - slotDelta, y: 0)
-                .scaledBy(x: 1.06, y: 1.06)
+                .scaledBy(x: liftScale, y: liftScale)
             BearyHaptics.press()
         case .ended, .cancelled, .failed:
             guard draggingImageItem === item else { return }
             draggingImageItem = nil
             imageDragEndedAt = ProcessInfo.processInfo.systemUptime
             imageScrollView.isScrollEnabled = true
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
-                container.transform = .identity
+            if reduceMotion {
+                UIView.performWithoutAnimation { container.transform = .identity }
+            } else {
+                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) {
+                    container.transform = .identity
+                }
             }
             refreshAttachmentAccessibilityLabels()
             scheduleDraftSave()
