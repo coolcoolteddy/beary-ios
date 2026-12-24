@@ -1,5 +1,54 @@
 import Foundation
 
+/// Each replacement of the editor document (even reopening the same draft)
+/// invalidates the callbacks that belonged to the previous in-memory document.
+struct BearyDraftDocumentIdentity {
+    private(set) var generation = 0
+
+    mutating func replace() {
+        generation &+= 1
+    }
+
+    func matches(_ generation: Int) -> Bool {
+        self.generation == generation
+    }
+}
+
+/// 这一天的歌：本地元信息（不是正文）。
+struct BearySong: Codable, Equatable {
+    var id: String
+    var title: String
+    var artist: String
+    var artworkURL: String?
+    var previewURL: String?
+    var appleMusicURL: String?
+}
+
+/// 本机草稿歌曲 sidecar：按草稿身份存，不进草稿的跨端 payload。
+/// 旧全局 pending 无可证实的归属，不自动绑定或删除。
+enum BearyDraftSongStore {
+    // 草稿库已是单一本机桶；同一草稿 id 在游客登录切换后仍代表同一篇。
+    private static func key(draftId: String) -> String {
+        "beary.song.draft.v1.\(draftId)"
+    }
+
+    static func song(draftId: String, defaults: UserDefaults = .standard) -> BearySong? {
+        guard let data = defaults.data(forKey: key(draftId: draftId)) else {
+            return nil
+        }
+        return try? JSONDecoder().decode(BearySong.self, from: data)
+    }
+
+    static func set(_ song: BearySong?, draftId: String, defaults: UserDefaults = .standard) {
+        let storageKey = key(draftId: draftId)
+        if let song, let data = try? JSONEncoder().encode(song) {
+            defaults.set(data, forKey: storageKey)
+        } else if song == nil {
+            defaults.removeObject(forKey: storageKey)
+        }
+    }
+}
+
 // O-2 拆分：草稿模型 v3（自 BearyDraftFiles.swift 纯搬移，零行为变化）
 
 // MARK: - 草稿模型 v3

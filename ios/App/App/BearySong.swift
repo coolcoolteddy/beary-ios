@@ -2,21 +2,10 @@ import AVFoundation
 import ShazamKit
 import UIKit
 
-/// 这一天的歌（2026-12-23 Li 定，借 Boop 轻版）：歌是元信息不进正文，
-/// 本地 sidecar 按 entryId 存（同语音/日记本口径，只写本地不动 Entry）；
-/// 新建期挂 pending 键，发布成功 adopt 到真 entryId。
-struct BearySong: Codable, Equatable {
-    var id: String
-    var title: String
-    var artist: String
-    var artworkURL: String?
-    var previewURL: String?
-    var appleMusicURL: String?
-}
-
+/// 这一天的歌（2026-12-23 Li 定）：发布后按 entryId 存于本地 sidecar。
+/// 新建期按草稿身份保存（BearyDraftSongStore），绝不借用全局 pending。
 enum BearySongStore {
     private static let key = "beary.song.byEntry.v1"
-    static let pendingId = "__pending__"
 
     private static func loadAll() -> [String: BearySong] {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -51,15 +40,6 @@ enum BearySongStore {
         list = Array(list.prefix(20))
         if let data = try? JSONEncoder().encode(list) {
             UserDefaults.standard.set(data, forKey: recentKey)
-        }
-    }
-
-    static func adoptPending(toEntryId entryId: String) {
-        var dict = loadAll()
-        guard let song = dict.removeValue(forKey: pendingId) else { return }
-        dict[entryId] = song
-        if let data = try? JSONEncoder().encode(dict) {
-            UserDefaults.standard.set(data, forKey: key)
         }
     }
 }
@@ -470,23 +450,35 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 extension BearyComposerViewController {
     @objc func didTapSongTool() {
         let picker = BearySongPickerViewController()
-        picker.onPick = { [weak self] song in self?.setSelectedSong(song) }
+        let generation = draftDocumentIdentity.generation
+        picker.onPick = { [weak self] song in
+            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+            self.setSelectedSong(song)
+        }
         BearySystemSheet.present(picker, from: self)
     }
 
     func setSelectedSong(_ song: BearySong?) {
         selectedSong = song
-        BearySongStore.set(song, entryId: editingEntry?.id ?? BearySongStore.pendingId)
+        if let entryId = editingEntry?.id {
+            BearySongStore.set(song, entryId: entryId)
+        } else {
+            editorEditVersion += 1
+            if hasEditorContent() { scheduleDraftSave() }
+        }
         refreshMetaRow()
     }
 
     @objc func didTapSongMeta() {
+        let generation = draftDocumentIdentity.generation
         let sheet = UIAlertController(title: selectedSong?.title, message: selectedSong?.artist, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: NSLocalizedString("song.change", comment: ""), style: .default) { [weak self] _ in
-            self?.didTapSongTool()
+            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+            self.didTapSongTool()
         })
         sheet.addAction(UIAlertAction(title: NSLocalizedString("common.delete", comment: ""), style: .destructive) { [weak self] _ in
-            self?.setSelectedSong(nil)
+            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+            self.setSelectedSong(nil)
         })
         sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         present(sheet, animated: true)
@@ -501,15 +493,17 @@ extension BearyComposerViewController {
         songMetaButton.isHidden = false
         songMetaButton.setTitle(song.title, for: .normal)
         songMetaButton.accessibilityLabel = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+        songMetaButton.setImage(BearyIconImages.image(named: "icon_music", pointSize: 15), for: .normal)
+        let generation = draftDocumentIdentity.generation
         if let raw = song.artworkURL, let url = URL(string: raw) {
             URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in // local-first: allow song search/artwork
                 guard let data, let img = UIImage(data: data) else { return }
                 DispatchQueue.main.async {
-                    self?.songMetaButton.setImage(img.withRenderingMode(.alwaysOriginal), for: .normal)
+                    guard let self, self.draftDocumentIdentity.matches(generation),
+                          self.selectedSong == song else { return }
+                    self.songMetaButton.setImage(img.withRenderingMode(.alwaysOriginal), for: .normal)
                 }
             }.resume()
-        } else {
-            songMetaButton.setImage(BearyIconImages.image(named: "icon_music", pointSize: 15), for: .normal)
         }
     }
 }

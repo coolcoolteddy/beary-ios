@@ -724,7 +724,7 @@ extension BearyComposerViewController {
         songMetaButton.setContentHuggingPriority(.required, for: .vertical)
         songMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
         if selectedSong == nil {
-            selectedSong = BearySongStore.song(entryId: editingEntry?.id ?? BearySongStore.pendingId)
+            selectedSong = BearySongStore.song(entryId: editingEntry?.id)
         }
         metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton, songMetaButton]
         metaFlowView.setContentHuggingPriority(.required, for: .vertical)
@@ -1259,10 +1259,11 @@ extension BearyComposerViewController {
               !autoLocationFillInFlight, !autoLocationFillAttempted else { return }
         autoLocationFillAttempted = true
         autoLocationFillInFlight = true
+        let documentGeneration = draftDocumentIdentity.generation
         // 挂日记地点走精确模式（2026-12-11 定位不准修）：地名要对。
         BearyOneShotLocation.request(mode: .precise) { [weak self] locationResult in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.draftDocumentIdentity.matches(documentGeneration) else { return }
                 self.autoLocationFillInFlight = false
                 switch locationResult {
                 case .coordinate(let latitude, let longitude, let accuracy):
@@ -1284,9 +1285,11 @@ extension BearyComposerViewController {
     func reverseGeocodeAndSetCurrentLocation(latitude: Double, longitude: Double, accuracy: Double) {
         // 店名/POI → 小区＋栋号 → 街道门牌（BearyCurrentPlaceResolver）；
         // 误差 >50 米解析器只给区级，不出街道（2026-12-14 修）。
+        let documentGeneration = draftDocumentIdentity.generation
         BearyCurrentPlaceResolver.resolve(latitude: latitude, longitude: longitude, accuracy: accuracy) { [weak self] place in
             DispatchQueue.main.async {
-                guard let self = self, self.selectedLocation == nil else { return }
+                guard let self, self.draftDocumentIdentity.matches(documentGeneration),
+                      self.selectedLocation == nil else { return }
                 guard let place else {
                     self.refreshWeatherForLocation(latitude: latitude, longitude: longitude)
                     return

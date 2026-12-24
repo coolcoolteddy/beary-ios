@@ -445,6 +445,7 @@ extension BearyComposerViewController {
     /// 失败仍按原口径留页重试；冻结／状态只在终态清，不在重存中途清。
     func saveDraftVersionedForExit(attempt: Int = 0, completion: @escaping (DraftSaveResult) -> Void) {
         let snapshotVersion = editorEditVersion
+        let snapshotGeneration = draftDocumentIdentity.generation
         if currentDraftId == nil {
             currentDraftId = BearyDraftStore.newDraftId()
             clearedCurrentDraftId = nil
@@ -458,6 +459,10 @@ extension BearyComposerViewController {
         setDraftExitSaving(true)
         saveDraftNow { [weak self] result in
             guard let self = self else { return }
+            guard self.draftDocumentIdentity.matches(snapshotGeneration) else {
+                completion(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: true))
+                return
+            }
             guard result.succeeded else {
                 self.setDraftExitSaving(false)
                 completion(result)
@@ -470,8 +475,15 @@ extension BearyComposerViewController {
                 return
             }
             // 版本校验：保存期间有新输入，再存一轮最新内容再走调用方终态。
-            if self.editorEditVersion != snapshotVersion, attempt < 3 {
-                self.saveDraftVersionedForExit(attempt: attempt + 1, completion: completion)
+            if self.editorEditVersion != snapshotVersion {
+                if attempt < 3 {
+                    self.saveDraftVersionedForExit(attempt: attempt + 1, completion: completion)
+                } else {
+                    // 最新内容仍未确认落盘时，绝不放行切篇/重置。
+                    self.draftStatusLevel = 0
+                    self.setDraftExitSaving(false)
+                    completion(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: true))
+                }
                 return
             }
             self.setDraftExitSaving(false)
@@ -608,9 +620,14 @@ extension BearyComposerViewController {
             // 时不碰新篇的状态行，pill 宽度刷新无妨（审计第 25 项：纯图标固定 44，无计数）；删篇失败时置红，与写盘失败同口径。
             // R14 P1-7：在途计数（回包时 endDraftSaveFlight，退后台补存据此等）。
             self.beginDraftSaveFlight()
-            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId) { [weak self] deleted in
+            let deletingAccount = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+            let deletingGeneration = draftDocumentIdentity.generation
+            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount) { [weak self] deleted in
+                if deleted {
+                    BearyDraftSongStore.set(nil, draftId: deletingId)
+                }
                 guard let self = self else { return }
-                if self.currentDraftId == nil {
+                if self.draftDocumentIdentity.matches(deletingGeneration), self.currentDraftId == nil {
                     self.draftStatusLevel = deleted ? nil : 0
                     self.updateDraftStatusLabel()
                 }
@@ -734,6 +751,8 @@ extension BearyComposerViewController {
         // 未绑定（老路径/游客）时退回全局当前账号；失配已在函数开头拦下，
         // 到这里的绑定账号与当前账号一致或当前账号未定。
         let saveAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        let songSnapshot = selectedSong
+        let saveDocumentGeneration = draftDocumentIdentity.generation
         // 审计二轮 05：保存发起时拍下编辑版本，落盘期间继续输入会使版本 +1；
         // 完成回调须同时校验版本，旧保存不把新内容提前标成“已保存”。
         let saveBaselineVersion = editorEditVersion
@@ -741,7 +760,10 @@ extension BearyComposerViewController {
         beginDraftSaveFlight()
         draftSavingShown = false
         draftSavingShowWorkItem?.cancel()
-        let showWork = DispatchWorkItem { [weak self] in self?.showDraftSavingUI() }
+        let showWork = DispatchWorkItem { [weak self] in
+            guard let self, self.draftDocumentIdentity.matches(saveDocumentGeneration) else { return }
+            self.showDraftSavingUI()
+        }
         draftSavingShowWorkItem = showWork
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: showWork)
         BearyDraftStore.ioQueue.async { [weak self] in
@@ -761,6 +783,9 @@ extension BearyComposerViewController {
             }
             // 成功 = 写盘成功且回读确认本篇存在；任一不成立均为失败。
             let savedCurrentDraft = writeSucceeded && foundCurrentDraft
+            if savedCurrentDraft {
+                BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
+            }
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 // 状态只在三项全对时写：仍是本篇、仍是入队时的账号、入队后
@@ -769,9 +794,12 @@ extension BearyComposerViewController {
                 // “保存中…”留给新一轮的回包去覆盖成“已保存”。
                 // pill 宽度刷新与 completion 照常：pill 与内容无关，本次落盘
                 // 本身的成败关闭路径仍须知道。
-                self.draftSavingShowWorkItem?.cancel()
-                self.draftSavingShowWorkItem = nil
-                if self.currentDraftId == draftIdValue,
+                if self.draftSavingShowWorkItem === showWork {
+                    self.draftSavingShowWorkItem?.cancel()
+                    self.draftSavingShowWorkItem = nil
+                }
+                if self.draftDocumentIdentity.matches(saveDocumentGeneration),
+                   self.currentDraftId == draftIdValue,
                    BearyDraftStore.currentAccountId == saveAccountId,
                    self.editorEditVersion == saveBaselineVersion {
                     if savedCurrentDraft == false {
@@ -783,7 +811,7 @@ extension BearyComposerViewController {
                         self.updateDraftStatusLabel(animated: true)
                         if !self.isDraftExitSaving {
                             let hideWork = DispatchWorkItem { [weak self] in
-                                guard let self = self else { return }
+                                guard let self, self.draftDocumentIdentity.matches(saveDocumentGeneration) else { return }
                                 self.draftStatusLevel = nil
                                 self.updateDraftStatusLabel()
                             }
@@ -812,6 +840,7 @@ extension BearyComposerViewController {
         // 入队前拍定）。读盘在后台队列，落地时任一基线变化都说明用户已
         // 动过编辑器或已切篇，整单跳过恢复，不覆盖已填字段。
         let restoreBaselineVersion = editorEditVersion
+        let restoreDocumentGeneration = draftDocumentIdentity.generation
         let restoreBaselineDraftId = currentDraftId
         let restoreBaselineClearedDraftId = clearedCurrentDraftId
         // P0-1：恢复读盘认打开时绑定的账号（入队前捕获，执行中不再重读
@@ -827,14 +856,20 @@ extension BearyComposerViewController {
             // failure 不得当成“无草稿”，见 loadAll 注释）。
             guard case .success(let allDrafts) = BearyDraftStore.loadAllResult(forAccount: restoreAccountId) else {
                 // 读盘失败即按无草稿处理：新编辑器仍自动取当地天气（主线程调，见 autoFillWeatherIfNeeded）。
-                DispatchQueue.main.async { [weak self] in self?.autoFillWeatherIfNeeded() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.draftDocumentIdentity.matches(restoreDocumentGeneration) else { return }
+                    self.autoFillWeatherIfNeeded()
+                }
                 return
             }
             // 纯自动空稿不自动恢复（2026-12-22）：留在草稿箱可清理，
             // 新编辑器重新定位，换地方地址自然更新。
             guard let draft = allDrafts.first, draft.hasContent else {
                 // 无草稿即新编辑器：自动取当地天气（主线程调，见 autoFillWeatherIfNeeded）。
-                DispatchQueue.main.async { [weak self] in self?.autoFillWeatherIfNeeded() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.draftDocumentIdentity.matches(restoreDocumentGeneration) else { return }
+                    self.autoFillWeatherIfNeeded()
+                }
                 return
             }
             // 回收无主文件（杀 App 后、首存前产生的孤文件）：多槽下必须保留全部草稿
@@ -858,140 +893,17 @@ extension BearyComposerViewController {
                 // 2026-11-14 点仍要关闭后已删草稿复活修：再加已删门——
                 // 快照是打开时拍的，落地前用户可能已在草稿箱里删了这篇；
                 // 落地时它已在已删集合里就整单跳过，不把已删草稿填回来。
-                guard self.editorEditVersion == restoreBaselineVersion,
+                guard self.draftDocumentIdentity.matches(restoreDocumentGeneration),
+                      self.editorEditVersion == restoreBaselineVersion,
                       self.currentDraftId == restoreBaselineDraftId,
                       self.clearedCurrentDraftId == restoreBaselineClearedDraftId,
                       !self.deletedDraftIdsSinceOpen.contains(draft.draftId) else { return }
                 let wasEmptyBeforeRestore = self.textView.text.isEmpty
                 guard wasEmptyBeforeRestore else { return }
-                self.currentDraftId = draft.draftId
-                self.clearedCurrentDraftId = nil
-                self.draftClientReq = draft.clientReq
-                self.draftTimeZoneName = draft.tzName
-                self.selectedDiaryDate = draft.diaryDate
-                if let bookId = draft.bookId { self.selectedBookId = bookId }
-                self.weatherIsAutoFilled = draft.weatherAutoFilled ?? false
-                self.locationIsAutoFilled = draft.locationAutoFilled ?? false
-                self.draftSyncBaseUpdatedAt = draft.syncBaseUpdatedAt
-                // 只留本机（数据层）：旧草稿的状态原样承接，发布仍只存
-                // 本地；编辑页无开关可改，发布后走卡片 ••• 隐私流程改。
-                self.composerDeviceOnly = draft.deviceOnly
-                // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
-                // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
-                // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
-                self.inlineGifKeys = draft.images.compactMap { $0.serverKey.nonBlank }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
-                for key in self.inlineGifKeys { self.prefetchGIFFirstFrame(key: key) }
-                self.setBodyAttributedText(draft.content)
-                self.applyBodyLineHeight()
-                // 恢复后光标置末尾（接着写）：未出现时由 viewDidAppear 兜底，已聚焦且
-                // 恢复前为空时也置末尾；恢复前已有用户输入时不抢光标。
-                if self.view.window == nil || (wasEmptyBeforeRestore && self.textView.isFirstResponder) {
-                    // 同 viewDidAppear 兜底：selectedRange 用 UTF-16 单位，
-                    // 含 emoji 的草稿用 .count 会把光标落在正文中间。
+                self.replaceDraftDocument(with: draft, accountId: restoreAccountId)
+                // 恢复续写光标置末尾，单位 UTF-16。
+                if self.view.window == nil || self.textView.isFirstResponder {
                     self.textView.selectedRange = NSRange(location: self.textView.attributedText.length, length: 0)
-                }
-                // 109：草稿标题回填进新输入框。
-                self.setHeadlineText(draft.title)
-                self.selectedWeather = BearyText.isValidWeatherKey(draft.weather) ? draft.weather : nil
-                self.selectedTemperature = BearyText.validatedTemperatureC(draft.temperature)
-                self.selectedTags = (draft.tags ?? []).normalizedTags
-                // 草稿恢复先赋值后刷新：先刷新时天气还是旧值（nil），步进器与
-                // 天气 chip 会被刷成隐藏、随后赋值却不再刷新（与草稿箱打开路径一致）。
-                self.refreshSelectedChips()
-                self.refreshTagsRow()
-                self.selectedQuote = self.restoredQuote(from: draft)
-                // 批 E：草稿位置恢复（两段文本＋经纬度，2026-11-14 Li 定改存经纬度）；双空即无位置，不留空行。
-                let restoredLocation = DiaryLocation(name: draft.locationName, district: draft.locationDistrict, latitude: draft.locationLatitude, longitude: draft.locationLongitude, country: draft.locationCountry, region: draft.locationRegion, city: draft.locationCity, street: draft.locationStreet)
-                self.selectedLocation = restoredLocation.isEmpty ? nil : restoredLocation
-                self.refreshQuoteSection()
-                self.refreshMetaRow()
-                // 草稿无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
-                self.autoFillWeatherIfNeeded()
-                // 视频日记恢复（有 serverKey 即已传、有 localFile 即待传，
-                // 见 restoreVideoItem；无视频的草稿不建项）。
-                if let draftVideo = draft.video {
-                    self.restoreVideoItem(from: draftVideo, accountId: restoreAccountId)
-                }
-                // 语音日记恢复（语音库里文件在才建项，见 restoreVoiceItem；
-                // 无录音的草稿不建项）。
-                if let draftVoice = draft.voice {
-                    self.restoreVoiceItem(from: draftVoice, accountId: restoreAccountId)
-                }
-                for img in draft.images {
-                    // 内联图不进图片条（只进 inlineGifKeys，见上）。
-                    guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
-                    // N119：空 serverKey 且无本地文件是无效项，跳过不堵保存；有本地文件按待传恢复。
-                    guard img.serverKey.nonBlank != nil || img.localFile != nil || img.originalFile != nil else { continue }
-                    // 媒体迁移片4：旧版 failed 项（预上传失败态）有
-                    // 本地文件即归一化为闲置——保存／发布时统一
-                    // 组装；无本地文件才是真失败。
-                    let failed = img.state == .failed && img.localFile == nil && img.serverKey.nonBlank == nil
-                    let item = self.createImageItem(localImage: nil, key: img.serverKey.nonBlank, uploading: false, localFile: img.localFile, failed: failed)
-                    item.liveVideoKey = img.liveVideoKey
-                    // B1：待传实况才带本地视频文件名（已上传项只留 liveVideoKey，
-                    // 视频已在服务端，不再读本地 mov）；pending/failed 项按
-                    // state 原样建项，续传/重试走下文解码后的同一格。
-                    if img.liveVideoKey == nil {
-                        item.liveVideoFile = img.liveVideoFile
-                    }
-                    // 上传画质：恢复上传方式标记。老草稿（无方式且无原图文件）
-                    // 按压缩计；无方式但有原图文件时按设置走；原图文件已不在
-                    // 时按压缩回落，不静默丢图。
-                    item.uploadMode = BearyUploadMode(rawValue: img.uploadMode ?? "")
-                    item.originalFile = img.originalFile
-                    item.originalBytes = img.originalBytes
-                    item.originalOversize = img.originalOversize
-                    if item.uploadMode == .original, let originalFile = item.originalFile,
-                       !BearyDraftImageStore.originalExists(originalFile) {
-                        // 原图文件已不在：保持原图档＋失败态暂存待
-                        // 重选，绝不静默回落压缩发布（原画质定版）。
-                        if item.key == nil { item.failed = true }
-                        item.fellBackFromOriginal = false
-                    } else if item.uploadMode == nil, item.originalFile == nil {
-                        item.uploadMode = .compressed
-                    } else if item.uploadMode == nil {
-                        item.uploadMode = BearyUploadQuality.modeForNewImage
-                    }
-                    self.insertImageItem(item)
-                    // 只有 key 的老项（v1 迁移而来）走远程缩略图；有本地文件的项等后台解码后填图。
-                    if img.localFile == nil, let key = img.serverKey.nonBlank,
-                       let url = BearyImageURLs.imageURL(key: key, thumb: true) {
-                        item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
-                    }
-                }
-                // 文件附件恢复：只认草稿目录里还在的文件（文件不在即丢项，不谎称有）；
-                // 按 id 去重（恢复可能跑两次），恢复完刷新附件行。
-                for item in draft.attachments ?? [] {
-                    guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: restoreAccountId),
-                          FileManager.default.fileExists(atPath: url.path),
-                          !self.attachmentItems.contains(where: { $0.id == item.id }) else { continue }
-                    self.attachmentItems.append(item)
-                }
-                self.refreshAttachmentRow()
-                self.updateCountLabel()
-                self.refreshToolStrip()
-                self.refreshDraftPillWidth()
-                self.updateTextViewHeight()
-                self.updatePreferredContentSize()
-                // 录屏批 (c)：恢复草稿后同步一次发布启用态，且放在全部刷新之后当
-                // 最后一句——旧代码的 updatePublishState 在选择条刷新之前，恢复
-                // 流程收尾时发布态不是最后一句，恢复后发布钮仍留空态灰，直到用户
-                // 重新输入触发 textViewDidChange 才变白；放末尾保证收尾态即终态。
-                self.updatePublishState()
-                // 本地图后台解码：失败态不解码（重试时再读盘）；解码失败且有 key 时退回远程缩略图。
-                // B1：待传实况视频同批读回内存（见 decodeRestoredImages），
-                // 读不到的记 liveVideoMissing，续传时跳过、不静默变静态。
-                // 内联图不进解码（无本地文件，见上）。
-                let decodingImages = draft.images.filter { $0.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true }
-                self.decodeRestoredImages(decodingImages, accountId: restoreAccountId) { [weak self] decoded, liveVideos in
-                    guard let self = self else { return }
-                    self.applyRestoredImages(decoded: decoded, liveVideos: liveVideos)
-                    self.resumePendingUploads()
-                    self.verifyRestoredQuote()
-                    // 录屏批 (c) 同款：异步解码/续传完成后也同步一次发布态，
-                    // 续传起的上传态经 startUpload 的同步 + 上传完成回调覆盖，
-                    // 这里只保证恢复流程收尾时发布态与当前内容一致。
-                    self.updatePublishState()
                 }
             }
         }
@@ -1038,9 +950,10 @@ extension BearyComposerViewController {
             saveDraftNow()
             return
         }
+        let generation = draftDocumentIdentity.generation
         BearyAPI.shared.fetchEntry(id: quoteEntryId) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, self.draftDocumentIdentity.matches(generation) else { return }
                 guard let currentQuote = self.selectedQuote, currentQuote.entryId == quoteEntryId, currentQuote.isDeleted == false else { return }
                 switch result {
                 case .success(let fetched):
@@ -1127,6 +1040,9 @@ extension BearyComposerViewController {
         updateDraftStatusLabel()
         if let draftIdValue = draftIdValue {
             BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: clearAccountId) { [weak self] deleted in
+                if deleted {
+                    BearyDraftSongStore.set(nil, draftId: draftIdValue)
+                }
                 guard let self = self else { return }
                 if deleted {
                     // P2-11：记录已确认删除，删图走 ioQueue（删前再核对引用），不在主线程同步删。
@@ -1198,7 +1114,6 @@ extension BearyComposerViewController {
                 self.deletedDraftIdsSinceOpen.insert(deletedId)
                 if self.currentDraftId == deletedId {
                     // 审计 P1-9：记下被清掉的那篇 id，供撤销恢复时比对绑回。
-                    self.clearedCurrentDraftId = deletedId
                     // P1-16：只清 currentDraftId 会让新篇复用旧幂等键——
                     // 删“正在写”草稿时 clientReq 一并清掉，下次落盘重新生成。
                     self.draftClientReq = nil
@@ -1206,7 +1121,7 @@ extension BearyComposerViewController {
                     // 下次落盘会以新 id 把它复活；整页清成空白。打开时绑定
                     // 的原账号不随空白重置（新篇落盘仍走原账号桶）。
                     let originAccount = self.composerOriginAccountId
-                    self.resetEditorToBlank()
+                    self.resetEditorToBlank(preservingUndoDraftId: deletedId)
                     self.composerOriginAccountId = originAccount
                 }
             }
@@ -1217,22 +1132,9 @@ extension BearyComposerViewController {
                 guard let self = self else { return }
                 // 2026-11-14：撤销后该篇又活了，从已删集合里摘掉，恢复落地不再拦它。
                 self.deletedDraftIdsSinceOpen.remove(draft.draftId)
-                if self.currentDraftId == nil, draft.draftId == self.clearedCurrentDraftId {
-                    self.currentDraftId = draft.draftId
-                    self.clearedCurrentDraftId = nil
-                    // 审计 P1-9：幂等键成对绑回——只绑 draftId 不绑 clientReq 时，
-                    // 下次自动保存（draftClientReq == nil 即生成新键）会以新键
-                    // 落盘，覆盖箱内撤销刚写回的旧键；与 loadDraftFromBox /
-                    // restoreDraft 的成对绑回一致。
-                    self.draftClientReq = draft.clientReq
-                    self.draftTimeZoneName = draft.tzName
-                    self.selectedDiaryDate = draft.diaryDate
-                    // 2026-11-14：删时已把编辑器清成空白（防落盘复活），撤销
-                    // 后把内容接回来；编辑器已有新内容时不动，恢复的篇仍在
-                    // 箱里、点开即是原有 onOpen 路径。
-                    if !self.hasEditorContent() {
-                        self.loadDraftFromBox(draft)
-                    }
+                if self.currentDraftId == nil, draft.draftId == self.clearedCurrentDraftId,
+                   !self.hasEditorContent() {
+                    self.loadDraftFromBox(draft)
                 }
             }
             BearySystemSheet.present(box, from: self) { [weak self] in
@@ -1243,8 +1145,8 @@ extension BearyComposerViewController {
             // 保存失败时不开箱：失败时当前内容只在内存，箱内切篇
             // （loadDraftFromBox）无脏检查、直接覆盖编辑器，切篇即抹除。
             // 留页提示重试；成功时走原路径不变。
-            saveDraftNow { [weak self] result in
-                guard let self = self else { return }
+            saveDraftVersionedForExit { [weak self] result in
+                guard self != nil else { return }
                 if result.succeeded {
                     openBox()
                 }
@@ -1324,58 +1226,150 @@ extension BearyComposerViewController {
     /// 重置为空白新日记：清字段与图片视图、当前篇槽位与 clientReq（存储删除由调用方决定：
     /// 丢弃路径先调 clearDraftAndFiles 删本篇，保留路径先调 saveDraftNow 落盘本篇，
     /// 这里只清视图与槽位，不重复删存文件）。
-    func resetEditorToBlank() {
+    func resetEditorToBlank(preservingUndoDraftId: String? = nil) {
+        replaceDraftDocument(with: nil, accountId: nil, preservingUndoDraftId: preservingUndoDraftId)
+    }
+
+    /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
+    /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
+    private func beginDraftDocumentReplacement() {
+        draftDocumentIdentity.replace()
+        editorEditVersion += 1
         draftTimer?.invalidate()
-        setBodyAttributedText("")
-        // 空白新日记：标题输入框同清（按无标题处理）。
-        setHeadlineText("")
-        selectedWeather = nil
-        selectedTemperature = nil
-        selectedTags = []
-        originalTags = []
-        // 切空白：上一篇在途自动填天气回包即过期作废，不写进新篇（见 weatherFetchGeneration）。
+        draftTimer = nil
+        draftFirstDirtyAt = nil
+        draftSavingShowWorkItem?.cancel()
+        draftSavingShowWorkItem = nil
+        draftStatusHideWorkItem?.cancel()
+        draftStatusHideWorkItem = nil
+        draftSavingShown = false
+        draftStatusLevel = nil
+        setDraftExitSaving(false)
         weatherFetchGeneration += 1
-        selectedQuote = nil
-        // 批 E：重置为空白时位置与编辑原快照同清，行随之隐藏。
-        selectedLocation = nil
-        originalLocation = nil
-        refreshMetaRow()
-        refreshTagsRow()
-        setQuotePanelOpen(false)
+        pickedLocationWeatherFetchInFlight = false
+        autoLocationFillInFlight = false
+        autoLocationFillAttempted = false
+        weatherRetryAvailable = false
+        weatherRetryCoordinates = nil
+        weatherDisplayOnlyTemperature = nil
+        endWeatherPlaceholder()
+        videoPickGeneration += 1
+        for item in imageItems { cancelUpload(for: item) }
+        // 先在旧身份下结束撤销缓冲，再解绑旧媒体。
         removeAllImageViews()
-        // 内联 GIF 随篇清掉（首帧缓存同清；上传在途的 GIF 回包后只进库，不插进正文）。
+        cancelVoiceRecording()
+        pendingVoiceItem?.playerView.stopPlayback()
+        pendingVoiceItem = nil
+        voiceTranscribeAfterFly = false
+        setVoiceItem(nil)
+        attachmentItems = []
+        originalAttachments = []
+        refreshAttachmentRow()
         inlineGifKeys = []
         gifFirstFrames = [:]
-        // 只清视图与槽位，不碰存储：删篇由调用方决定（丢弃路径先调 clearDraftAndFiles
-        // 删本篇，保留路径先调 saveDraftNow 落盘本篇）；这里再整库清会误删其他篇。
-        currentDraftId = nil
-        draftClientReq = nil
-        draftTimeZoneName = nil
-        selectedDiaryDate = nil
-        weatherIsAutoFilled = false
-        locationIsAutoFilled = false
-        draftSyncBaseUpdatedAt = nil
-        draftFirstDirtyAt = nil
-        // P1-4：空白新篇重新计，已发布标记清掉。
-        publishedCurrentDraft = false
-        // 空白新篇不再继承上一篇的发布绑定。
+        hashTokenTagKeys = []
+        lastTagHashBodyLength = 0
+        hideTagHashBar()
+        hideMentionBar()
+        selectedSong = nil
+        selectedBookId = nil
+        bookSelectionChanged = false
+        composerDeviceOnly = false
+        originalTags = []
+        originalLocation = nil
+        // 不让上一篇的撤销历史回写正文或标题。
+        textView.undoManager?.removeAllActions()
+        headlineField.undoManager?.removeAllActions()
+        inlineMoodRefreshPending = false
         publishOriginAccountId = nil
-        composerOriginAccountId = nil
-        draftStatusLevel = nil
+        publishedCurrentDraft = false
+        clearedCurrentDraftId = nil
+    }
+
+    /// 草稿身份、字段、媒体一次替换。首开恢复、箱内切篇、空白新建
+    /// 都走同一个入口，不在每条路径分别猜哪些可选字段需清空。
+    private func replaceDraftDocument(with draft: BearyDraft?, accountId: Int?, preservingUndoDraftId: String? = nil) {
+        beginDraftDocumentReplacement()
+        // 新白稿按既有新建规则重取默认日记本，而不是继承旧篇当前字段。
+        composerOriginAccountId = accountId
+        currentDraftId = draft?.draftId
+        clearedCurrentDraftId = preservingUndoDraftId
+        draftClientReq = draft?.clientReq
+        draftTimeZoneName = draft?.tzName
+        selectedDiaryDate = draft?.diaryDate
+        weatherIsAutoFilled = draft?.weatherAutoFilled ?? false
+        locationIsAutoFilled = draft?.locationAutoFilled ?? false
+        draftSyncBaseUpdatedAt = draft?.syncBaseUpdatedAt
+        composerDeviceOnly = draft?.deviceOnly ?? false
+        selectedBookId = draft?.bookId
+        if let draft {
+            selectedSong = BearyDraftSongStore.song(draftId: draft.draftId)
+        } else {
+            restoreLastUsedBook()
+        }
+        let content = draft?.content ?? ""
+        let title = draft?.title
+        inlineGifKeys = (draft?.images ?? []).compactMap { $0.serverKey.nonBlank }.filter {
+            BearyGIF.isInlineImageKey($0, content: content, title: title ?? "")
+        }
+        for key in inlineGifKeys { prefetchGIFFirstFrame(key: key) }
+        setBodyAttributedText(content)
+        applyBodyLineHeight()
+        setHeadlineText(title)
+        textView.undoManager?.removeAllActions()
+        headlineField.undoManager?.removeAllActions()
+        selectedTags = (draft?.tags ?? []).normalizedTags
+        // 从新正文重建其标签派生集；不把旧篇的 token 解绑规则带进来。
+        let body = textView.attributedText?.string ?? ""
+        hashTokenTagKeys = Set(hashTokenRanges(in: body).map { $0.name.lowercased() })
+        lastTagHashBodyLength = (body as NSString).length
+        selectedWeather = BearyText.isValidWeatherKey(draft?.weather) ? draft?.weather : nil
+        selectedTemperature = BearyText.validatedTemperatureC(draft?.temperature)
+        selectedQuote = draft.flatMap { restoredQuote(from: $0) }
+        let location = DiaryLocation(name: draft?.locationName, district: draft?.locationDistrict,
+                                     latitude: draft?.locationLatitude, longitude: draft?.locationLongitude,
+                                     country: draft?.locationCountry, region: draft?.locationRegion,
+                                     city: draft?.locationCity, street: draft?.locationStreet)
+        selectedLocation = location.isEmpty ? nil : location
+        setQuotePanelOpen(false)
+        if let draftVideo = draft?.video {
+            restoreVideoItem(from: draftVideo, accountId: accountId)
+        }
+        if let draftVoice = draft?.voice {
+            restoreVoiceItem(from: draftVoice, accountId: accountId)
+        }
+        // 恢复文件详情同款只认本地存在的文件。
+        var seenAttachments = Set<String>()
+        for item in draft?.attachments ?? [] {
+            guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: accountId),
+                  FileManager.default.fileExists(atPath: url.path),
+                  seenAttachments.insert(item.id).inserted else { continue }
+            attachmentItems.append(item)
+        }
+        refreshAttachmentRow()
+        // 解码回包以文档代次为准；重新打开同一草稿也不能接旧工作。
+        let generation = draftDocumentIdentity.generation
+        if let draft {
+            restoreDraftDocumentImages(draft, accountId: accountId, generation: generation)
+        }
+        refreshSelectedChips()
+        refreshTagsRow()
         updateCountLabel()
-        updatePublishState()
+        refreshMetaRow()
+        refreshImageStripVisibility()
         refreshQuoteSection()
         refreshToolStrip()
         updateDraftStatusLabel()
         refreshDraftPillWidth()
-        // P1-17：重置为空白后同款同步——正文区回落下限高，缓存同步，
-        // 避免残留旧篇高度导致空白编辑器正文区过高/过矮。
+        updatePublishState()
         updateTextViewHeight()
         lastTextViewContentHeight = textView.contentSize.height
         updatePreferredContentSize()
-        // 空白新篇无天气：自动取当地天气（见 autoFillWeatherIfNeeded）。
+        // 此时新文档全部字段都明确落地，再允许后台任务写入。
+        verifyRestoredQuote()
         autoFillWeatherIfNeeded()
     }
+
 
     /// 草稿箱打开某篇：正文/心情/图片/天气/@/引用按 v3 原样恢复；之后再保存、
     /// 发布、丢弃都只针对这一篇（currentDraftId 已切到该篇）。
@@ -1398,63 +1392,10 @@ extension BearyComposerViewController {
             showToast(message: BearyRepeatedCopy.publishing)
             return
         }
-        // 109：切篇先重置草稿状态——此前全程不碰 draftStatusLevel、不调
-        // updateDraftStatusLabel()，工具栏状态行残留上一篇文案；对照组
-        // resetEditorToBlank()/clearDraftAndFiles() 都会清状态并刷新。
-        // 只清状态行，不改草稿保存逻辑（currentDraftId 等恢复原样走下文）。
-        draftStatusLevel = nil
-        updateDraftStatusLabel()
-        draftTimer?.invalidate()
-        removeAllImageViews()
-        // 切篇即换发布绑定：上一篇的发起账号不带到新篇，新篇首次点发布时重新捕获。
-        publishOriginAccountId = nil
-        // P0-1：切篇即按箱内草稿所属的当前账号重绑打开时绑定——箱内
-        // 草稿来自当前账号桶，之后自动保存写该账号的桶，不沿用旧绑定。
-        composerOriginAccountId = currentAccountIdForPublish()
-        // P1-4：切到新篇，已发布标记清掉。
-        publishedCurrentDraft = false
-        currentDraftId = draft.draftId
-        draftClientReq = draft.clientReq
-        draftTimeZoneName = draft.tzName
-        selectedDiaryDate = draft.diaryDate
-        if let bookId = draft.bookId { selectedBookId = bookId }
-        weatherIsAutoFilled = draft.weatherAutoFilled ?? false
-        locationIsAutoFilled = draft.locationAutoFilled ?? false
-        draftSyncBaseUpdatedAt = draft.syncBaseUpdatedAt
-        // 只留本机（数据层）：箱内切篇原样承接该草稿的状态。
-        composerDeviceOnly = draft.deviceOnly
-        // 内联图预填：先从 draft.images 里分出内联图片键（只进 inlineGifKeys，
-        // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
-        // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
-        inlineGifKeys = draft.images.compactMap { $0.serverKey.nonBlank }.filter { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }
-        for key in inlineGifKeys { prefetchGIFFirstFrame(key: key) }
-        setBodyAttributedText(draft.content)
-        applyBodyLineHeight()
-        // 草稿续写：标题回填进新输入框。
-        setHeadlineText(draft.title)
-        selectedTags = (draft.tags ?? []).normalizedTags
-        selectedWeather = BearyText.isValidWeatherKey(draft.weather) ? draft.weather : nil
-        selectedTemperature = BearyText.validatedTemperatureC(draft.temperature)
-        // 切草稿：上一篇在途自动填天气回包即过期作废，不覆盖新篇天气（见 weatherFetchGeneration）。
-        weatherFetchGeneration += 1
-        refreshSelectedChips()
-        refreshTagsRow()
-        selectedQuote = restoredQuote(from: draft)
-        // 批 E：草稿箱打开某篇时位置同款恢复。
-        let boxLocation = DiaryLocation(name: draft.locationName, district: draft.locationDistrict, latitude: draft.locationLatitude, longitude: draft.locationLongitude, country: draft.locationCountry, region: draft.locationRegion, city: draft.locationCity, street: draft.locationStreet)
-        selectedLocation = boxLocation.isEmpty ? nil : boxLocation
-        refreshMetaRow()
-        setQuotePanelOpen(false)
-        // 视频日记恢复（草稿箱切篇：旧项已由上方的 removeAllImageViews 清掉，
-        // 见 restoreVideoItem；无视频的草稿不建项）。
-        if let draftVideo = draft.video {
-            restoreVideoItem(from: draftVideo, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
-        }
-        // 语音日记恢复（草稿箱切篇：旧项同款已清，见 restoreVoiceItem；
-        // 无录音的草稿不建项）。
-        if let draftVoice = draft.voice {
-            restoreVoiceItem(from: draftVoice, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
-        }
+        replaceDraftDocument(with: draft, accountId: currentAccountIdForPublish())
+    }
+
+    private func restoreDraftDocumentImages(_ draft: BearyDraft, accountId: Int?, generation: Int) {
         for img in draft.images {
             // 内联图不进图片条（只进 inlineGifKeys，见上）。
             guard img.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true else { continue }
@@ -1494,43 +1435,17 @@ extension BearyComposerViewController {
                 item.imageView.bearySetImage(url: url, placeholder: nil, downsampleToWidth: 84 * UIScreen.main.scale)
             }
         }
-        // 文件附件恢复（草稿箱切篇：先清旧篇行、再按新篇草稿恢复；只认草稿目录
-        // 里还在的文件，文件不在即丢项，不谎称有）。
-        attachmentItems = []
-        for item in draft.attachments ?? [] {
-            guard let url = BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
-                  FileManager.default.fileExists(atPath: url.path) else { continue }
-            attachmentItems.append(item)
+        let decodingImages = draft.images.filter {
+            $0.serverKey.map { BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") } != true
         }
-        refreshAttachmentRow()
-        refreshImageStripVisibility()
-        // 本地图后台解码（失败态不解码，重试点图时再读盘），解完再续传。
-        // B1：待传实况视频同批读回内存（见 decodeRestoredImages），
-        // 读不到的记 liveVideoMissing，续传时跳过、不静默变静态。
-        // 内联图不进解码（无本地文件，见上）。
-        let decodingImages = draft.images.filter { $0.serverKey.map({ BearyGIF.isInlineImageKey($0, content: draft.content, title: draft.title ?? "") }) != true }
-        decodeRestoredImages(decodingImages, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId) { [weak self] decoded, liveVideos in
-            guard let self = self else { return }
+        decodeRestoredImages(decodingImages, accountId: accountId) { [weak self] decoded, liveVideos in
+            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
             self.applyRestoredImages(decoded: decoded, liveVideos: liveVideos)
             self.resumePendingUploads()
-            // 录屏批 (c) 同款：草稿箱恢复的异步解码收尾时同步一次发布态。
             self.updatePublishState()
         }
-        updateCountLabel()
-        refreshQuoteSection()
-        refreshToolStrip()
-        refreshDraftPillWidth()
-        verifyRestoredQuote()
-        // 录屏批 (c) 同款：草稿箱恢复后同步一次发布启用态，放全部刷新之后。
-        updatePublishState()
-        // P1-17：切草稿后正文区高度同步（先按新正文定高、再同步高度缓存、
-        // 最后按新高重算 sheet 高，避免正文区停在旧篇高度）。
-        updateTextViewHeight()
-        lastTextViewContentHeight = textView.contentSize.height
-        updatePreferredContentSize()
-        // 箱内草稿无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
-        autoFillWeatherIfNeeded()
     }
+
 
     /// 只拆视图不删文件（切草稿时旧篇文件仍归旧篇所有，删文件只在丢弃/发布成功时做）。
     func removeAllImageViews() {
