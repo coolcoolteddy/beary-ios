@@ -322,7 +322,7 @@ final class BearyLocalNotifications: NSObject {
 
     /// 开发者模式测试：立即弹一条指定种类的提醒（1 秒后触发，不走重算、不改排程）。
     /// 调用方须先确认已授权（未授权时系统静默丢弃，不报错）。
-    func testFire(kind: Kind) {
+    func testFire(kind: Kind, completion: @escaping (Bool) -> Void) {
         let center = UNUserNotificationCenter.current()
         let content = UNMutableNotificationContent()
         switch kind {
@@ -349,6 +349,7 @@ final class BearyLocalNotifications: NSObject {
             if let error = error {
                 BearyLog.debug(tag: "BearyLocalNotifications", "test fire failed kind=%@ error=%@", kind.rawValue, error.localizedDescription)
             }
+            completion(error == nil)
         }
     }
 
