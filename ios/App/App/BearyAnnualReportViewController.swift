@@ -531,7 +531,7 @@ struct AnnualReportData {
             let hour = entry.diaryCalendar.component(.hour, from: date)
             guard hour < 5 else { continue }
             let minutes = hour * 60 + entry.diaryCalendar.component(.minute, from: date)
-            if let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) {
+            if let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) {
                 lateDaySet.insert(day)
             }
             if !entry.isFaceLocked {
@@ -700,7 +700,7 @@ struct AnnualReportData {
         for entry in yearEntries where !entry.isFaceLocked {
             guard let createdAt = entry.createdAt,
                   let weather = entry.weather, !weather.isEmpty,
-                  let day = BearyProfilePersonalLogic.startOfDay(for: createdAt, calendar: calendar) else { continue }
+                  let day = BearyProfilePersonalLogic.entryDayStart(entry, calendar: calendar) else { continue }
             if let current = dayWeather[day] {
                 if createdAt < current.createdAt {
                     dayWeather[day] = (weather, createdAt)
@@ -724,15 +724,17 @@ struct AnnualReportData {
         }
 
         // v6 冷知识 5：相邻两篇之间最长隔了几天（回顾口径日差；<1 天不显示）。
-        let sortedDated = dated.sorted { $0.date < $1.date }
+        // Use the same named diary dates as the report grid. Chronological
+        // timestamps can cross the date line and move backwards in local dates.
+        // Keep the existing unlocked-entry scope for this trivia fact.
+        let datedDays = Set(dated.compactMap {
+            BearyProfilePersonalLogic.entryDayStart($0.entry, calendar: calendar)
+        }).sorted()
         var maxEntryGap: Int?
-        if sortedDated.count >= 2 {
+        if datedDays.count >= 2 {
             var best = 0
-            for index in sortedDated.indices.dropFirst() {
-                guard let prevMs = sortedDated[index - 1].entry.createdAt, let currMs = sortedDated[index].entry.createdAt,
-                      let prevDay = BearyProfilePersonalLogic.startOfDay(for: prevMs, calendar: calendar),
-                      let currDay = BearyProfilePersonalLogic.startOfDay(for: currMs, calendar: calendar) else { continue }
-                let diff = calendar.dateComponents([.day], from: prevDay, to: currDay).day ?? 0
+            for index in datedDays.indices.dropFirst() {
+                let diff = calendar.dateComponents([.day], from: datedDays[index - 1], to: datedDays[index]).day ?? 0
                 best = max(best, diff)
             }
             if best >= 1 { maxEntryGap = best }
@@ -5089,10 +5091,10 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(34, after: column.arrangedSubviews[0])
         // 小数据：首末篇间隔（回顾口径日差）＋期间篇数；间隔不足 1 天整条隐藏。
         let calendar = data.reviewCalendar
-        let interval = calendar.dateComponents([.day],
-                                               from: calendar.startOfDay(for: first.date),
-                                               to: calendar.startOfDay(for: last.date)).day ?? 0
-        if interval >= 1 {
+        if let firstDay = BearyProfilePersonalLogic.entryDayStart(first.entry, calendar: calendar),
+           let lastDay = BearyProfilePersonalLogic.entryDayStart(last.entry, calendar: calendar),
+           let interval = calendar.dateComponents([.day], from: firstDay, to: lastDay).day,
+           interval >= 1 {
             addSmallNote(String(format: NSLocalizedString("annual_report.small_first_last_interval", comment: ""),
                                 interval, data.total), to: column)
             column.setCustomSpacing(14, after: tickets)
