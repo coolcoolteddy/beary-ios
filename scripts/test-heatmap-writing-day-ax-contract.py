@@ -21,6 +21,24 @@ assert "element.accessibilityValue = dayEmoteKeys[key].flatMap { BearyText.moodN
 assert "element.accessibilityFrameInContainerSpace = frame" in s
 assert "let point = center(monthIndex: monthIndex, day: day, geo: geo)" in s
 assert "openRotorMonthFirstWritingDay" not in s and "rotorIndex" not in s
+# Full-screen close shares the existing annual-review official glyph and 44pt action.
+fullscreen=s.split("final class BearyHeatmapFullscreenViewController",1)[1]
+assert 'close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)' in fullscreen
+assert 'UIImage(systemName: "xmark")' not in fullscreen
+assert 'let close = BearyHit44Button(type: .system)' in fullscreen
+assert 'close.tintColor = BearyColors.ink' in fullscreen
+assert 'close.accessibilityLabel = NSLocalizedString("common.close", comment: "")' in fullscreen
+assert 'close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)' in fullscreen
+assert 'close.widthAnchor.constraint(equalToConstant: 44)' in fullscreen
+assert 'close.heightAnchor.constraint(equalToConstant: 44)' in fullscreen
+assert 'close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4)' in fullscreen
+assert 'close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16)' in fullscreen
+assert 'BearyIconImages.image(named: "icon_close", pointSize: 24)' in (r/"BearyAnnualReportViewController.swift").read_text()
+import json
+asset=r/"Assets.xcassets"/"icon_close.imageset"
+variants=json.loads((asset/"Contents.json").read_text())["images"]
+assert {v["scale"] for v in variants}=={"1x","2x","3x"}
+assert all(v["template-rendering-intent"]=="template" and (asset/v["filename"]).is_file() for v in variants)
 # Source data: valid recorded days, chronological stable ordering, empty/future skip.
 today=date(2025,3,9); months=[(2025,1),(2025,2),(2025,3)]
 counts={date(2025,1,3):1,date(2025,1,15):2,date(2025,3,9):1,date(2025,3,10):4}

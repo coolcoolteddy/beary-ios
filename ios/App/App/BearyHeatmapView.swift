@@ -1102,7 +1102,7 @@ final class BearyHeatmapFullscreenViewController: UIViewController {
         view.addSubview(heatmap)
         let close = BearyHit44Button(type: .system)
         close.translatesAutoresizingMaskIntoConstraints = false
-        close.setImage(UIImage(systemName: "xmark"), for: .normal)
+        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
         close.tintColor = BearyColors.ink
         close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
