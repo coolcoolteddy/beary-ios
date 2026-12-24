@@ -207,12 +207,24 @@ extension BearyDiaryMapViewController {
         }
     }
 
-    /// 就地更新后刷大头针字形（篇数）：视图已存在时 viewFor 不会
-    /// 重走，字形须手动跟上新篇数；视图尚未建好时 viewFor 会按新值取。
-    /// 超 99 篇显 99+，针体字形不挤爆。
+    /// Reuse the same display update on initial presentation and in-place refresh.
+    /// The compact glyph may cap, but VoiceOver always gets the current place/count.
+    func configurePinDisplay(_ marker: MKMarkerAnnotationView, annotation: MKPointAnnotation, count: Int) {
+        guard count > 0 else {
+            marker.glyphText = nil
+            marker.accessibilityLabel = nil
+            return
+        }
+        marker.glyphText = DiaryMapPinGlyph.text(count: count)
+        marker.accessibilityLabel = DiaryMapPinGlyph.accessibilityText(
+            placeName: annotation.title ?? "", count: count,
+            format: NSLocalizedString("map.pin_a11y_format", comment: ""))
+    }
+
+    /// Existing marker views do not run viewFor again when their count/title changes.
     func refreshGlyph(for annotation: MKPointAnnotation, count: Int) {
         if let marker = mapView.view(for: annotation) as? MKMarkerAnnotationView {
-            marker.glyphText = count > 99 ? "99+" : "\(count)"
+            configurePinDisplay(marker, annotation: annotation, count: count)
         }
     }
 
