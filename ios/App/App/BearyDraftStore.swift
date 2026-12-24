@@ -596,6 +596,9 @@ enum BearyDraftStore {
         var voiceRemoved: Bool = false
         /// 文件附件终态列；老检查点缺键为 nil（不覆盖原列）。
         var attachments: [BearyDiaryAttachment]? = nil
+        var attachmentOriginals: [BearyDiaryAttachment]? = nil
+        var bookSelectionChanged: Bool? = nil
+        var bookId: String? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、

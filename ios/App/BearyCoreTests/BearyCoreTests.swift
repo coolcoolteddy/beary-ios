@@ -1099,6 +1099,28 @@ final class BearyGetDedupCacheTests: XCTestCase {
 /// 编辑器不在测试 target 内，判定全收在纯策略类型里测。
 final class BearyGuestPublishPolicyTests: XCTestCase {
 
+    func testCommitCompletionOnlyAcknowledgesAllRequiredWrites() {
+        var primaryIds = Set<String>()
+        var canAssign = false
+        var completionCount = 0
+        func attempt() -> Bool {
+            BearyCommitCompletion.run(primary: {
+                primaryIds.insert("same-entry")
+                return true
+            }, sidecars: [{ canAssign }, {
+                completionCount += 1
+                return true
+            }])
+        }
+        XCTAssertFalse(attempt())
+        XCTAssertEqual(completionCount, 0)
+        canAssign = true
+        XCTAssertTrue(attempt())
+        XCTAssertEqual(primaryIds, ["same-entry"])
+        XCTAssertEqual(completionCount, 1)
+        XCTAssertFalse(BearyCommitCompletion.run(primary: { false }, sidecars: [{ XCTFail("not committed"); return true }]))
+    }
+
     func testGuestSnapshotIdentityNormalizesToLocalBucket() {
         let identity = BearyGuestPublishPolicy.snapshotIdentity(isLoggedIn: false, currentAccountId: -1)
         XCTAssertTrue(identity.localBucket)

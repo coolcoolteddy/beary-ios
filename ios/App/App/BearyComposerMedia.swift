@@ -315,9 +315,11 @@ extension BearyComposerViewController {
     /// 编辑保存成功后提交附件终态（见 BearyDiaryAttachmentStore.commitEditAttachments）：
     /// 新增的从草稿目录搬进日记目录，删掉的连文件一起删，meta.json 按终态重写。
     /// 保存失败不提交——终态未落服务端，本地附件也不动。
-    func commitEditAttachments() {
-        guard isEditMode, let entryId = editingEntry?.id, !entryId.isEmpty else { return }
-        BearyDiaryAttachmentStore.commitEditAttachments(current: attachmentItems, original: originalAttachments, entryId: entryId, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+    func finishCommittedEditAttachments() {
+        let originalIds = Set(originalAttachments.map(\.id))
+        BearyDiaryAttachmentStore.deleteDraftFiles(
+            attachmentItems.filter { !originalIds.contains($0.id) },
+            accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
         originalAttachments = attachmentItems
     }
 
@@ -1361,22 +1363,17 @@ extension BearyComposerViewController {
 
     /// 编辑态录音落盘（PUT 成功后调）：新录音改名 entryId、移除即删文件；
     /// 无改动时不动；只写本地，不动服务端。
-    func commitVoiceEdit(entryId: String) {
-        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-        defer { editVoiceRemoved = false }
+    func finishCommittedVoiceEdit(entryId: String) -> BearyDraftVoiceItem? {
+        var source: BearyDraftVoiceItem?
         if let item = voiceItem {
             let target = BearyVoiceStore.sanitizedId(entryId)
             if item.voiceId != target {
-                BearyVoiceStore.adopt(voiceId: item.voiceId, toEntryId: entryId, accountId: accountId)
-                BearyTranscriptStore.adopt(voiceId: item.voiceId, toEntryId: entryId, accountId: accountId)
+                source = BearyDraftVoiceItem(voiceId: item.voiceId, duration: item.duration, fileExtension: item.fileExtension)
                 item.voiceId = target
             }
-            return
         }
-        if editVoiceRemoved {
-            BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: accountId)
-            BearyTranscriptStore.delete(forKey: entryId, accountId: accountId)
-        }
+        editVoiceRemoved = false
+        return source
     }
 
     // MARK: - UIDocumentPickerDelegate

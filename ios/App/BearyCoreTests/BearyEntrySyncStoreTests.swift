@@ -369,6 +369,22 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: day), futureDay)
     }
 
+    func testPublicationReceiptRejectsUnsupportedDaySchema() throws {
+        let existing = BearySyncTestHelpers.makeEntry(id: "existing", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-01": [existing]]))
+        XCTAssertTrue(BearyEntrySyncStore.localPublicationIdIsUnused(accountId: testAccountId, entryId: "new-id"))
+        XCTAssertFalse(BearyEntrySyncStore.localPublicationIdIsUnused(accountId: testAccountId, entryId: "existing"))
+        let day = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let bytes = try Data(contentsOf: day)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let future = try JSONSerialization.data(withJSONObject: object)
+        try future.writeAtomically(to: day)
+        XCTAssertFalse(BearyEntrySyncStore.localPublicationIdIsUnused(accountId: testAccountId, entryId: "new-id"))
+        XCTAssertNil(BearyEntrySyncStore.strictReceiptEntries(accountId: testAccountId, matching: ["existing"]))
+        XCTAssertEqual(try Data(contentsOf: day), future)
+    }
+
     func testStrictQuoteSourceNeverUsesVisibleBackupWhenPrimaryDamaged() throws {
         var source = BearySyncTestHelpers.makeEntry(id: "ref", createdAtMs: 1735689600000)
         source.content = "synthetic source"

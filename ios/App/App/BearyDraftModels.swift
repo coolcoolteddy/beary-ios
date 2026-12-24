@@ -155,7 +155,70 @@ struct BearyDraftVoiceItem: Codable {
     var transcriptInserted: Bool = false
 }
 
+/// Local proof of a proposed or acknowledged primary transaction. For a
+/// local publish this receipt is durable before the primary write. A retry
+/// may only finish sidecars of this exact draft, account and primary version;
+/// absent primary is ambiguous and never authorizes replay.
+struct BearyPublishReceipt: Codable, Equatable {
+    let entryId: String
+    let clientReq: String
+    let accountId: Int
+    let draftFingerprint: String?
+    let primaryFingerprint: String?
+    let createdAt: Int?
+    let updatedAt: Int?
+    let deviceOnly: Bool
+    let voiceKey: String?
+
+    init(entryId: String, clientReq: String, accountId: Int,
+         draftFingerprint: String?, expectedEntry: Entry?) {
+        self.entryId = entryId
+        self.clientReq = clientReq
+        self.accountId = accountId
+        self.draftFingerprint = draftFingerprint
+        primaryFingerprint = expectedEntry.map { BearyEntrySyncStore.contentFingerprint($0) }
+        createdAt = expectedEntry?.createdAt
+        updatedAt = expectedEntry?.updatedAt ?? expectedEntry?.createdAt
+        deviceOnly = expectedEntry?.isDeviceOnly ?? false
+        voiceKey = expectedEntry?.voiceKey
+    }
+
+    func permitsInitialLocalWrite(accountId: Int, clientReq: String, draftFingerprint: String?,
+                                  entry: Entry, existingRemainderIsClear: Bool) -> Bool {
+        guard entryId == clientReq, entry.id == entryId, existingRemainderIsClear else { return false }
+        return permitsSidecarRetry(accountId: accountId, clientReq: clientReq,
+            draftFingerprint: draftFingerprint, current: entry, resolvedId: entryId,
+            trashed: false, purged: false)
+    }
+
+    func permitsSidecarRetry(accountId: Int, clientReq: String, draftFingerprint: String?,
+                             current: Entry?, resolvedId: String, trashed: Bool, purged: Bool) -> Bool {
+        guard self.accountId == accountId, self.clientReq == clientReq,
+              let originalDraft = self.draftFingerprint, originalDraft == draftFingerprint,
+              let expected = primaryFingerprint, let createdAt, let updatedAt,
+              let current, current.id == resolvedId, current.isContentVisible,
+              !current.isPlaceholder, !trashed, !purged,
+              current.createdAt == createdAt,
+              (current.updatedAt ?? current.createdAt) == updatedAt,
+              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey else { return false }
+        return BearyEntrySyncStore.contentFingerprint(current) == expected
+    }
+}
+
 extension BearyDraft {
+    var publicationFingerprint: String? {
+        var copy = quoteReferenceOnly
+        copy.updatedAt = 0
+        copy.lastPublishFailure = nil
+        copy.sourcePublished = false
+        copy.committedReceipt = nil
+        copy.syncBaseUpdatedAt = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let bytes = try? encoder.encode(copy) else { return nil }
+        return BearyCrypto.sha256Hex(bytes)
+    }
+
     /// Quoted entries are live references, never owned draft media or text.
     /// Keep the legacy Codable fields for reading old stores and wire payloads.
     var quoteReferenceOnly: BearyDraft {
@@ -237,6 +300,7 @@ struct BearyDraft: Codable {
     /// 最近一次失败时原日记是否已公开（部分成功态）：只重试新篇的依据；
     /// 与 lastPublishFailure 同写同清，老草稿缺省 false。
     var sourcePublished: Bool = false
+    var committedReceipt: BearyPublishReceipt? = nil
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
     /// （草稿创建时取一次，之后编辑/发布都不改；老草稿缺本键时按 nil 解码，
     /// 发布时取设备时区作回落）。
