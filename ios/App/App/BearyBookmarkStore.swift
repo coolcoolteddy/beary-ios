@@ -30,8 +30,7 @@ enum BearyBookmarkStore {
     }
 
     static func isBookmarked(entryId: String, accountId: Int? = nil) -> Bool {
-        guard !entryId.isEmpty else { return false }
-        return bookmarks(accountId: accountId)[entryId] != nil
+        BearyBookmarkProjection.contains(entryId, in: bookmarks(accountId: accountId))
     }
 
     /// 切收藏态（已收藏则取消，未收藏则收藏），返回切后是否已收藏。
@@ -40,45 +39,88 @@ enum BearyBookmarkStore {
     @discardableResult
     static func toggle(entryId: String, accountId: Int? = nil) -> Bool {
         guard !entryId.isEmpty else { return false }
-        let bookmarked = BearyBookmarkSyncStore.toggle(entryId: entryId, accountId: accountId ?? Self.accountId)
-        BearyBroadcast.post(name: .bearyBookmarksChanged, object: nil)
-        return bookmarked
+        return BearyBookmarkSyncStore.toggle(entryId: entryId, accountId: accountId ?? Self.accountId)
+    }
+
+    static func currentOwner() -> BearyBookmarkProjection.Owner {
+        BearyBookmarkProjection.Owner(
+            accountId: accountId,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            authEpoch: BearyAPI.shared.authEpoch) // local-first: allow read-only local auth epoch; no request
+    }
+
+    /// Read a fresh immutable table, with no second cached bookmark truth.
+    static func currentProjection() -> BearyBookmarkProjection {
+        let owner = currentOwner()
+        return BearyBookmarkProjection(owner: owner, live: bookmarks(accountId: owner.accountId))
+    }
+
+    /// One UI observation adapter for all bookmark surfaces, including
+    /// identity changes and delayed notifications from the sync queue.
+    final class Observation {
+        private var tokens: [NSObjectProtocol] = []
+
+        init(_ onChange: @escaping (BearyBookmarkProjection) -> Void) {
+            for name in [BearyBookmarkSyncStore.bookmarksChangedName, .bearyUserDidChange] {
+                tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                    onChange(BearyBookmarkStore.currentProjection())
+                })
+            }
+        }
+
+        deinit {
+            for token in tokens { NotificationCenter.default.removeObserver(token) }
+        }
+    }
+
+    /// Local bookmark action shared by the menu and the detail marker.
+    /// Keep the existing seed-before-bookmark rule and never flip a stale
+    /// menu label into the opposite action.
+    static func perform(_ bookmarked: Bool, entry: Entry, owner: BearyBookmarkProjection.Owner,
+                        in viewController: UIViewController) {
+        guard let entryId = entry.id, !entryId.isEmpty, owner == currentOwner() else { return }
+        if bookmarked, !currentProjection().contains(entryId),
+           !BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: owner.accountId, entry: entry) {
+            BearyToast.show(in: viewController.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+            return
+        }
+        guard owner == currentOwner() else { return }
+        switch BearyBookmarkSyncStore.setBookmarked(
+            entryId: entryId, accountId: owner.accountId, bookmarked: bookmarked,
+            mayCommit: { owner == currentOwner() }) {
+        case .changed(let state):
+            BearyHaptics.selection()
+            BearyToast.show(in: viewController.view, message: NSLocalizedString(state ? "timeline.foot.bookmarked" : "timeline.foot.unbookmarked", comment: ""))
+        case .unchanged:
+            break
+        case .failed:
+            BearyToast.show(in: viewController.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+        }
     }
 
     /// 按收藏时间倒序的 entryId 列表（收藏列表用）。
     static func bookmarkedEntryIds(accountId: Int? = nil) -> [String] {
-        bookmarks(accountId: accountId)
-            .sorted { $0.value > $1.value }
-            .map { $0.key }
+        BearyBookmarkProjection.orderedEntryIds(in: bookmarks(accountId: accountId))
     }
 
     /// 三处 ••• 菜单共用的收藏项：标题按当前态取「收藏」／「取消收藏」，
     /// 图标书签空心／实心；点按切 store、按结果 toast。
     /// 着色：已收藏实心＋bookmarkGold（2026-11-21 Li 定收藏选中金），
     /// 未收藏空心＋ink 不着色（iconTintColor 传 nil，随行字色）。
-    static func menuAction(for entry: Entry, in viewController: UIViewController) -> BearyConfirmSheet.Action {
-        guard let entryId = entry.id, !entryId.isEmpty else {
+    static func menuAction(for entry: Entry, in viewController: UIViewController,
+                           expectedOwner: BearyBookmarkProjection.Owner? = nil) -> BearyConfirmSheet.Action {
+        let projection = currentProjection()
+        guard let entryId = entry.id, !entryId.isEmpty,
+              expectedOwner == nil || expectedOwner == projection.owner else {
             return BearyConfirmSheet.Action(title: NSLocalizedString("timeline.foot.bookmark", comment: ""), style: .default, isEnabled: false, iconName: "icon_bookmark")
         }
-        let bookmarked = isBookmarked(entryId: entryId)
+        let bookmarked = projection.contains(entryId)
         return BearyConfirmSheet.Action(
             title: NSLocalizedString(bookmarked ? "timeline.foot.unbookmark" : "timeline.foot.bookmark", comment: ""),
             style: .default,
             handler: { [weak viewController] in
                 guard let viewController = viewController else { return }
-                // MCP 止血：收藏强制先落本地——篇只在服务端库时先把
-                // 显示版落成本地副本再记收藏，收藏列表读本地才看
-                // 得到；落本地失败不记收藏、不谎报成功。取消收藏
-                // 不落副本。
-                if !bookmarked,
-                   !BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: accountId, entry: entry) {
-                    BearyToast.show(in: viewController.view, message: NSLocalizedString("composer.save_failed_retry", comment: ""))
-                    return
-                }
-                let nowBookmarked = toggle(entryId: entryId)
-                // 收藏切换 selection（Li 2026-12-13 22:26）：toggle 落地后才震。
-                BearyHaptics.selection()
-                BearyToast.show(in: viewController.view, message: NSLocalizedString(nowBookmarked ? "timeline.foot.bookmarked" : "timeline.foot.unbookmarked", comment: ""))
+                perform(!bookmarked, entry: entry, owner: projection.owner, in: viewController)
             },
             iconName: bookmarked ? "icon_bookmark_fill" : "icon_bookmark",
             iconTintColor: bookmarked ? BearyColors.bookmarkGold : nil

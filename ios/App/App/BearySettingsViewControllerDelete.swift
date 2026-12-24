@@ -331,9 +331,8 @@ extension BearySettingsViewController {
             failures += 1
         }
         let defaults = UserDefaults.standard
+        if !BearyBookmarkSyncStore.clearLocalBookmarkTables() { failures += 1 }
         for key in [
-            "beary.v2.bookmarks.-1",
-            "beary.v2.bookmarks.removed.-1",
             "beary.v2.profileAssets.-1",
             "beary.lastUsedBookId.-1",
         ] {
@@ -359,8 +358,6 @@ extension BearySettingsViewController {
         // 在 beary_entry_attachments_-1 目录内，上面已整删。
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix("beary.v2.profileAssets.-1.")
-            || key.hasPrefix("beary.v2.bookmarks.-1.")
-            || key.hasPrefix("beary.v2.bookmarks.removed.-1.")
             || key.hasPrefix("beary.v2.profileAssets.migratedComments.")
             || key.hasPrefix("beary.v2.profileAssets.commentMigratedEntries.") {
             defaults.removeObject(forKey: key)

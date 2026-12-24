@@ -219,12 +219,32 @@ extension BearyLANSync {
                 }
             }
         case Self.opSyncBookmarks:
+            // Capture request admission before decoding or waiting for a commit.
+            let admission = BearyBookmarkSyncStore.remoteAdmission()
+            let ownerId = SessionManager.shared.currentUser?.id
+            let ownerGeneration = SessionManager.shared.currentSessionGeneration
+            let ownerEpoch = BearyAPI.shared.authEpoch // local-first: allow read-only local auth epoch; no request
             guard let dicts = payload["bookmarks"] as? [[String: Any]],
                   let list = BearyLANJSON.decode(BearyBookmarkSyncList.self, from: ["bookmarks": dicts]) else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            peerServer.serveSyncBookmarks(list.bookmarks) { [weak self] result in
+            peerServer.serveSyncBookmarks(list.bookmarks, admission: admission, commitIfAuthorized: { [weak self, weak connection] commit in
+                guard let self, let connection else { return nil }
+                return self.transportLifetime.performIfActive {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    guard self.currentConnection === connection,
+                          let peerId = self.currentPeer?.peerDeviceId,
+                          self.pairingManager.pairedDevices(accountId: self.accountId)
+                            .contains(where: { $0.peerDeviceId == peerId }),
+                          SessionManager.shared.currentUser?.id == ownerId,
+                          SessionManager.shared.currentSessionGeneration == ownerGeneration,
+                          BearyAPI.shared.authEpoch == ownerEpoch // local-first: allow read-only local auth epoch; no request
+                    else { return .stale }
+                    return commit()
+                }
+            }) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let merged):

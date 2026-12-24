@@ -318,6 +318,8 @@ final class BearyTimelineCell: UITableViewCell {
     private let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
+    private weak var bookmarkTrailingSpacer: UIView?
+
     /// 评论条数（2026-12-22 Li 定）：足行右端官方 icon_comment＋「n 条评论」，
     /// 只露条数不露内容；无评论／暗格／上锁不进栈。点按整卡进详情看内容，
     /// 本组不单独接手势、不加说明文字。
@@ -896,6 +898,7 @@ final class BearyTimelineCell: UITableViewCell {
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
         bookmarkIconView.isHidden = true
+        bookmarkTrailingSpacer = nil
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
         titleLabel.accessibilityLabel = nil
@@ -1428,14 +1431,11 @@ final class BearyTimelineCell: UITableViewCell {
         }
         // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
         // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
-        let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false
-        bookmarkIconView.isHidden = !bookmarked
-        if bookmarked {
-            footStack.addArrangedSubview(bookmarkIconView)
-        }
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
+        bookmarkTrailingSpacer = spacer
+        refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
         // 评论条数：只认本地活评论计数（详情同源）；暗格／上锁连条数不露，
         // 无评论不进栈不占位。足行右端与回应 chip 分居两端。
         let commentCount = (entry.isContentVisible && !locked)
@@ -1456,6 +1456,30 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+    }
+
+    /// Reconcile just the marker, never rebuild or reload the diary card.
+    /// The spacer is the same insertion anchor used by configure, retaining
+    /// the existing response/song/marker order and reserved geometry.
+    func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
+        let bookmarked = projection.contains(currentEntry?.id)
+        let attached = bookmarkIconView.superview === footStack
+        if bookmarked {
+            guard let spacer = bookmarkTrailingSpacer,
+                  let index = footStack.arrangedSubviews.firstIndex(where: { $0 === spacer }) else { return }
+            if !attached {
+                bookmarkIconView.isHidden = false
+                footStack.insertArrangedSubview(bookmarkIconView, at: index)
+            } else {
+                bookmarkIconView.isHidden = false
+            }
+        } else {
+            bookmarkIconView.isHidden = true
+            if attached {
+                footStack.removeArrangedSubview(bookmarkIconView)
+                bookmarkIconView.removeFromSuperview()
+            }
+        }
     }
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，

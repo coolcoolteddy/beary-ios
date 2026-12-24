@@ -17,7 +17,15 @@ extension BearyEntrySync {
             abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
             return
         }
-        let local = BearyBookmarkSyncStore.syncRecords(accountId: accountId)
+        let admission = BearyBookmarkSyncStore.remoteAdmission()
+        guard let local = BearyBookmarkSyncStore.syncRecordsIfReadable(accountId: accountId) else {
+            abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: false)
+            return
+        }
+        guard BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission) else {
+            abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
+            return
+        }
         let purgeGenerationAtKick = self.purgeGeneration(forAccountId: accountId)
         transport.syncBookmarks(local) { [weak self] result in
             guard let self = self else { return }
@@ -44,9 +52,15 @@ extension BearyEntrySync {
                         BearyLog.debug(tag: "BearyEntrySync", "bookmark sync failed: %@", error.localizedDescription)
                         self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: false)
                     case .success(let remote):
-                        _ = BearyBookmarkSyncStore.applyRemote(remote, accountId: accountId)
-                        self.bookmarkSyncedAccountIdThisLaunch = accountId
-                        self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: true)
+                        switch BearyBookmarkSyncStore.mergeRemote(remote, accountId: accountId, admission: admission) {
+                        case .stale:
+                            self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
+                        case .failed:
+                            self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: false)
+                        case .changed, .unchanged:
+                            self.bookmarkSyncedAccountIdThisLaunch = accountId
+                            self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: true)
+                        }
                     }
                 }
             }

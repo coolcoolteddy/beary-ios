@@ -168,11 +168,18 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         completion(.success(()))
     }
 
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
-        lock.lock()
-        bookmarkRecords = BearyBookmarkSyncRecord.merge(local: bookmarkRecords, remote: records)
-        let merged = bookmarkRecords
-        lock.unlock()
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+        var merged: [BearyBookmarkSyncRecord] = []
+        let outcome = commitIfAuthorized {
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            self.bookmarkRecords = BearyBookmarkSyncRecord.merge(local: self.bookmarkRecords, remote: records)
+            merged = self.bookmarkRecords
+            return .changed
+        }
+        guard outcome == .changed else { completion(.failure(.network(URLError(.cancelled)))); return }
         completion(.success(merged))
     }
 
