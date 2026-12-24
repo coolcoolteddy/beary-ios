@@ -47,10 +47,13 @@ extension BearyProfileViewController {
     func renderStats(visible: [Entry]) {
         // 08：统计改后台算 + 按账号＋可见语料版本缓存（writingStatsAsync，
         // 与 wordprintAsync 同款口径）；同步 writingStats() 一字不动。
-        // 缓存命中时同步回调，本次渲染内回填、无闪烁；未命中时先藏卡（不留
-        // 空数字卡），后台算完回主线程一次性呈现。代次号丢弃过期回调。
+        // 缓存查询和指纹一起在后台跑；保留占位并一次性回填，代次号丢弃过期回调。
         statsRequest += 1
         let request = statsRequest
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = BearyAPI.shared.authEpoch // local-first: allow local authentication epoch read; no request
+        let generation = modulesGeneration
+        let profileId = modulesProfileId
         let accountKey = "profile:\(viewerUserIdValue ?? -1)"
         // 布局跳动批 14＋补修：有可见篇时统计卡恒占位——未命中不藏卡，旧数字
         // 原地保留、算完原地更新，不异步出现顶走下方模块。首帧无旧数字时
@@ -60,11 +63,6 @@ extension BearyProfileViewController {
         for label in [statsTotalValueLabel, statsCharsValueLabel, statsMonthValueLabel, statsStreakValueLabel, statsRhythmValueLabel] where label.text?.isEmpty ?? true {
             label.text = " "
         }
-        // 缓存命中时 completion 在本调用内同步执行（此时 renderModules 尚未
-        // 算容器显隐，容器复核须留给它）；未命中时 completion 在 renderStats
-        // 返回后才执行，容器显隐由回填侧复核。callReturned 即区分二者：
-        // 同步命中读到 false，异步回填读到 true。
-        var callReturned = false
         BearyProfilePersonalLogic.writingStatsAsync(
             accountKey: accountKey,
             entries: visible,
@@ -72,10 +70,24 @@ extension BearyProfileViewController {
             // 回顾口径：本月/连续/节奏按最新一篇时区（无日记用设备时区）。
             calendar: BearyProfilePersonalLogic.reviewCalendar(entries: visible)
         ) { [weak self] stats in
-            guard let self = self, self.statsRequest == request else { return }
-            self.applyWritingStats(stats, visible: visible, syncContainerVisibility: callReturned)
+            guard let self = self, self.statsRequest == request,
+                  self.modulesGeneration == generation, self.modulesProfileId == profileId,
+                  SessionManager.shared.currentSessionGeneration == sessionGeneration,
+                  BearyAPI.shared.authEpoch == authEpoch else { return } // local-first: allow local authentication epoch read; no request
+            self.applyWritingStats(stats, visible: visible, syncContainerVisibility: true)
         }
-        callReturned = true
+    }
+
+    /// A different principal or cleared store cannot reuse the old presentation.
+    func clearStatsForSourceChange() {
+        statsRequest += 1
+        cachedStatsSnapshot = nil
+        showingCachedStats = false
+        statsCard.isHidden = true
+        for label in [statsTotalValueLabel, statsCharsValueLabel, statsMonthValueLabel,
+                      statsStreakValueLabel, statsRhythmValueLabel] {
+            label.text = nil
+        }
     }
 
     /// 写作统计回填：填数（总篇数／总字数／本月篇数／当前连续／四周节奏）。

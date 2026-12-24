@@ -30,6 +30,7 @@ extension BearyProfileViewController {
 
     func applyStatsSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
         guard isOwnProfile else { return }
+        statsRequest += 1
         cachedStatsSnapshot = snap
         showingCachedStats = true
         lastBeijingDateRendered = snap.beijingDate
@@ -205,6 +206,7 @@ extension BearyProfileViewController {
     /// 模块语料按新账号重拉。
     @objc func handleProfileUserChanged() {
         guard isViewLoaded else { return }
+        clearStatsForSourceChange()
         // 切号即推模块语料代次，在途旧请求回包凭代次丢弃（见各回包守卫）；
         // 旧模块分页不再写回。
         modulesGeneration += 1
