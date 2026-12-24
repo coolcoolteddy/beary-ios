@@ -324,6 +324,8 @@
 		69E71930D99838C075DDD26B /* BearyEditProfileViewControllerTextField.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8959055AFA825502CA316B4 /* BearyEditProfileViewControllerTextField.swift */; };
 		B511484EFBB0FD7B264226AE /* BearyMantisCrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05C44E654CF84001B312F55B /* BearyMantisCrop.swift */; };
 		2A79C023905A6DE2078D5D28 /* BearyFeedbackViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 665D4F35E8824A24A86F9DB5 /* BearyFeedbackViewController.swift */; };
+		F67680000000000000000002 /* BearyFeedbackExportAuthority.swift in Sources */ = {isa = PBXBuildFile; fileRef = F67680000000000000000001 /* BearyFeedbackExportAuthority.swift */; };
+		F67680000000000000000003 /* BearyFeedbackExportAuthority.swift in Sources */ = {isa = PBXBuildFile; fileRef = F67680000000000000000001 /* BearyFeedbackExportAuthority.swift */; };
 		3DAF60FE15F9E3BACC3B3888 /* BearyHeatmapView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42F1499DF09E9A785DA963AE /* BearyHeatmapView.swift */; };
 		8A6182908EE349708B741606 /* BearyYearReviewFancyViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */; };
 		FF62ADD087E24DADB3698DC1 /* BearyAnnualReportViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */; };
@@ -1575,6 +1577,7 @@
 		A8959055AFA825502CA316B4 /* BearyEditProfileViewControllerTextField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditProfileViewControllerTextField.swift; sourceTree = "<group>"; };
 		05C44E654CF84001B312F55B /* BearyMantisCrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMantisCrop.swift; sourceTree = "<group>"; };
 		665D4F35E8824A24A86F9DB5 /* BearyFeedbackViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFeedbackViewController.swift; sourceTree = "<group>"; };
+		F67680000000000000000001 /* BearyFeedbackExportAuthority.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFeedbackExportAuthority.swift; sourceTree = "<group>"; };
 		42F1499DF09E9A785DA963AE /* BearyHeatmapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapView.swift; sourceTree = "<group>"; };
 		68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyYearReviewFancyViewController.swift; sourceTree = "<group>"; };
 		FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportViewController.swift; sourceTree = "<group>"; };
@@ -2728,6 +2731,7 @@
 				A8959055AFA825502CA316B4 /* BearyEditProfileViewControllerTextField.swift */,
 				05C44E654CF84001B312F55B /* BearyMantisCrop.swift */,
 				665D4F35E8824A24A86F9DB5 /* BearyFeedbackViewController.swift */,
+				F67680000000000000000001 /* BearyFeedbackExportAuthority.swift */,
 				42F1499DF09E9A785DA963AE /* BearyHeatmapView.swift */,
 				68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */,
 				FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */,
@@ -4702,6 +4706,7 @@
 				69E71930D99838C075DDD26B /* BearyEditProfileViewControllerTextField.swift in Sources */,
 				B511484EFBB0FD7B264226AE /* BearyMantisCrop.swift in Sources */,
 				2A79C023905A6DE2078D5D28 /* BearyFeedbackViewController.swift in Sources */,
+				F67680000000000000000002 /* BearyFeedbackExportAuthority.swift in Sources */,
 				3DAF60FE15F9E3BACC3B3888 /* BearyHeatmapView.swift in Sources */,
 				8A6182908EE349708B741606 /* BearyYearReviewFancyViewController.swift in Sources */,
 				FF62ADD087E24DADB3698DC1 /* BearyAnnualReportViewController.swift in Sources */,
@@ -4939,6 +4944,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
+				F67680000000000000000003 /* BearyFeedbackExportAuthority.swift in Sources */,
 				E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */,
 				E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */,
 				E25B00000000000000000005 /* BearyEditorIndentationTests.swift in Sources */,

@@ -172,6 +172,30 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         let fileName: String
     }
 
+    private typealias ExportAuthority = BearyFeedbackExportAuthority
+
+    private struct FeedbackSnapshot {
+        let body: String
+        let subjectPrefix: String
+        let attachments: [Attachment]
+        let attachmentGeneration: Int
+    }
+
+    private func currentFeedbackOwner() -> ExportAuthority.Owner {
+        ExportAuthority.Owner(accountId: SessionManager.shared.currentUser?.id,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            authEpoch: BearyAPI.shared.authEpoch) // local-first: allow read-only local auth epoch; no request
+    }
+
+    private var delivery = ExportAuthority()
+    private var renderedOrdinaryOutlet: ExportAuthority.Outlet?
+    private var presentedMailReceipt: ExportAuthority.Receipt?
+
+    private var deliveryPresenterAvailable: Bool {
+        viewIfLoaded?.window != nil && presentedViewController == nil
+            && !isBeingDismissed && !isMovingFromParent
+    }
+
     /// 预填（导入适配联系入口）：类型与正文开页即填好，用户补名字就能发。
     private let prefillText: String?
     private let prefillIsSuggestion: Bool
@@ -234,8 +258,6 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private var attachmentReading = false
     private var attachmentReadingTotal = 0
     private var attachmentReadingDone = 0
-    /// B6 暂缓的提交：提交点按时本批未就绪，读完后用刚就绪的这批附件继续提交。
-    private var pendingSubmitAfterAttachments = false
     /// 审计 N5 预算（Li 定 50MB）：本轮新选附件累计字节上限。超限项跳过不读／
     /// 不存，已选的不动；单视频 50MiB 上限（P2-26）不动，另行先查。
     private static let feedbackAttachmentBatchBudgetBytes = 50 * 1024 * 1024
@@ -245,10 +267,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// 回调内的代次检查仍作第二道防线。
     private var attachmentLoadProgresses: [(generation: Int, progress: Progress)] = []
     private let attachmentLoadLock = NSLock()
-    private var zipURL: URL?
+    private var zipReceipt: ExportAuthority.Receipt?
     private var zipReady = false
-    /// 反馈包文件清单（第 13 条）：生成时定格，分享 / 仅发送前预览明示。
-    private var zipManifest: [String] = []
     /// 审计反馈分享防重：zip 生成进行中标记与排队回调。ensureZip 已在途时
     /// 后续调用只排队、不另起生成任务，生成完成时按序回放同一结果。
     private var zipInFlight = false
@@ -281,9 +301,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         updateSubmitEnabled()
         refreshAttachUI()
-        // r24-#6：首次生成统一走 ensureZip，与分享/提交按需生成共享同一
+        // r24-#6：首次生成统一走 ensureZip，与显式诊断操作按需生成共享同一
         // 在途标记 zipInFlight；在途时点分享只排队，不另起重复生成。
-        // ensureZip 回调内已更新 zipURL / zipReady 与状态文案（含失败态），
+        // ensureZip 回调内已更新 zipReceipt / zipReady 与状态文案（含失败态），
         // 与此前直接调 generateZip 的终态一致。
         ensureZip { _ in }
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -739,20 +759,16 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// 第十轮审计 dsh II-3：提交钮下的动态一行，只说「这次会发生什么」。
-    /// 已配邮箱：目的地＋本次附件种类与数量（用户图片／视频 N 个＋就绪的
-    /// 日志包 1 个，与 presentMailComposer 实际组装的附件一致）＋还需在
-    /// 邮件里再按一次发送；附件数为 0 时不 claim 附件（日志包可能还在准备
-    /// 中），沿用旧文案只说目的地与再按一次发送。未配邮箱：只说复制
-    /// fallback 与不用发邮件，与 presentMailComposer 的复制分流一致。
-    /// 附件增减／日志包就绪或失效／回前台时刷新（见 refreshAttachUI、
-    /// ensureZip、cleanupZip、viewWillAppear）。
+    /// 普通反馈只描述用户选中的媒体；诊断包不随普通提交发送。
+    /// 收件人与系统分享是不同出口，提示与实际按钮保持一致。
     private func refreshSubmitHint() {
         // 密钥勿贴提示常驻提交钮下，三分支都带（恢复码已随
         // 云端加密去掉，提示改指 MCP 密钥等凭据）。
         let noRecoveryCode = NSLocalizedString("feedback.no_secret_hint", comment: "Feedback: never paste keys")
-        guard MFMailComposeViewController.canSendMail() else {
-            // 无邮件账号时主按钮改走系统分享（文字＋附件＋日志包一起
-            // 分享出去），按钮标题与提示同步说清，不再只复制文字丢附件。
+        let outlet = ExportAuthority.Outlet.ordinary(canSendMail: MFMailComposeViewController.canSendMail())
+        renderedOrdinaryOutlet = outlet
+        guard outlet == .feedbackMail else {
+            // 未配置邮件时，用户点的是系统分享，而不是固定收件人的邮件。
             submitButton.setTitle(NSLocalizedString("feedback.share_feedback", comment: ""), for: .normal)
             submitHintLabel.text = NSLocalizedString("feedback.hint_no_mail", comment: "") + "\n" + noRecoveryCode
             return
@@ -761,9 +777,6 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         var parts: [String] = []
         if !attachments.isEmpty {
             parts.append(NSString.localizedStringWithFormat(NSLocalizedString("feedback.media_count", comment: "") as NSString, attachments.count) as String)
-        }
-        if zipReady {
-            parts.append(NSLocalizedString("feedback.log_bundle_one", comment: ""))
         }
         guard !parts.isEmpty else {
             submitHintLabel.text = NSLocalizedString("feedback.hint_send", comment: "") + "\n" + noRecoveryCode
@@ -859,22 +872,14 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         })
     }
 
-    private func deviceInfoText() -> String {
-        return BearyFeedbackDeviceInfo.text()
-    }
-
     private func typePrefix() -> String {
         return typeSegmented.selectedSegmentIndex == 1 ? NSLocalizedString("feedback.subject_suggestion", comment: "") : NSLocalizedString("feedback.subject_problem", comment: "")
     }
 
-    private func submitBodyText() -> String {
-        let description = textView.text.trimmed
-        return description + NSLocalizedString("feedback.device_info_separator", comment: "") + deviceInfoText()
-    }
-
     // MARK: - zip 生成（进页时生成一次；分享 / 仅发送日志按需重生成）
 
-    private func generateZip(completion: @escaping (URL?, [String]) -> Void) {
+    private func generateZip(completion: @escaping (ExportAuthority.Receipt?) -> Void) {
+        let owner = currentFeedbackOwner()
         // 权益布尔在主线程定格；组装在后台只读篇数标记与本地诊断记录。
         let isPlus = BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser)
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -883,7 +888,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             let files = BearyFeedbackPackage.files(isPlus: isPlus)
             let manifest = files.map { $0.name }
             guard let zipData = BearyZipBuilder.build(files: files) else {
-                DispatchQueue.main.async { completion(nil, []) }
+                DispatchQueue.main.async { completion(nil) }
                 return
             }
             // 第七轮审计 04：每次生成用唯一文件名。固定名会被串行的下一次
@@ -893,51 +898,50 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             let url = BearyPaths.temporary.appendingPathComponent("beary-feedback-logs-\(UUID().uuidString).zip")
             do {
                 try zipData.writeAtomically(to: url)
+                let receipt = ExportAuthority.Receipt(owner: owner, url: url, manifest: manifest, data: zipData)
                 DispatchQueue.main.async { [weak self] in
-                    guard let self = self else {
+                    guard let self = self, self.currentFeedbackOwner() == owner else {
                         // 页面已在生成中途释放：本次生成的文件无人持有，立即
                         // 删掉，否则它会以孤儿形态留在 tmp（此前固定名 +
                         // zipURL 未保存正是孤儿来源；退页取消生成没有现成
                         // 取消句柄——打包是 utility 队列上一次同步 build，
                         // 完成后清理是等价的兜底）。
                         try? FileManager.default.removeItem(at: url)
+                        completion(nil)
                         return
                     }
-                    completion(url, manifest)
+                    completion(receipt)
                 }
             } catch {
-                DispatchQueue.main.async { completion(nil, []) }
+                DispatchQueue.main.async { completion(nil) }
             }
         }
     }
 
     /// 补缺 P3-34：tmp zip 清理（发送/分享完成与页面关闭时删；文件已删则 zipReady 视为失效，下次 ensureZip 重生成）。
-    private func cleanupZip() {
-        if let url = zipURL {
-            try? FileManager.default.removeItem(at: url)
+    private func cleanupZip(expected: ExportAuthority.Receipt? = nil) {
+        if let expected, zipReceipt != expected { return }
+        if let receipt = zipReceipt {
+            try? FileManager.default.removeItem(at: receipt.url)
         }
-        zipURL = nil
+        zipReceipt = nil
         zipReady = false
-        zipManifest = []
         refreshSubmitHint()
     }
 
-    /// 第七轮审计 04：换新 zip 时先删旧文件。首次生成与重生成都走
-    /// ensureZip、共用同一 zipInFlight 在途标记（见 r24-#6），两次生成
-    /// 不重叠；各写唯一文件名，旧文件不再被新文件覆盖，必须显式删掉，
-    /// 否则旧文件成孤儿。分享/邮件流程不受影响：分享面板打开期间
-    /// zipReady 为真、ensureZip 不重生成；邮件附件是读进内存的数据副本。
-    private func replaceZipURL(_ url: URL, manifest: [String]) {
-        if let old = zipURL, old != url {
-            try? FileManager.default.removeItem(at: old)
+    /// Every generated package has its own immutable receipt. Replacing a
+    /// package retires its previous staging URL, not an authorized share copy.
+    private func replaceZipReceipt(_ receipt: ExportAuthority.Receipt) {
+        if let old = zipReceipt, old.url != receipt.url {
+            try? FileManager.default.removeItem(at: old.url)
         }
-        zipURL = url
+        zipReceipt = receipt
         zipReady = true
-        zipManifest = manifest
     }
 
     private func ensureZip(completion: @escaping (Bool) -> Void) {
-        if zipReady, let url = zipURL, FileManager.default.fileExists(atPath: url.path) {
+        if zipReady, let receipt = zipReceipt, receipt.owner == currentFeedbackOwner(),
+           FileManager.default.fileExists(atPath: receipt.url.path) {
             completion(true)
             return
         }
@@ -949,11 +953,11 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         }
         zipInFlight = true
         pendingZipCompletions.append(completion)
-        generateZip { [weak self] url, manifest in
+        generateZip { [weak self] receipt in
             guard let self = self else { return }
             let ready: Bool
-            if let urlValue = url {
-                self.replaceZipURL(urlValue, manifest: manifest)
+            if let receipt {
+                self.replaceZipReceipt(receipt)
                 self.setStatusTextFaded(NSLocalizedString("feedback.data_ready", comment: ""))
                 BearyMotion.setHidden(false, on: self.statusBadge)
                 ready = true
@@ -965,7 +969,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                 ready = false
             }
             self.zipInFlight = false
-            // 日志包就绪／失败会改变动态提示里的附件数。
+            // The diagnostics status is independent of ordinary attachment scope.
             self.refreshSubmitHint()
             let pending = self.pendingZipCompletions
             self.pendingZipCompletions = []
@@ -1013,6 +1017,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             }
             return false
         }
+        // A close/edge-dismiss attempt revokes a pending outbound action
+        // before any async read can finish and present a system outlet.
+        delivery.reset()
+        setShareButtonsBusy(false)
         return true
     }
 
@@ -1023,6 +1031,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 第 19 轮审计 A3：该守卫与右滑共用（见 guardZipInFlightForExit）。
         guard guardZipInFlightForExit() else { return }
         guard hasFeedbackContent else {
+            delivery.reset()
             dismiss(animated: BearyMotion.animated(true))
             return
         }
@@ -1031,6 +1040,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         // 先关 sheet 再关反馈页，不叠层）。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("feedback.discard_title", comment: ""), message: nil, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("feedback.discard_action", comment: ""), style: .destructive, handler: { [weak self] in
+                self?.delivery.reset()
                 self?.dismiss(animated: BearyMotion.animated(true))
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.keep_editing", comment: ""), style: .cancel),
@@ -1046,6 +1056,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     @objc private func pickTapped() {
+        delivery.cancelOrdinaryFeedback()
         var config = PHPickerConfiguration()
         config.filter = .any(of: [.images, .videos])
         config.selectionLimit = 5
@@ -1062,8 +1073,8 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         cancelInFlightAttachmentLoads()
         attachmentGeneration += 1
         attachments = []
-        // B6：清除同时撤掉读取进度与暂缓的提交（本次提交不再继续）。
-        pendingSubmitAfterAttachments = false
+        // Clearing a selection revokes any pending ordinary feedback action.
+        delivery.cancelOrdinaryFeedback()
         if attachmentReading {
             hideAttachmentProgress()
         }
@@ -1077,63 +1088,57 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             BearyHaptics.rejectionWarning()
             return
         }
-        // B6：当前批次未就绪时暂缓生成邮件——先记下，等本批读完再用
-        // 刚就绪的这批附件继续提交，不带走上一批。
+        // Let the user see the actual completed selection before authorizing
+        // an export. A background completion must not initiate a send.
         if attachmentReading {
-            pendingSubmitAfterAttachments = true
             BearyToast.show(in: view, message: NSLocalizedString("feedback.attachments_reading_wait", comment: ""))
             return
         }
         proceedWithSubmit()
     }
 
-    /// B6 提交续行：正文、类别与附件在此刻定格为同一份提交数据（snapshot），
-    /// 之后再选附件、再读新批、再切分段，都不再影响这次邮件组装。
+    /// Freeze the visible form on the tap; ordinary feedback never adds
+    /// diagnostics, even if a package becomes ready during preparation.
     private func proceedWithSubmit() {
-        let description = textView.text.trimmed
-        guard !description.isEmpty else {
-            BearyToast.show(in: view, message: NSLocalizedString("feedback.description_required", comment: ""))
-            BearyHaptics.rejectionWarning()
+        guard deliveryPresenterAvailable, !attachmentReading else { return }
+        let body = textView.text.trimmed
+        guard !body.isEmpty else { return }
+        let canSendMail = MFMailComposeViewController.canSendMail()
+        guard ExportAuthority.Outlet.matchesRenderedOrdinary(renderedOrdinaryOutlet, canSendMail: canSendMail),
+              let outlet = renderedOrdinaryOutlet else {
+            // The visible button promised a different destination. Refresh
+            // it and wait for a new explicit tap, rather than switch routes.
+            delivery.cancelOrdinaryFeedback()
+            refreshSubmitHint()
             return
         }
-        let body = submitBodyText()
-        let subjectPrefix = typePrefix()
-        let batch = attachments
-        pendingMailKind = .submit
-        if zipReady {
-            // 113：双击提交守卫——zip 已就绪时直接弹撰写框，连点会叠 present；
-            // 审计登录杂项：与 shareTapped / logOnlyTapped 同口径，统一守卫
-            // view.window != nil 且 presentedViewController == nil。
-            guard view.window != nil, presentedViewController == nil else { return }
-            presentMailComposer(body: body, attachments: batch, subjectPrefix: subjectPrefix)
-        } else {
-            // 清理后二次提交先重生成（不直接判失败）；重生成失败才走无 zip 发送。
-            ensureZip { [weak self] ready in
-                guard let self = self else { return }
-                if ready {
-                    // 审计登录杂项：ensureZip 回调分支补 presented 守卫（此前无守卫，
-                    // 页面已不在窗口或已有面板时仍 present，可能撞车）。
-                    guard self.view.window != nil, self.presentedViewController == nil else { return }
-                    self.presentMailComposer(body: body, attachments: batch, subjectPrefix: subjectPrefix)
-                } else {
-                    // zip 缺失时发送仍可继续（不带 zip）：先 toast 明说，待 toast 可见
-                    // 后再弹出邮件撰写框，避免撰写框盖住 toast 导致说明不可见。
-                    BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_prepare_failed_excluded", comment: ""))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.1) { [weak self] in
-                        // 审计登录杂项：2.1 秒延迟分支补 view.window 守卫，与
-                        // shareTapped / logOnlyTapped 同口径（此前只守 presented）。
-                        guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
-                        self.presentMailComposer(body: body, attachments: batch, subjectPrefix: subjectPrefix)
-                    }
-                }
+        let snapshot = FeedbackSnapshot(body: body, subjectPrefix: typePrefix(),
+            attachments: attachments, attachmentGeneration: attachmentGeneration)
+        let ticket = delivery.begin(outlet: outlet, owner: currentFeedbackOwner())
+        if outlet == .feedbackMail {
+            guard MFMailComposeViewController.canSendMail(),
+                  delivery.consume(ticket, outlet: .feedbackMail, owner: currentFeedbackOwner(), receipt: nil) else {
+                delivery.cancel(ticket)
+                refreshSubmitHint()
+                return
             }
+            presentFeedbackComposer(snapshot)
+        } else {
+            presentNoMailShare(snapshot: snapshot, ticket: ticket)
         }
     }
 
-    /// 导出前预览清单（第 13 条）：明示包内文件与不含正文照片，
-    /// 且不承诺当场有系统诊断（隔天回递）。确认后才走分享 / 邮件。
-    private func confirmPackageExport(actionTitle: String, proceed: @escaping () -> Void) {
-        let fileLines = zipManifest.map { name -> String in
+    /// Confirm the manifest of precisely the package transported on the
+    /// originally chosen route. Cancel, dismiss or a replaced receipt cannot
+    /// transfer an approval to another package or channel.
+    private func confirmPackageExport(ticket: ExportAuthority.Ticket, receipt: ExportAuthority.Receipt,
+                                      actionTitle: String, sourceView: UIButton) {
+        guard deliveryPresenterAvailable, delivery.pending == ticket,
+              zipReceipt == receipt, receipt.owner == currentFeedbackOwner() else {
+            delivery.cancel(ticket)
+            return
+        }
+        let fileLines = receipt.manifest.map { name -> String in
             if name == BearyFeedbackPackage.metricKitFileName {
                 return NSLocalizedString("feedback.package_file_metrickit", comment: "")
             }
@@ -1142,77 +1147,118 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             }
             return NSLocalizedString("feedback.package_file_diagnostics", comment: "")
         }
-        let message = String(
-            format: NSLocalizedString("feedback.package_preview_message_format", comment: ""),
-            fileLines.joined(separator: "\n")
-        )
-        BearyConfirmSheet.show(
-            from: self,
-            title: NSLocalizedString("feedback.package_preview_title", comment: ""),
-            message: message,
-            actions: [
-                BearyConfirmSheet.Action(title: actionTitle, style: .default, handler: proceed),
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: { [weak self] in self?.pendingMailKind = .submit }),
-            ]
-        )
+        let message = String(format: NSLocalizedString("feedback.package_preview_message_format", comment: ""),
+            fileLines.joined(separator: "\n"))
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("feedback.package_preview_title", comment: ""),
+            message: message, actions: [
+            BearyConfirmSheet.Action(title: actionTitle, style: .default, handler: { [weak self] in
+                guard let self, self.deliveryPresenterAvailable, self.zipReceipt == receipt,
+                      self.delivery.confirm(ticket, receipt: receipt, owner: self.currentFeedbackOwner()) else {
+                    self?.delivery.cancel(ticket)
+                    return
+                }
+                self.prepareConfirmedDiagnostics(ticket: ticket, receipt: receipt, from: sourceView)
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel,
+                handler: { [weak self] in self?.delivery.cancel(ticket) }),
+        ], onDismissWithoutAction: { [weak self] in self?.delivery.cancel(ticket) })
     }
 
     @objc private func shareTapped() {
-        shareDiagnosticsZip(from: shareButton)
+        requestDiagnostics(outlet: .diagnosticsShare, from: shareButton)
     }
 
-    /// 分享反馈包：清单预览确认后系统分享 zip（只含诊断包，不含
-    /// 描述与图片）。「分享诊断日志」与「仅发送日志」无邮箱时共用，
-    /// 锚点走实际点按的按钮（iPad popover）。
-    private func shareDiagnosticsZip(from sourceView: UIButton) {
+    @objc private func logOnlyTapped() {
+        let outlet: ExportAuthority.Outlet = MFMailComposeViewController.canSendMail() ? .diagnosticsMail : .diagnosticsShare
+        requestDiagnostics(outlet: outlet, from: logOnlyButton)
+    }
+
+    private func requestDiagnostics(outlet: ExportAuthority.Outlet, from sourceView: UIButton) {
+        guard deliveryPresenterAvailable else { return }
+        let ticket = delivery.begin(outlet: outlet, owner: currentFeedbackOwner())
         setShareButtonsBusy(true)
         ensureZip { [weak self] ready in
-            guard let self = self else { return }
+            guard let self else { return }
             self.setShareButtonsBusy(false)
-            // 审计反馈分享防重：回调时页面已不在窗口或已有面板时不 present，
-            // 与 submitTapped 两处守卫同口径，防多窗口叠出。
-            guard self.view.window != nil, self.presentedViewController == nil else { return }
-            guard ready, let url = self.zipURL else {
+            guard self.delivery.pending == ticket else { return }
+            guard self.deliveryPresenterAvailable,
+                  ticket.owner == self.currentFeedbackOwner() else {
+                self.delivery.cancel(ticket)
+                return
+            }
+            guard ready, let receipt = self.zipReceipt, receipt.owner == ticket.owner else {
+                self.delivery.cancel(ticket)
                 BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_prepare_failed_retry", comment: ""))
                 self.playDenyShake(on: sourceView)
                 return
             }
-            self.confirmPackageExport(actionTitle: NSLocalizedString("feedback.share_diagnostics", comment: "")) { [weak self] in
-                guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
-                // 分享内容只含反馈包 zip 一个文件，不含描述与图片 / 视频。
-                let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                BearyShareSheet.present(sheet, from: self, sourceView: sourceView, sourceRect: sourceView.bounds) { [weak self] _, completed, _, _ in
-                    BearyAppLog.event(completed ? "feedback share completed" : "feedback share cancelled")
-                    self?.cleanupZip()
-                }
-            }
+            let actionTitle = outlet == .diagnosticsMail
+                ? NSLocalizedString("feedback.send_log_only", comment: "")
+                : NSLocalizedString("feedback.share_diagnostics", comment: "")
+            self.confirmPackageExport(ticket: ticket, receipt: receipt, actionTitle: actionTitle, sourceView: sourceView)
         }
     }
 
-    @objc private func logOnlyTapped() {
-        setShareButtonsBusy(true)
-        ensureZip { [weak self] ready in
-            guard let self = self else { return }
-            self.setShareButtonsBusy(false)
-            // 审计反馈分享防重：回调时页面已不在窗口或已有面板时不 present，
-            // 与 submitTapped 两处守卫同口径，防多窗口叠出。
-            guard self.view.window != nil, self.presentedViewController == nil else { return }
-            guard ready else {
-                BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_prepare_failed_retry", comment: ""))
-                BearyHaptics.rejectionWarning()
-                return
-            }
-            self.pendingMailKind = .logOnly
-            if MFMailComposeViewController.canSendMail() {
-                self.confirmPackageExport(actionTitle: NSLocalizedString("feedback.send_log_only", comment: "")) { [weak self] in
-                    guard let self = self, self.view.window != nil, self.presentedViewController == nil else { return }
-                    self.presentLogOnlyComposer()
+    private func prepareConfirmedDiagnostics(ticket: ExportAuthority.Ticket, receipt: ExportAuthority.Receipt,
+                                             from sourceView: UIButton) {
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let verified = (try? Data(contentsOf: receipt.url)).flatMap { receipt.verifies($0) ? $0 : nil }
+            var sharedFile: URL?
+            var shareDir: URL?
+            if ticket.outlet == .diagnosticsShare, let verified {
+                let dir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("beary-feedback-confirmed-\(UUID().uuidString)", isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+                    shareDir = dir
+                    let url = dir.appendingPathComponent("beary-feedback-logs.zip")
+                    try verified.write(to: url, options: .withoutOverwriting)
+                    guard receipt.verifies(try Data(contentsOf: url)) else { throw CocoaError(.fileWriteUnknown) }
+                    sharedFile = url
+                } catch {
+                    if let shareDir { try? FileManager.default.removeItem(at: shareDir) }
+                    shareDir = nil
                 }
-            } else {
-                // 没配邮箱：日志包已生成，改走系统分享送出（与分享
-                // 诊断日志同包同清单预览），不只弹 toast 让日志卡死。
-                self.pendingMailKind = .submit
-                self.shareDiagnosticsZip(from: self.logOnlyButton)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.delivery.pending == ticket,
+                      self.deliveryPresenterAvailable, self.zipReceipt == receipt,
+                      ticket.owner == self.currentFeedbackOwner() else {
+                    if let shareDir { try? FileManager.default.removeItem(at: shareDir) }
+                    self?.delivery.cancel(ticket)
+                    return
+                }
+                guard let verified, ticket.outlet == .diagnosticsMail || sharedFile != nil else {
+                    if let shareDir { try? FileManager.default.removeItem(at: shareDir) }
+                    self.delivery.cancel(ticket)
+                    self.cleanupZip(expected: receipt)
+                    BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_read_failed_retry", comment: ""))
+                    return
+                }
+                if ticket.outlet == .diagnosticsMail {
+                    guard MFMailComposeViewController.canSendMail(),
+                          self.delivery.consume(ticket, outlet: .diagnosticsMail,
+                              owner: self.currentFeedbackOwner(), receipt: receipt) else {
+                        self.delivery.cancel(ticket)
+                        self.refreshSubmitHint()
+                        BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_prepare_failed_retry", comment: ""))
+                        return
+                    }
+                    self.presentLogOnlyComposer(withZipData: verified, receipt: receipt)
+                } else if let sharedFile, let shareDir,
+                          self.delivery.consume(ticket, outlet: .diagnosticsShare,
+                              owner: self.currentFeedbackOwner(), receipt: receipt) {
+                    // Only the verified, isolated copy leaves this view.
+                    let sheet = UIActivityViewController(activityItems: [sharedFile], applicationActivities: nil)
+                    BearyShareSheet.present(sheet, from: self, sourceView: sourceView, sourceRect: sourceView.bounds) { [weak self] _, completed, _, _ in
+                        try? FileManager.default.removeItem(at: shareDir)
+                        BearyAppLog.event(completed ? "feedback share completed" : "feedback share cancelled")
+                        self?.cleanupZip(expected: receipt)
+                    }
+                } else {
+                    if let shareDir { try? FileManager.default.removeItem(at: shareDir) }
+                    self.delivery.cancel(ticket)
+                }
             }
         }
     }
@@ -1225,159 +1271,97 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     // MARK: - 邮件（系统 MFMailCompose；未配邮箱时按种类分流）
 
-    /// 邮件只带本次确认的附件：正文、类别与附件由调用方在提交时定格为同一份
-    /// 提交数据（body/subjectPrefix/batch），组装时不再读 live 状态（B6）。
-    private func presentMailComposer(body: String, attachments batch: [Attachment], subjectPrefix: String) {
-        // 审计登录杂项：入口统一守卫（本方法所有调用点此前各守各的，现入口
-        // 再拦一层：不在窗口或已有面板时不 present，防双击撞车）。
-        guard view.window != nil, presentedViewController == nil else { return }
-        guard MFMailComposeViewController.canSendMail() else {
-            // 无邮件账号：改走系统分享，正文、用户附件与日志包一起
-            // 分享出去（可存文件／发给其他 App），不只复制文字丢附件。
-            presentNoMailShare(body: body, attachments: batch)
-            return
-        }
-        // 静态性能修复：撰写器路径不再同步读 zip。zip 已就绪时先在后台读文件，
-        // 读完回主线程再组装撰写器；读失败则 toast 停留原页、不弹撰写器。
-        // zip 从未就绪的提交兜底路径（zipReady 为 false）仍按原口径直接发、不带 zip。
-        if zipReady, let url = zipURL {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let zipData = try? Data(contentsOf: url)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self = self else { return }
-                    guard self.view.window != nil, self.presentedViewController == nil else { return }
-                    guard let zipData = zipData else {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_read_failed_retry", comment: ""))
-                        BearyHaptics.rejectionWarning()
-                        BearyAppLog.event("feedback mail zip read failed")
-                        return
-                    }
-                    self.presentMailComposer(withZipData: zipData, body: body, attachments: batch, subjectPrefix: subjectPrefix)
-                }
-            }
-            return
-        }
-        presentMailComposer(withZipData: nil, body: body, attachments: batch, subjectPrefix: subjectPrefix)
-    }
-
-    /// 无邮件账号的分享退路：正文文本＋附件文件＋日志包一起进系统
-    /// 分享面板。附件是内存 Data，先落临时目录成文件再分享；落盘
-    /// 失败的附件跳过并在分享后 toast 明说，不静默丢。分享结束清理
-    /// 临时目录与日志包（与分享反馈包同口径）。
-    private func presentNoMailShare(body: String, attachments batch: [Attachment]) {
-        guard view.window != nil, presentedViewController == nil else { return }
-        let zipItem = (zipReady ? zipURL : nil)
-        // 附件落临时文件在后台跑（可达数十 MB，不卡主线程），
-        // 备好回主线程再弹分享面板；同名附件加序号前缀防覆盖。
+    /// System sharing contains exactly the frozen ordinary form. If a
+    /// selected attachment cannot be staged/read back, export nothing rather
+    /// than sharing a silently incomplete subset.
+    private func presentNoMailShare(snapshot: FeedbackSnapshot, ticket: ExportAuthority.Ticket) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var items: [Any] = [body]
-            var droppedCount = 0
+            var items: [Any] = [snapshot.body]
             var tempDir: URL?
-            if !batch.isEmpty {
+            var complete = true
+            if !snapshot.attachments.isEmpty {
                 let dir = FileManager.default.temporaryDirectory
                     .appendingPathComponent("beary-feedback-share-\(UUID().uuidString)", isDirectory: true)
-                if (try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)) != nil {
+                do {
+                    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
                     tempDir = dir
-                    for (index, attachment) in batch.enumerated() {
+                    for (index, attachment) in snapshot.attachments.enumerated() {
                         let name = (attachment.fileName as NSString).lastPathComponent
                         let url = dir.appendingPathComponent("\(index + 1)-\(name.isEmpty ? "attachment" : name)")
-                        if (try? attachment.data.write(to: url)) != nil {
-                            items.append(url)
-                        } else {
-                            droppedCount += 1
-                        }
+                        try attachment.data.write(to: url, options: .withoutOverwriting)
+                        guard try Data(contentsOf: url) == attachment.data else { throw CocoaError(.fileWriteUnknown) }
+                        items.append(url)
                     }
-                } else {
-                    droppedCount = batch.count
+                } catch {
+                    complete = false
                 }
             }
-            if let zipItem, FileManager.default.fileExists(atPath: zipItem.path) {
-                items.append(zipItem)
-            }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.view.window != nil, self.presentedViewController == nil else {
+                guard let self, self.delivery.pending == ticket, self.deliveryPresenterAvailable,
+                      self.attachmentGeneration == snapshot.attachmentGeneration,
+                      !self.attachmentReading, self.textView.text.trimmed == snapshot.body,
+                      self.typePrefix() == snapshot.subjectPrefix,
+                      ticket.owner == self.currentFeedbackOwner() else {
                     if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+                    self?.delivery.cancel(ticket)
+                    return
+                }
+                guard complete, !MFMailComposeViewController.canSendMail(),
+                      self.delivery.consume(ticket, outlet: .feedbackShare,
+                          owner: self.currentFeedbackOwner(), receipt: nil) else {
+                    if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+                    self.delivery.cancel(ticket)
+                    self.refreshSubmitHint()
+                    BearyToast.show(in: self.view, message: NSLocalizedString("feedback.prepare_failed", comment: ""))
                     return
                 }
                 BearyAppLog.event("feedback mail no account share fallback")
                 let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
                 BearyShareSheet.present(sheet, from: self, sourceView: self.submitButton, sourceRect: self.submitButton.bounds) { [weak self] _, completed, _, _ in
-                    if let tempDir {
-                        try? FileManager.default.removeItem(at: tempDir)
-                    }
-                    guard let self else { return }
-                    self.cleanupZip()
-                    if droppedCount > 0 {
-                        BearyToast.show(in: self.view, message: String(format: NSLocalizedString("feedback.share_attachments_dropped", comment: ""), droppedCount))
-                    } else if completed {
-                        BearyToast.show(in: self.view, message: NSLocalizedString("feedback.shared", comment: ""))
-                    }
+                    if let tempDir { try? FileManager.default.removeItem(at: tempDir) }
+                    guard let self, completed else { return }
+                    BearyToast.show(in: self.view, message: NSLocalizedString("feedback.shared", comment: ""))
                 }
             }
         }
     }
 
-    /// 组装并弹出反馈撰写器（须在主线程调用）。zipData 为 nil 表示不带日志包；
-    /// body/subjectPrefix/batch 为提交时定格的同一份数据，不读 live 正文、
-    /// 附件数组与类别分段（B6）。
-    private func presentMailComposer(withZipData zipData: Data?, body: String, attachments batch: [Attachment], subjectPrefix: String) {
+    private func presentFeedbackComposer(_ snapshot: FeedbackSnapshot) {
+        pendingMailKind = .submit
+        presentedMailReceipt = nil
         let composer = MFMailComposeViewController()
         composer.mailComposeDelegate = self
         composer.setToRecipients([Self.recipient])
-        composer.setSubject(String(format: NSLocalizedString("feedback.mail_subject_format", comment: ""), subjectPrefix))
-        composer.setMessageBody(body, isHTML: false)
-        if let zipData = zipData {
-            composer.addAttachmentData(zipData, mimeType: "application/zip", fileName: "beary-feedback-logs.zip")
-        }
-        for attachment in batch {
+        composer.setSubject(String(format: NSLocalizedString("feedback.mail_subject_format", comment: ""), snapshot.subjectPrefix))
+        composer.setMessageBody(snapshot.body, isHTML: false)
+        for attachment in snapshot.attachments {
             composer.addAttachmentData(attachment.data, mimeType: attachment.mimeType, fileName: attachment.fileName)
         }
         view.endEditing(true)
         present(composer, animated: BearyMotion.animated(true))
     }
 
-    private func presentLogOnlyComposer() {
-        // 与 presentMailComposer 同口径：zip 读文件移到后台，读失败 toast 停留原页。
-        guard let url = zipURL else {
-            presentLogOnlyComposer(withZipData: nil)
-            return
-        }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let zipData = try? Data(contentsOf: url)
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                guard self.view.window != nil, self.presentedViewController == nil else { return }
-                guard let zipData = zipData else {
-                    BearyToast.show(in: self.view, message: NSLocalizedString("feedback.log_read_failed_retry", comment: ""))
-                    BearyHaptics.rejectionWarning()
-                    BearyAppLog.event("feedback log mail zip read failed")
-                    return
-                }
-                self.presentLogOnlyComposer(withZipData: zipData)
-            }
-        }
-    }
-
-    /// 组装并弹出仅日志撰写器（须在主线程调用）。zipData 为 nil 表示不带日志包。
-    private func presentLogOnlyComposer(withZipData zipData: Data?) {
+    private func presentLogOnlyComposer(withZipData zipData: Data, receipt: ExportAuthority.Receipt) {
+        pendingMailKind = .logOnly
+        presentedMailReceipt = receipt
         let composer = MFMailComposeViewController()
         composer.mailComposeDelegate = self
         composer.setToRecipients([Self.recipient])
         composer.setSubject(NSLocalizedString("feedback.log_mail_subject", comment: ""))
         composer.setMessageBody(NSLocalizedString("feedback.log_mail_body", comment: ""), isHTML: false)
-        if let zipData = zipData {
-            composer.addAttachmentData(zipData, mimeType: "application/zip", fileName: "beary-feedback-logs.zip")
-        }
+        composer.addAttachmentData(zipData, mimeType: "application/zip", fileName: "beary-feedback-logs.zip")
         view.endEditing(true)
         present(composer, animated: BearyMotion.animated(true))
     }
 
     func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
         let kind = pendingMailKind
+        let receipt = presentedMailReceipt
+        presentedMailReceipt = nil
         controller.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             guard let self = self else { return }
-            // 邮件流程结束即删 tmp zip（撰写框持有的是附件数据副本，不读文件）。
-            self.cleanupZip()
+            // Only retire the diagnostic package actually used by this mail.
+            if let receipt { self.cleanupZip(expected: receipt) }
             let noun = kind == .logOnly ? NSLocalizedString("feedback.noun_log", comment: "") : NSLocalizedString("feedback.noun_feedback", comment: "")
             switch result {
             case .sent:
@@ -1411,6 +1395,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         cancelInFlightAttachmentLoads()
         // 审计反馈清除回填：本轮选择占一个新代次，旧轮在途读取即失效。
         attachmentGeneration += 1
+        delivery.cancelOrdinaryFeedback()
         let generation = attachmentGeneration
         // B6：选择器关闭即显读取进度（原位），每完成一项更新已读数。
         showAttachmentProgress(total: results.count)
@@ -1463,11 +1448,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
                         }
                         BearyToast.show(in: self.view, message: parts.joined(separator: NSLocalizedString("common.semicolon_separator", comment: "")))
                     }
-                    // B6：提交点按时本批未就绪，现已就绪——用刚定格的这批附件继续提交。
-                    if self.pendingSubmitAfterAttachments {
-                        self.pendingSubmitAfterAttachments = false
-                        self.proceedWithSubmit()
-                    }
+                    // The next explicit submit tap owns this now-visible selection.
                 }
                 return
             }
@@ -1606,6 +1587,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     // MARK: - UITextViewDelegate / 键盘
 
     func textViewDidChange(_ textView: UITextView) {
+        delivery.cancelOrdinaryFeedback()
         placeholderLabel.isHidden = !textView.text.isEmpty
         // 关内滚后固有高随内容变，显式失效确保容器同帧长高／回缩。
         textView.invalidateIntrinsicContentSize()
