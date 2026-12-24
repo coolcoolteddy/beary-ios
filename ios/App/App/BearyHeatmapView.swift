@@ -15,17 +15,33 @@ import UIKit
 /// 折线圆头；橙圈主副双层微抖。不是墨迹质感。
 /// 标题行右侧显示范围内篇数与最长连写；卡片 surface1 底、圆角 12、
 /// 标题 15 bold，与写作统计同款。点按按格归位打开时间线该日；
-/// 读屏整块一个元素、按月转子。
+/// 读屏卡片进入全屏；全屏按真实写作日逐个聚焦、按月转子。
 private final class BearyHeatmapCanvasView: UIView {
-    var onActivate: (() -> Void)?
+    var onActivate: (() -> Bool)?
     var onDraw: ((CGContext, CGRect) -> Void)?
     override func draw(_ rect: CGRect) {
         guard let context = UIGraphicsGetCurrentContext() else { return }
         onDraw?(context, rect)
     }
     override func accessibilityActivate() -> Bool {
-        onActivate?()
-        return true
+        onActivate?() ?? false
+    }
+}
+
+/// One stable accessibility element per actual writing day. It has no
+/// diary body or additional data source, just the rendered grid key.
+private final class BearyHeatmapDayAccessibilityElement: UIAccessibilityElement {
+    let dayKey: String
+    var onActivate: ((BearyHeatmapDayAccessibilityElement) -> Bool)?
+
+    init(dayKey: String, container: Any) {
+        self.dayKey = dayKey
+        super.init(accessibilityContainer: container)
+        accessibilityTraits = .button
+    }
+
+    override func accessibilityActivate() -> Bool {
+        onActivate?(self) ?? false
     }
 }
 
@@ -143,8 +159,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var todayYear = 0
     private var todayMonth = 0
     private var todayDay = 0
-    /// 转子当前所指月下标；未用转子时为 nil，摘要默认取当前月。
-    private var rotorIndex: Int?
+    /// Stable element identity by actual grid key; layout changes only move frames.
+    private var accessibilityDaysByKey: [String: BearyHeatmapDayAccessibilityElement] = [:]
+    private var orderedAccessibilityDays: [BearyHeatmapDayAccessibilityElement] = []
+    private lazy var monthRotor = makeMonthRotor()
     /// 入场连线描画进度（1＝画满）；只在模块入场时从 0 描一次。
     private var lineProgress: CGFloat = 1
     private var lineDisplayLink: CADisplayLink?
@@ -245,8 +263,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         canvas.isAccessibilityElement = true
         canvas.accessibilityTraits = .button
         canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
-        canvas.accessibilityCustomRotors = [makeMonthRotor()]
-        canvas.onActivate = { [weak self] in self?.openRotorMonthFirstWritingDay() }
+        canvas.onActivate = { [weak self] in
+            guard let self, !self.isFullscreen, !self.monthsList.isEmpty else { return false }
+            return self.presentFullscreen()
+        }
 
         titleLabel.numberOfLines = 0
         summaryLabel.numberOfLines = 0
@@ -393,7 +413,6 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         todayYear = today.year
         todayMonth = today.month
         todayDay = today.day
-        rotorIndex = nil
         monthFormatter = Self.makeDateFormatter(template: "MMM")
         allMonthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
         applyScopeState()
@@ -831,8 +850,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         presentFullscreen()
     }
 
-    private func presentFullscreen() {
-        guard !presentingFullscreen else { return }
+    @discardableResult
+    private func presentFullscreen() -> Bool {
+        guard !presentingFullscreen else { return false }
         presentingFullscreen = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.presentingFullscreen = false
@@ -843,10 +863,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 let full = BearyHeatmapFullscreenViewController(source: self)
                 full.modalPresentationStyle = .fullScreen
                 vc.present(full, animated: false)
-                return
+                return true
             }
             responder = next
         }
+        return false
     }
 
     /// 全屏副本：同数据同范围，点格回调先关全屏再跳当天。
@@ -889,9 +910,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             ? monthSummary(monthsList[0])
             : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
                      rangeTotal(), longestStreak()))
-        rotorIndex = nil
-        updateCanvasAccessibilityLabel()
         canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        rebuildCanvasAccessibility()
     }
 
     @objc private func canvasTapped(_ gesture: UITapGestureRecognizer) {
@@ -923,36 +943,121 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         let ref = monthsList[monthIndex]
-        guard day >= 1, day <= daysInMonth(ref), !isFuture(ref, day: day),
-              count(ref, day: day) > 0 else { return }
-        onSelectDay?(BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day))
+        if let key = writingDayKey(ref, day: day) { _ = openWritingDay(key) }
+    }
+
+    private func writingDayKey(_ ref: MonthRef, day: Int) -> String? {
+        guard (1...daysInMonth(ref)).contains(day), !isFuture(ref, day: day),
+              count(ref, day: day) > 0 else { return nil }
+        return BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+    }
+
+    @discardableResult
+    private func openWritingDay(_ key: String) -> Bool {
+        guard isFullscreen, let (year, month, day) = BearyBeijingDay.parseDayKey(key),
+              let ref = monthsList.first(where: { $0.year == year && $0.month == month }),
+              writingDayKey(ref, day: day) == key, let onSelectDay else { return false }
+        onSelectDay(key)
+        return true
     }
 
     private func makeMonthRotor() -> UIAccessibilityCustomRotor {
         UIAccessibilityCustomRotor(name: NSLocalizedString("profile.heatmap.month_rotor", comment: "")) { [weak self] predicate in
-            guard let self, !monthsList.isEmpty else { return nil }
-            let current = rotorIndex ?? (predicate.searchDirection == .next ? -1 : monthsList.count)
-            let target: Int
+            guard let self, self.isFullscreen, !self.orderedAccessibilityDays.isEmpty else { return nil }
+            let current = (predicate.currentItem.targetElement as? BearyHeatmapDayAccessibilityElement)
+                .flatMap { element in self.monthIndex(forDayKey: element.dayKey) }
+            let step: Int
             switch predicate.searchDirection {
-            case .next: target = current + 1
-            case .previous: target = current - 1
+            case .next: step = 1
+            case .previous: step = -1
             @unknown default: return nil
             }
-            guard monthsList.indices.contains(target) else { return nil }
-            rotorIndex = target
-            updateCanvasAccessibilityLabel()
-            return UIAccessibilityCustomRotorItemResult(targetElement: canvas, targetRange: nil)
+            var target = (current ?? (step == 1 ? -1 : self.monthsList.count)) + step
+            while self.monthsList.indices.contains(target) {
+                if let first = self.orderedAccessibilityDays.first(where: { self.monthIndex(forDayKey: $0.dayKey) == target }) {
+                    return UIAccessibilityCustomRotorItemResult(targetElement: first, targetRange: nil)
+                }
+                target += step
+            }
+            return nil
         }
     }
 
-    private func updateCanvasAccessibilityLabel() {
-        guard !monthsList.isEmpty else {
-            canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
-                + NSLocalizedString("profile.heatmap.no_entries_suffix", comment: "")
+    private func monthIndex(forDayKey key: String) -> Int? {
+        guard let (year, month, _) = BearyBeijingDay.parseDayKey(key) else { return nil }
+        return monthsList.firstIndex(where: { $0.year == year && $0.month == month })
+    }
+
+    private func rebuildCanvasAccessibility() {
+        if !isFullscreen || monthsList.isEmpty {
+            accessibilityDaysByKey = [:]
+            orderedAccessibilityDays = []
+            canvas.accessibilityElements = nil
+            canvas.accessibilityCustomRotors = nil
+            canvas.isAccessibilityElement = true
+            canvas.accessibilityTraits = isFullscreen || monthsList.isEmpty ? .staticText : .button
+            canvas.accessibilityLabel = monthsList.last.map { monthSummary($0) }
+                ?? (NSLocalizedString("profile.heatmap.title", comment: "")
+                    + NSLocalizedString("profile.heatmap.no_entries_suffix", comment: ""))
             return
         }
-        let index = rotorIndex ?? (monthsList.count - 1)
-        canvas.accessibilityLabel = monthSummary(monthsList[index])
+        var next: [BearyHeatmapDayAccessibilityElement] = []
+        var nextByKey: [String: BearyHeatmapDayAccessibilityElement] = [:]
+        for ref in monthsList {
+            for day in 1...daysInMonth(ref) {
+                guard let key = writingDayKey(ref, day: day) else { continue }
+                let element = accessibilityDaysByKey[key] ?? BearyHeatmapDayAccessibilityElement(dayKey: key, container: canvas)
+                // Use the named diary day, not a formatted absolute timestamp
+                // that might shift when the viewing timezone changes.
+                guard let date = BearyLocalizedDate.dateFromComponents(year: ref.year, month: ref.month, day: day, timeZone: BearyLocalizedDate.gmt8) else { continue }
+                let dayText = BearyLocalizedDate.yearMonthDayString(from: date, timeZone: BearyLocalizedDate.gmt8)
+                element.accessibilityLabel = String(format: NSLocalizedString("profile.heatmap.month_summary_format", comment: ""),
+                                                    dayText, countText(forCount: count(ref, day: day)))
+                // The existing projection includes responses only when allowed.
+                // Unknown keys remain unspoken, never leak a raw identifier.
+                element.accessibilityValue = dayEmoteKeys[key].flatMap { BearyText.moodNames[$0] }
+                element.accessibilityCustomRotors = [monthRotor]
+                element.onActivate = { [weak self] item in
+                    guard let self, self.accessibilityDaysByKey[item.dayKey] === item else { return false }
+                    return self.openWritingDay(item.dayKey)
+                }
+                next.append(element)
+                nextByKey[key] = element
+            }
+        }
+        let changed = next.map(\.dayKey) != orderedAccessibilityDays.map(\.dayKey)
+        accessibilityDaysByKey = nextByKey
+        orderedAccessibilityDays = next
+        canvas.isAccessibilityElement = next.isEmpty
+        canvas.accessibilityTraits = .staticText
+        canvas.accessibilityLabel = next.isEmpty ? monthsList.last.map { monthSummary($0) } : nil
+        canvas.accessibilityCustomRotors = next.isEmpty ? nil : [monthRotor]
+        if changed || (next.isEmpty && canvas.accessibilityElements != nil) {
+            canvas.accessibilityElements = next.isEmpty ? nil : next
+        }
+        updateAccessibilityDayFrames()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        updateAccessibilityDayFrames()
+    }
+
+    private func updateAccessibilityDayFrames() {
+        guard isFullscreen, !orderedAccessibilityDays.isEmpty,
+              canvas.bounds.width > 0, canvas.bounds.height > 0 else { return }
+        let geo = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
+        guard geo.pitchX > 0, geo.rowPitch > 0 else { return }
+        for element in orderedAccessibilityDays {
+            guard let monthIndex = monthIndex(forDayKey: element.dayKey),
+                  let (_, _, day) = BearyBeijingDay.parseDayKey(element.dayKey) else { continue }
+            let point = center(monthIndex: monthIndex, day: day, geo: geo)
+            // The custom grid draws in the same coordinates even with RTL;
+            // don't mirror the AX frames independently of the rendered dates.
+            let frame = CGRect(x: point.x - geo.pitchX / 2, y: point.y - geo.rowPitch / 2,
+                               width: geo.pitchX, height: geo.rowPitch).intersection(canvas.bounds)
+            element.accessibilityFrameInContainerSpace = frame
+        }
     }
 
     private func monthSummary(_ ref: MonthRef) -> String {
@@ -968,18 +1073,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             spokenMonth, countText(forCount: total))
     }
 
-    private func openRotorMonthFirstWritingDay() {
-        guard !monthsList.isEmpty else { return }
-        let ref = monthsList[rotorIndex ?? (monthsList.count - 1)]
-        for day in 1...daysInMonth(ref) where !isFuture(ref, day: day) {
-            if count(ref, day: day) > 0 {
-                onSelectDay?(BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day))
-                return
-            }
-        }
-        // 该月无日记：转子点按留在原地，不跳进空时间线。
-        return
-    }
+
 }
 
 
