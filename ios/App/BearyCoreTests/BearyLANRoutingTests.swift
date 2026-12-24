@@ -304,18 +304,18 @@ final class BearyLANRoutingTests: XCTestCase {
     /// 外腿汇报进组合态发布：草稿腿开始即同步中、失败即失败，
     /// 失败腿标题带草稿；旧 runId 迟到收尾不改登记。
     func testExtraLegReportPublishesCombinedState() {
-        SessionManager.shared.currentUser = nil
-        let sync = BearyEntrySync.shared
-        sync.queue.sync {}
-        let accountId = BearyGuestLANIdentity.accountId
-        sync.syncedAccountIdThisLaunch = accountId
-        sync.trashSyncedAccountIdThisLaunch = accountId
-        defer {
-            sync.syncedAccountIdThisLaunch = nil
-            sync.trashSyncedAccountIdThisLaunch = nil
-            sync.lastCombinedSyncState = .usingLocal
-            sync.reportLegCleared(.drafts, accountId: accountId)
-            sync.queue.sync {}
+        // Exercise the real reporting pipeline without shared guest runs,
+        // late singleton logout cleanup or other tests' sync legs. The
+        // guest-specific broadcast cases above still cover the -1 key.
+        let sync = BearyEntrySync()
+        let accountId = kickAccountId + 42
+        XCTAssertNotEqual(SessionManager.shared.currentUser?.id, accountId)
+        sync.queue.sync {
+            sync.syncedAccountIdThisLaunch = accountId
+            sync.trashSyncedAccountIdThisLaunch = accountId
+            sync.roadKindLock.lock()
+            sync.roadKindByAccount[accountId] = .iCloud
+            sync.roadKindLock.unlock()
         }
         let failed = expectation(description: "draft leg failure published")
         let observer = NotificationCenter.default.addObserver(
@@ -329,14 +329,26 @@ final class BearyLANRoutingTests: XCTestCase {
         }
         defer { NotificationCenter.default.removeObserver(observer) }
         sync.reportLegStarted(.drafts, accountId: accountId, runId: 424242, roadKind: .iCloud)
+        sync.queue.sync {
+            XCTAssertEqual(sync.lastCombinedSyncState, .syncing)
+            XCTAssertEqual(sync.extraLegSyncing[accountId], Set([.drafts]))
+        }
         sync.reportLegFinished(.drafts, accountId: accountId, runId: 424242, succeeded: false)
+        sync.queue.sync {
+            XCTAssertEqual(sync.lastCombinedSyncState, .failed)
+            XCTAssertEqual(sync.extraLegFailed[accountId], Set([.drafts]))
+            XCTAssertTrue(sync.extraLegSyncing[accountId]?.isEmpty == true)
+        }
         wait(for: [failed], timeout: 5)
         XCTAssertEqual(sync.publishedSyncStates[accountId], .failed)
         // iCloud 路的失败不进局域网页快照（2026-12-20 设置未完成误显）。
         XCTAssertEqual(sync.publishedLANFailedLegTitles[accountId] ?? [], [])
         // 旧轮次迟到成功不把失败改回去。
         sync.reportLegFinished(.drafts, accountId: accountId, runId: 424241, succeeded: true)
-        sync.queue.sync {}
+        sync.queue.sync {
+            XCTAssertEqual(sync.lastCombinedSyncState, .failed)
+            XCTAssertEqual(sync.extraLegFailed[accountId], Set([.drafts]))
+        }
         let drained = expectation(description: "main queue drained")
         DispatchQueue.main.async { drained.fulfill() }
         wait(for: [drained], timeout: 5)
