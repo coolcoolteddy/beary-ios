@@ -35,6 +35,204 @@ final class BearySyncEncryptionTransportTests: XCTestCase {
             logicalPath: logicalPath)
     }
 
+    func testOldEncryptedPhotoDoesNotMaskVerifiedAlternative() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plaintext = Data("synthetic-photo-payload".utf8)
+        let hash = BearyCrypto.sha256Hex(plaintext)
+        let path = "icloud/entry-synthetic/image0"
+        let encrypted = try seal(plaintext, logicalPath: path)
+        let bad = root.appendingPathComponent("legacy-ciphertext")
+        let good = root.appendingPathComponent("rescue-plaintext")
+        try encrypted.write(to: bad)
+        try plaintext.write(to: good)
+        XCTAssertEqual(BearyCloudKitSync.firstVerifiedMediaData(candidates: [bad, good], expectedHash: hash), plaintext)
+        XCTAssertNil(BearyCloudKitSync.firstVerifiedMediaData(candidates: [bad], expectedHash: hash))
+        XCTAssertEqual(try Data(contentsOf: bad), encrypted)
+    }
+
+    func testEncryptedPhotoRecoveryUsesExactRecordPathAndPreservesFailedSource() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plaintext = Data("synthetic-legacy-photo".utf8)
+        let hash = BearyCrypto.sha256Hex(plaintext)
+        let path = "icloud/entry-synthetic/image0"
+        let encrypted = try seal(plaintext, logicalPath: path)
+        let old = root.appendingPathComponent("legacy-ciphertext")
+        let dest = root.appendingPathComponent("persistent-media")
+        let installed = dest.appendingPathComponent(hash)
+        try encrypted.write(to: old)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try encrypted.write(to: installed)
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: "icloud/other/image0", remoteURL: nil,
+            candidates: [installed, old], destination: dest, authorized: { true }))
+        XCTAssertEqual(try Data(contentsOf: old), encrypted)
+        XCTAssertEqual(try Data(contentsOf: installed), encrypted)
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [installed, old], destination: dest, authorized: { false }))
+        XCTAssertEqual(try Data(contentsOf: installed), encrypted)
+        XCTAssertTrue(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [installed, old], destination: dest, authorized: { true }))
+        XCTAssertEqual(try Data(contentsOf: installed), plaintext)
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent("rescue").appendingPathComponent(hash)), encrypted)
+        XCTAssertEqual(try Data(contentsOf: old), encrypted)
+    }
+
+    func testExpiredAssetCanRecoverFromFreshVerifiedBytesButNotWrongVersion() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plaintext = Data("synthetic-expired-image".utf8)
+        let hash = BearyCrypto.sha256Hex(plaintext)
+        let path = "icloud/entry-synthetic/image0"
+        let local = root.appendingPathComponent("unreadable-legacy")
+        let expired = root.appendingPathComponent("expired-asset")
+        let fresh = root.appendingPathComponent("fresh-asset")
+        let dest = root.appendingPathComponent("persistent-media")
+        try Data("damaged".utf8).write(to: local)
+        let freshBytes = try seal(plaintext, logicalPath: path)
+        try freshBytes.write(to: fresh)
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: expired,
+            candidates: [local], destination: dest, authorized: { true }))
+        XCTAssertFalse(BearyCloudKitSync.permitsPhotoRecovery(expectedRecord: "entry-synthetic", expectedTag: "old",
+            actualRecord: "entry-synthetic", actualTag: "new", authorized: true))
+        XCTAssertFalse(BearyCloudKitSync.permitsPhotoRecovery(expectedRecord: "entry-synthetic", expectedTag: "old",
+            actualRecord: "entry-other", actualTag: "old", authorized: true))
+        XCTAssertFalse(BearyCloudKitSync.permitsPhotoRecovery(expectedRecord: "entry-synthetic", expectedTag: "old",
+            actualRecord: "entry-synthetic", actualTag: "old", authorized: false))
+        XCTAssertTrue(BearyCloudKitSync.permitsPhotoRecovery(expectedRecord: "entry-synthetic", expectedTag: "old",
+            actualRecord: "entry-synthetic", actualTag: "old", authorized: true))
+        XCTAssertTrue(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: fresh,
+            candidates: [local], destination: dest, authorized: { true }))
+        XCTAssertEqual(try Data(contentsOf: dest.appendingPathComponent(hash)), plaintext)
+        XCTAssertEqual(try Data(contentsOf: local), Data("damaged".utf8))
+        XCTAssertEqual(try Data(contentsOf: fresh), freshBytes)
+    }
+
+    func testPhotoRecoveryBudgetBacksOffExactVersion() {
+        var budget = BearyCloudKitSync.PhotoRecoveryBudget()
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertTrue(budget.reserve(recordName: "entry-synthetic", tag: "t1", now: now))
+        XCTAssertFalse(budget.reserve(recordName: "entry-synthetic", tag: "t1", now: now.addingTimeInterval(59)))
+        XCTAssertTrue(budget.reserve(recordName: "entry-synthetic", tag: "t2", now: now))
+        XCTAssertTrue(budget.reserve(recordName: "entry-synthetic", tag: "t1", now: now.addingTimeInterval(60)))
+    }
+
+    func testPhotoRecoveryBudgetRotatesPastFailedFirstFourAfterBackoff() {
+        var budget = BearyCloudKitSync.PhotoRecoveryBudget()
+        let names = ["entry-a", "entry-b", "entry-c", "entry-d", "entry-e"]
+        let now = Date(timeIntervalSince1970: 1000)
+        XCTAssertEqual(budget.orderedRecordNames(names), names)
+        for name in names.prefix(4) {
+            XCTAssertTrue(budget.reserve(recordName: name, tag: "one", now: now))
+        }
+        // The first four all failed and are eligible again after sixty
+        // seconds. The untouched fifth must still have the next turn.
+        let next = budget.orderedRecordNames(names)
+        XCTAssertEqual(next.first, "entry-e")
+        XCTAssertTrue(budget.reserve(recordName: next[0], tag: "one", now: now.addingTimeInterval(61)))
+        XCTAssertEqual(budget.orderedRecordNames(names).first, "entry-a")
+    }
+
+    func testPhotoRecoveryRejectsRevokedTerminalCommitAndOccupiedRescueSlot() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plaintext = Data("synthetic-authorized-photo".utf8)
+        let hash = BearyCrypto.sha256Hex(plaintext)
+        let path = "icloud/entry-synthetic/image0"
+        let encrypted = try seal(plaintext, logicalPath: path)
+        let dest = root.appendingPathComponent("persistent")
+        let rescue = root.appendingPathComponent("rescue")
+        let target = dest.appendingPathComponent(hash)
+        let rescueFile = rescue.appendingPathComponent(hash)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rescue, withIntermediateDirectories: true)
+        try encrypted.write(to: target)
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [target], destination: dest, rescueDirectory: rescue,
+            authorized: { true }, commitAuthorized: { _ in false }))
+        XCTAssertEqual(try Data(contentsOf: target), encrypted)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rescueFile.path))
+        let differentHistoricalBytes = Data("other-candidate".utf8)
+        try differentHistoricalBytes.write(to: rescueFile)
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [target], destination: dest, rescueDirectory: rescue, authorized: { true }))
+        XCTAssertEqual(try Data(contentsOf: target), encrypted)
+        XCTAssertEqual(try Data(contentsOf: rescueFile), differentHistoricalBytes)
+    }
+
+    func testPhotoMissIndexOnlyInvalidatesExactKnownSlotsAndRetainsFailures() {
+        var hints = BearyCloudKitSync.PhotoScanHints()
+        hints.replace(entryId: "a", hashes: ["photo-a", "shared"])
+        hints.replace(entryId: "b", hashes: ["photo-b", "shared"])
+        hints.replace(entryId: "c", hashes: ["unrelated"])
+        hints.markMiss(hash: "shared")
+        hints.markMiss(hash: "shared")
+        XCTAssertEqual(hints.takeDirty(entryId: "a"), ["shared"])
+        XCTAssertEqual(hints.takeDirty(entryId: "b"), ["shared"])
+        XCTAssertTrue(hints.takeDirty(entryId: "c").isEmpty)
+        hints.retainFailed(entryId: "a", hashes: ["shared"])
+        XCTAssertEqual(hints.takeDirty(entryId: "a"), ["shared"])
+        hints.markMiss(hash: "shared")
+        hints.replace(entryId: "a", hashes: ["photo-a"])
+        hints.remove(entryId: "b")
+        XCTAssertTrue(hints.takeDirty(entryId: "a").isEmpty)
+        XCTAssertTrue(hints.takeDirty(entryId: "b").isEmpty)
+    }
+
+    func testConsumedPhotoMissSurvivesSameTagRecordReplay() {
+        var hints = BearyCloudKitSync.PhotoScanHints()
+        hints.replace(entryId: "same-id", hashes: ["photo", "other"])
+        hints.markMiss(hash: "photo")
+        let claimed = hints.takeDirty(entryId: "same-id")
+        // The in-memory CKRecord is replaced while its server tag and
+        // image hashes stay identical. The stale scanner requeues its claim.
+        hints.replace(entryId: "same-id", hashes: ["photo", "other"])
+        hints.retainFailed(entryId: "same-id", hashes: claimed)
+        XCTAssertEqual(hints.takeDirty(entryId: "same-id"), ["photo"])
+        XCTAssertTrue(hints.takeDirty(entryId: "same-id").isEmpty)
+    }
+
+    func testPhotoReadySignalOnlyAfterActualAuthorizedInstall() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let plaintext = Data("synthetic-recovered-ready-signal".utf8)
+        let hash = BearyCrypto.sha256Hex(plaintext)
+        let path = "icloud/entry-synthetic/image0"
+        let encrypted = root.appendingPathComponent("old-ciphertext")
+        let dest = root.appendingPathComponent("persistent")
+        try seal(plaintext, logicalPath: path).write(to: encrypted)
+        var notices = 0
+        XCTAssertFalse(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [encrypted], destination: dest, authorized: { true }, commitAuthorized: { _ in false },
+            onInstalled: { notices += 1 }))
+        XCTAssertEqual(notices, 0)
+        XCTAssertTrue(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [encrypted], destination: dest, authorized: { true }, onInstalled: { notices += 1 }))
+        XCTAssertEqual(notices, 1)
+        XCTAssertTrue(BearyCloudKitSync.recoverMediaAsset(key: hash, logicalPath: path, remoteURL: nil,
+            candidates: [encrypted], destination: dest, authorized: { true }, onInstalled: { notices += 1 }))
+        XCTAssertEqual(notices, 1)
+    }
+
+    func testPhotoRetryRetainsTemporarilyInvisibleButDiscardsRevokedOrReusedSlot() {
+        XCTAssertEqual(BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: true,
+            ownerCurrent: true, eligible: false), .deferUntilVisible)
+        XCTAssertEqual(BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: true,
+            ownerCurrent: true, eligible: true), .deliver)
+        // Same URL configured again after nil has a new generation.
+        XCTAssertEqual(BearyCloudKitSync.photoRetryDisposition(sameRequest: false, tokenCurrent: true,
+            ownerCurrent: true, eligible: true), .discard)
+        XCTAssertEqual(BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: false,
+            ownerCurrent: true, eligible: false), .discard)
+        XCTAssertEqual(BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: true,
+            ownerCurrent: false, eligible: false), .discard)
+    }
+
     // MARK: - Container dual-read
 
     func testLegacyContainerDecryptsAndDualReadPassesPlaintext() throws {

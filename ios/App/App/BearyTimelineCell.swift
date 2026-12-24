@@ -1661,6 +1661,48 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 图片条当前位置（轮播页码＋横列偏移）：进详情时传给详情定页／定偏移，
     /// 共享转场源／目标同图同位才飞得起来；九宫格无位置、非本篇回 nil。
+    var hasRecoveredPhotoWaiting: Bool {
+        guard let entry = currentEntry, !entry.isFaceLocked, !entry.isArchived,
+              !thumbsScrollView.isHidden, window != nil else { return false }
+        return thumbImageViews.contains { $0.bearyHasVerifiedLocalPhotoWaiting }
+    }
+
+    /// Called only with the fresh ordinary local Entry from the existing
+    /// sync-complete refresh. Never renew an authorization for a locked or
+    /// archived diary, and never reconfigure/reload other rows.
+    func retryRecoveredNormalPhotos(entry: Entry, accountId: Int, revision: Int) {
+        guard let id = entry.id, currentEntry?.id == id, currentEntry?.updatedAt == entry.updatedAt,
+              !entry.isFaceLocked, !entry.isArchived, !entry.isSample,
+              currentEntry?.isFaceLocked == false, currentEntry?.isArchived == false,
+              !thumbsScrollView.isHidden, let window else { return }
+        let hashes = Set(entry.images ?? [])
+        for case let slot as BearyTimelineThumbImageView in thumbImageViews {
+            guard let button = slot.retryButton as? BearyFeedRetryButton,
+                  let url = button.retryURL,
+                  let hash = BearyCloudKitSync.contentHashKey(forImageURL: url), hashes.contains(hash),
+                  !slot.isHidden, slot.convert(slot.bounds, to: thumbsScrollView).intersects(thumbsScrollView.bounds),
+                  slot.convert(slot.bounds, to: window).intersects(window.bounds) else { continue }
+            let ownerIsCurrent = { [weak self, weak slot] () -> Bool in
+                guard let self, let slot,
+                      (SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId) == accountId,
+                      let current = self.currentEntry, current.id == id, current.updatedAt == entry.updatedAt,
+                      !current.isFaceLocked, !current.isArchived, !current.isSample,
+                      current.images?.contains(hash) == true,
+                      self.thumbImageViews.contains(where: { $0 === slot }) else { return false }
+                return true
+            }
+            slot.bearyRetryRecoveredLocalPhoto(url: url, width: slot.bounds.width * UIScreen.main.scale,
+                ownerIsCurrent: ownerIsCurrent) { [weak self, weak slot] in
+                guard let self, let slot, let window = self.window, ownerIsCurrent(),
+                      BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
+                      !self.thumbsScrollView.isHidden, !slot.isHidden,
+                      slot.convert(slot.bounds, to: self.thumbsScrollView).intersects(self.thumbsScrollView.bounds),
+                      slot.convert(slot.bounds, to: window).intersects(window.bounds) else { return false }
+                return true
+            }
+        }
+    }
+
     func imageStripPosition(entryId: String) -> (page: Int, offset: CGFloat)? {
         guard let entry = currentEntry, entry.id == entryId, inlineGridView.isHidden else { return nil }
         return (page: imageCarousel.isActive ? imageCarousel.currentPage : 0,

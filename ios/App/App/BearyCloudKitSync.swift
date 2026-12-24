@@ -158,6 +158,13 @@ enum BearyICloudAccountGate {
 
     static var isPending: Bool { pendingReason != nil }
 
+    static func withConfirmedAccountPhotoCommit(_ commit: () -> Bool) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard pending == nil else { return false }
+        return commit()
+    }
+
     /// 记待确认并通知弹窗层。重复检出也照常通知：弹窗层自己
     /// 防重弹（已弹出／本次前台已划掉不弹），关开关再重开时
     /// 靠这次通知把弹窗递回来，不等下次回前台。
@@ -165,10 +172,11 @@ enum BearyICloudAccountGate {
         // 换账号／删区：旧检查点（镜像＋token）属于旧账号／旧区，
         // 立刻清掉——用户选仅本地后日后重开也不许拿旧镜像冒充
         // 当前账号全集。首次同步无旧指纹，检查点按指纹校验自清。
+        // Revoke media publication immediately, before checkpoint I/O.
+        lock.withLock { pending = (reason, currentFingerprint) }
         if reason == .accountChanged || reason == .zoneDeleted {
             BearyCloudKitCheckpointStore.clear()
         }
-        lock.withLock { pending = (reason, currentFingerprint) }
         let hook = onGateNeeded
         DispatchQueue.main.async { hook?(reason) }
     }
@@ -424,7 +432,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             if UserDefaults.standard.object(forKey: enabledDefaultsKey) == nil { return true }
             return UserDefaults.standard.bool(forKey: enabledDefaultsKey)
         }
-        set { UserDefaults.standard.set(newValue, forKey: enabledDefaultsKey) }
+        set {
+            BearySyncRouter.withICloudEnabledMutation {
+                UserDefaults.standard.set(newValue, forKey: enabledDefaultsKey)
+            }
+        }
     }
 
     /// 系统 iCloud 账号是否可用（同步页说清「未开启」用，批3 6A）：
@@ -666,6 +678,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.outboxRestoredForEngine = false
             self.didPullOnce = false
             self.assetScannedTags = [:]
+            self.photoScanHintsLock.withLock { self.photoScanHints = PhotoScanHints() }
+            self.photoRecoveryBudget = PhotoRecoveryBudget()
             self.profileAssetScannedTag = nil
             self.securedAssetTags = [:]
             self.pendingStateSerialization = nil
@@ -798,12 +812,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private static func prepareMediaInstall(
-        from source: URL, hash: String, to destination: URL? = nil
+        from source: URL, hash: String, to destination: URL? = nil,
+        destinationAlreadyChecked: Bool = false
     ) -> MediaInstallPreparation? {
         let destDir = destination ?? mediaCacheDirectory()
         try? FileManager.ensureDirectory(at: destDir)
         let dest = destDir.appendingPathComponent(hash)
-        if verifyMediaFile(at: dest, expectedHash: hash) { return .alreadyGood }
+        if !destinationAlreadyChecked, verifyMediaFile(at: dest, expectedHash: hash) { return .alreadyGood }
         guard let sourceSize = mediaFileSize(of: source),
               verifyMediaFile(at: source, expectedHash: hash, expectedSize: sourceSize) else {
             return nil
@@ -858,23 +873,41 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let hash = source.lastPathComponent
         guard isContentHash(hash) else { return false }
         let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
-        if source.path == dest.path {
-            return verifyMediaFile(at: dest, expectedHash: hash)
-        }
+        if source.path == dest.path { return verifyMediaFile(at: dest, expectedHash: hash) }
         guard FileManager.default.fileExists(atPath: source.path) else {
             return verifyMediaFile(at: dest, expectedHash: hash)
         }
         let generation = currentMediaPurgeGeneration()
-        guard let preparation = prepareMediaInstall(from: source, hash: hash, to: destination) else {
-            return false
-        }
-        return mediaFileLock.withLock {
-            guard commitMediaInstall(preparation, hash: hash, to: destination, generation: generation) else {
+        guard let sourceStamp = recoveryDestinationStamp(at: source),
+              let destStamp = recoveryDestinationStamp(at: dest),
+              verifyMediaFile(at: source, expectedHash: hash) else { return false }
+        guard let preparation = prepareMediaInstall(from: source, hash: hash, to: destination) else { return false }
+        let rescueDir = destination?.appendingPathComponent("rescue", isDirectory: true) ?? mediaRescueDirectory()
+        let rescue = rescueDir.appendingPathComponent(hash)
+        // Use the recovery-preservation primitive for this older migration
+        // path too; it may run before the CloudKit photo recovery scan.
+        if case .temp = preparation {
+            do { try FileManager.ensureDirectory(at: rescueDir) }
+            catch {
+                if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
                 return false
             }
-            try? FileManager.default.removeItem(at: source)
+        }
+        let migrated = mediaFileLock.withLock { () -> Bool in
+            guard generation == mediaPurgeGeneration,
+                  recoveryDestinationStamp(at: dest) == destStamp else { return false }
+            if case .temp = preparation,
+               !preserveRecoveryDestination(at: dest, rescue: rescue) { return false }
+            guard commitMediaInstall(preparation, hash: hash, to: destination, generation: generation) else { return false }
+            // Delete only the same old, hash-verified inode; if it changed
+            // during staging, keep it even though the persistent image is good.
+            if recoveryDestinationStamp(at: source) == sourceStamp {
+                try? FileManager.default.removeItem(at: source)
+            }
             return true
         }
+        if !migrated, case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+        return migrated
     }
 
     /// 存量迁移：旧 Caches 两目录＋保全区的哈希文件逐个校验迁入
@@ -979,14 +1012,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         guard isContentHash(key) else { return nil }
         let url = mediaCacheDirectory().appendingPathComponent(key)
         if FileManager.default.fileExists(atPath: url.path) {
-            // 持久副本已损坏时旧副本还在：后台迁移会校验并替换
-            // 坏副本，读路径不阻塞等它（下次读即好）。
             for dir in [legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory()] {
                 let legacy = dir.appendingPathComponent(key)
                 if FileManager.default.fileExists(atPath: legacy.path) {
-                    DispatchQueue.global(qos: .utility).async {
-                        _ = migrateLegacyMediaFile(at: legacy)
-                    }
+                    scheduleLegacyMediaMigration(at: legacy)
                     break
                 }
             }
@@ -995,13 +1024,232 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         for dir in [legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory()] {
             let legacy = dir.appendingPathComponent(key)
             if FileManager.default.fileExists(atPath: legacy.path) {
-                DispatchQueue.global(qos: .utility).async {
-                    _ = migrateLegacyMediaFile(at: legacy)
-                }
+                scheduleLegacyMediaMigration(at: legacy)
                 return legacy
             }
         }
         return BearyProfileAssetsStore.persistentFileURL(forHash: key)
+    }
+
+    private static let migrationAttemptLock = NSLock()
+    private static let migrationAttemptTimes = NSCache<NSString, NSDate>()
+    private static func scheduleLegacyMediaMigration(at source: URL) {
+        let attemptKey = source.path as NSString
+        let shouldSchedule = migrationAttemptLock.withLock { () -> Bool in
+            migrationAttemptTimes.countLimit = 512
+            if let recent = migrationAttemptTimes.object(forKey: attemptKey),
+               Date().timeIntervalSince(recent as Date) < 60 { return false }
+            migrationAttemptTimes.setObject(Date() as NSDate, forKey: attemptKey)
+            return true
+        }
+        guard shouldSchedule else { return }
+        DispatchQueue.global(qos: .utility).async {
+            _ = migrateLegacyMediaFile(at: source)
+        }
+    }
+
+    private final class PhotoReadyStamp {
+        let mediaGeneration: Int
+        let authEpoch: Int
+        let iCloudEpoch: Int
+        init(mediaGeneration: Int, authEpoch: Int, iCloudEpoch: Int) {
+            self.mediaGeneration = mediaGeneration
+            self.authEpoch = authEpoch
+            self.iCloudEpoch = iCloudEpoch
+        }
+    }
+    private static let photoReadyStamps = NSCache<NSString, PhotoReadyStamp>()
+
+    private static func recordPhotoReady(key: String, generation: Int, authEpoch: Int, iCloudEpoch: Int) {
+        photoReadyStamps.countLimit = 1024
+        photoReadyStamps.setObject(PhotoReadyStamp(mediaGeneration: generation,
+            authEpoch: authEpoch, iCloudEpoch: iCloudEpoch), forKey: key as NSString)
+    }
+
+    /// Only consumed by existing sync-complete UI refresh; not an access
+    /// grant, fetch trigger or a guarantee that this slot still owns the hash.
+    static func isRecoveredPhotoReady(key: String) -> Bool {
+        guard let stamp = photoReadyStamps.object(forKey: key as NSString), mediaFileLock.try() else { return false }
+        let generation = mediaPurgeGeneration
+        mediaFileLock.unlock()
+        return stamp.mediaGeneration == generation && stamp.authEpoch == BearyAPI.shared.authEpoch
+            && stamp.iCloudEpoch == BearySyncRouter.iCloudEpoch
+    }
+
+    /// No new sync trigger. Feed a missed hash only to already existing
+    /// transports; a fresh transport scans records without any saved tags.
+    static func notePhotoCacheMiss(key: String) {
+        guard isContentHash(key) else { return }
+        BearySyncRouter.notePhotoCacheMiss(key: key)
+    }
+
+    /// Candidate order is not a readiness proof. An old encrypted or
+    /// damaged persistent file must not hide a good legacy/rescue copy.
+    private static func localMediaCandidates(forKey key: String) -> [URL] {
+        guard isContentHash(key) else { return [] }
+        var urls = [mediaCacheDirectory(), legacyMediaCacheDirectory(),
+                    legacyLANMediaDirectory(), mediaRescueDirectory()]
+            .map { $0.appendingPathComponent(key) }
+        if let asset = BearyProfileAssetsStore.persistentFileURL(forHash: key) {
+            urls.append(asset)
+        }
+        return urls
+    }
+
+    /// Read-only, background verification; never quarantine or remove a
+    /// candidate whose bytes cannot yet be recovered. Testable with isolated
+    /// directories, rather than the diary media store.
+    static func firstVerifiedMediaData(candidates: [URL], expectedHash: String) -> Data? {
+        guard isContentHash(expectedHash) else { return nil }
+        for candidate in candidates {
+            if let data = try? Data(contentsOf: candidate),
+               BearyCrypto.sha256Hex(data) == expectedHash.lowercased() {
+                return data
+            }
+        }
+        return nil
+    }
+
+    static func verifiedLocalMediaData(forImageURL url: URL) -> Data? {
+        guard let key = contentHashKey(forImageURL: url) else { return nil }
+        let generation = currentMediaPurgeGeneration()
+        let data = firstVerifiedMediaData(candidates: localMediaCandidates(forKey: key), expectedHash: key)
+        return generation == currentMediaPurgeGeneration() ? data : nil
+    }
+
+    private enum RecoveryDestinationStamp: Equatable {
+        case absent
+        case file(device: UInt64, inode: UInt64, bytes: Int64, modified: Date)
+    }
+
+    private static func recoveryDestinationStamp(at url: URL) -> RecoveryDestinationStamp? {
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular,
+                  let device = attrs[.systemNumber] as? NSNumber,
+                  let inode = attrs[.systemFileNumber] as? NSNumber,
+                  let size = attrs[.size] as? NSNumber,
+                  let modified = attrs[.modificationDate] as? Date else { return nil }
+            return .file(device: device.uint64Value, inode: inode.uint64Value,
+                         bytes: size.int64Value, modified: modified)
+        } catch let error as NSError {
+            guard error.domain == NSCocoaErrorDomain,
+                  error.code == NSFileNoSuchFileError || error.code == NSFileReadNoSuchFileError else { return nil }
+            return .absent
+        }
+    }
+
+    /// Existing recovery-rescue namespace is already covered by the same
+    /// hash's purge. A same-volume hard link preserves the exact old inode
+    /// before replacing it, without copying large bytes while holding locks.
+    /// If this slot contains a different historical file, retain both by
+    /// refusing the replacement rather than deleting or inventing an orphan.
+    private static func preserveRecoveryDestination(at target: URL, rescue: URL) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: target.path) else { return true }
+        guard target != rescue else { return false }
+        func sameInode() -> Bool {
+            guard let a = try? fm.attributesOfItem(atPath: target.path),
+                  let b = try? fm.attributesOfItem(atPath: rescue.path),
+                  let ai = a[.systemFileNumber] as? NSNumber,
+                  let bi = b[.systemFileNumber] as? NSNumber,
+                  let av = a[.systemNumber] as? NSNumber,
+                  let bv = b[.systemNumber] as? NSNumber else { return false }
+            return ai == bi && av == bv
+        }
+        if fm.fileExists(atPath: rescue.path) { return sameInode() }
+        do { try fm.linkItem(at: target, to: rescue) }
+        catch { return false }
+        return sameInode()
+    }
+
+    /// Use the existing authenticated legacy container path only when a
+    /// real CloudKit record supplies its exact logical path and plain hash.
+    /// Both local and remote sources are retained on failure. The caller's
+    /// media generation is captured before decryption, not after it.
+    static func recoverMediaAsset(key: String, logicalPath: String,
+                                  remoteURL: URL?, generation: Int? = nil, authEpoch: Int? = nil,
+                                  candidates suppliedCandidates: [URL]? = nil, destination: URL? = nil,
+                                  rescueDirectory suppliedRescueDirectory: URL? = nil,
+                                  authorized: () -> Bool,
+                                  commitAuthorized: (_ commit: () -> Bool) -> Bool = { $0() },
+                                  onInstalled: () -> Void = {}) -> Bool {
+        let generation = generation ?? currentMediaPurgeGeneration()
+        let authEpoch = authEpoch ?? BearyAPI.shared.authEpoch
+        guard isContentHash(key), authorized(), authEpoch == BearyAPI.shared.authEpoch,
+              generation == currentMediaPurgeGeneration() else { return false }
+        let candidates = suppliedCandidates ?? localMediaCandidates(forKey: key)
+        let persistent = (destination ?? mediaCacheDirectory()).appendingPathComponent(key)
+        // Test calls with an isolated destination also get an isolated rescue
+        // directory; production uses the existing media-rescue namespace.
+        let rescueDir = suppliedRescueDirectory ?? destination?.appendingPathComponent("rescue", isDirectory: true)
+            ?? mediaRescueDirectory()
+        let rescue = rescueDir.appendingPathComponent(key)
+        guard let destinationStamp = recoveryDestinationStamp(at: persistent) else { return false }
+        if verifyMediaFile(at: persistent, expectedHash: key) {
+            guard authorized() else { return false }
+            let accepted = mediaFileLock.withLock {
+                guard generation == mediaPurgeGeneration, authEpoch == BearyAPI.shared.authEpoch else { return false }
+                return commitAuthorized {
+                    recoveryDestinationStamp(at: persistent) == destinationStamp
+                }
+            }
+            return accepted
+        }
+        func installVerifiedSource(_ source: URL) -> Bool {
+            guard let preparation = prepareMediaInstall(from: source, hash: key, to: destination,
+                    destinationAlreadyChecked: true) else { return false }
+            do { try FileManager.ensureDirectory(at: rescueDir) }
+            catch {
+                if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+                return false
+            }
+            guard authorized() else {
+                if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+                return false
+            }
+            let installed = mediaFileLock.withLock { () -> Bool in
+                guard authEpoch == BearyAPI.shared.authEpoch else {
+                    if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+                    return false
+                }
+                guard generation == mediaPurgeGeneration else { return false }
+                return commitAuthorized {
+                    // Do not replace a destination that another correct
+                    // writer changed while the large SHA/copy was in flight.
+                    guard recoveryDestinationStamp(at: persistent) == destinationStamp else { return false }
+                    if case .temp = preparation,
+                       !preserveRecoveryDestination(at: persistent, rescue: rescue) { return false }
+                    return commitMediaInstall(preparation, hash: key, to: destination, generation: generation)
+                }
+            }
+            if !installed, case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+            if installed, case .temp = preparation { onInstalled() }
+            return installed
+        }
+        let sources = candidates + (remoteURL.map { [$0] } ?? [])
+        var encryptedSources: [URL] = []
+        for source in sources where FileManager.default.fileExists(atPath: source.path) {
+            guard authorized(), authEpoch == BearyAPI.shared.authEpoch,
+                  generation == currentMediaPurgeGeneration() else { return false }
+            if BearySyncEncryption.isEncryptedFile(at: source) {
+                encryptedSources.append(source)
+            } else if installVerifiedSource(source) {
+                // A validated cache/rescue copy now lives persistently too;
+                // retain the original rather than delete during recovery.
+                return true
+            }
+        }
+        for source in encryptedSources {
+            guard authorized(), authEpoch == BearyAPI.shared.authEpoch,
+                  generation == currentMediaPurgeGeneration() else { return false }
+            let plain = BearyPaths.temporary.appendingPathComponent("beary-enc-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: plain) }
+            guard (try? BearySyncEncryption.decryptFileIfEncrypted(at: source, to: plain,
+                        logicalPath: logicalPath)) != nil else { continue }
+            if installVerifiedSource(plain) { return true }
+        }
+        return false
     }
 
     static func localMediaData(forKey key: String) -> Data? {
@@ -1215,6 +1463,94 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 税（18 新主要 1）。指纹未变且上次资产齐全的记录跳过扫描；
     /// 资产装入失败不记指纹，下轮 pull 重试。stateLock 保护。
     private var assetScannedTags: [String: String] = [:]
+    private let photoScanHintsLock = NSLock()
+    private var photoScanHints = PhotoScanHints()
+
+    /// Small per-slot index, bounded by the live mirror. A miss marks only
+    /// records containing that exact hash. Pending misses coalesce in sets,
+    /// never evict an unresolved known record, and don't schedule any I/O.
+    struct PhotoScanHints {
+        private var hashesByEntry: [String: Set<String>] = [:]
+        private var entriesByHash: [String: Set<String>] = [:]
+        private var dirtyByEntry: [String: Set<String>] = [:]
+
+        mutating func replace(entryId: String, hashes: Set<String>) {
+            let old = hashesByEntry[entryId] ?? []
+            for hash in old.subtracting(hashes) {
+                entriesByHash[hash]?.remove(entryId)
+                if entriesByHash[hash]?.isEmpty == true { entriesByHash.removeValue(forKey: hash) }
+            }
+            for hash in hashes.subtracting(old) { entriesByHash[hash, default: []].insert(entryId) }
+            hashesByEntry[entryId] = hashes
+            dirtyByEntry[entryId]?.formIntersection(hashes)
+        }
+        mutating func remove(entryId: String) {
+            replace(entryId: entryId, hashes: [])
+            hashesByEntry.removeValue(forKey: entryId)
+            dirtyByEntry.removeValue(forKey: entryId)
+        }
+        mutating func markMiss(hash: String) {
+            for entryId in entriesByHash[hash] ?? [] { dirtyByEntry[entryId, default: []].insert(hash) }
+        }
+        mutating func takeDirty(entryId: String) -> Set<String> {
+            dirtyByEntry.removeValue(forKey: entryId) ?? []
+        }
+        mutating func retainFailed(entryId: String, hashes: Set<String>) {
+            let known = hashesByEntry[entryId] ?? []
+            dirtyByEntry[entryId, default: []].formUnion(hashes.intersection(known))
+        }
+    }
+
+    func noteScannedPhotoMiss(key: String) {
+        photoScanHintsLock.withLock { photoScanHints.markMiss(hash: key) }
+    }
+    private var photoRecoveryBudget = PhotoRecoveryBudget()
+
+    struct PhotoRecoveryBudget {
+        private struct Version: Hashable { let recordName: String; let tag: String }
+        private var attempts: [Version: Date] = [:]
+        private var lastAttemptedRecord: String?
+
+        func orderedRecordNames(_ names: [String]) -> [String] {
+            let sorted = names.sorted()
+            guard let lastAttemptedRecord else { return sorted }
+            return sorted.filter { $0 > lastAttemptedRecord } + sorted.filter { $0 <= lastAttemptedRecord }
+        }
+
+        mutating func reserve(recordName: String, tag: String, now: Date) -> Bool {
+            // Backoff only for the exact prior scanned version. Bound the
+            // table and never evict an unexpired failure to retry it sooner.
+            attempts = attempts.filter { now.timeIntervalSince($0.value) < 60 }
+            let key = Version(recordName: recordName, tag: tag)
+            guard attempts[key] == nil, attempts.count < 512 else { return false }
+            attempts[key] = now
+            lastAttemptedRecord = recordName
+            return true
+        }
+    }
+
+    static func permitsPhotoRecovery(expectedRecord: String, expectedTag: String,
+                                     actualRecord: String, actualTag: String?, authorized: Bool) -> Bool {
+        authorized && !expectedTag.isEmpty && expectedRecord == actualRecord && expectedTag == actualTag
+    }
+
+    enum PhotoRetryDisposition: Equatable { case discard, deferUntilVisible, deliver }
+
+    /// A temporary visibility/revision miss retains the original request;
+    /// reuse, revocation or a different owner must never recreate it.
+    static func photoRetryDisposition(sameRequest: Bool, tokenCurrent: Bool,
+                                      ownerCurrent: Bool, eligible: Bool) -> PhotoRetryDisposition {
+        guard sameRequest, tokenCurrent, ownerCurrent else { return .discard }
+        return eligible ? .deliver : .deferUntilVisible
+    }
+
+    private struct PhotoRecoveryRequest {
+        let entryId: String
+        let recordID: CKRecord.ID
+        let expectedRecord: CKRecord
+        let tag: String
+        let fields: [String: String] // exact image asset field -> expected plain hash
+    }
     private var profileAssetScannedTag: String?
     /// 附件／封面已落本机或暂存区的记录指纹（recordName ->
     /// recordChangeTag）：与 assetScannedTags 同口径，免得每轮
@@ -1682,7 +2018,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 只在 stateLock 内调用。
     private func removeMirrorRecordLocked(kind: String, id: String) {
         switch kind {
-        case "entry": mirror.removeValue(forKey: id)
+        case "entry":
+            mirror.removeValue(forKey: id)
+            assetScannedTags.removeValue(forKey: id)
+            photoScanHintsLock.withLock { photoScanHints.remove(entryId: id) }
         case "bookmark": bookmarkMirror.removeValue(forKey: id)
         case "setting": settingMirror.removeValue(forKey: id)
         case "draft": draftMirror.removeValue(forKey: id)
@@ -2100,6 +2439,47 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
+    /// Called only with the media lock already held. Try all existing
+    /// authority locks (never wait on a reversed order) and publish just the
+    /// prepared atomic rename. No decode, copy, network or callbacks here.
+    /// Entry/draft mirror records are immutable after insertion; writers
+    /// build separate outgoing copies, and delegate replacement takes stateLock.
+    private struct PhotoRecoveryCommitScope {
+        let engine: CKSyncEngine
+        let iCloudEpoch: Int
+        let authEpoch: Int
+        let authAccount: Int?
+    }
+
+    private func withPhotoRecoveryCommit(record: CKRecord, scope: PhotoRecoveryCommitScope,
+                                         commit: () -> Bool) -> Bool {
+        BearySyncRouter.withPhotoRecoveryEpoch(scope.iCloudEpoch) {
+            guard Self.isEnabled, stateLock.try() else { return false }
+            defer { stateLock.unlock() }
+            guard self.engine === scope.engine, _accountUsable,
+                  !pendingDeletes.contains(record.recordID), pendingSaves[record.recordID] == nil,
+                  let (kind, id) = mirrorKind(for: record.recordID) else { return false }
+            switch kind {
+            case "entry": guard mirror[id] === record else { return false }
+            case "draft": guard draftMirror[id] === record else { return false }
+            default: return false
+            }
+            return BearyICloudAccountGate.withConfirmedAccountPhotoCommit {
+                guard Self.deletingLock.try() else { return false }
+                defer { Self.deletingLock.unlock() }
+                guard !Self.deletingCloudData else { return false }
+                // authStateQueue is held exclusively for its tiny state
+                // getters/setters; they do not acquire media/state/epoch locks.
+                // No auth getter can be called recursively inside commit.
+                return BearyAPI.shared.authStateQueue.sync {
+                    guard BearyAPI.shared._authEpoch == scope.authEpoch,
+                          BearyAPI.shared._authAccountId == scope.authAccount else { return false }
+                    return commit()
+                }
+            }
+        }
+    }
+
     /// 拉一次（增量；首次为全量），镜像随 delegate 的
     /// .fetchedRecordZoneChanges 事件重建；返回时镜像即完整。
     /// 拉完把新到的 asset 文件拷进内容缓存（已存在即跳过）。
@@ -2136,6 +2516,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         defer { BearyPerf.end(interval) }
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { return }
+        let recoveryGeneration = Self.currentMediaPurgeGeneration()
+        let (recoveryAuthEpoch, recoveryAuthAccount) = BearyAPI.shared.authStateQueue.sync {
+            (BearyAPI.shared._authEpoch, BearyAPI.shared._authAccountId)
+        }
+        let recoveryICloudEpoch = BearySyncRouter.iCloudEpoch
         do {
             try await engine.fetchChanges()
         } catch {
@@ -2165,7 +2550,29 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // 资产落稳才推进检查点：日记／profile 字节进内容
         // 缓存，附件／封面字节进暂存区；任一没落稳本轮不推
         // token，下轮 pull 重试（镜像在内存照常可用）。
-        if secureMirrorAssets() {
+        let recoveryAuthorized = {
+            self.isAvailable && self.stateLock.withLock { self.engine === engine }
+                && recoveryAuthEpoch == BearyAPI.shared.authEpoch
+                && recoveryICloudEpoch == BearySyncRouter.iCloudEpoch
+                && recoveryGeneration == Self.currentMediaPurgeGeneration()
+        }
+        let commitScope = PhotoRecoveryCommitScope(engine: engine, iCloudEpoch: recoveryICloudEpoch,
+                                                   authEpoch: recoveryAuthEpoch, authAccount: recoveryAuthAccount)
+        guard recoveryAuthorized() else { throw CancellationError() }
+        var recoveries: [PhotoRecoveryRequest] = []
+        var secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
+                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
+        if !secured, recoveryAuthorized(), !recoveries.isEmpty,
+           await recoverExpiredPhotoAssets(recoveries, generation: recoveryGeneration,
+                                             authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
+                                             authorized: recoveryAuthorized, commitScope: commitScope) {
+            // Re-evaluate the original snapshot with verified local bytes;
+            // no metadata or engine/token replacement by a targeted fetch.
+            recoveries.removeAll()
+            secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
+                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
+        }
+        if secured, recoveryAuthorized() {
             stateLock.withLock { assetsSecured = true }
             commitCheckpointIfReady()
         } else {
@@ -2181,27 +2588,74 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// asset 字段的算落稳（云端无字节可丢，缺字节靠回填腿
     /// 从有字节的设备补推新版）；asset 在但文件读不到、或
     /// 记录解不出（毒丸）算没落稳，检查点停在旧处全量兜底。
-    private func secureMirrorAssets() -> Bool {
+    private func secureMirrorAssets(generation: Int, authEpoch: Int, iCloudEpoch: Int,
+                                    authorized: () -> Bool,
+                                    commitScope: PhotoRecoveryCommitScope,
+                                    photoRecoveries: inout [PhotoRecoveryRequest]) -> Bool {
         var complete = true
         let records = stateLock.withLock { Array(mirror.values) }
         for record in records {
-            // 指纹未变且资产已齐：跳过解码＋stat（见 assetScannedTags）。
+            guard authorized() else { return false }
             let tag = record.recordChangeTag ?? ""
-            if let entryId = entryId(from: record.recordID),
-               stateLock.withLock({ assetScannedTags[entryId] }) == tag {
-                continue
+            guard let entryId = entryId(from: record.recordID) else { complete = false; continue }
+            let claimed = stateLock.withLock { () -> (String?, Set<String>)? in
+                guard mirror[entryId] === record else { return nil }
+                return (assetScannedTags[entryId], photoScanHintsLock.withLock {
+                    photoScanHints.takeDirty(entryId: entryId)
+                })
             }
-            // 坏记录的整轮失败／隔离判定在 mirrorEntries() 一处
-            // 做；这里解不出即资产落稳无从判定，检查点不推进。
+            guard let (priorTag, dirty) = claimed else { complete = false; continue }
+            let onlyPhotos: Set<String>? = priorTag == tag && !tag.isEmpty ? dirty : nil
+            if onlyPhotos?.isEmpty == true { continue }
             guard let entry = BearyCloudKitRecord.entry(from: record) else {
+                photoScanHintsLock.withLock { photoScanHints.retainFailed(entryId: entryId, hashes: dirty) }
                 complete = false
                 continue
             }
-            if cacheAssets(for: entry, record: record),
-               let entryId = entryId(from: record.recordID) {
-                stateLock.withLock { assetScannedTags[entryId] = tag }
-            } else {
+            let hashes = Set((entry.images ?? []).prefix(12).filter(Self.isContentHash))
+            let indexed = stateLock.withLock { () -> Bool in
+                guard mirror[entryId] === record else {
+                    if mirror[entryId]?.recordChangeTag == tag {
+                        photoScanHintsLock.withLock { photoScanHints.retainFailed(entryId: entryId, hashes: dirty) }
+                    }
+                    return false
+                }
+                photoScanHintsLock.withLock { photoScanHints.replace(entryId: entryId, hashes: hashes) }
+                return true
+            }
+            guard indexed else { complete = false; continue }
+            var missingPhotoFields: [String: String] = [:]
+            var otherMediaComplete = true
+            let cached = cacheAssets(for: entry, record: record, generation: generation,
+                                     authEpoch: authEpoch, iCloudEpoch: iCloudEpoch, authorized: authorized,
+                                     commitAuthorized: { self.withPhotoRecoveryCommit(record: record, scope: commitScope, commit: $0) },
+                                     onlyPhotoHashes: onlyPhotos, missingPhotoFields: &missingPhotoFields,
+                                     otherMediaComplete: &otherMediaComplete)
+            let accepted = stateLock.withLock { () -> Bool in
+                guard mirror[entryId] === record else {
+                    if mirror[entryId]?.recordChangeTag == tag {
+                        photoScanHintsLock.withLock {
+                            photoScanHints.retainFailed(entryId: entryId, hashes: dirty.union(missingPhotoFields.values))
+                        }
+                    }
+                    return false
+                }
+                // Keep the successfully scanned non-photo assets. Only
+                // unresolved photo slots retry on the next ordinary pull.
+                if otherMediaComplete, !tag.isEmpty { assetScannedTags[entryId] = tag }
+                else { assetScannedTags.removeValue(forKey: entryId) }
+                photoScanHintsLock.withLock {
+                    photoScanHints.retainFailed(entryId: entryId, hashes: Set(missingPhotoFields.values))
+                }
+                return true
+            }
+            guard accepted else { complete = false; continue }
+            if !cached {
                 complete = false
+                if !tag.isEmpty, !missingPhotoFields.isEmpty {
+                    photoRecoveries.append(PhotoRecoveryRequest(entryId: entryId,
+                        recordID: record.recordID, expectedRecord: record, tag: tag, fields: missingPhotoFields))
+                }
             }
         }
         if let profileRecord = stateLock.withLock({ profileAssetsMirror }),
@@ -2240,31 +2694,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                     recordComplete = false
                     continue
                 }
-                if Self.localMediaFileURL(forKey: hash) != nil { continue }
-                guard let fileURL = asset.fileURL,
-                      FileManager.default.fileExists(atPath: fileURL.path)
-                else {
-                    recordComplete = false
-                    continue
-                }
-                if BearySyncEncryption.isEncryptedFile(at: fileURL) {
-                    let plainURL = BearyPaths.temporary
-                        .appendingPathComponent("beary-enc-\(UUID().uuidString)")
-                    defer { try? FileManager.default.removeItem(at: plainURL) }
-                    let logicalPath = "icloud/\(record.recordID.recordName)/mediaAssets/\(hash)"
-                    guard (try? BearySyncEncryption.decryptFileIfEncrypted(
-                        at: fileURL, to: plainURL,
-                        logicalPath: logicalPath)) != nil else {
-                        recordComplete = false
-                        continue
-                    }
-                    _ = Self.installMediaFile(
-                        from: plainURL, expectedHash: hash)
-                } else {
-                    _ = Self.installMediaFile(
-                        from: fileURL, expectedHash: hash)
-                }
-                if Self.localMediaFileURL(forKey: hash) == nil {
+                let logicalPath = "icloud/\(record.recordID.recordName)/mediaAssets/\(hash)"
+                if !Self.recoverMediaAsset(key: hash, logicalPath: logicalPath,
+                    remoteURL: asset.fileURL, generation: generation, authEpoch: authEpoch,
+                    authorized: authorized, commitAuthorized: { self.withPhotoRecoveryCommit(record: record, scope: commitScope, commit: $0) }) {
                     recordComplete = false
                 }
             }
@@ -2567,46 +3000,106 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         return complete
     }
 
+    /// A checkpoint's archived CKAsset URL can expire even though its
+    /// record/tag has not changed. Fetch only the failed known photo slots
+    /// through the already authorized private CloudKit route. This is not a
+    /// metadata pull, and never advances or resets the sync token.
+    private func recoverExpiredPhotoAssets(_ requests: [PhotoRecoveryRequest],
+                                           generation: Int, authEpoch: Int, iCloudEpoch: Int,
+                                           authorized: () -> Bool,
+                                           commitScope: PhotoRecoveryCommitScope) async -> Bool {
+        var recoveredAny = false
+        var remaining = 4
+        let byName = Dictionary(requests.map { ($0.recordID.recordName, $0) },
+                                uniquingKeysWith: { first, _ in first })
+        let order = stateLock.withLock { photoRecoveryBudget.orderedRecordNames(Array(byName.keys)) }
+        for name in order {
+            guard remaining > 0, authorized() else { break }
+            guard let request = byName[name] else { continue }
+            func currentRecordStillMatches() -> Bool {
+                guard authorized(),
+                      let current = stateLock.withLock({ mirror[request.entryId] }),
+                      current === request.expectedRecord,
+                      current.recordID == request.recordID,
+                      current.recordChangeTag == request.tag,
+                      let entry = BearyCloudKitRecord.entry(from: current),
+                      let images = entry.images else { return false }
+                return request.fields.allSatisfy { field, hash in
+                    guard let index = Int(field.dropFirst("image".count)),
+                          field.hasPrefix("image"), images.indices.contains(index) else { return false }
+                    return images[index] == hash
+                }
+            }
+            guard currentRecordStillMatches(), stateLock.withLock({
+                photoRecoveryBudget.reserve(recordName: request.recordID.recordName, tag: request.tag, now: Date())
+            }) else { continue }
+            remaining -= 1
+            guard currentRecordStillMatches() else { break }
+            do {
+                let database = CKContainer(identifier: Self.containerIdentifier).privateCloudDatabase
+                let result = try await database.records(for: [request.recordID], desiredKeys: Array(request.fields.keys))
+                guard currentRecordStillMatches(),
+                      let returned = try result[request.recordID]?.get(),
+                      returned.recordID == request.recordID,
+                      Self.permitsPhotoRecovery(expectedRecord: request.recordID.recordName, expectedTag: request.tag,
+                        actualRecord: returned.recordID.recordName, actualTag: returned.recordChangeTag,
+                        authorized: authorized()) else { continue }
+                for (field, hash) in request.fields {
+                    guard currentRecordStillMatches(), let asset = returned[field] as? CKAsset,
+                          let url = asset.fileURL else { continue }
+                    if Self.recoverMediaAsset(key: hash,
+                        logicalPath: "icloud/\(request.recordID.recordName)/\(field)",
+                        remoteURL: url, generation: generation, authEpoch: authEpoch,
+                        authorized: currentRecordStillMatches,
+                        commitAuthorized: { self.withPhotoRecoveryCommit(record: request.expectedRecord, scope: commitScope, commit: $0) }) {
+                        Self.recordPhotoReady(key: hash, generation: generation, authEpoch: authEpoch, iCloudEpoch: iCloudEpoch)
+                        recoveredAny = true
+                    }
+                }
+            } catch {
+                // Keep the exact failed version in the backoff table, and
+                // keep all original local candidates. Normal sync retries.
+                continue
+            }
+        }
+        return recoveredAny
+    }
+
     /// 镜像里的 asset 文件拷进内容缓存：字段名与 key 的对应见 attachAssets
     ///（image<i>/live<i> 按 images 位置对齐，video0/poster0 走 video 字段）。
     /// 回资产是否齐全（齐全才记扫描指纹，缺的下轮 pull 重试；
     /// 记录上根本没有 asset 字段的算齐全，asset 出现必随记录变更）。
     @discardableResult
-    private func cacheAssets(for entry: Entry, record: CKRecord) -> Bool {
+    private func cacheAssets(for entry: Entry, record: CKRecord, generation: Int,
+                             authEpoch: Int, iCloudEpoch: Int, authorized: () -> Bool,
+                             commitAuthorized: (_ commit: () -> Bool) -> Bool,
+                             onlyPhotoHashes: Set<String>?, missingPhotoFields: inout [String: String],
+                             otherMediaComplete: inout Bool) -> Bool {
         var complete = true
         func store(assetField: String, key: String?) {
             guard let key, Self.isContentHash(key) else { return }
-            guard Self.localMediaFileURL(forKey: key) == nil else { return }
-            // 记录上无 asset 字段：云端无字节可丢，算齐全
-            // （缺字节靠有字节的设备回填补推新版）。
-            guard let asset = record[assetField] as? CKAsset else { return }
-            // asset 在但文件已死（恢复镜像的临时文件被回收）：
-            // 字节没落稳，检查点不许推进。
-            guard let fileURL = asset.fileURL,
-                  FileManager.default.fileExists(atPath: fileURL.path) else {
+            if let onlyPhotoHashes,
+               !assetField.hasPrefix("image") || !onlyPhotoHashes.contains(key) { return }
+            let asset = record[assetField] as? CKAsset
+            let logicalPath = "icloud/\(record.recordID.recordName)/\(assetField)"
+            let recovered = Self.recoverMediaAsset(key: key, logicalPath: logicalPath,
+                remoteURL: asset?.fileURL, generation: generation, authEpoch: authEpoch,
+                authorized: authorized, commitAuthorized: commitAuthorized, onInstalled: {
+                    if assetField.hasPrefix("image") {
+                        Self.recordPhotoReady(key: key, generation: generation, authEpoch: authEpoch, iCloudEpoch: iCloudEpoch)
+                    }
+                })
+            if recovered, assetField.hasPrefix("image"), onlyPhotoHashes?.contains(key) == true {
+                Self.recordPhotoReady(key: key, generation: generation, authEpoch: authEpoch, iCloudEpoch: iCloudEpoch)
+            }
+            // A present asset whose bytes cannot be verified must not mark
+            // the record scanned. A genuinely absent slot retains the
+            // existing backfill policy; no new request or deletion is made.
+            if !recovered, asset != nil {
                 complete = false
-                return
+                if assetField.hasPrefix("image") { missingPhotoFields[assetField] = key }
+                else { otherMediaComplete = false }
             }
-            // 旧密文 asset 先解密到临时文件再装入
-            // （双读：旧明文 asset 原样装入）；解不开不落盘，下轮重试。
-            if BearySyncEncryption.isEncryptedFile(at: fileURL) {
-                let plainURL = BearyPaths.temporary
-                    .appendingPathComponent("beary-enc-\(UUID().uuidString)")
-                defer { try? FileManager.default.removeItem(at: plainURL) }
-                let logicalPath = "icloud/\(record.recordID.recordName)/\(assetField)"
-                guard (try? BearySyncEncryption.decryptFileIfEncrypted(
-                    at: fileURL, to: plainURL, logicalPath: logicalPath)) != nil else {
-                    complete = false
-                    return
-                }
-                _ = Self.installMediaFile(from: plainURL, expectedHash: key)
-                if Self.localMediaFileURL(forKey: key) == nil { complete = false }
-                return
-            }
-            // 校验装入持久目录：asset 字节哈希对不上不落盘，
-            // 本机缺字节时下轮拉取重试，不留坏文件占位。
-            _ = Self.installMediaFile(from: fileURL, expectedHash: key)
-            if Self.localMediaFileURL(forKey: key) == nil { complete = false }
         }
         if let images = entry.images {
             // 生产 schema 的 asset 槽位只有 image0–11/live0–11（2026-12-18 部署），
@@ -3677,9 +4170,10 @@ extension BearyCloudKitSync {
                 guard localWins || (needsMediaAssets && draft.updatedAt == remote.updatedAt) else { continue }
             }
             if let existing {
-                BearyCloudKitRecord.update(existing, withDraftRecord: draft)
-                attachDraftMediaAssets(to: existing, hashes: localHashes)
-                enqueueSave(existing)
+                guard let copy = existing.copy() as? CKRecord else { continue }
+                BearyCloudKitRecord.update(copy, withDraftRecord: draft)
+                attachDraftMediaAssets(to: copy, hashes: localHashes)
+                enqueueSave(copy)
             } else {
                 let record = BearyCloudKitRecord.record(forDraftRecord: draft)
                 attachDraftMediaAssets(to: record, hashes: localHashes)
@@ -4486,9 +4980,10 @@ extension BearyCloudKitSync {
             if changed { mutable.imgDims = dims }
         }
         if let existing = mirrorRecord(for: entryId) {
-            BearyCloudKitRecord.update(existing, with: mutable)
-            attachAssets(to: existing, entry: mutable)
-            return existing
+            guard let copy = existing.copy() as? CKRecord else { return nil }
+            BearyCloudKitRecord.update(copy, with: mutable)
+            attachAssets(to: copy, entry: mutable)
+            return copy
         }
         guard let record = BearyCloudKitRecord.record(for: mutable) else { return nil }
         attachAssets(to: record, entry: mutable)

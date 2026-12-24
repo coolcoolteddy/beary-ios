@@ -1114,9 +1114,11 @@ extension BearyTimelineViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // 可读日并集优先（坏日跳过）；同步删空时无可读日回 nil，
             // 再认完整空档的空数组，两者都取不到才静默保留现表。
+            let revisionBeforeRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             guard let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
                     ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
             let sorted = local.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let revisionAfterRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             DispatchQueue.main.async {
                 guard let strongSelf = self else { return }
                 let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
@@ -1125,13 +1127,14 @@ extension BearyTimelineViewController {
                     strongSelf.pendingSyncRefresh = true
                     return
                 }
-                strongSelf.applySyncedLocalTimeline(sorted)
+                let stableRevision = revisionBeforeRead == revisionAfterRead ? revisionAfterRead : nil
+                strongSelf.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId, photoRetryRevision: stableRevision)
             }
         }
     }
 
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
-    func applySyncedLocalTimeline(_ sorted: [Entry]) {
+    func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?) {
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
         // 同步完成不等于数据变了（2026-12-23 性能）：无新篇的轮次
@@ -1145,6 +1148,21 @@ extension BearyTimelineViewController {
             }
         if unchanged {
             timelineHasMore = sorted.count > timelineEntries.count
+            // Bytes can arrive without any Entry timestamp change. Only the
+            // visible normal owner's previously failed exact slot may retry.
+            let waiting = tableView.visibleCells.compactMap { $0 as? BearyTimelineCell }.filter(\.hasRecoveredPhotoWaiting)
+            if !waiting.isEmpty, let revision = photoRetryRevision, revision > 0,
+               revision == BearyEntrySyncStore.archiveRevision(accountId: photoRetryAccount) {
+                let visibleIds = Set(waiting.compactMap(\.displayedEntryId))
+                let owners = Dictionary(sorted.compactMap { entry -> (String, Entry)? in
+                    guard let id = entry.id, visibleIds.contains(id) else { return nil }
+                    return (id, entry)
+                }, uniquingKeysWith: { first, _ in first })
+                for cell in waiting {
+                    guard let id = cell.displayedEntryId, let owner = owners[id] else { continue }
+                    cell.retryRecoveredNormalPhotos(entry: owner, accountId: photoRetryAccount, revision: revision)
+                }
+            }
             return
         }
         let offset = tableView.contentOffset
