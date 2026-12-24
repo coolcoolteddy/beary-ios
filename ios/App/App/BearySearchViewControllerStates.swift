@@ -14,6 +14,7 @@ extension BearySearchViewController {
         showingResults = false
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
         setSearchFooter(failed: false)
@@ -167,6 +168,7 @@ extension BearySearchViewController {
         clearResultRows()
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         errorStateWrap.isHidden = false
         // 新规矩 (b) 同口径：错误态首次出现淡入（同态内不重播；减动效直显）。
         if wasErrorHidden && !UIAccessibility.isReduceMotionEnabled {
@@ -190,6 +192,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：错误 wrap 只在 showFailedState 可见，其余路径一律藏起。
         errorStateWrap.isHidden = true
         // 结果出现时最近搜索区隐藏（只属于初始态）。

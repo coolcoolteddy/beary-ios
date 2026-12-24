@@ -41,6 +41,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：成功渲染时错误 wrap 必藏（它与 stateWrap 分属两个 arranged subview）。
         errorStateWrap.isHidden = true
         // 结果出现时最近搜索区隐藏（只属于初始态）。
@@ -261,6 +262,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：成功渲染时错误 wrap 必藏（与 renderResults 同口径）。
         errorStateWrap.isHidden = true
         recentWrap.isHidden = true
