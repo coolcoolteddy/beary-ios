@@ -1,5 +1,6 @@
 import XCTest
 import Foundation
+import CloudKit
 
 // 草稿同步 v1 单测：只测纯函数（payload 编解码、合并）与 applySyncedDrafts 落盘；
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
@@ -752,5 +753,149 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertFalse(draft.hasContent)
         draft.weatherAutoFilled = false
         XCTAssertTrue(draft.hasContent)
+    }
+}
+
+final class BearyDraftAssetPushPlanTests: XCTestCase {
+    private func record(_ content: String, version: Int64 = 55, deleted: Int = 0) -> BearyDraftSyncRecord {
+        BearyDraftSyncRecord(draftId: "fixture", title: nil, content: content,
+            payload: "{}", updatedAt: version, deleted: deleted)
+    }
+
+    func testSameVersionRemoteTombstoneCannotBeOverwrittenByAssets() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("active"),
+            remote: record("", deleted: 1), localHashes: ["a"], remoteHashes: [],
+            mirrorHashes: []), .skip)
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("", deleted: 1),
+            remote: record("active"), localHashes: [], remoteHashes: ["a"],
+            mirrorHashes: []), .replace)
+    }
+
+    func testEqualVersionDifferentDocumentRepairsOnlyMutuallyReferencedMissingHashes() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("local"),
+            remote: record("remote"), localHashes: ["local", "both", "existing", "both"],
+            remoteHashes: ["remote", "both", "existing"], mirrorHashes: ["existing"]),
+            .repairAssets(["both"]))
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("local"),
+            remote: record("remote"), localHashes: ["local"],
+            remoteHashes: ["remote"], mirrorHashes: []), .skip)
+    }
+
+    func testVersionsRemainAuthoritative() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("older", version: 54),
+            remote: record("newer"), localHashes: ["a"], remoteHashes: ["a"],
+            mirrorHashes: []), .skip)
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("newer", version: 56),
+            remote: record("", deleted: 1), localHashes: ["a"], remoteHashes: [],
+            mirrorHashes: []), .replace)
+    }
+}
+
+
+final class BearyDraftRepairBoundaryTests: XCTestCase {
+    func testLegacyCloudReferencesWithoutManifestDoNotBroadenExplicitEmptyOrLAN() throws {
+        let photo = String(repeating: "a", count: 64)
+        let live = String(repeating: "b", count: 64)
+        let unrelated = String(repeating: "c", count: 64)
+        let draft = BearyDraft(
+            draftId: "synthetic", content: "test",
+            images: [BearyDraftImageItem(localFile: nil, serverKey: photo, state: .uploaded, liveVideoKey: live)],
+            clientReq: "test", updatedAt: 1,
+            weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: [unrelated], quoteIsPublic: nil, quoteDeleted: false)
+        let payload = try XCTUnwrap(BearyDraftSync.payloadJSON(for: draft))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        object.removeValue(forKey: "media_hashes")
+        object["quote_images"] = [unrelated]
+        object["future_key"] = ["unchanged": true]
+        func json() throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        let legacy = try json()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy), [])
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy, cloudLegacyReferences: true), [photo, live])
+        object["media_hashes"] = [String]()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [])
+        object["media_hashes"] = NSNull()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [])
+        object["media_hashes"] = [unrelated, live]
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [live])
+    }
+
+    func testExpiredAssetURLNeverUsedAndMissingOldBytesDefersWholeRepair() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let oldData = Data("old bytes".utf8)
+        let newData = Data("new bytes".utf8)
+        let old = BearyCrypto.sha256Hex(oldData), new = BearyCrypto.sha256Hex(newData)
+        let expired = folder.appendingPathComponent("expired")
+        try oldData.write(to: expired)
+        let archived = CKAsset(fileURL: expired)
+        try FileManager.default.removeItem(at: expired)
+        let oldLocal = folder.appendingPathComponent(old)
+        let newLocal = folder.appendingPathComponent(new)
+        try oldData.write(to: oldLocal)
+        try newData.write(to: newLocal)
+        let candidates = [old: oldLocal, new: newLocal]
+        func verified(_ hash: String) -> URL? {
+            guard let file = candidates[hash],
+                  BearyCloudKitSync.isVerifiedDraftRepairFile(file, hash: hash) else { return nil }
+            return file
+        }
+        let plan = try XCTUnwrap(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [old, new], verifiedURL: verified))
+        XCTAssertEqual(plan.map { $0.0 }, [old, new])
+        XCTAssertEqual(plan.map { $0.1 }, [oldLocal, newLocal])
+        XCTAssertNotEqual(plan[0].1, archived.fileURL)
+        try Data("corrupt".utf8).write(to: oldLocal)
+        XCTAssertNil(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [old, new], verifiedURL: verified))
+        XCTAssertNil(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [new], verifiedURL: verified))
+    }
+
+    func testOldAcknowledgementNeverOwnsReplacementPendingOrRefetchedMirror() {
+        final class Fixture {}
+        let sent = Fixture(), replacement = Fixture(), oldMirror = Fixture(), refetched = Fixture()
+        XCTAssertTrue(BearyDraftSendOwnership.sameIdentity(current: sent, sent: sent))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: replacement, sent: sent))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: refetched, sent: oldMirror))
+        XCTAssertTrue(BearyDraftSendOwnership.sameIdentity(current: nil as Fixture?, sent: nil))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: refetched, sent: nil))
+    }
+}
+
+
+final class BearyDraftSendCycleTests: XCTestCase {
+    func testOldEngineCannotFinishOrOwnNewCycleAfterReset() {
+        final class EngineFixture {}
+        let oldEngine = EngineFixture(), newEngine = EngineFixture()
+        // Old event passed an outer check before reset.
+        let old = BearyDraftSendCycle(engine: oldEngine)
+        var current = BearyDraftSendCycle(engine: newEngine)
+        let newToken = current.token
+        XCTAssertFalse(current.finish(engine: oldEngine))
+        XCTAssertEqual(current.depth, 1)
+        XCTAssertFalse(current.permits(engine: oldEngine, token: old.token))
+        XCTAssertFalse(current.permits(engine: newEngine, token: old.token))
+        XCTAssertTrue(current.permits(engine: newEngine, token: newToken))
+        XCTAssertTrue(current.finish(engine: newEngine))
+    }
+
+    func testOverlappingUnidentifiedSDKCyclesFailClosedUntilBothFinish() {
+        final class EngineFixture {}
+        let engine = EngineFixture()
+        var cycle = BearyDraftSendCycle(engine: engine)
+        XCTAssertTrue(cycle.permits(engine: engine, token: cycle.token))
+        cycle.overlap()
+        XCTAssertFalse(cycle.permits(engine: engine, token: cycle.token))
+        XCTAssertFalse(cycle.finish(engine: engine))
+        XCTAssertFalse(cycle.permits(engine: engine, token: cycle.token))
+        XCTAssertTrue(cycle.finish(engine: engine))
+        let next = BearyDraftSendCycle(engine: engine)
+        XCTAssertNotEqual(next.token, cycle.token)
+        XCTAssertTrue(next.permits(engine: engine, token: next.token))
     }
 }
