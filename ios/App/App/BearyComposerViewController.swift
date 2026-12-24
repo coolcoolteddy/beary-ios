@@ -1011,6 +1011,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 图片长按拖动排序在途项（nil=未拖）；拖动结束时刻供点按手势
     /// 吞掉拖后误触的预览打开（长按抬手与点按同帧到达）。
     var draggingImageItem: ComposerImageItem?
+    var imageReorderTransaction: BearyImageReorderTransaction<ObjectIdentifier>?
+    var imageDragScrollWasEnabled = true
     var imageDragStartX: CGFloat = 0
     var imageDragEndedAt: TimeInterval = 0
     /// 视频日记（单段，最长 60 秒）：nil=无视频；非 nil 即视频行在位。
@@ -1648,6 +1650,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelImageReorderPreview()
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
