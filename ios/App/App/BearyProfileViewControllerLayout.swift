@@ -36,26 +36,22 @@ extension BearyProfileViewController {
         guard footerWidth > 0 else { return }
         let photosView = makePhotosFooterView()
         if !mapEntryInternalConstraintsActivated {
-            mapEntryRow.addSubview(mapEntryIconView)
             mapEntryRow.addSubview(mapEntryLabel)
             mapEntryRow.addSubview(mapEntryChevronView)
             mapEntryRow.addSubview(mapThumbnailView)
             mapEntryRow.addSubview(mapEntryButton)
             NSLayoutConstraint.activate([
-                mapEntryIconView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: BearySpace.cardInset),
-                mapEntryIconView.topAnchor.constraint(equalTo: mapEntryRow.topAnchor, constant: 12),
-                mapEntryIconView.widthAnchor.constraint(equalToConstant: 20),
-                mapEntryIconView.heightAnchor.constraint(equalToConstant: 20),
-                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryIconView.trailingAnchor, constant: BearySpace.compactInset),
-                mapEntryLabel.centerYAnchor.constraint(equalTo: mapEntryIconView.centerYAnchor),
-                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -BearySpace.cardInset),
-                mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryIconView.centerYAnchor),
+                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapEntryLabel.topAnchor.constraint(equalTo: mapEntryRow.topAnchor),
+                mapEntryLabel.trailingAnchor.constraint(lessThanOrEqualTo: mapEntryChevronView.leadingAnchor, constant: -BearySpace.sm),
+                mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
+                mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryLabel.centerYAnchor),
                 mapEntryChevronView.widthAnchor.constraint(equalToConstant: 16),
                 mapEntryChevronView.heightAnchor.constraint(equalToConstant: 16),
-                mapThumbnailView.topAnchor.constraint(equalTo: mapEntryIconView.bottomAnchor, constant: BearySpace.sm),
-                mapThumbnailView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor, constant: BearySpace.cardInset),
-                mapThumbnailView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor, constant: -BearySpace.cardInset),
-                mapThumbnailView.bottomAnchor.constraint(equalTo: mapEntryRow.bottomAnchor, constant: -12),
+                mapThumbnailView.topAnchor.constraint(equalTo: mapEntryLabel.bottomAnchor, constant: BearySpace.md),
+                mapThumbnailView.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapThumbnailView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
+                mapThumbnailView.bottomAnchor.constraint(equalTo: mapEntryRow.bottomAnchor),
                 mapEntryButton.topAnchor.constraint(equalTo: mapEntryRow.topAnchor),
                 mapEntryButton.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
                 mapEntryButton.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
@@ -131,7 +127,7 @@ extension BearyProfileViewController {
         reviewTitleLeadingConstraint?.isActive = false
         reviewTitleWidthConstraint?.isActive = false
         reviewTitleHeightConstraint?.isActive = false
-        let columnWidth = isDesktopColumn ? footerWidth : max(footerWidth - 32, 0)
+        let columnWidth = max(footerWidth - 2 * reviewSectionInset, 0)
         let columnX = (footerWidth - columnWidth) / 2
         let titleHeight = reviewTitleLabel.systemLayoutSizeFitting(
             CGSize(width: columnWidth, height: 0),
@@ -150,7 +146,7 @@ extension BearyProfileViewController {
             reviewTitleHeightConstraint!,
         ])
         reviewTitleLabel.frame = CGRect(x: columnX, y: 8, width: columnWidth, height: titleHeight)
-        totalHeight += 8 + titleHeight + 16
+        totalHeight += BearySpace.sm + titleHeight + BearySpace.xxxl
         if !modulesEmptyStateView.isTargetHidden {
             // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。
             let emptyHeight: CGFloat = 320
@@ -197,7 +193,7 @@ extension BearyProfileViewController {
             totalHeight += modulesHeight
         }
         if let photosView = photosView {
-            let photosY = totalHeight > 0 ? totalHeight + 16 : 0
+            let photosY = totalHeight > 0 ? totalHeight + BearySpace.xxxl : 0
             photosView.frame = CGRect(x: 0, y: photosY, width: footerWidth, height: photosView.frame.height)
             moduleContentView.addSubview(photosView)
             totalHeight = photosY + photosView.frame.height
@@ -229,10 +225,11 @@ extension BearyProfileViewController {
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。
         if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial) {
-            // 卡内边距上下各 12（标题行+缩略图本体高不变），总高 196+22。
-            mapEntryRow.frame = CGRect(x: 20, y: totalHeight + 16, width: max(footerWidth - 40, 0), height: 218)
+            let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 16 - BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
+            let mapHeight = max(headerHeight, 16) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
+            mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + BearySpace.xxxl, width: columnWidth, height: mapHeight)
             moduleContentView.addSubview(mapEntryRow)
-            totalHeight += 16 + 218
+            totalHeight += BearySpace.xxxl + mapHeight
         }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
