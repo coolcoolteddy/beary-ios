@@ -216,7 +216,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
             contentStack.addArrangedSubview(noteLabel)
         }
         if (noteKey == "settings.import.ai_unavailable" || noteKey == "settings.import.ai_rate_limited"),
-           structure.textLines == nil {
+           structure.textLines == nil, structure.allowsCloudAnalysis {
             contentStack.addArrangedSubview(aiRetryButton)
         }
         contentStack.addArrangedSubview(rolesCard)
@@ -357,7 +357,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     /// （只填用户还没选的行，不盖手动选择），失败 toast 说清，
     /// 不许点了没反应。重试中按钮禁用防连点双发。
     @objc private func aiRetryButtonTapped() {
-        guard !isRetryingAI else { return }
+        guard !isRetryingAI, structure.allowsCloudAnalysis else { return }
         isRetryingAI = true
         aiRetryButton.isEnabled = false
         aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_analyzing", comment: ""), for: .normal)

@@ -78,6 +78,12 @@ enum BearyDiaryImportAnalyze {
         structure: BearyDiaryImport.UnrecognizedStructure,
         completion: @escaping (Result<Mapping, Failure>) -> Void
     ) {
+        // Typed request boundary covers both initial mapping and retry.
+        // Do not even derive outbound schema/sample data for private rows.
+        guard structure.allowsCloudAnalysis else {
+            completion(.failure(.forbidden))
+            return
+        }
         guard let sample = structure.aiMappingSample else {
             completion(.failure(.invalidResponse))
             return
