@@ -222,6 +222,17 @@ struct Entry: Codable {
     /// 正文（2026-12-19 Li 定），暗格、占位、示例不计。
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
+
+    /// Watch is an exposure surface, not the phone's aggregate statistics.
+    /// Even a count must use the same visible population as its snapshot.
+    static func watchWeekCount(in entries: [Entry], dayKeys: Set<String>) -> Int {
+        entries.filter { entry in
+            guard entry.isContentExposable, entry.isCountable,
+                  let ms = entry.createdAt,
+                  let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
+            return dayKeys.contains(key)
+        }.count
+    }
     /// 系统搜索（Spotlight）可进（2026-12-20 D11，Li 定 opt-in）：
     /// 内容可露档（暗格、上锁、占位、示例全排除）之外，仅本机
     /// （deviceOnly/localOrigin）也永不进；进索引的也只写标题与

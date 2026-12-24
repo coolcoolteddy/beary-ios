@@ -126,11 +126,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
                 guard let day = BearyBeijingDay.dayKey(ofMs: item.ms, tzName: item.entry.tzName) else { return false }
                 return day == todayKey
             },
-            weekCount: entries.filter { entry in
-                guard entry.isCountable, let ms = entry.createdAt,
-                      let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
-                return weekKeys.contains(key)
-            }.count,
+            weekCount: Entry.watchWeekCount(in: visible, dayKeys: weekKeys),
             items: Array(items),
             historySummary: history.map { Self.summary(of: $0) },
             historyDayLabel: historyLabel,
