@@ -794,6 +794,24 @@ final class BearyLANSyncTests: XCTestCase {
     }
 
     func testReplicaWithdrawalRemovesOnlyReplicaAndNeverPublishesPurge() throws {
+        // This is a disk-transaction test, not a 3-second latency test. Other
+        // LAN integration tests use 30 seconds on shared CI runners. Fence the
+        // real serial queue before creating fixtures (the local bucket is
+        // shared), and after the final callback before deleting fixtures.
+        let diskDeadline: TimeInterval = 30
+        func fenceDiskQueue(_ stage: String) -> Bool {
+            let drained = expectation(description: "replica disk queue: \(stage)")
+            BearyEntrySync.shared.queue.async { drained.fulfill() }
+            guard XCTWaiter.wait(for: [drained], timeout: diskDeadline) == .completed else {
+                XCTFail("replica disk queue did not drain: \(stage)")
+                return false
+            }
+            return true
+        }
+        guard fenceDiskQueue("before fixture") else { return }
+        // setUp ran before this fence; discard any prior test write that
+        // had still been queued when it purged the synthetic local bucket.
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         let id = "replica-\(UUID().uuidString)"
         let otherId = "retained-\(UUID().uuidString)"
         let dayMs = 1735660800000
@@ -807,40 +825,73 @@ final class BearyLANSyncTests: XCTestCase {
                 BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: dayMs)
             ]))
         let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: testAccountId))
+        let retainedDir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: otherId, accountId: testAccountId))
+        defer {
+            // A timed-out queued operation must not start during later tests.
+            // An in-flight mutation finishes before we remove the fixtures.
+            BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: testAccountId)
+            if fenceDiskQueue("before cleanup") {
+                try? FileManager.default.removeItem(at: dir)
+                try? FileManager.default.removeItem(at: retainedDir)
+                BearyTombstoneStore.clearAll(accountId: testAccountId)
+            }
+        }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try Data("replica bytes".utf8).write(to: dir.appendingPathComponent("test.txt"))
-        defer {
-            try? FileManager.default.removeItem(at: dir)
-            BearyTombstoneStore.clearAll(accountId: testAccountId)
-        }
+        try FileManager.default.createDirectory(at: retainedDir, withIntermediateDirectories: true)
+        let retainedFile = retainedDir.appendingPathComponent("test.txt")
+        let retainedBytes = Data("device-only bytes".utf8)
+        try retainedBytes.write(to: retainedFile)
         let server = BearyLANLocalStoreServer(accountId: testAccountId)
-        for _ in 0..<2 {
-            let result = expectation(description: "idempotent replica withdrawal")
-            server.serveRevokeReplica(id: id) {
-                if case .failure(let error) = $0 { XCTFail("withdrawal failed: \(error)") }
-                result.fulfill()
+
+        // Wait for each real completion, then inspect the disk state. On a
+        // timeout or error, stop immediately; do not issue a second request
+        // or inspect a partly executed transaction as if it had completed.
+        func withdraw(_ target: String, stage: String, expectProtected: Bool) -> Bool {
+            let done = expectation(description: stage)
+            done.assertForOverFulfill = true
+            var outcome: Result<Void, APIError>?
+            server.serveRevokeReplica(id: target) { result in
+                outcome = result
+                done.fulfill()
             }
-            wait(for: [result], timeout: 3)
-        }
-        XCTAssertEqual(Set(BearyEntrySyncStore.loadDay(
-            accountId: testAccountId, dayKey: "2025-01-01")?.compactMap { $0.id } ?? []), [otherId])
-        XCTAssertFalse(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.contains { $0.id == id } ?? true)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
-        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(id))
-        XCTAssertFalse(BearyDiaryAttachmentStore.attachmentTombstones().contains { $0.entryId == id })
-        // The same request must not remove a device-only diary on this peer.
-        let retained = expectation(description: "device-only copy stays on peer")
-        server.serveRevokeReplica(id: otherId) {
-            guard case .failure(.notFound) = $0 else {
-                XCTFail("device-only replica must be withheld")
-                retained.fulfill()
-                return
+            guard XCTWaiter.wait(for: [done], timeout: diskDeadline) == .completed else {
+                XCTFail("replica withdrawal completion missing: \(stage)")
+                return false
             }
-            retained.fulfill()
+            if expectProtected {
+                guard case .failure(.notFound)? = outcome else {
+                    XCTFail("device-only replica must be withheld: \(stage)")
+                    return false
+                }
+            } else {
+                guard case .success(_)? = outcome else {
+                    XCTFail("withdrawal failed: \(stage) \(String(describing: outcome))")
+                    return false
+                }
+            }
+            return true
         }
-        wait(for: [retained], timeout: 3)
-        XCTAssertTrue(BearyEntrySyncStore.loadEntries(
-            accountId: testAccountId, byIds: [otherId])?.first?.isDeviceOnly == true)
+        func assertReplicaState() {
+            XCTAssertEqual(Set(BearyEntrySyncStore.loadDay(
+                accountId: testAccountId, dayKey: "2025-01-01")?.compactMap { $0.id } ?? []), [otherId])
+            XCTAssertFalse(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.contains { $0.id == id } ?? true)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+            XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(id))
+            XCTAssertFalse(BearyDiaryAttachmentStore.attachmentTombstones().contains { $0.entryId == id })
+            XCTAssertTrue(BearyEntrySyncStore.loadEntries(
+                accountId: testAccountId, byIds: [otherId])?.first?.isDeviceOnly == true)
+            XCTAssertEqual(try? Data(contentsOf: retainedFile), retainedBytes)
+        }
+        guard withdraw(id, stage: "initial replica withdrawal", expectProtected: false) else { return }
+        assertReplicaState()
+        guard withdraw(id, stage: "idempotent replica withdrawal", expectProtected: false) else { return }
+        assertReplicaState()
+        // The same request must not remove a device-only diary or attachments.
+        guard withdraw(otherId, stage: "device-only copy stays on peer", expectProtected: true) else { return }
+        assertReplicaState()
+        XCTAssertFalse(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(otherId))
+        XCTAssertFalse(BearyDiaryAttachmentStore.attachmentTombstones().contains { $0.entryId == otherId })
     }
 
     // MARK: Loopback sync round-trip
