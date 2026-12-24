@@ -316,6 +316,12 @@ extension BearyDraftBoxViewController {
             // 注意：通知放这里（删盘成功回调）而不是收起完成处——收起
             // 动画 0.26s 内盒子若被关掉，收起完成回调拿不到 self，通知
             // 就永远发不出去，编辑器侧的恢复仍会把已删草稿填回来。
+            // 删除成功反馈与日记删除同口径（2026-12-20 分档定版）：
+            // 删盘成功才给 swoosh + light，拒删/失败分支已有 deny，
+            // 绝不加在拖动阈值处（删盘可能失败，阈值震会说谎）。
+            // 双开关门控在 BearySoundPlayer/BearyHaptics 内部。
+            BearySoundPlayer.play(.deleteSwoosh)
+            BearyHaptics.press()
             strongSelf.onDeleteCurrentDraft?(draftValue.draftId)
             strongSelf.collapseDeletedCardAndRemove(draftValue: draftValue)
         }
