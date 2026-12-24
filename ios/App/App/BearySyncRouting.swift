@@ -16,6 +16,8 @@ enum BearyLANSyncEnabled {
     static func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
         UserDefaults.standard.set(enabled, forKey: key)
+        BearySyncRouter.invalidateLANRuns()
+        if !enabled { BearySyncRouter.stopAllLANTransports() }
         BearyBroadcast.post(name: didChangeNotification, object: nil)
     }
 }
@@ -133,10 +135,12 @@ enum BearySyncRouter {
 
     /// Setting the enable flag and the recovery gate use the same exclusion.
     /// Existing explicit epoch bumps retain their current lifecycle behavior.
-    static func withICloudEnabledMutation(_ mutation: () -> Void) {
+    static func withICloudEnabledMutation(_ mutation: () -> Bool) -> Bool {
         epochLock.lock()
         defer { epochLock.unlock() }
-        mutation()
+        guard mutation() else { return false }
+        _iCloudEpoch += 1
+        return true
     }
 
     /// Drops every in-flight iCloud round: call only on Apple-ID change
@@ -185,14 +189,17 @@ enum BearySyncRouter {
         guard !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty else {
             return nil
         }
+        let creationEpoch = lanEpoch
         let transport = BearyLANSync(
             accountId: accountId,
             peerServer: BearyLANLocalStoreServer(accountId: accountId),
-            pairingManager: BearyLANPairingManager.shared
+            pairingManager: BearyLANPairingManager.shared,
+            requiresEnabledPreference: true
         )
-        transport.onAvailabilityChanged = { available in
+        transport.onAvailabilityChanged = { [weak transport] available in
             guard available else { return }
             DispatchQueue.main.async {
+                guard transport?.isLifecycleActive == true else { return }
                 // 对端连上即跑一轮 LAN（强制、优先 LAN）：两个 App 都开
                 // 时自动同步的口径；iCloud 可用时普通 kick 恒走 iCloud，
                 // 不强制 LAN 对端永远等不到（流程断点 10-2）。
@@ -204,6 +211,11 @@ enum BearySyncRouter {
             }
         }
         transportLock.lock()
+        guard BearyLANSyncEnabled.isEnabled, creationEpoch == lanEpoch else {
+            transportLock.unlock()
+            transport.stop()
+            return nil
+        }
         if let raced = lanTransports[accountId] {
             // Another thread created one first: keep the stored instance,
             // stop the duplicate (it never served a round).
@@ -260,7 +272,7 @@ enum BearySyncRouter {
             return nil
         }
         transportLock.lock()
-        if let existing = iCloudTransports[accountId] {
+        if let existing = iCloudTransports[accountId], existing.lifecycle?.isActive == true {
             transportLock.unlock()
             // 不可用时顺手重探（探针内节流）：离线／账号刚恢复时
             // 不必等 transport 重建才发现 iCloud 回来了；指纹门
@@ -270,11 +282,15 @@ enum BearySyncRouter {
             }
             return existing
         }
+        let stale = iCloudTransports.removeValue(forKey: accountId)
         transportLock.unlock()
+        stale?.stop()
+        let creationEpoch = iCloudEpoch
         let transport = BearyCloudKitSync(accountId: accountId)
-        transport.onAvailabilityChanged = { available in
+        transport.onAvailabilityChanged = { [weak transport] available in
             guard available else { return }
             DispatchQueue.main.async {
+                guard transport?.isLifecycleActive == true else { return }
                 BearyDeviceOnlyRemotePurge.retryPending(accountId: accountId, includeServer: false)
                 BearyTombstonePropagation.retryPending(accountId: accountId)
                 BearyEntrySync.shared.kickForCurrentUser()
@@ -285,14 +301,23 @@ enum BearySyncRouter {
                 BearySyncRouter.onICloudBecameAvailable?()
             }
         }
-        transport.onAccountChange = {
-            // Apple ID 变了：在途 iCloud 轮次作废，丢弃本 transport。
-            // 下一轮 kick 重建时探针先过指纹门（D22）：指纹对不上
-            // 停同步弹确认，用户确认前旧日记不进新账号。
+        transport.onAccountChange = { [weak transport] in
+            transportLock.lock()
+            guard let transport, iCloudTransports[accountId] === transport else {
+                transportLock.unlock()
+                return
+            }
+            iCloudTransports.removeValue(forKey: accountId)
             invalidateICloudRuns()
-            dropICloudTransport(for: accountId)
+            transportLock.unlock()
+            transport.stop()
         }
         transportLock.lock()
+        guard BearyCloudKitSync.isEnabled, creationEpoch == iCloudEpoch else {
+            transportLock.unlock()
+            transport.stop()
+            return nil
+        }
         if let raced = iCloudTransports[accountId] {
             // Another thread created one first: keep the stored instance,
             // stop the duplicate (it never served a round).
@@ -356,6 +381,80 @@ enum BearySyncRouter {
     // 媒体迁移片6：lan 条目重发服务器的调和路已删（.cloud 路永不
     // 选、钩子永不触发，整路是死代码）；lan 条目留在本地、照常
     // 随 iCloud／局域网／WebDAV 同步，不再回服务器。
+}
+
+/// Side-leg data commit identity is independent of status/watchdog run IDs.
+/// Capture before queueing work; validate before network initiation and again
+/// inside every actual write callback (including the settings main hop).
+struct BearyTransportCommitIdentity {
+    let accountId: Int
+    let kind: BearySyncTransportKind
+    let routeEpoch: Int
+    let authEpoch: Int
+    let purgeGeneration: Int
+    private let transportId: ObjectIdentifier?
+
+    init(accountId: Int, transport: BearySyncTransport) {
+        self.init(accountId: accountId, kind: transport.transportKind,
+                  routeEpoch: BearySyncRouter.epoch(for: transport.transportKind),
+                  authEpoch: BearyAPI.shared.authEpoch,
+                  purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                  transportId: ObjectIdentifier(transport))
+    }
+
+    init(accountId: Int, kind: BearySyncTransportKind, routeEpoch: Int,
+         authEpoch: Int, purgeGeneration: Int, transportId: ObjectIdentifier? = nil) {
+        self.accountId = accountId
+        self.kind = kind
+        self.routeEpoch = routeEpoch
+        self.authEpoch = authEpoch
+        self.purgeGeneration = purgeGeneration
+        self.transportId = transportId
+    }
+
+    static func captureLANPeer(accountId: Int) -> Self {
+        Self(accountId: accountId, kind: .lan, routeEpoch: BearySyncRouter.lanEpoch,
+             authEpoch: BearyAPI.shared.authEpoch,
+             purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId))
+    }
+
+    func isCurrentLANPeer() -> Bool {
+        let account = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.identityResolved ? SessionManager.localAccountId : nil)
+        return matches(accountId: account, kind: .lan, routeEpoch: BearySyncRouter.lanEpoch,
+                       authEpoch: BearyAPI.shared.authEpoch,
+                       purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                       transportActive: BearyLANSyncEnabled.isEnabled)
+    }
+
+    /// Pure gate used by tests and the actual callback path.
+    func matches(accountId: Int?, kind: BearySyncTransportKind, routeEpoch: Int,
+                 authEpoch: Int, purgeGeneration: Int, transportActive: Bool) -> Bool {
+        self.accountId == accountId && self.kind == kind && self.routeEpoch == routeEpoch
+            && self.authEpoch == authEpoch && self.purgeGeneration == purgeGeneration
+            && transportActive
+    }
+
+    func isCurrent(transport: BearySyncTransport) -> Bool {
+        guard transportId == ObjectIdentifier(transport) else { return false }
+        let account = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.identityResolved ? SessionManager.localAccountId : nil)
+        return matches(accountId: account, kind: transport.transportKind,
+                       routeEpoch: BearySyncRouter.epoch(for: kind), authEpoch: BearyAPI.shared.authEpoch,
+                       purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                       transportActive: transport.isLifecycleActive)
+    }
+
+    func commit(transport: BearySyncTransport, _ action: () -> Bool) -> Bool {
+        if let lifetime = transport.lifecycle {
+            return lifetime.performIfActive {
+                guard isCurrent(transport: transport) else { return false }
+                return action()
+            } ?? false
+        }
+        guard isCurrent(transport: transport) else { return false }
+        return action()
+    }
 }
 
 // MARK: - 只留本机远端副本删除
@@ -674,8 +773,10 @@ enum BearyDeviceOnlyRemotePurge {
         guard stillAuthorized() else { completion(false); return }
         switch road {
         case .iCloud:
-            let transport = BearySyncRouter.iCloudTransport(for: accountId)
-                ?? BearyCloudKitSync(accountId: accountId)
+            guard let transport = BearySyncRouter.iCloudTransport(for: accountId) else {
+                completion(false)
+                return
+            }
             deleteThenPurge(transport: transport, entryId: entryId,
                             stillAuthorized: stillAuthorized, completion: completion)
         case .lan:

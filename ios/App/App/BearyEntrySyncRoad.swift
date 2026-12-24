@@ -49,9 +49,10 @@ extension BearyEntrySync {
     /// against its own epoch (LAN -> lanEpoch, iCloud -> iCloudEpoch,
     /// cloud -> authEpoch) — one road's logout must never kill another
     /// road's round.
-    func identityMatches(_ identity: BearySyncTaskIdentity, kind: BearySyncTransportKind) -> Bool {
+    func identityMatches(_ identity: BearySyncTaskIdentity, kind: BearySyncTransportKind,
+                         transport: BearySyncTransport? = nil) -> Bool {
         let expectedEpoch = BearySyncRouter.epoch(for: kind)
-        return identity.epoch == expectedEpoch
+        return identity.epoch == expectedEpoch && (transport?.isLifecycleActive ?? true)
     }
 
     /// One diary page on the run's road. A transport road calls the

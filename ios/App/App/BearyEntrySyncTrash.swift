@@ -23,7 +23,7 @@ extension BearyEntrySync {
                 // 腿永远卡在同步中、状态永远到不了已同步。
                 guard self.trashRuns[run.accountId] === run,
                       self.trashSyncIdentity[run.accountId] == run.identity,
-                      self.identityMatches(run.identity, kind: run.transportKind) else {
+                      self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "trash page reply discarded, stale run identity, abandoning sync")
                     self.abandonTrashRun(run, failed: false)
                     return
@@ -100,7 +100,7 @@ extension BearyEntrySync {
                 return
             }
             // LAN piece 2：按本轮的路验 epoch（LAN 轮次验 lanEpoch）。
-            guard self.identityMatches(run.identity, kind: run.transportKind) else {
+            guard self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                 self.queue.async { self.abandonTrashRun(run, failed: false) }
                 return
             }
@@ -108,7 +108,8 @@ extension BearyEntrySync {
                 // 收尾前再验一次任务身份；不符即旧任务，须中止本轮而不
                 // 是静默 return（同日记腿收尾守卫）。
                 guard self.trashRuns[run.accountId] === run,
-                      self.trashSyncIdentity[run.accountId] == run.identity else {
+                      self.trashSyncIdentity[run.accountId] == run.identity,
+                      self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "trash finish discarded, stale run identity, abandoning sync")
                     self.abandonTrashRun(run, failed: false)
                     return

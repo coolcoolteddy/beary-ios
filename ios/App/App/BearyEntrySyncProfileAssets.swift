@@ -36,7 +36,7 @@ extension BearyEntrySync {
                 self.queue.async {
                     guard self.profileAssetsSyncingAccountId == accountId,
                           self.profileAssetsSyncIdentity[accountId] == identity,
-                          self.identityMatches(identity, kind: transportKind) else {
+                          self.identityMatches(identity, kind: transportKind, transport: transport) else {
                         BearyLog.debug(tag: "BearyEntrySync", message: "profile-assets reply discarded, stale identity")
                         self.abandonProfileAssetsLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
                         return
