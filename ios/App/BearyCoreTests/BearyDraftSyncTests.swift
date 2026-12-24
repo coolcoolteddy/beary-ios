@@ -7,6 +7,39 @@ import Foundation
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
 
+    func testEditorDocumentGenerationRejectsLateWorkEvenWhenReopeningSameDraft() {
+        var identity = BearyDraftDocumentIdentity()
+        let initial = identity.generation
+        identity.replace() // open A
+        let a = identity.generation
+        XCTAssertFalse(identity.matches(initial))
+        XCTAssertTrue(identity.matches(a))
+        identity.replace() // switch B
+        let b = identity.generation
+        XCTAssertFalse(identity.matches(a))
+        XCTAssertTrue(identity.matches(b))
+        identity.replace() // reopen A
+        XCTAssertFalse(identity.matches(a))
+        XCTAssertFalse(identity.matches(b))
+        XCTAssertTrue(identity.matches(identity.generation))
+    }
+
+    func testLocalSongSidecarFollowsDraftIdentityNotMostRecentSelection() throws {
+        let suite = "beary.test.draftSong.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = BearySong(id: "a", title: "A", artist: "A", artworkURL: nil, previewURL: nil, appleMusicURL: nil)
+        let b = BearySong(id: "b", title: "B", artist: "B", artworkURL: nil, previewURL: nil, appleMusicURL: nil)
+        BearyDraftSongStore.set(a, draftId: "draft-A", defaults: defaults)
+        XCTAssertNil(BearyDraftSongStore.song(draftId: "draft-B", defaults: defaults))
+        BearyDraftSongStore.set(b, draftId: "draft-B", defaults: defaults)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "draft-A", defaults: defaults), a)
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "draft-B", defaults: defaults), b)
+        BearyDraftSongStore.set(nil, draftId: "draft-B", defaults: defaults)
+        XCTAssertNil(BearyDraftSongStore.song(draftId: "draft-B", defaults: defaults))
+        XCTAssertEqual(BearyDraftSongStore.song(draftId: "draft-A", defaults: defaults), a)
+    }
+
     private func makeDraft(
         id: String,
         content: String,

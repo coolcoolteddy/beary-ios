@@ -986,18 +986,21 @@ extension BearyComposerViewController {
         // 语音：发布成功后录音文件改名 entryId（只写本地，不动服务端与 Entry）；
         // 包一层只取录音 id 与快照账号，不持有编辑器本身。
         let publishVoiceId = voiceItem?.voiceId
-        let wrappedOnPublished: ((String, UUID) -> Void)? = onPublished.map { original in
-            { entryId, token in
-                if let bookId = publishBookId {
-                    _ = BearyDiaryBookStore.assign(accountId: publishAccountId, entryId: entryId, bookId: bookId)
-                }
-                if let voiceId = publishVoiceId {
-                    BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
-                    BearyTranscriptStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
-                }
-                BearySongStore.adoptPending(toEntryId: entryId)
-                original(entryId, token)
+        let publishSong = selectedSong
+        let original = onPublished
+        let wrappedOnPublished: ((String, UUID) -> Void)? = { entryId, token in
+            if let publishSong {
+                BearySongStore.set(publishSong, entryId: entryId)
             }
+            guard let original else { return }
+            if let bookId = publishBookId {
+                _ = BearyDiaryBookStore.assign(accountId: publishAccountId, entryId: entryId, bookId: bookId)
+            }
+            if let voiceId = publishVoiceId {
+                BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
+                BearyTranscriptStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
+            }
+            original(entryId, token)
         }
         let job = BearyPublishJob(
             snapshot: snapshot,

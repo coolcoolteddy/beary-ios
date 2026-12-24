@@ -675,9 +675,11 @@ extension BearyComposerViewController {
     func prefetchGIFFirstFrame(key: String) {
         guard let rand = BearyGIF.randKey(from: key), gifFirstFrames[rand] == nil,
               let url = BearyImageURLs.imageURL(key: key, thumb: true) else { return }
+        let generation = draftDocumentIdentity.generation
         BearyImageLoader.shared.loadImageData(url: url) { [weak self] result in
             guard let self = self, case .success(let data) = result, let image = UIImage(data: data) else { return }
             DispatchQueue.main.async {
+                guard self.draftDocumentIdentity.matches(generation), self.inlineGifKeys.contains(key) else { return }
                 self.gifFirstFrames[rand] = image
                 if self.inlineGifKeys.contains(key) { self.refreshInlineMoodImages() }
             }
