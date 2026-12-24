@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 // 真备份包的纯逻辑层（D25）：清单（manifest）编解码、逐文件
@@ -406,21 +407,57 @@ enum BearyBackupPackage {
         case file(URL)
     }
 
-    /// 本地头＋中央目录＋结束记录，文件名标 UTF-8。逐文件先
-    /// 流式算 CRC＋大小再流式写出；条目或单文件超非 ZIP64
-    /// 上限返回 false，调用方删半成品报失败，不出截断坏包。
-    static func writeZip(files: [(name: String, source: ZipSource)], to zipURL: URL) -> Bool {
+    /// Injectable file operations for synthetic I/O fault fixtures only.
+    struct ZipIO {
+        var read: (FileHandle, Int) throws -> Data? = { try $0.read(upToCount: $1) }
+        var write: (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }
+        var closeInput: (FileHandle) throws -> Void = { try $0.close() }
+        var syncOutput: (FileHandle) throws -> Void = { try $0.synchronize() }
+        var closeOutput: (FileHandle) throws -> Void = { try $0.close() }
+    }
+
+    private struct ZipFingerprint: Equatable {
+        let crc: UInt32
+        let size: UInt64
+        let digest: Data
+    }
+
+    /// The classic end record stores the local section offset and central
+    /// section length separately as UInt32. Their sum plus EOCD is UInt64.
+    static func classicStoredZipArchiveBytes(localBytes: UInt64, centralBytes: UInt64) -> UInt64? {
+        guard localBytes <= UInt64(UInt32.max), centralBytes <= UInt64(UInt32.max) else { return nil }
+        return localBytes + centralBytes + 22
+    }
+
+    /// Shared stored ZIP writer for backup and Markdown export. Only this
+    /// attempt's sibling staging file is removed on failure. A prior output
+    /// or link at the final name is never replaced.
+    static func writeZip(files: [(name: String, source: ZipSource)], to zipURL: URL,
+                         io: ZipIO = ZipIO()) -> Bool {
         guard files.count <= maxClassicZipEntries else { return false }
-        guard FileManager.default.createFile(atPath: zipURL.path, contents: nil),
-              let out = try? FileHandle(forWritingTo: zipURL) else { return false }
-        defer { try? out.close() }
+        var existing = stat()
+        guard Darwin.lstat(zipURL.path, &existing) != 0, errno == ENOENT else { return false }
+        let staging = zipURL.deletingLastPathComponent()
+            .appendingPathComponent(".beary-zip-\(UUID().uuidString).tmp")
+        let fd = Darwin.open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else { return false }
+        let out = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var outputClosed = false
+        defer {
+            if !outputClosed { try? out.close() }
+            try? FileManager.default.removeItem(at: staging)
+        }
         var central: [(name: Data, crc: UInt32, size: UInt32, offset: UInt32)] = []
         let (dosTime, dosDate) = dosDateTime(Date())
         var offset: UInt64 = 0
+        var outputHash = SHA256()
         func write(_ data: Data) -> Bool {
+            let (next, overflow) = offset.addingReportingOverflow(UInt64(data.count))
+            guard !overflow else { return false }
             do {
-                try out.write(contentsOf: data)
-                offset += UInt64(data.count)
+                try io.write(out, data)
+                outputHash.update(data: data)
+                offset = next
                 return true
             } catch {
                 return false
@@ -428,18 +465,21 @@ enum BearyBackupPackage {
         }
         for file in files {
             guard let nameData = file.name.data(using: .utf8),
-                  offset <= UInt64(UInt32.max) else { return false }
+                  nameData.count <= Int(UInt16.max), offset <= UInt64(UInt32.max) else { return false }
             let entryOffset = UInt32(offset)
             let crc: UInt32
             let size: UInt64
+            let sourceFingerprint: ZipFingerprint?
             switch file.source {
             case .data(let data):
                 crc = crc32(data)
                 size = UInt64(data.count)
+                sourceFingerprint = nil
             case .file(let fileURL):
-                guard let measured = crc32(fileURL: fileURL) else { return false }
+                guard let measured = streamZipFile(fileURL, io: io) else { return false }
                 crc = measured.crc
                 size = measured.size
+                sourceFingerprint = measured
             }
             guard size <= UInt64(UInt32.max) else { return false }
             var header = Data()
@@ -460,27 +500,9 @@ enum BearyBackupPackage {
             case .data(let data):
                 guard write(data) else { return false }
             case .file(let fileURL):
-                guard let input = try? FileHandle(forReadingFrom: fileURL) else { return false }
-                var written: UInt64 = 0
-                var ok = true
-                var done = false
-                while !done {
-                    // 每块一个 autoreleasepool（R3 审计 18-M01）：
-                    // 大文件逐块读写的临时 Data 不攒到整包结束。
-                    autoreleasepool {
-                        let chunk = input.readData(ofLength: 1024 * 1024)
-                        if chunk.isEmpty {
-                            done = true
-                        } else if !write(chunk) {
-                            ok = false
-                            done = true
-                        } else {
-                            written += UInt64(chunk.count)
-                        }
-                    }
-                }
-                try? input.close()
-                guard ok, written == size else { return false }
+                guard let sourceFingerprint,
+                      let copied = streamZipFile(fileURL, io: io, consume: write),
+                      copied == sourceFingerprint else { return false }
             }
             central.append((name: nameData, crc: crc, size: UInt32(size), offset: entryOffset))
         }
@@ -508,8 +530,9 @@ enum BearyBackupPackage {
             record.append(entry.name)
             guard write(record) else { return false }
         }
-        let centralSize = UInt64(offset) - UInt64(centralOffset)
-        guard centralSize <= UInt64(UInt32.max) else { return false }
+        let centralSize = offset - UInt64(centralOffset)
+        guard let archiveBytes = classicStoredZipArchiveBytes(
+            localBytes: UInt64(centralOffset), centralBytes: centralSize) else { return false }
         var end = Data()
         end.append(contentsOf: [0x50, 0x4B, 0x05, 0x06])
         end.appendBackupZipUInt16(0)
@@ -519,7 +542,20 @@ enum BearyBackupPackage {
         end.appendBackupZipUInt32(UInt32(centralSize))
         end.appendBackupZipUInt32(centralOffset)
         end.appendBackupZipUInt16(0)
-        return write(end)
+        guard write(end), offset == archiveBytes else { return false }
+        do {
+            try io.syncOutput(out)
+            try io.closeOutput(out)
+            outputClosed = true
+        } catch { return false }
+        // Validate the actual staged bytes after the successful close. This
+        // is streaming, so even a large video package isn't read into memory.
+        let expectedDigest = Data(outputHash.finalize())
+        guard let actual = streamZipFile(staging, io: io, maximumBytes: archiveBytes),
+              actual.size == archiveBytes, actual.digest == expectedDigest else { return false }
+        // A same-directory hard link publishes exclusively: unlike a replace,
+        // it refuses an existing final file (including a symbolic link).
+        return Darwin.link(staging.path, zipURL.path) == 0
     }
 
     private static let crcTable: [UInt32] = {
@@ -546,24 +582,51 @@ enum BearyBackupPackage {
         return crc ^ 0xFFFFFFFF
     }
 
-    private static func crc32(fileURL: URL) -> (crc: UInt32, size: UInt64)? {
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
-        defer { try? handle.close() }
+    private static func streamZipFile(
+        _ fileURL: URL, io: ZipIO, maximumBytes: UInt64 = UInt64(UInt32.max),
+        consume: (Data) -> Bool = { _ in true }
+    ) -> ZipFingerprint? {
+        let fd = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { return nil }
+        var info = stat()
+        guard Darwin.fstat(fd, &info) == 0,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_size >= 0, UInt64(info.st_size) <= maximumBytes else {
+            Darwin.close(fd)
+            return nil
+        }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var closed = false
+        defer { if !closed { try? input.close() } }
         var crc: UInt32 = 0xFFFFFFFF
         var size: UInt64 = 0
-        var done = false
-        while !done {
-            autoreleasepool {
-                let chunk = handle.readData(ofLength: 1024 * 1024)
-                if chunk.isEmpty {
-                    done = true
-                } else {
+        var digest = SHA256()
+        do {
+            var done = false
+            while !done {
+                try autoreleasepool {
+                    guard let chunk = try io.read(input, 1024 * 1024),
+                          !chunk.isEmpty else {
+                        done = true
+                        return
+                    }
+                    let (next, overflow) = size.addingReportingOverflow(UInt64(chunk.count))
+                    guard !overflow, next <= maximumBytes, consume(chunk)
+                    else { throw CocoaError(.fileWriteUnknown) }
                     crc = chunk.withUnsafeBytes { crc32Update(crc, bytes: $0) }
-                    size += UInt64(chunk.count)
+                    digest.update(data: chunk)
+                    size = next
                 }
             }
-        }
-        return (crc ^ 0xFFFFFFFF, size)
+            // An empty callback is EOF only if the descriptor confirms all
+            // bytes were read; a short source or staged read is not success.
+            var endInfo = stat()
+            guard Darwin.fstat(fd, &endInfo) == 0, endInfo.st_size == info.st_size,
+                  size == UInt64(info.st_size) else { return nil }
+            try io.closeInput(input)
+            closed = true
+        } catch { return nil }
+        return ZipFingerprint(crc: crc ^ 0xFFFFFFFF, size: size, digest: Data(digest.finalize()))
     }
 
     private static func dosDateTime(_ date: Date) -> (time: UInt16, date: UInt16) {
