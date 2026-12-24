@@ -1,5 +1,51 @@
 import Foundation
 
+/// Visual image drag preview is not a draft mutation. Only an ended gesture
+/// with the same ordered identities and document/owner authority can commit.
+struct BearyImageReorderScope: Equatable {
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+}
+
+enum BearyImageReorderAdmission {
+    static func allows(isClosing: Bool, isPublishing: Bool, isDraftExitSaving: Bool,
+                       editOriginFrozen: Bool, originMismatch: Bool) -> Bool {
+        !isClosing && !isPublishing && !isDraftExitSaving && !editOriginFrozen && !originMismatch
+    }
+}
+
+struct BearyImageReorderTransaction<ID: Hashable> {
+    let original: [ID]
+    let scope: BearyImageReorderScope
+    private(set) var preview: [ID]
+
+    init(original: [ID], scope: BearyImageReorderScope) {
+        self.original = original
+        self.scope = scope
+        preview = original
+    }
+
+    func matches(current: [ID], scope: BearyImageReorderScope) -> Bool {
+        current == original && self.scope == scope
+    }
+
+    mutating func move(_ id: ID, to target: Int) -> Bool {
+        guard preview.indices.contains(target), let current = preview.firstIndex(of: id),
+              current != target else { return false }
+        preview.remove(at: current)
+        preview.insert(id, at: target)
+        return true
+    }
+
+    func committedOrder(current: [ID], scope: BearyImageReorderScope, ended: Bool) -> [ID]? {
+        guard ended, matches(current: current, scope: scope), preview != original,
+              Set(original).count == original.count else { return nil }
+        return preview
+    }
+}
+
 /// Each replacement of the editor document (even reopening the same draft)
 /// invalidates the callbacks that belonged to the previous in-memory document.
 struct BearyDraftDocumentIdentity {

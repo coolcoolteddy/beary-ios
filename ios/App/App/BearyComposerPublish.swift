@@ -473,6 +473,9 @@ extension BearyComposerViewController {
         }
         // presented 守卫（选人器/裁剪/草稿箱同款）：已有弹层在上时不动作。
         if presentedViewController != nil { return false }
+        // The accepted close path must discard the drag preview before the
+        // dirty check or confirmation can observe the committed image order.
+        cancelImageReorderPreview()
         // 组词未落字先落字再走退出：新建态草稿带上这段拼音、编辑态
         // 脏判断算得上它，不静默丢（专家 r3 第 10 位）。
         commitMarkedText()
@@ -644,6 +647,7 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapPublish() {
+        cancelImageReorderPreview()
         if isPublishing {
             return
         }
