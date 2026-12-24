@@ -147,6 +147,7 @@ extension BearySearchViewController {
                entryRowContentSignatures[entryId] == entryRowContentSignature(entry: entry) {
                 // 审计三轮 06：内容未变才复用旧行；签名变了（正文/首图/状态变了）
                 // 走下面的 makeEntryRow 重建该行，旧行随 keep 集摘除。
+                BearyBatchOperations.invalidateRowPresentation(row)
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
