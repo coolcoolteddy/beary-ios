@@ -42,6 +42,24 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(loaded?.first?.id, "e1")
     }
 
+    func testFreshDayFingerprintMatchesUntilActualDiskWrite() {
+        let key = "2025-01-01"
+        var entry = BearySyncTestHelpers.makeEntry(id: "fresh", createdAtMs: 1735689600000)
+        entry.content = "A"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: key, entries: [entry]))
+        let first = BearyEntrySyncStore.dayFileFingerprint(accountId: testAccountId, dayKey: key)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: key)?.first?.content, "A")
+        XCTAssertEqual(first, BearyEntrySyncStore.dayFileFingerprint(accountId: testAccountId, dayKey: key))
+
+        // Different byte length makes the portable metadata test deterministic,
+        // rather than relying on a file system's modification-time precision.
+        entry.content = "Updated source snapshot"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: key, entries: [entry]))
+        XCTAssertNotEqual(first, BearyEntrySyncStore.dayFileFingerprint(accountId: testAccountId, dayKey: key))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: key)?.first?.content,
+                       "Updated source snapshot")
+    }
+
     func testLoadDayNormalizesSingleBucketOwnership() {
         // 单桶归一：存量篇 authorId 旧正号、isMine 旧会话 false，
         // 读出即本人（详情评论／⋯ 不再被账号判定藏掉）；authorId

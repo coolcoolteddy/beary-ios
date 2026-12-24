@@ -271,7 +271,9 @@ enum BearyEntrySyncStore {
     private static var dayCache: [String: DayCacheEntry] = [:]
     private static let dayCacheLock = NSLock()
 
-    private static func dayFileFingerprint(accountId: Int, dayKey: String) -> String {
+    /// Same file metadata check as loadDay. A freshly read UI snapshot may
+    /// only skip another full loadDay if this fingerprint is still current.
+    static func dayFileFingerprint(accountId: Int, dayKey: String) -> String {
         func part(_ directory: URL?) -> String {
             guard let directory else { return "-" }
             let url = directory.appendingPathComponent("\(dayKey).json")
