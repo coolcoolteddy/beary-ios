@@ -156,15 +156,26 @@ extension BearyDraftStore {
         return ok
     }
 
+    /// 同步使用的完整快照与提交代次，在同一把库锁内取得。
+    /// 草稿暂存/删除可能发生于合并计算期间，提交必须核对代次。
+    static func syncSnapshot(forAccount accountId: Int?) -> (drafts: [BearyDraft], version: UInt64)? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard case .success(let drafts) = loadAllResult(forAccount: accountId) else { return nil }
+        return (drafts, currentCommittedVersion())
+    }
+
     /// 草稿同步专用：一次读改写应用远端合并且（新增/覆盖 + 墓碑删除），不经过
     /// save/delete 的同步通知（避免远端合并且回推成“本地改动”造成往返）。
     /// 成功返回 true；库损坏/写盘失败返回 false（调用方下次 kick 重试）。
-    static func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String], forAccount accountId: Int?) -> Bool {
+    static func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String], forAccount accountId: Int?, expectedVersion: UInt64) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard case .success(let all) = loadAllResult(forAccount: accountId) else {
-            return false
-        }
+        // 不以新读出的库承载基于旧快照计算的合并结果：本地编辑/删除
+        // 已提交则整批拒绝，调用方不确认墓碑、不推进水位，下轮重算。
+        guard currentCommittedVersion() == expectedVersion,
+              case .success(let all) = loadAllResult(forAccount: accountId),
+              currentCommittedVersion() == expectedVersion else { return false }
         let deletedSet = Set(deletedIds)
         var kept: [BearyDraft] = []
         for existing in all where !deletedSet.contains(existing.draftId) {
@@ -196,6 +207,8 @@ extension BearyDraftStore {
     /// 整库清空（删全部草稿文件）：日常丢弃与发布成功只用 delete(draftId:)，
     /// 不要用它清单篇，否则会误删其他篇。
     static func clear() {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         guard let url = fileURL(), BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
         // B5：整库文件已删即一次提交，旧快照失效。
