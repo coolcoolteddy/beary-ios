@@ -181,3 +181,49 @@ final class BearyWatchDateProjectionTests: XCTestCase {
         XCTAssertFalse(week.contains("2027-01-04"))
     }
 }
+
+final class BearyWatchWeekPrivacyTests: XCTestCase {
+    private func fixture(_ id: String, ms: Int?, locked: Int? = nil,
+                         archived: Int? = nil, placeholder: Bool? = nil) throws -> Entry {
+        var fields: [String: Any] = ["id": id, "tz_name": "Asia/Shanghai"]
+        if let ms { fields["created_at"] = ms }
+        if let locked { fields["face_locked"] = locked }
+        if let archived { fields["archived"] = archived }
+        if let placeholder { fields["placeholder"] = placeholder }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Entry.self, from: JSONSerialization.data(withJSONObject: fields))
+    }
+
+    func testWatchCountExcludesLockedArchivedSampleAndPlaceholderButPhoneCountsUnchanged() throws {
+        var viewer = Calendar(identifier: .gregorian)
+        viewer.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        var diary = Calendar(identifier: .gregorian)
+        diary.timeZone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let now = try XCTUnwrap(viewer.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12)))
+        let nearMidnight = try XCTUnwrap(diary.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 1)))
+        let outside = try XCTUnwrap(diary.date(from: DateComponents(year: 2026, month: 3, day: 15, hour: 1)))
+        let ms = Int(nearMidnight.timeIntervalSince1970 * 1000)
+        let sampleID = try XCTUnwrap(Entry.sampleEntryIds.first)
+        let ordinary = try fixture("watch-normal", ms: ms)
+        let locked = try fixture("watch-locked", ms: ms, locked: 1)
+        let vaulted = try fixture("watch-vault", ms: ms, archived: 1)
+        let sample = try fixture(sampleID, ms: ms)
+        let placeholder = try fixture("watch-placeholder", ms: ms, placeholder: true)
+        let otherWeek = try fixture("watch-next", ms: Int(outside.timeIntervalSince1970 * 1000))
+        let missingDate = try fixture("watch-no-date", ms: nil)
+        let keys = BearyBeijingDay.weekDayKeys(containing: now, calendar: viewer, firstWeekday: 1)
+        let entries = [ordinary, locked, vaulted, sample, placeholder, otherWeek, missingDate]
+        XCTAssertTrue(locked.isCountable, "phone aggregate policy remains unchanged")
+        XCTAssertTrue(ordinary.isContentExposable)
+        XCTAssertFalse(locked.isContentExposable)
+        XCTAssertFalse(vaulted.isContentExposable)
+        XCTAssertFalse(sample.isContentExposable)
+        XCTAssertFalse(placeholder.isContentExposable)
+        // The ordinary diary's written local Sunday counts even though its
+        // instant was still Saturday in the watch viewer's time zone.
+        XCTAssertEqual(Entry.watchWeekCount(in: entries, dayKeys: keys), 1)
+        XCTAssertEqual(Entry.watchWeekCount(in: entries.filter(\.isContentExposable), dayKeys: keys), 1)
+        XCTAssertEqual(Entry.watchWeekCount(in: [locked, vaulted, sample, placeholder], dayKeys: keys), 0)
+    }
+}
