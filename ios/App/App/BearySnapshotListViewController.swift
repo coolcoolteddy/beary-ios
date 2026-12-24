@@ -60,9 +60,16 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     private static var rowHeight: CGFloat {
         let time = BearyDynamicType.tabularDigitsFont(ofSize: 17, weight: .semibold).lineHeight
         let caption = BearyDynamicType.captionFont().lineHeight
-        return max(64, ceil(11 + time + 3 + caption + 11))
+        return BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [time, caption], spacing: 3, verticalInset: 11, minimumHeight: 64) // beary-lint: allow (既有快照行几何，不改定版数值)
     }
-    private static var maxTableHeight: CGFloat { rowHeight * 6 }
+    private static let maxVisibleRows = 6
+
+    private func applyRowMetrics() {
+        let height = Self.rowHeight
+        tableView.rowHeight = height
+        tableView.estimatedRowHeight = height
+    }
     /// 空态表高下限：加载态即按此预留，面板打开就不以 0 高亮相；空态
     /// 回包后按空态实测高撑开（大字号标题换行时不溢出压说明文字），
     /// 有行时再按行数长（走底 sheet 同一次尺寸动画）。
@@ -99,8 +106,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         // 列表 sheet 统一无分隔线（2026-11-18，规范 §1）。
         tableView.separatorStyle = .none
         tableView.showsVerticalScrollIndicator = false
-        tableView.rowHeight = Self.rowHeight
-        tableView.estimatedRowHeight = Self.rowHeight
+        applyRowMetrics()
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(BearySnapshotRowCell.self, forCellReuseIdentifier: "BearySnapshotRowCell")
@@ -165,11 +171,24 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
     /// 字号档变化时量高缓存失效，下一帧按新字号重算。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+        if isViewLoaded, previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             sheetHeightCache.invalidate()
-            // 大字号实时变化：行字体在 cell init 里只取一次，须重建行才跟上
-            // （空态文案走 adjustsFontForContentSizeCategory 自动跟随）。
+            // 同一次字体变化刷新实际行高和 sheet 高，保持同一个首个可见版本。
+            let anchor = tableView.indexPathsForVisibleRows?.first
+            let intraRowOffset = anchor.map { tableView.contentOffset.y - tableView.rectForRow(at: $0).minY }
+            applyRowMetrics()
             tableView.reloadData()
+            updateTableHeight()
+            view.setNeedsLayout()
+            if let anchor, let intraRowOffset, anchor.row < snapshots.count,
+               tableView.window != nil, !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating {
+                view.layoutIfNeeded()
+                let row = tableView.rectForRow(at: anchor)
+                let top = -tableView.adjustedContentInset.top
+                let bottom = max(top, tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
+                let offset = row.minY + min(intraRowOffset, row.height)
+                tableView.setContentOffset(CGPoint(x: tableView.contentOffset.x, y: min(max(top, offset), bottom)), animated: false)
+            }
         }
     }
 
@@ -530,7 +549,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                 : max(bearyFallbackWidth(for: view) - BearySpace.xxxl, 0)
             height = max(baseHeight, emptyStateView.fittingHeight(forWidth: availableWidth) + BearySpace.lg)
         } else {
-            height = min(CGFloat(snapshots.count) * Self.rowHeight, Self.maxTableHeight)
+            height = CGFloat(min(snapshots.count, Self.maxVisibleRows)) * tableView.rowHeight
         }
         if tableHeightConstraint?.constant != height {
             tableHeightConstraint?.constant = height
