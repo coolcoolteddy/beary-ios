@@ -256,6 +256,114 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertNotNil(data.range(of: Data("media-bytes".utf8)))
     }
 
+    func testClassicZipTotalLengthMayExceedUInt32SectionLimits() {
+        let maximum = UInt64(UInt32.max)
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: 0, centralBytes: 0), 22)
+        // Each classic field fits even though the full archive does not fit a
+        // single UInt32. No multi-gigabyte fixture is needed.
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum, centralBytes: 1), maximum + 23)
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum, centralBytes: maximum), maximum * 2 + 22)
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum + 1, centralBytes: 0))
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: 0, centralBytes: maximum + 1))
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: UInt64.max, centralBytes: UInt64.max))
+    }
+
+    func testZipOutputWriteSyncAndCloseFailuresNeverPublishOrChangeSource() throws {
+        let source = writeFile("zip-source", "synthetic original")
+        let original = try Data(contentsOf: source)
+        let destination = tempDir.appendingPathComponent("failed.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("media/one", .file(source))]
+        let faults: [BearyBackupPackage.ZipIO] = [
+            .init(write: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }),
+            .init(syncOutput: { _ in throw CocoaError(.fileWriteOutOfSpace) }),
+            .init(closeOutput: { handle in try handle.close(); throw CocoaError(.fileWriteUnknown) }),
+            .init(write: { _, _ in }),
+        ]
+        for io in faults {
+            XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: io))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertEqual(try Data(contentsOf: source), original)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+        }
+    }
+
+    func testZipRejectsSameLengthCorruptOutputAndFailedReadbackClose() throws {
+        let destination = tempDir.appendingPathComponent("wrong.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("synthetic", .data(Data([1, 2, 3])))]
+        var didCorrupt = false
+        let wrong = BearyBackupPackage.ZipIO(write: { handle, bytes in
+            var output = bytes
+            if !didCorrupt, !output.isEmpty {
+                output[output.startIndex] ^= 1
+                didCorrupt = true
+            }
+            try handle.write(contentsOf: output)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: wrong))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        let close = BearyBackupPackage.ZipIO(closeInput: { handle in
+            try handle.close()
+            throw CocoaError(.fileReadUnknown)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: close))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: tempDir.path).isEmpty)
+    }
+
+    func testZipSourceReadFailureOrSameLengthChangeCannotReportSuccess() throws {
+        let source = writeFile("zip-source", "original")
+        let destination = tempDir.appendingPathComponent("changed.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("media/one", .file(source))]
+        let original = try Data(contentsOf: source)
+        let readError = BearyBackupPackage.ZipIO(read: { _, _ in throw CocoaError(.fileReadNoPermission) })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: readError))
+        let shortRead = BearyBackupPackage.ZipIO(read: { _, _ in nil })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: shortRead))
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        let changed = Data("modified".utf8)
+        XCTAssertEqual(changed.count, original.count)
+        var inputsClosed = 0
+        let mutation = BearyBackupPackage.ZipIO(closeInput: { handle in
+            try handle.close()
+            inputsClosed += 1
+            if inputsClosed == 1 { try changed.writeAtomically(to: source) }
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: mutation))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try Data(contentsOf: source), changed)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+    }
+
+    func testZipOutputCannotOverwriteExistingFileOrSymlink() throws {
+        let existing = writeFile("existing.zip", "old valid export")
+        let before = try Data(contentsOf: existing)
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("synthetic", .data(Data([1, 2])))]
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: existing))
+        XCTAssertEqual(try Data(contentsOf: existing), before)
+        let link = tempDir.appendingPathComponent("linked.zip")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: existing)
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: link))
+        XCTAssertEqual(try Data(contentsOf: existing), before)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType, .typeSymbolicLink)
+    }
+
+    func testZipLateDestinationRacePreservesBothExistingOutputAndSource() throws {
+        let source = writeFile("zip-source", "synthetic source")
+        let before = try Data(contentsOf: source)
+        let destination = tempDir.appendingPathComponent("raced.zip")
+        let competing = Data("competing valid output".utf8)
+        let io = BearyBackupPackage.ZipIO(closeOutput: { handle in
+            try handle.close()
+            try competing.write(to: destination, options: .withoutOverwriting)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: [("media/one", .file(source))],
+            to: destination, io: io))
+        XCTAssertEqual(try Data(contentsOf: destination), competing)
+        XCTAssertEqual(try Data(contentsOf: source), before)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: tempDir.path)),
+                       Set([source.lastPathComponent, destination.lastPathComponent]))
+    }
+
     /// 包级往返（专家14 S-14-01）：data.json（含上锁/置顶/转录
     /// 字段）＋ media/voice 二进制字节一起进清单校验与 zip，
     /// 解回逐字节比对；篡改 voice 同尺寸一字节须报 hashMismatch。

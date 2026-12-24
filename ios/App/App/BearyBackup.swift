@@ -642,7 +642,6 @@ enum BearyBackup {
             }
             let zipURL = Self.zipFileURL()
             guard BearyBackupPackage.writeZip(files: zipFiles, to: zipURL) else {
-                try? FileManager.default.removeItem(at: zipURL)
                 cleanup()
                 // 写到一半失败：复检空间，确是写爆了按 diskFull 报，
                 // 其余（源文件消失／超 zip 边界）仍通用失败。
