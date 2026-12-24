@@ -459,6 +459,25 @@ final class BearyMeAuthorityScopeTests: XCTestCase {
 
 }
 
+/// JSON export must use the typed diary timestamp unit, including
+/// historical positive milliseconds below one trillion.
+final class BearyDiaryJSONExportDateTests: XCTestCase {
+    func testKnownMillisecondsRemainExactBeforeAndAfter2001() {
+        let fixtures: [(Int, String)] = [
+            (1, "1970-01-01T00:00:00.001Z"),
+            (631_152_000_123, "1990-01-01T00:00:00.123Z"),
+            (999_999_999_999, "2001-09-09T01:46:39.999Z"),
+            (1_000_000_000_000, "2001-09-09T01:46:40.000Z"),
+            (1_735_689_600_456, "2025-01-01T00:00:00.456Z")
+        ]
+        for (milliseconds, expected) in fixtures {
+            XCTAssertEqual(BearyFormatters.diaryISO8601String(milliseconds: milliseconds), expected)
+        }
+        XCTAssertNil(BearyFormatters.diaryISO8601String(milliseconds: nil))
+        XCTAssertNil(BearyFormatters.diaryISO8601String(milliseconds: 0))
+    }
+}
+
 // ===== 审计三轮第 18 项：损坏与恢复路径回归测试（PR #1037 / #1034 / #1039 / #1043 / #1045）=====
 // 覆盖：草稿损坏保护（#1037）、回收站编解码往返（#1034）、离线同步写盘失败
 // （#1039）、导出缺失游标（#1043）、切号后置顶状态（#1045）。
