@@ -121,23 +121,53 @@ enum BearyIconMotion {
     static let officialSpinDuration: TimeInterval = 0.9
     static let ringSpinDuration: TimeInterval = 0.8
 
-    /// 无限旋转（减动效不转，见网页 prefers-reduced-motion 下 .spin{animation:none}）。
+    /// 无限旋转（减动效或低电量时停转，静态环仍保留）。
     /// duration 默认通用档 spinDuration（网页 `.spin` 1s）；发布钮与搜索框
     /// 传 officialSpinDuration（网页 `.official-spin` .9s）；图片加载环
     /// 传 ringSpinDuration（网页 `.imgbox::after` .8s）。
     static func startSpin(on view: UIView, duration: TimeInterval = spinDuration, key: String) {
-        if UIAccessibility.isReduceMotionEnabled { return }
-        view.layer.removeAnimation(forKey: key)
+        stopSpin(on: view, key: key)
+        guard BearyMotion.allowsPersistentAnimation else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
         spin.fromValue = 0
         spin.toValue = CGFloat.pi * 2
         spin.duration = duration
         spin.repeatCount = .infinity
         view.layer.add(spin, forKey: key)
+        registerSpin(view: view, key: key)
     }
 
     static func stopSpin(on view: UIView, key: String) {
+        spinRegistrations.removeAll { $0.view == nil || ($0.view === view && $0.key == key) }
         view.layer.removeAnimation(forKey: key)
+    }
+
+    // Main-thread UI registration. Never resume a stopped or detached spinner
+    // automatically when the gate opens; its owner must request a new spin.
+    private struct SpinRegistration {
+        weak var view: UIView?
+        let key: String
+    }
+    private static var spinRegistrations: [SpinRegistration] = []
+    private static var spinGateObservers: [NSObjectProtocol] = []
+
+    private static func registerSpin(view: UIView, key: String) {
+        spinRegistrations.removeAll {
+            guard let registeredView = $0.view else { return true }
+            return registeredView.layer.animation(forKey: $0.key) == nil
+                || (registeredView === view && $0.key == key)
+        }
+        spinRegistrations.append(SpinRegistration(view: view, key: key))
+        guard spinGateObservers.isEmpty else { return }
+        spinGateObservers = BearyMotion.persistentAnimationGateNotifications.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                guard !BearyMotion.allowsPersistentAnimation else { return }
+                for registration in spinRegistrations {
+                    registration.view?.layer.removeAnimation(forKey: registration.key)
+                }
+                spinRegistrations.removeAll()
+            }
+        }
     }
 
     /// 拒绝摇头（0.38s，values [0,-8,8,-5,5,0]／keyTimes 0／0.2／0.4／0.6／0.8／1）：
