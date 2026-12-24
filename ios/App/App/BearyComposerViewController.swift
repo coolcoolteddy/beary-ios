@@ -712,6 +712,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 仍在草稿箱，不丢数据。恢复自身的回填发生在门通过之后，不影响门。
     /// B2：关闭流程复用本版本绑定当前内容（见 performCloseSave）。
     var editorEditVersion = 0
+    /// 编辑版本追输入，文档代次追整篇替换；A → B → A 也不接收 A 的旧回包。
+    var draftDocumentIdentity = BearyDraftDocumentIdentity()
     /// 审计二轮 08：组词期间切主题被 refreshInlineMoodImages 跳过时记待刷新，
     /// 组词落字后补执行一次（textViewDidChange 里检测）。
     var inlineMoodRefreshPending = false
