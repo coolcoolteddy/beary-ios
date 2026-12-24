@@ -137,19 +137,14 @@ final class SessionManager {
     /// 显式退出时同样 +1（见 signOutLocally），使退出时在途的旧 /me
     /// 成功回包被 seq 守卫丢弃，不得把旧用户写回。
     private var meSeq = 0
-    /// 在途 /me 合并（r17-C8）：refreshMe 发起后未回包前再次调用时，
-    /// 不再另发一次 /me（不推 meSeq、不作废在途请求），调用方以 waiter
-    /// 身份订阅同一次回包；回包到达时全体 waiter 按序收到同一结果。
-    /// 邀请页等“刚登录就打开”的场景靠它不再多发 /me；显式退出
-    /// 仍推 meSeq，旧回包按原口径丢弃，waiter 以 .cancelled 释放、不永久挂起。
-    private var meInflight = false
-    private var meWaiters: [(Result<MeUser?, APIError>) -> Void] = []
-    /// 第 18 轮 ⑮：在途请求的会话代次（发起时拍的 meSeq）。退出
-    /// 推过 meSeq 后新到的 refreshMe 不再订阅旧请求——旧回包必被 seq
-    /// 守卫丢弃，订阅它只会收到 .cancelled；新代次的订阅排进
-    /// mePendingWaiters，在途请求落定后立即为新代次另发一次 /me。
-    private var meInflightSeq = 0
-    private var mePendingWaiters: [(Result<MeUser?, APIError>) -> Void] = []
+    /// Authority and waiters are owned by the exact isolated /me flight.
+    private typealias MeWaiter = (Result<MeUser?, APIError>) -> Void
+    private var meFlights = BearyMeFlightRegistry<MeWaiter>()
+    private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
+    private var confirmedMeCredential: BearyMeConfirmedCredential?
+    // Historical vault data may restore a local profile but is not a
+    // current-process cloud credential proof.
+    private var restoredLocalProfileBinding: (accountId: Int, token: String)?
 
     /// 账号隔离改造：会话状态写回统一到主线程。本类所有公开入口
     /// （refreshMe/signOutLocally）只在主
@@ -168,6 +163,7 @@ final class SessionManager {
     }
 
     private init() {
+        meCredentialObservation = BearyMeCredentialObservation(token: currentSessionToken())
         // 注销待清理补清（opt-B21）：标记在、说明上次注销窗口内杀了
         // App，冷启动先补清该账号本地数据，清完删标记。
         let pendingId = UserDefaults.standard.integer(forKey: Self.pendingDeletionKey)
@@ -185,21 +181,24 @@ final class SessionManager {
             let triggerEpoch = self.api.authEpoch
             let triggerAccountId = self.api.authAccountId
             self.runOnMain {
-                guard triggerEpoch == self.api.authEpoch,
-                      triggerAccountId == self.api.authAccountId else { return }
-                // 纯本地定版（2026-12-17）：401 只标云端会话过期，
-                // 不清 currentUser、不切游客桶、不自动弹登录；本地
-                // 日记/草稿/导出照常。从未登录过的游客 401 只是无
-                // 会话，不标、不提示。推进 meSeq/epoch 防旧回包写回。
-                guard self.currentUser != nil || self.hasPriorSession else { return }
-                let firstExpiry = !self.cloudSessionExpired
-                self.cloudSessionExpired = true
-                self.meSeq += 1
-                self.api.bumpAuthEpoch()
-                self.authUnknown = false
-                if firstExpiry {
-                    self.notifyUnauthorized()
+                let liveToken = self.currentSessionToken()
+                let triggerCurrent = triggerEpoch == self.api.authEpoch
+                    && triggerAccountId == self.api.authAccountId
+                let genuineLoss = BearyMeCredentialObservation.shouldExpireLostSession(
+                    previousToken: self.meCredentialObservation.token, nextToken: liveToken,
+                    requestAccountId: triggerAccountId, localAccountId: self.currentUser?.id,
+                    triggerStillCurrent: triggerCurrent, unauthorized: true)
+                // A replacement token is not the old account's expiry.
+                // A genuinely missing token may expire its preserved owner;
+                // observation already advanced authority, so do not twice.
+                if self.observeMeCredential(liveToken) {
+                    if genuineLoss {
+                        self.expireCloudSession(token: nil, authorityAlreadyInvalidated: true, resolveExpiry: true)
+                    }
+                    return
                 }
+                guard triggerCurrent, self.currentUser != nil || self.hasPriorSession else { return }
+                self.expireCloudSession(token: liveToken, authorityAlreadyInvalidated: false, resolveExpiry: false)
             }
         }
     }
@@ -208,97 +207,159 @@ final class SessionManager {
         DispatchQueue.main.async { [weak self] in self?.onUserChanged?(user) }
     }
 
-    private func notifyUnauthorized() {
-        DispatchQueue.main.async { [weak self] in self?.onUnauthorized?() }
+    private func notifyUnauthorized(token: String?) {
+        let epoch = api.authEpoch
+        let generation = sessionGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, token == self.currentSessionToken(), epoch == self.api.authEpoch,
+                  generation == self.sessionGeneration, self.cloudSessionExpired else { return }
+            self.onUnauthorized?()
+        }
     }
 
-    private func notifyNetworkUnstable() {
-        DispatchQueue.main.async { [weak self] in self?.onNetworkUnstable?() }
+    private func notifyNetworkUnstable(token: String?) {
+        let epoch = api.authEpoch
+        let generation = sessionGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, token == self.currentSessionToken(), epoch == self.api.authEpoch,
+                  generation == self.sessionGeneration else { return }
+            self.onNetworkUnstable?()
+        }
+    }
+
+    /// Main-thread credential observation. Preserve the local cached user
+    /// and journal; do not present the old user as authority for a new token.
+    @discardableResult
+    private func observeMeCredential(_ token: String?) -> Bool {
+        guard meCredentialObservation.update(token) else { return false }
+        confirmedMeCredential = nil
+        restoredLocalProfileBinding = nil
+        identityResolved = false
+        sessionGeneration &+= 1
+        meSeq &+= 1
+        api.bumpAuthEpoch()
+        api.setAuthAccountId(nil)
+        return true
+    }
+
+    /// Privileged settings can require a live, freshly confirmed /me
+    /// credential, independently from a restored offline local profile.
+    func hasCurrentConfirmedMeCredential(accountId: Int, epoch: Int) -> Bool {
+        guard Thread.isMainThread, identityResolved, !cloudSessionExpired,
+              currentUser?.id == accountId, api.authAccountId == accountId,
+              api.authEpoch == epoch, let credential = confirmedMeCredential else { return false }
+        return credential.matches(accountId: accountId, token: currentSessionToken())
+    }
+
+    private func expireCloudSession(token: String?, authorityAlreadyInvalidated: Bool, resolveExpiry: Bool) {
+        let wasExpired = cloudSessionExpired
+        cloudSessionExpired = true
+        authUnknown = false
+        if resolveExpiry { identityResolved = true }
+        if BearyMeCredentialObservation.shouldAdvanceEpochOnExpiry(
+            wasExpired: wasExpired, authorityAlreadyInvalidated: authorityAlreadyInvalidated) {
+            meSeq &+= 1
+            api.bumpAuthEpoch()
+        }
+        if !wasExpired { notifyUnauthorized(token: token) }
+    }
+
+    private var usesMeScreenshotSeed: Bool {
+        BearyDevPreviewState.networkSimulation == .offline
+            && BearyDevPreviewState.screenshotSeedMeJSON != nil
+    }
+
+    private func currentMeScope(token: String?) -> BearyMeRequestScope {
+        BearyMeRequestScope(token: token, epoch: api.authEpoch, generation: sessionGeneration,
+                            sequence: meSeq, usesScreenshotSeed: usesMeScreenshotSeed)
     }
 
     func refreshMe(completion: ((Result<MeUser?, APIError>) -> Void)? = nil) {
-        // 主线程收敛：非主线程调用整段重派主线程，meSeq 递增与后续
-        // 状态写回都在主线程发生；原有调用方全是 UI 线程，本分支只防
-        // 将来后台调用方，不改现行时序。
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in self?.refreshMe(completion: completion) }
             return
         }
-        // r17-C8 在途合并：已有 /me 在途时订阅同一结果，不另发请求、
-        // 不推 meSeq（在途请求不被作废，旧回包丢弃口径不受影响）。
-        // 第 18 轮 ⑮：只在同代次才共享——退出已推过 meSeq 时，
-        // 在途请求属于旧代次，旧回包必被 seq 守卫丢弃；新代次的订阅
-        // 排进 mePendingWaiters，在途请求落定后立即另发一次 /me，
-        // 不再让新会话的刷新只收到 .cancelled 且无请求发出。
-        if meInflight {
-            if let completion = completion {
-                if meSeq == meInflightSeq {
-                    meWaiters.append(completion)
-                } else {
-                    mePendingWaiters.append(completion)
-                }
-            }
-            return
-        }
-        // 纯本地游客不发 /me（16 一般5）：冷启动无会话必 401，
-        // 身份本地即可确认，直接落定游客态。
-        if isConfirmedLocalGuest {
+        let cookie = currentSessionCookie()
+        let token: String? = cookie.flatMap { $0.value.isEmpty ? nil : $0.value }
+        observeMeCredential(token)
+        if meFlights.append(completion, matching: currentMeScope(token: token)) { return }
+
+        // The prior waiters belong to their own credential. A replacement
+        // can start immediately; its waiters cannot be consumed by the old
+        // flight's late response.
+        let retired = meFlights.replace(with: nil)
+        if token == nil, !usesMeScreenshotSeed, isConfirmedLocalGuest {
             authUnknown = false
             identityResolved = true
             completion?(.success(nil))
-            return
+        } else {
+            let expiresAtMs = cookie?.expiresDate.map { $0.timeIntervalSince1970 * 1000 }
+            startMeRequest(token: token, expiresAtMs: expiresAtMs,
+                           waiters: completion.map { [$0] } ?? [])
         }
-        if let completion = completion { meWaiters.append(completion) }
-        startMeRequest()
+        for waiter in retired { waiter(.failure(.cancelled)) }
     }
 
-    /// 发起一次 /me 请求（refreshMe 的起飞段；排队的新代次订阅由此复用）。
-    private func startMeRequest() {
-        meInflight = true
-        meSeq += 1
-        meInflightSeq = meSeq
-        let seq = meSeq
-        let previousUserId = currentUser?.id
-        api.fetchMe { [weak self] result in
-            guard let self = self else { return }
-            // 回包先回主线程再写状态：此前回调本体在后台线程直接写
-            // currentUser/authUnknown/sessionGeneration，本处收掉。
-            // 完成回调同样落主线程（原调用方或已回主线程、或自己再派
-            // 主线程，主线程上再派一次无害）。
+    private func startMeRequest(token: String?, expiresAtMs: Double?, waiters: [MeWaiter]) {
+        meSeq &+= 1
+        let scope = currentMeScope(token: token)
+        meFlights.replace(with: .init(scope: scope, previousUserId: currentUser?.id,
+                                      expiresAtMs: expiresAtMs, waiters: waiters))
+        // Even nil means an explicitly anonymous isolated request; a
+        // just-installed shared cookie cannot supply a different identity.
+        api.fetchMeForAuthority(scope) { [weak self] result in
             DispatchQueue.main.async {
-                // 账号隔离 3 号：旧 refreshMe 回包直接丢弃（新登录后的旧请求
-                // 成功回包不得把旧用户写回，旧 401 映射的 nil 也不得清掉新态）。
-                guard seq == self.meSeq else {
-                    // r17-C8：旧请求被新会话取代（退出推过 meSeq）时，
-                    // waiter 以 .cancelled 释放，不永久挂起；调用方按当前会话重定。
-                    self.meInflight = false
-                    let waiters = self.meWaiters
-                    self.meWaiters = []
-                    for waiter in waiters { waiter(.failure(.cancelled)) }
-                    self.startPendingMeRequestIfNeeded()
+                guard let self, let active = self.meFlights.take(matching: scope) else { return }
+                let liveToken = self.currentSessionToken()
+                let wasCurrent = scope == self.currentMeScope(token: scope.token)
+                    && self.api.authAccountId == active.previousUserId
+                let unauthorized: Bool
+                switch result {
+                case .success(nil), .failure(.authFailure), .failure(.unauthorized): unauthorized = true
+                default: unauthorized = false
+                }
+                let genuineLoss = BearyMeCredentialObservation.shouldExpireLostSession(
+                    previousToken: scope.token, nextToken: liveToken, requestAccountId: active.previousUserId,
+                    localAccountId: self.currentUser?.id, triggerStillCurrent: wasCurrent, unauthorized: unauthorized)
+                let changed = self.observeMeCredential(liveToken)
+                guard scope == self.currentMeScope(token: liveToken) else {
+                    if changed, genuineLoss {
+                        self.expireCloudSession(token: nil, authorityAlreadyInvalidated: true, resolveExpiry: true)
+                    } else if changed, liveToken != nil { self.refreshMe() }
+                    for waiter in active.waiters { waiter(.failure(.cancelled)) }
                     return
                 }
-                self.applyRefreshMeResult(result, previousUserId: previousUserId, completion: { drained in
-                    // r17-C8：全体 waiter 共收同一次回包；先清在途旗，
-                    // waiter 内再调 refreshMe 时可正常发起新请求。
-                    self.meInflight = false
-                    let waiters = self.meWaiters
-                    self.meWaiters = []
-                    for waiter in waiters { waiter(drained) }
-                    self.startPendingMeRequestIfNeeded()
-                })
+                let verified: Result<MeUser?, APIError>
+                if case .success(let user?) = result,
+                   (user.id ?? 0) <= 0 || !scope.canResolveAuthenticatedUser {
+                    // Anonymous/malformed replies cannot create authority.
+                    verified = .failure(.decoding(NSError(domain: "BearyAPI", code: -1, userInfo: nil)))
+                } else {
+                    verified = result
+                }
+                self.applyRefreshMeResult(verified, previousUserId: active.previousUserId,
+                                          scope: scope, expiresAtMs: active.expiresAtMs) { drained in
+                    let deliveredEpoch = self.api.authEpoch
+                    let deliveredGeneration = self.sessionGeneration
+                    // A waiter can itself sign out or trigger a new refresh.
+                    // Recheck the credential and authority for each delivery.
+                    for waiter in active.waiters {
+                        let finalToken = self.currentSessionToken()
+                        let replaced = self.observeMeCredential(finalToken)
+                        if replaced, finalToken != nil { self.refreshMe() }
+                        let accepted = scope.token == finalToken
+                            && scope.usesScreenshotSeed == self.usesMeScreenshotSeed
+                            && deliveredEpoch == self.api.authEpoch
+                            && deliveredGeneration == self.sessionGeneration
+                        waiter(accepted ? drained : .failure(.cancelled))
+                    }
+                    // Even a background refresh with no waiters must retire
+                    // authority if the cookie changed during application.
+                    let finalToken = self.currentSessionToken()
+                    if self.observeMeCredential(finalToken), finalToken != nil { self.refreshMe() }
+                }
             }
         }
-    }
-
-    /// 在途请求落定后，若有新代次的订阅在排队，立即为它另发一次 /me。
-    /// 须守 meInflight：waiter 回调里再调 refreshMe 可能已起飞新请求，
-    /// 此时排队订阅留给那次请求的落定点再起飞，不覆盖它的 waiter 表。
-    private func startPendingMeRequestIfNeeded() {
-        guard !meInflight, !mePendingWaiters.isEmpty else { return }
-        meWaiters = mePendingWaiters
-        mePendingWaiters = []
-        startMeRequest()
     }
 
     /// RevenueCat 身份同步（2026-12-11 全替）：登录态变迁后把 beary 账号 id
@@ -381,19 +442,20 @@ final class SessionManager {
     /// refreshMe 回包的主线程应用体（原回调本体原样挪入，只补
     /// setAuthAccountId 两处：成功立账号、authFailure 清账号；其余
     /// 分流、meSeq/userId/epoch 守卫一字不动）。
-    private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?, completion: ((Result<MeUser?, APIError>) -> Void)?) {
+    private func applyRefreshMeResult(_ result: Result<MeUser?, APIError>, previousUserId: Int?,
+                                      scope: BearyMeRequestScope, expiresAtMs: Double?,
+                                      completion: ((Result<MeUser?, APIError>) -> Void)?) {
         switch result {
         case .success(let user) where user == nil && previousUserId != nil:
             // /me 401 被映射为 success(nil)：此前有用户时这是会话
             // 过期，不是游客确认——保留本地用户态，只标云端过期。
-            self.authUnknown = false
-            self.identityResolved = true
-            let firstExpiry = !self.cloudSessionExpired
-            self.cloudSessionExpired = true
-            if firstExpiry {
-                self.notifyUnauthorized()
-            }
-            completion?(.success(self.currentUser))
+            self.expireCloudSession(token: scope.token, authorityAlreadyInvalidated: false, resolveExpiry: true)
+            // Keep the existing offline profile result for its own token,
+            // including a restored profile, without authorizing cloud use.
+            let knownOwner = confirmedMeCredential?.matches(accountId: previousUserId, token: scope.token) == true
+                || (restoredLocalProfileBinding?.accountId == previousUserId
+                    && restoredLocalProfileBinding?.token == scope.token && scope.token != nil)
+            completion?(.success(knownOwner ? self.currentUser : nil))
         case .success(let user):
             // Plus 翻转广播的旧值（本地化批1止血）：普通 refreshMe 此前
             // 不广播翻转，回收站到期通知等订阅方只能等 refreshPlusStatus
@@ -415,16 +477,31 @@ final class SessionManager {
                 self.currentUser = user
                 self.api.setAuthAccountId(user?.id)
             }
-                // 单账号快照：每次 /me 成功都把当前 cookie token 与用户信息
-                // 写进钥匙串保管库（单账号槽位）。冷启动的老账号由此
-                // 自动进库，无需迁移。
-                if user != nil {
-                    // /me 成功即证实了当前 cookie 属于该用户：带 confirmed
-                    // 覆盖（登录成功换了新 token 时正在此处落盘）。
-                    self.snapshotCurrentAccount(confirmed: true)
+                // 单账号快照使用原请求的已证明 token 与响应用户；
+                // 不拿后来共享 cookie 替换它。
+                if let user, let credential = scope.confirmedCredential(for: user.id),
+                   self.currentSessionToken() == credential.token {
+                    // The isolated request and its decoded response prove
+                    // the pairing. Never re-read another cookie as the
+                    // token to persist under this response owner.
+                    self.confirmedMeCredential = credential
+                    self.restoredLocalProfileBinding = nil
+                    _ = BearyAccountVault.shared.save(user: user, token: credential.token,
+                                                      tokenExpiresAtMs: expiresAtMs)
+                } else {
+                    self.confirmedMeCredential = nil
+                    self.restoredLocalProfileBinding = nil
                 }
-                self.notifyUserChanged(user)
-                self.syncRevenueCatIdentity()
+                let notifiedEpoch = self.api.authEpoch
+                let notifiedGeneration = self.sessionGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, notifiedEpoch == self.api.authEpoch,
+                          notifiedGeneration == self.sessionGeneration,
+                          scope.token == self.currentSessionToken(),
+                          scope.usesScreenshotSeed == self.usesMeScreenshotSeed else { return }
+                    self.onUserChanged?(user)
+                }
+                if scope.token == self.currentSessionToken() { self.syncRevenueCatIdentity() }
                 // 新态已确认（游客／三字段有结论／RevenueCat 有权益）且与
                 // 旧值不同才广播；三字段未知且无权益时不广播假的非 Plus，
                 // 等后续确认。切号清 RevenueCat 缓存时 syncIdentity 已
@@ -433,19 +510,22 @@ final class SessionManager {
                 let plusStateKnown = user == nil
                     || BearyPlusGate.realPlusState(user: user) != nil
                     || newPlus
-                if plusStateKnown, newPlus != previousPlus,
+                if scope.token == self.currentSessionToken(), plusStateKnown, newPlus != previousPlus,
                    !(revenueCatWasActive && !newPlus) {
                     BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": newPlus])
                 }
                 completion?(.success(user))
-                if let user { self.claimTestFlightLifetimeIfNeeded(user: user) }
+                if let user, scope.token == self.currentSessionToken(),
+                   self.identityResolved, !self.cloudSessionExpired {
+                    self.claimTestFlightLifetimeIfNeeded(user: user)
+                }
             case .failure(let e):
                 switch e {
                 case .network:
                     // G26：网络失败≠未登录：标记未知并给提示路径，
                     // currentUser 保持旧值，不按游客处理。
                     self.authUnknown = true
-                    self.notifyNetworkUnstable()
+                    self.notifyNetworkUnstable(token: scope.token)
                 case .unauthorized:
                     // fetchMe 已把无 reason 的 401 映射为 success(nil)，此处理论上到不了；
                     // 万一到达，按已证实的游客处理并清未知标记。
@@ -457,12 +537,7 @@ final class SessionManager {
                     self.authUnknown = false
                     self.identityResolved = true
                     if previousUserId != nil {
-                        self.api.bumpAuthEpoch()
-                        let firstExpiry = !self.cloudSessionExpired
-                        self.cloudSessionExpired = true
-                        if firstExpiry {
-                            self.notifyUnauthorized()
-                        }
+                        self.expireCloudSession(token: scope.token, authorityAlreadyInvalidated: false, resolveExpiry: true)
                     }
                 case .cancelled:
                     break
@@ -473,13 +548,13 @@ final class SessionManager {
                     // 只保持旧用户态不动。
                     if status >= 500 {
                         self.authUnknown = true
-                        self.notifyNetworkUnstable()
+                        self.notifyNetworkUnstable(token: scope.token)
                     }
                 case .decoding:
                     // 5-29：解析失败同样未证实游客（体已到但解不出，不能
                     // 反推会话过期），与网络失败同口径给轻提示。
                     self.authUnknown = true
-                    self.notifyNetworkUnstable()
+                    self.notifyNetworkUnstable(token: scope.token)
                 case .server(_, _), .notFound:
                     // 业务码 / 404 同样未证实游客：保持旧用户态不动，
                     // 不置未知、不弹登录页（沿旧口径）。
@@ -548,6 +623,9 @@ final class SessionManager {
         meSeq += 1
         api.bumpAuthEpoch()
         api.setAuthAccountId(nil)
+        confirmedMeCredential = nil
+        restoredLocalProfileBinding = nil
+        meCredentialObservation = BearyMeCredentialObservation(token: currentSessionToken())
         let wasPlus = isPlus
         currentUser = nil
         authUnknown = false
@@ -810,6 +888,10 @@ final class SessionManager {
         if needsCookieInstall {
             installSessionCookie(token: account.token, expiresDate: account.tokenExpiresAtMs.map { Date(millisecondsSince1970: $0) })
         }
+        guard currentSessionToken() == account.token else { return nil }
+        observeMeCredential(account.token)
+        confirmedMeCredential = nil
+        restoredLocalProfileBinding = (accountId: account.userId, token: account.token)
         // Plus 三字段从保管库快照回填（本地化批1止血）：冷启动 /me 回包前
         // Plus 态不再恒未知，回收站保留期／到期通知按真实档位走。到期以
         // plusUntil 为准：已过期（非永久阈值）时 plus／plusFree 一并按
@@ -873,28 +955,14 @@ final class SessionManager {
         }
     }
 
-    /// 快照当前账号进保管库：currentUser + 当前 cookie token 同时具备才写。
-    /// 单账号槽位（2026-12-07 多账号切换去掉）：vault.save 存不同 userId 前
-    /// 先清其他账号，库里恒一只。
-    /// 配对守卫（2026-11-28 切换过期修法）：共享 cookie 是单桶制，刚登
-    /// 录的新号 token 会先落进共享桶、而 currentUser 仍是旧号——此时
-    /// 盲目快照会把新号 token 写进旧号的保管库项。库里已有该号且 token
-    /// 不同时，只有 /me 成功证实的配对（confirmed）才覆盖；未证实
-    /// 的盲目调用直接跳过并记日志（旧 token 在服务端仍有效——登录
-    /// 从不杀旧会话，见诊断报告 §3；/me 成功后由证实路径重存新 token）。
-    func snapshotCurrentAccount(confirmed: Bool = false) {
-        guard let user = currentUser, let userId = user.id,
-              let cookie = currentSessionCookie(), !cookie.value.isEmpty else {
-            return
-        }
-        let vault = BearyAccountVault.shared
-        if !confirmed, let existing = vault.load(userId: userId), existing.token != cookie.value {
-            // 未证实的 token 变更：不覆盖旧项（见上），只记日志供诊断。
-            BearyAppLog.event("snapshot skip token mismatch userId=\(userId)")
-            return
-        }
-        let expiresMs: Double? = cookie.expiresDate.map { $0.timeIntervalSince1970 * 1000 }
-        _ = vault.save(user: user, token: cookie.value, tokenExpiresAtMs: expiresMs)
+    /// Ordinary profile snapshots may update only a pairing already
+    /// proven by an isolated /me; the restored profile remains local-only.
+    func snapshotCurrentAccount() {
+        guard let user = currentUser, let credential = confirmedMeCredential,
+              let cookie = currentSessionCookie(),
+              credential.matches(accountId: user.id, token: cookie.value) else { return }
+        let expiresMs = cookie.expiresDate.map { $0.timeIntervalSince1970 * 1000 }
+        _ = BearyAccountVault.shared.save(user: user, token: credential.token, tokenExpiresAtMs: expiresMs)
     }
 
     /// 当前会话 token（共享桶里的 teddy_session 值，供导出钉住凭据用；

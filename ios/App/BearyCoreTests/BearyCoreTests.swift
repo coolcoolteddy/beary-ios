@@ -297,6 +297,168 @@ final class BearyAccountLoadStalenessTests: XCTestCase {
     }
 }
 
+/// Exact production /me flight scope and registry with only synthetic
+/// in-memory identifiers. No SessionManager singleton, Keychain or network.
+final class BearyMeAuthorityScopeTests: XCTestCase {
+    private func scope(_ token: String?, epoch: Int = 1, generation: Int = 1,
+                       sequence: Int = 1, seed: Bool = false) -> BearyMeRequestScope {
+        BearyMeRequestScope(token: token, epoch: epoch, generation: generation,
+                            sequence: sequence, usesScreenshotSeed: seed)
+    }
+
+    func testOldDelayedFlightCannotTakeReplacementWaiters() {
+        var flights = BearyMeFlightRegistry<String>()
+        let a = scope("fixture-A")
+        // Just-installed B cookie still has A's old epoch and generation.
+        let bBeforeAuthorityChange = scope("fixture-B")
+        XCTAssertTrue(flights.replace(with: .init(scope: a, previousUserId: 101,
+                                                   expiresAtMs: nil, waiters: ["A1"])).isEmpty)
+        XCTAssertTrue(flights.append("A2", matching: a))
+        XCTAssertTrue(flights.append(nil, matching: a))
+        XCTAssertFalse(flights.append("B-wrong", matching: bBeforeAuthorityChange))
+        let b = scope("fixture-B", epoch: 2, generation: 2, sequence: 3)
+        XCTAssertEqual(flights.replace(with: .init(scope: b, previousUserId: 101,
+                                                   expiresAtMs: nil, waiters: ["B1"])), ["A1", "A2"])
+        XCTAssertNil(flights.take(matching: a))
+        XCTAssertTrue(flights.append("B2", matching: b))
+        XCTAssertEqual(flights.take(matching: b)?.waiters, ["B1", "B2"])
+        XCTAssertNil(flights.active)
+        XCTAssertNil(flights.take(matching: a))
+    }
+
+    func testObservationAdvancesOnlyOnActualTokenChangeAndRejectsABA() {
+        var observation = BearyMeCredentialObservation(token: "fixture-A")
+        XCTAssertFalse(observation.update("fixture-A"))
+        XCTAssertTrue(observation.update("fixture-B"))
+        XCTAssertFalse(observation.update("fixture-B"))
+        XCTAssertTrue(observation.update("fixture-A"))
+        XCTAssertTrue(observation.update(nil))
+        XCTAssertFalse(observation.update(nil))
+        let a = scope("fixture-A")
+        XCTAssertNotEqual(a, scope("fixture-A", epoch: 3, generation: 3, sequence: 3))
+        XCTAssertNotEqual(a, scope("fixture-A", epoch: 2))
+        XCTAssertNotEqual(a, scope("fixture-A", generation: 2))
+        XCTAssertNotEqual(a, scope("fixture-A", sequence: 2))
+        XCTAssertNotEqual(a, scope("fixture-A", seed: true))
+        XCTAssertTrue(a.matches(token: "fixture-A", epoch: 1, generation: 1,
+                                sequence: 1, usesScreenshotSeed: false))
+        XCTAssertFalse(a.matches(token: "fixture-B", epoch: 1, generation: 1,
+                                 sequence: 1, usesScreenshotSeed: false))
+    }
+
+    func testIsolatedResponseProvesOnlyOriginalCredentialAndOwner() {
+        let a = scope("fixture-A")
+        let proof = a.confirmedCredential(for: 101)
+        XCTAssertEqual(proof?.accountId, 101)
+        XCTAssertEqual(proof?.token, "fixture-A")
+        XCTAssertEqual(proof?.matches(accountId: 101, token: "fixture-A"), true)
+        XCTAssertEqual(proof?.matches(accountId: 101, token: "fixture-B"), false)
+        XCTAssertEqual(proof?.matches(accountId: 202, token: "fixture-A"), false)
+        XCTAssertNil(a.confirmedCredential(for: nil))
+        XCTAssertNil(a.confirmedCredential(for: 0))
+        XCTAssertNil(a.confirmedCredential(for: -1))
+        XCTAssertFalse(scope("").canResolveAuthenticatedUser)
+        let anonymous = scope(nil)
+        XCTAssertFalse(anonymous.canResolveAuthenticatedUser)
+        XCTAssertNil(anonymous.confirmedCredential(for: 101))
+        let debug = scope(nil, seed: true)
+        XCTAssertTrue(debug.canResolveAuthenticatedUser)
+        XCTAssertNil(debug.confirmedCredential(for: 101))
+        XCTAssertNil(scope("fixture-A", seed: true).confirmedCredential(for: 101))
+        let b = scope("fixture-B", epoch: 2, generation: 2, sequence: 3)
+        XCTAssertEqual(b.confirmedCredential(for: 101)?.token, "fixture-B")
+    }
+
+    func testOnlyGenuineCurrentOwner401WithMissingCookieExpiresLocalSessionOnce() {
+        func expires(old: String? = "fixture-A", next: String? = nil,
+                     requested: Int? = 101, current: Int? = 101,
+                     triggerCurrent: Bool = true, unauthorized: Bool = true) -> Bool {
+            BearyMeCredentialObservation.shouldExpireLostSession(
+                previousToken: old, nextToken: next, requestAccountId: requested,
+                localAccountId: current, triggerStillCurrent: triggerCurrent, unauthorized: unauthorized)
+        }
+        XCTAssertTrue(expires())
+        XCTAssertFalse(expires(next: "fixture-B"))
+        XCTAssertFalse(expires(next: "fixture-A"))
+        XCTAssertFalse(expires(old: nil))
+        XCTAssertFalse(expires(current: 202))
+        XCTAssertFalse(expires(current: nil))
+        XCTAssertFalse(expires(requested: nil, current: nil))
+        XCTAssertFalse(expires(triggerCurrent: false))
+        XCTAssertFalse(expires(unauthorized: false))
+        XCTAssertTrue(BearyMeCredentialObservation.shouldAdvanceEpochOnExpiry(
+            wasExpired: false, authorityAlreadyInvalidated: false))
+        XCTAssertFalse(BearyMeCredentialObservation.shouldAdvanceEpochOnExpiry(
+            wasExpired: false, authorityAlreadyInvalidated: true))
+        XCTAssertFalse(BearyMeCredentialObservation.shouldAdvanceEpochOnExpiry(
+            wasExpired: true, authorityAlreadyInvalidated: false))
+    }
+
+    func testAuthorityRefreshPreservesOfflineScreenshotSeedWithoutCredentialProof() {
+        let oldSimulation = BearyDevPreviewState.networkSimulation
+        let oldSeed = BearyDevPreviewState.screenshotSeedMeJSON
+        defer {
+            BearyDevPreviewState.networkSimulation = oldSimulation
+            BearyDevPreviewState.screenshotSeedMeJSON = oldSeed
+        }
+        BearyDevPreviewState.networkSimulation = .offline
+        BearyDevPreviewState.screenshotSeedMeJSON = #"{"user":{"id":90001,"display_name":"synthetic screenshot"}}"#
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = BearyAPI(session: session)
+        let seeded = scope("fixture-not-a-real-token", seed: true)
+        var received = false
+        api.fetchMeForAuthority(seeded) { result in
+            guard case .success(let user?) = result else { XCTFail("Offline screenshot seed lost"); return }
+            XCTAssertEqual(user.id, 90001)
+            XCTAssertNil(seeded.confirmedCredential(for: user.id))
+            received = true
+        }
+        XCTAssertTrue(received)
+        // A normal scope may not borrow the seeded JSON even with offline
+        // mode active. The isolated request rejects it without networking.
+        api.fetchMeForAuthority(scope(nil)) { result in
+            guard case .failure(.network) = result else { XCTFail("Non-seed must remain offline"); return }
+        }
+        BearyDevPreviewState.screenshotSeedMeJSON = nil
+        api.fetchMeForAuthority(seeded) { result in
+            guard case .failure(.cancelled) = result else { XCTFail("Removed seed must cancel"); return }
+        }
+    }
+
+    func testOriginalMeDecoderStillHandlesSyntheticSuccessExpiryAndErrors() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let api = BearyAPI(session: session)
+        // Only call the existing pure response decoder; no session task.
+        api.handleMeResponse(data: Data(#"{"user":{"id":101}}"#.utf8), status: 200, error: nil) { result in
+            guard case .success(let user?) = result else { XCTFail("Normal proof response"); return }
+            XCTAssertEqual(user.id, 101)
+        }
+        api.handleMeResponse(data: nil, status: 401, error: nil) { result in
+            guard case .success(nil) = result else { XCTFail("Plain 401 should be nil"); return }
+        }
+        api.handleMeResponse(data: Data(#"{"reason":"revoked","message":"fixture"}"#.utf8),
+                             status: 401, error: nil) { result in
+            guard case .failure(.authFailure(let reason, _)) = result else { XCTFail("401 reason"); return }
+            XCTAssertEqual(reason, "revoked")
+        }
+        api.handleMeResponse(data: nil, status: 0, error: URLError(.notConnectedToInternet)) { result in
+            guard case .failure(.network) = result else { XCTFail("Network error"); return }
+        }
+        api.handleMeResponse(data: Data("invalid fixture".utf8), status: 200, error: nil) { result in
+            guard case .failure(.decoding) = result else { XCTFail("Decode error"); return }
+        }
+    }
+
+}
+
 // ===== 审计三轮第 18 项：损坏与恢复路径回归测试（PR #1037 / #1034 / #1039 / #1043 / #1045）=====
 // 覆盖：草稿损坏保护（#1037）、回收站编解码往返（#1034）、离线同步写盘失败
 // （#1039）、导出缺失游标（#1043）、切号后置顶状态（#1045）。
