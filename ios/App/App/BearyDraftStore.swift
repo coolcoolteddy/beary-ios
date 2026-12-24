@@ -592,6 +592,13 @@ enum BearyDraftStore {
         /// 用户改选的日记日期（yyyy-MM-dd；nil＝未改日期。老检查点
         /// 缺本键时按 nil 解码）。
         var diaryDate: String? = nil
+        /// Independent video snapshot; missing fields on old checkpoints
+        /// preserve the original video. Explicit removal is recorded separately.
+        var video: BearyDraftVideoItem? = nil
+        var videoRemoved: Bool? = nil
+        var referencedVideoFiles: Set<String> {
+            Set([video?.localFile, video?.posterFile].compactMap { $0 })
+        }
         /// 语音改动（07 主要 5）：新录一段随检查点恢复；移除原录音
         /// 记 voiceRemoved。老检查点缺键按 nil／false 解码。
         var voice: BearyDraftVoiceItem? = nil
@@ -609,7 +616,8 @@ enum BearyDraftStore {
         var isEmptyText: Bool {
             content.trimmed.isEmpty
                 && (title ?? "").trimmed.isEmpty
-                && images.isEmpty && voice == nil && !voiceRemoved
+                && images.isEmpty && video == nil && videoRemoved != true
+                && voice == nil && !voiceRemoved
                 && (attachments?.isEmpty ?? true) && diaryDate == nil
         }
     }

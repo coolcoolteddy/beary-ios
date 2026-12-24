@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import AVFoundation
 
 // ===== 第一阶段单测：路由解析 + 模型解码 + Scope =====
 // 注意：测试 target 不带宿主 App，直接把 BearyAPI.swift 与 BearyNavigator.swift 编进测试包，
@@ -2244,5 +2245,391 @@ final class BearyImageReorderTransactionTests: XCTestCase {
         for now in changed {
             XCTAssertNil(transaction.committedOrder(current: canonical, scope: now, ended: true))
         }
+    }
+}
+
+final class BearyEditVideoCheckpointTests: XCTestCase {
+    func testOriginalAndExplicitRemovalRemainDistinct() {
+        let old = BearyDraftVideoItem(serverKey: "original", state: .uploaded)
+        XCTAssertEqual(BearyEditVideoIntent.classify(old, removed: nil, originalKey: "original"), .unchanged)
+        XCTAssertEqual(BearyEditVideoIntent.classify(nil, removed: nil, originalKey: "original"), .unchanged)
+        XCTAssertEqual(BearyEditVideoIntent.classify(nil, removed: true, originalKey: "original"), .removed)
+    }
+
+    func testUnresolvedReplacementCannotEraseOriginal() {
+        let missingPoster = BearyDraftVideoItem(serverKey: "replacement", duration: 8, state: .failed)
+        let missingDuration = BearyDraftVideoItem(serverKey: "replacement", posterKey: "poster", state: .failed)
+        let fullReplacement = BearyDraftVideoItem(serverKey: "replacement", posterKey: "poster", duration: 0, state: .uploaded)
+        XCTAssertEqual(BearyEditVideoIntent.classify(missingPoster, removed: false, originalKey: "original"), .unresolved)
+        XCTAssertEqual(BearyEditVideoIntent.classify(missingDuration, removed: false, originalKey: "original"), .unresolved)
+        XCTAssertEqual(BearyEditVideoIntent.classify(fullReplacement, removed: false, originalKey: "original"), .replacement)
+    }
+
+    func testCrashRecoveryCheckpointKeepsReferencesUntilReplacementCommitted() throws {
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "synthetic", accountId: -1, content: "", title: nil, weather: nil,
+            temperature: nil, locationName: nil, locationDistrict: nil, locationLatitude: nil,
+            locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.video = BearyDraftVideoItem(localFile: "old.mp4", posterFile: "old.jpg", duration: 12, state: .pending)
+        let beforeBytes = try JSONEncoder().encode(checkpoint)
+        checkpoint.video = BearyDraftVideoItem(localFile: "new.mp4", posterFile: "new.jpg", duration: 10, state: .pending)
+        let before = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: beforeBytes)
+        XCTAssertEqual(before.referencedVideoFiles, Set(["old.mp4", "old.jpg"]))
+        XCTAssertFalse(before.isEmptyText)
+        let after = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertEqual(after.referencedVideoFiles, Set(["new.mp4", "new.jpg"]))
+        checkpoint.video = nil
+        checkpoint.videoRemoved = true
+        XCTAssertFalse(checkpoint.isEmptyText)
+    }
+
+    func testCompressionCommitGateRejectsStaleOrIncompleteResults() {
+        final class Fixture {}
+        let old = Fixture()
+        let new = Fixture()
+        let oldID = ObjectIdentifier(old)
+        let newID = ObjectIdentifier(new)
+        func allowed(_ generation: Int, _ identity: ObjectIdentifier?, _ bytes: Bool, _ poster: Bool) -> Bool {
+            BearyVideoReplacementGate.canInstall(expectedGeneration: 4, currentGeneration: generation,
+                expectedItem: oldID, currentItem: identity, hasDurableVideo: bytes, hasPoster: poster)
+        }
+        XCTAssertTrue(allowed(4, oldID, true, true))
+        XCTAssertFalse(allowed(5, oldID, true, true))
+        XCTAssertFalse(allowed(4, newID, true, true))
+        XCTAssertFalse(allowed(4, nil, true, true))
+        XCTAssertFalse(allowed(4, oldID, false, true))
+        XCTAssertFalse(allowed(4, oldID, true, false))
+    }
+}
+
+final class BearyVideoPhysicalInventoryTests: XCTestCase {
+    func testLoggedInSweepKeepsDurableSharedCheckpointVideoAndPoster() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let media = root.appendingPathComponent("beary_draft_images_-1")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = Date(timeIntervalSinceNow: -120)
+        for name in ["clip.mp4", "clip_poster.jpg", "orphan.mp4"] {
+            let url = media.appendingPathComponent(name)
+            try Data([1, 2, 3]).write(to: url)
+            try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "fixture", accountId: 24680, content: "", title: nil, weather: nil,
+            temperature: nil, locationName: nil, locationDistrict: nil, locationLatitude: nil,
+            locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.video = BearyDraftVideoItem(localFile: "clip.mp4", posterFile: "clip_poster.jpg", duration: 4)
+        let file = root.appendingPathComponent("beary_edit_checkpoint_-1_fixture.json")
+        XCTAssertTrue(BearyDraftStore.writeEditCheckpoint(checkpoint, to: file))
+        let refs = try XCTUnwrap(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 13579))
+        XCTAssertEqual(refs, Set(["clip.mp4", "clip_poster.jpg"]))
+        XCTAssertEqual(BearyDraftImageStore.sweepCandidates(in: media, keeping: refs), ["orphan.mp4"])
+        let encoded = try Data(contentsOf: file)
+        var future = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        future["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        try JSONSerialization.data(withJSONObject: future).write(to: file)
+        XCTAssertNil(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 13579))
+        try encoded.write(to: file)
+        let legacy = root.appendingPathComponent("beary_draft_v3_24680.json")
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": BearyStoreSchema.currentVersion + 1,
+            "items": []]).write(to: legacy)
+        XCTAssertNil(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 13579))
+        try FileManager.default.removeItem(at: legacy)
+        try Data([0]).write(to: root.appendingPathComponent("beary_edit_checkpoint_-1_fixture.json.corrupt-1.bak"))
+        XCTAssertNil(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 13579))
+    }
+
+    func testVideoPickScopeRejectsAnotherDocumentOrAccountEpoch() {
+        let original = BearyVideoPickScope(generation: 5, documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 8)
+        XCTAssertEqual(original, BearyVideoPickScope(generation: 5, documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 8))
+        XCTAssertNotEqual(original, BearyVideoPickScope(generation: 5, documentGeneration: 2,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 8))
+        XCTAssertNotEqual(original, BearyVideoPickScope(generation: 5, documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 9))
+        XCTAssertNotEqual(original, BearyVideoPickScope(generation: 5, documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 202, authEpoch: 8))
+    }
+}
+
+final class BearyVideoPickerBindingTests: XCTestCase {
+    func testControllerSpecificSingleUseBindingPreservesOriginalScope() {
+        final class Fixture {}
+        let first = Fixture()
+        let second = Fixture()
+        let original = BearyVideoPickerPresentation(documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 5)
+        let newDocument = BearyVideoPickerPresentation(documentGeneration: 2,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 7)
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: ObjectIdentifier(first), scope: original)
+        XCTAssertNil(binding.take(controller: ObjectIdentifier(second)))
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(first)), original)
+        XCTAssertNil(binding.take(controller: ObjectIdentifier(first)))
+        binding.bind(controller: ObjectIdentifier(second), scope: newDocument)
+        XCTAssertNil(binding.take(controller: ObjectIdentifier(first)))
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(second)), newDocument)
+        XCTAssertNotEqual(original, newDocument)
+    }
+    func testPhotoAndCancelDoNotSupersedeAcceptedVideoOperation() throws {
+        final class Fixture {}
+        let first = Fixture()
+        let second = Fixture()
+        let presentation = BearyVideoPickerPresentation(documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 5)
+        var activeGeneration = 4
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: ObjectIdentifier(first), scope: presentation)
+        let presentedA = try XCTUnwrap(binding.take(controller: ObjectIdentifier(first)))
+        let acceptedA = try XCTUnwrap(presentedA.acceptVideo(current: presentation, activeGeneration: &activeGeneration))
+        XCTAssertEqual(activeGeneration, 5)
+        // Cancel: only consume the picker binding.
+        binding.bind(controller: ObjectIdentifier(second), scope: presentation)
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(second)), presentation)
+        XCTAssertEqual(acceptedA, presentation.operation(generation: activeGeneration))
+        // Photo-only selection: consume, but never allocate a video operation.
+        binding.bind(controller: ObjectIdentifier(second), scope: presentation)
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(second)), presentation)
+        XCTAssertEqual(acceptedA, presentation.operation(generation: activeGeneration))
+        // The next actual video selection is the only superseding operation.
+        binding.bind(controller: ObjectIdentifier(second), scope: presentation)
+        let presentedB = try XCTUnwrap(binding.take(controller: ObjectIdentifier(second)))
+        let acceptedB = try XCTUnwrap(presentedB.acceptVideo(current: presentation, activeGeneration: &activeGeneration))
+        XCTAssertEqual(activeGeneration, 6)
+        XCTAssertNotEqual(acceptedA, acceptedB)
+        let newEpoch = BearyVideoPickerPresentation(documentGeneration: 1,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 6)
+        let newDocument = BearyVideoPickerPresentation(documentGeneration: 2,
+            ownerAccountId: 101, currentAccountId: 101, authEpoch: 5)
+        XCTAssertNil(presentation.acceptVideo(current: newEpoch, activeGeneration: &activeGeneration))
+        XCTAssertNil(presentation.acceptVideo(current: newDocument, activeGeneration: &activeGeneration))
+        XCTAssertEqual(activeGeneration, 6)
+    }
+
+}
+
+
+final class BearyDraftVideoLiveLeaseTests: XCTestCase {
+    func testOldMtimeAndLongDelayCannotSweepInflightPair() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = "clip.mov", poster = "clip_poster.jpg"
+        let names = Set([video, poster])
+        let registry = BearyDraftMediaLeaseRegistry()
+        var lease: BearyDraftMediaLeaseRegistry.Lease? = registry.acquire(names)
+        let source = root.appendingPathComponent("source.mov")
+        try Data([1, 2, 3]).write(to: source)
+        let old = Date(timeIntervalSinceNow: -3600)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: source.path)
+        let target = root.appendingPathComponent(video)
+        try FileManager.copyItemReplacing(at: source, to: target)
+        // Simulate a preserved source mtime independent of platform copy semantics.
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: target.path)
+        let posterURL = root.appendingPathComponent(poster)
+        try Data([4, 5, 6]).write(to: posterURL)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: posterURL.path)
+        XCTAssertEqual(Set(BearyDraftImageStore.sweepCandidates(in: root, keeping: [])), names.union(["source.mov"]))
+        XCTAssertEqual(BearyDraftImageStore.sweepCandidates(in: root, keeping: registry.referencedNames), ["source.mov"])
+        XCTAssertNotNil(lease)
+        XCTAssertFalse(registry.withUnleasedFiles([video]) { XCTFail("live video deletion") })
+        // A queued write retains the same owner after the editor drops its item.
+        var queuedWriteLease = lease
+        lease = nil
+        XCTAssertNotNil(queuedWriteLease)
+        XCTAssertFalse(registry.withUnleasedFiles(names) { XCTFail("queued snapshot deletion") })
+        // Once a durable checkpoint exists, release the in-memory owner.
+        queuedWriteLease = nil
+        XCTAssertTrue(registry.referencedNames.isEmpty)
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: "fixture", accountId: -1,
+            content: "", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.video = BearyDraftVideoItem(localFile: video, posterFile: poster, duration: 4)
+        XCTAssertEqual(BearyDraftImageStore.sweepCandidates(in: root, keeping: checkpoint.referencedVideoFiles), ["source.mov"])
+        // Explicitly removed and no longer owned: normal orphan collection resumes.
+        checkpoint.video = nil
+        checkpoint.videoRemoved = true
+        XCTAssertEqual(Set(BearyDraftImageStore.sweepCandidates(in: root, keeping: checkpoint.referencedVideoFiles)), names.union(["source.mov"]))
+        XCTAssertTrue(registry.withUnleasedFiles(names) {})
+    }
+
+    func testLateAndOverlappingOwnersRecheckedAgainstStaleInventory() {
+        let registry = BearyDraftMediaLeaseRegistry()
+        XCTAssertTrue(registry.referencedNames.isEmpty)
+        var first: BearyDraftMediaLeaseRegistry.Lease? = registry.acquire(["clip.mov", "poster.jpg"])
+        var second: BearyDraftMediaLeaseRegistry.Lease? = registry.acquire(["clip.mov"])
+        XCTAssertNotNil(first)
+        XCTAssertNotNil(second)
+        XCTAssertFalse(registry.withUnleasedFiles(["poster.jpg"]) { XCTFail("stale inventory") })
+        first = nil
+        XCTAssertFalse(registry.withUnleasedFiles(["clip.mov"]) { XCTFail("second owner lost") })
+        XCTAssertTrue(registry.withUnleasedFiles(["poster.jpg"]) {})
+        second = nil
+        XCTAssertTrue(registry.withUnleasedFiles(["clip.mov"]) {})
+    }
+
+    func testMissingPosterOrDurationKeepsFailedRowAndOriginalFileReference() {
+        let video = BearyDraftVideoItem(localFile: "clip.mov", posterFile: "poster.jpg", duration: 4)
+        XCTAssertTrue(BearyDraftVideoRecovery.needsFailedRow(video, hasLocalVideo: true, hasLocalPoster: false))
+        XCTAssertTrue(BearyDraftVideoRecovery.needsFailedRow(video, hasLocalVideo: false, hasLocalPoster: true))
+        XCTAssertFalse(BearyDraftVideoRecovery.needsFailedRow(video, hasLocalVideo: true, hasLocalPoster: true))
+        let unknown = BearyDraftVideoItem(localFile: "clip.mov", posterFile: "poster.jpg")
+        XCTAssertTrue(BearyDraftVideoRecovery.needsFailedRow(unknown, hasLocalVideo: true, hasLocalPoster: true))
+        let existing = BearyDraftVideoItem(serverKey: "original", posterKey: "poster", duration: 4, state: .uploaded)
+        XCTAssertFalse(BearyDraftVideoRecovery.needsFailedRow(existing, hasLocalVideo: false, hasLocalPoster: false))
+    }
+
+    func testVideoIntentNeverDropsMissingPairOrUnknownDuration() {
+        typealias Intent = BearyDraftVideoRecovery.Intent
+        let video = "clip.mov", poster = "clip_poster.jpg"
+        func intent(_ item: BearyDraftVideoItem?, videoExists: Bool = true,
+                    posterExists: Bool = true) -> Intent {
+            BearyDraftVideoRecovery.intent(item, hasLocalVideo: videoExists, hasLocalPoster: posterExists)
+        }
+        XCTAssertEqual(intent(nil), .none) // explicit removal only
+        XCTAssertEqual(intent(BearyDraftVideoItem()), .unresolved)
+        XCTAssertEqual(intent(BearyDraftVideoItem(posterFile: poster, duration: 4)), .unresolved)
+        XCTAssertEqual(intent(BearyDraftVideoItem(localFile: video, duration: 4)), .unresolved)
+        XCTAssertEqual(intent(BearyDraftVideoItem(localFile: video, posterFile: poster)), .unresolved)
+        let replacement = BearyDraftVideoItem(localFile: video, serverKey: "old", posterKey: "old-poster",
+            posterFile: poster, duration: 4)
+        XCTAssertEqual(intent(replacement, videoExists: false), .unresolved)
+        XCTAssertEqual(intent(replacement, posterExists: false), .unresolved)
+        XCTAssertEqual(intent(replacement), .localPair(video: video, poster: poster, duration: 4))
+        XCTAssertEqual(intent(BearyDraftVideoItem(serverKey: "old", posterKey: "old-poster",
+            duration: 4, state: .uploaded), videoExists: false, posterExists: false),
+            .uploadedReference(key: "old", posterKey: "old-poster", duration: 4))
+        XCTAssertEqual(intent(BearyDraftVideoItem(serverKey: "old", posterKey: "old-poster",
+            state: .uploaded)), .unresolved)
+    }
+
+    func testVideoRetryPresentationBindsOriginalRowIdentity() {
+        let first = NSObject(), newer = NSObject()
+        var generation = 1
+        let retry = BearyVideoPickerPresentation(documentGeneration: 8, ownerAccountId: -1,
+            currentAccountId: -1, authEpoch: 9, replacementItem: ObjectIdentifier(first))
+        let replaced = BearyVideoPickerPresentation(documentGeneration: 8, ownerAccountId: -1,
+            currentAccountId: -1, authEpoch: 9, replacementItem: ObjectIdentifier(newer))
+        XCTAssertNil(retry.acceptVideo(current: replaced, activeGeneration: &generation))
+        XCTAssertEqual(generation, 1)
+        XCTAssertEqual(retry.acceptVideo(current: retry, activeGeneration: &generation)?.expectedVideoItem,
+                       ObjectIdentifier(first))
+        XCTAssertEqual(generation, 2)
+    }
+
+    func testVideoPairRejectsPosterMasqueradingAsMovieEvenWithOldMTime() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = root.appendingPathComponent("clip.mp4")
+        let poster = root.appendingPathComponent("clip_poster.jpg")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let data = try XCTUnwrap(image.jpegData(compressionQuality: 0.8))
+        try data.write(to: video)
+        try data.write(to: poster)
+        let old = Date(timeIntervalSince1970: 1000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: video.path)
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+        // Same stale timestamp/name cannot certify different bytes.
+        try Data([1, 2, 3, 4]).write(to: video)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: video.path)
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+        try FileManager.default.removeItem(at: video)
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+    }
+
+    func testRealSyntheticLocalVideoPairAndMissingPoster() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let video = root.appendingPathComponent("clip.mp4")
+        let poster = root.appendingPathComponent("clip_poster.jpg")
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.8))
+        try jpeg.write(to: poster)
+        let writer = try AVAssetWriter(outputURL: video, fileType: .mp4)
+        let input = AVAssetWriterInput(mediaType: .video,
+            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 32, AVVideoHeightKey: 32])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
+            sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: 32, kCVPixelBufferHeightKey as String: 32])
+        XCTAssertTrue(writer.canAdd(input))
+        writer.add(input)
+        guard writer.startWriting() else { XCTFail("fixture writer failed"); return }
+        writer.startSession(atSourceTime: .zero)
+        let done = expectation(description: "two synthetic frames written")
+        let queue = DispatchQueue(label: "beary.video.fixture")
+        var frame = 0
+        var finished = false
+        input.requestMediaDataWhenReady(on: queue) {
+            guard !finished else { return }
+            while input.isReadyForMoreMediaData && frame < 2 {
+                var optionalBuffer: CVPixelBuffer?
+                guard CVPixelBufferCreate(kCFAllocatorDefault, 32, 32, kCVPixelFormatType_32BGRA,
+                                          nil, &optionalBuffer) == kCVReturnSuccess,
+                      let buffer = optionalBuffer else {
+                    finished = true; writer.cancelWriting(); done.fulfill(); return
+                }
+                CVPixelBufferLockBaseAddress(buffer, [])
+                if let base = CVPixelBufferGetBaseAddress(buffer) {
+                    memset(base, 0, CVPixelBufferGetDataSize(buffer))
+                }
+                CVPixelBufferUnlockBaseAddress(buffer, [])
+                guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30)) else {
+                    finished = true; writer.cancelWriting(); done.fulfill(); return
+                }
+                frame += 1
+            }
+            if frame == 2 {
+                finished = true
+                input.markAsFinished()
+                writer.finishWriting { done.fulfill() }
+            }
+        }
+        guard XCTWaiter.wait(for: [done], timeout: 30) == .completed else {
+            writer.cancelWriting()
+            XCTFail("fixture writer timed out")
+            return
+        }
+        XCTAssertEqual(writer.status, .completed)
+        XCTAssertTrue(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+        XCTAssertTrue(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster, expectedDuration: 0))
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster, expectedDuration: 5))
+        try FileManager.default.removeItem(at: poster)
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+        try jpeg.write(to: poster)
+        XCTAssertTrue(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+        let mtime = try XCTUnwrap(try video.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        let before = try XCTUnwrap(BearyDraftImageStore.VideoFileFingerprint.read(video))
+        // Same file, same size, same mtime: content-change time must invalidate.
+        let sameSize = Data(repeating: 0x42, count: Int(before.bytes))
+        try sameSize.write(to: video)
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: video.path)
+        let after = try XCTUnwrap(BearyDraftImageStore.VideoFileFingerprint.read(video))
+        XCTAssertNotEqual(before, after)
+        try jpeg.write(to: video)
+        try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: video.path)
+        XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
+    }
+
+    func testUnknownHistoricalDraftLayoutBlocksCleanup() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for name in ["beary_draft_v2.json", "beary_draft_v4_123.json"] {
+            let url = root.appendingPathComponent(name)
+            try Data([0]).write(to: url)
+            XCTAssertNil(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 123))
+            try FileManager.default.removeItem(at: url)
+        }
+        XCTAssertEqual(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 123), [])
     }
 }
