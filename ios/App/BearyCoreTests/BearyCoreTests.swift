@@ -1410,6 +1410,23 @@ final class BearyInvalidValueHelperTests: XCTestCase {
         XCTAssertEqual(("#" + String(repeating: "a", count: 20)).normalizedTag, String(repeating: "a", count: 20))
     }
 
+    func testDiaryTagDisplayTitleUsesExactlyOneLeadingHashAndPreservesQueryName() {
+        for raw in ["Life", "#Life", " ##Life "] {
+            XCTAssertEqual(raw.diaryTagDisplayTitle, "#Life")
+            XCTAssertEqual(raw.diaryTagDisplayTitle.map { String($0.dropFirst()) }, raw.normalizedTag)
+        }
+        XCTAssertEqual("C#".diaryTagDisplayTitle, "#C#")
+        XCTAssertEqual("#🍂".diaryTagDisplayTitle, "#🍂")
+        XCTAssertEqual(("#" + String(repeating: "a", count: 20)).diaryTagDisplayTitle,
+                       "#" + String(repeating: "a", count: 20))
+        for invalid in ["", "#", " ## ", String(repeating: "a", count: 21)] {
+            XCTAssertNil(invalid.diaryTagDisplayTitle)
+        }
+        let tags = [" ##Life ", "life", "#", "C#", "🍂"].normalizedTags
+        XCTAssertEqual(tags, ["Life", "C#", "🍂"])
+        XCTAssertEqual(tags.compactMap { $0.diaryTagDisplayTitle }, ["#Life", "#C#", "#🍂"])
+    }
+
     func testSaturatingArithmetic() {
         XCTAssertEqual(Int.max.saturatingAdd(1), Int.max)
         XCTAssertEqual(Int.min.saturatingSubtract(1), Int.min)
