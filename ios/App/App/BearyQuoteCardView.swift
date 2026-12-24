@@ -680,14 +680,14 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// gone 用 beary-quote、locked 用 beary-lock（网页 quoteHtml 两分支口径）；调用方按态传图标。
     /// detail 非空时第二行 12px 灰字挂提醒句（引用规则简化：已私密占位卡的
     /// “原日记已转私密，引用内容已隐藏”）；无 detail 时只显主句。
-    /// 来源行（sourceHandle/sourceDateMs）同样挂在占位卡上方：占位态只展示、
-    /// 不点按；deleted 时写“引用自已删除的日记”；两者皆无时来源行隐藏。
+    /// 占位态不显示原日记的来源日期，也不接收来源元数据；普通引用的
+    /// 来源日仍走 configure。deleted 仅保留已有专句，不带日期。
     /// 115 批去重：sourceDeleted 时来源行已说清“已删除”，正文重复行
     /// “引用的日记已删除”不再显示（占位行整行隐藏，只留来源行）；点按仍由
     /// isGoneState 拦住，不因行隐藏而误导航。已私密 + 提醒句、未公开口径不动。
-    func showGone(message: String, iconName: String = "icon_quote", detail: String? = nil, sourceHandle: String? = nil, sourceDateMs: Int? = nil, sourceDeleted: Bool = false, sourceTimeZone: TimeZone? = nil) {
+    func showGone(message: String, iconName: String = "icon_quote", detail: String? = nil, sourceDeleted: Bool = false) {
         clear()
-        setSourceRow(handle: sourceHandle, dateMs: sourceDateMs, tappable: false, deleted: sourceDeleted, timeZone: sourceTimeZone)
+        setSourceRow(handle: nil, dateMs: nil, tappable: false, deleted: sourceDeleted)
         isGoneState = true
         if sourceDeleted {
             goneLabel.attributedText = nil
