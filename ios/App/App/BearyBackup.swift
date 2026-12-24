@@ -613,11 +613,14 @@ enum BearyBackup {
             for staged in stagedFiles {
                 zipFiles.append((name: staged.name, source: .file(staged.source)))
             }
-            // 写 zip 前按实测总字节复检（含下载暂存与 data/manifest；
-            // 每条目留 512 字节头与中央目录开销）。
-            let requiredBytes = records.reduce(Int64(0)) { $0 + $1.bytes }
-                + Int64(manifestJSON.count)
-                + Int64(zipFiles.count) * 512
+            // 生产/消费共用原生 STORED 恢复容量契约：含精确头开销、
+            // 经典 ZIP 条目/偏移/元数据边界。超限不生成不可恢复的包。
+            guard let capacity = BearyBackupPackage.nativeCapacity(
+                manifest: manifest, manifestBytes: manifestJSON.count) else {
+                cleanup()
+                return .failure(ExportError.buildFailed)
+            }
+            let requiredBytes = capacity.archiveBytes
             guard hasDiskSpace(forBytes: requiredBytes) else {
                 cleanup()
                 return .failure(ExportError.diskFull)
