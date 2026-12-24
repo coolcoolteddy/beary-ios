@@ -547,6 +547,12 @@ final class BearyStateView: UIView {
                      alpha: 0.32, duration: 2.0, delay: 0.9, driftX: 1),
     ]
 
+    /// 自有空态图案（如搜索）保留自己的图标、尺寸和位置，仅复用现行漂浮参数。
+    static func emptyDecorMotion(at index: Int) -> (alpha: CGFloat, duration: TimeInterval, delay: TimeInterval, driftX: CGFloat) {
+        let spec = floatingSpecs[index]
+        return (spec.alpha, spec.duration, spec.delay, spec.driftX)
+    }
+
     private func buildFloatingObjects() {
         for spec in Self.floatingSpecs {
             let floating = UIImageView(

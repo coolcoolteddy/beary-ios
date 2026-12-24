@@ -8,6 +8,8 @@ extension BearySearchViewController {
     /// 故容器 showPage 在离页时显式调本钩子，只覆盖序号失效（收键盘已有
     /// showPage 的 view.endEditing，不重复）。
     func pageDidLeave() {
+        stateEmptyDecorPageActive = false
+        stopEmptyDecorAnimation()
         // T3：切 tab 离页时记下阅读位置（搜索词在 searchField 里、结果行
         // 在栈里原样保留，不重搜、不清词）；切回由 pageDidReturn 恢复。
         if showingResults {
@@ -33,6 +35,7 @@ extension BearySearchViewController {
     /// 偏移漂移时才动，±1pt 内不动；无结果时不做任何事、不重搜。
     /// 容器 showPage 在切回搜索页时调（与个人页 pageDidReturn 同口径）。
     func pageDidReturn() {
+        stateEmptyDecorPageActive = true
         // 首次打开聚焦延到整页淡入（normal 档）之后：键盘升起不再与
         // 交叉淡入、栏动画同拍抢帧。只首次（与原 viewDidAppear 口径
         // 一致，再开不自动弹键盘）；延后期间已切走（页隐藏）则不聚焦、
@@ -70,6 +73,7 @@ extension BearySearchViewController {
             }
             return
         }
+        startEmptyDecorAnimation()
         guard showingResults, let savedY = savedResultsOffsetY else { return }
         scrollView.layoutIfNeeded()
         let minY = -scrollView.contentInset.top
