@@ -27,6 +27,7 @@ extension BearySettingsViewController {
             deviceCountLabel.text = nil
         }
         refreshAccountCard()
+        refreshSettingsSearchAvailability()
     }
 
     /// 重建账号与隐私组首行：登录态账号行点进编辑资料；游客只显
@@ -38,8 +39,9 @@ extension BearySettingsViewController {
         }
         let user = SessionManager.shared.currentUser ?? meUser
         let isLoggedIn = user?.id != nil
-        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !isLoggedIn) }
-        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !isLoggedIn) }
+        let hasLiveAccount = SessionManager.shared.currentUser?.id != nil
+        if let mcpRowWrapper { setSettingsWrapHidden(mcpRowWrapper, !hasLiveAccount) }
+        if let mcpRowSeparator { setSettingsWrapHidden(mcpRowSeparator, !hasLiveAccount) }
         if let deleteAccountRowWrapper { setSettingsWrapHidden(deleteAccountRowWrapper, !isLoggedIn) }
         if let deleteAccountRowSeparator { setSettingsWrapHidden(deleteAccountRowSeparator, !isLoggedIn) }
         setSettingsWrapHidden(accountActionWrap, !isLoggedIn)
