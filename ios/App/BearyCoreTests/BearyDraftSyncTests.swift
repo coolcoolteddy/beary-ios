@@ -270,28 +270,65 @@ final class BearyDraftSyncTests: XCTestCase {
 
     // MARK: - 落盘应用
 
+    private func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String]) -> Bool {
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: testAccountId) else { return false }
+        return BearyDraftStore.applySyncedDrafts(upserts: upserts, deletedIds: deletedIds, forAccount: testAccountId, expectedVersion: snapshot.version)
+    }
+
     func testApplySyncedDraftsRoundTrip() {
         if let url = BearyDraftStore.fileURL(for: testAccountId) {
             try? FileManager.default.removeItem(at: url)
         }
         let d1 = makeDraft(id: "draft-store-1", content: "first draft", updatedAt: 1000)
         let d2 = makeDraft(id: "draft-store-2", content: "second draft", updatedAt: 2000)
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1, d2], deletedIds: [], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [d1, d2], deletedIds: []))
         var all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertEqual(all.count, 2)
 
         var d1Edited = d1
         d1Edited.content = "first draft edited"
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1Edited], deletedIds: ["draft-store-2"], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [d1Edited], deletedIds: ["draft-store-2"]))
         all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertEqual(all.count, 1)
         XCTAssertEqual(all[0].draftId, "draft-store-1")
         XCTAssertEqual(all[0].content, "first draft edited")
 
         // 清理：删空后文件应消失，不留空数组文件。
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: ["draft-store-1"], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [], deletedIds: ["draft-store-1"]))
         all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertTrue(all.isEmpty)
+    }
+
+    func testStaleSyncCommitCannotRestoreDeletedDraft() throws {
+        let draft = makeDraft(id: "cas-deleted", content: "synthetic", updatedAt: 1000)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        let stale = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: testAccountId))
+        var remote = draft
+        remote.content = "remote stale decision"
+        remote.updatedAt = 2000
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: stale.drafts)
+        XCTAssertEqual(outcome.upserts.count, 1)
+        XCTAssertTrue(applySyncedDrafts(upserts: [], deletedIds: [draft.draftId]))
+        XCTAssertFalse(BearyDraftStore.applySyncedDrafts(
+            upserts: outcome.upserts, deletedIds: outcome.deletedIds,
+            forAccount: testAccountId, expectedVersion: stale.version))
+        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: testAccountId).isEmpty)
+    }
+
+    func testStaleSyncTombstoneCannotEraseNewerLocalEdit() throws {
+        let draft = makeDraft(id: "cas-edited", content: "original", updatedAt: 1000)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        let stale = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: testAccountId))
+        var edited = draft
+        edited.content = "new local text"
+        edited.updatedAt = 3000
+        XCTAssertTrue(BearyDraftStore.saveAll([edited], forAccount: testAccountId))
+        XCTAssertFalse(BearyDraftStore.applySyncedDrafts(
+            upserts: [], deletedIds: [draft.draftId],
+            forAccount: testAccountId, expectedVersion: stale.version))
+        XCTAssertEqual(BearyDraftStore.loadAll(forAccount: testAccountId).first?.content, edited.content)
     }
 
     // MARK: - 游客草稿并入（并集＋冲突副本）

@@ -74,7 +74,10 @@ final class BearyCloudKitSyncTests: XCTestCase {
         let freshId = UUID().uuidString
         defer {
             drafts.noteLoggedOut()
-            _ = BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [oldId, freshId], forAccount: accountId)
+            if let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) {
+                _ = BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [oldId, freshId],
+                    forAccount: accountId, expectedVersion: snapshot.version)
+            }
         }
         func record(_ id: String) throws -> BearyDraftSyncRecord {
             let draft = BearyDraft(draftId: id, content: "fixture", images: [],
@@ -112,6 +115,25 @@ final class BearyCloudKitSyncTests: XCTestCase {
         try XCTUnwrap(freshCallback)(.success([freshRecord]))
         _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
         XCTAssertTrue(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
+
+        // A valid transport lifetime is not sufficient: deletion can commit
+        // while a request is in flight without changing the transport epoch.
+        let third = expectation(description: "same-epoch request captured before local delete")
+        let sameEpochIdentity = BearyTransportCommitIdentity(accountId: accountId, transport: fresh)
+        var lateCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        fresh.draftExchange = { _, callback in
+            lateCallback = callback
+            third.fulfill()
+        }
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, fresh))
+        wait(for: [third], timeout: 5)
+        let snapshot = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: accountId))
+        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [freshId],
+            forAccount: accountId, expectedVersion: snapshot.version))
+        XCTAssertTrue(sameEpochIdentity.isCurrent(transport: fresh))
+        try XCTUnwrap(lateCallback)(.success([freshRecord]))
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
     }
 
     func testCommitIdentityRejectsAccountPurgeAndRouteChangesIndependently() {

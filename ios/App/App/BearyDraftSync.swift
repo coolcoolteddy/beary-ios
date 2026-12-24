@@ -750,9 +750,12 @@ final class BearyDraftSync {
     /// 本地全集快照：全部草稿记录 + 待删墓碑（同 id 墓碑替代
     /// 活记录，不双状态进腿）。本地库读不出回 nil，整轮不跑。
     func localSnapshot(accountId: Int) -> [BearyDraftSyncRecord]? {
-        guard case .success(let drafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return nil
-        }
+        return versionedLocalSnapshot(accountId: accountId)?.records
+    }
+
+    private func versionedLocalSnapshot(accountId: Int) -> (records: [BearyDraftSyncRecord], version: UInt64)? {
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
+        let drafts = snapshot.drafts
         let state = loadState(accountId: accountId)
         // 单桶后删除墓碑可能记在本地桶 state（登出时删）或真号
         // state（登录时删），快照两边都带，防远端活记录复活已删草稿。
@@ -774,7 +777,8 @@ final class BearyDraftSync {
                 draftId: draftId, title: nil, content: "", payload: "{}",
                 updatedAt: ms, deleted: 1))
         }
-        return records
+        guard BearyDraftStore.currentCommittedVersion() == snapshot.version else { return nil }
+        return (records, snapshot.version)
     }
 
     /// LAN negotiate（摆设审计第 4 条）：只算合并预览与字节
@@ -814,12 +818,12 @@ final class BearyDraftSync {
     func serveExchange(remote: [BearyDraftSyncRecord], accountId: Int) -> [BearyDraftSyncRecord]? {
         // 与本机同步轮次同队列串行，状态文件/草稿库不并发写。
         queue.sync {
-            guard let local = localSnapshot(accountId: accountId) else { return nil }
+            guard let snapshot = versionedLocalSnapshot(accountId: accountId) else { return nil }
             // D24：交换前钳未来时间戳，水位不被推到未来。
             let remote = remote.map { BearyClockClamp.draftRecord($0) }
-            let merged = Self.mergedSet(local: local, remote: remote)
+            let merged = Self.mergedSet(local: snapshot.records, remote: remote)
                 .map { BearyClockClamp.draftRecord($0) }
-            guard applyExchangeResult(merged, accountId: accountId) else { return nil }
+            guard applyExchangeResult(merged, accountId: accountId, expectedVersion: snapshot.version) else { return nil }
             return merged
         }
     }
@@ -829,12 +833,12 @@ final class BearyDraftSync {
     /// 确认的待删（墓碑在集内、或被更新的活记录取代复活），
     /// 水位推到集内最大毫秒。须在同步队列或 peer 服务队列调。
     @discardableResult
-    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int) -> Bool {
+    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int, expectedVersion: UInt64) -> Bool {
         // D24：落盘前钳未来时间戳（合并算法不动）。
         let records = records.map { BearyClockClamp.draftRecord($0) }
-        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return false
-        }
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId),
+              snapshot.version == expectedVersion else { return false }
+        let localDrafts = snapshot.drafts
         // 墓碑 payload 是占位 "{}"，merge() 先 draft(from:) 解
         // payload，解不出会跳过墓碑——墓碑单独分流，不进 merge。
         let tombstones = records.filter { $0.deleted != 0 }
@@ -850,7 +854,8 @@ final class BearyDraftSync {
             }
         }
         guard BearyDraftStore.applySyncedDrafts(
-            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId) else {
+            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId,
+            expectedVersion: snapshot.version) else {
             return false
         }
         // 字节落位：语音/附件从媒体缓存装回各自目录（图/视频
@@ -1058,7 +1063,7 @@ final class BearyDraftSync {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        guard let local = localSnapshot(accountId: accountId) else {
+        guard let snapshot = versionedLocalSnapshot(accountId: accountId) else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
@@ -1066,13 +1071,14 @@ final class BearyDraftSync {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        transport.syncDrafts(local) { [weak self] result in
+        transport.syncDrafts(snapshot.records) { [weak self] result in
             guard let self else { return }
             self.queue.async {
                 switch result {
                 case .success(let merged):
                     let applied = identity.commit(transport: transport) {
-                        self.applyExchangeResult(merged, accountId: accountId)
+                        self.applyExchangeResult(merged, accountId: accountId,
+                                                 expectedVersion: snapshot.version)
                     }
                     self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:
@@ -1217,11 +1223,11 @@ final class BearyDraftSync {
     private func applyPulledRecords(_ records: [BearyDraftSyncRecord], accountId: Int) -> BearyDraftSyncMergeOutcome? {
         // D24：落盘前钳未来时间戳，水位不被推到未来。
         let records = records.map { BearyClockClamp.draftRecord($0) }
-        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return nil
-        }
-        let outcome = BearyDraftSync.merge(records: records, localDrafts: localDrafts)
-        let applied = BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: outcome.deletedIds, forAccount: accountId)
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
+        let outcome = BearyDraftSync.merge(records: records, localDrafts: snapshot.drafts)
+        let applied = BearyDraftStore.applySyncedDrafts(
+            upserts: outcome.upserts, deletedIds: outcome.deletedIds,
+            forAccount: accountId, expectedVersion: snapshot.version)
         guard applied else { return nil }
         var state = loadState(accountId: accountId)
         let maxMs = records.map { $0.updatedAt }.max() ?? state.lastPullMs
