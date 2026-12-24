@@ -342,15 +342,43 @@ enum BearyEntrySyncStore {
     /// 调用方走网络（不认半截盘）；标记总数为 0 时返回空数组 = 已同步、本地无日记。
     /// 进度文件（beary_sync_progress.json）不是日文件，枚举时跳过。
     /// 同步读盘，调用方须在后台队列调。
-    static func loadAllEntries(accountId: Int) -> [Entry]? {
-        guard let marker = loadCompletion(accountId: accountId),
-              let dir = accountDir(accountId: accountId) else { return nil }
-        let names = FileManager.default.fileNames(in: dir)
+    static func loadAllEntries(accountId: Int, requireComplete: Bool = false) -> [Entry]? {
+        let marker: EntrySyncCompletion?
+        if requireComplete {
+            guard let url = completionMarkerURL(accountId: accountId),
+                  let data = try? Data(contentsOf: url),
+                  !BearyStoreSchema.isNewerThanSupported(data) else { return nil }
+            marker = decodePlain(EntrySyncCompletion.self, from: data)
+        } else {
+            marker = loadCompletion(accountId: accountId)
+        }
+        guard let marker, let dir = accountDir(accountId: accountId) else { return nil }
+        let names: [String]
+        if requireComplete {
+            guard let listed = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+            names = listed
+        } else {
+            names = FileManager.default.fileNames(in: dir)
+        }
         var merged: [Entry] = []
         for name in names where name.hasSuffix(".json") {
             let dayKey = name.droppingJSONSuffix
             guard isDayKey(dayKey) else { continue }
-            guard let entries = loadDay(accountId: accountId, dayKey: dayKey) else { return nil }
+            let entries: [Entry]
+            if requireComplete {
+                guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                      let strict = BearyStoreSchema.decodeArrayForCompleteExport(
+                        Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+                entries = strict.map {
+                    var entry = $0
+                    entry.isMine = true
+                    entry.placeholder = nil
+                    return entry
+                }
+            } else {
+                guard let readable = loadDay(accountId: accountId, dayKey: dayKey) else { return nil }
+                entries = readable
+            }
             merged.append(contentsOf: entries)
         }
         merged.sort { (a, b) in
@@ -3589,6 +3617,36 @@ enum BearyTrashSyncStore {
             return items
         }
         return loadAllFile(url: backupFileURL(accountId: accountId))
+    }
+
+    /// Backup must not silently export an older or partially decoded trash bucket.
+    static func completeExportItems(accountId: Int) -> [TrashItem]? {
+        guard let url = fileURL(accountId: accountId),
+              let backup = backupFileURL(accountId: accountId) else { return nil }
+        func read(_ source: URL) throws -> [TrashItem]? {
+            do {
+                let data = try Data(contentsOf: source)
+                guard let items = BearyStoreSchema.decodeArrayForCompleteExport(
+                    TrashItem.self, from: data, decoder: BearyJSON.decoder) else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return items.map {
+                    var item = $0
+                    item.entrySnapshot?.isMine = true
+                    return item
+                }
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return nil
+            }
+        }
+        do {
+            if let items = try read(url) { return items }
+            // Old backup without primary is recoverable, but not proof of a complete current bucket.
+            guard try read(backup) == nil else { return nil }
+            return []
+        } catch { return nil }
     }
 
     /// C-P1-6：桶保存时间——trash.json 不存时间戳，取文件 mtime 作

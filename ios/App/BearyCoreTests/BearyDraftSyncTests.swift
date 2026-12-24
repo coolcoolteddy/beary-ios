@@ -336,6 +336,61 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(merged.first?.updatedAt, 2000)
     }
 
+    func testCompleteDraftExportReadsRawFilesAndNeverMigratesOrUsesCache() throws {
+        let url = try XCTUnwrap(BearyDraftStore.fileURL(for: testAccountId))
+        let legacy = try XCTUnwrap(BearyDraftStore.legacyGlobalFileURL())
+        let v2 = try XCTUnwrap(BearyDraftStore.legacyV2FileURL())
+        let defaults = UserDefaults.standard
+        for source in [url, legacy, v2] { try? FileManager.default.removeItem(at: source) }
+        defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        defer {
+            _ = BearyDraftStore.saveAll([], forAccount: testAccountId)
+            for source in [url, legacy, v2] { try? FileManager.default.removeItem(at: source) }
+            defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        }
+        let draft = makeDraft(id: "export-raw", content: "synthetic", updatedAt: 1000,
+                              images: [BearyDraftImageItem(localFile: "missing-synthetic.jpg", serverKey: nil, state: .pending)])
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        XCTAssertEqual(BearyDraftStore.loadAll(forAccount: testAccountId).first?.content, "synthetic")
+        XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.images.first?.localFile,
+                       "missing-synthetic.jpg")
+        let currentBytes = try Data(contentsOf: url)
+        let other = makeDraft(id: "legacy-distinct", content: "other synthetic draft", updatedAt: 900)
+        let otherBytes = try JSONEncoder().encode([other])
+        try otherBytes.writeAtomically(to: legacy)
+        XCTAssertNil(BearyDraftStore.completeExportDrafts(forAccount: testAccountId))
+        XCTAssertEqual(try Data(contentsOf: url), currentBytes)
+        XCTAssertEqual(try Data(contentsOf: legacy), otherBytes)
+        try FileManager.default.removeItem(at: legacy)
+        let v2Bytes = Data("legacy v2 present".utf8)
+        try v2Bytes.writeAtomically(to: v2)
+        XCTAssertNil(BearyDraftStore.completeExportDrafts(forAccount: testAccountId))
+        XCTAssertEqual(try Data(contentsOf: v2), v2Bytes)
+        try FileManager.default.removeItem(at: v2)
+        defaults.set("legacy v1 present", forKey: BearyDraftStore.v1Key)
+        XCTAssertNil(BearyDraftStore.completeExportDrafts(forAccount: testAccountId))
+        XCTAssertEqual(defaults.string(forKey: BearyDraftStore.v1Key), "legacy v1 present")
+        defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: currentBytes) as? [String: Any])
+        envelope["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let future = try JSONSerialization.data(withJSONObject: envelope)
+        try future.writeAtomically(to: url)
+        XCTAssertNil(BearyDraftStore.completeExportDrafts(forAccount: testAccountId))
+        XCTAssertEqual(try Data(contentsOf: url), future)
+        try FileManager.default.removeItem(at: url)
+        defaults.set("invalid legacy", forKey: BearyDraftStore.v1Key)
+        XCTAssertNil(BearyDraftStore.completeExportDrafts(forAccount: testAccountId))
+        XCTAssertEqual(defaults.string(forKey: BearyDraftStore.v1Key), "invalid legacy")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.count, 0)
+        let legacyData = try JSONEncoder().encode([draft])
+        try legacyData.writeAtomically(to: legacy)
+        XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.draftId, "export-raw")
+        XCTAssertEqual(try Data(contentsOf: legacy), legacyData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testMergeLegacyDraftBucketUnion() {
         defer {
             if let url = BearyDraftStore.fileURL(for: -1) {

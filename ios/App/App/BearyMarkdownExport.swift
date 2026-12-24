@@ -35,8 +35,11 @@ enum BearyMarkdownExport {
     static func exportAll(accountId: Int, lockedVerified: Bool = false, keepOriginalPhotos: Bool = false, completion: @escaping (Result<ExportReport, Error>) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
             // 暗格篇不进导出（2026-12-09 暗格）：导出是整库打包，暗格内容不得混进去。
-            let entries = BearyDiaryBookStore.localEntries(accountId: accountId)
-                .filter { !$0.isSample && (lockedVerified ? !$0.isArchived : $0.isContentVisible) }
+            guard let allEntries = BearyDiaryBookStore.completeExportEntries(accountId: accountId) else {
+                DispatchQueue.main.async { completion(.failure(ExportError.buildFailed)) }
+                return
+            }
+            let entries = allEntries.filter { !$0.isSample && (lockedVerified ? !$0.isArchived : $0.isContentVisible) }
             guard !entries.isEmpty else {
                 DispatchQueue.main.async { completion(.failure(ExportError.empty)) }
                 return
@@ -378,9 +381,17 @@ enum BearyMarkdownExport {
             // entryId，导入据此把集合挂到实际落盘 id。侧车写不出
             // 不拦整单（.md 本体照常出），与语音拷贝失败同口径。
             let includedIds = Set(entries.compactMap { $0.id }.filter { !$0.isEmpty })
-            let collections = BearyExportCollections.collect(
-                accountId: accountId, entryIds: includedIds, entryFiles: entryFiles)
-            var collectionsMissing = false
+            let completeCollections = BearyExportCollections.collectExport(
+                accountId: accountId, entryIds: includedIds, entryFiles: entryFiles, requireComplete: true)
+            let collections = completeCollections ?? BearyExportCollections.Payload()
+            var collectionsMissing = completeCollections == nil
+                || collections.comments.contains { !$0.deleted && $0.imageHash.map {
+                    collections.commentImageData[$0] == nil
+                } == true }
+                || collections.books.contains {
+                    ($0.customCoverImageFileName != nil || $0.customCoverImageKey != nil)
+                        && collections.bookCoverImageData[$0.id] == nil
+                }
             if var sidecar = BearyExportCollections.dictionary(collections) {
                 sidecar["format_version"] = 1
                 if let sidecarData = try? JSONSerialization.data(

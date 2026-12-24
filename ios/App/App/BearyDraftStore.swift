@@ -127,11 +127,11 @@ enum BearyDraftStore {
     }
 
     /// 捕获账号版路径：后台写任务专用，目的目录只由入队时捕获的账号决定。
-    static func fileURL(for accountId: Int?) -> URL? {
+    static func fileURL(for accountId: Int?, createDirectory: Bool = true) -> URL? {
         // 单桶：入参只作兼容保留，nil（身份未确认）与真账号同归本地桶。
         _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
-        if !FileManager.default.fileExists(atPath: base.path) {
+        if createDirectory, !FileManager.default.fileExists(atPath: base.path) {
             try? FileManager.ensureDirectory(at: base)
         }
         return base.appendingPathComponent("beary_draft_v3_-1.json")
@@ -324,6 +324,49 @@ enum BearyDraftStore {
         storeCachedRawDrafts([], forAccount: accountId, readVersion: readVersion)
         lastLoadError = nil
         return .success([])
+    }
+
+    /// Full backup reads the actual v3 bytes, never the cache or a salvaged subset.
+    static func completeExportDrafts(forAccount accountId: Int) -> [BearyDraft]? {
+        // Ordinary global-file migration holds this lock. Export must not
+        // read a source just as that migration moves it to its destination.
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let current = fileURL(for: accountId, createDirectory: false),
+              let legacy = legacyGlobalFileURL(), let v2 = legacyV2FileURL(),
+              UserDefaults.standard.object(forKey: v1Key) == nil else { return nil }
+
+        // v1/v2 sources must finish ordinary migration even when a current v3
+        // file already exists. Export never migrates or silently ignores them.
+        do {
+            _ = try FileManager.default.attributesOfItem(atPath: v2.path)
+            return nil
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // No v2 source: continue checking both v3 files.
+        } catch { return nil }
+
+        var found: [BearyDraft]?
+        for url in [current, legacy] {
+            do {
+                let data = try Data(contentsOf: url)
+                // Two v3 sources are ambiguous; the ordinary merge preserves
+                // conflicting versions, so a backup must wait for that merge.
+                guard found == nil,
+                      let drafts = BearyStoreSchema.decodeArrayForCompleteExport(
+                        BearyDraft.self, from: data, decoder: JSONDecoder()) else { return nil }
+                found = drafts
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                continue
+            } catch { return nil }
+        }
+        return (found ?? []).sorted {
+            if $0.updatedAt != $1.updatedAt { return $0.updatedAt > $1.updatedAt }
+            return $0.draftId < $1.draftId
+        }
     }
 
     /// 读全部（兼容老调用方）：失败时返回 []，但 lastLoadError 会置失败标记，

@@ -197,6 +197,18 @@ enum BearyStoreSchema {
         return decoded.items
     }
 
+    /// Complete export cannot claim a lossless backup when a newer format
+    /// may contain fields this version cannot represent. Ordinary reads and
+    /// migrations retain their existing compatible decoding behavior.
+    static func decodeArrayForCompleteExport<T: Decodable>(
+        _ type: T.Type, from data: Data, decoder: JSONDecoder
+    ) -> [T]? {
+        guard let decoded = decodeArray(type, from: data, decoder: decoder),
+              decoded.badRawItems.isEmpty,
+              decoded.version <= currentVersion else { return nil }
+        return decoded.items
+    }
+
     /// 隔离坏条：原始 JSON 写到源文件同目录
     /// <文件名>.bad-<内容哈希>.json（带 schemaVersion 与来源名）。
     /// 内容寻址：同一批坏条重复读只写一份；写失败回 false，

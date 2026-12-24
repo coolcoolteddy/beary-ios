@@ -310,20 +310,38 @@ enum BearySnapshotCache {
     /// 不能反推原 id）；无快照的空记录不回。代次已变（purge 在途）
     /// 回空，不把已清账号的正文带进导出文件。
     static func loadAllRecordsSync(accountId: Int) -> [(entryId: String, record: Record)] {
+        loadExportRecords(accountId: accountId, requireComplete: false) ?? []
+    }
+
+    static func loadExportRecords(accountId: Int, requireComplete: Bool)
+        -> [(entryId: String, record: Record)]? {
         let capturedGeneration = generation(for: accountId)
         return ioQueue.sync {
             guard capturedGeneration == generation(for: accountId),
-                  let base = baseDirectory(),
-                  let names = try? FileManager.default.contentsOfDirectory(atPath: base.path)
-            else { return [] }
+                  let base = baseDirectory() else { return nil }
+            let names: [String]
+            do {
+                names = try FileManager.default.contentsOfDirectory(atPath: base.path)
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
             let prefix = "\(filePrefix)-1_"
             var result: [(entryId: String, record: Record)] = []
             for name in names.sorted() where name.hasPrefix(prefix) && name.hasSuffix(".json") {
-                guard let data = try? Data(contentsOf: base.appendingPathComponent(name)) else { continue }
-                let decoder = BearyJSON.decoder
-                guard let record = try? decoder.decode(Record.self, from: data),
-                      let entryId = record.snapshots.compactMap({ $0.entryId }).first,
-                      !entryId.isEmpty else { continue }
+                guard let data = try? Data(contentsOf: base.appendingPathComponent(name)),
+                      !requireComplete || !BearyStoreSchema.isNewerThanSupported(data),
+                      let record = try? BearyJSON.decoder.decode(Record.self, from: data) else {
+                    if requireComplete { return nil }
+                    continue
+                }
+                guard let entryId = record.snapshots.compactMap({ $0.entryId }).first,
+                      !entryId.isEmpty else {
+                    if requireComplete && (!record.snapshots.isEmpty
+                        || record.pendingClear == true || record.pendingStarred?.isEmpty == false) { return nil }
+                    continue
+                }
                 result.append((entryId: entryId, record: record))
             }
             return result

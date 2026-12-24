@@ -538,6 +538,9 @@ extension BearySettingsViewController {
                    exportError == .empty {
                     self.showToast(message: NSLocalizedString("settings.markdown_export.empty", comment: ""))
                 } else if let exportError = error as? BearyBackup.ExportError,
+                          exportError == .incomplete {
+                    self.showToast(message: NSLocalizedString("settings.repair.done.incomplete", comment: ""))
+                } else if let exportError = error as? BearyBackup.ExportError,
                           exportError == .diskFull {
                     self.showToast(message: NSLocalizedString("settings.backup.disk_full", comment: ""))
                 } else {

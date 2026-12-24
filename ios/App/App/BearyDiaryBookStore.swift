@@ -195,6 +195,11 @@ enum BearyDiaryBookStore {
     /// 状态），无 last-good 可恢复回 nil——调用方据此中止
     /// 本次写入/并入，不把坏文件当空覆盖。并入同样用它区分
     /// 「真没有」与「坏了」，照空并入会清源后真丢映射。
+    static func completeExportState(accountId: Int) -> State? {
+        guard let url = fileURL(accountId: accountId) else { return nil }
+        return BearyAuxStoreGuard.completeExportFile(State.self, at: url, empty: State())
+    }
+
     static func loadStateStrict(accountId: Int) -> State? {
         guard let url = fileURL(accountId: accountId) else { return nil }
         guard FileManager.default.fileExists(atPath: url.path) else { return State() }
@@ -720,6 +725,27 @@ enum BearyDiaryBookStore {
             return ([], false)
         }
         return ([], true)
+    }
+
+    /// Full-package export never falls back to a display projection.
+    static func completeExportEntries(accountId: Int) -> [Entry]? {
+        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return nil }
+        if let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId, requireComplete: true) {
+            return entries
+        }
+        // No completion marker and no diary files is a genuinely new/empty archive.
+        // A backup/staging directory or unreadable existing archive is not proof of emptiness.
+        for candidate in [dir, BearyEntrySyncStore.backupDir(accountId: accountId),
+                          BearyEntrySyncStore.stagingDir(accountId: accountId)].compactMap({ $0 }) {
+            do {
+                guard try FileManager.default.contentsOfDirectory(atPath: candidate.path).isEmpty else { return nil }
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                continue
+            } catch { return nil }
+        }
+        return BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true) ? nil : []
     }
 
     /// JSON 导出合并（本地化批4支13）：服务端篇与本地篇按 id 去重，
