@@ -6,6 +6,18 @@ extension BearyTimelineViewController {
 
     // MARK: - 当日面板（TL-7/TL-8）
 
+    /// A result from the just-completed background read, not an arbitrary
+    /// memory cache. nil entries is a completed read with no readable day.
+    private struct FreshDayDiskRead {
+        let accountId: Int
+        let fingerprint: String
+        let entries: [Entry]?
+
+        func matchesCurrentFile(key: String) -> Bool {
+            BearyEntrySyncStore.dayFileFingerprint(accountId: accountId, dayKey: key) == fingerprint
+        }
+    }
+
 
     /// 切日入场队列装填（预览定版③）：按当日面板分区在当前分区表里
     /// 的真实序号装填——置顶区在时面板不在第 0 组，旧写法写死 section 0
@@ -27,32 +39,48 @@ extension BearyTimelineViewController {
     /// 出数据，不再有“空面板等网络”的白屏，时间线行因数据未变不闪
     /// （reloadData 本身不播入场动效；新面板行走 N3 错峰）。
     /// 后台静默刷新：不清面板、不闪，数据变了才对齐（见回包分支）。
-    func showCachedDayPanel(entries: [Entry], key: String, reduceMotion: Bool) {
+    private func showCachedDayPanel(entries: [Entry], key: String, reduceMotion: Bool,
+                                    freshDisk: FreshDayDiskRead? = nil) {
         dayEntries = entries
         dayEntriesKey = key
         dayState = .loaded
         if reduceMotion == false {
             armDaySwitchStagger()
         }
+        let renderedVersion = dayPanelMutationVersion
+        let renderedSeq = dayLoadSeq
+        let renderedEpoch = BearyAPI.shared.authEpoch
         tableView.reloadData()
         updateChrome()
         refreshHeaderHeight()
-        fetchDayEntries(key: key, clear: false)
+        guard selectedDayKey == key, dayLoadSeq == renderedSeq,
+              BearyAPI.shared.authEpoch == renderedEpoch else { return }
+        let usableDisk = dayPanelMutationVersion == renderedVersion ? freshDisk : nil
+        fetchDayEntries(key: key, clear: false, freshDisk: usableDisk,
+                        alreadyPaintedFreshDisk: usableDisk != nil)
     }
 
     /// 审计四轮增量 06：缓存未命中面板（与缓存命中分支对称抽出）——
     /// 切日闪退修：换日分支不再走 reloadSections——点按驱动的更新
     /// 上下文里分段数守卫也挡不住 UIKit Invalid Batch Updates，改整表重载。
     /// N3：换日回包到达时给新行错峰（见 fetchDayEntries 回包分支）。
-    func showNetworkDayPanel(key: String, reduceMotion: Bool) {
+    private func showNetworkDayPanel(key: String, reduceMotion: Bool,
+                                     freshDisk: FreshDayDiskRead? = nil) {
+        let renderedVersion = dayPanelMutationVersion
+        let renderedSeq = dayLoadSeq
+        let renderedEpoch = BearyAPI.shared.authEpoch
         tableView.reloadData()
         updateChrome()
         refreshHeaderHeight()
+        guard selectedDayKey == key, dayLoadSeq == renderedSeq,
+              BearyAPI.shared.authEpoch == renderedEpoch else { return }
         if reduceMotion == false {
             daySwitchTitleFade = true
         }
         daySwitchArrivalKey = key
-        fetchDayEntries(key: key, clear: true)
+        let usableDisk = dayPanelMutationVersion == renderedVersion ? freshDisk : nil
+        fetchDayEntries(key: key, clear: true, freshDisk: usableDisk,
+                        alreadyPaintedFreshDisk: false)
     }
 
     func didSelectCalendarDay(_ day: BearyCalendarDay) {
@@ -126,7 +154,7 @@ extension BearyTimelineViewController {
             //（R15 P2-7）已在后台预读落盘，退场动画期间回填内存，提交时多半
             // 已命中；仍未命中时落盘读改异步（审计四轮增量 06 的 dayDiskReadQueue），
             // 回主线程复核通过才回填内存并按命中同款处理 + 静默刷新。
-            // 提交处永不在主线程碰磁盘。
+            // JSON 读取与解码不在主线程；只复核现有文件指纹。
             if let cached = self.dayEntriesCache[key] {
                 self.showCachedDayPanel(entries: cached, key: key, reduceMotion: reduceMotion)
             } else {
@@ -136,21 +164,54 @@ extension BearyTimelineViewController {
                 // 未命中分流；期间用户又切日/清选区/切号（同样 +1 代际），
                 // 过期结果直接丢弃，由新的 selectDay 流程接管。
                 let requestAccountId = SessionManager.shared.currentUser?.id
+                let requestEpoch = BearyAPI.shared.authEpoch
+                let requestDaySeq = self.dayLoadSeq
+                let requestMutation = self.dayPanelMutationVersion
+                let requestCacheVersion = self.dayCacheVersions[key] ?? 0
+                let localGuest = requestAccountId == nil && !SessionManager.shared.hasPriorSession
+                let readAccountId = requestAccountId ?? (localGuest ? BearySampleDiaries.guestAccountId : nil)
                 self.dayDiskReadQueue.async { [weak self] in
-                    let disk: [Entry]? = {
-                        guard let uid = requestAccountId else { return nil }
-                        return BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key)
-                    }()
+                    let freshDisk = readAccountId.map { uid in
+                        let fingerprint = BearyEntrySyncStore.dayFileFingerprint(accountId: uid, dayKey: key)
+                        return FreshDayDiskRead(accountId: uid, fingerprint: fingerprint,
+                                                entries: BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key))
+                    }
                     DispatchQueue.main.async { [weak self] in
                         guard let self = self,
                               self.staggerGeneration == switchGeneration,
                               self.selectedDayKey == key,
-                              SessionManager.shared.currentUser?.id == requestAccountId else { return }
-                        if let disk = disk {
-                            self.dayEntriesCache[key] = disk
-                            self.showCachedDayPanel(entries: disk, key: key, reduceMotion: reduceMotion)
-                        } else {
+                              self.dayLoadSeq == requestDaySeq,
+                              SessionManager.shared.currentUser?.id == requestAccountId,
+                              BearyAPI.shared.authEpoch == requestEpoch else { return }
+                        let stillLocalGuest = requestAccountId == nil && !SessionManager.shared.hasPriorSession
+                        // Recheck the physical day before publishing any worker
+                        // bytes. A delete, lock or sync write can precede its UI
+                        // notification; in that interval model versions alone
+                        // cannot justify showing the captured snapshot.
+                        if let disk = freshDisk, !disk.matchesCurrentFile(key: key) {
                             self.showNetworkDayPanel(key: key, reduceMotion: reduceMotion)
+                            return
+                        }
+                        guard self.dayPanelMutationVersion == requestMutation,
+                              (self.dayCacheVersions[key] ?? 0) == requestCacheVersion,
+                              localGuest == stillLocalGuest else {
+                            // A concurrent cache/model write won. The captured
+                            // bytes are no longer usable as the refresh source.
+                            // Preserve the normal live-refresh path.
+                            if let cached = self.dayEntriesCache[key] {
+                                self.showCachedDayPanel(entries: cached, key: key, reduceMotion: reduceMotion)
+                            } else {
+                                self.showNetworkDayPanel(key: key, reduceMotion: reduceMotion)
+                            }
+                            return
+                        }
+                        if let disk = freshDisk?.entries {
+                            self.dayEntriesCache[key] = disk
+                            self.showCachedDayPanel(entries: disk, key: key, reduceMotion: reduceMotion,
+                                                    freshDisk: freshDisk)
+                        } else {
+                            self.showNetworkDayPanel(key: key, reduceMotion: reduceMotion,
+                                                     freshDisk: freshDisk)
                         }
                     }
                 }
@@ -401,7 +462,7 @@ extension BearyTimelineViewController {
         // 筛子档派生不写日缓存：派生行已按 vis 过滤，写盘会污染全部档日缓存。
         // 开发者模式假日记同样不写盘（假数据只放内存）。
         if !BearyDevPreviewState.fakeEntriesEnabled {
-            cacheDayEntries(key: key, entries: derived)
+            cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)
         }
         prefetchAdjacentDays(for: key)
     }
@@ -418,12 +479,40 @@ extension BearyTimelineViewController {
     }
 
     func fetchDayEntries(key: String, clear: Bool) {
+        fetchDayEntries(key: key, clear: clear, freshDisk: nil, alreadyPaintedFreshDisk: false)
+    }
+
+    private func fetchDayEntries(key: String, clear: Bool, freshDisk: FreshDayDiskRead?,
+                                 alreadyPaintedFreshDisk: Bool) {
+        // Only the fresh fallback continuation can supply this snapshot. All
+        // other refreshes still read the real day, never an old memory cache.
+        // Check the same live/.bak metadata that loadDay checks on every
+        // read. A physical write may have landed before its UI notification.
+        // Never substitute a stale snapshot just because the model is unchanged.
+        let verifiedFreshDisk = freshDisk.flatMap { disk -> FreshDayDiskRead? in
+            disk.matchesCurrentFile(key: key) ? disk : nil
+        }
+        func readDay(accountId: Int) -> [Entry]? {
+            if let disk = verifiedFreshDisk, disk.accountId == accountId {
+                return disk.entries
+            }
+            return BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: key)
+        }
+        func hasAlreadyPainted(_ local: [Entry], accountId: Int) -> Bool {
+            // The raw fresh read was just painted in this same main-thread
+            // continuation. Archive filtering may change it: retain that reload.
+            alreadyPaintedFreshDisk && verifiedFreshDisk?.accountId == accountId
+                && verifiedFreshDisk?.entries?.count == local.count
+                && dayEntriesKey == key && dayState == .loaded
+        }
         // 在途守卫：同一天的拉取还在飞，不再发第二份（只靠回包归属丢弃不够）。
         if dayKeyForLoad == key && dayState == .loading { return }
         // 游客本地日记：从未登录过的游客当日面板直接读本地 −1 桶，不发网络
         // 请求——避免 401 失败分支把盘上本地日记清空（与首屏失败分支同款口径）。
         if SessionManager.shared.currentUser == nil, !SessionManager.shared.hasPriorSession {
-            let local = BearyEntrySyncStore.loadDay(accountId: BearySampleDiaries.guestAccountId, dayKey: key) ?? []
+            let uid = BearySampleDiaries.guestAccountId
+            let local = readDay(accountId: uid) ?? []
+            if hasAlreadyPainted(local, accountId: uid) { return }
             dayEntries = local
             dayEntriesKey = key
             dayEntriesCache[key] = local
@@ -446,8 +535,8 @@ extension BearyTimelineViewController {
         if let uid = SessionManager.shared.currentUser?.id,
            BearyMCPInboxSync.isServerListRetired(userId: uid)
             || BearyEntrySync.shared.roadKind(for: uid) == .local {
-            let local = (BearyEntrySyncStore.loadDay(accountId: uid, dayKey: key) ?? [])
-                .filter { !$0.isArchived }
+            let local = (readDay(accountId: uid) ?? []).filter { !$0.isArchived }
+            if hasAlreadyPainted(local, accountId: uid) { return }
             dayEntries = local
             dayEntriesKey = key
             dayEntriesCache[key] = local
@@ -464,11 +553,10 @@ extension BearyTimelineViewController {
         // 本地先行（批2 A）：登录态先读本地日文件画当日面板，
         // 服务器后台刷新合并（成功 cacheDayEntries 并入本地独有）；
         // 本地非空不清空，断网失败保留本地行不置失败态。
-        let localDay = (BearyEntrySyncStore.loadDay(
-            accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId,
-            dayKey: key) ?? []).filter { !$0.isArchived }
+        let localAccountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let localDay = (readDay(accountId: localAccountId) ?? []).filter { !$0.isArchived }
         let paintedLocalDay = !localDay.isEmpty
-        if paintedLocalDay {
+        if paintedLocalDay && !hasAlreadyPainted(localDay, accountId: localAccountId) {
             dayEntries = localDay
             dayEntriesKey = key
             dayEntriesCache[key] = localDay

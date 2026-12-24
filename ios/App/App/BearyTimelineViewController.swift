@@ -269,7 +269,15 @@ class BearyTimelineViewController: UIViewController {
     /// 6A：本次 selectDay 是否由定位触发（是则保留 pending，否则清掉）。
     var locateDaySelection = false
 
-    var dayEntries: [Entry] = [] { didSet { cachedSections = nil } }
+    // Fallback disk reads must not overwrite a model/cache mutation that landed
+    // while the worker was reading (edits, pin/lock changes, sync, or clear).
+    var dayPanelMutationVersion = 0
+    var dayEntries: [Entry] = [] {
+        didSet {
+            cachedSections = nil
+            dayPanelMutationVersion += 1
+        }
+    }
     var dayState = LoadState.idle
     var dayKeyForLoad: String?
     /// 按日请求递增序号：快速切日 A→B→A 时，切回 A 的新请求会把 dayKeyForLoad
@@ -282,7 +290,9 @@ class BearyTimelineViewController: UIViewController {
     /// 本缓存只由 fetchDayEntries 成功回包写入，失败不写、不污染。
     /// 缓存是“先显示、后台再对齐”的底子，过期由每次切日的静默刷新纠正，
     /// 不设 TTL（当日数据变化只来自本人的写/删/公开操作，见删除时的清缓存）。
-    var dayEntriesCache: [String: [Entry]] = [:]
+    var dayEntriesCache: [String: [Entry]] = [:] {
+        didSet { dayPanelMutationVersion += 1 }
+    }
     /// 日缓存版本（key=北京日）：每次经 cacheDayEntries 的权威写缓存都 +1；
     /// 相邻日预取发出时捕获当时版本，回调写缓存前比对——期间主动加载已写过
     /// 该日缓存时版本已变，旧预取拒写，不覆盖新数据。预取写缓存本身也推进
@@ -302,9 +312,11 @@ class BearyTimelineViewController: UIViewController {
     /// 读顺序永远是内存 → 落盘 → 网络；每次网络日成功都同时写内存与落盘。
     /// 返回合并本地独有篇后的集合，调用方拿它落模型（面板显示同款）。
     @discardableResult
-    func cacheDayEntries(key: String, entries: [Entry]) -> [Entry] {
+    func cacheDayEntries(key: String, entries: [Entry], premerged: [Entry]? = nil) -> [Entry] {
         dayCacheVersions[key, default: 0] += 1
-        let merged = mergingDiskLocalOnly(key: key, entries: entries)
+        // A synchronous caller may already have merged this exact input for
+        // display/jump checks. Don't read the same day a second time.
+        let merged = premerged ?? mergingDiskLocalOnly(key: key, entries: entries)
         dayEntriesCache[key] = merged
         if let uid = SessionManager.shared.currentUser?.id {
             // 落盘写走同步队列（不卡主线程，同时记写盘代际供全量同步提交守卫判断）；
