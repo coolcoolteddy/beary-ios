@@ -308,6 +308,19 @@ class BearyPressGestureRecognizer: UILongPressGestureRecognizer, UIGestureRecogn
 
 /// 模块卡按压手势：触摸起点在 UIControl 内时不接收，避免与按钮反馈叠缩。
 private final class BearyCardPressGestureRecognizer: BearyPressGestureRecognizer {
+    override func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                                    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // A zero-duration decorative press recognizes before tap-up. Allow only
+        // the tap on its own card (including the heatmap canvas), not unrelated
+        // gestures. The tap still fails normally on movement.
+        if let host = view, let tapView = otherGestureRecognizer.view,
+           otherGestureRecognizer is UITapGestureRecognizer,
+           tapView === host || tapView.isDescendant(of: host) {
+            return true
+        }
+        return super.gestureRecognizer(gestureRecognizer, shouldRecognizeSimultaneouslyWith: otherGestureRecognizer)
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         if let touch = touches.first, let hit = view?.hitTest(touch.location(in: view), with: event) {
             var current: UIView? = hit

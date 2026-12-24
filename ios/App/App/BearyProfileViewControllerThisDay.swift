@@ -8,13 +8,15 @@ extension BearyProfileViewController {
 
     @discardableResult
     func openYearReview() -> Bool {
-        let visible = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        guard !visible.isEmpty else { return false }
+        // The card counts locked diaries, but report content still excludes them.
+        // Match the card's metadata eligibility so a locked-only year opens too.
+        let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        guard !countable.isEmpty else { return false }
         let currentYear = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
-        let availableYears = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
+        let availableYears = BearyProfilePersonalLogic.availableYears(entries: countable, isOwn: isOwnProfile, calendar: BearyBeijingDay.deviceCalendar)
         guard let resolvedYear = availableYears.contains(currentYear) ? currentYear : availableYears.first else { return false }
         guard presentedViewController == nil else { return false }
-        let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: visible, isOwn: isOwnProfile)
+        let sheet = BearyYearReviewFancyViewController(year: resolvedYear, allEntries: countable, isOwn: isOwnProfile)
         sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
         BearySystemSheet.presentPageSheet(sheet, from: self)
         return true

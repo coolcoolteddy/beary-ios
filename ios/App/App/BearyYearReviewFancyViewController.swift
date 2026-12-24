@@ -101,9 +101,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     // MARK: - 输入与年份
 
     /// 回顾口径日历：最新一篇时区（无日记用设备时区）；每篇月/小时按各篇时区。
-    private var reviewCalendar: Calendar {
-        BearyProfilePersonalLogic.reviewCalendar(entries: filteredEntries)
-    }
+    private let reviewCalendar: Calendar
 
     private let filteredEntries: [Entry]
     private let isOwnFlag: Bool
@@ -262,7 +260,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     init(year: Int, allEntries: [Entry], isOwn: Bool) {
         // 年报篇数／日期含上锁（2026-12-19 Li 定）；内容派生在各数据层跳过上锁篇。
-        self.filteredEntries = BearyProfilePersonalLogic.countableEntries(allEntries, isOwn: isOwn)
+        let countable = BearyProfilePersonalLogic.countableEntries(allEntries, isOwn: isOwn)
+        self.filteredEntries = countable
+        self.reviewCalendar = BearyProfilePersonalLogic.reviewCalendar(entries: countable)
         self.isOwnFlag = isOwn
         let years = BearyProfilePersonalLogic.availableYears(entries: allEntries, isOwn: isOwn, calendar: BearyProfilePersonalLogic.reviewCalendar(entries: allEntries))
         self.availableYearValues = years
@@ -929,7 +929,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         wordprintWatchdog = watchdog
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: watchdog)
         let accountKey = "local"
-        let data = FancyYearData(entries: filteredEntries, year: year)
+        // Only the season partition needs the year entries, not another full statistics pass.
+        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: year, calendar: reviewCalendar)
         BearyProfilePersonalLogic.wordprintAsync(
             accountKey: accountKey,
             entries: filteredEntries,
@@ -943,7 +944,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             self.updateWordSections(animated: true)
         }
         for season in Season.allCases {
-            let seasonEntries = data.yearEntries.filter { entry in
+            let seasonEntries = yearEntries.filter { entry in
                 guard let createdAt = entry.createdAt else { return false }
                 let date = Date(millisecondsSince1970: createdAt)
                 return season.months.contains(entry.diaryCalendar.component(.month, from: date))
@@ -1986,7 +1987,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     @objc private func entryCardTapped(_ sender: UIButton) {
         guard let entryId = sender.accessibilityIdentifier, !entryId.isEmpty,
-              let entry = filteredEntries.first(where: { $0.id == entryId }) else { return }
+              let entry = filteredEntries.first(where: { $0.id == entryId && $0.isContentExposable }) else { return }
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
             self?.onOpenEntry?(entry)
         }

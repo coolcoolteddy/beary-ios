@@ -44,6 +44,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 算高/geometry/点按/字号回调共用同一值，不现取日期（防跨零点错位）。
     /// 零篇涟漪态恒 4 行铺满，不读今日。
     private var singleMonthRows = 4
+    private var configuredTimeZone = TimeZone.current
 
     /// 自适应画布高（三方合版）：1 月月份名行 24＋实际行数×36；2–5 月每行
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
@@ -385,6 +386,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// earliestMs 为旧窗口口径参数，保留签名。
     func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current) {
         guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
+        configuredTimeZone = timeZone
         self.dayCounts = dayCounts
         todayYear = today.year
         todayMonth = today.month
@@ -392,28 +394,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         rotorIndex = nil
         monthFormatter = Self.makeDateFormatter(template: "MMM")
         allMonthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
-        monthsList = scope == .month && !allMonthsList.isEmpty
-            ? [MonthRef(year: today.year, month: today.month)] : allMonthsList
-        // 单月实际行数：显示月即当前月才按已过天数收；非当前月（历史月）
-        // 按整月天数，不裁下半月。未来月 displayMonths 已钳到当前月，不入。
-        if monthsList.count == 1, let ref = monthsList.first {
-            let elapsedDays = (ref.year == today.year && ref.month == today.month) ? today.day : daysInMonth(ref)
-            singleMonthRows = max(1, min(4, (elapsedDays + columnsPerRow - 1) / columnsPerRow))
-        } else {
-            singleMonthRows = 4
-        }
-        legendStack.isHidden = monthsList.isEmpty
-        legendHeightConstraint?.constant = monthsList.isEmpty ? 0 : 20
-        if monthsList.isEmpty {
-            summaryLabel.text = nil
-        } else {
-            summaryLabel.text = scope == .month
-                ? monthSummary(monthsList[0])
-                : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
-                         rangeTotal(), longestStreak())
-        }
-        updateCanvasAccessibilityLabel()
-        canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        applyScopeState()
         lineDisplayLink?.invalidate()
         lineDisplayLink = nil
         lineProgress = 1
@@ -638,22 +619,30 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         // 入场时按段序描画（lineProgress），平时恒为 1 全画。
         context.setLineCap(.round)
         context.setLineJoin(.round)
+        // Resolve date keys and counts once per draw, rather than formatting the
+        // same dates again for both line passes and every point.
+        let gridDays = monthsList.map { ref in
+            (1...daysInMonth(ref)).map { day in
+                let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
+                        emote: dayEmoteKeys[key])
+            }
+        }
+        func hasSegment(monthIndex: Int, day: Int) -> Bool {
+            let days = gridDays[monthIndex]
+            return (day - 1) % columnsPerRow != columnsPerRow - 1
+                && !days[day].future && days[day - 1].count > 0 && days[day].count > 0
+        }
         var totalSegments = 0
-        for ref in monthsList {
-            for day in 1..<daysInMonth(ref)
-            where (day - 1) % columnsPerRow != columnsPerRow - 1
-                && !isFuture(ref, day: day + 1)
-                && count(ref, day: day) > 0 && count(ref, day: day + 1) > 0 {
+        for (index, ref) in monthsList.enumerated() {
+            for day in 1..<daysInMonth(ref) where hasSegment(monthIndex: index, day: day) {
                 totalSegments += 1
             }
         }
         var segmentIndex = 0
         for (index, ref) in monthsList.enumerated() {
             for day in 1..<daysInMonth(ref) {
-                guard (day - 1) % columnsPerRow != columnsPerRow - 1,
-                      !isFuture(ref, day: day + 1),
-                      count(ref, day: day) > 0,
-                      count(ref, day: day + 1) > 0 else { continue }
+                guard hasSegment(monthIndex: index, day: day) else { continue }
                 defer { segmentIndex += 1 }
                 let segmentStart = totalSegments > 0 ? CGFloat(segmentIndex) / CGFloat(totalSegments) : 0
                 guard lineProgress > segmentStart else { continue }
@@ -678,10 +667,29 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         // 点：半径随篇数与档位缩放，铅笔主层＋蜡笔内层（clip 内缩放错位）。
+        let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        // Keep only a frame-local lookup. The existing global bitmap LRU still
+        // owns reuse across draws; even failed render/lookups run once per key here.
+        var drawImages: [String: CGImage] = [:]
+        var failedImages = Set<String>()
+        func imageForDraw(_ key: String) -> CGImage? {
+            if let hit = drawImages[key] { return hit }
+            if failedImages.contains(key) { return nil }
+            guard let image = BearyEmoteImages.image(for: key, dark: dark)
+                ?? BearyEmoteView.renderedStaticImage(for: key, dark: dark,
+                    size: CGSize(width: side, height: side)),
+                  let cgImage = image.cgImage else {
+                failedImages.insert(key)
+                return nil
+            }
+            drawImages[key] = cgImage
+            return cgImage
+        }
         for (index, ref) in monthsList.enumerated() {
-            for day in 1...daysInMonth(ref) where !isFuture(ref, day: day) {
+            for day in 1...daysInMonth(ref) where !gridDays[index][day - 1].future {
                 let c = center(monthIndex: index, day: day, geo: geo)
-                let n = count(ref, day: day)
+                let n = gridDays[index][day - 1].count
                 if n == 0 {
                     let path = handDotPath(center: c, radius: 1.0 * geo.scale, wobble: 0.15 * geo.scale,
                                            ref: ref, day: day, layer: 0)
@@ -691,18 +699,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                     continue
                 }
                 // 心情图：选了回应显示官方表情静态图，没选画原点。
-                let dayKey = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
-                // 节日回应只有 Lottie、无静态 imageset：静态图查不到时
-                // 渲染 Lottie 完成帧兜底，否则节日表情永远落回圆点
-                // （2026-12-23 真机：圣诞回应全是点）。
-                let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
-                let dark = traitCollection.userInterfaceStyle == .dark
-                if let emoteKey = dayEmoteKeys[dayKey],
-                   let image = BearyEmoteImages.image(for: emoteKey, dark: dark)
-                       ?? BearyEmoteView.renderedStaticImage(
-                           for: emoteKey, dark: dark,
-                           size: CGSize(width: side, height: side)),
-                   let cgImage = image.cgImage {
+                // Use the official static frame or existing Lottie bitmap fallback.
+                if let emoteKey = gridDays[index][day - 1].emote,
+                   let cgImage = imageForDraw(emoteKey) {
                     context.saveGState()
                     context.translateBy(x: c.x, y: c.y)
                     context.scaleBy(x: 1, y: -1)
@@ -795,19 +794,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     @objc private func scopeChanged() {
         scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
         guard todayYear > 0 else { onScopeChange?(scope); return }
-        monthsList = scope == .month && !allMonthsList.isEmpty
-            ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
-        if monthsList.count == 1, let ref = monthsList.first {
-            let elapsedDays = (ref.year == todayYear && ref.month == todayMonth) ? todayDay : daysInMonth(ref)
-            singleMonthRows = max(1, min(4, (elapsedDays + columnsPerRow - 1) / columnsPerRow))
-        }
-        summaryLabel.text = monthsList.isEmpty ? nil : (scope == .month
-            ? monthSummary(monthsList[0])
-            : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
-                     rangeTotal(), longestStreak()))
-        rotorIndex = nil
-        updateCanvasAccessibilityLabel()
-        canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+        applyScopeState()
         // 画布高更新后再通知容器重算脚部高度，顺序反了算到旧高。
         onScopeChange?(scope)
         UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
@@ -872,16 +859,35 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             self?.onScopeChange?(newScope)
         }
         copy.onSelectDay = onSelect
-        copy.configure(dayCounts: dayCounts, earliestMs: nil)
+        copy.configure(dayCounts: dayCounts, earliestMs: nil, timeZone: configuredTimeZone)
         return copy
     }
 
     private func scopeChangedFromFullscreen() {
         guard todayYear > 0 else { return }
+        applyScopeState()
+        canvas.setNeedsDisplay()
+    }
+
+    /// Configure and either scope control must commit the same geometry and accessibility state.
+    private func applyScopeState() {
         monthsList = scope == .month && !allMonthsList.isEmpty
             ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
+        if monthsList.count == 1, let ref = monthsList.first {
+            let elapsedDays = (ref.year == todayYear && ref.month == todayMonth) ? todayDay : daysInMonth(ref)
+            singleMonthRows = max(1, min(4, (elapsedDays + columnsPerRow - 1) / columnsPerRow))
+        } else {
+            singleMonthRows = 4
+        }
+        legendStack.isHidden = monthsList.isEmpty
+        legendHeightConstraint?.constant = monthsList.isEmpty ? 0 : 20
+        summaryLabel.text = monthsList.isEmpty ? nil : (scope == .month
+            ? monthSummary(monthsList[0])
+            : String(format: NSLocalizedString("profile.heatmap.summary_format", comment: ""),
+                     rangeTotal(), longestStreak()))
+        rotorIndex = nil
+        updateCanvasAccessibilityLabel()
         canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
-        canvas.setNeedsDisplay()
     }
 
     @objc private func canvasTapped(_ gesture: UITapGestureRecognizer) {

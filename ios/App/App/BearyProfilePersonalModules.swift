@@ -689,8 +689,8 @@ enum BearyProfilePersonalLogic {
         return hasher.finalize()
     }
 
-    /// 后台算 writingStats：缓存命中同步回调，未命中则在后台队列算完、
-    /// 写缓存、回主线程回调。调用方必须在回调里凭自己的代次号复核
+    /// 在后台计算指纹、查询缓存和统计，完成后一律回主线程。
+    /// 调用方必须在回调里凭自己的代次号复核
     /// “仍是当前请求”，过期结果一律丢弃。
     static func writingStatsAsync(
         accountKey: String,
@@ -700,21 +700,22 @@ enum BearyProfilePersonalLogic {
         completion: @escaping (WritingStats) -> Void
     ) {
         let now = Date()
-        let key = WritingStatsCacheKey(
-            accountKey: accountKey,
-            isOwn: isOwn,
-            dayStart: calendar.startOfDay(for: now),
-            fingerprint: writingStatsFingerprint(entries: entries, calendar: calendar)
-        )
-        writingStatsCacheLock.lock()
-        let cached = writingStatsCache[key]
-        writingStatsCacheLock.unlock()
-        if let cached = cached {
-            completion(cached)
-            return
-        }
-        // Entry 与 WritingStats 均为值类型，后台只读语料，故跨线程安全。
+        // Fingerprinting visits all diary text; it belongs on the same worker queue
+        // as the aggregate, including cache hits.
         writingStatsQueue.async {
+            let key = WritingStatsCacheKey(
+                accountKey: accountKey,
+                isOwn: isOwn,
+                dayStart: calendar.startOfDay(for: now),
+                fingerprint: writingStatsFingerprint(entries: entries, calendar: calendar)
+            )
+            writingStatsCacheLock.lock()
+            let cached = writingStatsCache[key]
+            writingStatsCacheLock.unlock()
+            if let cached = cached {
+                DispatchQueue.main.async { completion(cached) }
+                return
+            }
             let value = writingStats(entries: entries, now: now, calendar: calendar)
             writingStatsCacheLock.lock()
             if writingStatsCache[key] == nil {

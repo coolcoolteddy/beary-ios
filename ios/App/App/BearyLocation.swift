@@ -549,50 +549,45 @@ enum BearyLocationMap {
     /// - 私密占位（placeholder）不进；
     /// - 他人视角：只进有效公开篇，且必须有区级（无区级不进不计入）；
     /// - 本人视角：私密 + 公开都进。
+    private static func groupDescriptor(entry: Entry, viewerIsAuthor: Bool) -> (id: String, key: String, districtOnly: Bool)? {
+        guard entry.isCountable, viewerIsAuthor || !entry.isFaceLocked else { return nil }
+        let location = DiaryLocation(entry: entry)
+        guard location.hasLocation else { return nil }
+        if viewerIsAuthor {
+            if let name = location.name {
+                if let district = location.district, district != name {
+                    return ("n:\(name)\u{1F}d:\(district)", name, false)
+                }
+                return ("n:\(name)", name, false)
+            }
+            if let district = location.district ?? location.city ?? location.region ?? location.country {
+                return ("d:\(district)", district, false)
+            }
+            if location.hasCoordinates, let lat = location.latitude, let lng = location.longitude {
+                return (String(format: "c:%.3f,%.3f", lat, lng),
+                        NSLocalizedString("map.unnamed_place", comment: ""), false)
+            }
+            return nil
+        }
+        guard entry.isPublic == true, let district = location.district else { return nil }
+        return ("d:\(district)", district, true)
+    }
+
+    /// Use the same eligibility and grouping rules without building and sorting
+    /// the whole map just to decide whether its entry should be shown.
+    static func hasGroups(entries: [Entry], viewerIsAuthor: Bool) -> Bool {
+        entries.contains { groupDescriptor(entry: $0, viewerIsAuthor: viewerIsAuthor) != nil }
+    }
+
     static func groups(entries: [Entry], viewerIsAuthor: Bool) -> [BearyLocationMapGroup] {
         var buckets: [String: [Entry]] = [:]
         var displayKeys: [String: String] = [:]
         var districtOnlyIds = Set<String>()
         for entry in entries {
-            // 计档：暗格／示例／占位不进地图（隐私口径）；本人上锁篇
-            // 计入（2026-12-19 Li 定），他人上锁篇再单独排除。
-            if !entry.isCountable { continue }
-            if !viewerIsAuthor, entry.isFaceLocked { continue }
-            let location = DiaryLocation(entry: entry)
-            if !location.hasLocation { continue }
-            if viewerIsAuthor {
-                // P1-6：同名不同区拆组——ID 含区级；只有地点名时
-                // ID 只有名，不猜它属于哪个区（与有名有区的组互不合并）；
-                // 无名时退区级。区级与名相同时不再拼区（无增量信息）。
-                let id: String
-                let displayKey: String
-                if let name = location.name {
-                    displayKey = name
-                    if let district = location.district, district != name {
-                        id = "n:\(name)\u{1F}d:\(district)"
-                    } else {
-                        id = "n:\(name)"
-                    }
-                } else if let district = location.district ?? location.city ?? location.region ?? location.country {
-                    displayKey = district
-                    id = "d:\(district)"
-                } else if location.hasCoordinates, let lat = location.latitude, let lng = location.longitude {
-                    // 只有坐标、无任何文本：按约 100 米网格聚合（量化防同地裂成多个 1），
-                    // 标题先用未命名地点，落钉后逆地理编码会换成当语言地名。
-                    displayKey = NSLocalizedString("map.unnamed_place", comment: "")
-                    id = String(format: "c:%.3f,%.3f", lat, lng)
-                } else {
-                    continue
-                }
-                buckets[id, default: []].append(entry)
-                displayKeys[id] = displayKey
-            } else {
-                guard entry.isPublic == true, let district = location.district else { continue }
-                let id = "d:\(district)"
-                buckets[id, default: []].append(entry)
-                displayKeys[id] = district
-                districtOnlyIds.insert(id)
-            }
+            guard let group = groupDescriptor(entry: entry, viewerIsAuthor: viewerIsAuthor) else { continue }
+            buckets[group.id, default: []].append(entry)
+            displayKeys[group.id] = group.key
+            if group.districtOnly { districtOnlyIds.insert(group.id) }
         }
         return buckets.map { id, list in
             BearyLocationMapGroup(id: id, key: displayKeys[id] ?? id, entries: list, isDistrictOnly: districtOnlyIds.contains(id))

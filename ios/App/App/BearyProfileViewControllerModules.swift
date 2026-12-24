@@ -247,6 +247,7 @@ extension BearyProfileViewController {
             // 切账号 / 换目标：语料两源、随机上一次 id、展开态全复位，
             // 旧目标的随机卡绝不带到新目标首帧。113：失败态一并复位。
             modulesProfileId = profileId
+            clearStatsForSourceChange()
             modulesCorpus = []
             modulesServerCorpus = []
             modulesLocalCorpus = []
@@ -448,24 +449,31 @@ extension BearyProfileViewController {
     // MARK: 批 D —— 模块渲染
 
     func renderModules() {
+        // Every render replaces the presentation generation, even when no stats card is shown.
+        statsRequest += 1
         // 地图行显隐（Li 2026-12-17 定版：无带地点日记隐藏）：谓词与地图页
         // 聚合唯一同源（groups(modulesCorpus)，非 placeholder＋hasLocation），
         // 不另用 visible 集以免行藏页有图。结果缓存供 frame 布局读，
         // 布局本身不重算聚合；未到齐分支由 layoutModuleLayer 守卫不露行。
-        mapEntryHasLocatedEntries = !BearyLocationMap.groups(entries: modulesCorpus, viewerIsAuthor: isOwnProfile).isEmpty
+        mapEntryHasLocatedEntries = BearyLocationMap.hasGroups(entries: modulesCorpus, viewerIsAuthor: isOwnProfile)
         // 地图小缩略点位：只取可露篇坐标（暗格上锁地点不进，比聚合口径更严）。
         let mapCoordinates = modulesCorpus.filter { $0.isContentExposable }.compactMap { entry -> CLLocationCoordinate2D? in
             guard let lat = entry.locationLatitude, let lng = entry.locationLongitude else { return nil }
             return CLLocationCoordinate2D(latitude: lat, longitude: lng)
         }
-        mapThumbnailView.removeAnnotations(mapThumbnailView.annotations)
-        mapThumbnailView.addAnnotations(mapCoordinates.map { coordinate in
-            let annotation = MKPointAnnotation()
-            annotation.coordinate = coordinate
-            return annotation
-        })
-        if !mapCoordinates.isEmpty {
-            mapThumbnailView.showAnnotations(mapThumbnailView.annotations, animated: false)
+        if !renderedMapThumbnailCoordinates.elementsEqual(mapCoordinates, by: {
+            $0.latitude == $1.latitude && $0.longitude == $1.longitude
+        }) {
+            renderedMapThumbnailCoordinates = mapCoordinates
+            mapThumbnailView.removeAnnotations(mapThumbnailView.annotations)
+            mapThumbnailView.addAnnotations(mapCoordinates.map { coordinate in
+                let annotation = MKPointAnnotation()
+                annotation.coordinate = coordinate
+                return annotation
+            })
+            if !mapCoordinates.isEmpty {
+                mapThumbnailView.showAnnotations(mapThumbnailView.annotations, animated: false)
+            }
         }
         if modulesLoadFailed || modulesCorpusPartial {
             modulesEmptyStateView.isHidden = true

@@ -451,6 +451,7 @@ class BearyProfileViewController: UIViewController {
     /// 地图行是否有带地点日记（renderModules 按地图聚合同源谓词缓存，
     /// layoutModuleLayer 只读；切账号清零，加载未到齐不露行）。
     var mapEntryHasLocatedEntries = false
+    var renderedMapThumbnailCoordinates: [CLLocationCoordinate2D] = []
 
     /// 随机漫步卡：点卡片进详情；「换一篇」只换卡片不跳转（文字按钮——
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
@@ -761,6 +762,8 @@ class BearyProfileViewController: UIViewController {
     }
 
     @objc private func handleLocalDataDidClear() {
+        clearStatsForSourceChange()
+        modulesGeneration += 1
         modulesCorpus = []
         modulesServerCorpus = []
         modulesLocalCorpus = []
