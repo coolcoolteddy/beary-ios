@@ -134,7 +134,7 @@ extension BearyTrashViewController {
         if item.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
         let entryToSave = entry
-        let propagate = item.shouldPropagate
+        let propagate = item.isSyncable
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writeRestore(accountId: account, entry: entryToSave)
             DispatchQueue.main.async {
@@ -159,7 +159,7 @@ extension BearyTrashViewController {
         if item.isVaulted { entry.archived = 1 }
         if item.isFaceLocked { entry.faceLocked = 1 }
         let entryToSave = entry
-        let propagate = item.shouldPropagate
+        let propagate = item.isSyncable
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
             let ok = BearyTombstonePropagation.writeDeleteTombstone(
                 accountId: account, entry: entryToSave,
@@ -181,9 +181,9 @@ extension BearyTrashViewController {
         }
         let account = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let attachmentAccountId = BearyDraftStore.currentAccountId
-        let propagate = item.shouldPropagate
+        let propagate = item.isSyncable
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: account) {
-            let ok = BearyTombstonePropagation.writePurge(accountId: account, entryId: item.id)
+            let ok = BearyTombstonePropagation.writePurge(accountId: account, item: item)
             DispatchQueue.main.async {
                 if ok {
                     // 媒体随篇清理（单篇彻底删除同口径，此前批量路漏了）。

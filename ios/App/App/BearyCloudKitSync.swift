@@ -3590,9 +3590,9 @@ extension BearyCloudKitSync {
         applyAndEnqueuePurges()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let localIds = Set(localTrash.map { $0.id })
-        // 本地回收站推上云（只留本机/本地独有不推：前者永不进
-        // 同步腿，后者 finalize 本地保留、推了会与保留集重复）。
-        for rawItem in localTrash where rawItem.shouldPropagate {
+        // 本地回收站推上云：仅只留本机不推；待同步篇同样可能
+        // 已有远端副本，必须发回收站记录，与日记删除对账。
+        for rawItem in localTrash where rawItem.isSyncable {
             // D24：本机存量未来条目推云前钳，不把未来值写回云端。
             let item = BearyClockClamp.trashItem(rawItem)
             if let existing = stateLock.withLock({ trashMirror[item.id] }) {
@@ -3637,7 +3637,7 @@ extension BearyCloudKitSync {
         // 本地刚推的若镜像还没回（发送成功 delegate 已更新
         // 镜像，正常在内），缺失时以本地版补齐，不回缺集。
         let returnedIds = Set(items.map { $0.id })
-        for item in localTrash where item.shouldPropagate
+        for item in localTrash where item.isSyncable
         && !returnedIds.contains(item.id) && !purgeIds.contains(item.id) {
             items.append(item)
         }

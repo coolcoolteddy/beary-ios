@@ -973,10 +973,10 @@ enum BearyTombstoneStore {
         record(kind, entryId: entryId, accountId: accountId, localOnly: false)
     }
 
-    /// `localOnly` only applies to purge: a device-only or
-    /// local-origin entry never left this device, so its
-    /// tombstone stays local and is excluded from every sync
-    /// set. A later syncable purge of the same id upgrades it.
+    /// `localOnly` only applies to purge: an explicitly device-only
+    /// entry's tombstone stays local and is excluded from every sync
+    /// set. Local origin is not a privacy flag. A later syncable
+    /// purge of the same id upgrades the record.
     static func record(_ kind: Kind, entryId: String, accountId: Int,
                        localOnly: Bool) {
         guard !entryId.isEmpty else { return }
@@ -1000,22 +1000,83 @@ enum BearyTombstoneStore {
         save(accountId: accountId, records)
     }
 
-    /// Marks an existing purge tombstone local-only (the purge
-    /// write itself does not know the entry's reach; the caller
-    /// that knows propagate=false calls this right after).
-    static func markPurgeLocalOnly(entryId: String, accountId: Int) {
+    enum PurgeRemovalOutcome {
+        case removed
+        case unchanged
+        case uncertain
+    }
+
+    /// Called with the trash write lock held (trash -> tombstone lock order).
+    /// A purge must have a readable committed resurrection barrier before
+    /// its trash record can be removed. Never recover or overwrite a damaged
+    /// table in this destructive path.
+    static func withVerifiedPurge(accountId: Int, entryId: String, localOnly: Bool,
+                                  defaults: UserDefaults = .standard,
+                                  confirmPersistence: (UserDefaults) -> Bool = { $0.synchronize() },
+                                  removeTrash: () -> PurgeRemovalOutcome) -> Bool {
+        guard !entryId.isEmpty else { return false }
         lock.lock()
         defer { lock.unlock() }
-        var records = load(accountId: accountId)
-        guard let value = records[entryId],
-              let parsed = parsePurge(value), !parsed.localOnly else { return }
-        records[entryId] = purgeValue(
-            purgedAt: parsed.purgedAt > 0
-                ? parsed.purgedAt
-                : Int64(Date.nowMs),
-            deviceId: parsed.deviceId.isEmpty ? deviceId() : parsed.deviceId,
-            localOnly: true)
-        save(accountId: accountId, records)
+        let storeKey = key(accountId: accountId)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        let priorPrimary = defaults.object(forKey: storeKey)
+        let priorBackup = defaults.object(forKey: backupKey)
+        func valid(_ table: [String: String]) -> Bool {
+            table.allSatisfy { !$0.key.isEmpty && kind(of: $0.value) != nil }
+        }
+        var records: [String: String]
+        if let priorPrimary {
+            guard let table = priorPrimary as? [String: String], valid(table) else { return false }
+            records = table
+        } else {
+            guard priorBackup == nil, !defaults.dictionaryRepresentation().keys.contains(where: {
+                $0.hasPrefix(storeKey + ".corrupt-") || $0.hasPrefix(backupKey + ".corrupt-")
+            }) else { return false }
+            records = [:]
+        }
+        if let priorBackup {
+            guard let backup = priorBackup as? [String: String], valid(backup) else { return false }
+        }
+        if let previous = records[entryId], let purge = parsePurge(previous) {
+            // Do not reinterpret an existing syncable tombstone as private.
+            guard !localOnly || purge.localOnly else { return false }
+            if purge.localOnly != localOnly || purge.purgedAt <= 0 || purge.deviceId.isEmpty {
+                records[entryId] = purgeValue(
+                    purgedAt: purge.purgedAt > 0 ? purge.purgedAt : Int64(Date.nowMs),
+                    deviceId: purge.deviceId.isEmpty ? deviceId() : purge.deviceId,
+                    localOnly: localOnly)
+            }
+        } else {
+            records[entryId] = purgeValue(purgedAt: Int64(Date.nowMs),
+                                         deviceId: deviceId(), localOnly: localOnly)
+        }
+        func restorePrior() {
+            if let priorPrimary { defaults.set(priorPrimary, forKey: storeKey) }
+            else { defaults.removeObject(forKey: storeKey) }
+            if let priorBackup { defaults.set(priorBackup, forKey: backupKey) }
+            else { defaults.removeObject(forKey: backupKey) }
+            _ = defaults.synchronize()
+        }
+        defaults.set(records, forKey: storeKey)
+        defaults.set(records, forKey: backupKey)
+        guard confirmPersistence(defaults),
+              defaults.object(forKey: storeKey) as? [String: String] == records,
+              defaults.object(forKey: backupKey) as? [String: String] == records else {
+            restorePrior()
+            return false
+        }
+        switch removeTrash() {
+        case .removed:
+            return true
+        case .unchanged:
+            // Exact raw values, including old local-only timestamps and device IDs.
+            restorePrior()
+            return false
+        case .uncertain:
+            // If the write may have committed, keep the resurrection barrier.
+            // The caller must leave media intact and report failure.
+            return false
+        }
     }
 
     /// The full syncable purge set (local-only excluded).

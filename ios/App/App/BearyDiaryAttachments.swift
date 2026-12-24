@@ -258,7 +258,7 @@ enum BearyDiaryAttachmentStore {
     }
 
     /// 本机全部可同步篇的溢出记录（syncRecords 并入附件集）。
-    /// 只留本机/本地独有/已 purge 篇由 excluded 挡，示例篇
+    /// 只留本机/已 purge 篇由 excluded 挡，待同步篇照常传播，示例篇
     /// 不外发（同日记腿 shouldPushEntry 口径）；暗格/上锁篇
     /// 随篇照常同步。字节在位判定走媒体缓存（内容寻址）。
     private static func localOverflowRecords(
@@ -271,7 +271,7 @@ enum BearyDiaryAttachmentStore {
         for entry in entries {
             guard let entryId = entry.id, !entryId.isEmpty,
                   !excludedEntryIds.contains(entryId),
-                  !entry.isLocalOnly, !entry.isSample,
+                  entry.isSyncable, !entry.isSample,
                   let images = entry.images,
                   images.count > overflowSlotCount else { continue }
             records += overflowRecords(
@@ -936,7 +936,7 @@ enum BearyDiaryAttachmentStore {
     }
 
     /// 本机同步全集：各篇 meta 活项（播种哈希/时间并写回）
-    /// ＋墓碑。excludedEntryIds 为只留本机/本地独有/已
+    /// ＋墓碑。excludedEntryIds 为只留本机/已
     /// purge 篇，其附件与墓碑都不外发。
     static func syncRecords(accountId: Int?,
                             excludedEntryIds: Set<String>)

@@ -199,14 +199,14 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(plain))
 
         // 本地独有照常随对端同步（isSyncable 档），只挡只留本机；
-        // 与传播档 shouldPropagate 不同，混档即误删/外泄。
+        // 与回收站、附件和墓碑同一传播档。
         var localOrigin = BearySyncTestHelpers.makeEntry(id: "e-local-origin", createdAtMs: 1735689600000)
         localOrigin.localOrigin = true
         XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(localOrigin))
     }
 
     func testSyncExclusionPredicateTiers() {
-        // 同步排除唯一入口三档（收口第5项）：Entry 与 TrashItem 同口径。
+        // 对端传播与本地保留是正交的判定；Entry 与 TrashItem 同口径。
         func entry(id: String = "e-tier", deviceOnly: Bool, localOrigin: Bool) -> Entry {
             var e = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
             e.deviceOnly = deviceOnly ? true : nil
@@ -218,20 +218,18 @@ final class BearyCloudKitSyncTests: XCTestCase {
                       deletedAt: nil, daysLeft: nil,
                       isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin)
         }
-        for (deviceOnly, localOrigin, isLocalOnly, shouldPropagate, isSyncable) in [
-            (false, false, false, true, true),
-            (true, false, true, false, false),
-            (false, true, true, false, true),
-            (true, true, true, false, false),
+        for (deviceOnly, localOrigin, isLocalOnly, isSyncable) in [
+            (false, false, false, true),
+            (true, false, true, false),
+            (false, true, true, true),
+            (true, true, true, false),
         ] {
             let e = entry(deviceOnly: deviceOnly, localOrigin: localOrigin)
             XCTAssertEqual(e.isLocalOnly, isLocalOnly)
             XCTAssertEqual(e.isLocalOnlyEntry, isLocalOnly)
-            XCTAssertEqual(e.shouldPropagate, shouldPropagate)
             XCTAssertEqual(e.isSyncable, isSyncable)
             let t = trash(deviceOnly: deviceOnly, localOrigin: localOrigin)
             XCTAssertEqual(t.isLocalOnly, isLocalOnly)
-            XCTAssertEqual(t.shouldPropagate, shouldPropagate)
             XCTAssertEqual(t.isSyncable, isSyncable)
         }
         XCTAssertEqual(Entry.deviceOnlyIds(in: [
@@ -239,6 +237,96 @@ final class BearyCloudKitSyncTests: XCTestCase {
             entry(id: "e-local", deviceOnly: false, localOrigin: true),
             entry(id: "e-plain", deviceOnly: false, localOrigin: false),
         ]), ["e-device"])
+    }
+
+    func testPendingOriginKeepsPeerAttachmentsAndPurgeAuthority() throws {
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer { BearyTombstoneStore.clearAll(accountId: accountId) }
+        let date = 1735689600000
+        let ordinary = BearySyncTestHelpers.makeEntry(id: "origin-plain", createdAtMs: date)
+        var pending = BearySyncTestHelpers.makeEntry(id: "origin-pending", createdAtMs: date)
+        var device = BearySyncTestHelpers.makeEntry(id: "origin-device-only", createdAtMs: date)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [
+            "2025-01-01": [ordinary, pending, device]
+        ]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: []))
+        // These entries already existed in the synchronized archive before the offline edits.
+        pending.localOrigin = true
+        pending.updatedAt = date + 1
+        pending.archived = 1
+        pending.faceLocked = 1
+        device.localOrigin = true
+        device.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: pending))
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: device))
+        for id in ["origin-plain", "origin-pending", "origin-device-only"] {
+            let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: accountId))
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = UUID().uuidString + ".pdf"
+            let data = Data("fixture".utf8)
+            try data.write(to: dir.appendingPathComponent(file))
+            BearyDiaryAttachmentStore.saveEntryAttachments([
+                BearyDiaryAttachment(id: UUID().uuidString, fileName: "fixture.pdf",
+                                    storedName: file, size: data.count, mimeType: "application/pdf")
+            ], entryId: id, accountId: accountId)
+        }
+        defer {
+            for id in ["origin-plain", "origin-pending", "origin-device-only"] {
+                _ = BearyDiaryAttachmentStore.revokeEntryAttachmentReplica(entryId: id, accountId: accountId)
+            }
+        }
+        func assertAttachmentScope() throws {
+            let excluded = try XCTUnwrap(BearyEntrySync.attachmentExcludedEntryIds(accountId: accountId))
+            XCTAssertFalse(excluded.contains("origin-pending"))
+            XCTAssertFalse(excluded.contains("origin-plain"))
+            XCTAssertTrue(excluded.contains("origin-device-only"))
+            let records = BearyDiaryAttachmentStore.syncRecords(accountId: accountId, excludedEntryIds: excluded)
+            let owners = Set(records.filter { $0.deleted == 0 }.map { $0.entryId })
+            XCTAssertTrue(owners.contains("origin-pending"))
+            XCTAssertTrue(owners.contains("origin-plain"))
+            XCTAssertFalse(owners.contains("origin-device-only"))
+        }
+        try assertAttachmentScope()
+        for entry in [pending, device, ordinary] {
+            XCTAssertTrue(BearyTombstonePropagation.writeDeleteTombstone(
+                accountId: accountId, entry: entry, retentionDays: 30))
+        }
+        try assertAttachmentScope()
+        let trash = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId))
+        let pendingTrash = try XCTUnwrap(trash.first { $0.id == "origin-pending" })
+        let deviceTrash = try XCTUnwrap(trash.first { $0.id == "origin-device-only" })
+        let ordinaryTrash = try XCTUnwrap(trash.first { $0.id == "origin-plain" })
+        XCTAssertTrue(pendingTrash.isLocalOrigin)
+        XCTAssertTrue(pendingTrash.isSyncable)
+        XCTAssertTrue(pendingTrash.isVaulted)
+        XCTAssertTrue(pendingTrash.isFaceLocked)
+        XCTAssertNotNil(BearyCloudKitRecord.record(forTrash: pendingTrash))
+        XCTAssertNotNil(BearyCloudKitRecord.record(forTrash: ordinaryTrash))
+        XCTAssertNil(BearyCloudKitRecord.record(forTrash: deviceTrash))
+        // Restore and delete again: the local pending marker must not turn a syncable
+        // entry into private-only intent, including when hidden/locked.
+        let restored = try XCTUnwrap(pendingTrash.entrySnapshot)
+        XCTAssertTrue(restored.isSyncable)
+        XCTAssertTrue(BearyTombstonePropagation.writeRestore(accountId: accountId, entry: restored))
+        XCTAssertTrue(BearyTombstonePropagation.writeDeleteTombstone(
+            accountId: accountId, entry: restored, retentionDays: 30))
+        let afterRestore = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId))
+        for item in afterRestore {
+            XCTAssertTrue(BearyTombstonePropagation.writePurge(accountId: accountId, item: item))
+        }
+        // Ambiguous historical local-only purge records retain their confidentiality.
+        BearyTombstoneStore.record(.purge, entryId: "historical-local", accountId: accountId, localOnly: true)
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: accountId),
+                       ["origin-pending", "origin-plain", "origin-device-only", "historical-local"])
+        XCTAssertEqual(Set(BearyTombstoneStore.purgeRecords(accountId: accountId).map { $0.entryId }),
+                       ["origin-pending", "origin-plain"])
+        // Old peer's edit cannot resurrect a permanently deleted pending entry.
+        pending.updatedAt = date + 10
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: accountId, grouped: [
+            "2025-01-01": [pending]
+        ]))
+        XCTAssertFalse(BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: "2025-01-01")?
+            .contains { $0.id == "origin-pending" } ?? false)
     }
 
     // MARK: - Media cache (content-addressed)

@@ -1248,6 +1248,88 @@ final class BearyEntrySyncStoreTests: XCTestCase {
     }
     // MARK: - 本地墓碑（批1止血支3）
 
+    func testVerifiedPurgeRequiresPersistenceAndRestoresExactPriorOnFailure() throws {
+        let suite = "beary.test.purge.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "beary.tombstone.pending.-1"
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let original = ["ref": "purge-local|1234|old-device", "other": "restore"]
+        let previousBackup = ["ref": "purge-local|1234|old-device"]
+        defaults.set(original, forKey: key)
+        defaults.set(previousBackup, forKey: backupKey)
+        var removalCalls = 0
+        XCTAssertFalse(BearyTombstoneStore.withVerifiedPurge(
+            accountId: testAccountId, entryId: "ref", localOnly: false,
+            defaults: defaults, confirmPersistence: { _ in false }) {
+            removalCalls += 1
+            return .removed
+        })
+        XCTAssertEqual(removalCalls, 0)
+        XCTAssertEqual(defaults.object(forKey: key) as? [String: String], original)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? [String: String], previousBackup)
+        XCTAssertFalse(BearyTombstoneStore.withVerifiedPurge(
+            accountId: testAccountId, entryId: "ref", localOnly: false,
+            defaults: defaults, confirmPersistence: { _ in true }) {
+            removalCalls += 1
+            XCTAssertEqual((defaults.object(forKey: key) as? [String: String])?["ref"], "purge|1234|old-device")
+            XCTAssertEqual(defaults.object(forKey: key) as? [String: String],
+                           defaults.object(forKey: backupKey) as? [String: String])
+            return .unchanged
+        })
+        XCTAssertEqual(removalCalls, 1)
+        XCTAssertEqual(defaults.object(forKey: key) as? [String: String], original)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? [String: String], previousBackup)
+        XCTAssertFalse(BearyTombstoneStore.withVerifiedPurge(
+            accountId: testAccountId, entryId: "ref", localOnly: false,
+            defaults: defaults, confirmPersistence: { _ in true }) {
+            return .uncertain
+        })
+        XCTAssertEqual((defaults.object(forKey: key) as? [String: String])?["ref"], "purge|1234|old-device")
+    }
+
+    func testExpiryWithCorruptTombstoneKeepsTrashAndMedia() throws {
+        let item = BearySyncTestHelpers.makeTrashItem(id: "purge-fixture", deletedAtMs: 1735689600000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: item.id, accountId: testAccountId))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("synthetic.pdf")
+        let media = Data("synthetic fixture".utf8)
+        try media.writeAtomically(to: file)
+        let key = "beary.tombstone.pending.-1"
+        UserDefaults.standard.set("unreadable table", forKey: key)
+        let result = try XCTUnwrap(BearyTombstonePropagation.purgeExpiredTrash(
+            accountId: testAccountId, retentionDays: 30, deviceOnlyOnly: false,
+            nowMs: 1735689600000 + 31 * 24 * 3600 * 1000))
+        XCTAssertTrue(result.purged.isEmpty)
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.map { $0.id }, [item.id])
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: key), "unreadable table")
+    }
+
+    func testTrashRemovalDistinguishesMissingAndCorruptPrimary() throws {
+        XCTAssertTrue(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: "ref"))
+        let item = BearySyncTestHelpers.makeTrashItem(id: "ref", deletedAtMs: 1735689600000)
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, item: item))
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).isEmpty)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
+        let url = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let backup = try XCTUnwrap(BearyTrashSyncStore.backupFileURL(accountId: testAccountId))
+        if FileManager.default.fileExists(atPath: backup.path) { try FileManager.default.removeItem(at: backup) }
+        try FileManager.default.copyItem(at: url, to: backup)
+        let old = try Data(contentsOf: backup)
+        let damaged = Data("bad trash".utf8)
+        try damaged.writeAtomically(to: url)
+        XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: item.id))
+        XCTAssertFalse(BearyTombstonePropagation.writePurge(accountId: testAccountId, item: item))
+        XCTAssertEqual(try Data(contentsOf: url), damaged)
+        XCTAssertEqual(try Data(contentsOf: backup), old)
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).isEmpty)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: item.id))
+    }
+
     func testTombstoneStoreKindOverridesAndPurgeSticks() {
         BearyTombstoneStore.record(.delete, entryId: "e1", accountId: testAccountId)
         XCTAssertEqual(BearyTombstoneStore.ids(.delete, accountId: testAccountId), ["e1"])
@@ -1632,6 +1714,12 @@ final class BearyEntrySyncStoreTests: XCTestCase {
             deviceOnly, retentionDays: 30, deviceOnlyOnly: true,
             nowMs: deletedAt + 30 * dayMs - 1))
         // 登录桶只清只留本机/本地独有，普通篇不动；游客整桶清。
+        var pending = ordinary
+        pending.isLocalOrigin = true
+        XCTAssertTrue(BearyTrashSyncStore.isExpiredLocalItem(
+            pending, retentionDays: 30, deviceOnlyOnly: true,
+            nowMs: deletedAt + 31 * dayMs))
+        XCTAssertTrue(pending.isSyncable)
         XCTAssertFalse(BearyTrashSyncStore.isExpiredLocalItem(
             ordinary, retentionDays: 30, deviceOnlyOnly: true,
             nowMs: deletedAt + 31 * dayMs))

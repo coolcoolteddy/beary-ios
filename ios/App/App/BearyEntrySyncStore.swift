@@ -3684,7 +3684,18 @@ enum BearyTrashSyncStore {
             if let items = try read(url) { return items }
             // Old backup without primary is recoverable, but not proof of a complete current bucket.
             guard try read(backup) == nil else { return nil }
-            return []
+            do {
+                let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+                let recoveryEvidence = names.contains {
+                    $0.hasPrefix("trash.json.bad-") || $0.hasPrefix("trash.json.corrupt-")
+                        || $0.hasPrefix("trash.json.bak.") || $0.hasPrefix("trash.json.tmp.")
+                }
+                return recoveryEvidence ? nil : []
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            }
         } catch { return nil }
     }
 
@@ -4145,12 +4156,40 @@ enum BearyTrashSyncStore {
     static func removeItem(accountId: Int, entryId: String) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
-        guard var items = loadAll(accountId: accountId) else { return true }
+        guard var items = completeExportItems(accountId: accountId) else { return false }
         let beforeCount = items.count
         items.removeAll { $0.id == entryId }
         guard items.count != beforeCount else { return true }
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)
+    }
+
+    /// Verify the current target before registering a purge. Keep the same
+    /// lock order as refresh and merge (trash file -> tombstone table).
+    static func purgeItem(accountId: Int, expected: TrashItem) -> Bool {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard !expected.id.isEmpty, let items = completeExportItems(accountId: accountId),
+              let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return false }
+        let matched = items.filter { $0.id == expected.id }
+        guard matched.count == 1, let current = matched.first,
+              current.deletedAt == expected.deletedAt,
+              current.isSyncable == expected.isSyncable else { return false }
+        let kept = items.filter { $0.id != current.id }
+        return BearyTombstoneStore.withVerifiedPurge(
+            accountId: accountId, entryId: current.id, localOnly: !current.isSyncable) {
+            noteTrashWrite()
+            if publishTrashFileAtomically(accountId: accountId, items: kept),
+               completeExportItems(accountId: accountId)?.map({ $0.id }) == kept.map({ $0.id }) {
+                return .removed
+            }
+            // Roll back only when the original strictly readable bucket
+            // still exists. An ambiguous write must not reopen resurrection.
+            if completeExportItems(accountId: accountId)?.map({ $0.id }) == items.map({ $0.id }) {
+                return .unchanged
+            }
+            return .uncertain
+        }
     }
 
     /// 本地过期清理（Plus 阶段3对表第7项）：回收站保留期免费 30 天、
@@ -4173,7 +4212,9 @@ enum BearyTrashSyncStore {
                                    deviceOnlyOnly: Bool, nowMs: Int,
                                    protectedIds: Set<String> = []) -> Bool {
         if protectedIds.contains(item.id) { return false }
-        if deviceOnlyOnly && item.shouldPropagate { return false }
+        // Eligibility for local expiry follows the local retention tier;
+        // whether the resulting purge propagates is separately isSyncable.
+        if deviceOnlyOnly && !item.isLocalOnly { return false }
         guard let deletedAt = item.deletedAt else { return false }
         // D24：保留期对未来删除时间按现在计。
         let start = BearyClockClamp.retentionStartMs(

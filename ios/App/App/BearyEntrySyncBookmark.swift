@@ -74,7 +74,7 @@ extension BearyEntrySync {
 
     // MARK: - 附件腿（2026-12-20 严重3）
 
-    /// 只留本机/本地独有/已 purge 篇的附件不外发；暗格篇
+    /// 只留本机/已 purge 篇的附件不外发；暗格篇
     /// 随篇同步。排除集每轮现算（标记会变）。任一桶读
     /// 不出回 nil：隐私过滤失败关闭，调用方整腿/整请求
     /// 放弃，绝不以空排除集放行外发或入站。
@@ -114,11 +114,11 @@ extension BearyEntrySync {
                 .loadAll(accountId: accountId) else { return nil }
         var excluded = purgeIds
         for entry in entries
-        where entry.isLocalOnly {
+        where !entry.isSyncable {
             if let id = entry.id { excluded.insert(id) }
         }
         for item in trash
-        where item.isLocalOnly {
+        where !item.isSyncable {
             excluded.insert(item.id)
         }
         excludedCacheLock.lock()
