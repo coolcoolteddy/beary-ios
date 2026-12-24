@@ -674,6 +674,8 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
     }
 
@@ -688,6 +690,10 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.willEnterForegroundNotification, object: nil)
         // R23-#2：账号切换时清旧页面模型、在途快照失效（见 handleProfileUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
+            name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
+            name: .bearyPeopleGroupsDidChange, object: nil)
         // 清除本机数据：语料两源清掉并重拉，回顾立即空态。
         NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
         // 图片排版切档时重刷照片墙与模块（设置里改完当场生效，含老日记）。
@@ -731,6 +737,11 @@ class BearyProfileViewController: UIViewController {
         thisDayBodyGIFOverlay.update()
         randomTitleGIFOverlay.update()
         randomBodyGIFOverlay.update()
+    }
+
+    @objc private func handlePeopleExposureChanged() {
+        guard isViewLoaded, cachedPeopleModuleView != nil else { return }
+        refreshFooter()
     }
 
     @objc private func handleLocalDataDidClear() {

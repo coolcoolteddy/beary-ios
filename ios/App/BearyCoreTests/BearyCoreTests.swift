@@ -1871,3 +1871,159 @@ final class BearyResourceWriteSinkTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: failedURL.path))
     }
 }
+
+final class BearyPeopleExposurePolicyTests: XCTestCase {
+    private func entry(_ id: String, updated: Int, images: [String]) -> Entry {
+        var value = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1, updatedAtMs: updated)
+        value.images = images
+        return value
+    }
+
+    func testLockedArchivedPlaceholderDeletedAndRemovedImagesNeverProject() {
+        let visible = entry("visible", updated: 4, images: ["current"])
+        var locked = entry("locked", updated: 4, images: ["locked-key"])
+        locked.faceLocked = 1
+        var archived = entry("archived", updated: 4, images: ["archived-key"])
+        archived.archived = 1
+        var placeholder = entry("placeholder", updated: 4, images: ["placeholder-key"])
+        placeholder.placeholder = true
+        let raw = [visible, locked, archived, placeholder, entry("sample-1", updated: 4, images: ["sample-key"])]
+        let eligible = BearyPeopleExposurePolicy.visibleEntries(raw)
+        let allowed = BearyPeopleExposurePolicy.allowedRefs(entries: eligible)
+        let current = BearyFacePhotoRef(entryId: "visible", imageKey: "current")
+        let stale = [
+            BearyFacePhotoRef(entryId: "visible", imageKey: "old-photo"),
+            BearyFacePhotoRef(entryId: "locked", imageKey: "locked-key"),
+            BearyFacePhotoRef(entryId: "archived", imageKey: "archived-key"),
+            BearyFacePhotoRef(entryId: "placeholder", imageKey: "placeholder-key"),
+            BearyFacePhotoRef(entryId: "deleted", imageKey: "current"),
+            BearyFacePhotoRef(entryId: "sample-1", imageKey: "sample-key")
+        ]
+        let mixed = BearyFaceGroup(id: "mixed", personId: "person", photos: [current] + stale,
+                                   featureData: Data([1]), ignored: false)
+        let concealed = BearyFaceGroup(id: "hidden", personId: nil, photos: stale,
+                                       featureData: nil, ignored: false)
+        let projected = BearyPeopleExposurePolicy.visibleGroups([mixed, concealed], allowed: allowed)
+        XCTAssertEqual(allowed, [current])
+        XCTAssertEqual(projected.map { $0.id }, ["mixed"])
+        XCTAssertEqual(projected.first?.photos, [current])
+        XCTAssertNil(projected.first?.featureData)
+        XCTAssertEqual(mixed.photos.count, 7)
+        XCTAssertEqual(mixed.featureData, Data([1]))
+    }
+
+    func testNewerLockAndAmbiguousDuplicatesFailClosed() {
+        let old = entry("entry", updated: 1, images: ["old"])
+        var newer = entry("entry", updated: 2, images: ["old"])
+        newer.faceLocked = 1
+        let tieA = entry("tie", updated: 2, images: ["a"])
+        let tieB = entry("tie", updated: 2, images: ["b"])
+        XCTAssertTrue(BearyPeopleExposurePolicy.visibleEntries([old, newer, tieA, tieB]).isEmpty)
+        newer.faceLocked = 0
+        newer.images = ["new"]
+        let allowed = BearyPeopleExposurePolicy.allowedRefs(
+            entries: BearyPeopleExposurePolicy.visibleEntries([old, newer]))
+        XCTAssertEqual(allowed, [BearyFacePhotoRef(entryId: "entry", imageKey: "new")])
+        let authorized = BearyFaceGroup(id: "safe", personId: nil,
+            photos: [BearyFacePhotoRef(entryId: "entry", imageKey: "new")], featureData: Data([2]), ignored: false,
+            featureSource: BearyFacePhotoRef(entryId: "entry", imageKey: "new"))
+        XCTAssertEqual(BearyPeopleExposurePolicy.visibleGroups([authorized], allowed: allowed).first?.featureData, Data([2]))
+    }
+}
+
+final class BearyPeopleTombstoneAndFeatureProofTests: XCTestCase {
+    func testResidualTrashAndPurgeRowsDoNotAuthorizeFaceReferences() {
+        var live = BearySyncTestHelpers.makeEntry(id: "live", createdAtMs: 1, updatedAtMs: 2)
+        live.images = ["live-photo"]
+        var trashed = BearySyncTestHelpers.makeEntry(id: "trash", createdAtMs: 1, updatedAtMs: 2)
+        trashed.images = ["trash-photo"]
+        var purged = BearySyncTestHelpers.makeEntry(id: "purge", createdAtMs: 1, updatedAtMs: 2)
+        purged.images = ["purge-photo"]
+        let eligible = BearyPeopleExposurePolicy.visibleEntries([live, trashed, purged], blockedIds: ["trash", "purge"])
+        XCTAssertEqual(eligible.compactMap { $0.id }, ["live"])
+        XCTAssertEqual(BearyPeopleExposurePolicy.allowedRefs(entries: eligible),
+                       [BearyFacePhotoRef(entryId: "live", imageKey: "live-photo")])
+    }
+
+    func testLegacyUnknownFeatureAndSplitNeverMatchWrongSource() throws {
+        let source = BearyFacePhotoRef(entryId: "hidden", imageKey: "source")
+        let other = BearyFacePhotoRef(entryId: "visible", imageKey: "other")
+        let old = BearyFaceGroup(id: "old", personId: "person", photos: [other],
+                                 featureData: Data([1]), ignored: false)
+        let legacy = try JSONDecoder().decode(BearyFaceGroup.self, from: JSONEncoder().encode(old))
+        XCTAssertNil(legacy.featureSource)
+        XCTAssertFalse(BearyPeopleExposurePolicy.canMatchFeature(legacy, allowed: [other]))
+        let verified = BearyFaceGroup(id: "verified", personId: "person", photos: [source, other],
+            featureData: Data([1]), ignored: false, featureSource: source)
+        XCTAssertFalse(BearyPeopleExposurePolicy.canMatchFeature(verified, allowed: [other]))
+        let wrong = BearyPeopleExposurePolicy.splitGroup(verified, photo: other, id: "wrong")
+        XCTAssertNil(wrong.featureData)
+        XCTAssertNil(wrong.featureSource)
+        XCTAssertEqual(wrong.personId, "person")
+        let correct = BearyPeopleExposurePolicy.splitGroup(verified, photo: source, id: "correct")
+        XCTAssertEqual(correct.featureSource, source)
+        XCTAssertTrue(BearyPeopleExposurePolicy.canMatchFeature(correct, allowed: [source]))
+        XCTAssertFalse(BearyPeopleExposurePolicy.canMatchFeature(correct, allowed: [other]))
+    }
+
+    func testStrictTombstoneProofNeverHealsUnreadableOrBackupOnlyTable() throws {
+        let suite = "beary-people-proof-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let primary = "beary.tombstone.pending.-1"
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: primary)
+        XCTAssertEqual(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults), [])
+        defaults.set(["delete": "delete", "purge": "purge", "restore": "restore"], forKey: primary)
+        XCTAssertEqual(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults), ["delete", "purge"])
+        defaults.set(["delete": "delete"], forKey: backup)
+        XCTAssertNil(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults))
+        defaults.removeObject(forKey: primary)
+        XCTAssertNil(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults))
+        XCTAssertNil(defaults.object(forKey: primary))
+        defaults.set(7, forKey: primary)
+        XCTAssertNil(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults))
+        XCTAssertEqual(defaults.integer(forKey: primary), 7)
+        // A healed primary may equal last-good but an unresolved quarantined
+        // original is still possible deletion evidence.
+        let table = ["restore": "restore"]
+        defaults.set(table, forKey: primary)
+        defaults.set(table, forKey: backup)
+        defaults.set("corrupt", forKey: primary + ".corrupt-synthetic")
+        XCTAssertNil(BearyTombstoneStore.strictPeopleBlockedIds(accountId: -1, defaults: defaults))
+        XCTAssertEqual(defaults.object(forKey: primary) as? [String: String], table)
+    }
+}
+
+final class BearyPeoplePublicationFenceTests: XCTestCase {
+    func testInflightAndFailedMarkerPublicationRevokeOldProof() {
+        let fence = BearyPeoplePublicationFence()
+        let original = fence.current()
+        XCTAssertNotNil(original)
+        // Simulates primary write where revision.marker never advances.
+        XCTAssertThrowsError(try fence.withPublication {
+            XCTAssertNil(fence.current())
+            throw CocoaError(.fileWriteUnknown)
+        })
+        XCTAssertNotNil(fence.current())
+        XCTAssertNotEqual(fence.current(), original)
+    }
+
+    func testNestedTrashMergeAndClearRevokeWithoutSyncSequenceChange() {
+        let fence = BearyPeoplePublicationFence()
+        let initial = fence.current()
+        let fakeSyncSequence = 3
+        fence.withPublication {
+            XCTAssertNil(fence.current())
+            // Simulates noteWrite:false and overlapping purge. Privacy
+            // authority is independent of the sync CAS sequence.
+            fence.withPublication {
+                XCTAssertNil(fence.current())
+                XCTAssertEqual(fakeSyncSequence, 3)
+            }
+            XCTAssertNil(fence.current())
+        }
+        XCTAssertNotNil(fence.current())
+        XCTAssertNotEqual(fence.current(), initial)
+        XCTAssertEqual(fakeSyncSequence, 3)
+    }
+}

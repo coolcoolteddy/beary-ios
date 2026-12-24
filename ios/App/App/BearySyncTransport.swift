@@ -1105,6 +1105,21 @@ enum BearyTombstoneStore {
     }
 
     private static let lock = NSLock()
+    private static let peopleRevisionLock = NSLock()
+    private static var peopleRevision = 0
+
+    static func currentPeopleExposureRevision() -> Int {
+        peopleRevisionLock.withLock { peopleRevision }
+    }
+
+    // Separate revision lock avoids readers reentering the table lock from
+    // a main-thread notification delivered while a storage transaction owns it.
+    private static func notePeopleExposureChange() {
+        peopleRevisionLock.withLock { peopleRevision += 1 }
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: .bearyPeoplePrivacySourcesDidChange)
+        }
+    }
 
     private static func key(accountId: Int) -> String {
         "beary.tombstone.pending.-1"
@@ -1124,9 +1139,11 @@ enum BearyTombstoneStore {
         guard let value = defaults.object(forKey: storeKey) else { return [:] }
         if let table = value as? [String: String] { return table }
         BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        notePeopleExposureChange()
         let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
         if let backup = defaults.object(forKey: backupKey) as? [String: String] {
             defaults.set(backup, forKey: storeKey)
+            notePeopleExposureChange()
             return backup
         }
         if defaults.object(forKey: backupKey) != nil {
@@ -1146,6 +1163,7 @@ enum BearyTombstoneStore {
             UserDefaults.standard.set(records, forKey: storeKey)
             UserDefaults.standard.set(records, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey))
         }
+        notePeopleExposureChange()
         return true
     }
 
@@ -1276,6 +1294,7 @@ enum BearyTombstoneStore {
         }
         defaults.set(records, forKey: storeKey)
         defaults.set(records, forKey: backupKey)
+        notePeopleExposureChange()
         guard confirmPersistence(defaults),
               defaults.object(forKey: storeKey) as? [String: String] == records,
               defaults.object(forKey: backupKey) as? [String: String] == records else {
@@ -1410,6 +1429,33 @@ enum BearyTombstoneStore {
         }
     }
 
+    /// Read-only authoritative tombstone proof, no last-good recovery.
+    /// Unknown values, damaged recovery evidence or a backup-only table
+    /// are not permission to show a diary that may already be deleted.
+    static func strictPeopleBlockedIds(accountId: Int, defaults: UserDefaults = .standard) -> Set<String>? {
+        lock.lock()
+        defer { lock.unlock() }
+        let storeKey = key(accountId: accountId)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        func valid(_ table: [String: String]) -> Bool {
+            table.allSatisfy { !$0.key.isEmpty && kind(of: $0.value) != nil }
+        }
+        // A healed primary does not establish what was lost in the
+        // quarantined original. Keep the projection denied until resolved.
+        guard !defaults.dictionaryRepresentation().keys.contains(where: {
+            $0.hasPrefix(storeKey + ".corrupt-") || $0.hasPrefix(backupKey + ".corrupt-")
+        }) else { return nil }
+        guard let raw = defaults.object(forKey: storeKey) else {
+            guard defaults.object(forKey: backupKey) == nil else { return nil }
+            return []
+        }
+        guard let primary = raw as? [String: String], valid(primary) else { return nil }
+        if let rawBackup = defaults.object(forKey: backupKey) {
+            guard let backup = rawBackup as? [String: String], valid(backup), backup == primary else { return nil }
+        }
+        return Set(primary.filter { kind(of: $0.value) != .restore }.keys)
+    }
+
     static func records(accountId: Int) -> [String: Kind] {
         lock.lock()
         defer { lock.unlock() }
@@ -1433,6 +1479,7 @@ enum BearyTombstoneStore {
         defer { lock.unlock() }
         UserDefaults.standard.removeObject(forKey: key(accountId: accountId))
         BearyAuxStoreGuard.clearDefaultsGuard(forKey: key(accountId: accountId))
+        notePeopleExposureChange()
     }
 }
 
