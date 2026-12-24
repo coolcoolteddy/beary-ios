@@ -105,7 +105,7 @@ final class BearyImageStripPinch {
             scrollView.isScrollEnabled = true
             let progress = max(0, min(1, startProgress + (1 - gesture.scale)))
             let wasJoined = joined
-            joined = progress >= 0.5
+            if gesture.state == .ended { joined = progress >= 0.5 }
             // 拼合/张开落点到位时各轻震一次：只在 .ended 且落点状态真的变化时震，
             // 跟手过程、取消/失败、原地未变都不震；震动走 BearyHaptics 口径，
             // 不拿减动效门控（两者不是一回事，见 BearyHaptics 头注释）。
@@ -379,13 +379,15 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         switch pan.state {
         case .began:
             panStartPage = currentPage
-        case .ended, .cancelled:
+        case .ended:
             let width = scrollView.bounds.width
             let delta = pan.translation(in: scrollView).x
             var target = panStartPage
             if delta <= -width / 2, panStartPage < pageCount - 1 { target = panStartPage + 1 }
             else if delta >= width / 2, panStartPage > 0 { target = panStartPage - 1 }
             goToPage(target, in: scrollView)
+        case .cancelled, .failed:
+            goToPage(panStartPage, in: scrollView)
         default:
             break
         }
