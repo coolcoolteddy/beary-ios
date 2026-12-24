@@ -119,8 +119,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         guard let cell = tableView.dequeueReusableCell(withIdentifier: BearyTimelineCell.reuseIdentifier, for: indexPath) as? BearyTimelineCell else {
             return UITableViewCell()
         }
+        cell.onFooterNeedsProjection = { [weak self] in self?.scheduleCardFooterProjection() }
         cell.configure(entry: sections[indexPath.section].entries[entryRow],
-                       showsPinnedDate: isPinnedSection(indexPath.section, in: sections))
+                       showsPinnedDate: isPinnedSection(indexPath.section, in: sections),
+                       footerSourceOwner: footerCorpusOwner(for: sections[indexPath.section].entries[entryRow]))
         cell.setTimelineRowPosition(
             isFirstInDay: entryRow == 0,
             isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
@@ -274,6 +276,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         (cell as? BearyTimelineCell)?.refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        scheduleCardFooterProjection()
         // 110：相邻项图片预取——行将上屏时，把同组下一行与下一组首行
         // 的首张正文图经 BearyImageLoader 预热（时间线无头像行，头像预取
         // 是社交期残留、逐行白发加载，已删；内存 + 磁盘命中后

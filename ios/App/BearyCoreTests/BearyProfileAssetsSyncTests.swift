@@ -935,6 +935,121 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: -1).count, 2)
     }
 
+    func testCardCountsReconcileLiveRowsWithoutExposingHiddenOrUnverifiedEntries() {
+        func record(_ uuid: String, _ entry: String, deleted: Bool = false) -> BearyCommentSyncRecord {
+            BearyCommentSyncRecord(uuid: uuid, entryId: entry, content: "synthetic", imageHash: nil,
+                                   createdAt: 1, deleted: deleted)
+        }
+        let assets = BearyProfileAssetsSet(avatar: .empty, comments: [
+            record("a", "visible"), record("b", "visible"), record("c", "visible", deleted: true),
+            record("d", "locked"), record("e", "vault"), record("f", "missing"),
+            record("g", "duplicate"), record("h", "offscreen"),
+            record("same-tombstone", "visible"), record("same-tombstone", "visible", deleted: true),
+            record("same-cross", "visible"), record("same-cross", "offscreen"),
+            record("a", "visible"), record("i", "placeholder"), record("j", "sample-1")
+        ])
+        let requested: Set<String> = ["visible", "locked", "vault", "missing", "duplicate", "placeholder", "sample-1"]
+        let visible = BearySyncTestHelpers.makeEntry(id: "visible", createdAtMs: 1735689600000)
+        var locked = BearySyncTestHelpers.makeEntry(id: "locked", createdAtMs: 1735689600000)
+        locked.faceLocked = 1
+        var vault = BearySyncTestHelpers.makeEntry(id: "vault", createdAtMs: 1735689600000)
+        vault.archived = 1
+        let duplicate = BearySyncTestHelpers.makeEntry(id: "duplicate", createdAtMs: 1735689600000)
+        var nextDayDuplicate = duplicate
+        nextDayDuplicate.createdAt = 1735776000000
+        nextDayDuplicate.faceLocked = 1
+        var placeholder = BearySyncTestHelpers.makeEntry(id: "placeholder", createdAtMs: 1735689600000)
+        placeholder.placeholder = true
+        let sample = BearySyncTestHelpers.makeEntry(id: "sample-1", createdAtMs: 1735689600000)
+        let checked = BearyProfileAssetsSet.verifiedCardCommentIDs(
+            requested: requested, liveEntries: [visible, locked, vault, duplicate, nextDayDuplicate, placeholder, sample])
+        XCTAssertEqual(checked, ["visible"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: checked), ["visible": 2])
+        XCTAssertTrue(BearyProfileAssetsSet.verifiedCardCommentIDs(requested: requested, liveEntries: nil).isEmpty)
+        var after = assets
+        after.comments[0].deleted = true
+        XCTAssertEqual(after.liveCommentCounts(visibleEntryIDs: checked), ["visible": 1])
+        after.comments[1].deleted = true
+        XCTAssertTrue(after.liveCommentCounts(visibleEntryIDs: checked).isEmpty)
+    }
+
+    func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "synthetic-card-count-" + UUID().uuidString
+        let uid = -1
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        XCTAssertEqual(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]), [id: 1])
+        let proof = BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id])
+        XCTAssertTrue(proof?.isCurrent() == true)
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let defaults = UserDefaults.standard
+        let damaged = Data([0xff, 0x00])
+        defaults.set(damaged, forKey: key)
+        XCTAssertFalse(proof?.isCurrent() == true)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]).isEmpty)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, damaged)
+        // Existing recovery evidence is not an authorized old count.
+        defaults.removeObject(forKey: key)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]).isEmpty)
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testCardCountsDenyAlreadyHealedPrimaryWithRecoveryEvidence() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let uid = -1
+        let id = "synthetic-healed-" + UUID().uuidString
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let original = try XCTUnwrap(defaults.object(forKey: backupKey) as? Data)
+        let oldProof = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let corrupt = Data([0xff, 0x11, 0x00])
+        defaults.set(corrupt, forKey: key)
+        // Existing ordinary display path heals. Its valid-looking primary
+        // and warmed cache do not prove that all later deletions survived.
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: uid).liveComments(entryId: id).count, 1)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, original)
+        let evidence = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".corrupt-") }
+        XCTAssertEqual(evidence.count, 1)
+        XCTAssertFalse(oldProof.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, original)
+        let evidenceKey = try XCTUnwrap(evidence.first)
+        XCTAssertEqual(defaults.object(forKey: evidenceKey) as? Data, corrupt)
+    }
+
+    func testCardCountsDenyConflictingBackupAndNewEvidenceEvenIfPrimaryUnchanged() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let uid = -1
+        let id = "synthetic-conflict-" + UUID().uuidString
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let primary = try XCTUnwrap(defaults.object(forKey: key) as? Data)
+        let proof = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let differentBackup = try XCTUnwrap(BearyStoreSchema.encodeObject(BearyProfileAssetsSet.empty, encoder: JSONEncoder()))
+        defaults.set(differentBackup, forKey: backupKey)
+        XCTAssertFalse(proof.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, primary)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? Data, differentBackup)
+
+        defaults.set(primary, forKey: backupKey)
+        let next = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let backupEvidenceKey = backupKey + ".corrupt-fixture-" + UUID().uuidString
+        defaults.set(differentBackup, forKey: backupEvidenceKey)
+        XCTAssertFalse(next.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: backupEvidenceKey) as? Data, differentBackup)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, primary)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? Data, primary)
+    }
+
     func testExplicitBookmarkActionPublishesCommittedProjectionOnlyOnce() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }

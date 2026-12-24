@@ -165,6 +165,7 @@ extension BearyTimelineViewController {
                 // 过期结果直接丢弃，由新的 selectDay 流程接管。
                 let requestAccountId = SessionManager.shared.currentUser?.id
                 let requestEpoch = BearyAPI.shared.authEpoch
+                let sourceOwner = BearyBookmarkStore.currentOwner()
                 let requestDaySeq = self.dayLoadSeq
                 let requestMutation = self.dayPanelMutationVersion
                 let requestCacheVersion = self.dayCacheVersions[key] ?? 0
@@ -206,6 +207,7 @@ extension BearyTimelineViewController {
                             return
                         }
                         if let disk = freshDisk?.entries {
+                            self.registerFooterCorpus(entries: disk, owner: sourceOwner)
                             self.dayEntriesCache[key] = disk
                             self.showCachedDayPanel(entries: disk, key: key, reduceMotion: reduceMotion,
                                                     freshDisk: freshDisk)
@@ -494,9 +496,16 @@ extension BearyTimelineViewController {
         }
         func readDay(accountId: Int) -> [Entry]? {
             if let disk = verifiedFreshDisk, disk.accountId == accountId {
+                // Adopted fresh results were registered at their guarded
+                // original async read. Do not stamp a new owner here.
                 return disk.entries
             }
-            return BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: key)
+            let sourceOwner = BearyBookmarkStore.currentOwner()
+            let entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: key)
+            if let entries, sourceOwner.accountId == accountId {
+                registerFooterCorpus(entries: entries, owner: sourceOwner)
+            }
+            return entries
         }
         func hasAlreadyPainted(_ local: [Entry], accountId: Int) -> Bool {
             // The raw fresh read was just painted in this same main-thread
