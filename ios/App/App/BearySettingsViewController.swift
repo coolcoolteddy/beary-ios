@@ -244,7 +244,6 @@ final class BearySettingsViewController: UIViewController {
     /// 从未加进任何行，进度写了也白写）。
     let importExportDetailLabel = UILabel()
     /// 存储空间行尾用量（后台测量后填，见 buildStorageDataSection）。
-    var storageDetailLabel: UILabel?
     /// 上传画质行尾文案（选择框选完当场刷新）。
     var uploadQualityDetailLabel: UILabel?
 
