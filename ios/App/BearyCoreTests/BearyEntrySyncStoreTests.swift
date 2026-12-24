@@ -326,6 +326,67 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearyEntrySyncStore.loadWelcomeBackArchive(accountId: testAccountId))
     }
 
+    func testStrictQuoteSourceNeverUsesNewerDayInsteadOfNewerEdit() throws {
+        var visible = BearySyncTestHelpers.makeEntry(id: "ref", createdAtMs: 1735776000000)
+        visible.updatedAt = 1000
+        visible.content = "synthetic source"
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-02": [visible]]))
+        XCTAssertEqual(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref")?.content,
+                       "synthetic source")
+        var locked = visible
+        locked.createdAt = 1735689600000
+        locked.updatedAt = 2000
+        locked.faceLocked = 1
+        writeDayFileRaw(dayKey: "2025-01-01", entries: [locked])
+        XCTAssertNil(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref"))
+        locked.updatedAt = 1000
+        writeDayFileRaw(dayKey: "2025-01-01", entries: [locked])
+        XCTAssertNil(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref"))
+    }
+
+    func testStrictQuoteSourceRejectsUnsupportedArchiveVersions() throws {
+        var source = BearySyncTestHelpers.makeEntry(id: "ref", createdAtMs: 1735689600000)
+        source.content = "synthetic source"
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-01": [source]]))
+        XCTAssertEqual(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref")?.content,
+                       "synthetic source")
+        let marker = try XCTUnwrap(BearyEntrySyncStore.completionMarkerURL(accountId: testAccountId))
+        let markerBytes = try Data(contentsOf: marker)
+        var markerObject = try XCTUnwrap(JSONSerialization.jsonObject(with: markerBytes) as? [String: Any])
+        markerObject["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureMarker = try JSONSerialization.data(withJSONObject: markerObject)
+        try futureMarker.writeAtomically(to: marker)
+        XCTAssertNil(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref"))
+        XCTAssertEqual(try Data(contentsOf: marker), futureMarker)
+        try markerBytes.writeAtomically(to: marker)
+        let day = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let future = try XCTUnwrap(BearyStoreSchema.encodeArray([source], encoder: BearyJSON.encoder))
+        var dayObject = try XCTUnwrap(JSONSerialization.jsonObject(with: future) as? [String: Any])
+        dayObject["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureDay = try JSONSerialization.data(withJSONObject: dayObject)
+        try futureDay.writeAtomically(to: day)
+        XCTAssertNil(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref"))
+        XCTAssertEqual(try Data(contentsOf: day), futureDay)
+    }
+
+    func testStrictQuoteSourceNeverUsesVisibleBackupWhenPrimaryDamaged() throws {
+        var source = BearySyncTestHelpers.makeEntry(id: "ref", createdAtMs: 1735689600000)
+        source.content = "synthetic source"
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: ["2025-01-01": [source]]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let backupDir = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: backupDir, withIntermediateDirectories: true)
+        let backup = backupDir.appendingPathComponent("2025-01-01.json")
+        if FileManager.default.fileExists(atPath: backup.path) { try FileManager.default.removeItem(at: backup) }
+        try FileManager.default.copyItem(at: primary, to: backup)
+        let corrupt = Data("bad primary".utf8)
+        try corrupt.writeAtomically(to: primary)
+        XCTAssertNil(BearyEntrySyncStore.strictQuoteSource(accountId: testAccountId, entryId: "ref"))
+        XCTAssertEqual(try Data(contentsOf: primary), corrupt)
+        XCTAssertEqual(BearyEntrySyncStore.loadReadableEntries(accountId: testAccountId, byIds: ["ref"])?.first?.content,
+                       "synthetic source")
+    }
+
     func testCompleteExportRefusesPartiallyReadableArchive() throws {
         XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.count, 0)
         let first = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)

@@ -445,6 +445,45 @@ enum BearyEntrySyncStore {
         return WelcomeBackArchive(latestVisible: latestVisible)
     }
 
+    /// Quote resolution requires the live, complete archive. Never let a
+    /// recoverable display copy authorize another entry's private content.
+    static func strictQuoteSource(accountId: Int, entryId: String) -> Entry? {
+        guard !entryId.isEmpty, let markerURL = completionMarkerURL(accountId: accountId),
+              let markerBytes = try? Data(contentsOf: markerURL),
+              !BearyStoreSchema.isNewerThanSupported(markerBytes),
+              let marker = decodePlain(EntrySyncCompletion.self, from: markerBytes),
+              let dir = accountDir(accountId: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+        var ids = Set<String>()
+        var latest: Entry?
+        var ambiguous = false
+        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let entries = BearyStoreSchema.decodeArrayForCompleteExport(
+                    Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+            for entry in entries {
+                guard let id = entry.id, !id.isEmpty else { return nil }
+                ids.insert(id)
+                guard id == entryId else { continue }
+                if let current = latest {
+                    let stamp = entry.updatedAt ?? 0
+                    let currentStamp = current.updatedAt ?? 0
+                    if stamp < currentStamp { continue }
+                    if stamp == currentStamp {
+                        ambiguous = true
+                        continue
+                    }
+                }
+                latest = entry
+                ambiguous = false
+            }
+        }
+        guard ids.count == marker.entryCount, !ambiguous, var entry = latest,
+              BearyQuoteSearchLogic.canPreview(entry) else { return nil }
+        entry.isMine = true
+        return entry
+    }
+
     /// 本地是否完整（loadAllEntries 非 nil 的轻量版）：只数去重后
     /// 条数与标记比对，不合并排序、不保留全部 Entry；任一日损坏
     /// 或总数对不上回 false。同步读盘，调用方须在后台队列调。

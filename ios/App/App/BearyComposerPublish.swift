@@ -324,22 +324,7 @@ extension BearyComposerViewController {
     /// 保留检查点 quoteId 占位，不禁保存、不拉服务器，保存
     /// 时按占位 id 落盘（见 commitEditSave）。
     func restoreCheckpointQuote(quoteId: String) {
-        // 媒体迁移片4：被引篇在本机桶查得到就本地重建，不走
-        // 服务端补拉（待同步／只留本机／游客篇的引用服务端
-        // 无此 id，补拉必失败禁保存）。
-        if let localQuote = localQuoteEntry(quoteId: quoteId), let content = localQuote.content {
-            editQuoteFetchFailed = false
-            pendingCheckpointQuoteId = nil
-            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: localQuote.createdAt, authorName: localQuote.authorName, authorAvatar: localQuote.authorAvatar, authorId: localQuote.authorId, isMine: localQuote.isMine, authorHandle: localQuote.authorHandle, images: localQuote.images ?? [], isPublic: localQuote.isPublic == true, publishAt: localQuote.publishAt, imgDims: localQuote.imgDims, isDeleted: false, visibility: localQuote.visibility)
-            refreshQuoteSection()
-            updatePublishState()
-            return
-        }
-        // 本地先行（批2 C／补审 2）：本机查不到也不补拉服务
-        // 端、不禁保存——lockedQuote 换成检查点 quoteId 占位
-        // （不能留旧引用冒充换篇结果），保存时按占位 id 保留；
-        // 引用篇之后同步进本地桶即可正常显示。
-        lockedQuote = SelectedQuote(entryId: quoteId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
+        lockedQuote = resolvedLocalQuote(quoteId: quoteId)
         editQuoteClearedByUser = false
         editQuoteFetchFailed = false
         pendingCheckpointQuoteId = nil
@@ -1320,38 +1305,11 @@ extension BearyComposerViewController {
         updated.locationCity = selectedLocation?.city
         updated.locationStreet = selectedLocation?.street
         updated.quoteId = lockedQuote?.entryId
-        if lockedQuote == nil, !editQuoteClearedByUser,
-           let originalQuoteId = editingEntry?.quoteId ?? editingEntry?.quote?.id {
-            // 补审 2 保留口径扩到未主动清：lockedQuote 为空
-            // 且用户没亲手清过（游客／待同步／只留本机／登录
-            // 态同口径），原 quoteId／quote 原样保留，不误清。
-            updated.quoteId = originalQuoteId
-            updated.quote = editingEntry?.quote
-        } else if let locked = lockedQuote, locked.isDeleted == false,
-                  locked.isUnavailable || locked.isPendingVerification {
-            // 占位引用（引用体本机查不到）：只保留 quoteId，
-            // 不拿空正文盖掉原 quote 快照；占位即原引用时原
-            // 快照原样保留，检查点换篇占位则 quote 置空待同步
-            // 进本地桶后按 id 显示。
+        updated.quote = nil
+        if lockedQuote == nil, !editQuoteClearedByUser {
+            updated.quoteId = editingEntry?.quoteId ?? editingEntry?.quote?.id
+        } else if let locked = lockedQuote, !locked.isDeleted {
             updated.quoteId = locked.entryId
-            updated.quote = locked.entryId == (editingEntry?.quoteId ?? editingEntry?.quote?.id)
-                ? editingEntry?.quote : nil
-        } else if let locked = lockedQuote, locked.isDeleted == false {
-            updated.quote = Quote(
-                id: locked.entryId,
-                content: locked.content,
-                images: locked.images,
-                imgDims: locked.imgDims,
-                createdAt: locked.createdAt,
-                isPublic: locked.isPublic,
-                gone: nil,
-                locked: nil,
-                authorName: locked.authorName,
-                authorAvatar: locked.authorAvatar,
-                authorId: locked.authorId,
-                isMine: locked.isMine,
-                authorHandle: locked.authorHandle
-            )
         } else {
             // 已删引用／用户清引用：quoteId 与 quote 一并清，
             // 不留悬空引用。

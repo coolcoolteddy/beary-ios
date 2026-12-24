@@ -482,6 +482,42 @@ final class BearyDraftSyncTests: XCTestCase {
             [hash, liveHash, voiceHash])
     }
 
+    func testLegacyQuoteNeverRelayedOrIncludedInDraftMedia() throws {
+        let ownHash = String(repeating: "a", count: 64)
+        let sourceHash = String(repeating: "b", count: 64)
+        var draft = makeDraft(id: "d1", content: "my draft", updatedAt: 100)
+        draft.quoteId = "source"
+        draft.quoteContent = "secret source"
+        draft.quoteAuthorName = "secret author"
+        draft.quoteImages = [sourceHash, ownHash]
+        draft.images = [BearyDraftImageItem(localFile: nil, serverKey: ownHash, state: .uploaded)]
+        let record = try XCTUnwrap(BearyDraftSync.record(for: draft))
+        XCTAssertFalse(record.payload.contains("secret source"))
+        XCTAssertFalse(record.payload.contains(sourceHash))
+        XCTAssertEqual(BearyDraftSync.mediaHashes(for: draft), [ownHash])
+        XCTAssertEqual(BearyDraftSync.draft(from: record)?.quoteId, "source")
+        XCTAssertNil(BearyDraftSync.draft(from: record)?.quoteContent)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(record.payload.utf8)) as? [String: Any])
+        object["quote_content"] = "secret source"
+        object["quote_author_name"] = "secret author"
+        object["quote_images"] = [sourceHash, ownHash]
+        object["media_hashes"] = [sourceHash, ownHash]
+        object["future_field"] = "keep this"
+        var legacy = record
+        legacy.payload = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy.payload), [ownHash])
+        XCTAssertNil(BearyDraftSync.draft(from: legacy)?.quoteContent)
+        let relay = try XCTUnwrap(BearyDraftSync.mergedSet(local: [], remote: [legacy]).first)
+        XCTAssertEqual(relay.content, "my draft")
+        XCTAssertEqual(relay.updatedAt, legacy.updatedAt)
+        XCTAssertFalse(relay.payload.contains("secret source"))
+        XCTAssertFalse(relay.payload.contains(sourceHash))
+        XCTAssertTrue(relay.payload.contains("keep this"))
+        XCTAssertEqual(BearyDraftSync.draft(from: relay)?.quoteId, "source")
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: relay.payload), [ownHash])
+        XCTAssertEqual(BearyDraftSync.referenceOnlyRecord(relay), relay)
+    }
+
     // R3 10 B-M01：远端 voice 无转录（旧版设备推的）时，
     // 同录音本地转录文本补回；state 归一 done，inserted
     // 保留远端值；远端已有文本时按整篇 LWW 不拼接。

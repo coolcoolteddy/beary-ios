@@ -156,6 +156,20 @@ struct BearyDraftVoiceItem: Codable {
 }
 
 extension BearyDraft {
+    /// Quoted entries are live references, never owned draft media or text.
+    /// Keep the legacy Codable fields for reading old stores and wire payloads.
+    var quoteReferenceOnly: BearyDraft {
+        var copy = self
+        copy.quoteAuthorName = nil
+        copy.quoteAuthorAvatar = nil
+        copy.quoteCreatedAt = nil
+        copy.quoteContent = nil
+        copy.quoteImages = []
+        copy.quoteIsPublic = nil
+        copy.quoteVisibility = nil
+        return copy
+    }
+
     /// 清单 19：草稿卡字数 = 编辑器圆环口径（committedTextCount），两处口径
     /// 以编辑器为准：拼音组词串（marked text）不计、首尾空白照计（不 trim；
     /// trim 只用于发布 2000 上限判定 trimmedContent，不用于圆环）。
