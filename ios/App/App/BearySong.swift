@@ -471,17 +471,24 @@ extension BearyComposerViewController {
 
     @objc func didTapSongMeta() {
         let generation = draftDocumentIdentity.generation
-        let sheet = UIAlertController(title: selectedSong?.title, message: selectedSong?.artist, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("song.change", comment: ""), style: .default) { [weak self] _ in
-            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
-            self.didTapSongTool()
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.delete", comment: ""), style: .destructive) { [weak self] _ in
-            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
-            self.setSelectedSong(nil)
-        })
-        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
-        present(sheet, animated: true)
+        // Unified bottom sheet: a bare actionSheet without a popover anchor
+        // crashes on iPad regular width; BearyConfirmSheet needs no anchor.
+        BearyConfirmSheet.show(
+            from: self,
+            title: selectedSong?.title ?? "",
+            message: selectedSong?.artist,
+            actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("song.change", comment: ""), style: .default) { [weak self] in
+                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    self.didTapSongTool()
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.delete", comment: ""), style: .destructive) { [weak self] in
+                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    self.setSelectedSong(nil)
+                },
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ]
+        )
     }
 
     /// meta 行歌 pill 刷新：有歌显封面＋歌名，无歌隐藏不占位。
