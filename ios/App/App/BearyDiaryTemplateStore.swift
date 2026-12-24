@@ -132,6 +132,11 @@ enum BearyDiaryTemplateStore {
     /// 隔离原文件、再用 last-good 自愈恢复（恢复成功回恢复的
     /// 状态），无 last-good 可恢复回 nil——调用方据此中止
     /// 本次写入/并入，不把坏文件当空覆盖（与日记本同口径）。
+    static func completeExportState(accountId: Int) -> State? {
+        guard let url = fileURL(accountId: accountId) else { return nil }
+        return BearyAuxStoreGuard.completeExportFile(State.self, at: url, empty: State())
+    }
+
     static func loadStateStrict(accountId: Int) -> State? {
         guard let url = fileURL(accountId: accountId) else { return nil }
         guard FileManager.default.fileExists(atPath: url.path) else { return State() }

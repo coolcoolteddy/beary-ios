@@ -713,6 +713,20 @@ enum BearyBookmarkSyncStore {
         return records
     }
 
+    static func completeExportRecords(accountId: Int) -> [BearyBookmarkSyncRecord]? {
+        func read(_ storeKey: String) -> [String: Int]? {
+            let defaults = UserDefaults.standard
+            guard let value = defaults.object(forKey: storeKey) else {
+                return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey) ? nil : [:]
+            }
+            return value as? [String: Int]
+        }
+        guard let live = read(key(accountId: accountId)),
+              let removed = read(removedKey(accountId: accountId)) else { return nil }
+        return live.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 0) }
+            + removed.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 1) }
+    }
+
     /// Sync set (live + tombstones) for the iCloud/LAN roads:
     /// “只留在这台手机” diaries produce no sync content — their bookmarks
     /// never leave this device. Entries the store cannot find (not synced

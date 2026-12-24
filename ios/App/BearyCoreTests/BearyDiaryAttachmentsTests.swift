@@ -6,6 +6,58 @@ import XCTest
 // 编解码与容量常量；目录读写走真机／模拟器人工验）。
 final class BearyDiaryAttachmentsTests: XCTestCase {
 
+    func testCompleteExportTombstonesDoesNotHealOrIgnoreRecoveryEvidence() throws {
+        let key = "beary.attachment.tombstones.-1"
+        let defaults = UserDefaults.standard
+        let lastGood = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let quarantined = key + ".lastgood.corrupt-synthetic"
+        func relatedKeys() -> [String] {
+            defaults.dictionaryRepresentation().keys.filter { $0 == key || $0.hasPrefix(key + ".") }
+        }
+        let original = defaults.dictionaryRepresentation().filter { $0.key == key || $0.key.hasPrefix(key + ".") }
+        for entry in relatedKeys() { defaults.removeObject(forKey: entry) }
+        defer {
+            for entry in relatedKeys() { defaults.removeObject(forKey: entry) }
+            for (name, value) in original { defaults.set(value, forKey: name) }
+        }
+        let empty = try XCTUnwrap(BearyStoreSchema.encodeArray([BearyAttachmentSyncRecord](), encoder: JSONEncoder()))
+        XCTAssertEqual(BearyDiaryAttachmentStore.completeExportTombstones()?.count, 0)
+        defaults.set(empty, forKey: lastGood)
+        XCTAssertNil(BearyDiaryAttachmentStore.completeExportTombstones())
+        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertEqual(defaults.data(forKey: lastGood), empty)
+        defaults.removeObject(forKey: lastGood)
+        defaults.set("unreadable original", forKey: quarantined)
+        XCTAssertNil(BearyDiaryAttachmentStore.completeExportTombstones())
+        XCTAssertEqual(defaults.string(forKey: quarantined), "unreadable original")
+        defaults.removeObject(forKey: quarantined)
+        let future = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion + 1, "items": [Any]()
+        ])
+        defaults.set(future, forKey: key)
+        XCTAssertNil(BearyDiaryAttachmentStore.completeExportTombstones())
+        XCTAssertEqual(defaults.data(forKey: key), future)
+        defaults.set(empty, forKey: key)
+        XCTAssertEqual(BearyDiaryAttachmentStore.completeExportTombstones()?.count, 0)
+    }
+
+    func testCompleteExportAttachmentMetaRejectsNewerSchema() throws {
+        let entryId = "future-meta-" + UUID().uuidString
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(
+            entryId: entryId, accountId: -1, createRootDirectory: false))
+        XCTAssertEqual(BearyDiaryAttachmentStore.completeExportAttachments(entryId: entryId, accountId: -1)?.count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let future = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion + 1, "items": [Any]()
+        ])
+        let url = dir.appendingPathComponent("meta.json")
+        try future.writeAtomically(to: url)
+        XCTAssertNil(BearyDiaryAttachmentStore.completeExportAttachments(entryId: entryId, accountId: -1))
+        XCTAssertEqual(try Data(contentsOf: url), future)
+    }
+
     func testAllowedExtensions() {
         XCTAssertTrue(BearyDiaryAttachmentStore.isAllowedExtension("a.pdf"))
         XCTAssertTrue(BearyDiaryAttachmentStore.isAllowedExtension("a.PDF"))

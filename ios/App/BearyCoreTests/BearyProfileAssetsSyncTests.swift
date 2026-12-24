@@ -773,6 +773,133 @@ extension BearyProfileAssetsSyncTests {
         }
     }
 
+    func testCompleteBackupExcludesTrashedVaultCollectionsButKeepsLockedEntries() throws {
+        let accountId = -1
+        let prefix = "backup-vault-" + UUID().uuidString
+        let liveVaultId = prefix + "-live"
+        let trashVaultId = prefix + "-trash"
+        let snapshotVaultId = prefix + "-snapshot"
+        let lockedId = prefix + "-locked"
+        let ordinaryId = prefix + "-ordinary"
+        let ids = [liveVaultId, trashVaultId, snapshotVaultId, lockedId, ordinaryId]
+        let now = Date.nowMs
+        var liveVault = BearySyncTestHelpers.makeEntry(id: liveVaultId, createdAtMs: now)
+        liveVault.archived = 1
+        let staleVisibleCopy = BearySyncTestHelpers.makeEntry(id: trashVaultId, createdAtMs: now)
+        var locked = BearySyncTestHelpers.makeEntry(id: lockedId, createdAtMs: now)
+        locked.faceLocked = 1
+        var trashVault = BearySyncTestHelpers.makeTrashItem(id: trashVaultId, deletedAtMs: now)
+        trashVault.isVaulted = true
+        var snapshotVault = BearySyncTestHelpers.makeTrashItem(id: snapshotVaultId, deletedAtMs: now)
+        var original = BearySyncTestHelpers.makeEntry(id: snapshotVaultId, createdAtMs: now)
+        original.archived = 1
+        snapshotVault.entrySnapshot = original
+        var lockedTrash = BearySyncTestHelpers.makeTrashItem(id: lockedId, deletedAtMs: now)
+        lockedTrash.isFaceLocked = true
+        lockedTrash.entrySnapshot = locked
+        let excluded = BearyExportCollections.backupVaultEntryIds(
+            entries: [liveVault, staleVisibleCopy, locked],
+            trash: [trashVault, snapshotVault, lockedTrash])
+        XCTAssertEqual(excluded, [liveVaultId, trashVaultId, snapshotVaultId])
+
+        let defaults = UserDefaults.standard
+        let profile = BearyProfileAssetsStore.key(accountId: accountId)
+        let bookmarks = BearyBookmarkSyncStore.key(accountId: accountId)
+        let removed = BearyBookmarkSyncStore.removedKey(accountId: accountId)
+        let keys = [profile, bookmarks, removed]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        let bookURL = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: accountId))
+        let savedBooks = try? Data(contentsOf: bookURL)
+        let base = try XCTUnwrap(BearyPaths.appSupport)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let fixtures = ids.map { base.appendingPathComponent("beary_snapshot_cache_-1_" + $0 + ".json") }
+        let mediaDir = BearyProfileAssetsStore.persistentDirectory()
+        var mediaFiles: [URL] = []
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+            if let savedBooks { try? savedBooks.writeAtomically(to: bookURL) }
+            else { try? FileManager.default.removeItem(at: bookURL) }
+            for url in fixtures + mediaFiles { try? FileManager.default.removeItem(at: url) }
+        }
+        var comments: [BearyCommentSyncRecord] = []
+        var hashes: [String: String] = [:]
+        for (id, url) in zip(ids, fixtures) {
+            let bytes = Data(("synthetic-comment-" + id).utf8)
+            let hash = BearyCrypto.sha256Hex(bytes)
+            let media = mediaDir.appendingPathComponent(hash)
+            try bytes.writeAtomically(to: media)
+            mediaFiles.append(media)
+            hashes[id] = hash
+            comments.append(BearyCommentSyncRecord(
+                uuid: id + "-comment", entryId: id, content: "synthetic annotation",
+                imageHash: hash, createdAt: Int64(now), deleted: false))
+            var snapshot = BearyEntrySnapshot()
+            snapshot.entryId = id
+            snapshot.content = "synthetic snapshot"
+            snapshot.createdAt = now
+            snapshot.starred = 1
+            let record = BearySnapshotCache.Record(savedAt: 100, snapshots: [snapshot],
+                                                  pendingStarred: nil, pendingClear: nil)
+            let data = try XCTUnwrap(BearyStoreSchema.encodeObject(record, encoder: BearyJSON.encoder))
+            try data.writeAtomically(to: url)
+        }
+        defaults.set(try JSONEncoder().encode(BearyProfileAssetsSet(avatar: .empty, comments: comments)), forKey: profile)
+        defaults.set(Dictionary(uniqueKeysWithValues: ids.map { ($0, now) }), forKey: bookmarks)
+        defaults.set([String: Int](), forKey: removed)
+        var state = BearyDiaryBookStore.State()
+        state.assignmentUpdatedAt = Dictionary(uniqueKeysWithValues: ids.map { ($0, Int64(now)) })
+        state.defaultsSeeded = true
+        try JSONEncoder().encode(state).writeAtomically(to: bookURL)
+        let payload = try XCTUnwrap(BearyExportCollections.collectExport(
+            accountId: accountId, excludingEntryIds: excluded, requireComplete: true))
+        let expected: Set<String> = [lockedId, ordinaryId]
+        XCTAssertEqual(Set(payload.comments.map(\.entryId)), expected)
+        XCTAssertEqual(Set(payload.bookmarks.map(\.entryId)), expected)
+        XCTAssertEqual(Set(payload.bookAssignments.map(\.entryId)), expected)
+        XCTAssertEqual(Set(payload.snapshots.map(\.entryId)).intersection(ids), expected)
+        XCTAssertEqual(Set(payload.commentImageData.keys), Set(expected.compactMap { hashes[$0] }))
+        XCTAssertTrue(payload.defaultsSeeded)
+    }
+
+    func testCompleteExportSnapshotsRejectsNewerSchema() throws {
+        let base = try XCTUnwrap(BearyPaths.appSupport)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let url = base.appendingPathComponent("beary_snapshot_cache_-1_future-" + UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let empty = BearySnapshotCache.Record(savedAt: 100, snapshots: [], pendingStarred: nil, pendingClear: nil)
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeObject(empty, encoder: BearyJSON.encoder))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let future = try JSONSerialization.data(withJSONObject: object)
+        try future.writeAtomically(to: url)
+        XCTAssertNil(BearySnapshotCache.loadExportRecords(accountId: -1, requireComplete: true))
+        XCTAssertEqual(try Data(contentsOf: url), future)
+    }
+
+    func testCompleteExportDoesNotHealProfileOrBookmarkValues() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let profile = BearyProfileAssetsStore.key(accountId: -1)
+        let profileBackup = BearyAuxStoreGuard.lastGoodKey(forKey: profile)
+        let old = try JSONEncoder().encode(BearyProfileAssetsSet.empty)
+        defaults.set(old, forKey: profileBackup)
+        defaults.set("bad profile", forKey: profile)
+        XCTAssertNil(BearyProfileAssetsStore.completeExportSet(accountId: -1))
+        XCTAssertEqual(defaults.string(forKey: profile), "bad profile")
+        XCTAssertEqual(defaults.data(forKey: profileBackup), old)
+        let bookmark = BearyBookmarkSyncStore.key(accountId: -1)
+        let bookmarkBackup = BearyAuxStoreGuard.lastGoodKey(forKey: bookmark)
+        defaults.set(["old": 1000], forKey: bookmarkBackup)
+        defaults.set("bad bookmark", forKey: bookmark)
+        XCTAssertNil(BearyBookmarkSyncStore.completeExportRecords(accountId: -1))
+        XCTAssertEqual(defaults.string(forKey: bookmark), "bad bookmark")
+        XCTAssertEqual(defaults.dictionary(forKey: bookmarkBackup)?["old"] as? Int, 1000)
+    }
+
     func testCorruptProfileSetAbortsCommentAndQuarantinesOriginal() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }

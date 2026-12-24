@@ -92,6 +92,7 @@ enum BearyBackup {
     }
 
     enum ExportError: Error {
+        case incomplete
         case empty
         /// 存储空间不足（预检或写 zip 后复检确认）：与通用构建
         /// 失败分开，界面明说清空间，不让用户盲目重试（R2 P1-16）。
@@ -167,7 +168,11 @@ enum BearyBackup {
                 completion(.failure(ExportError.buildFailed))
                 return
             }
-            collectRecords()
+            guard collectRecords() else {
+                cleanup()
+                completion(.failure(ExportError.incomplete))
+                return
+            }
             guard !payload.diaries.isEmpty || !payload.drafts.isEmpty
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
                     || !payload.collections.isEmpty else {
@@ -223,14 +228,26 @@ enum BearyBackup {
         }
 
         /// 同步收集全部记录与本机文件引用（后台队列）。
-        private func collectRecords() {
-            let allEntries = BearyDiaryBookStore.localEntries(accountId: accountId)
-            let vaultIds = Set(allEntries.filter { $0.isArchived }.compactMap { $0.id })
+        private func collectRecords() -> Bool {
+            guard let allEntries = BearyDiaryBookStore.completeExportEntries(accountId: accountId),
+                  let allTrash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+                  let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId),
+                  let templates = BearyDiaryTemplateStore.completeExportState(accountId: accountId),
+                  let tombstones = BearyDiaryAttachmentStore.completeExportTombstones(),
+                  let assets = BearyProfileAssetsStore.completeExportSet(accountId: accountId)
+            else { return false }
+            let vaultIds = BearyExportCollections.backupVaultEntryIds(entries: allEntries, trash: allTrash)
+            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
+            guard var collections = BearyExportCollections.collectExport(
+                accountId: accountId, excludingEntryIds: excludedIds, requireComplete: true)
+            else { return false }
             // 示例日记不进包不计数（与集合侧排示例同口径）。
-            let entries = allEntries.filter { !$0.isArchived && !$0.isSample }
+            let entries = allEntries.filter {
+                !$0.isArchived && !$0.isSample && !vaultIds.contains($0.id ?? "")
+            }
             payload.diaries = entries
 
-            let trash = (BearyTrashSyncStore.loadAll(accountId: accountId) ?? [])
+            let trash = allTrash
                 .filter {
                     !$0.isVaulted && !vaultIds.contains($0.id)
                         && !$0.isSample && $0.entrySnapshot?.isSample != true
@@ -240,26 +257,22 @@ enum BearyBackup {
 
             // 集合全量收集后滤掉暗格篇的记录；日记本全量
             // （含空本与封面字节），指派只留非暗格篇的。
-            var collections = BearyExportCollections.collect(accountId: accountId)
-            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
-            collections.comments.removeAll { excludedIds.contains($0.entryId) }
-            collections.snapshots.removeAll { excludedIds.contains($0.entryId) }
-            collections.bookAssignments.removeAll { excludedIds.contains($0.entryId) }
-            collections.bookmarks.removeAll { excludedIds.contains($0.entryId) }
-            // 评论图字节只留仍在包内的评论引用的，暗格评论的
-            // 图不随 base64 泄漏。
+            // Ownership was excluded before collection (and before reading
+            // comment image bytes); retain only live exported comment images.
             let liveCommentHashes = Set(
                 collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
             collections.commentImageData = collections.commentImageData
                 .filter { liveCommentHashes.contains($0.key) }
             collections.entryFiles = []
             payload.collections = collections
+            missingMedia += liveCommentHashes.subtracting(collections.commentImageData.keys).count
+            for book in collections.books where book.customCoverImageFileName != nil || book.customCoverImageKey != nil {
+                if collections.bookCoverImageData[book.id] == nil { missingMedia += 1 }
+            }
 
-            payload.drafts = BearyDraftStore.loadAll(forAccount: accountId)
-            payload.templates = BearyDiaryTemplateStore.loadTemplates(accountId: accountId)
-                .filter { !$0.id.hasPrefix("preset-") }
-            payload.attachmentTombstones = BearyDiaryAttachmentStore
-                .attachmentTombstones()
+            payload.drafts = drafts
+            payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
+            payload.attachmentTombstones = tombstones
                 .filter { !vaultIds.contains($0.entryId) }
                 .map {
                     AttachmentTombstone(
@@ -271,16 +284,17 @@ enum BearyBackup {
                             contentHash: $0.contentHash.isEmpty ? nil : $0.contentHash,
                             updatedAt: $0.updatedAt))
                 }
-            let avatar = BearyProfileAssetsStore.set(accountId: accountId).avatar
+            let avatar = assets.avatar
             payload.avatar = avatar.isEmpty ? nil : avatar
             payload.settings = BearySettingsSync.backupSnapshot()
                 .map { SettingEntry(key: $0.key, value: $0.value) }
 
             collectMediaKeys(entries: entries, trash: trash)
-            collectAttachments(entries: entries, trash: trash)
+            guard collectAttachments(entries: entries, trash: trash) else { return false }
             collectVoice(entries: entries, trash: trash)
             collectDraftFiles()
             collectTranscriptSidecars(entries: entries, trash: trash)
+            return true
         }
 
         private func mediaKeys(entries: [Entry], trash: [TrashItem]) -> [String] {
@@ -417,7 +431,7 @@ enum BearyBackup {
 
         /// 附件字节：活篇＋回收站篇（恢复回收站后附件还在，
         /// 取不到计 missingMedia 明说，与活篇同口径）。
-        private func collectAttachments(entries: [Entry], trash: [TrashItem]) {
+        private func collectAttachments(entries: [Entry], trash: [TrashItem]) -> Bool {
             var entryIds: [String] = []
             var seenIds = Set<String>()
             for entry in entries {
@@ -429,8 +443,9 @@ enum BearyBackup {
                 entryIds.append(item.id)
             }
             for entryId in entryIds {
-                for item in BearyDiaryAttachmentStore.entryAttachments(
-                    entryId: entryId, accountId: accountId) {
+                guard let items = BearyDiaryAttachmentStore.completeExportAttachments(
+                    entryId: entryId, accountId: accountId) else { return false }
+                for item in items {
                     guard let source = BearyDiaryAttachmentStore.entryFileURL(
                         for: item, entryId: entryId, accountId: accountId),
                         FileManager.default.fileExists(atPath: source.path) else {
@@ -443,6 +458,7 @@ enum BearyBackup {
                     stagedFiles.append((name: path, source: source))
                 }
             }
+            return true
         }
 
         /// 语音文件：活篇＋回收站篇。篇上有 voiceKey 却取不到

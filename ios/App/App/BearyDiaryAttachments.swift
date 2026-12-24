@@ -104,11 +104,11 @@ enum BearyDiaryAttachmentStore {
     }
 
     /// 日记附件根目录（单桶恒本地桶；nil 账号同归本地桶）。
-    static func entryRootDirectory(forAccount accountId: Int?) -> URL? {
+    static func entryRootDirectory(forAccount accountId: Int?, createDirectory: Bool = true) -> URL? {
         _ = accountId
         guard let base = BearyPaths.appSupport else { return nil }
         let dir = base.appendingPathComponent("\(entryDirectoryName)_-1", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path) {
+        if createDirectory, !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)
         }
         return dir
@@ -293,8 +293,8 @@ enum BearyDiaryAttachmentStore {
 
     /// 单篇日记的附件目录（根目录/<entryId>/；不存在时不建，由写入方建）。
     /// entryId 先过 isValidSyncId，再 standardized 前缀复核，双重兜底。
-    static func entryDirectory(entryId: String, accountId: Int?) -> URL? {
-        guard let root = entryRootDirectory(forAccount: accountId),
+    static func entryDirectory(entryId: String, accountId: Int?, createRootDirectory: Bool = true) -> URL? {
+        guard let root = entryRootDirectory(forAccount: accountId, createDirectory: createRootDirectory),
               isValidSyncId(entryId) else { return nil }
         let dir = root.appendingPathComponent(entryId, isDirectory: true)
         guard dir.standardized.path.hasPrefix(root.standardized.path + "/")
@@ -432,6 +432,28 @@ enum BearyDiaryAttachmentStore {
             if decoded.items.isEmpty { return nil }
         }
         return decoded.items
+    }
+
+    /// Full backup needs original metadata, not silently rebuilt display metadata.
+    static func completeExportAttachments(entryId: String, accountId: Int?) -> [BearyDiaryAttachment]? {
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId, createRootDirectory: false) else { return nil }
+        let url = dir.appendingPathComponent("meta.json")
+        do {
+            let data = try Data(contentsOf: url)
+            return BearyStoreSchema.decodeArrayForCompleteExport(
+                BearyDiaryAttachment.self, from: data, decoder: JSONDecoder())
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            do {
+                let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+                return names.isEmpty ? [] : nil
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
+        } catch { return nil }
     }
 
     /// 读某篇日记的附件列。无目录回空；meta 在却解不出时先
@@ -784,6 +806,18 @@ enum BearyDiaryAttachmentStore {
         syncCacheGeneration += 1
         syncCache = nil
         syncCacheLock.unlock()
+    }
+
+    static func completeExportTombstones() -> [BearyAttachmentSyncRecord]? {
+        tombstoneLock.lock()
+        defer { tombstoneLock.unlock() }
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: tombstoneKey) else {
+            return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: tombstoneKey) ? nil : []
+        }
+        guard let data = value as? Data else { return nil }
+        return BearyStoreSchema.decodeArrayForCompleteExport(
+            BearyAttachmentSyncRecord.self, from: data, decoder: JSONDecoder())
     }
 
     static func attachmentTombstones() -> [BearyAttachmentSyncRecord] {

@@ -76,6 +76,37 @@ enum BearyAuxStoreGuard {
         URL(fileURLWithPath: url.path + ".lastgood")
     }
 
+    /// Export reads the primary as-is. A missing primary with a backup is not empty.
+    static func completeExportFile<T: Decodable>(_ type: T.Type, at url: URL, empty: T) -> T? {
+        do {
+            let data = try Data(contentsOf: url)
+            guard !BearyStoreSchema.isNewerThanSupported(data) else { return nil }
+            return try? JSONDecoder().decode(type, from: data)
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: lastGoodURL(for: url).path)
+                return nil
+            } catch let backupError as NSError
+                where backupError.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(backupError.code) {
+                do {
+                    let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+                    let prefix = url.lastPathComponent
+                    let damaged = names.contains {
+                        $0.hasPrefix(prefix + ".corrupt-") || $0.hasPrefix(prefix + ".lastgood.corrupt-")
+                    }
+                    return damaged ? nil : empty
+                } catch let directoryError as NSError
+                    where directoryError.domain == NSCocoaErrorDomain
+                        && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(directoryError.code) {
+                    return empty
+                } catch { return nil }
+            } catch { return nil }
+        } catch { return nil }
+    }
+
     /// 成功写盘后存一份 last-good（尽力而为：失败不影响本次
     /// 保存已成功，下次成功保存会再存）。
     static func saveLastGood(_ data: Data, for url: URL) {
@@ -138,6 +169,15 @@ enum BearyAuxStoreGuard {
 
     static func lastGoodKey(forKey key: String) -> String {
         key + ".lastgood"
+    }
+
+    /// Absence is authoritative only if no recoverable or quarantined evidence remains.
+    static func hasExportRecoveryEvidence(forKey key: String) -> Bool {
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: lastGoodKey(forKey: key)) != nil
+            || defaults.dictionaryRepresentation().keys.contains {
+                $0.hasPrefix(key + ".corrupt-") || $0.hasPrefix(key + ".lastgood.corrupt-")
+            }
     }
 
     /// 成功写入后存一份 last-good（Data 型 store 用）。
@@ -596,6 +636,16 @@ enum BearyProfileAssetsStore {
     /// 集），无 last-good 可恢复回 nil——调用方据此中止本次
     /// 写入/合并。缓存只缓存成功解码的字节，损坏字节不进
     /// 缓存冒充空集（否则隔离后同字节仍回空、写守卫失效）。
+    static func completeExportSet(accountId: Int) -> BearyProfileAssetsSet? {
+        let storeKey = key(accountId: accountId)
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: storeKey) else {
+            return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey) ? nil : .empty
+        }
+        guard let data = value as? Data, !BearyStoreSchema.isNewerThanSupported(data) else { return nil }
+        return try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data)
+    }
+
     static func setStrict(accountId: Int) -> BearyProfileAssetsSet? {
         let storeKey = key(accountId: accountId)
         let data = UserDefaults.standard.data(forKey: storeKey)
@@ -1263,6 +1313,17 @@ enum BearyExportCollections {
 
     // MARK: 收集（导出）
 
+    /// Full backup excludes vault ownership even after an entry leaves the
+    /// live archive for trash. A restrictive copy wins if both still exist.
+    static func backupVaultEntryIds(entries: [Entry], trash: [TrashItem]) -> Set<String> {
+        var ids = Set(entries.filter { $0.isArchived }.compactMap { $0.id })
+        for item in trash where item.isVaulted || item.entrySnapshot?.isArchived == true {
+            ids.insert(item.id)
+            if let snapshotId = item.entrySnapshot?.id { ids.insert(snapshotId) }
+        }
+        return ids
+    }
+
     /// 收四类集合。entryIds 为 nil 收全量（JSON 整库）；非 nil 只收
     /// 这些篇的评论／快照／收藏／指派，日记本只收被这些篇指派的
     /// 本（Markdown：暗格篇已排除、其本名不随包泄漏，空本只进
@@ -1270,15 +1331,40 @@ enum BearyExportCollections {
     static func collect(
         accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = []
     ) -> Payload {
+        collectExport(accountId: accountId, entryIds: entryIds, entryFiles: entryFiles,
+                      requireComplete: false) ?? Payload()
+    }
+
+    static func collectExport(
+        accountId: Int, entryIds: Set<String>? = nil, entryFiles: [EntryFile] = [],
+        excludingEntryIds: Set<String> = [], requireComplete: Bool
+    ) -> Payload? {
+        let assets: BearyProfileAssetsSet
+        let bookState: BearyDiaryBookStore.State
+        let snapshots: [(entryId: String, record: BearySnapshotCache.Record)]
+        let bookmarks: [BearyBookmarkSyncRecord]
+        if requireComplete {
+            guard let allAssets = BearyProfileAssetsStore.completeExportSet(accountId: accountId),
+                  let allBooks = BearyDiaryBookStore.completeExportState(accountId: accountId),
+                  let allSnapshots = BearySnapshotCache.loadExportRecords(accountId: accountId, requireComplete: true),
+                  let allBookmarks = BearyBookmarkSyncStore.completeExportRecords(accountId: accountId)
+            else { return nil }
+            assets = allAssets; bookState = allBooks; snapshots = allSnapshots; bookmarks = allBookmarks
+        } else {
+            assets = BearyProfileAssetsStore.set(accountId: accountId)
+            bookState = BearyDiaryBookStore.loadState(accountId: accountId)
+            snapshots = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+            bookmarks = BearyBookmarkSyncStore.allRecords(accountId: accountId)
+        }
         let sampleIds = Entry.sampleEntryIds
         func included(_ entryId: String) -> Bool {
-            !sampleIds.contains(entryId)
+            !sampleIds.contains(entryId) && !excludingEntryIds.contains(entryId)
                 && (entryIds == nil || entryIds!.contains(entryId))
         }
         var payload = Payload()
         payload.entryFiles = entryFiles
 
-        let comments = BearyProfileAssetsStore.set(accountId: accountId).comments
+        let comments = assets.comments
             .filter { included($0.entryId) }
             .sorted { $0.uuid < $1.uuid }
         payload.comments = comments
@@ -1292,7 +1378,7 @@ enum BearyExportCollections {
         }
 
         let nowMs = Date.nowMs
-        payload.snapshots = BearySnapshotCache.loadAllRecordsSync(accountId: accountId)
+        payload.snapshots = snapshots
             .filter { included($0.entryId) }
             .compactMap { group in
                 var snapshots = BearySnapshotCache.pruned(group.record.snapshots, nowMs: nowMs)
@@ -1311,7 +1397,6 @@ enum BearyExportCollections {
             }
             .sorted { $0.entryId < $1.entryId }
 
-        let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
         var assignments: [BookAssignment] = []
         let assignedEntryIds = Set(bookState.assignments.keys)
             .union(bookState.assignmentUpdatedAt.keys)
@@ -1340,7 +1425,7 @@ enum BearyExportCollections {
             }
         }
 
-        payload.bookmarks = BearyBookmarkSyncStore.allRecords(accountId: accountId)
+        payload.bookmarks = bookmarks
             .filter { included($0.entryId) }
             .sorted { $0.entryId < $1.entryId }
         return payload

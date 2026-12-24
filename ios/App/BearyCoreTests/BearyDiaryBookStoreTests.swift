@@ -109,6 +109,29 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(merged.map { $0.content }, ["local", "server"])
     }
 
+    func testCompleteBookExportDoesNotHealStalePrimary() throws {
+        let url = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
+        XCTAssertNotNil(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Old", coverTheme: "none"))
+        let backup = BearyAuxStoreGuard.lastGoodURL(for: url)
+        let oldBytes = try Data(contentsOf: backup)
+        let corrupt = Data("broken primary".utf8)
+        try corrupt.writeAtomically(to: url)
+        XCTAssertNil(BearyDiaryBookStore.completeExportState(accountId: testAccountId))
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+        XCTAssertEqual(try Data(contentsOf: backup), oldBytes)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertNil(BearyDiaryBookStore.completeExportState(accountId: testAccountId))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: backup), oldBytes)
+    }
+
+    func testCompleteCollectionExportRefusesCorruptBookState() throws {
+        let url = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("invalid book state".utf8).writeAtomically(to: url)
+        XCTAssertNil(BearyExportCollections.collectExport(accountId: testAccountId, requireComplete: true))
+    }
+
     func testLocalExportEntriesEmptyBucketIsComplete() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }

@@ -326,6 +326,43 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearyEntrySyncStore.loadWelcomeBackArchive(accountId: testAccountId))
     }
 
+    func testCompleteExportRefusesPartiallyReadableArchive() throws {
+        XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.count, 0)
+        let first = BearySyncTestHelpers.makeEntry(id: "e1", createdAtMs: 1735689600000)
+        let second = BearySyncTestHelpers.makeEntry(id: "e2", createdAtMs: 1735776000000)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [
+            "2025-01-01": [first], "2025-01-02": [second]
+        ]))
+        XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.compactMap { $0.id }, ["e2", "e1"])
+        let markerURL = try XCTUnwrap(BearyEntrySyncStore.completionMarkerURL(accountId: testAccountId))
+        let markerBytes = try Data(contentsOf: markerURL)
+        var markerObject = try XCTUnwrap(JSONSerialization.jsonObject(with: markerBytes) as? [String: Any])
+        markerObject["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureMarker = try JSONSerialization.data(withJSONObject: markerObject)
+        try futureMarker.writeAtomically(to: markerURL)
+        XCTAssertNil(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId))
+        XCTAssertEqual(try Data(contentsOf: markerURL), futureMarker)
+        try markerBytes.writeAtomically(to: markerURL)
+        let damaged = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-02"))
+        try Data("not json".utf8).writeAtomically(to: damaged)
+        XCTAssertEqual(BearyDiaryBookStore.localEntries(accountId: testAccountId).compactMap { $0.id }, ["e1"])
+        XCTAssertNil(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId))
+        writeDayFileRaw(dayKey: "2025-01-02", entries: [second])
+        XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.count, 2)
+        BearyEntrySyncStore.removeCompletion(accountId: testAccountId)
+        XCTAssertNil(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId))
+    }
+
+    func testCompleteExportTrashDistinguishesEmptyAndDamaged() throws {
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.count, 0)
+        let item = BearySyncTestHelpers.makeTrashItem(id: "t1", deletedAtMs: 1735689600000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.map { $0.id }, ["t1"])
+        let url = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        try Data("bad json".utf8).writeAtomically(to: url)
+        XCTAssertNil(BearyTrashSyncStore.completeExportItems(accountId: testAccountId))
+    }
+
     func testLoadReadableEntriesSkipsUnrecoverableDay() {
         // 两日全量提交（标记总数 2）；随后把其中一日活盘文件写坏
         // （本支是全新账号、无 .bak 可回落，该日不可恢复）。
@@ -1615,6 +1652,8 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // 只读：内容照常读；覆盖写与整盘换盘都拒绝、原文件不变。
         XCTAssertEqual(BearyEntrySyncStore.loadDay(
             accountId: testAccountId, dayKey: "2025-01-01")?.first?.id, "future")
+        XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: testAccountId, entryCount: 1))
+        XCTAssertNil(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId))
         XCTAssertFalse(BearyEntrySyncStore.saveDay(
             accountId: testAccountId, dayKey: "2025-01-01", entries: []))
         XCTAssertFalse(BearyEntrySyncStore.commitFullSync(
@@ -1638,6 +1677,7 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let futureData = try JSONSerialization.data(withJSONObject: object)
         try futureData.writeAtomically(to: url)
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.first?.id, "t1")
+        XCTAssertNil(BearyTrashSyncStore.completeExportItems(accountId: testAccountId))
         XCTAssertFalse(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: []))
         XCTAssertEqual(try Data(contentsOf: url), futureData)
     }
