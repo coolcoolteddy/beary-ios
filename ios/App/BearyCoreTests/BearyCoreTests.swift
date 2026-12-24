@@ -2633,3 +2633,232 @@ final class BearyDraftVideoLiveLeaseTests: XCTestCase {
         XCTAssertEqual(BearyDraftStore.strictPhysicalReferences(in: root, drafts: [], forLogicalAccountId: 123), [])
     }
 }
+
+final class BearyDailyReminderProjectionTests: XCTestCase {
+    private func date(_ string: String) -> Date {
+        ISO8601DateFormatter().date(from: string)!
+    }
+
+    private func entry(_ id: String, time: Date, zone: String, version: Int? = nil) -> Entry {
+        var result = BearySyncTestHelpers.makeEntry(id: id,
+            createdAtMs: Int(time.timeIntervalSince1970 * 1000), updatedAtMs: version)
+        result.tzName = zone
+        return result
+    }
+
+    func testEligibilityMatchesSchedulingAndTapWithoutExposingLockedContent() {
+        let now = date("2026-12-24T02:00:00Z")
+        let calendar = BearyBeijingDay.calendar(tzName: "Asia/Shanghai")
+        let normal = entry("normal", time: now, zone: "Asia/Shanghai")
+        var locked = entry("locked", time: now, zone: "Asia/Shanghai")
+        locked.faceLocked = 1
+        var archived = entry("archived", time: now, zone: "Asia/Shanghai")
+        archived.archived = 1
+        let sample = entry("sample-1", time: now, zone: "Asia/Shanghai")
+        let missingDate = try! JSONDecoder().decode(Entry.self, from: Data("{\"id\":\"missing-date\",\"content\":\"x\"}".utf8))
+        let query: ([Entry]) -> Bool = { entries in
+            BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+                key == "2026-12-24" ? .entries(entries) : .missing
+            }
+        }
+        XCTAssertFalse(query([sample, archived, missingDate]))
+        XCTAssertNil(BearyDailyReminderProjection.writtenDayKey(archived, calendar: calendar))
+        XCTAssertTrue(query([locked]))
+        XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(locked, calendar: calendar), "2026-12-24")
+        XCTAssertTrue(query([normal]))
+        XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(normal, calendar: calendar), "2026-12-24")
+    }
+
+    func testExtremeViewerAndOriginalZonesUseBoundedTwoDayNeighbors() {
+        let plus14 = BearyBeijingDay.calendar(tzName: "Pacific/Kiritimati")
+        let minus12 = BearyBeijingDay.calendar(tzName: "Etc/GMT+12")
+        let cases: [(Date, Calendar, String, String, String)] = [
+            (date("2026-01-02T10:30:00Z"), plus14, "Etc/GMT+12", "2026-01-01", "2026-01-03"),
+            (date("2026-01-02T11:30:00Z"), minus12, "Pacific/Kiritimati", "2026-01-03", "2026-01-01"),
+        ]
+        for (now, calendar, originalZone, originalKey, viewerKey) in cases {
+            let diary = entry("travel", time: now, zone: originalZone)
+            XCTAssertEqual(BearyBeijingDay.dayKey(ofMs: diary.createdAt!, tzName: diary.tzName), originalKey)
+            XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(diary, calendar: calendar), viewerKey)
+            var reads: [String] = []
+            XCTAssertTrue(BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+                reads.append(key)
+                return key == originalKey ? .entries([diary]) : .missing
+            })
+            XCTAssertEqual(reads.first, viewerKey)
+            XCTAssertEqual(Set(reads).count, 5)
+            XCTAssertEqual(reads.count, 5)
+        }
+    }
+
+    func testDSTAndMidnightUseViewerCalendarAndDoNotChangeLocale() {
+        let ny = BearyBeijingDay.calendar(tzName: "America/New_York")
+        let spring = date("2026-03-08T07:30:00Z")
+        let before = entry("before", time: date("2026-03-08T06:30:00Z"), zone: "America/New_York")
+        let next = entry("next", time: date("2026-03-09T04:00:00Z"), zone: "America/New_York")
+        XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(before, calendar: ny), "2026-03-08")
+        XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(next, calendar: ny), "2026-03-09")
+        XCTAssertTrue(BearyDailyReminderProjection.hasWrittenToday(now: spring, calendar: ny) { key in
+            key == "2026-03-08" ? .entries([before]) : .missing
+        })
+        XCTAssertFalse(BearyDailyReminderProjection.hasWrittenToday(now: spring, calendar: ny) { key in
+            key == "2026-03-09" ? .entries([next]) : .missing
+        })
+        let repeated1 = entry("first-fall", time: date("2026-11-01T05:30:00Z"), zone: "America/New_York")
+        let repeated2 = entry("second-fall", time: date("2026-11-01T06:30:00Z"), zone: "America/New_York")
+        XCTAssertEqual(BearyDailyReminderProjection.writtenDayKey(repeated1, calendar: ny),
+                       BearyDailyReminderProjection.writtenDayKey(repeated2, calendar: ny))
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = ny.timeZone
+        XCTAssertEqual(BearyDailyReminderProjection.dayKey(spring, calendar: buddhist), "2569-03-08")
+        XCTAssertTrue(BearyDailyReminderProjection.hasWrittenToday(now: spring, calendar: buddhist) { key in
+            key == "2026-03-08" ? .entries([before]) : .missing
+        })
+    }
+
+    func testUnreadablePrimaryOrAmbiguousDuplicateCannotProveWrittenToday() throws {
+        let now = date("2026-01-01T12:00:00Z")
+        let calendar = BearyBeijingDay.calendar(tzName: "Asia/Shanghai")
+        let live = entry("same", time: now, zone: "Asia/Shanghai", version: 1)
+        var archived = entry("same", time: now, zone: "Asia/Shanghai", version: 2)
+        archived.archived = 1
+        XCTAssertFalse(BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+            key == "2026-01-01" ? .entries([live]) : key == "2025-12-31" ? .entries([archived]) : .missing
+        })
+        archived.updatedAt = 1
+        XCTAssertFalse(BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+            key == "2026-01-01" ? .entries([live]) : key == "2025-12-31" ? .entries([archived]) : .missing
+        })
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("primary.json")
+        let backup = root.appendingPathComponent("backup.json")
+        let good = try XCTUnwrap(BearyStoreSchema.encodeArray([live], encoder: BearyJSON.encoder))
+        try good.write(to: backup)
+        if case .missing = BearyDailyReminderProjection.readPrimaryDay(at: primary) {} else { XCTFail("missing primary") }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: primary.path))
+        let bad = Data([0,1,2])
+        try bad.write(to: primary)
+        if case .unreadable = BearyDailyReminderProjection.readPrimaryDay(at: primary) {} else { XCTFail("corrupt primary") }
+        XCTAssertFalse(BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+            key == "2026-01-01" ? .entries([live]) : key == "2025-12-31" ? .unreadable : .missing
+        })
+        XCTAssertEqual(try Data(contentsOf: primary), bad)
+        XCTAssertEqual(try Data(contentsOf: backup), good)
+        try good.write(to: primary)
+        if case .entries(let rows) = BearyDailyReminderProjection.readPrimaryDay(at: primary) {
+            XCTAssertEqual(rows.first?.id, "same")
+        } else { XCTFail("valid primary") }
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: root.path)), ["primary.json", "backup.json"])
+    }
+}
+
+
+final class BearyReminderRouteQueueTests: XCTestCase {
+    private typealias Queue = BearyReminderRouteQueue<String>
+    private let owner = Queue.Owner(accountId: 42, sessionGeneration: 1, authEpoch: 2)
+
+    func testOutOfOrderProofsAndLaterReadyRoutesPreserveArrivalOrder() throws {
+        var queue = Queue()
+        let first = try XCTUnwrap(queue.reserve(owner: owner))
+        XCTAssertTrue(queue.append("manual-write"))
+        let second = try XCTUnwrap(queue.reserve(owner: owner))
+        XCTAssertTrue(queue.append("entry"))
+        XCTAssertTrue(queue.firstIsPending)
+        XCTAssertEqual(queue.resolve(second, owner: owner, route: "second"), .resolved)
+        XCTAssertNil(queue.popReady(owner: owner))
+        XCTAssertEqual(queue.resolve(first, owner: owner, route: "first"), .resolved)
+        XCTAssertEqual(queue.resolve(first, owner: owner, route: "duplicate"), .ignored)
+        XCTAssertEqual(queue.popReady(owner: owner), "first")
+        XCTAssertEqual(queue.popReady(owner: owner), "manual-write")
+        XCTAssertEqual(queue.popReady(owner: owner), "second")
+        XCTAssertEqual(queue.popReady(owner: owner), "entry")
+        XCTAssertNil(queue.popReady(owner: owner))
+        XCTAssertEqual(queue.resolve(second, owner: owner, route: "late"), .ignored)
+    }
+
+    func testChangingOwnerOrSameAccountEpochDropsOldPendingAndReadyReminderOnly() throws {
+        var queue = Queue()
+        let pending = try XCTUnwrap(queue.reserve(owner: owner))
+        let resolved = try XCTUnwrap(queue.reserve(owner: owner))
+        XCTAssertEqual(queue.resolve(resolved, owner: owner, route: "old-ready"), .resolved)
+        XCTAssertTrue(queue.append("ordinary"))
+        let changed = Queue.Owner(accountId: 42, sessionGeneration: 1, authEpoch: 3)
+        let newer = try XCTUnwrap(queue.reserve(owner: changed))
+        XCTAssertEqual(queue.resolve(pending, owner: changed, route: "old-pending"), .ignored)
+        XCTAssertEqual(queue.popReady(owner: changed), "ordinary")
+        XCTAssertNil(queue.popReady(owner: changed))
+        XCTAssertEqual(queue.resolve(newer, owner: changed, route: "new"), .resolved)
+        XCTAssertEqual(queue.popReady(owner: changed), "new")
+        let after = try XCTUnwrap(queue.reserve(owner: changed))
+        let differentAccount = Queue.Owner(accountId: 43, sessionGeneration: 2, authEpoch: 4)
+        XCTAssertEqual(queue.resolve(after, owner: differentAccount, route: "wrong-owner"), .discardedStale)
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testBoundRemainsFiveIncludingUnresolvedSlotsAndNeverEvictsEarlierRequest() throws {
+        var queue = Queue()
+        let first = try XCTUnwrap(queue.reserve(owner: owner))
+        for value in 1...4 { XCTAssertTrue(queue.append("queued-\(value)")) }
+        XCTAssertNil(queue.reserve(owner: owner))
+        XCTAssertFalse(queue.append("overflow"))
+        XCTAssertEqual(queue.resolve(first, owner: owner, route: "first"), .resolved)
+        XCTAssertEqual(queue.popReady(owner: owner), "first")
+        for value in 1...4 { XCTAssertEqual(queue.popReady(owner: owner), "queued-\(value)") }
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testRejectedStaleHeadSignalsDrainOfValidReadyRoute() throws {
+        var queue = Queue()
+        let stale = try XCTUnwrap(queue.reserve(owner: owner))
+        XCTAssertTrue(queue.append("ready"))
+        let changed = Queue.Owner(accountId: 43, sessionGeneration: 2, authEpoch: 3)
+        XCTAssertEqual(queue.resolve(stale, owner: changed, route: "old"), .discardedStale)
+        XCTAssertEqual(queue.popReady(owner: changed), "ready")
+        XCTAssertEqual(queue.resolve(stale, owner: changed, route: "duplicate"), .ignored)
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testReadyPositiveProofIsRecheckedAtActualPopAfterMidnightOrZoneChange() throws {
+        let formatter = ISO8601DateFormatter()
+        let before = try XCTUnwrap(formatter.date(from: "2026-03-09T03:59:00Z"))
+        let after = try XCTUnwrap(formatter.date(from: "2026-03-09T04:00:00Z"))
+        let calendar = BearyBeijingDay.calendar(tzName: "America/New_York")
+        let captured = BearyDailyReminderProjection.DayScope(now: before, calendar: calendar)
+        let newDay = BearyDailyReminderProjection.DayScope(now: after, calendar: calendar)
+        XCTAssertNotEqual(captured, newDay)
+        var otherCalendar = Calendar(identifier: .buddhist)
+        otherCalendar.timeZone = calendar.timeZone
+        let changedCalendar = BearyDailyReminderProjection.DayScope(now: before, calendar: otherCalendar)
+        let changedZone = BearyDailyReminderProjection.DayScope(now: before,
+            calendar: BearyBeijingDay.calendar(tzName: "America/Toronto"))
+        XCTAssertNotEqual(captured, changedZone)
+        XCTAssertNotEqual(captured, changedCalendar)
+        for today in [captured, newDay, changedZone, changedCalendar] {
+            var queue = Queue()
+            let ticket = try XCTUnwrap(queue.reserve(owner: owner))
+            XCTAssertEqual(queue.resolve(ticket, owner: owner, route: "timeline",
+                dayProof: .init(scope: captured, fallback: "editor")), .resolved)
+            XCTAssertEqual(queue.popReady(owner: owner, today: today), today == captured ? "timeline" : "editor")
+            XCTAssertTrue(queue.isEmpty)
+        }
+    }
+
+    func testTimeoutConsumesOnlyExactPendingSlotAndLateProofCannotReorder() throws {
+        var queue = Queue()
+        let waiting = try XCTUnwrap(queue.reserve(owner: owner))
+        let second = try XCTUnwrap(queue.reserve(owner: owner))
+        XCTAssertTrue(queue.append("later"))
+        XCTAssertEqual(queue.resolve(second, owner: owner, route: "second"), .resolved)
+        XCTAssertNil(queue.popReady(owner: owner))
+        // The one-shot timeout uses the identical ticket as its worker.
+        XCTAssertEqual(queue.resolve(waiting, owner: owner, route: "editor"), .resolved)
+        XCTAssertEqual(queue.resolve(waiting, owner: owner, route: "timeline"), .ignored)
+        XCTAssertEqual(queue.popReady(owner: owner), "editor")
+        XCTAssertEqual(queue.popReady(owner: owner), "second")
+        XCTAssertEqual(queue.popReady(owner: owner), "later")
+        XCTAssertTrue(queue.isEmpty)
+        XCTAssertEqual(queue.resolve(waiting, owner: owner, route: "late"), .ignored)
+    }
+}

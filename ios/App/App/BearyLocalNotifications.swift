@@ -594,24 +594,15 @@ final class BearyLocalNotifications: NSObject {
         // 21:00 提醒正文：固定文案（Li 2026-12-09 定：原话引用只留 App 内回来卡片，不上锁屏）。
         if enabled[.dailyReminder] == true {
             // 已写本地日的集合：每晚提醒只排还没写的日子。
-            let writtenDayKeys: Set<String> = Set(entries.compactMap { entry in
-                // 示例篇不算已写（首晚提醒照排）；暗格篇不算已写（与小组件
-                // countable 口径一致，暗格存在不抑制提醒、也不被提醒泄露）；
-                // 上锁篇算已写（只计不露，2026-12-19 Li 定）。
-                if entry.isArchived || entry.isSample { return nil }
-                guard let createdAt = entry.createdAt else { return nil }
-                let parts = localCalendar.dateComponents([.year, .month, .day], from: Date(millisecondsSince1970: createdAt))
-                guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
-                return BearyBeijingDay.dayKey(year: year, month: month, day: day)
+            let writtenDayKeys = Set(entries.compactMap {
+                BearyDailyReminderProjection.writtenDayKey($0, calendar: localCalendar)
             })
             var collected = 0
             var dayOffset = 0
             while collected < Self.dailyReminderDays && dayOffset < Self.dailyReminderDays + 7 {
                 guard let dayDate = localCalendar.date(byAdding: .day, value: dayOffset, to: now) else { break }
                 dayOffset += 1
-                let dayParts = localCalendar.dateComponents([.year, .month, .day], from: dayDate)
-                guard let year = dayParts.year, let month = dayParts.month, let day = dayParts.day else { continue }
-                let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
+                guard let dayKey = BearyDailyReminderProjection.dayKey(dayDate, calendar: localCalendar) else { continue }
                 guard let evening = Self.dateOf(dayKey: dayKey, hour: Self.dailyHour, calendar: localCalendar),
                       evening > now,
                       !writtenDayKeys.contains(dayKey) else { continue }
@@ -813,13 +804,22 @@ final class BearyLocalNotifications: NSObject {
     // willPresent 负责，点按由 SceneDelegate 的 didReceive 转发到这里）
 
     /// 点按落点：写日记提醒进编辑器；那年今日进个人页（那年今日模块所在页）。
-    private static func openTarget(_ target: NotificationTarget) {
-        guard let chrome = UIApplication.shared.connectedScenes
+    static func currentReminderRouteOwner() -> BearyReminderRouteQueue<BearyRoute>.Owner {
+        dispatchPrecondition(condition: .onQueue(.main))
+        return .init(accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId,
+                     sessionGeneration: SessionManager.shared.currentSessionGeneration,
+                     authEpoch: SessionManager.shared.currentAuthEpoch)
+    }
+
+    private static func openTarget(_ target: NotificationTarget,
+                                   expectedReminderOwner: BearyReminderRouteQueue<BearyRoute>.Owner? = nil) {
+        guard expectedReminderOwner == nil || expectedReminderOwner == currentReminderRouteOwner(),
+              let chrome = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .flatMap({ $0.windows })
             .compactMap({ $0.rootViewController as? BearyChromeViewController })
             .first else { return }
-        chrome.openLocalNotificationTarget(target)
+        chrome.openLocalNotificationTarget(target, expectedReminderOwner: expectedReminderOwner)
     }
 
     /// 已排提醒与期望是否一致：触发时刻、正文与标题都相同即视为同一条，
@@ -881,6 +881,9 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
               let accountId = info["accountId"] as? Int else { return }
         // 账号校验：排程时的账号与当前账号不一致时不路由
         // （切号后点旧通知不得进新账号内容；游客桶 -1 与未登录态同认）。
+        // The delegate can run off-main. The API epoch getter is synchronized;
+        // sample the editor/session generation only once admitted on main.
+        let tapEpoch = SessionManager.shared.currentAuthEpoch
         guard (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId else {
             BearyLog.debug(tag: "BearyLocalNotifications", message: "notification tap ignored: account mismatch")
             return
@@ -904,7 +907,15 @@ extension BearyLocalNotifications: UNUserNotificationCenterDelegate {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
         guard let target = target else { return }
         DispatchQueue.main.async {
-            Self.openTarget(target)
+            // A delivered daily reminder carries the owner sampled at the tap,
+            // not a newly signed-in identity that happens to be current later.
+            if case .dailyReminder = target {
+                let owner = Self.currentReminderRouteOwner()
+                guard owner.accountId == accountId, owner.authEpoch == tapEpoch else { return }
+                Self.openTarget(target, expectedReminderOwner: owner)
+            } else {
+                Self.openTarget(target)
+            }
         }
     }
 }
