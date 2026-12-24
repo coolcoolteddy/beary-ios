@@ -91,6 +91,7 @@ struct PublishSnapshot {
     /// 媒体缓存、Entry.voiceKey 引用；transport 发布后本地补丁
     /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
     var voice: BearyDraftVoiceItem? = nil
+    var bookId: String? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
     var deviceOnly: Bool = false
@@ -275,6 +276,36 @@ final class BearyPublishCenter {
     /// 超 BearyRetryPolicy.publishFailureRecordLimit 条时丢最旧一条
     /// （内存 bound，不是重试次数）。草稿删除不另行通知——重试前按指纹核对，
     /// 草稿不在即失效、改走编辑器。
+    private struct ReceiptKey: Hashable {
+        let accountId: Int
+        let draftId: String?
+        let clientReq: String
+    }
+    private var receipts: [ReceiptKey: BearyPublishReceipt] = [:]
+
+    private func receiptKey(_ snapshot: PublishSnapshot) -> ReceiptKey {
+        ReceiptKey(accountId: snapshot.accountId ?? SessionManager.localAccountId,
+                   draftId: snapshot.draftId, clientReq: snapshot.clientReq)
+    }
+
+    private func committedReceipt(_ snapshot: PublishSnapshot) -> BearyPublishReceipt? {
+        let key = receiptKey(snapshot)
+        if let receipt = receipts[key] { return receipt }
+        guard let draftId = snapshot.draftId else { return nil }
+        if let receipt = BearyDraftStore.loadAll(forAccount: snapshot.accountId)
+            .first(where: { $0.draftId == draftId && $0.clientReq == snapshot.clientReq })?.committedReceipt {
+            return receipt
+        }
+        if let accountId = snapshot.accountId {
+            let lanId = BearyLANIdMap.lanId(forClientReq: snapshot.clientReq)
+            if BearyLANIdMap.clientReq(forLanId: lanId, accountId: accountId) == snapshot.clientReq {
+                return BearyPublishReceipt(entryId: lanId, clientReq: snapshot.clientReq, accountId: accountId,
+                                           draftFingerprint: nil, expectedEntry: nil)
+            }
+        }
+        return nil
+    }
+
     private var failedJobs: [String: FailedPublish] = [:]
 
     private init() {}
@@ -307,23 +338,8 @@ final class BearyPublishCenter {
         /// 草稿仍与失败时一致（正文／标题／天气／引用／@／位置／
         /// 可见性／图片清单逐项比对；updatedAt 每次保存都刷新，不能当改过依据）。
         func matches(draft: BearyDraft) -> Bool {
-            guard let base = self.draft else { return false }
-            guard draft.content == base.content,
-                  draft.title == base.title,
-                  draft.weather == base.weather,
-                  draft.temperature == base.temperature,
-                  draft.quoteId == base.quoteId,
-                  draft.recipientId == base.recipientId,
-                  draft.locationName == base.locationName,
-                  draft.locationDistrict == base.locationDistrict,
-                  draft.locationLatitude == base.locationLatitude,
-                  draft.locationLongitude == base.locationLongitude,
-                  draft.visibilitySegmentIndex == base.visibilitySegmentIndex,
-                  draft.images.count == base.images.count else { return false }
-            for (current, old) in zip(draft.images, base.images) {
-                guard current.localFile == old.localFile, current.serverKey == old.serverKey else { return false }
-            }
-            return true
+            guard let fingerprint = self.draft?.publicationFingerprint else { return false }
+            return draft.publicationFingerprint == fingerprint
         }
     }
 
@@ -339,7 +355,7 @@ final class BearyPublishCenter {
         // 防御分流：只留本机／游客本地桶快照误入 start()（如
         // 一键重试旧路）时改走本地发布，绝不把本地篇发上
         // 服务端、也不让游客撞 401。
-        if BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
+        if committedReceipt(job.snapshot) != nil || BearyGuestPublishPolicy.usesLocalPublish(deviceOnly: job.snapshot.deviceOnly, localBucket: job.snapshot.localBucket) {
             return publishLocalOnly(job: job)
         }
         // 片3：选路只定一次并冻结进 RunningJob。无可用同步路
@@ -810,7 +826,31 @@ final class BearyPublishCenter {
                         if BearyLANIdMap.isLanId(entryId), let accountId = snapshot.accountId {
                             BearyLANIdMap.notePublished(accountId: accountId, lanId: entryId, clientReq: snapshot.clientReq)
                         }
-                        self.succeed(runningJob, entryId: entryId)
+                        var expected = Entry()
+                        expected.id = entryId
+                        expected.content = snapshot.content
+                        expected.title = snapshot.title
+                        expected.createdAt = resp.publishAt
+                        expected.updatedAt = resp.publishAt
+                        expected.images = runningJob.imageKeys
+                        expected.liveVideos = runningJob.liveVideos
+                        let video = runningJob.transportVideo ?? snapshot.video
+                        expected.videoKey = video?.key
+                        expected.videoPosterKey = video?.posterKey
+                        expected.videoDuration = video?.duration
+                        expected.weather = snapshot.weather
+                        expected.temperatureC = snapshot.weather == nil ? nil : snapshot.temperature
+                        expected.tags = snapshot.tags
+                        expected.quoteId = snapshot.quoteId
+                        expected.locationName = snapshot.locationName
+                        expected.locationDistrict = snapshot.locationDistrict
+                        expected.locationLatitude = snapshot.locationLatitude
+                        expected.locationLongitude = snapshot.locationLongitude
+                        expected.locationCountry = snapshot.locationCountry
+                        expected.locationRegion = snapshot.locationRegion
+                        expected.locationCity = snapshot.locationCity
+                        expected.locationStreet = snapshot.locationStreet
+                        self.succeed(runningJob, entryId: entryId, expectedEntry: expected, requireExistingPrimary: resp.deduped == true)
                     } else {
                         // 成功回包无 id：按旧口径发布失败，草稿保留。
                         self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
@@ -849,50 +889,96 @@ final class BearyPublishCenter {
     // MARK: - 终态
 
     /// 成功：清草稿与本地图片、pill 对勾「已发布」、音效震动、走 onPublished。
-    private func succeed(_ runningJob: RunningJob, entryId: String) {
+    private func succeed(_ runningJob: RunningJob, entryId: String, expectedEntry: Entry? = nil,
+                         retryReceipt: BearyPublishReceipt? = nil, requireExistingPrimary: Bool = false) {
         dispatchPrecondition(condition: .onQueue(.main))
+        guard !runningJob.finished, !runningJob.finishing else { return }
+        runningJob.finishing = true
+        let snapshot = runningJob.job.snapshot
+        let accountId = snapshot.accountId ?? SessionManager.localAccountId
+        let receipt = retryReceipt ?? BearyPublishReceipt(
+            entryId: entryId, clientReq: snapshot.clientReq, accountId: accountId,
+            draftFingerprint: runningJob.draftFingerprint, expectedEntry: expectedEntry)
+        receipts[receiptKey(snapshot)] = receipt
+        BearyDraftStore.ioQueue.async {
+            // Use the primary diary serialization boundary. A receipt retry
+            // never reconstructs, reinserts or changes the primary entry.
+            let completed = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                guard receipt.accountId == accountId, receipt.clientReq == snapshot.clientReq else { return false }
+                if let draftId = snapshot.draftId {
+                    guard BearyDraftStore.recordCommittedEntry(draftId: draftId, receipt: receipt, forAccount: accountId),
+                          let expected = receipt.draftFingerprint,
+                          BearyDraftStore.completeExportDrafts(forAccount: accountId)?.first(where: { $0.draftId == draftId })?.publicationFingerprint == expected
+                    else { return false }
+                }
+                if let expectedAccount = snapshot.originAccountId,
+                   BearyAPI.shared.authAccountId != expectedAccount { return false }
+                guard let currentTrash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+                      !currentTrash.contains(where: { $0.id == entryId || $0.id == receipt.entryId }),
+                      BearyTombstoneStore.publicationTombstonesAreClear(
+                        entryIds: [entryId, receipt.entryId], accountId: accountId, allowRestored: true)
+                else { return false }
+                if retryReceipt != nil || requireExistingPrimary {
+                    guard let entries = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [entryId]),
+                          entries.count == 1,
+                          receipt.permitsSidecarRetry(accountId: accountId, clientReq: snapshot.clientReq,
+                            draftFingerprint: runningJob.draftFingerprint, current: entries.first, resolvedId: entryId,
+                            trashed: false, purged: false),
+                          BearyDiaryBookStore.permitsPublicationRetry(accountId: accountId, entryId: entryId, bookId: snapshot.bookId),
+                          BearyDiaryAttachmentStore.permitsPublicationRetry(snapshot.attachments, entryId: entryId, accountId: accountId),
+                          BearyVoiceStore.permitsPublicationRetry(voice: snapshot.voice, entryId: entryId, accountId: accountId)
+                    else { return false }
+                }
+                let success = BearyCommitCompletion.run(primary: { true }, sidecars: [
+                    {
+                        guard let bookId = snapshot.bookId else { return true }
+                        return BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookId)
+                    },
+                    {
+                        BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: accountId).isEmpty
+                    },
+                    {
+                        guard let voice = snapshot.voice else { return true }
+                        return BearyVoiceStore.copyForCommit(voiceId: voice.voiceId, fileExtension: voice.fileExtension, toEntryId: entryId, accountId: accountId)
+                            && BearyTranscriptStore.copyForCommit(voiceId: voice.voiceId, toEntryId: entryId, accountId: accountId)
+                    }
+                ])
+                guard success else { return false }
+                if let draftId = snapshot.draftId {
+                    guard let fingerprint = receipt.draftFingerprint,
+                          BearyDraftStore.delete(draftId: draftId, forAccount: accountId, matchingFingerprint: fingerprint)
+                    else { return false }
+                    BearyDraftSongStore.set(nil, draftId: draftId)
+                }
+                return true
+            }
+            DispatchQueue.main.async {
+                if completed {
+                    self.finishCommittedPublish(runningJob, entryId: entryId)
+                } else {
+                    self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
+                }
+            }
+        }
+    }
+
+    private func finishCommittedPublish(_ runningJob: RunningJob, entryId: String) {
         guard !runningJob.finished else { return }
+        let snapshot = runningJob.job.snapshot
+        let accountId = snapshot.accountId ?? SessionManager.localAccountId
         runningJob.finished = true
         running.removeValue(forKey: runningJob.key)
-        // 第四批第 11 条：成功新建保存计数只挂这里——succeed 是新建
-        // 发布唯一成功终态（本地-only／同步路／重试成功都汇到此，
-        // finished 守卫防同一任务重复计）；导入、回收站恢复、编辑
-        // 旧文不经此路，不计数。账号失配早退在下方，篇已落盘，
-        // 照常计数。计数本地不上报（见 BearyReviewPrompt）。
+        receipts.removeValue(forKey: receiptKey(snapshot))
         BearyReviewPrompt.recordNewEntrySaved()
-        let snapshot = runningJob.job.snapshot
-        // 只有拿到 entry id 才清草稿与本地图片（与旧 clearPublishedDraft 同款，
-        // 只是编辑器已退场，不再清内存槽位与刷新草稿 pill；删图显式传快照账号，
-        // 不跟当前账号——成功回包时账号可能已变，默认桶会删错地方）。
-        // 审计 26-3：先删草稿记录，确认成功后再清图（与编辑器
-        // clearDraftAndFiles 同款顺序）。旧顺序先清图后删记录，删记录
-        // 写盘失败时会留下指向已清附件的草稿记录；删记录失败时附件
-        // 保留，残留草稿仍在草稿箱可见、可手动删。
-        // 文件附件：先搬进日记 sidecar、再删草稿——删草稿会清草稿目录，
-        // 先搬才不会把刚发布的附件当孤儿清掉（见 BearyDraftFiles.delete）。
-        // 搬运在主线程同步做（同盘 moveItem，不堵）、且在删草稿派发之前，
-        // 删草稿是异步派发，不存在先删后搬的竞态。
-        var attachmentMoveFailed = false
-        if !snapshot.attachments.isEmpty {
-            attachmentMoveFailed = !BearyDiaryAttachmentStore.adoptDraftAttachments(snapshot.attachments, entryId: entryId, accountId: snapshot.accountId).isEmpty
-        }
-        // 附件搬运失败保留草稿（14 L1）：日记已发布，草稿留
-        // 草稿箱可找回附件字节，不删草稿清掉唯一副本。
-        if attachmentMoveFailed {
-            // 不删草稿与本地图，其余成功收尾照常。
-        } else if let draftIdValue = snapshot.draftId {
-            BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: snapshot.accountId) { deleted in
-                guard deleted else { return }
-                BearyDraftSongStore.set(nil, draftId: draftIdValue)
-                BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
+        BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
+        if let voice = snapshot.voice, voice.voiceId != BearyVoiceStore.sanitizedId(entryId) {
+            BearyDraftStore.ioQueue.async {
+                _ = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                    BearyVoiceStore.deleteCommittedDraftSourceIfUnreferenced(voice, entryId: entryId, accountId: accountId)
+                    return true
+                }
             }
-        } else {
-            // 无草稿记录：只有未落盘的本地图，直接清掉。
-            BearyDraftImageStore.deletePairsIfUnreferencedAsync(snapshot.imageLocalFiles, excludingDraftId: nil, forAccount: snapshot.accountId)
         }
-        // 视频日记本地文件：草稿已删、服务端已有 key，压缩 mp4 与封面
-        // JPEG 直接清掉（走 ioQueue，不堵主线程；文件名只属本篇草稿，
-        // 不走引用核对——删记录在先，无其他篇会引用同一对文件）。
         if !snapshot.videoLocalFiles.isEmpty {
             let videoFiles = snapshot.videoLocalFiles
             let videoAccountId = snapshot.accountId
@@ -1643,9 +1729,18 @@ final class BearyPublishCenter {
         let startedAt = Date()
         var pill: BearyPublishPillView?
         var finished = false
+        var finishing = false
+        let draftFingerprint: String?
 
         init(job: BearyPublishJob, selection: (kind: BearySyncTransportKind, transport: BearySyncTransport?)) {
             self.job = job
+            if let draftId = job.snapshot.draftId {
+                self.draftFingerprint = BearyDraftStore.loadAll(forAccount: job.snapshot.accountId).first(where: {
+                    $0.draftId == draftId && $0.clientReq == job.snapshot.clientReq
+                })?.publicationFingerprint
+            } else {
+                self.draftFingerprint = nil
+            }
             self.key = job.snapshot.draftId ?? job.snapshot.clientReq
             self.transportKind = selection.kind
             self.transport = selection.transport
@@ -1727,6 +1822,12 @@ extension BearyPublishCenter {
             fail(runningJob, message: accountMismatchMessage())
             return true
         }
+        if let receipt = committedReceipt(job.snapshot) {
+            let accountId = job.snapshot.accountId ?? SessionManager.localAccountId
+            let id = BearyLANIdMap.cloudId(forLanId: receipt.entryId, accountId: accountId) ?? receipt.entryId
+            succeed(runningJob, entryId: id, retryReceipt: receipt)
+            return true
+        }
         // 媒体进缓存是磁盘 IO（视频可达 100MB），走后台队列；落盘完成
         // 后再 succeed——succeed 的 onPublished 会读本机日文件，落盘
         // 须先于它完成（故 succeed 排进 runDiaryDiskWrite 的 work 尾部）。
@@ -1741,12 +1842,28 @@ extension BearyPublishCenter {
             }
             let diskAccountId = snapshot.accountId ?? SessionManager.localAccountId
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: diskAccountId) {
-                let upserted = BearyEntrySyncStore.upsertEntry(accountId: diskAccountId, entry: built.entry)
-                // 写盘失败走 fail 不假成功：游客篇／只留本机篇是
-                // 唯一副本，草稿保留、可一键重试（同 clientReq
-                // upsert 幂等）。失败时不删旧 server key——条目
-                // 没落盘，服务端副本可能是唯一可读来源。
-                guard BearyGuestPublishPolicy.shouldSucceedLocalPublish(upsertSucceeded: upserted) else {
+                let entry = BearyClockClamp.entry(built.entry)
+                let entryId = snapshot.clientReq
+                let receipt = BearyPublishReceipt(entryId: entryId, clientReq: snapshot.clientReq,
+                    accountId: diskAccountId, draftFingerprint: runningJob.draftFingerprint, expectedEntry: entry)
+                let validAccount = snapshot.originAccountId.map { BearyAPI.shared.authAccountId == $0 } ?? true
+                let safeToCreate = validAccount
+                    && BearyEntrySyncStore.localPublicationIdIsUnused(accountId: diskAccountId, entryId: entryId)
+                    && BearyTrashSyncStore.completeExportItems(accountId: diskAccountId).map { items in
+                        !items.contains(where: { $0.id == entryId })
+                    } == true
+                    && BearyTombstoneStore.publicationTombstonesAreClear(
+                        entryIds: [entryId], accountId: diskAccountId, allowRestored: false)
+                // Persist the exact receipt before upsert, not after yielding to main.
+                // A retry after the write uses only sidecars of this version. An old
+                // unreceipted primary, or a missing primary with a receipt, is ambiguous.
+                guard let draftId = snapshot.draftId,
+                      receipt.permitsInitialLocalWrite(accountId: diskAccountId, clientReq: snapshot.clientReq,
+                        draftFingerprint: runningJob.draftFingerprint, entry: entry, existingRemainderIsClear: safeToCreate),
+                      BearyDraftStore.commitLocalPublicationIntent(draftId: draftId, receipt: receipt,
+                        forAccount: diskAccountId, writePrimary: {
+                            BearyEntrySyncStore.upsertEntry(accountId: diskAccountId, entry: entry)
+                        }) else {
                     DispatchQueue.main.async {
                         self.fail(runningJob, message: NSLocalizedString("publish.failed_retry", comment: ""))
                     }
@@ -1760,7 +1877,7 @@ extension BearyPublishCenter {
                     BearyAPI.shared.deleteImages(keys: built.keysToDelete, entryId: nil) { _ in }
                 }
                 DispatchQueue.main.async {
-                    self.succeed(runningJob, entryId: built.entry.id ?? snapshot.clientReq)
+                    self.succeed(runningJob, entryId: entryId, retryReceipt: receipt)
                 }
             }
         }

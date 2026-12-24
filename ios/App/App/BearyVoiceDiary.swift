@@ -137,6 +137,53 @@ enum BearyVoiceStore {
         }
     }
 
+    static func copyForCommit(voiceId: String, fileExtension: String, toEntryId entryId: String, accountId: Int?) -> Bool {
+        guard let source = fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId),
+              let target = fileURL(forVoiceId: sanitizedId(entryId), fileExtension: fileExtension, accountId: accountId),
+              FileManager.default.fileExists(atPath: source.path),
+              let hash = BearyDiaryAttachmentStore.fileHash(at: source) else { return false }
+        if source == target || BearyDiaryAttachmentStore.fileHash(at: target) == hash { return true }
+        let temp = target.deletingLastPathComponent().appendingPathComponent(".commit-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        do {
+            try FileManager.default.copyItem(at: source, to: temp)
+            guard BearyDiaryAttachmentStore.fileHash(at: temp) == hash else { return false }
+            try FileManager.replaceItemOrMove(at: temp, to: target)
+            return true
+        } catch { return false }
+    }
+
+    static func permitsPublicationRetry(voice: BearyDraftVoiceItem?, entryId: String, accountId: Int?) -> Bool {
+        guard let dir = directory(forAccount: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return false }
+        let stem = sanitizedId(entryId)
+        let targets = names.filter {
+            $0.hasPrefix(stem + ".") && supportedExtensions.contains(($0 as NSString).pathExtension.lowercased())
+        }
+        guard let voice else { return targets.isEmpty }
+        guard BearyTranscriptStore.permitsPublicationRetry(voiceId: voice.voiceId, toEntryId: entryId, accountId: accountId) else { return false }
+        if targets.isEmpty { return true }
+        guard targets.count == 1, targets[0] == stem + "." + voice.fileExtension,
+              let source = fileURL(forVoiceId: voice.voiceId, fileExtension: voice.fileExtension, accountId: accountId),
+              let hash = BearyDiaryAttachmentStore.fileHash(at: source) else { return false }
+        return BearyDiaryAttachmentStore.fileHash(at: dir.appendingPathComponent(targets[0])) == hash
+    }
+
+    static func deleteCommittedDraftSourceIfUnreferenced(_ voice: BearyDraftVoiceItem, entryId: String, accountId: Int) {
+        let sourceId = voice.voiceId
+        guard UUID(uuidString: sourceId) != nil, sourceId != sanitizedId(entryId),
+              let drafts = BearyDraftStore.completeExportDrafts(forAccount: accountId),
+              !drafts.contains(where: { $0.voice?.voiceId == sourceId }),
+              let entries = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [sourceId, sourceId.lowercased(), sourceId.uppercased()]),
+              entries.isEmpty,
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              !trash.contains(where: { sanitizedId($0.id) == sourceId }),
+              permitsPublicationRetry(voice: voice, entryId: entryId, accountId: accountId),
+              audioURL(forEntryId: entryId, accountId: accountId) != nil else { return }
+        deleteVoiceId(sourceId, accountId: accountId)
+        BearyTranscriptStore.delete(forKey: sourceId, accountId: accountId)
+    }
+
     /// 删已发布篇的录音（编辑态移除后 PUT 成功时调）。
     static func deleteVoice(forEntryId entryId: String, accountId: Int?) {
         guard let url = audioURL(forEntryId: entryId, accountId: accountId) else { return }

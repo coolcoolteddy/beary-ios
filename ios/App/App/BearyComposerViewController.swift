@@ -963,6 +963,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
                                     fileExtension: $0.fileExtension)
             },
+            bookId: selectedBookId,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: videoItem?.duration,

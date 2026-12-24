@@ -530,6 +530,42 @@ enum BearyEntrySyncStore {
         return found
     }
 
+    /// Receipt completion must not act on a display-only or backup copy.
+    static func strictReceiptEntries(accountId: Int, matching ids: Set<String>) -> [Entry]? {
+        guard let dir = accountDir(accountId: accountId) else { return nil }
+        return strictReceiptEntries(in: dir, matching: ids, allowMissing: false)
+    }
+
+    /// The deterministic id must not exist in either primary or backup. A
+    /// missing directory is empty only on a conclusive no-such-file error;
+    /// an unreadable day/directory is not proof of absence.
+    static func localPublicationIdIsUnused(accountId: Int, entryId: String) -> Bool {
+        guard !entryId.isEmpty,
+              let dir = accountDir(accountId: accountId),
+              let backup = backupDir(accountId: accountId),
+              let current = strictReceiptEntries(in: dir, matching: [entryId], allowMissing: true),
+              let previous = strictReceiptEntries(in: backup, matching: [entryId], allowMissing: true)
+        else { return false }
+        return current.isEmpty && previous.isEmpty
+    }
+
+    private static func strictReceiptEntries(in dir: URL, matching ids: Set<String>, allowMissing: Bool) -> [Entry]? {
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        } catch let error as NSError where allowMissing && error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        } catch { return nil }
+        var matches: [Entry] = []
+        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let entries = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+            matches.append(contentsOf: entries.filter { $0.id.map { ids.contains($0) } == true })
+        }
+        return matches
+    }
+
     /// 部分归档快照（离线搜索部分态）：逐日解码，只取可读日——活盘损坏时
     /// .bak 回落仍算可读，仍不可恢复的坏日跳过，不参与计数、不进索引。
     /// 与 loadAllEntries 的区别：不复用「总数对不上即整体 nil」的口径——

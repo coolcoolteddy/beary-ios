@@ -486,6 +486,7 @@ final class BearyDraftSync {
             }
         out.attachments = mergedAttachments.nilIfEmpty
         out.deviceOnly = local.deviceOnly
+        out.committedReceipt = remote.clientReq == local.clientReq ? local.committedReceipt : nil
         return out.quoteReferenceOnly
     }
 

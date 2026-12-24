@@ -1175,6 +1175,24 @@ enum BearyTombstoneStore {
             .filter { Self.kind(of: $0.value) == kind }.keys)
     }
 
+    /// Publication is not permitted to infer absence from a corrupt or
+    /// backup-only tombstone table. Do not heal or mutate it on this path.
+    static func publicationTombstonesAreClear(entryIds: Set<String>, accountId: Int,
+                                             allowRestored: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let storeKey = key(accountId: accountId)
+        let defaults = UserDefaults.standard
+        guard let value = defaults.object(forKey: storeKey) else {
+            return defaults.object(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)) == nil
+        }
+        guard let records = value as? [String: String] else { return false }
+        return entryIds.allSatisfy { id in
+            guard let value = records[id] else { return true }
+            return allowRestored && kind(of: value) == .restore
+        }
+    }
+
     static func records(accountId: Int) -> [String: Kind] {
         lock.lock()
         defer { lock.unlock() }

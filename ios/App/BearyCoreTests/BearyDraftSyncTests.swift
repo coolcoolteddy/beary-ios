@@ -482,6 +482,118 @@ final class BearyDraftSyncTests: XCTestCase {
             [hash, liveHash, voiceHash])
     }
 
+    func testCommittedReceiptRejectsMissingTrashedNewerAndChangedDraft() throws {
+        var draft = makeDraft(id: "receipt", content: "body", updatedAt: 100)
+        var primary = Entry()
+        primary.id = "entry"
+        primary.content = "body"
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let fingerprint = try XCTUnwrap(draft.publicationFingerprint)
+        let receipt = BearyPublishReceipt(entryId: "entry", clientReq: draft.clientReq, accountId: 1,
+                                          draftFingerprint: fingerprint, expectedEntry: primary)
+        func canRetry(_ current: Entry?, account: Int = 1, trashed: Bool = false, purged: Bool = false) -> Bool {
+            receipt.permitsSidecarRetry(accountId: account, clientReq: draft.clientReq,
+                draftFingerprint: draft.publicationFingerprint, current: current, resolvedId: "entry",
+                trashed: trashed, purged: purged)
+        }
+        XCTAssertTrue(canRetry(primary))
+        XCTAssertFalse(canRetry(nil))
+        XCTAssertFalse(canRetry(primary, trashed: true))
+        XCTAssertFalse(canRetry(primary, purged: true))
+        XCTAssertFalse(canRetry(primary, account: 2))
+        var newer = primary
+        newer.content = "manual edit"
+        newer.updatedAt = 2000
+        XCTAssertFalse(canRetry(newer))
+        newer = primary
+        newer.faceLocked = 1
+        XCTAssertFalse(canRetry(newer))
+        draft.updatedAt = 300
+        draft.lastPublishFailure = "retry"
+        XCTAssertTrue(canRetry(primary))
+        draft.content = "new recovery text"
+        XCTAssertFalse(canRetry(primary))
+    }
+
+    func testLocalPublicationIntentPrecedesPrimaryAndCannotReplayAfterKill() throws {
+        let draft = makeDraft(id: "local-intent", content: "synthetic draft", updatedAt: 100)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        var primary = Entry()
+        primary.id = draft.clientReq
+        primary.content = draft.content
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let receipt = BearyPublishReceipt(entryId: draft.clientReq, clientReq: draft.clientReq,
+            accountId: testAccountId, draftFingerprint: draft.publicationFingerprint, expectedEntry: primary)
+        XCTAssertTrue(receipt.permitsInitialLocalWrite(accountId: testAccountId, clientReq: draft.clientReq,
+            draftFingerprint: draft.publicationFingerprint, entry: primary, existingRemainderIsClear: true))
+        var wrotePrimary = false
+        XCTAssertTrue(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: {
+                // Read actual bytes during the primary callback: a kill after
+                // this point has enough durable proof for receipt-only recovery.
+                // The callback already holds the store lock; do not reenter
+                // the complete-export API, which acquires the same lock.
+                guard let url = BearyDraftStore.fileURL(for: self.testAccountId, createDirectory: false),
+                      let data = try? Data(contentsOf: url),
+                      let persisted = BearyStoreSchema.decodeArrayForCompleteExport(
+                        BearyDraft.self, from: data, decoder: JSONDecoder()) else {
+                    XCTFail("durable intent missing")
+                    return false
+                }
+                XCTAssertEqual(persisted.first?.committedReceipt, receipt)
+                wrotePrimary = true
+                return true
+            }))
+        XCTAssertTrue(wrotePrimary)
+        let restored = try XCTUnwrap(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.committedReceipt)
+        func canRetry(_ current: Entry?, trashed: Bool = false, purged: Bool = false) -> Bool {
+            restored.permitsSidecarRetry(accountId: testAccountId, clientReq: draft.clientReq,
+                draftFingerprint: draft.publicationFingerprint, current: current, resolvedId: draft.clientReq,
+                trashed: trashed, purged: purged)
+        }
+        XCTAssertTrue(canRetry(primary))
+        XCTAssertFalse(canRetry(nil))
+        XCTAssertFalse(canRetry(primary, trashed: true))
+        XCTAssertFalse(canRetry(primary, purged: true))
+        var edited = primary
+        edited.content = "changed primary"
+        XCTAssertFalse(canRetry(edited))
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: restored,
+            forAccount: testAccountId, writePrimary: { XCTFail("must not replay primary"); return true }))
+    }
+
+    func testLocalPublicationIntentMissingOrUncertainPrimaryFailsClosed() throws {
+        let draft = makeDraft(id: "intent-before-write", content: "preserved", updatedAt: 100)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        var primary = Entry()
+        primary.id = draft.clientReq
+        primary.content = draft.content
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let receipt = BearyPublishReceipt(entryId: draft.clientReq, clientReq: draft.clientReq,
+            accountId: testAccountId, draftFingerprint: draft.publicationFingerprint, expectedEntry: primary)
+        XCTAssertFalse(receipt.permitsInitialLocalWrite(accountId: testAccountId, clientReq: draft.clientReq,
+            draftFingerprint: draft.publicationFingerprint, entry: primary, existingRemainderIsClear: false))
+        var edited = draft
+        edited.content = "new draft"
+        XCTAssertTrue(BearyDraftStore.saveAll([edited], forAccount: testAccountId))
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { XCTFail("changed draft"); return true }))
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        // Simulate failure after the receipt is durable but before the primary write.
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { false }))
+        let recovered = try XCTUnwrap(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first)
+        XCTAssertEqual(recovered.content, draft.content)
+        XCTAssertEqual(recovered.committedReceipt, receipt)
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { XCTFail("uncertain publication"); return true }))
+    }
+
     func testLegacyQuoteNeverRelayedOrIncludedInDraftMedia() throws {
         let ownHash = String(repeating: "a", count: 64)
         let sourceHash = String(repeating: "b", count: 64)

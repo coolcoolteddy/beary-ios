@@ -156,3 +156,15 @@ enum BearyGuestPublishPolicy {
         upsertSucceeded
     }
 }
+
+
+/// Acknowledge only the primary write and every required sidecar.
+enum BearyCommitCompletion {
+    static func run(primary: () -> Bool, sidecars: [() -> Bool]) -> Bool {
+        guard primary() else { return false }
+        for step in sidecars {
+            guard step() else { return false }
+        }
+        return true
+    }
+}

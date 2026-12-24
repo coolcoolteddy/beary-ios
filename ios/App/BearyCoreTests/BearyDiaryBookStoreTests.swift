@@ -39,6 +39,22 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         }
     }
 
+    func testInboxAssignmentRetriesAndPreservesLaterManualChoice() throws {
+        let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Inbox", coverTheme: "china"))
+        let id = UUID().uuidString
+        let file = try XCTUnwrap(BearyDiaryBookStore.fileURL(accountId: testAccountId))
+        let original = try Data(contentsOf: file)
+        try Data("{\"schemaVersion\":999}".utf8).write(to: file)
+        XCTAssertFalse(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
+        try original.write(to: file)
+        XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
+        XCTAssertEqual(BearyDiaryBookStore.bookId(forEntryId: id, accountId: testAccountId), book.id)
+        XCTAssertTrue(BearyDiaryBookStore.assign(accountId: testAccountId, entryId: id, bookId: nil))
+        XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: id, bookId: book.id, bookName: nil))
+        XCTAssertNil(BearyDiaryBookStore.bookId(forEntryId: id, accountId: testAccountId))
+        XCTAssertTrue(BearyDiaryBookStore.completeInboxAssignment(accountId: testAccountId, entryId: "missing", bookId: "missing", bookName: nil))
+    }
+
     // MARK: - 建本／改名
 
     func testCreateBookRoundTrip() throws {

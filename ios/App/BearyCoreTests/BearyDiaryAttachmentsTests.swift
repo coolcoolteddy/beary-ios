@@ -197,6 +197,30 @@ final class BearyDiaryAttachmentsTests: XCTestCase {
         XCTAssertEqual(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).count, 1)
     }
 
+    func testAttachmentCommitFailureKeepsRecoveryBytesAndRetryIsIdempotent() throws {
+        let entryId = "commit-" + UUID().uuidString
+        let name = UUID().uuidString + ".pdf"
+        let item = BearyDiaryAttachment(id: UUID().uuidString, fileName: "report.pdf",
+                                        storedName: name, size: 4, mimeType: "application/pdf")
+        let draft = try XCTUnwrap(BearyDiaryAttachmentStore.draftFileURL(for: item, accountId: -1))
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: entryId, accountId: -1))
+        let meta = try XCTUnwrap(BearyDiaryAttachmentStore.entryMetaURL(entryId: entryId, accountId: -1))
+        defer {
+            try? FileManager.default.removeItem(at: draft)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try Data("test".utf8).write(to: draft)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("{\"schemaVersion\":999,\"items\":[]}".utf8).write(to: meta)
+        XCTAssertFalse(BearyDiaryAttachmentStore.adoptDraftAttachments([item], entryId: entryId, accountId: -1).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: draft.path))
+        try FileManager.default.removeItem(at: meta)
+        XCTAssertTrue(BearyDiaryAttachmentStore.adoptDraftAttachments([item], entryId: entryId, accountId: -1).isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: draft.path))
+        XCTAssertTrue(BearyDiaryAttachmentStore.adoptDraftAttachments([item], entryId: entryId, accountId: -1).isEmpty)
+        XCTAssertEqual(BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: -1).map(\.id), [item.id])
+    }
+
     func testDeleteAllAttachmentsStillWorksWithGoodMeta() throws {
         let entryId = "delete-all-" + UUID().uuidString
         defer { BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: entryId, accountId: -1) }

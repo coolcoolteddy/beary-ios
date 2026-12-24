@@ -91,6 +91,9 @@ extension BearyComposerViewController {
             },
             voiceRemoved: editVoiceRemoved,
             attachments: attachmentItems,
+            attachmentOriginals: originalAttachments,
+            bookSelectionChanged: bookSelectionChanged,
+            bookId: selectedBookId,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -205,6 +208,8 @@ extension BearyComposerViewController {
         if let voice = checkpoint.voice,
            voice.voiceId != BearyVoiceStore.sanitizedId(entry.id ?? "") { return true }
         if let attachments = checkpoint.attachments, attachments != originalAttachments { return true }
+        if let before = checkpoint.attachmentOriginals, let after = checkpoint.attachments, before != after { return true }
+        if checkpoint.bookSelectionChanged == true { return true }
         return false
     }
 
@@ -304,7 +309,12 @@ extension BearyComposerViewController {
             editVoiceRemoved = false
             restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
         }
+        if checkpoint.bookSelectionChanged == true {
+            selectedBookId = checkpoint.bookId
+            bookSelectionChanged = true
+        }
         if let attachments = checkpoint.attachments {
+            if let before = checkpoint.attachmentOriginals { originalAttachments = before }
             attachmentItems = attachments
             refreshAttachmentRow()
         }
@@ -966,11 +976,6 @@ extension BearyComposerViewController {
         // 编辑器退出后析构，发布中心仍能经闭包值调容器接线。
         // 日记本：发布成功后按选本落本地映射（只写本地，不动服务端与 Entry）；
         // 包一层只取选本 id 与快照账号，不持有编辑器本身；未选本不写映射。
-        let publishBookId = selectedBookId
-        let publishAccountId = snapshot.accountId ?? SessionManager.shared.currentUser?.id ?? -1
-        // 语音：发布成功后录音文件改名 entryId（只写本地，不动服务端与 Entry）；
-        // 包一层只取录音 id 与快照账号，不持有编辑器本身。
-        let publishVoiceId = voiceItem?.voiceId
         let publishSong = selectedSong
         let original = onPublished
         let wrappedOnPublished: ((String, UUID) -> Void)? = { entryId, token in
@@ -978,13 +983,6 @@ extension BearyComposerViewController {
                 BearySongStore.set(publishSong, entryId: entryId)
             }
             guard let original else { return }
-            if let bookId = publishBookId {
-                _ = BearyDiaryBookStore.assign(accountId: publishAccountId, entryId: entryId, bookId: bookId)
-            }
-            if let voiceId = publishVoiceId {
-                BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
-                BearyTranscriptStore.adopt(voiceId: voiceId, toEntryId: entryId, accountId: publishAccountId)
-            }
             original(entryId, token)
         }
         let job = BearyPublishJob(
@@ -1099,38 +1097,46 @@ extension BearyComposerViewController {
         // 已随 isPublishing 冻结，快照后条目不再变。
         let mediaSnapshot = makeEditMediaSnapshot()
         let gifKeys = referencedGifKeys()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else { return }
-            let assembled = Self.assembleEditMedia(
-                snapshot: mediaSnapshot,
-                gifKeys: gifKeys,
-                accountId: requestOriginAccountId,
-                includePendingMedia: pendingLocal)
-            DispatchQueue.main.async {
-                guard self.editSaveGeneration == generation else { return }
-                guard let assembled = assembled else {
-                    self.failEditSave()
-                    return
-                }
-                // 选路只定一次：只留本机／游客不选（不为本地
-                // 保存起 LAN 监听等副作用），其余 WebDAV>
-                // iCloud>LAN（与发布中心同口径）。
-                let transport = BearyGuestPublishPolicy.shouldUploadEditMedia(
-                    deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
-                    ? BearyPublishCenter.selectTransport(accountId: requestOriginAccountId).transport
-                    : nil
-                self.uploadEditMedia(assembled.uploads, transport: transport) { [weak self] in
-                    guard let self = self, self.editSaveGeneration == generation else { return }
-                    self.commitEditSave(
-                        entryId: entryId, trimmed: trimmed,
-                        assembled: assembled,
-                        bucketAccountId: bucketAccountId,
-                        requestOriginAccountId: requestOriginAccountId,
-                        deviceOnly: deviceOnly, guestLocal: guestLocal,
-                        generation: generation)
+        saveEditCheckpointNow { [weak self] saved in
+            guard let self, self.editSaveGeneration == generation else { return }
+            guard saved else {
+                self.failEditSave()
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let self = self else { return }
+                let assembled = Self.assembleEditMedia(
+                    snapshot: mediaSnapshot,
+                    gifKeys: gifKeys,
+                    accountId: requestOriginAccountId,
+                    includePendingMedia: pendingLocal)
+                DispatchQueue.main.async {
+                    guard self.editSaveGeneration == generation else { return }
+                    guard let assembled = assembled else {
+                        self.failEditSave()
+                        return
+                    }
+                    // 选路只定一次：只留本机／游客不选（不为本地
+                    // 保存起 LAN 监听等副作用），其余 WebDAV>
+                    // iCloud>LAN（与发布中心同口径）。
+                    let transport = BearyGuestPublishPolicy.shouldUploadEditMedia(
+                        deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
+                        ? BearyPublishCenter.selectTransport(accountId: requestOriginAccountId).transport
+                        : nil
+                    self.uploadEditMedia(assembled.uploads, transport: transport) { [weak self] in
+                        guard let self = self, self.editSaveGeneration == generation else { return }
+                        self.commitEditSave(
+                            entryId: entryId, trimmed: trimmed,
+                            assembled: assembled,
+                            bucketAccountId: bucketAccountId,
+                            requestOriginAccountId: requestOriginAccountId,
+                            deviceOnly: deviceOnly, guestLocal: guestLocal,
+                            generation: generation)
+                    }
                 }
             }
         }
+
     }
 
     /// 编辑保存失败收尾：解冻、提示、检查点立即落盘保留，
@@ -1287,6 +1293,9 @@ extension BearyComposerViewController {
                 updated.voiceKey = voiceHash
                 updated.voiceDuration = voiceItem.duration
                 updated.voiceFileExtension = voiceItem.fileExtension
+            } else {
+                failEditSave()
+                return
             }
         } else {
             updated.voiceKey = nil
@@ -1325,14 +1334,39 @@ extension BearyComposerViewController {
             self.failEditSave()
         }
         let dateMoved = selectedDiaryDate != nil
+        let writeBook = bookSelectionChanged
+        let bookId = selectedBookId
+        let currentAttachments = attachmentItems
+        let beforeAttachments = originalAttachments
+        let voice = voiceItem.map {
+            BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension)
+        }
+        let removeVoice = editVoiceRemoved
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
-            let ok = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+            let complete = BearyCommitCompletion.run(primary: {
+                BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+            }, sidecars: [
+                { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
+                { BearyDiaryAttachmentStore.commitEditAttachments(current: currentAttachments, original: beforeAttachments, entryId: entryId, accountId: bucketAccountId).isEmpty },
+                {
+                    if let voice {
+                        return BearyVoiceStore.copyForCommit(voiceId: voice.voiceId, fileExtension: voice.fileExtension, toEntryId: entryId, accountId: bucketAccountId)
+                            && BearyTranscriptStore.copyForCommit(voiceId: voice.voiceId, toEntryId: entryId, accountId: bucketAccountId)
+                    }
+                    guard removeVoice else { return true }
+                    BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: bucketAccountId)
+                    BearyTranscriptStore.delete(forKey: entryId, accountId: bucketAccountId)
+                    return BearyVoiceStore.audioURL(forEntryId: entryId, accountId: bucketAccountId) == nil
+                        && BearyTranscriptStore.existingSidecarURL(forKey: entryId, accountId: bucketAccountId) == nil
+                }
+            ])
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
-                guard ok else {
+                guard complete else {
                     self.failEditSave()
                     return
                 }
+                let voiceSource = self.finishCommittedVoiceEdit(entryId: entryId)
                 self.isPublishing = false
                 self.updatePublishState()
                 // 本地快照生成（本地化批3 C）：编辑落盘成功后把
@@ -1348,14 +1382,17 @@ extension BearyComposerViewController {
                 self.deleteEditLocalFiles()
                 // 归属改选落盘：只在用户亲手改过时 assign（含 nil 解绑），
                 // 没改过不重打时间戳；assign 自带同步记账。
-                if self.bookSelectionChanged {
-                    _ = BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: self.selectedBookId)
-                    self.bookSelectionChanged = false
-                }
-                self.commitVoiceEdit(entryId: entryId)
-                self.commitEditAttachments()
+                self.bookSelectionChanged = false
+                self.finishCommittedEditAttachments()
                 self.commitPendingRemoval()
-                BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: requestOriginAccountId)
+                BearyDraftStore.ioQueue.async {
+                    guard BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: requestOriginAccountId),
+                          let voiceSource else { return }
+                    _ = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: bucketAccountId) {
+                        BearyVoiceStore.deleteCommittedDraftSourceIfUnreferenced(voiceSource, entryId: entryId, accountId: bucketAccountId)
+                        return true
+                    }
+                }
                 self.editingEntry = updated
                 self.editBaselineUpdatedAt = updated.updatedAt
                 // 日期改选已落盘：清改选值（原篇日期即新日期，

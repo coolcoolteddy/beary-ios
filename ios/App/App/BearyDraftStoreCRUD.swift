@@ -36,6 +36,10 @@ extension BearyDraftStore {
         guard case .success(let all) = loadAllResult(forAccount: accountId) else {
             return false
         }
+        var draft = draft
+        if let prior = all.first(where: { $0.draftId == draft.draftId && $0.clientReq == draft.clientReq }) {
+            draft.committedReceipt = draft.committedReceipt ?? prior.committedReceipt
+        }
         var kept: [BearyDraft] = []
         for existing in all where existing.draftId != draft.draftId {
             kept.append(existing)
@@ -47,6 +51,40 @@ extension BearyDraftStore {
             BearyDraftSync.shared.noteLocalSave(draftId: draft.draftId, accountId: accountId)
         }
         return ok
+    }
+
+    static func recordCommittedEntry(draftId: String, receipt: BearyPublishReceipt, forAccount accountId: Int?) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard case .success(var all) = loadAllResult(forAccount: accountId),
+              let index = all.firstIndex(where: { $0.draftId == draftId && $0.clientReq == receipt.clientReq }) else { return false }
+        if let existing = all[index].committedReceipt { return existing == receipt }
+        all[index].committedReceipt = receipt
+        return saveAll(all, forAccount: accountId)
+    }
+
+    /// Reserve the exact local primary before its first write. Existing receipt
+    /// (including a crash before primary) is never a license to execute writePrimary.
+    /// Caller owns the diary disk serialization boundary; hold the draft lock until
+    /// the primary callback returns so its fingerprint cannot be replaced meanwhile.
+    static func commitLocalPublicationIntent(draftId: String, receipt: BearyPublishReceipt,
+        forAccount accountId: Int, writePrimary: () -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard receipt.accountId == accountId,
+              receipt.entryId == receipt.clientReq,
+              receipt.primaryFingerprint != nil,
+              receipt.createdAt != nil, receipt.updatedAt != nil,
+              let fingerprint = receipt.draftFingerprint,
+              case .success(var all) = loadAllResult(forAccount: accountId),
+              let index = all.firstIndex(where: { $0.draftId == draftId && $0.clientReq == receipt.clientReq }),
+              all[index].committedReceipt == nil,
+              all[index].publicationFingerprint == fingerprint else { return false }
+        all[index].committedReceipt = receipt
+        guard saveAll(all, forAccount: accountId) else { return false }
+        // Missing primary after this point can mean a crash, deletion or lost data.
+        // Keep the intent and original draft on failure, never clear and replay it.
+        return writePrimary()
     }
 
     /// 只删一篇：其余篇不受影响；删到空时直接删 v3 文件，不留空数组文件。
@@ -63,11 +101,14 @@ extension BearyDraftStore {
     /// 失败语义不变：库损坏/写盘失败返回 false，reporting 变体原样回传，调用方
     /// 按失败处理（卡片恢复 + toast），不静默丢数据。
     @discardableResult
-    static func delete(draftId: String, forAccount accountId: Int?) -> Bool {
+    static func delete(draftId: String, forAccount accountId: Int?, matchingFingerprint: String? = nil) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard case .success(let all) = loadAllResult(forAccount: accountId) else {
             return false
+        }
+        if let matchingFingerprint {
+            guard all.first(where: { $0.draftId == draftId })?.publicationFingerprint == matchingFingerprint else { return false }
         }
         // 草稿同步：只对库里真有的一篇记删除（库里没有=没删到东西，不推墓碑，
         // 否则会误删其他设备上的同名草稿）。
