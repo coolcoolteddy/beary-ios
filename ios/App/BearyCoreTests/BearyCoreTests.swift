@@ -1790,3 +1790,83 @@ final class BearyAdaptiveRowHeightTests: XCTestCase {
         XCTAssertEqual(CGFloat(min(1, 6)) * accessibilityHeight, 121)
     }
 }
+
+final class BearyResourceWriteSinkTests: XCTestCase {
+    private func tempFile() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    }
+
+    func testCompleteStreamRequiresExactBytesAndSettlesOnce() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sink = try XCTUnwrap(BearyResourceWriteSink(url: url, maxBytes: nil))
+        sink.append(Data([1, 2]))
+        sink.append(Data([3]))
+        guard case .data(let data)? = sink.finish(resourceSucceeded: true) else {
+            return XCTFail("verified complete stream expected")
+        }
+        XCTAssertEqual(data, Data([1, 2, 3]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertNil(sink.finish(resourceSucceeded: true))
+    }
+
+    func testWriteFailureBeforeRequestRegistrationCancelsOnce() throws {
+        let url = tempFile()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let sink = try XCTUnwrap(BearyResourceWriteSink(url: url, maxBytes: nil,
+            writeChunk: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }))
+        var cancellations = 0
+        sink.append(Data([1, 2]))
+        sink.setCancellation { cancellations += 1 }
+        sink.setCancellation { cancellations += 1 }
+        sink.append(Data([3]))
+        XCTAssertEqual(cancellations, 1)
+        guard case .readFailed? = sink.finish(resourceSucceeded: true) else {
+            return XCTFail("failed write must not publish bytes")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testShortWriteAndCloseFailureNeverReturnPartialData() throws {
+        let shortURL = tempFile()
+        let closeURL = tempFile()
+        defer { try? FileManager.default.removeItem(at: shortURL); try? FileManager.default.removeItem(at: closeURL) }
+        let short = try XCTUnwrap(BearyResourceWriteSink(url: shortURL, maxBytes: nil,
+            writeChunk: { handle, chunk in try handle.write(contentsOf: Data(chunk.prefix(1))) }))
+        short.append(Data([1, 2, 3]))
+        guard case .readFailed? = short.finish(resourceSucceeded: true) else {
+            return XCTFail("short write must fail even if the resource reported success")
+        }
+        let close = try XCTUnwrap(BearyResourceWriteSink(url: closeURL, maxBytes: nil,
+            closeHandle: { _ in throw CocoaError(.fileWriteUnknown) }))
+        close.append(Data([1]))
+        guard case .readFailed? = close.finish(resourceSucceeded: true) else {
+            return XCTFail("failed close must not publish bytes")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shortURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: closeURL.path))
+    }
+
+    func testLimitBeforeWriteAndPhotoKitErrorDiscardTemp() throws {
+        let limitedURL = tempFile()
+        let failedURL = tempFile()
+        defer { try? FileManager.default.removeItem(at: limitedURL); try? FileManager.default.removeItem(at: failedURL) }
+        let limited = try XCTUnwrap(BearyResourceWriteSink(url: limitedURL, maxBytes: 2))
+        var cancellations = 0
+        limited.setCancellation { cancellations += 1 }
+        limited.append(Data([1, 2]))
+        limited.append(Data([3]))
+        XCTAssertEqual(FileManager.default.fileSize(at: limitedURL), 2)
+        XCTAssertEqual(cancellations, 1)
+        guard case .oversize? = limited.finish(resourceSucceeded: false) else {
+            return XCTFail("limit must preserve oversize reason after cancellation")
+        }
+        let failed = try XCTUnwrap(BearyResourceWriteSink(url: failedURL, maxBytes: nil))
+        failed.append(Data([1, 2]))
+        guard case .readFailed? = failed.finish(resourceSucceeded: false) else {
+            return XCTFail("resource error must not publish bytes")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: limitedURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failedURL.path))
+    }
+}

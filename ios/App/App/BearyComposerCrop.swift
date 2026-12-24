@@ -511,44 +511,21 @@ extension BearyComposerViewController {
                         }
                         return
                     }
-                    // R22 #9：实况视频流式写临时文件 + 提前截断——dataReceivedHandler
-                    // 每收到一块就追加写盘、只记字节数，整段视频不再常驻内存；
-                    // 累计超 10MB 立即取消资源请求，不等读完；临时文件只活到本次
-                    // 读取结束，各出口都删。10MB 上限本身不动（仍是上传接受上限）。
-                    let videoTempURL = BearyPaths.temporary.appendingPathComponent("beary-live-\(UUID().uuidString).mov")
-                    guard FileManager.default.createFile(atPath: videoTempURL.path, contents: nil),
-                          let videoHandle = try? FileHandle(forWritingTo: videoTempURL) else {
-                        DispatchQueue.main.async {
-                            guard let self = self, let item = item else { return }
-                            self.removeImageItem(item)
-                            self.showToast(message: NSLocalizedString("composer.livephoto.read_failed_not_added", comment: ""))
+                    // Live video uses the same throwing/verified temporary
+                    // stream as the original still. The 10MB limit and GPS
+                    // removal remain unchanged; failure never adds a static fallback.
+                    self?.readAssetResource(videoResource, maxBytes: BearyLivePhoto.maxVideoBytes) { [weak self, weak item] outcome in
+                        let rawVideoData: Data?
+                        let videoOverLimit: Bool
+                        let videoReadFailed: Bool
+                        switch outcome {
+                        case .data(let data):
+                            rawVideoData = data; videoOverLimit = false; videoReadFailed = false
+                        case .oversize:
+                            rawVideoData = nil; videoOverLimit = true; videoReadFailed = false
+                        case .readFailed:
+                            rawVideoData = nil; videoOverLimit = false; videoReadFailed = true
                         }
-                        return
-                    }
-                    var videoBytes = 0
-                    var videoOverLimit = false
-                    var videoRequestID: PHAssetResourceDataRequestID = 0
-                    // iCloud 照片：默认 options 不允许联网，原图只在本地时才
-                    // 读得出；开了「优化储存空间」的实况会直接读失败、整张图被
-                    // 移除。显式允许联网（PHPicker 的 loadObject 本就自动下载，
-                    // 这里须手动开），失败口径与 toast 不变。
-                    let videoOptions = PHAssetResourceRequestOptions()
-                    videoOptions.isNetworkAccessAllowed = true
-                    videoRequestID = PHAssetResourceManager.default().requestData(for: videoResource, options: videoOptions, dataReceivedHandler: { chunk in
-                        guard !videoOverLimit else { return }
-                        videoHandle.write(chunk)
-                        videoBytes += chunk.count
-                        if videoBytes > BearyLivePhoto.maxVideoBytes {
-                            videoOverLimit = true
-                            try? FileManager.default.removeItem(at: videoTempURL)
-                            PHAssetResourceManager.default().cancelDataRequest(videoRequestID)
-                        }
-                    }, completionHandler: { [weak self, weak item] error in
-                        // 读盘在后台线程做（completionHandler 本就不在主线程）：
-                        // 先关句柄再读文件，超限/失败/读完都删临时文件。
-                        try? videoHandle.close()
-                        let rawVideoData: Data? = videoOverLimit ? nil : try? Data(contentsOf: videoTempURL)
-                        try? FileManager.default.removeItem(at: videoTempURL)
                         // R12C：上传前清掉 MOV 里的 GPS 位置元数据（见 BearyLivePhoto
                         // videoDataByStrippingLocation）：拍摄时定位会写进文件级
                         // QuickTime 元数据，原始字节原样上传会把经纬度存上服务端，
@@ -575,7 +552,7 @@ extension BearyComposerViewController {
                                 self.showToast(message: NSLocalizedString("composer.livephoto.oversize_not_added", comment: ""))
                                 return
                             }
-                            if error != nil || videoStripFailed {
+                            if videoReadFailed || videoStripFailed {
                                 self.removeImageItem(item)
                                 self.showToast(message: NSLocalizedString("composer.livephoto.read_failed_not_added", comment: ""))
                                 return
@@ -741,7 +718,7 @@ extension BearyComposerViewController {
                                 }
                             }
                         }
-                    })
+                    }
                 }
                 continue
             }
@@ -1315,23 +1292,34 @@ extension BearyComposerViewController {
     /// 恒为 false（保留签名兼容旧调用方）；取不到/读失败 data 为 nil。
     /// 临时文件只活到本次读取结束，各出口都删。
     func fetchOriginalResourceData(_ resource: PHAssetResource, completion: @escaping (Data?, Bool) -> Void) {
-        let tempURL = BearyPaths.temporary.appendingPathComponent("beary-original-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: tempURL.path, contents: nil),
-              let handle = try? FileHandle(forWritingTo: tempURL) else {
-            completion(nil, false)
+        readAssetResource(resource, maxBytes: nil) { outcome in
+            if case .data(let data) = outcome {
+                completion(data, false)
+            } else {
+                completion(nil, false)
+            }
+        }
+    }
+
+    /// Both Photos streams share one throwing writer and one success proof.
+    /// Only a Live Photo paired video uses a byte limit.
+    private func readAssetResource(_ resource: PHAssetResource, maxBytes: Int?,
+                                   completion: @escaping (BearyResourceWriteSink.Outcome) -> Void) {
+        let tempURL = BearyPaths.temporary.appendingPathComponent("beary-resource-\(UUID().uuidString)")
+        guard let sink = BearyResourceWriteSink(url: tempURL, maxBytes: maxBytes) else {
+            completion(.readFailed)
             return
         }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
-        PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
-            handle.write(chunk)
+        let manager = PHAssetResourceManager.default()
+        let requestID = manager.requestData(for: resource, options: options, dataReceivedHandler: { chunk in
+            sink.append(chunk)
         }, completionHandler: { error in
-            try? handle.close()
-            // 出错不回半截字节：回 nil 走回落。
-            let data: Data? = error == nil ? try? Data(contentsOf: tempURL) : nil
-            try? FileManager.default.removeItem(at: tempURL)
-            completion(data, false)
+            guard let outcome = sink.finish(resourceSucceeded: error == nil) else { return }
+            completion(outcome)
         })
+        sink.setCancellation { manager.cancelDataRequest(requestID) }
     }
 
     /// 按 PHPicker 的 NSItemProvider 取原图文件（不走 PHAsset、不需相册权限）。
