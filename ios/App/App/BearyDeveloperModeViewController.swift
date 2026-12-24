@@ -558,8 +558,15 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
                     BearyToast.show(in: self.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""))
                     return
                 }
-                BearyLocalNotifications.shared.testFire(kind: kind)
-                BearyToast.show(in: self.view, message: String(format: NSLocalizedString("devmode.test_notification_sent", comment: ""), kind.title))
+                BearyLocalNotifications.shared.testFire(kind: kind) { [weak self] accepted in
+                    DispatchQueue.main.async {
+                        guard let self, self.viewIfLoaded?.window != nil else { return }
+                        let message = accepted
+                            ? String(format: NSLocalizedString("devmode.test_notification_sent", comment: ""), kind.title)
+                            : BearyRepeatedCopy.operationFailedRetry
+                        BearyToast.show(in: self.view, message: message)
+                    }
+                }
             }
         }
     }
