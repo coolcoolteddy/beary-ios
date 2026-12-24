@@ -260,18 +260,10 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     private static let sendHelpText = NSLocalizedString("feedback.send_help", comment: "")
     private static let descriptionPlaceholder = NSLocalizedString("feedback.description_placeholder", comment: "")
 
-    /// 116 数据填入动效：状态文案变化时只淡入该 label 本身、徽标由
-    /// 隐藏变可见时只淡入徽标本身（alpha 0→1、0.18s，不动 transform／
-    /// 布局、不重建节点）；同值不赋值不重播；减动效或未进窗口时直设终值。
+    /// 状态文案变化只淡入文字；徽标的显隐、透明度和栈布局交给
+    /// BearyMotion 的单一状态机，重复渲染不重播。
     private func setStatusTextFaded(_ text: String) {
         BearyLabelFade.setText(text, on: statusLabel, duration: BearyMotion.micro)
-    }
-
-    private func showStatusBadgeFaded() {
-        let wasHidden = statusBadge.isHidden
-        BearyMotion.setHidden(false, on: statusBadge)
-        guard wasHidden else { statusBadge.alpha = 1; return }
-        BearyLabelFade.fadeIn(statusBadge, duration: BearyMotion.micro)
     }
 
     override func viewDidLoad() {
@@ -963,7 +955,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             if let urlValue = url {
                 self.replaceZipURL(urlValue, manifest: manifest)
                 self.setStatusTextFaded(NSLocalizedString("feedback.data_ready", comment: ""))
-                self.showStatusBadgeFaded()
+                BearyMotion.setHidden(false, on: self.statusBadge)
                 ready = true
             } else {
                 self.zipReady = false
