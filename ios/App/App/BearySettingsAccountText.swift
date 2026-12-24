@@ -13,15 +13,6 @@ enum BearyAccountText {
 
     /// 2026-11-21 日期完全本地化：走共享 helper，跟 App 语言；时区沿用
     /// 既有行为（原来没写时区，跟设备走）；中文输出与改前一致。
-    /// ISO 档仍只建一次复用（导出后台链用，见 isoString）。
-    private static let isoFormatter: DateFormatter = {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.timeZone = TimeZone(secondsFromGMT: 0)
-        fmt.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-        return fmt
-    }()
-
     static func dateString(ms: Int?) -> String {
         guard let value = ms, value > 0 else { return "–" }
         let date = Date(millisecondsSince1970: value)
@@ -34,12 +25,9 @@ enum BearyAccountText {
         return BearyLocalizedDate.yearMonthDayTimeString(from: date)
     }
 
-    /// 毫秒转 ISO（网页导出 toMs + toISOString 同口径：秒级值先 ×1000）。
+    /// Entry / Quote 已是毫秒契约，不能按时间戳大小猜单位。
     static func isoString(ms: Int?) -> String? {
-        guard let value = ms, value > 0 else { return nil }
-        let msValue = value < 1000000000000 ? value * 1000 : value
-        let date = Date(millisecondsSince1970: msValue)
-        return isoFormatter.string(from: date)
+        BearyFormatters.diaryISO8601String(milliseconds: ms)
     }
 
     /// 网页 loadSessions 同款设备名回退：服务端 device 为空时按 UA 推断。
