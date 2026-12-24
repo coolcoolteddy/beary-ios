@@ -116,6 +116,14 @@ final class BearyComposerPlaceholderLabel: UILabel {
     }
 }
 
+extension BearyComposerViewController: NSTextStorageDelegate {
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
+        indentationEdits.recordCharacters(in: editedRange)
+    }
+}
+
 extension BearyComposerViewController {
 
     // MARK: - 正文与字数
@@ -151,8 +159,18 @@ extension BearyComposerViewController {
         // 放 S10 高度早退前面（高度不变早退的那一拍也要跟位置）。
         refreshEditorGIFOverlays()
         // 首行缩进例外段逐段校正（组词中不动，防光标跳）。
-        if BearyEditorPrefs.firstLineIndent, textView.markedTextRange == nil {
-            BearyEditorPrefs.applyFirstLineIndent(textView.textStorage, font: effectiveBodyFont)
+        if BearyEditorPrefs.firstLineIndent {
+            if textView.markedTextRange != nil {
+                // The composition can replace several ranges before it
+                // commits. Preserve it untouched and correct once at commit.
+                indentationEdits.requireFullPass()
+            } else {
+                let font = effectiveBodyFont
+                let range = indentationEdits.consume(fontSize: font.pointSize)
+                BearyEditorPrefs.applyFirstLineIndent(textView.textStorage, font: font, editedRange: range)
+            }
+        } else {
+            indentationEdits.reset()
         }
         // 打 # 浮最近标签＋token 派生（2026-12-15 Li 定）。
         handleTagHashTextChange()
@@ -290,7 +308,7 @@ extension BearyComposerViewController {
                     styled.append(NSAttributedString(string: fullString.substring(with: range), attributes: newAttrs))
                 }
             }
-            textView.attributedText = styled
+            installFormattedBody(styled, font: font)
             textView.selectedRange = clampedSelection(savedRange, in: styled.length)
         }
         textView.font = font
@@ -298,6 +316,27 @@ extension BearyComposerViewController {
         textView.layoutIfNeeded()
         // 仅表情放大态换字号后附件重建过，GIF 覆盖层位置要重算。
         refreshEditorGIFOverlays()
+    }
+
+    /// Every detached body rebuild must establish the same full indentation
+    /// baseline before publication; NSTextStorage need not deliver a character
+    /// edit when paragraph styles alone have changed.
+    func installFormattedBody(_ styled: NSMutableAttributedString, font: UIFont) {
+        BearyEditorPrefs.applyFirstLineIndent(styled, font: font)
+        textView.attributedText = styled
+        indentationEdits.didFormatFull(fontSize: font.pointSize, enabled: BearyEditorPrefs.firstLineIndent)
+    }
+
+    /// Non-keyboard programmatic changes can bypass UITextViewDelegate.
+    /// Correct the actual storage without changing text or the selected range.
+    func refreshFullBodyIndentation() {
+        guard textView.markedTextRange == nil else {
+            indentationEdits.requireFullPass()
+            return
+        }
+        let font = effectiveBodyFont
+        BearyEditorPrefs.applyFirstLineIndent(textView.textStorage, font: font)
+        indentationEdits.didFormatFull(fontSize: font.pointSize, enabled: BearyEditorPrefs.firstLineIndent)
     }
 
     /// 正文回填统一入口：记号转回熊脸附件（与标题 setHeadlineText 同款中间层），
@@ -320,8 +359,7 @@ extension BearyComposerViewController {
         bodyEmojiOnlyEnlarged = BearyText.isEmojiOnlyBodyText(text)
         let font = effectiveBodyFont
         let styled = NSMutableAttributedString(attributedString: BearyText.inlineAttributedText(from: text, font: font, color: BearyColors.ink, paragraphStyle: bodyParagraphStyle(), dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames))
-        BearyEditorPrefs.applyFirstLineIndent(styled, font: font)
-        textView.attributedText = styled
+        installFormattedBody(styled, font: font)
         textView.typingAttributes = [.font: font, .foregroundColor: BearyColors.ink, .paragraphStyle: bodyParagraphStyle()]
         updateCountLabel()
         scheduleAccountingRefresh()

@@ -2084,7 +2084,7 @@ extension BearyComposerViewController {
             mutable.deleteCharacters(in: range)
             if cursor > range.location { cursor = max(range.location, cursor - range.length) }
         }
-        textView.attributedText = mutable
+        installFormattedBody(mutable, font: effectiveBodyFont)
         textView.selectedRange = NSRange(location: min(cursor, mutable.length), length: 0)
         hashTokenTagKeys.subtract(removedKeys)
         editorEditVersion += 1

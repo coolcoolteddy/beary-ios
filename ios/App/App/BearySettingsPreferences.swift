@@ -286,37 +286,11 @@ enum BearyEditorPrefs {
     static var smartCalc: Bool { UserDefaults.standard.bool(forKey: smartCalcKey) }
     static func setSmartCalc(_ on: Bool) { UserDefaults.standard.set(on, forKey: smartCalcKey) }
 
-    /// 例外段不缩：引用/列表/标题/金额记账行/空行。
-    static func indentExempt(_ line: String) -> Bool {
-        let s = line.trimmingCharacters(in: .whitespaces)
-        if s.isEmpty { return true }
-        if s.hasPrefix(">") || s.hasPrefix("#") || s.hasPrefix("- ") || s.hasPrefix("* ")
-            || s.hasPrefix("•") || s.hasPrefix("【") { return true }
-        if s.range(of: #"^\d+[.、)]\s"#, options: .regularExpression) != nil { return true }
-        if s.range(of: #"^[+\-]?[¥$€£]\s*[\d,.]+$"#, options: .regularExpression) != nil { return true }
-        return false
+    /// Display-only indentation; nil editedRange is the safe full-pass path.
+    static func applyFirstLineIndent(_ attr: NSMutableAttributedString, font: UIFont,
+                                     editedRange: NSRange? = nil) {
+        BearyEditorIndentation.apply(to: attr, fontSize: font.pointSize,
+            enabled: firstLineIndent, editedRange: editedRange)
     }
 
-    /// 逐段落 firstLineHeadIndent=2em（显示样式，不插空格）；
-    /// 保留原段落样式其余属性。关时清掉缩进。
-    static func applyFirstLineIndent(_ attr: NSMutableAttributedString, font: UIFont) {
-        let ns = attr.string as NSString
-        var start = 0
-        // 严格小于：文末无换行时 lineRange(文末) 返回最后一行整段，
-        // <= 会多跑一轮且 start 不推进、无限循环（154 编辑器设置卡死根因）。
-        while start < ns.length {
-            let range = ns.lineRange(for: NSRange(location: start, length: 0))
-            if range.length > 0 {
-                let line = ns.substring(with: range)
-                let base = (attr.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)
-                    ?? NSParagraphStyle.default
-                let style = base.mutableCopy() as! NSMutableParagraphStyle
-                style.firstLineHeadIndent = (firstLineIndent && !indentExempt(line)) ? font.pointSize * 2 : 0
-                attr.addAttribute(.paragraphStyle, value: style, range: range)
-            }
-            let next = range.location + range.length
-            guard next > start else { break }
-            start = next
-        }
-    }
 }
