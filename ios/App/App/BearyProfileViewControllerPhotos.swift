@@ -25,9 +25,10 @@ extension BearyProfileViewController {
         let footerWidth = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
         guard footerWidth > 0 else { return cachedPhotosFooterView }
         let totalCount = photoWallPhotosValue.count
+        let columnInset = reviewSectionInset
         // 112：签名须含字号档，否则字号变化后 refreshFooter() 仍命中旧缓存、
         // 旧拟合高度原样返回；宽度保持在末尾，列宽后缀守卫（viewDidLayoutSubviews）口径不动。
-        let signature = wall.map { $0.imageKey }.joined(separator: ",") + "|n\(totalCount)|c\(traitCollection.preferredContentSizeCategory.rawValue)|w\(Int(footerWidth))"
+        let signature = wall.map { $0.imageKey }.joined(separator: ",") + "|n\(totalCount)|i\(Int(columnInset))|c\(traitCollection.preferredContentSizeCategory.rawValue)|w\(Int(footerWidth))"
         if let cachedView = cachedPhotosFooterView, cachedPhotosFooterSignature == signature {
             return cachedView
         }
@@ -53,7 +54,7 @@ extension BearyProfileViewController {
         container.addSubview(titleLabel)
         container.addSubview(moreButton)
         // 40 + 16 = 56：左右各 20 边距＋两道 8 间距；footerWidth 已回退且守卫 > 0，备用宽不触发。
-        let cellSide = bearyGridSide(width: footerWidth, fallbackWidth: moduleScrollView.bounds.width, horizontalDeduction: 40 + 16)
+        let cellSide = bearyGridSide(width: footerWidth, fallbackWidth: moduleScrollView.bounds.width, horizontalDeduction: 2 * columnInset + 2 * BearySpace.sm)
         var gridRows: [UIStackView] = []
         for rowIndex in 0..<2 {
             let rowStack = UIStackView()
@@ -133,18 +134,22 @@ extension BearyProfileViewController {
             container.addSubview(rowStack)
         }
         var constraints: [NSLayoutConstraint] = [
-            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
-            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -BearySpace.sm),
+            moreButton.topAnchor.constraint(equalTo: container.topAnchor),
+            moreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             moreButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            moreButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
-            gridRows[0].topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
-            gridRows[0].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            titleLabel.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor),
+            titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: moreButton.bottomAnchor),
+            moreButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -columnInset),
+            gridRows[0].topAnchor.constraint(equalTo: moreButton.bottomAnchor, constant: BearySpace.sm),
+            gridRows[0].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
         ]
         if wall.count > 3 {
             constraints += [
                 gridRows[1].topAnchor.constraint(equalTo: gridRows[0].bottomAnchor, constant: 8),
-                gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-                gridRows[1].bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+                gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
+                gridRows[1].bottomAnchor.constraint(equalTo: container.bottomAnchor),
             ]
         } else {
             // 第 6 轮第 5 项：1～3 张时第二行无可见照片，整行收起、行间间距归零，
@@ -152,8 +157,8 @@ extension BearyProfileViewController {
             gridRows[1].isHidden = true
             constraints += [
                 gridRows[1].topAnchor.constraint(equalTo: gridRows[0].bottomAnchor, constant: 0),
-                gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-                gridRows[0].bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
+                gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
+                gridRows[0].bottomAnchor.constraint(equalTo: container.bottomAnchor),
             ]
         }
         NSLayoutConstraint.activate(constraints)
