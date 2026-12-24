@@ -561,11 +561,7 @@ final class BearyDiaryImportCoordinator: NSObject {
         setDiaryImportProgress(NSLocalizedString("settings.import.ai_analyzing", comment: ""))
         let generation = flowGeneration
         presentRecognizingPage(state: .analyzing)
-        BearyDiaryImportAnalyze.analyze(
-            fileKind: structure.fileKind,
-            structure: structure.aiStructure,
-            samples: structure.aiSamples
-        ) { [weak self] result in
+        BearyDiaryImportAnalyze.analyze(structure: structure) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, generation == self.flowGeneration else { return }
                 guard self.diaryImportAccountStillCurrent(accountId) else { return }
