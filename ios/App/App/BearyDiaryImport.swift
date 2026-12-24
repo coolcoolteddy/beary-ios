@@ -3924,7 +3924,7 @@ enum BearyDiaryImport {
                 guard !chunkLines.isEmpty else { return }
                 if let entry = entryFromTextChunk(
                     lines: chunkLines, mapping: mapping,
-                    explicitDate: nil, explicitTitle: nil,
+                    sourceDate: nil, sourceTitle: nil,
                     defaultYear: chunkYear, timeZone: tz) {
                     entries.append(entry)
                 } else {
@@ -3953,9 +3953,10 @@ enum BearyDiaryImport {
         }
     }
 
-    /// segment 切篇建篇：只用回的结构（行号、字段名、日期）去本地原文行
-    /// 取内容；行号超出已发送行数的整条丢弃（模型没看到那些行，不采信）；
-    /// 日期解不出或正文为空的篇计入跳过，绝不编造日期。
+    /// A model's segments are a complete source-coordinate plan or not a
+    /// usable automatic result. Invalid/truncated/incomplete plans and any
+    /// unbuildable segment return the whole file to manual mapping; never
+    /// present a partially built automatic preview as the complete import.
     static func buildEntriesFromSegments(
         lines: [String],
         segments: [BearyDiaryImportAnalyze.SegmentEntry],
@@ -3963,38 +3964,34 @@ enum BearyDiaryImport {
         visibleLineCount: Int,
         timeZone: TimeZone = .current
     ) -> (entries: [ImportEntry], skipped: Int) {
-        let fieldMapping = mapping.fieldMapping
+        let spans = segments.map { BearyImportSegmentSource.Span(startLine: $0.startLine, endLine: $0.endLine) }
+        guard let ranges = BearyImportSegmentSource.validatedRanges(
+            lines: lines, spans: spans, visibleLineCount: visibleLineCount) else { return ([], segments.count) }
         var entries: [ImportEntry] = []
-        var skipped = 0
-        for segment in segments {
-            guard segment.startLine >= 1, segment.endLine >= segment.startLine,
-                  segment.endLine <= visibleLineCount, segment.endLine <= lines.count else {
-                skipped += 1
-                continue
-            }
-            let chunk = Array(lines[(segment.startLine - 1)...(segment.endLine - 1)])
-            if let entry = entryFromTextChunk(
-                lines: chunk, mapping: fieldMapping,
-                explicitDate: segment.date, explicitTitle: segment.title,
-                defaultYear: nil, timeZone: timeZone) {
-                entries.append(entry)
-            } else {
-                skipped += 1
-            }
+        for range in ranges {
+            let chunk = Array(lines[range])
+            guard let local = BearyImportSegmentSource.buildChunk(lines: chunk,
+                    dateRole: mapping.dateField, titleRole: mapping.titleField,
+                    bodyRole: mapping.bodyField, tagsRole: mapping.tagsField, locationRole: mapping.locationField,
+                    timeZone: timeZone, maxTagLength: maxTagLength) else { return ([], segments.count) }
+            entries.append(ImportEntry(createdAtMs: local.createdAtMs, tzName: timeZone.identifier,
+                title: local.title, content: local.content, tags: local.tags,
+                locationName: local.locationName, locationDistrict: nil, locationRegion: nil, locationCountry: nil,
+                latitude: nil, longitude: nil, photos: [], skippedMedia: local.skippedMedia))
         }
-        return (entries, skipped)
+        return (entries, 0)
     }
 
     /// 一篇的原文行 → ImportEntry；日期解不出或正文为空时返回 nil（调用方
-    /// 计跳过）。explicitDate／explicitTitle 是 segment 回的值（无则从行
+    /// 计跳过）。sourceDate／sourceTitle 是已核对的本地原文行（无则从行
     /// 里找）；defaultYear 供缺年日期补年。无日期时间时默认当天 12:00
     /// （本地时区，避免跨时区把日键推到前一天）。
     /// 引用行（> 开头）不进正文：Beary 没有引用导入字段，直接丢弃、不计数。
     private static func entryFromTextChunk(
         lines: [String],
         mapping: FieldMapping,
-        explicitDate: String?,
-        explicitTitle: String?,
+        sourceDate: String?,
+        sourceTitle: String?,
         defaultYear: Int?,
         timeZone: TimeZone
     ) -> ImportEntry? {
@@ -4002,13 +3999,13 @@ enum BearyDiaryImport {
         let kindFor = { (field: String?) -> BearyDiaryImportDesensitize.LineKind? in
             field.flatMap { BearyDiaryImportDesensitize.LineKind(rawValue: $0) }
         }
-        // 1. 日期：segment 回的优先；否则找日期角色行，再退到任意含日期的行。
+        // 1. 日期：已核对的本地原文行优先；手动对字段沿既有角色寻找。
         // 缺年时先用调用方给的年份，拿不到就用段内最近的年份行补
         // （segment 段可能从 `# 2026 年` 起，段内自带年份）。
         let resolvedYear = defaultYear ?? lines.compactMap { BearyDiaryImportDesensitize.extractYear($0) }.last
         var date: Date?
-        if let explicit = explicitDate {
-            date = dateFromLine(explicit, defaultYear: resolvedYear, timeZone: timeZone)
+        if let source = sourceDate {
+            date = dateFromLine(source, defaultYear: resolvedYear, timeZone: timeZone)
         }
         if date == nil {
             let dateKind = kindFor(mapping.dateField)
@@ -4040,15 +4037,15 @@ enum BearyDiaryImport {
         components.minute = minute
         components.second = 0
         guard let dateTime = calendar.date(from: components) else { return nil }
-        // 3. 标题：segment 回的优先（去日期后为空的算无标题）；否则取标题
+        // 3. 标题：已核对的本地原文行优先（去日期后为空的算无标题）；否则取标题
         // 角色行——与日期同种行时去掉其中的日期串。
         var title = ""
         let cleanTitle = { (raw: String) -> String in
             let cleaned = BearyDiaryImportDesensitize.titleText(from: raw)
             return cleaned
         }
-        if let explicit = explicitTitle?.trimmed, !explicit.isEmpty {
-            title = cleanTitle(explicit)
+        if let source = sourceTitle?.trimmed, !source.isEmpty {
+            title = cleanTitle(source)
         } else if let titleKind = kindFor(mapping.titleField),
                   let titleLine = lines.first(where: { kindOf($0) == titleKind }) {
             title = cleanTitle(titleLine)

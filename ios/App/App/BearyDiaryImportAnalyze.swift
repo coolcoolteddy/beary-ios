@@ -108,8 +108,9 @@ enum BearyDiaryImportAnalyze {
     }
 
     /// segment 模式：只发脱敏后的结构与截断样本；回切篇位置＋字段映射。
-    /// entries 行号非法（倒置／越界／重叠由服务端先拦一道，客户端再验一道）
-    /// 的整条丢弃；date／title 只采信非空串（服务端已验是结构里的子串）。
+    /// A malformed line-coordinate reply invalidates the automatic plan.
+    /// Returned metadata is never diary content; source validation/building
+    /// happens locally for the full visible original document.
     static func segment(
         fileKind: String,
         structure: [String: Any],
@@ -126,16 +127,22 @@ enum BearyDiaryImportAnalyze {
                     return
                 }
                 let mapping = parseMapping(rawMapping, confidenceJSON: json)
+                guard let rawEntries = json["entries"] as? [[String: Any]],
+                      !rawEntries.isEmpty,
+                      rawEntries.count <= BearyImportSegmentSource.maxSegments else {
+                    completion(.failure(.invalidResponse))
+                    return
+                }
                 var entries: [SegmentEntry] = []
-                if let rawEntries = json["entries"] as? [[String: Any]] {
-                    for raw in rawEntries.prefix(200) {
-                        guard let start = (raw["startLine"] as? NSNumber)?.intValue,
-                              let end = (raw["endLine"] as? NSNumber)?.intValue,
-                              start >= 1, end >= start else { continue }
-                        let date = (raw["date"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                        let title = (raw["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                        entries.append(SegmentEntry(startLine: start, endLine: end, date: date, title: title))
+                for raw in rawEntries {
+                    guard let start = BearyImportSegmentSource.exactPositiveIndex(raw["startLine"]),
+                          let end = BearyImportSegmentSource.exactPositiveIndex(raw["endLine"]),
+                          end >= start else {
+                        completion(.failure(.invalidResponse))
+                        return
                     }
+                    // Do not carry model-supplied date/title into local build.
+                    entries.append(SegmentEntry(startLine: start, endLine: end, date: nil, title: nil))
                 }
                 completion(.success(SegmentResult(entries: entries, mapping: mapping)))
             }
