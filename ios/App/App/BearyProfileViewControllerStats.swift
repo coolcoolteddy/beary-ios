@@ -44,6 +44,24 @@ extension BearyProfileViewController {
 
     // MARK: 批 D —— 写作统计
 
+    /// 在完整本地化数值上只放大数字，单位与读屏文案保持原样。
+    func styleReviewMetrics() {
+        for (label, primary) in [(statsTotalValueLabel, true), (statsStreakValueLabel, false)] {
+            guard let text = label.text, !text.isEmpty else { continue }
+            let value = NSMutableAttributedString(string: text, attributes: [
+                .font: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? BearyDynamicType.reviewMetricFont(primary: primary)
+                    : BearyDynamicType.secondaryFont(),
+                .foregroundColor: BearyColors.ink,
+            ])
+            if let range = text.range(of: "[\\p{Nd}]+", options: .regularExpression) {
+                value.addAttribute(.font, value: BearyDynamicType.reviewMetricFont(primary: primary), range: NSRange(range, in: text))
+            }
+            label.numberOfLines = 0
+            label.attributedText = value
+        }
+    }
+
     func renderStats(visible: [Entry]) {
         // 08：统计改后台算 + 按账号＋可见语料版本缓存（writingStatsAsync，
         // 与 wordprintAsync 同款口径）；同步 writingStats() 一字不动。
@@ -149,6 +167,7 @@ extension BearyProfileViewController {
         statsCharsValueLabel.text = charsText
         statsMonthValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.total_value", comment: "") as NSString, stats.thisMonthCount) as String
         statsStreakValueLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.stats.longest_streak_value", comment: "") as NSString, stats.currentStreakDays) as String
+        styleReviewMetrics()
         let rhythmNumber: String
         if stats.rhythmDaysPerWeek.truncatingRemainder(dividingBy: 1) == 0 {
             rhythmNumber = "\(Int(stats.rhythmDaysPerWeek))"

@@ -45,6 +45,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 零篇涟漪态恒 4 行铺满，不读今日。
     private var singleMonthRows = 4
     private var configuredTimeZone = TimeZone.current
+    /// V2 书页内的小热力图独立于全屏几何。
+    private var isPaperEmbedded = false
 
     /// 自适应画布高（三方合版）：1 月月份名行 24＋实际行数×36；2–5 月每行
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
@@ -57,7 +59,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                 : CGFloat(max(monthCount, 1)) * 52 + axisHeight
         }
         switch monthCount {
-        case ...1: return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 44
+        case ...1:
+            if isPaperEmbedded && monthCount == 1 && scope == .month {
+                return CGFloat(singleMonthRows) * (BearySpace.xxl + BearySpace.xs)
+            }
+            return singleLabelHeight + CGFloat(monthCount == 1 ? singleMonthRows : 4) * 44
         case 2...5: return CGFloat(monthCount) * 40
         default: return 40 + CGFloat(monthCount) * 15 + max(0, axisHeight - 16)
         }
@@ -68,7 +74,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
     /// 单月档月份名行高：最小 24，caption 行高 + 8 更大时随字长。
     private var singleLabelHeight: CGFloat {
-        max(24, BearyDynamicType.captionFont().lineHeight.rounded(.up) + 8)
+        // 本月小热力的摘要已经包含月份，不重复画第二个月份名。
+        if isPaperEmbedded && scope == .month && monthsList.count == 1 { return 0 }
+        return max(24, BearyDynamicType.captionFont().lineHeight.rounded(.up) + 8)
     }
 
     private struct MonthRef: Equatable {
@@ -277,6 +285,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 与外卡叠成卡中卡、标题错位 16——嵌入时全清，内边距由外卡统一给。
     /// 全屏副本是新实例，不受影响。
     func setEmbeddedInCard() {
+        isPaperEmbedded = true
+        titleLabel.font = BearyDynamicType.titleBoldFont()
         backgroundColor = .clear
         layer.cornerRadius = 0
         clipsToBounds = false
@@ -491,7 +501,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 每排列数：单月 8 列、2–5 月 16 列、6 月起 31 列。
     private var columnsPerRow: Int {
         switch monthsList.count {
-        case 1: return 8
+        case 1: return isPaperEmbedded && scope == .month ? 12 : 8
         case 2...5: return 16
         default: return 31
         }
@@ -603,9 +613,11 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         let monthFont = BearyDynamicType.captionFont()
         // 月份名：单月档在顶部左，其余在左侧逐月。
         if monthsList.count == 1, let ref = monthsList.first {
-            let text = monthString(ref) as NSString
-            text.draw(at: CGPoint(x: 0, y: 2),
-                      withAttributes: [.font: monthFont, .foregroundColor: BearyColors.gray])
+            if singleLabelHeight > 0 {
+                let text = monthString(ref) as NSString
+                text.draw(at: CGPoint(x: 0, y: 2),
+                          withAttributes: [.font: monthFont, .foregroundColor: BearyColors.gray])
+            }
         } else {
             for (index, ref) in monthsList.enumerated() {
                 let text = monthString(ref) as NSString

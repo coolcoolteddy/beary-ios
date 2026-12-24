@@ -117,7 +117,7 @@ extension BearyProfileViewController {
         }
         yearCard.isHidden = false
         yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, count) as String
-        yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
+        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year), yearSummaryLabel.text ?? ""].joined(separator: "，")
     }
 
     /// 快照渲染那年今日：条目来自快照（带 ID 与正文），“今天”按查看设备时区；

@@ -43,8 +43,13 @@ extension BearyProfileViewController {
         ])
         statsRow.axis = .horizontal
         statsRow.distribution = .fillEqually
+        statsRow.alignment = .bottom
         statsRow.spacing = BearySpace.md
+        statsGridRowTop = statsRow
+        statsCard.useQuietTitle()
+        updateStatsGridLayout()
         statsCard.contentStack.addArrangedSubview(statsRow)
+        statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: statsRow)
         heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
         // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
@@ -123,24 +128,14 @@ extension BearyProfileViewController {
         randomCard.contentStack.addArrangedSubview(randomContentStack)
         randomCard.contentStack.addArrangedSubview(randomPhotosRow)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
-        randomCard.contentStack.addArrangedSubview(randomShuffleButton)
+        randomCard.setHeaderAction(randomShuffleButton)
         NSLayoutConstraint.activate([
             randomShuffleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
+            randomShuffleButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        // —— 年度回顾入口：累计行 + 四张照片，
-        // 整区点按进年报（标题箭头即入口提示，不再单独放按钮行）。
+        // 年度回顾入口只展示篇数，不重复照片模块；详情页不变。
         yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
-        let yearPhotosRow = UIStackView(arrangedSubviews: yearPhotoViews)
-        yearPhotosRow.axis = .horizontal
-        yearPhotosRow.distribution = .fill
-        yearPhotosRow.spacing = BearySpace.sm
-        // 每图恒四分之一宽：不足四张时不被 fillEqually 拉成大方块。
-        for photoView in yearPhotoViews {
-            photoView.widthAnchor.constraint(equalTo: yearPhotosRow.widthAnchor, multiplier: 0.25, constant: -6).bearyPriority998().isActive = true
-            photoView.heightAnchor.constraint(equalTo: photoView.widthAnchor).bearyPriority998().isActive = true
-        }
-        yearCard.contentStack.addArrangedSubview(yearPhotosRow)
         yearCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(yearReviewTapped)))
         yearCard.isAccessibilityElement = true
         yearCard.accessibilityTraits = .button
@@ -208,14 +203,13 @@ extension BearyProfileViewController {
     /// 不参与单列切换。本函数只改两行 stack 的 axis / distribution。
     /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
     func updateStatsGridLayout() {
-        guard let top = statsGridRowTop, let bottom = statsGridRowBottom else { return }
-        let singleColumn = traitCollection.preferredContentSizeCategory >= .accessibilityMedium
-        for row in [top, bottom] {
-            row.axis = singleColumn ? .vertical : .horizontal
-            // 纵向时不用 fillEqually：各格按内容定高，字大换行不被等高裁掉。
-            row.distribution = singleColumn ? .fill : .fillEqually
-        }
-        // 单列时竖线无意义（格子上下排布），隐藏；横线仍隔开上下两组。
+        guard let top = statsGridRowTop else { return }
+        let singleColumn = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        top.axis = singleColumn ? .vertical : .horizontal
+        top.alignment = singleColumn ? .fill : .bottom
+        top.distribution = singleColumn ? .fill : .fillEqually
+        styleReviewMetrics()
+
     }
 
     /// r17-C7：北京时间日期串（yyyy-MM-dd）——快照存它，跨日失效凭它比对。

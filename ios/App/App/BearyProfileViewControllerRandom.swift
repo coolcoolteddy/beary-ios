@@ -156,12 +156,17 @@ extension BearyProfileViewController {
             randomTitleGIFOverlay.attach(to: randomTitleLabel, gifKeys: entry.images ?? [])
         }
         let body = personalExcerptAttributed(entry: entry, limit: 120, font: randomBodyLabel.font)
-        randomBodyLabel.attributedText = body
-        // 读屏整组名称：卡名＋日期＋标题＋正文摘要（同那年今日口径）。
+        // 仅完整原文与标题相同才略去重复摘要，不能因截断或渲染记号而误藏正文。
+        let duplicateBody = !randomTitle.isEmpty && (entry.content ?? "").trimmed == randomTitle
+        randomBodyLabel.attributedText = duplicateBody ? nil : body
         randomContentStack.accessibilityTraits = .button
-        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
-        randomBodyLabel.isHidden = body.length == 0
-        randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, duplicateBody ? "" : body.string].filter { !$0.isEmpty }.joined(separator: "，"))
+        randomBodyLabel.isHidden = duplicateBody || body.length == 0
+        if randomBodyLabel.isHidden {
+            randomBodyGIFOverlay.clear()
+        } else {
+            randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        }
         // 无卡片改版：正文下双图并排，取前两图；无图整行隐藏不占位。
         let photoKeys = Array((entry.images ?? []).filter { !$0.isEmpty }.prefix(2))
         for (index, thumbView) in [randomThumbView, randomThumbView2].enumerated() {
@@ -234,24 +239,6 @@ extension BearyProfileViewController {
         }
         BearyMotion.setHidden(false, on: yearCard)
         yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, yearEntries.count) as String
-        // 四张照片露出来：只取可露篇（暗格上锁不进），按篇序取前四图。
-        let yearPhotoKeys = Array(yearEntries.filter { $0.isContentExposable }
-            .flatMap { ($0.images ?? []).filter { !$0.isEmpty } }.prefix(4))
-        for (index, photoView) in yearPhotoViews.enumerated() {
-            guard index < yearPhotoKeys.count else {
-                photoView.isHidden = true
-                photoView.bearySetImage(url: nil)
-                continue
-            }
-            photoView.isHidden = false
-            let key = yearPhotoKeys[index]
-            if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
-                photoView.bearySetImage(url: nil)
-                photoView.image = localImage
-            } else {
-                photoView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 120 * UIScreen.main.scale)
-            }
-        }
-        yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
+        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year), yearSummaryLabel.text ?? ""].joined(separator: "，")
     }
 }
