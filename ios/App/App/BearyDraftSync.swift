@@ -28,6 +28,87 @@ struct BearyDraftSyncRecord: Codable, Equatable {
     var deleted: Int
 }
 
+/// Same-version media recovery has no authority to replace a draft.
+enum BearyDraftAssetPushPlan: Equatable {
+    case skip
+    case replace
+    case repairAssets([String])
+
+    static func decide(local: BearyDraftSyncRecord, remote: BearyDraftSyncRecord,
+                       localHashes: [String], remoteHashes: [String],
+                       mirrorHashes: [String]) -> Self {
+        guard local.draftId == remote.draftId else { return .skip }
+        if local.updatedAt > remote.updatedAt
+            || (local.updatedAt == remote.updatedAt && local.deleted != 0 && remote.deleted == 0) {
+            return .replace
+        }
+        guard local.updatedAt == remote.updatedAt, local.deleted == 0, remote.deleted == 0 else {
+            return .skip
+        }
+        let missing = Set(localHashes).intersection(remoteHashes).subtracting(mirrorHashes).sorted()
+        return missing.isEmpty ? .skip : .repairAssets(missing)
+    }
+}
+
+/// Build an append-only asset array without depending on archived CKAsset
+/// URLs. Every retained hash must have verified local bytes before sending.
+enum BearyDraftAssetReattachment {
+    static func build(existing: [String], requested: [String], remoteOwned: Set<String>,
+                      verifiedURL: (String) -> URL?) -> [(String, URL)]? {
+        guard Set(existing).count == existing.count,
+              existing.allSatisfy({ remoteOwned.contains($0) }) else { return nil }
+        var result: [(String, URL)] = []
+        for hash in existing {
+            guard let url = verifiedURL(hash) else { return nil }
+            result.append((hash, url))
+        }
+        var seen = Set(existing)
+        for hash in requested where remoteOwned.contains(hash) && seen.insert(hash).inserted {
+            guard let url = verifiedURL(hash) else { continue }
+            result.append((hash, url))
+        }
+        return result.count > existing.count ? result : nil
+    }
+}
+
+/// Identity, rather than equal content or timestamps, owns the provider
+/// lease. The optional mirror baseline may legitimately be absent.
+enum BearyDraftSendOwnership {
+    static func sameIdentity<T: AnyObject>(current: T?, sent: T?) -> Bool {
+        switch (current, sent) {
+        case (.none, .none): return true
+        case (.some(let current), .some(let sent)): return current === sent
+        default: return false
+        }
+    }
+}
+
+/// One SDK engine's serial send lifecycle. If a second will-send arrives
+/// before the first did-send, fail closed for draft leases until both end.
+struct BearyDraftSendCycle {
+    let engineID: ObjectIdentifier
+    let token = UUID()
+    private(set) var depth = 1
+    private(set) var ambiguous = false
+
+    init(engine: AnyObject) { engineID = ObjectIdentifier(engine) }
+
+    func permits(engine: AnyObject, token: UUID) -> Bool {
+        engineID == ObjectIdentifier(engine) && self.token == token && !ambiguous
+    }
+
+    mutating func overlap() {
+        depth += 1
+        ambiguous = true
+    }
+
+    mutating func finish(engine: AnyObject) -> Bool {
+        guard engineID == ObjectIdentifier(engine), depth > 0 else { return false }
+        depth -= 1
+        return depth == 0
+    }
+}
+
 /// 草稿全集交换线形（WebDAV drafts.json 与 LAN opSyncDrafts 共用）。
 struct BearyDraftSyncList: Codable {
     var drafts: [BearyDraftSyncRecord]
@@ -237,7 +318,7 @@ final class BearyDraftSync {
 
     /// payload JSON 里的媒体清单（iCloud 映射/LAN 协商用；
     /// 解不出回空，不拦元数据腿）。
-    static func mediaHashes(inPayload payload: String) -> [String] {
+    static func mediaHashes(inPayload payload: String, cloudLegacyReferences: Bool = false) -> [String] {
         guard let data = payload.data(using: .utf8),
               let decoded = try? BearyJSON.decoder.decode(
                 BearyDraftSyncPayload.self, from: data) else { return [] }
@@ -246,6 +327,22 @@ final class BearyDraftSync {
         if let key = decoded.video?.posterKey { owned.insert(key) }
         if let key = decoded.voiceHash { owned.insert(key) }
         owned.formUnion((decoded.attachments ?? []).compactMap { $0.contentHash })
+        // CloudKit older payloads may genuinely predate the explicit
+        // directory. Their actual image/video/attachment keys are still
+        // authorities for byte recovery. Do not broaden an explicit empty,
+        // null, or malformed manifest, and do not include quote snapshots.
+        if cloudLegacyReferences, decoded.mediaHashes == nil,
+           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           object["media_hashes"] == nil, object["mediaHashes"] == nil {
+            if decoded.voice == nil, let voiceHash = decoded.voiceHash {
+                var nonVoice = Set(decoded.images.flatMap { [$0.serverKey, $0.liveVideoKey].compactMap { $0 } })
+                if let key = decoded.video?.serverKey { nonVoice.insert(key) }
+                if let key = decoded.video?.posterKey { nonVoice.insert(key) }
+                nonVoice.formUnion((decoded.attachments ?? []).compactMap { $0.contentHash })
+                if !nonVoice.contains(voiceHash) { owned.remove(voiceHash) }
+            }
+            return owned.filter { BearyCloudKitSync.isContentHash($0) }.sorted()
+        }
         return (decoded.mediaHashes ?? []).filter {
             owned.contains($0) && BearyCloudKitSync.isContentHash($0)
         }
