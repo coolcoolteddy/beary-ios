@@ -767,9 +767,12 @@ final class BearyLANSyncTests: XCTestCase {
         try? Data("not-json".utf8).write(to: trashURL)
         let server = BearyLANLocalStoreServer(accountId: testAccountId)
         var deleteResult: Result<Void, APIError>?
+        let failed = expectation(description: "failed LAN delete completes")
         server.serveDeleteEntry(id: "lan-del-1") {
             deleteResult = $0
+            failed.fulfill()
         }
+        wait(for: [failed], timeout: 3)
         guard case .failure = deleteResult else {
             XCTFail("corrupt trash bucket must fail the delete")
             return
@@ -783,14 +786,65 @@ final class BearyLANSyncTests: XCTestCase {
         if let backupURL = BearyTrashSyncStore.backupFileURL(accountId: testAccountId) {
             try? FileManager.default.removeItem(at: backupURL)
         }
+        let succeeded = expectation(description: "successful LAN delete completes")
         server.serveDeleteEntry(id: "lan-del-1") {
             deleteResult = $0
+            succeeded.fulfill()
         }
+        wait(for: [succeeded], timeout: 3)
         guard case .success = deleteResult else {
             XCTFail("delete with no trash bucket yet must succeed")
             return
         }
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.map { $0.id }, ["lan-del-1"])
+    }
+
+    func testLANDeleteAndRestoreRespectWriteFailureAndRetry() throws {
+        let id = "lan-transaction-fixture"
+        let date = 1735660800000
+        let entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date, content: "newest offline text")
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: []))
+        let trashURL = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        func futureSchema() throws -> Data {
+            let original = try Data(contentsOf: trashURL)
+            var object = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+            object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+            try JSONSerialization.data(withJSONObject: object).writeAtomically(to: trashURL)
+            return original
+        }
+        func run(_ operation: (@escaping (Result<Void, APIError>) -> Void) -> Void,
+                 succeeds: Bool, label: String) {
+            let finished = expectation(description: label)
+            operation { result in
+                switch result {
+                case .success: XCTAssertTrue(succeeds)
+                case .failure: XCTAssertFalse(succeeds)
+                }
+                finished.fulfill()
+            }
+            wait(for: [finished], timeout: 3)
+        }
+        let emptyTrash = try futureSchema()
+        // Readable but unwritable destination: the old LAN path lost the live entry here.
+        run({ server.serveDeleteEntry(id: id, completion: $0) }, succeeds: false, label: "trash write rejected")
+        XCTAssertEqual(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.first?.content, entry.content)
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.count, 0)
+        try emptyTrash.writeAtomically(to: trashURL)
+        run({ server.serveDeleteEntry(id: id, completion: $0) }, succeeds: true, label: "delete retry")
+        run({ server.serveDeleteEntry(id: id, completion: $0) }, succeeds: true, label: "delete idempotent")
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.first?.entrySnapshot?.content, entry.content)
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.isEmpty == true)
+        let fullTrash = try futureSchema()
+        run({ server.serveRestoreTrash(id: id, completion: $0) }, succeeds: false, label: "restore cleanup rejected")
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.isEmpty == true)
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.first?.entrySnapshot?.content, entry.content)
+        try fullTrash.writeAtomically(to: trashURL)
+        run({ server.serveRestoreTrash(id: id, completion: $0) }, succeeds: true, label: "restore retry")
+        run({ server.serveRestoreTrash(id: id, completion: $0) }, succeeds: true, label: "restore idempotent")
+        XCTAssertEqual(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.first?.content, entry.content)
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.count, 0)
     }
 
     func testReplicaWithdrawalRemovesOnlyReplicaAndNeverPublishesPurge() throws {

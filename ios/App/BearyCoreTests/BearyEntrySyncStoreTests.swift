@@ -440,6 +440,29 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertNil(BearyTrashSyncStore.completeExportItems(accountId: testAccountId))
     }
 
+    func testPrivacyCommitRejectsFailedWriteAndUnverifiedReadback() {
+        var entry = BearySyncTestHelpers.makeEntry(id: "privacy-commit-fixture", createdAtMs: 1735689600000)
+        entry.deviceOnly = true
+        entry.images = [String(repeating: "a", count: 64)]
+        entry.updatedAt = 1735689600001
+        var reads = 0
+        XCTAssertFalse(BearyEntrySyncStore.verifyPrivacyCommit(entry, write: { _ in false }, read: {
+            reads += 1
+            return entry
+        }))
+        XCTAssertEqual(reads, 0)
+        var stale = entry
+        stale.deviceOnly = false
+        XCTAssertFalse(BearyEntrySyncStore.verifyPrivacyCommit(entry, write: { _ in true }, read: { stale }))
+        stale.deviceOnly = true
+        stale.images = ["server-key"]
+        XCTAssertFalse(BearyEntrySyncStore.verifyPrivacyCommit(entry, write: { _ in true }, read: { stale }))
+        XCTAssertFalse(BearyEntrySyncStore.verifyPrivacyCommit(entry, write: { _ in true }, read: { nil }))
+        XCTAssertTrue(BearyEntrySyncStore.verifyPrivacyCommit(entry, write: { _ in true }, read: { entry }))
+        XCTAssertTrue(BearyEntrySyncStore.commitPrivacyEntry(accountId: testAccountId, proposal: entry))
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: ["privacy-commit-fixture"])?.first?.isDeviceOnly == true)
+    }
+
     func testLoadReadableEntriesSkipsUnrecoverableDay() {
         // 两日全量提交（标记总数 2）；随后把其中一日活盘文件写坏
         // （本支是全新账号、无 .bak 可回落，该日不可恢复）。
@@ -1344,6 +1367,29 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).isEmpty)
         try FileManager.default.removeItem(at: url)
         XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: item.id))
+    }
+
+    func testTrashTransactionDoesNotReplaceFutureOrBackupOnlyBucket() throws {
+        let item = BearySyncTestHelpers.makeTrashItem(id: "existing-trash", deletedAtMs: 1735689600000)
+        let entry = BearySyncTestHelpers.makeEntry(id: "new-trash", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item]))
+        let url = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let backup = try XCTUnwrap(BearyTrashSyncStore.backupFileURL(accountId: testAccountId))
+        let original = try Data(contentsOf: url)
+        var future = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+        future["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureBytes = try JSONSerialization.data(withJSONObject: future)
+        try futureBytes.writeAtomically(to: url)
+        XCTAssertFalse(BearyTrashSyncStore.removeItem(accountId: testAccountId, entryId: "missing"))
+        XCTAssertFalse(BearyTrashSyncStore.prependDeleted(accountId: testAccountId, entry: entry,
+                                                           retentionDays: 30, createBucketIfMissing: true))
+        XCTAssertEqual(try Data(contentsOf: url), futureBytes)
+        try original.writeAtomically(to: backup)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertFalse(BearyTrashSyncStore.prependDeleted(accountId: testAccountId, entry: entry,
+                                                           retentionDays: 30, createBucketIfMissing: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try Data(contentsOf: backup), original)
     }
 
     func testTombstoneStoreKindOverridesAndPurgeSticks() {

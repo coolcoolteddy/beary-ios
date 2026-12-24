@@ -329,6 +329,98 @@ final class BearyCloudKitSyncTests: XCTestCase {
             .contains { $0.id == "origin-pending" } ?? false)
     }
 
+    func testReplicaMediaProofRejectsMissingAndCorruptedBytes() throws {
+        var entry = BearySyncTestHelpers.makeEntry(id: "replica-proof", createdAtMs: 1735689600000)
+        entry.deviceOnly = true
+        let bytes = Data("fixture image".utf8)
+        let key = BearyCrypto.sha256Hex(bytes)
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: local) }
+        entry.images = [key]
+        func complete(_ attachments: [BearyDiaryAttachment]?) -> Bool {
+            BearyPrivateReplicaSafety.completeMedia(
+                entry: entry, accountId: accountId, mediaURL: { _ in local },
+                inlineAsset: { _, _ in false }, voiceURL: { _, _ in nil },
+                attachments: { attachments }, attachmentURL: { _ in local })
+        }
+        XCTAssertFalse(complete([]))
+        try bytes.write(to: local)
+        XCTAssertTrue(complete([]))
+        XCTAssertFalse(complete(nil))
+        let goodAttachment = BearyDiaryAttachment(
+            id: UUID().uuidString, fileName: "fixture.pdf", storedName: UUID().uuidString + ".pdf",
+            size: bytes.count, mimeType: "application/pdf", contentHash: key)
+        XCTAssertTrue(complete([goodAttachment]))
+        try Data(repeating: 1, count: bytes.count).write(to: local)
+        XCTAssertFalse(complete([]))
+        XCTAssertFalse(complete([goodAttachment]))
+        try bytes.write(to: local)
+        entry.voiceKey = String(repeating: "a", count: 64)
+        XCTAssertFalse(complete([]))
+    }
+
+    func testCommittedPrivateReplicaBlocksQueuedCleanupUntilMediaProofReturns() throws {
+        // Only synthetic local fixtures. No engine or network operations.
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let id = "replica-proof-" + UUID().uuidString
+        let bytes = Data(UUID().uuidString.utf8)
+        let key = BearyCrypto.sha256Hex(bytes)
+        let media = BearyCloudKitSync.mediaCacheDirectory().appendingPathComponent(key)
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            BearyTombstoneStore.clearAll(accountId: accountId)
+            BearyDeviceOnlyRemotePurge.cancel(entryId: id, accountId: accountId)
+        }
+        let date = 1735689600000
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+        entry.images = [key]
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: []))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: "2025-01-01", entries: [entry]))
+        let transport = BearyCloudKitSync(accountId: accountId)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .ordinary)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        entry.deviceOnly = true
+        entry.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.commitPrivacyEntry(accountId: accountId, proposal: entry))
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        // A pending request with missing media must return pending, with no server
+        // call (the app-only route is blocked before reaching any transport).
+        let deferred = expectation(description: "missing local proof preserves pending")
+        BearyDeviceOnlyRemotePurge.purge(entryId: id, accountId: accountId, includeServer: true) { remaining in
+            XCTAssertTrue(remaining.contains(.server))
+            deferred.fulfill()
+        }
+        wait(for: [deferred], timeout: 3)
+        XCTAssertTrue(BearyDeviceOnlyRemotePurge.pendingRoads(entryId: id, accountId: accountId).contains(.server))
+        try bytes.write(to: media)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .ready)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        // Actual equal-length corruption must deny both queued cleanup paths.
+        try Data(repeating: 0, count: bytes.count).write(to: media)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        try bytes.write(to: media)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        // Corrupt the main diary file even though its media is now correct.
+        let day = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: accountId, dayKey: "2025-01-01"))
+        let original = try Data(contentsOf: day)
+        try Data("invalid diary".utf8).write(to: day)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        try original.write(to: day)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        // A genuine permanent deletion still has its independent tombstone
+        // authorization even without a local media copy.
+        let purged = "purged-proof-" + UUID().uuidString
+        BearyTombstoneStore.record(.purge, entryId: purged, accountId: accountId)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: purged, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: purged, trashRecord: true))
+    }
+
     // MARK: - Media cache (content-addressed)
 
     func testContentHashDetection() {

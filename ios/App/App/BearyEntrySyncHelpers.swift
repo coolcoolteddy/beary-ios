@@ -102,6 +102,21 @@ extension BearyEntrySync {
         }
     }
 
+    /// Transaction callers must receive failure even if local data was cleared
+    /// before execution; a discarded write is not a successful commit.
+    func runDiaryDiskWriteResult<T>(accountId: Int, work: @escaping () -> T,
+                                    completion: @escaping (T?) -> Void) {
+        let generation = purgeGeneration(forAccountId: accountId)
+        queue.async { [weak self] in
+            guard let self, generation == self.purgeGeneration(forAccountId: accountId) else {
+                completion(nil)
+                return
+            }
+            self.diaryWriteSequence += 1
+            completion(work())
+        }
+    }
+
     /// 日记落盘写同步版：调用方后台串行逐篇写、需要当场知道成败时用
     /// （导入补图／空篇不占去重键都依赖写结果）。与 runDiaryDiskWrite
     /// 同队互斥、同样记写盘代际与退出清理复核；代次已变回 false 不写。
