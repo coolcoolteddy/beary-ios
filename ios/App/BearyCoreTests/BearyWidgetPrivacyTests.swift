@@ -124,3 +124,60 @@ final class BearyWatchSnapshotPrivacyTests: XCTestCase {
         XCTAssertNil(result.applyingPrivacy(.noScheduledRedaction).visible(at: Date(timeIntervalSince1970: 1)))
     }
 }
+
+final class BearyWatchDateProjectionTests: XCTestCase {
+    private func calendar(_ zone: String) throws -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+        return calendar
+    }
+
+    func testDiaryLocalLabelsUseSharedLocaleAndTimeZone() throws {
+        let la = try calendar("America/Los_Angeles")
+        let sh = try calendar("Asia/Shanghai")
+        let date = try XCTUnwrap(sh.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 7, minute: 30)))
+        let zh = Locale(identifier: "zh_CN")
+        let zhLA = BearyBeijingDay.localizedFormatter(locale: zh, template: "MMMMd", zhFormat: "M月d日", timeZone: la.timeZone)
+        let zhSH = BearyBeijingDay.localizedFormatter(locale: zh, template: "MMMMd", zhFormat: "M月d日", timeZone: sh.timeZone)
+        XCTAssertEqual(zhLA.string(from: date), "12\u{6708}23\u{65E5}")
+        XCTAssertEqual(zhSH.string(from: date), "12\u{6708}24\u{65E5}")
+        let time = BearyBeijingDay.localizedFormatter(locale: zh, template: "jmm", zhFormat: "HH:mm", timeZone: la.timeZone)
+        XCTAssertEqual(time.string(from: date), "15:30")
+        let englishUS = BearyBeijingDay.localizedFormatter(locale: Locale(identifier: "en_US"), template: "MMMMd", zhFormat: "M月d日", timeZone: sh.timeZone)
+        let englishGB = BearyBeijingDay.localizedFormatter(locale: Locale(identifier: "en_GB"), template: "MMMMd", zhFormat: "M月d日", timeZone: sh.timeZone)
+        XCTAssertEqual(englishUS.string(from: date), "December 24")
+        XCTAssertEqual(englishGB.string(from: date), "24 December")
+    }
+
+    func testViewingWeekRespectsFirstWeekdayAndDayKeyBoundary() throws {
+        let viewer = try calendar("America/New_York")
+        let sunday = try XCTUnwrap(viewer.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12)))
+        let us = BearyBeijingDay.weekDayKeys(containing: sunday, calendar: viewer, firstWeekday: 1)
+        let monday = BearyBeijingDay.weekDayKeys(containing: sunday, calendar: viewer, firstWeekday: 2)
+        XCTAssertEqual(us, Set(["2026-03-08", "2026-03-09", "2026-03-10", "2026-03-11", "2026-03-12", "2026-03-13", "2026-03-14"]))
+        XCTAssertEqual(monday, Set(["2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05", "2026-03-06", "2026-03-07", "2026-03-08"]))
+        XCTAssertFalse(us.contains("2026-03-15"))
+        let sh = try calendar("Asia/Shanghai")
+        let beforeViewerSunday = try XCTUnwrap(sh.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 1)))
+        let ms = Int(beforeViewerSunday.timeIntervalSince1970 * 1000)
+        let entryKey = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: ms, tzName: sh.timeZone.identifier))
+        XCTAssertTrue(us.contains(entryKey))
+        XCTAssertEqual(BearyBeijingDay.dayKey(for: beforeViewerSunday, calendar: viewer), "2026-03-07")
+    }
+
+    func testWeekAcrossYearAndFallBackDST() throws {
+        let viewer = try calendar("America/New_York")
+        let fallback = try XCTUnwrap(viewer.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 12)))
+        let days = BearyBeijingDay.weekDayKeys(containing: fallback, calendar: viewer, firstWeekday: 1)
+        XCTAssertEqual(days.count, 7)
+        XCTAssertTrue(days.contains("2026-11-01"))
+        XCTAssertTrue(days.contains("2026-11-07"))
+        XCTAssertFalse(days.contains("2026-11-08"))
+        let newYear = try XCTUnwrap(viewer.date(from: DateComponents(year: 2027, month: 1, day: 1, hour: 12)))
+        let week = BearyBeijingDay.weekDayKeys(containing: newYear, calendar: viewer, firstWeekday: 2)
+        XCTAssertEqual(week.count, 7)
+        XCTAssertTrue(week.contains("2026-12-28"))
+        XCTAssertTrue(week.contains("2027-01-03"))
+        XCTAssertFalse(week.contains("2027-01-04"))
+    }
+}

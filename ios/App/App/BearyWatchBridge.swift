@@ -27,6 +27,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
             // App 锁变化由 BearyAppLock 直调 refresh(immediate:) 遮蔽。
             for name in [Notification.Name.bearySyncStateDidChange,
                          .bearyLocalEntriesDidChange,
+                         BearyAppLanguage.didChangeNotification,
                          UIApplication.didBecomeActiveNotification] {
                 NotificationCenter.default.addObserver(
                     forName: name, object: nil, queue: nil) { [weak self] _ in
@@ -66,7 +67,8 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     }
 
     private func buildSnapshot() -> BearyWatchSnapshot {
-        let nowMs = Int(Date().timeIntervalSince1970 * 1000)
+        let now = Date()
+        let nowMs = Int(now.timeIntervalSince1970 * 1000)
         // 当前宽限截止随快照下发，手表无需等手机下次唤醒即可到点遮蔽。
         let privacy = Self.currentPrivacy()
         if privacy == .redacted {
@@ -79,38 +81,59 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []
         let visible = entries.filter { $0.isContentExposable }
-        let sorted = visible.sorted { ($0.publishAt ?? $0.createdAt ?? 0) > ($1.publishAt ?? $1.createdAt ?? 0) }
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
-        let weekStart = calendar.date(byAdding: .day, value: -((calendar.component(.weekday, from: today) + 5) % 7), to: today) ?? today
-        func date(of entry: Entry) -> Date {
-            Date(timeIntervalSince1970: Double(entry.publishAt ?? entry.createdAt ?? 0) / 1000)
+        // createdAt is the diary's only authoritative date. Legacy delivery
+        // timestamps are not a fallback, and missing dates cannot become 1970.
+        let sorted = visible.compactMap { entry -> (entry: Entry, ms: Int)? in
+            guard let ms = entry.createdAt else { return nil }
+            return (entry, ms)
+        }.sorted { $0.ms > $1.ms }
+        let viewerCalendar = BearyBeijingDay.deviceCalendar
+        let todayKey = BearyBeijingDay.dayKey(for: now, calendar: viewerCalendar)
+        let weekKeys = BearyBeijingDay.weekDayKeys(containing: now, calendar: viewerCalendar,
+            firstWeekday: BearyBeijingDay.localeFirstWeekday)
+
+        // Same native templates as the iPhone, but fresh formatters owned by
+        // this background snapshot (not its main-thread formatter cache).
+        let locale = BearyLocalizedDate.locale
+        let monthDay = BearyBeijingDay.localizedFormatter(locale: locale, template: "MMMMd", zhFormat: "M月d日")
+        let yearMonthDay = BearyBeijingDay.localizedFormatter(locale: locale, template: "yyyyMMMMd", zhFormat: "yyyy年M月d日")
+        let time = BearyBeijingDay.localizedFormatter(locale: locale, template: "jmm", zhFormat: "HH:mm")
+        func labels(for entry: Entry, ms: Int) -> (String, String) {
+            let date = Date(millisecondsSince1970: ms)
+            let calendar = entry.diaryCalendar
+            let formatter = calendar.component(.year, from: date) == calendar.component(.year, from: now)
+                ? monthDay : yearMonthDay
+            formatter.timeZone = entry.diaryTimeZone
+            time.timeZone = entry.diaryTimeZone
+            return (formatter.string(from: date), time.string(from: date))
         }
-        let dayFormatter = DateFormatter()
-        dayFormatter.dateFormat = "M月d日"
-        let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "HH:mm"
-        let items = sorted.prefix(BearyWatchShared.maxItems).map { entry in
-            BearyWatchItem(
-                id: entry.id ?? UUID().uuidString,
-                dayLabel: dayFormatter.string(from: date(of: entry)),
-                timeLabel: timeFormatter.string(from: date(of: entry)),
-                summary: Self.summary(of: entry))
+        let items = sorted.prefix(BearyWatchShared.maxItems).map { item in
+            let label = labels(for: item.entry, ms: item.ms)
+            return BearyWatchItem(id: item.entry.id ?? UUID().uuidString,
+                dayLabel: label.0, timeLabel: label.1, summary: Self.summary(of: item.entry))
         }
-        let history = sorted.first { entry in
-            let d = date(of: entry)
-            return calendar.component(.month, from: d) == calendar.component(.month, from: today)
-                && calendar.component(.day, from: d) == calendar.component(.day, from: today)
-                && calendar.component(.year, from: d) < calendar.component(.year, from: today)
+        // Share the phone's anniversary rules (including leap-day fallback),
+        // and keep Watch's existing stricter visible-only input.
+        let history = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: now,
+            calendar: viewerCalendar)?.entries.first
+        let historyLabel = history.flatMap { entry in
+            entry.createdAt.map { labels(for: entry, ms: $0).0 }
         }
         return BearyWatchSnapshot(
             version: BearyWatchShared.snapshotVersion, updatedAtMs: nowMs,
             redacted: false, appLockPrivacy: privacy,
-            wroteToday: sorted.contains { calendar.isDate(date(of: $0), inSameDayAs: today) },
-            weekCount: entries.filter { $0.isCountable && date(of: $0) >= weekStart }.count,
+            wroteToday: sorted.contains { item in
+                guard let day = BearyBeijingDay.dayKey(ofMs: item.ms, tzName: item.entry.tzName) else { return false }
+                return day == todayKey
+            },
+            weekCount: entries.filter { entry in
+                guard entry.isCountable, let ms = entry.createdAt,
+                      let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
+                return weekKeys.contains(key)
+            }.count,
             items: Array(items),
             historySummary: history.map { Self.summary(of: $0) },
-            historyDayLabel: history.map { dayFormatter.string(from: date(of: $0)) },
+            historyDayLabel: historyLabel,
             lastAckDraftId: lastAckDraftId, lastDeletedDraftId: lastDeletedDraftId)
     }
 

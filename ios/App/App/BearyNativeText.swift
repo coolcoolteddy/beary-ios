@@ -120,10 +120,8 @@ enum BearyLocalizedDate {
         resetCacheIfNeeded()
         let key = template + "|" + zhFormat + "|" + (timeZone?.identifier ?? "device")
         if let f = cachedFormatters[key] { return f }
-        let f = DateFormatter()
-        f.locale = locale
-        if let timeZone = timeZone { f.timeZone = timeZone }
-        if isChinese { f.dateFormat = zhFormat } else { f.setLocalizedDateFormatFromTemplate(template) }
+        let f = BearyBeijingDay.localizedFormatter(locale: locale, template: template,
+            zhFormat: zhFormat, timeZone: timeZone)
         cachedFormatters[key] = f
         return f
     }
