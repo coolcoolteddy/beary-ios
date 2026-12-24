@@ -80,11 +80,13 @@ enum BearyMarkdownExport {
                         addEstimate(url: url, copies: 2)
                     }
                 }
-                // 语音打包的是语音库那份拷贝（Builder 同口径），
-                // voiceKey 媒体缓存不进包，不重复计。
-                if let voiceURL = BearyVoiceStore.audioURL(
-                    forEntryId: entryId, accountId: accountId) {
-                    addEstimate(url: voiceURL, copies: 2)
+                // Preflight and Builder use the same reference-aware
+                // source order; synchronized voice bytes may only be cached.
+                let voice = exportVoiceSources(entry: entry, accountId: accountId, entryId: entryId)
+                if let source = voice.candidates.first(where: {
+                    BearyBackupPackage.verifiedExportMediaSize(at: $0.url, expectedHash: voice.hash) != nil
+                }) {
+                    addEstimate(url: source.url, copies: 2)
                 }
             }
             if estimatedBytes > 0,
@@ -111,6 +113,56 @@ enum BearyMarkdownExport {
                 DispatchQueue.main.async { completion(result) }
             }
         }
+    }
+
+    private struct ExportVoiceSource {
+        let url: URL
+        let fileExtension: String
+    }
+
+    private static func expectsExportVoice(_ entry: Entry) -> Bool {
+        BearyBackupPackage.expectsExportVoice(key: entry.voiceKey, duration: entry.voiceDuration,
+            declaredExtension: entry.voiceFileExtension)
+    }
+
+    /// Prefer the existing local recording if it matches the current
+    /// reference; otherwise use the synchronized hash bytes, including
+    /// legacy/rescue candidates. Never invoke playback's materializing path
+    /// or localMediaFileURL's asynchronous legacy migration.
+    private static func exportVoiceSources(entry: Entry, accountId: Int, entryId: String)
+        -> (candidates: [ExportVoiceSource], hash: String?, expected: Bool) {
+        guard expectsExportVoice(entry) else { return ([], nil, false) }
+        let hash = entry.voiceKey.flatMap { BearyCloudKitSync.isContentHash($0) ? $0 : nil }
+        // Never replace an invalid declared reference with an arbitrary
+        // entryId-named orphan. Metadata-only legacy voice is still valid.
+        if entry.voiceKey?.isEmpty == false, hash == nil { return ([], nil, true) }
+        let supported = BearyVoiceStore.supportedExtensions
+        let declared = entry.voiceFileExtension?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let declared, !declared.isEmpty, !supported.contains(declared) {
+            return ([], hash, true)
+        }
+        let locals = BearyVoiceStore.readOnlyDirectory(forAccount: accountId).map {
+            BearyBackupPackage.exactVoiceCandidates(directory: $0,
+                stem: BearyVoiceStore.sanitizedId(entryId), supported: supported)
+        } ?? []
+        var candidates: [ExportVoiceSource] = []
+        if let hash {
+            // The hash authenticates bytes; try all exact local candidates
+            // so a stale extension cannot mask the matching recording.
+            candidates = locals.map {
+                ExportVoiceSource(url: $0, fileExtension: $0.pathExtension.lowercased())
+            }
+            let ext = declared.flatMap { $0.isEmpty ? nil : $0 } ?? "m4a"
+            if supported.contains(ext) {
+                candidates += BearyCloudKitSync.localMediaCandidates(forKey: hash, createDirectories: false).map {
+                    ExportVoiceSource(url: $0, fileExtension: ext)
+                }
+            }
+        } else if let local = BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: locals, declaredExtension: entry.voiceFileExtension, supported: supported) {
+            candidates.append(ExportVoiceSource(url: local, fileExtension: local.pathExtension.lowercased()))
+        }
+        return (candidates, hash, true)
     }
 
     /// 本次导出会包含的上锁篇数（与 exportAll 同一过滤口径：暗格排除、
@@ -274,7 +326,10 @@ enum BearyMarkdownExport {
             let attachmentsDir = stagingDir.appendingPathComponent("attachments", isDirectory: true)
             let audioDir = stagingDir.appendingPathComponent("audio", isDirectory: true)
             for entry in entries {
-                guard let entryId = entry.id, !entryId.isEmpty else { continue }
+                guard let entryId = entry.id, !entryId.isEmpty else {
+                    if BearyMarkdownExport.expectsExportVoice(entry) { missingAttachments += 1 }
+                    continue
+                }
                 for item in BearyDiaryAttachmentStore.entryAttachments(entryId: entryId, accountId: accountId) {
                     guard let source = BearyDiaryAttachmentStore.entryFileURL(for: item, entryId: entryId, accountId: accountId),
                           FileManager.default.fileExists(atPath: source.path) else {
@@ -312,22 +367,28 @@ enum BearyMarkdownExport {
                     attachmentRefsByEntryId[entryId, default: []].append(
                         (relativePath: "attachments/" + name, displayName: item.fileName))
                 }
-                if let voiceURL = BearyVoiceStore.audioURL(forEntryId: entryId, accountId: accountId),
-                   FileManager.default.fileExists(atPath: voiceURL.path) {
+                let voice = BearyMarkdownExport.exportVoiceSources(
+                    entry: entry, accountId: accountId, entryId: entryId)
+                if voice.expected {
                     voiceCounter += 1
-                    let ext = voiceURL.pathExtension.lowercased()
-                    let name = String(format: "%03d-%@.%@", voiceCounter, String(entryId.prefix(8)), ext.isEmpty ? "m4a" : ext)
-                    let dest = audioDir.appendingPathComponent(name)
-                    do {
-                        try FileManager.ensureDirectory(at: audioDir)
-                        try FileManager.default.copyItem(at: voiceURL, to: dest)
-                        files.append((name: "audio/" + name, source: .file(dest)))
-                        voiceRefByEntryId[entryId] = "audio/" + name
-                    } catch {
-                        // 语音拷贝失败不拦整单，.md 里不留它的引用；
-                        // 计入缺失数分享前明说，不静默丢（D25）。
-                        missingAttachments += 1
+                    var included = false
+                    if (try? FileManager.ensureDirectory(at: audioDir)) != nil {
+                        let stem = BearyVoiceStore.sanitizedId(String(entryId.prefix(8)))
+                        for source in voice.candidates {
+                            let name = String(format: "%03d-%@.%@", voiceCounter,
+                                              stem.isEmpty ? "voice" : stem, source.fileExtension)
+                            let dest = audioDir.appendingPathComponent(name)
+                            guard BearyBackupPackage.stageExportMedia(
+                                source: source.url, destination: dest, expectedHash: voice.hash) else { continue }
+                            files.append((name: "audio/" + name, source: .file(dest)))
+                            voiceRefByEntryId[entryId] = "audio/" + name
+                            included = true
+                            break
+                        }
                     }
+                    // Missing or mismatched bytes must not silently produce
+                    // a dangling reference or masquerade as a complete export.
+                    if !included { missingAttachments += 1 }
                 }
             }
             let dateTimeFormatter = DateFormatter()
