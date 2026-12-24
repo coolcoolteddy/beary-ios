@@ -1946,14 +1946,18 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         for item in items {
             switch item.op {
             case .delete:
-                enqueueDelete(entryId: item.entryId)
+                if maySendDiaryDeletion(entryId: item.entryId, trashRecord: false) {
+                    enqueueDelete(entryId: item.entryId)
+                }
             case .save:
                 if let entry = localById[item.entryId], let record = recordForPublish(entry: entry) {
                     enqueueSave(record)
                 } else if localById[item.entryId] != nil || trashIds.contains(item.entryId) {
                     // 已转只留本机（recordForPublish 拦推）或已进
                     // 回收站：意图已变删除，对端副本待删。
-                    enqueueDelete(entryId: item.entryId)
+                    if maySendDiaryDeletion(entryId: item.entryId, trashRecord: false) {
+                        enqueueDelete(entryId: item.entryId)
+                    }
                 } else if readable != nil, trash != nil {
                     _ = BearySyncOutbox.clear(accountId: accountId, entryIds: [item.entryId], op: .save)
                 }
@@ -2355,11 +2359,52 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 一轮一轮发，后到者在轮到自己时重查 hasPendingChanges，
     /// 待发已被前一轮带走即直接返回、还有（含前一轮期间新入队
     /// 的）再发一轮。lastSendErrors 只在实际发送内清。
+    /// Re-check stored queued deletes on explicit sync, and at engine send.
+    /// This also recognizes old outbox/checkpoint records that predate the gate.
+    private func maySubmitExistingDelete(_ recordID: CKRecord.ID, purged: Set<String>,
+                                         privateProofs: inout [String: Bool]) -> Bool {
+        let name = recordID.recordName
+        if Self.isLegacyPurgeRecordName(name) { return true }
+        if let entryId = entryId(from: recordID) {
+            return maySendDiaryDeletion(entryId: entryId, trashRecord: false)
+        }
+        if name.hasPrefix("trash-") {
+            return maySendDiaryDeletion(entryId: String(name.dropFirst("trash-".count)), trashRecord: true)
+        }
+        if name.hasPrefix("attach-") {
+            let attachmentId = String(name.dropFirst("attach-".count))
+            guard let record = stateLock.withLock({ attachmentMirror[attachmentId] }),
+                  let item = BearyCloudKitRecord.attachment(from: record) else { return false }
+            let verified: Bool
+            if let cached = privateProofs[item.entryId] { verified = cached }
+            else {
+                verified = BearyEntrySync.accountMatchesCurrentUser(accountId)
+                    && BearyPrivateReplicaSafety.localStatus(entryId: item.entryId, accountId: accountId) == .ready
+                privateProofs[item.entryId] = verified
+            }
+            return mayRemoveAttachmentReplica(item, purged: purged, verifiedPrivate: verified)
+        }
+        return true
+    }
+
     private func sendPending() async throws {
         try await sendQueue.run { [self] in
             try await ensureEngine()
             guard let engine = stateLock.withLock({ engine }) else { return }
             guard hasPendingChanges() else { return }
+            let queued = stateLock.withLock { Array(pendingDeletes) }
+            let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+            var privateProofs: [String: Bool] = [:]
+            let ready = queued.filter { maySubmitExistingDelete($0, purged: purged, privateProofs: &privateProofs) }
+            let blocked = Set(queued).subtracting(ready)
+            if !blocked.isEmpty {
+                engine.state.remove(pendingRecordZoneChanges: blocked.map { .deleteRecord($0) })
+            }
+            if !ready.isEmpty {
+                // Explicit sync reannounces a deferred request once proof is ready.
+                engine.state.add(pendingRecordZoneChanges: ready.map { .deleteRecord($0) })
+            }
+            guard !ready.isEmpty || stateLock.withLock({ !pendingSaves.isEmpty }) else { return }
             // 有待发即真有变化：同步条照常显正在同步。
             BearyICloudSyncActivity.noteChanges(accountId: accountId)
             // 真实进度分母：发送前枚举待发记录集合登记；
@@ -3617,7 +3662,8 @@ extension BearyCloudKitSync {
             .compactMap { $0.id })
         let mirrorIds = stateLock.withLock { Array(trashMirror.keys) }
         for entryId in mirrorIds where !localIds.contains(entryId) {
-            if purgeIds.contains(entryId) || localEntryIds.contains(entryId) {
+            if (purgeIds.contains(entryId) || localEntryIds.contains(entryId))
+                && maySendDiaryDeletion(entryId: entryId, trashRecord: true) {
                 enqueueDeleteTrash(entryId: entryId)
             }
         }
@@ -3660,13 +3706,60 @@ extension BearyCloudKitSync {
     /// 里确实存在的记录（从未上传的只留本机篇不发删除请求、
     /// 不泄露存在），待发保存一并摘掉。只入队不发送，发送
     /// 归调用方 sendPending。
+    /// Existing whole-diary delete/restore intent and explicit purge stay
+    /// separate from privacy revocation. An upload exclusion alone is never
+    /// authority to remove an existing replica.
+    // Internal so CoreTests can verify the real authorization decision without
+    // creating an engine or making CloudKit calls.
+    func maySendDiaryDeletion(entryId: String, trashRecord: Bool) -> Bool {
+        if BearyTombstoneStore.ids(.purge, accountId: accountId).contains(entryId) { return true }
+        guard let live = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId]),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId) else { return false }
+        if let candidate = live.first(where: { $0.id == entryId }) {
+            guard let committed = BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: candidate)
+            else { return false }
+            if committed.isDeviceOnly {
+                return BearyEntrySync.accountMatchesCurrentUser(accountId)
+                    && BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+            }
+            // Ordinary live diary is not a deletion target; its stale trash
+            // record may be removed only when the active copy exists.
+            return committed.isSample || (trashRecord && !trash.contains { $0.id == entryId })
+        }
+        guard let item = trash.first(where: { $0.id == entryId }) else { return false }
+        if item.isDeviceOnly {
+            return BearyEntrySync.accountMatchesCurrentUser(accountId)
+                && BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+        }
+        // Moving a normal diary to trash preserves its snapshot and removes
+        // only the live remote record; the trash record itself stays.
+        return !trashRecord
+    }
+
+    private func mayRemoveAttachmentReplica(_ record: BearyAttachmentSyncRecord,
+                                            purged: Set<String>, verifiedPrivate: Bool) -> Bool {
+        if purged.contains(record.entryId) { return true }
+        guard verifiedPrivate else { return false }
+        if record.deleted != 0 { return true }
+        // Unknown/newer peer attachment bytes are not proven by diary metadata.
+        let local = BearyDiaryAttachmentStore.presentByteURL(record, accountId: accountId)
+        return BearyPrivateReplicaSafety.verifiedFile(local, expectedHash: record.contentHash)
+    }
+
     private func enqueueDeleteAttachments(entryIds: Set<String>) {
         guard !entryIds.isEmpty else { return }
+        let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        let verified = Set(entryIds.filter {
+            !purged.contains($0) && BearyEntrySync.accountMatchesCurrentUser(accountId)
+                && BearyPrivateReplicaSafety.localStatus(entryId: $0, accountId: accountId) == .ready
+        })
         let records = stateLock.withLock { Array(attachmentMirror.values) }
         var ids: [CKRecord.ID] = []
         for record in records {
             guard let decoded = BearyCloudKitRecord.attachment(from: record),
-                  entryIds.contains(decoded.entryId) else { continue }
+                  entryIds.contains(decoded.entryId),
+                  mayRemoveAttachmentReplica(decoded, purged: purged,
+                                             verifiedPrivate: verified.contains(decoded.entryId)) else { continue }
             ids.append(record.recordID)
         }
         guard !ids.isEmpty else { return }
@@ -3996,6 +4089,7 @@ extension BearyCloudKitSync {
         }
         let trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         for item in trash where mirrorRecord(for: item.id) != nil {
+            guard maySendDiaryDeletion(entryId: item.id, trashRecord: false) else { continue }
             enqueueDelete(entryId: item.id)
         }
         // 彻底删除墓碑：回收站条目已删，靠 purge 记录继续删 zone
@@ -4008,7 +4102,8 @@ extension BearyCloudKitSync {
         // 轮次在这里兜底删。recordForPublish 只拦不推，旧记录不删就
         // 一直留在 iCloud、其他设备照常可见。
         for entry in local where entry.isDeviceOnly {
-            if let entryId = entry.id, mirrorRecord(for: entryId) != nil {
+            if let entryId = entry.id, mirrorRecord(for: entryId) != nil,
+               maySendDiaryDeletion(entryId: entryId, trashRecord: false) {
                 enqueueDelete(entryId: entryId)
             }
         }
@@ -4759,10 +4854,23 @@ extension BearyCloudKitSync {
         Task {
             do {
                 try await ensureEngine()
+                guard maySendDiaryDeletion(entryId: id, trashRecord: true) else {
+                    completion(.failure(.network(URLError(.cannotWriteToFile))))
+                    return
+                }
                 enqueueDeleteTrash(entryId: id)
-                try? await sendPending()
+                try await sendPending()
+                let trashID = CKRecord.ID(recordName: BearyCloudKitRecord.trashRecordName(entryId: id),
+                                          zoneID: BearyCloudKitRecord.zoneID())
+                guard !stateLock.withLock({ pendingDeletes.contains(trashID) }) else {
+                    completion(.failure(.network(URLError(.cannotWriteToFile))))
+                    return
+                }
             } catch {
-                // 墓碑兜底重试，不在此报错。
+                guard Self.isUnknownItem(error) else {
+                    completion(.failure(Self.apiError(from: error)))
+                    return
+                }
             }
             deleteEntry(id: id, completion: completion)
         }
@@ -4775,12 +4883,18 @@ extension BearyCloudKitSync {
             try await pullLatest()
             if mirrorRecord(for: entryId) == nil { return }
         }
+        guard maySendDiaryDeletion(entryId: entryId, trashRecord: false) else {
+            throw URLError(.cannotWriteToFile)
+        }
         enqueueDelete(entryId: entryId)
         do {
             try await sendPending()
         } catch {
             if Self.isUnknownItem(error) { return }
             throw error
+        }
+        guard !stateLock.withLock({ pendingDeletes.contains(recordID(for: entryId)) }) else {
+            throw URLError(.cannotWriteToFile)
         }
     }
 }
@@ -5344,7 +5458,23 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
             return list
         }
-        let inScope = pending.filter { context.options.scope.contains($0) }
+        let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        var privateProofs: [String: Bool] = [:]
+        var blocked: [CKSyncEngine.PendingRecordZoneChange] = []
+        let inScope = pending.filter { change in
+            guard context.options.scope.contains(change) else { return false }
+            guard case .deleteRecord(let recordID) = change else { return true }
+            guard maySubmitExistingDelete(recordID, purged: purged, privateProofs: &privateProofs) else {
+                blocked.append(change)
+                return false
+            }
+            return true
+        }
+        // Leave durable outbox and own pending set intact, but withdraw the
+        // automatic engine delegate's ineligible requests to avoid hot retries.
+        if !blocked.isEmpty {
+            syncEngine.state.remove(pendingRecordZoneChanges: blocked)
+        }
         guard !inScope.isEmpty else { return nil }
         return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: inScope) { [weak self] recordID in
             guard let self else { return nil }

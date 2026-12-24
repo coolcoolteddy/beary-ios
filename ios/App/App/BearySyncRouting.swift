@@ -374,6 +374,112 @@ enum BearySyncRouter {
 /// 哪条路上还有副本并给重试；局域网对端连上／iCloud 变可用时自动
 /// 重试，iCloud／WebDAV 同步轮次另有兜底删除。关闭只留本机时
 /// cancel 掉 pending，免得重新同步上去的副本又被删。
+/// Read-only proof for an existing device-only replica withdrawal. Unreadable
+/// or incomplete local state is never treated as permission to destroy a copy.
+enum BearyPrivateReplicaSafety {
+    enum Status: Equatable {
+        case ordinary, incomplete, ready
+    }
+
+    // App-only legacy resolver hooks; no network access or state mutation.
+    static var sharedInlineAsset: ((String, Entry) -> Bool)?
+    static var legacyVoiceURL: ((String, Int) -> URL?)?
+
+    static func verifiedFile(_ url: URL?, expectedHash: String?, expectedSize: Int64? = nil) -> Bool {
+        guard let url,
+              let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              bytes.int64Value > 0,
+              expectedSize.map({ $0 == bytes.int64Value }) ?? true,
+              let actualHash = BearyDiaryAttachmentStore.fileHash(at: url) else { return false }
+        return expectedHash.map { $0.lowercased() == actualHash } ?? true
+    }
+
+    static func completeMedia(
+        entry: Entry, accountId: Int,
+        mediaURL: (String) -> URL?,
+        inlineAsset: (String, Entry) -> Bool,
+        voiceURL: (String, Int) -> URL?,
+        attachments: () -> [BearyDiaryAttachment]?,
+        attachmentURL: (BearyDiaryAttachment) -> URL?
+    ) -> Bool {
+        guard let entryId = entry.id else { return false }
+        var keys = Set((entry.images ?? []).filter { !inlineAsset($0, entry) })
+        keys.formUnion((entry.liveVideos ?? [:]).keys)
+        keys.formUnion((entry.liveVideos ?? [:]).values)
+        if let key = entry.videoKey { keys.insert(key) }
+        if let key = entry.videoPosterKey { keys.insert(key) }
+        for key in keys where !key.isEmpty {
+            guard BearyCloudKitSync.isContentHash(key),
+                  verifiedFile(mediaURL(key), expectedHash: key) else { return false }
+        }
+        if let key = entry.voiceKey, !key.isEmpty {
+            guard BearyCloudKitSync.isContentHash(key),
+                  verifiedFile(mediaURL(key), expectedHash: key)
+                    || verifiedFile(voiceURL(entryId, accountId), expectedHash: key) else { return false }
+        } else if (entry.voiceDuration ?? 0) > 0 {
+            guard verifiedFile(voiceURL(entryId, accountId), expectedHash: nil) else { return false }
+        }
+        guard let records = attachments() else { return false }
+        for item in records {
+            guard verifiedFile(attachmentURL(item), expectedHash: item.contentHash,
+                               expectedSize: Int64(item.size)) else { return false }
+        }
+        return true
+    }
+
+    static func localStatus(entryId: String, accountId: Int) -> Status {
+        guard let live = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId]) else { return .incomplete }
+        let entry: Entry
+        if let candidate = live.first(where: { $0.id == entryId }) {
+            guard let committed = BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: candidate)
+            else { return .incomplete }
+            entry = committed
+        } else {
+            guard let item = BearyTrashSyncStore.completeExportItems(accountId: accountId)?
+                    .first(where: { $0.id == entryId }) else { return .incomplete }
+            guard item.isDeviceOnly else { return .ordinary }
+            guard var snapshot = item.entrySnapshot, snapshot.id == entryId else { return .incomplete }
+            snapshot.deviceOnly = true
+            entry = snapshot
+        }
+        guard entry.isDeviceOnly else { return .ordinary }
+        // The persistent media directory is the authority; temporary/legacy files
+        // may exist but cannot substitute for the final committed local bytes.
+        guard BearyPaths.appSupport != nil,
+              let capturedAttachments = BearyDiaryAttachmentStore.completeExportAttachments(entryId: entryId, accountId: accountId)
+        else { return .incomplete }
+        let ready = completeMedia(
+            entry: entry, accountId: accountId,
+            mediaURL: { BearyCloudKitSync.mediaCacheDirectory().appendingPathComponent($0) },
+            inlineAsset: { sharedInlineAsset?($0, $1) ?? false },
+            voiceURL: { legacyVoiceURL?($0, $1) },
+            attachments: { capturedAttachments },
+            attachmentURL: { BearyDiaryAttachmentStore.entryFileURL(for: $0, entryId: entryId, accountId: accountId) })
+        guard ready,
+              BearyDiaryAttachmentStore.completeExportAttachments(entryId: entryId, accountId: accountId) == capturedAttachments,
+              let latestLive = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
+        else { return .incomplete }
+        let latest: Entry
+        if let candidate = latestLive.first(where: { $0.id == entryId }) {
+            guard let committed = BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: candidate)
+            else { return .incomplete }
+            latest = committed
+        } else {
+            guard let item = BearyTrashSyncStore.completeExportItems(accountId: accountId)?
+                    .first(where: { $0.id == entryId }),
+                  item.isDeviceOnly, var snapshot = item.entrySnapshot, snapshot.id == entryId
+            else { return .incomplete }
+            snapshot.deviceOnly = true
+            latest = snapshot
+        }
+        guard latest.isDeviceOnly, latest.updatedAt == entry.updatedAt,
+              latest.voiceKey == entry.voiceKey,
+              BearyEntrySyncStore.contentFingerprint(latest) == BearyEntrySyncStore.contentFingerprint(entry)
+        else { return .incomplete }
+        return .ready
+    }
+}
+
 enum BearyDeviceOnlyRemotePurge {
 
     enum Road: String {
@@ -383,6 +489,7 @@ enum BearyDeviceOnlyRemotePurge {
     }
 
     private static let lock = NSLock()
+    private static let verificationQueue = DispatchQueue(label: "beary.replica-withdrawal.verify", qos: .utility)
     private static var inFlight: Set<String> = []
     /// 每篇的代次：cancel 时 +1，在途 attempt 发现代次变了即停手
     /// 且不回写 pending（关闭只留本机后不能继续删重新同步的副本；
@@ -472,13 +579,28 @@ enum BearyDeviceOnlyRemotePurge {
 
     private static func attempt(entryId: String, accountId: Int, roads: [Road],
                                 includeServer: Bool, completion: (([Road]) -> Void)?) {
-        // 本机这篇已明确不是只留本机（关了开关）：取消待删，别把
-        // 重新同步上去的副本删掉。篇已不在日记里（删进回收站／
-        // 彻底删除）时仍删远端——删除意图不变。
-        if let stored = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
-            .first(where: { $0.id == entryId }), !stored.isDeviceOnly {
+        verificationQueue.async {
+            self.attemptVerified(entryId: entryId, accountId: accountId, roads: roads,
+                                 includeServer: includeServer, completion: completion)
+        }
+    }
+
+    private static func attemptVerified(entryId: String, accountId: Int, roads: [Road],
+                                        includeServer: Bool, completion: (([Road]) -> Void)?) {
+        guard BearyEntrySync.accountMatchesCurrentUser(accountId) else {
+            completion?(roads)
+            return
+        }
+        // Only an explicitly committed ordinary state cancels intent.
+        // Missing, corrupt or still-downloading state leaves pending intact.
+        let status = BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId)
+        if status == .ordinary {
             cancel(entryId: entryId, accountId: accountId)
             completion?([])
+            return
+        }
+        guard status == .ready else {
+            completion?(roads)
             return
         }
         let flightKey = "\(accountId)|\(entryId)"
@@ -516,27 +638,46 @@ enum BearyDeviceOnlyRemotePurge {
     private static func attemptNext(entryId: String, accountId: Int, roads: [Road],
                                     remaining: [Road], flightKey: String, flightGeneration: Int,
                                     completion: @escaping ([Road]) -> Void) {
-        guard let road = roads.first,
-              generation(flightKey: flightKey) == flightGeneration else {
+        guard let road = roads.first else {
+            completion(remaining)
+            return
+        }
+        let stillAuthorized = {
+            guard generation(flightKey: flightKey) == flightGeneration,
+                  BearyEntrySync.accountMatchesCurrentUser(accountId),
+                  BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+            else { return false }
+            // Hash verification can take time: cancellation/re-account during
+            // the proof must also invalidate the immediately following send.
+            return generation(flightKey: flightKey) == flightGeneration
+                && BearyEntrySync.accountMatchesCurrentUser(accountId)
+        }
+        guard stillAuthorized() else {
             completion(remaining + roads)
             return
         }
-        purgeOnRoad(road, entryId: entryId, accountId: accountId) { success in
-            attemptNext(entryId: entryId, accountId: accountId,
-                        roads: Array(roads.dropFirst()),
-                        remaining: success ? remaining : remaining + [road],
-                        flightKey: flightKey, flightGeneration: flightGeneration,
-                        completion: completion)
+        purgeOnRoad(road, entryId: entryId, accountId: accountId,
+                    stillAuthorized: stillAuthorized) { success in
+            verificationQueue.async {
+                attemptNext(entryId: entryId, accountId: accountId,
+                            roads: Array(roads.dropFirst()),
+                            remaining: success ? remaining : remaining + [road],
+                            flightKey: flightKey, flightGeneration: flightGeneration,
+                            completion: completion)
+            }
         }
     }
 
     private static func purgeOnRoad(_ road: Road, entryId: String, accountId: Int,
+                                    stillAuthorized: @escaping () -> Bool,
                                     completion: @escaping (Bool) -> Void) {
+        guard stillAuthorized() else { completion(false); return }
         switch road {
         case .iCloud:
             let transport = BearySyncRouter.iCloudTransport(for: accountId)
                 ?? BearyCloudKitSync(accountId: accountId)
-            deleteThenPurge(transport: transport, entryId: entryId, completion: completion)
+            deleteThenPurge(transport: transport, entryId: entryId,
+                            stillAuthorized: stillAuthorized, completion: completion)
         case .lan:
             // 对端没连上（或局域网开关关着）删不了：记 pending，
             // 对端连上时路由层回调自动重试，隐私页也明说。
@@ -555,10 +696,13 @@ enum BearyDeviceOnlyRemotePurge {
             BearyAPI.shared.deleteEntry(id: entryId) { result in
                 switch result {
                 case .success, .failure(.notFound):
-                    BearyAPI.shared.purgeTrash(id: entryId) { purgeResult in
-                        switch purgeResult {
-                        case .success, .failure(.notFound): completion(true)
-                        case .failure: completion(false)
+                    verificationQueue.async {
+                        guard stillAuthorized() else { completion(false); return }
+                        BearyAPI.shared.purgeTrash(id: entryId) { purgeResult in
+                            switch purgeResult {
+                            case .success, .failure(.notFound): completion(true)
+                            case .failure: completion(false)
+                            }
                         }
                     }
                 case .failure:
@@ -569,14 +713,18 @@ enum BearyDeviceOnlyRemotePurge {
     }
 
     private static func deleteThenPurge(transport: BearySyncTransport, entryId: String,
+                                        stillAuthorized: @escaping () -> Bool,
                                         completion: @escaping (Bool) -> Void) {
         transport.deleteEntry(id: entryId) { result in
             switch result {
             case .success, .failure(.notFound):
-                transport.purgeTrash(id: entryId) { purgeResult in
-                    switch purgeResult {
-                    case .success, .failure(.notFound): completion(true)
-                    case .failure: completion(false)
+                verificationQueue.async {
+                    guard stillAuthorized() else { completion(false); return }
+                    transport.purgeTrash(id: entryId) { purgeResult in
+                        switch purgeResult {
+                        case .success, .failure(.notFound): completion(true)
+                        case .failure: completion(false)
+                        }
                     }
                 }
             case .failure:
@@ -611,14 +759,19 @@ enum BearyTombstonePropagation {
     /// 再摘日文件。任一步失败整笔回滚（篇回日文件、桶条目清掉），
     /// 调用方据 false 回滚界面——界面与落盘永远一致。
     static func writeDeleteTombstone(accountId: Int, entry: Entry, retentionDays: Int) -> Bool {
-        guard let entryId = entry.id, !entryId.isEmpty else { return false }
+        guard let entryId = entry.id, !entryId.isEmpty,
+              BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
+        let rollback = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+            .first(where: { $0.id == entryId }) ?? entry
         let trashed = BearyTrashSyncStore.prependDeleted(
             accountId: accountId, entry: entry, retentionDays: retentionDays,
             createBucketIfMissing: true, forceLocalSnapshot: true)
-        let removed = trashed && BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
-        guard trashed && removed else {
-            _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
-            _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+        guard trashed else { return false }
+        guard BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId) else {
+            // Never remove the verified trash snapshot unless its source was restored.
+            if BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: rollback) {
+                _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+            }
             return false
         }
         return true
@@ -627,7 +780,15 @@ enum BearyTombstonePropagation {
     /// 恢复：先把篇写回日文件，再清回收站条目。清桶失败整笔
     /// 回滚（摘篇、条目留桶），不留「活篇＋回收站条目」双份态。
     static func writeRestore(accountId: Int, entry: Entry) -> Bool {
-        guard let entryId = entry.id, !entryId.isEmpty else { return false }
+        guard let entryId = entry.id, !entryId.isEmpty,
+              BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
+        guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
+        else { return false }
+        if existing.contains(where: { $0.id == entryId }) {
+            // An interrupted restore already published the active copy. Retain its
+            // potentially newer content while retrying the trash cleanup.
+            return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+        }
         guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else { return false }
         guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
             _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)

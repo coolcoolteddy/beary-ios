@@ -2359,6 +2359,40 @@ enum BearyEntrySyncStore {
         return ok
     }
 
+    /// Verify the actual source bytes of a privacy write. A successful storage
+    /// call may still preserve an older privacy state; do not treat that as
+    /// confirmation of the caller's proposal.
+    static func verifyPrivacyCommit(_ proposal: Entry, write: (Entry) -> Bool,
+                                    read: () -> Entry?) -> Bool {
+        guard write(proposal), let saved = read(), saved.id == proposal.id,
+              saved.isDeviceOnly == proposal.isDeviceOnly,
+              saved.isArchived == proposal.isArchived,
+              saved.isFaceLocked == proposal.isFaceLocked,
+              saved.createdAt == proposal.createdAt,
+              saved.updatedAt == proposal.updatedAt,
+              saved.voiceKey == proposal.voiceKey,
+              contentFingerprint(saved) == contentFingerprint(proposal)
+        else { return false }
+        return true
+    }
+
+    static func commitPrivacyEntry(accountId: Int, proposal: Entry) -> Bool {
+        verifyPrivacyCommit(proposal, write: { upsertEntry(accountId: accountId, entry: $0) }, read: {
+            readCommittedEntry(accountId: accountId, candidate: proposal)
+        })
+    }
+
+    /// Read actual live bytes, not the cached or previous backup projection.
+    static func readCommittedEntry(accountId: Int, candidate: Entry) -> Entry? {
+        guard let id = candidate.id, let created = candidate.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: candidate.tzName),
+              let url = dayFileURL(accountId: accountId, dayKey: day),
+              let data = try? Data(contentsOf: url),
+              let entries = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder)
+        else { return nil }
+        return entries.first { $0.id == id }
+    }
+
     /// 置顶字段补丁落盘：按 id 在日文件里只改 pinned/pinnedAt，
     /// 不整篇 upsert（防覆盖操作期间的编辑、防复活已删篇）。
     /// 盘上无此篇回 false，调用方回落 upsertEntry。
@@ -4192,6 +4226,7 @@ enum BearyTrashSyncStore {
     static func removeItem(accountId: Int, entryId: String) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
+        // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
         guard var items = completeExportItems(accountId: accountId) else { return false }
         let beforeCount = items.count
         items.removeAll { $0.id == entryId }
@@ -4295,6 +4330,21 @@ enum BearyTrashSyncStore {
         return publishTrashFileAtomically(accountId: accountId, items: kept) ? kept : items
     }
 
+    static func hasStoredTrashFiles(accountId: Int) -> Bool {
+        guard let primary = fileURL(accountId: accountId),
+              let backup = backupFileURL(accountId: accountId) else { return true }
+        return [primary, backup].contains { url in
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: url.path)
+                return true
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return false
+            } catch { return true }
+        }
+    }
+
     /// 删帖进桶：新删的 deletedAt 最大，按服务端序插到头部。
     /// 桶不存在时不建半截桶（进回收站页走网络首拉，登录同步会建整桶）；下次静默刷新用服务端值纠正残差。
     /// 返回值：true = 桶状态已正确（无桶可写时同样 true，不是失败）；false = 应写未写成。
@@ -4314,7 +4364,9 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let entryId = entry.id else { return true }
-        guard var items = loadAll(accountId: accountId) ?? (createBucketIfMissing ? [] : nil) else { return true }
+        // 进桶也是写前完整性证明，不能以旧备份/部分坏条作新主桶的依据。
+        guard var items = completeExportItems(accountId: accountId) else { return false }
+        if !hasStoredTrashFiles(accountId: accountId), !createBucketIfMissing { return true }
         items.removeAll { $0.id == entryId }
         let nowMs = Date.nowMs
         // R16-3：原 Entry 的标题/图片 keys/可见性一并进桶——此前 memberwise init
