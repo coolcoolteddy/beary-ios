@@ -49,6 +49,85 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - Construction + availability (no CloudKit calls)
 
+    func testStoppedTransportNeverRebuildsEngineAfterReenable() {
+        let old = BearyCloudKitSync(accountId: accountId)
+        old.stop()
+        BearyCloudKitSync.isEnabled = false
+        BearyCloudKitSync.isEnabled = true
+        XCTAssertFalse(old.isLifecycleActive)
+        XCTAssertTrue(BearyCloudKitSync(accountId: accountId).isLifecycleActive)
+        let done = expectation(description: "revoked engine rejected before CloudKit access")
+        old.syncTemplates([]) { result in
+            if case .success = result { XCTFail("revoked transport accepted") }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testRealDraftCallbackDropsRevokedLifetimeAndNewEpochStillCommits() throws {
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let drafts = BearyDraftSync.shared
+        drafts.noteLoggedOut()
+        let old = StubICloudTransport(entries: [])
+        let fresh = StubICloudTransport(entries: [])
+        let oldId = UUID().uuidString
+        let freshId = UUID().uuidString
+        defer {
+            drafts.noteLoggedOut()
+            _ = BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [oldId, freshId], forAccount: accountId)
+        }
+        func record(_ id: String) throws -> BearyDraftSyncRecord {
+            let draft = BearyDraft(draftId: id, content: "fixture", images: [],
+                clientReq: UUID().uuidString, updatedAt: Date().timeIntervalSince1970,
+                quoteImages: [], quoteDeleted: false)
+            return try XCTUnwrap(BearyDraftSync.record(for: draft))
+        }
+        let staleRecord = try record(oldId)
+        let freshRecord = try record(freshId)
+        let first = expectation(description: "old real draft request captured")
+        var oldCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        old.draftExchange = { _, callback in
+            oldCallback = callback
+            first.fulfill()
+        }
+        let identity = BearyTransportCommitIdentity(accountId: accountId, transport: old)
+        XCTAssertTrue(identity.isCurrent(transport: old))
+        XCTAssertFalse(identity.isCurrent(transport: fresh))
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, old))
+        wait(for: [first], timeout: 5)
+        old.lifecycle?.revoke()
+        BearySyncRouter.invalidateICloudRuns()
+        try XCTUnwrap(oldCallback)(.success([staleRecord]))
+        // The synchronous peer negotiation drains the real draft queue.
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == oldId })
+        let second = expectation(description: "fresh real draft request captured")
+        var freshCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        fresh.draftExchange = { _, callback in
+            freshCallback = callback
+            second.fulfill()
+        }
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, fresh))
+        wait(for: [second], timeout: 5)
+        try XCTUnwrap(freshCallback)(.success([freshRecord]))
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
+    }
+
+    func testCommitIdentityRejectsAccountPurgeAndRouteChangesIndependently() {
+        let identity = BearyTransportCommitIdentity(accountId: 1, kind: .lan, routeEpoch: 2, authEpoch: 3, purgeGeneration: 4)
+        func valid(account: Int = 1, route: Int = 2, auth: Int = 3, purge: Int = 4, active: Bool = true) -> Bool {
+            identity.matches(accountId: account, kind: .lan, routeEpoch: route,
+                             authEpoch: auth, purgeGeneration: purge, transportActive: active)
+        }
+        XCTAssertTrue(valid())
+        XCTAssertFalse(valid(account: 9))
+        XCTAssertFalse(valid(route: 9))
+        XCTAssertFalse(valid(auth: 9))
+        XCTAssertFalse(valid(purge: 9))
+        XCTAssertFalse(valid(active: false))
+    }
+
     func testConstructionDoesNotTouchCloudKit() {
         // 测试进程无 entitlement：构造 transport 绝不能调任何 CloudKit
         // API（调了即杀 host）。本测试能跑完即是断言；isAvailable 在
@@ -766,6 +845,67 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - sendPending 串行化 + 剩余 save 处置（2026-12-19 假成功修复）
 
+    func testBatchDeletionProofIsFreshAfterSuspendingConstruction() async {
+        let requested: Set<String> = ["private", "ordinary-purge"]
+        var pending = requested
+        var privateReady = true
+        var rejected = Set<String>()
+        var proofReads = 0
+        func maySubmit(_ id: String) -> Bool {
+            proofReads += 1
+            return id == "ordinary-purge" || privateReady
+        }
+        XCTAssertTrue(BearyCloudBatchBoundary.rejected(
+            requested: requested, pending: pending, maySubmit: maySubmit).isEmpty)
+        // The fake SDK construction suspends, then the previously valid
+        // private media proof fails before its already-constructed batch returns.
+        let blocked: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            privateReady = false
+            return requested
+        }, validateAfterBuild: {
+            rejected = BearyCloudBatchBoundary.rejected(
+                requested: requested, pending: pending, maySubmit: maySubmit)
+            return rejected.isEmpty
+        })
+        XCTAssertNil(blocked)
+        XCTAssertEqual(rejected, ["private"])
+        XCTAssertEqual(pending, requested) // no loss of the original pending intent
+        XCTAssertGreaterThan(proofReads, 2) // validation really happened again
+        privateReady = true
+        // A newer save supersedes the delete during construction, even though
+        // the proof itself would have allowed the old request.
+        let superseded: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            pending.remove("private")
+            return requested
+        }, validateAfterBuild: {
+            rejected = BearyCloudBatchBoundary.rejected(
+                requested: requested, pending: pending, maySubmit: maySubmit)
+            return rejected.isEmpty
+        })
+        XCTAssertNil(superseded)
+        XCTAssertEqual(rejected, ["private"])
+        XCTAssertEqual(pending, ["ordinary-purge"])
+        // Retry only the legitimate ordinary purge; do not restore the old delete.
+        let retry: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            return pending
+        }, validateAfterBuild: {
+            BearyCloudBatchBoundary.rejected(
+                requested: pending, pending: pending, maySubmit: maySubmit).isEmpty
+        })
+        XCTAssertEqual(retry, ["ordinary-purge"])
+        // A stopped engine cannot yield even an otherwise valid batch.
+        var active = true
+        let stopped: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            active = false
+            return pending
+        }, validateAfterBuild: { active })
+        XCTAssertNil(stopped)
+    }
+
     func testAsyncSerialQueueRunsFIFOWithoutOverlap() async {
         let queue = BearyAsyncSerialQueue()
         let recorder = SerialRecorder()
@@ -1053,6 +1193,12 @@ private actor SerialRecorder {
 // MARK: - Stub iCloud transport (in-memory entries, no CloudKit)
 
 private final class StubICloudTransport: BearySyncTransport {
+    private let lifetime = BearyTransportLifetime()
+    var lifecycle: BearyTransportLifetime? { lifetime }
+    var draftExchange: (([BearyDraftSyncRecord], @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) -> Void)?
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        if let draftExchange { draftExchange(local, completion) } else { completion(.success(local)) }
+    }
     var transportKind: BearySyncTransportKind { .iCloud }
     var isAvailable: Bool { true }
     let entries: [Entry]

@@ -182,8 +182,14 @@ final class BearyLANSync: BearySyncTransport {
     }
 
     var transportKind: BearySyncTransportKind { .lan }
+    let transportLifetime = BearyTransportLifetime()
+    var lifecycle: BearyTransportLifetime? { transportLifetime }
+    var isLifecycleActive: Bool {
+        transportLifetime.isActive && (!requiresEnabledPreference || BearyLANSyncEnabled.isEnabled)
+    }
 
     var isAvailable: Bool {
+        guard isLifecycleActive else { return false }
         lock.lock()
         defer { lock.unlock() }
         return currentConnection != nil
@@ -206,6 +212,7 @@ final class BearyLANSync: BearySyncTransport {
     let accountId: Int
     let peerServer: BearyLANPeerServing
     let pairingManager: BearyLANPairingManager
+    private let requiresEnabledPreference: Bool
     let metrics = BearyLANMetrics()
 
     let mediaStore: BearyLANMediaStore?
@@ -230,11 +237,13 @@ final class BearyLANSync: BearySyncTransport {
     init(
         accountId: Int,
         peerServer: BearyLANPeerServing,
-        pairingManager: BearyLANPairingManager = .shared
+        pairingManager: BearyLANPairingManager = .shared,
+        requiresEnabledPreference: Bool = false
     ) {
         self.accountId = accountId
         self.peerServer = peerServer
         self.pairingManager = pairingManager
+        self.requiresEnabledPreference = requiresEnabledPreference
         self.mediaStore = BearyLANMediaStore()
     }
 

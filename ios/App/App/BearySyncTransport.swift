@@ -1219,6 +1219,41 @@ enum BearyTombstoneStore {
     }
 }
 
+/// Permanent revocation belongs to a transport instance, not a UI run ID.
+/// A transient engine rebuild must not revoke this lifetime. New transports
+/// get a fresh instance; an old reference never becomes active again.
+final class BearyTransportLifetime: @unchecked Sendable {
+    private let lock = NSRecursiveLock()
+    private var revoked = false
+
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !revoked
+    }
+
+    func revoke() {
+        lock.lock()
+        revoked = true
+        lock.unlock()
+    }
+
+    /// Media publication already owns its own lock: never wait on lifetime here.
+    func tryPerformIfActive<T>(_ action: () -> T) -> T? {
+        guard lock.try() else { return nil }
+        defer { lock.unlock() }
+        guard !revoked else { return nil }
+        return action()
+    }
+
+    func performIfActive<T>(_ action: () -> T) -> T? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !revoked else { return nil }
+        return action()
+    }
+}
+
 protocol BearySyncTransport: AnyObject {
 
     /// Road this transport uses (routing + status display read this).
@@ -1227,6 +1262,8 @@ protocol BearySyncTransport: AnyObject {
     /// True when this transport can serve a sync round right now (LAN: a
     /// paired peer is connected; cloud: always true while logged in).
     var isAvailable: Bool { get }
+    var lifecycle: BearyTransportLifetime? { get }
+    var isLifecycleActive: Bool { get }
 
     // MARK: - Reads (same shapes as BearyAPI)
 
@@ -1484,6 +1521,9 @@ protocol BearySyncTransport: AnyObject {
 // MARK: - Defaults shared by every transport
 
 extension BearySyncTransport {
+    var lifecycle: BearyTransportLifetime? { nil }
+    var isLifecycleActive: Bool { lifecycle?.isActive ?? true }
+
 
     /// Default no-op for roads that do not sync bookmarks (server road):
     /// a syncBookmarks call on such a road always fails loudly instead of

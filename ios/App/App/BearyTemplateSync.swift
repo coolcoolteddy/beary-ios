@@ -197,6 +197,7 @@ final class BearyTemplateSync {
             }
             return
         }
+        let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -215,7 +216,7 @@ final class BearyTemplateSync {
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
             BearyEntrySync.shared.reportLegStarted(.templates, accountId: userId, runId: runId, roadKind: road.kind)
-            self.runTransport(accountId: userId, runId: runId, transport: transport)
+            self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
         }
     }
 
@@ -262,8 +263,17 @@ final class BearyTemplateSync {
 
     // MARK: - 一轮同步（整集交换）
 
-    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport) {
+    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
+                              identity: BearyTransportCommitIdentity?) {
+        guard let identity, identity.isCurrent(transport: transport) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
         guard let local = localSnapshot(accountId: accountId) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
+        guard identity.isCurrent(transport: transport) else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
@@ -272,7 +282,9 @@ final class BearyTemplateSync {
             self.queue.async {
                 switch result {
                 case .success(let merged):
-                    let applied = self.applyExchangeResult(merged, accountId: accountId)
+                    let applied = identity.commit(transport: transport) {
+                        self.applyExchangeResult(merged, accountId: accountId)
+                    }
                     self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:
                     self.finishRun(accountId: accountId, runId: runId, synced: false)

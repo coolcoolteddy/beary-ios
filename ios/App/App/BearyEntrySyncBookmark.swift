@@ -30,7 +30,7 @@ extension BearyEntrySync {
                 self.queue.async {
                     guard self.bookmarkSyncingAccountId == accountId,
                           self.bookmarkSyncIdentity[accountId] == identity,
-                          self.identityMatches(identity, kind: transportKind) else {
+                          self.identityMatches(identity, kind: transportKind, transport: transport) else {
                         BearyLog.debug(tag: "BearyEntrySync", message: "bookmark reply discarded, stale identity")
                         self.abandonBookmarkLeg(accountId: accountId, runId: identity.generation, succeeded: nil)
                         return
@@ -165,7 +165,7 @@ extension BearyEntrySync {
                 self.queue.async {
                     guard self.attachmentSyncingAccountId == accountId,
                           self.attachmentSyncIdentity[accountId] == identity,
-                          self.identityMatches(identity, kind: transportKind)
+                          self.identityMatches(identity, kind: transportKind, transport: transport)
                     else {
                         self.abandonAttachmentLeg(
                             accountId: accountId,
