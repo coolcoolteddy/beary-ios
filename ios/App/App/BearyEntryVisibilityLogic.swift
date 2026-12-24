@@ -59,3 +59,31 @@ enum BearyQuoteSearchLogic {
     }
 }
 
+/// 回顾热力图投影：同一个日历日的篇数与最后一篇代表心情。
+/// 上锁只计数，暗格／示例／占位不计；最后一篇无可露回应时保留圆点。
+enum BearyHeatmapProjection {
+    static func make(from entries: [Entry],
+                     responseKey: ((Entry) -> String?)? = nil)
+        -> (dayCounts: [String: Int], dayEmoteKeys: [String: String]) {
+        var counts: [String: Int] = [:]
+        var latest: [String: Entry] = [:]
+        for entry in entries {
+            guard entry.isCountable, let id = entry.id, !id.isEmpty,
+                  let ms = entry.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { continue }
+            counts[day, default: 0] += 1
+            guard responseKey != nil else { continue }
+            // 同毫秒以稳定 id 决胜，不取决于加载/同步顺序。
+            if let old = latest[day],
+               (old.createdAt ?? 0, old.id ?? "") >= (ms, id) { continue }
+            latest[day] = entry
+        }
+        var emotes: [String: String] = [:]
+        if let responseKey {
+            for (day, entry) in latest where entry.isContentExposable {
+                emotes[day] = responseKey(entry)
+            }
+        }
+        return (counts, emotes)
+    }
+}

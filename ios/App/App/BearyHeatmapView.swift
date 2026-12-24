@@ -350,12 +350,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 全量按各篇自身时区定日计数（与时间线日组同口径，08 R3）：
     /// 供统计卡快照与年度回顾小热力共用。
     static func allDayCounts(from entries: [Entry]) -> [String: Int] {
-        var counts: [String: Int] = [:]
-        for entry in entries {
-            guard let createdAt = entry.createdAt else { continue }
-            counts[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: entry.diaryCalendar), default: 0] += 1
-        }
-        return counts
+        BearyHeatmapProjection.make(from: entries).dayCounts
     }
 
     /// 墨色五档保留：年度回顾小热力按 level 取色、旧图例口径。
@@ -381,20 +376,17 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     func configure(entries: [Entry]) {
         let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
-        // 心情图：按时间升序覆盖，同日多篇取最后一篇的回应。
-        var emotes: [String: String] = [:]
-        for entry in entries.sorted(by: { ($0.createdAt ?? 0) < ($1.createdAt ?? 0) }) {
-            guard let createdAt = entry.createdAt,
-                  let key = BearyBearResponse.currentKey(entry: entry) else { continue }
-            emotes[BearyProfilePersonalLogic.dayKey(for: createdAt, calendar: entry.diaryCalendar)] = key
-        }
-        dayEmoteKeys = emotes
-        configure(dayCounts: Self.allDayCounts(from: entries), earliestMs: nil, timeZone: calendar.timeZone)
+        let projection = BearyHeatmapProjection.make(from: entries, responseKey: BearyBearResponse.currentKey(entry:))
+        configure(dayCounts: projection.dayCounts, earliestMs: nil, timeZone: calendar.timeZone,
+                  dayEmoteKeys: projection.dayEmoteKeys)
     }
 
     /// 按日计数画首篇月 → 当前月（至多近 12 个月）；零篇出涟漪态。
     /// earliestMs 为旧窗口口径参数，保留签名。
-    func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current) {
+    func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current,
+                   dayEmoteKeys: [String: String] = [:]) {
+        // 只计数快照也必须替换整个投影，不能留下上一份内容。
+        self.dayEmoteKeys = dayEmoteKeys
         guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
         configuredTimeZone = timeZone
         self.dayCounts = dayCounts
@@ -862,7 +854,6 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         let copy = BearyHeatmapView()
         copy.isFullscreen = true
         copy.setScope(scope)
-        copy.dayEmoteKeys = dayEmoteKeys
         copy.onScopeChange = { [weak self] newScope in
             self?.setScope(newScope)
             self?.scopeChangedFromFullscreen()
@@ -871,7 +862,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             self?.onScopeChange?(newScope)
         }
         copy.onSelectDay = onSelect
-        copy.configure(dayCounts: dayCounts, earliestMs: nil, timeZone: configuredTimeZone)
+        copy.configure(dayCounts: dayCounts, earliestMs: nil, timeZone: configuredTimeZone,
+                       dayEmoteKeys: dayEmoteKeys)
         return copy
     }
 
