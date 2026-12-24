@@ -75,12 +75,14 @@ enum BearyDiaryImportAnalyze {
     }
 
     static func analyze(
-        fileKind: String,
-        structure: [String: Any],
-        samples: [String],
+        structure: BearyDiaryImport.UnrecognizedStructure,
         completion: @escaping (Result<Mapping, Failure>) -> Void
     ) {
-        post(fileKind: fileKind, mode: nil, structure: structure, samples: samples) { result in
+        guard let sample = structure.aiMappingSample else {
+            completion(.failure(.invalidResponse))
+            return
+        }
+        post(fileKind: structure.fileKind, mode: nil, structure: sample.structure, samples: sample.samples) { result in
             switch result {
             case .failure(let failure):
                 completion(.failure(failure))
@@ -89,7 +91,12 @@ enum BearyDiaryImportAnalyze {
                     completion(.failure(.invalidResponse))
                     return
                 }
-                completion(.success(parseMapping(rawMapping, confidenceJSON: json)))
+                guard let decoded = sample.plan.decodeMapping(rawMapping) else {
+                    completion(.failure(.invalidResponse))
+                    return
+                }
+                let mapping = parseMapping(decoded, confidenceJSON: json)
+                completion(.success(mapping))
             }
         }
     }

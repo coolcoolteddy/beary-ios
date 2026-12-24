@@ -3399,6 +3399,12 @@ enum BearyDiaryImport {
         var bodyField: String?
         var tagsField: String?
         var locationField: String?
+
+        var hasDistinctRequiredFields: Bool {
+            guard let dateField, let bodyField, !dateField.isEmpty, !bodyField.isEmpty else { return false }
+            let selected = [dateField, bodyField, titleField, tagsField, locationField].compactMap { $0 }
+            return Set(selected).count == selected.count
+        }
     }
 
     /// 自动识别认不出、但结构可辨的文件（CSV 列／JSON 键／纯文本行），供手动
@@ -3451,30 +3457,17 @@ enum BearyDiaryImport {
             }
         }
 
-        /// 供 AI 的结构描述：CSV 只含字段名；JSON 只含键名；文本是脱敏后
-        /// 的行结构（lineCount＋行，JSON ≤4000 字符，超了从尾部截行）。
-        /// 字段过多时只发前 100 个，与服务端上限留余量。
-        var aiStructure: [String: Any] {
-            switch kind {
-            case .csv(let columns, _):
-                return BearyDiaryImportDesensitize.fieldStructure(key: "columns", names: columns)
-            case .json(let keys, _):
-                return BearyDiaryImportDesensitize.fieldStructure(key: "keys", names: keys)
-            case .text(let lines):
-                return BearyDiaryImportDesensitize.desensitize(lines: lines).structure
-            }
-        }
-
-        /// 供 AI 的样本：≤3 条、各 ≤200 字；三路同口径脱敏——只留结构特征
-        /// （字段名、日期/数字原样、文本换带字数的占位），正文标题人名地名不离机。
-        var aiSamples: [String] {
+        /// A single locally retained alias plan is used for both request
+        /// structure and samples. Text segmentation has its own line-number
+        /// contract and is not sent through field mapping.
+        var aiMappingSample: BearyDiaryImportDesensitize.MappingSample? {
             switch kind {
             case .csv(let columns, let rows):
-                return BearyDiaryImportDesensitize.csvSamples(columns: columns, rows: rows)
-            case .json(_, let items):
-                return BearyDiaryImportDesensitize.jsonSamples(items: items)
-            case .text(let lines):
-                return BearyDiaryImportDesensitize.desensitize(lines: lines).samples
+                return BearyDiaryImportDesensitize.csvMappingSample(columns: columns, rows: rows)
+            case .json(let keys, let items):
+                return BearyDiaryImportDesensitize.jsonMappingSample(keys: keys, items: items)
+            case .text:
+                return nil
             }
         }
 
@@ -3677,6 +3670,11 @@ enum BearyDiaryImport {
     /// 按用户确认的映射把结构化数据转成待导入篇；日期或正文解不出的行计入跳过。
     /// 映射缺日期或正文时返回空数组（调用方仍 toast，不进预览页）。
     static func buildEntries(from structure: UnrecognizedStructure, mapping: FieldMapping) -> (entries: [ImportEntry], skipped: Int) {
+        let selected = [mapping.dateField, mapping.bodyField, mapping.titleField,
+                        mapping.tagsField, mapping.locationField].compactMap { $0 }
+        guard structure.allowsSharedFields || (mapping.hasDistinctRequiredFields
+                && BearyDiaryImportDesensitize.selectedFieldsAreUnique(selected, among: structure.fields))
+        else { return ([], 0) }
         switch structure.kind {
         case .csv(let columns, let rows):
             guard let dateField = mapping.dateField,

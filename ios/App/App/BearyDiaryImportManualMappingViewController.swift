@@ -65,14 +65,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         self.noteKey = noteKey
         super.init(nibName: nil, bundle: nil)
         self.title = ""
-        if let suggestion = suggestion {
-            let fields = Set(structure.fields)
-            if let value = suggestion.dateField, fields.contains(value) { selections[.date] = value }
-            if let value = suggestion.titleField, fields.contains(value) { selections[.title] = value }
-            if let value = suggestion.bodyField, fields.contains(value) { selections[.body] = value }
-            if let value = suggestion.tagsField, fields.contains(value) { selections[.tags] = value }
-            if let value = suggestion.locationField, fields.contains(value) { selections[.location] = value }
-        }
+        if let suggestion = suggestion { applySuggestion(suggestion) }
     }
 
     required init?(coder: NSCoder) {
@@ -270,6 +263,25 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         return container
     }
 
+    private func applySuggestion(_ suggestion: BearyDiaryImport.FieldMapping) {
+        let fields = Set(structure.fields)
+        let candidates: [(Role, String?)] = [
+            (.date, suggestion.dateField), (.body, suggestion.bodyField),
+            (.title, suggestion.titleField), (.tags, suggestion.tagsField),
+            (.location, suggestion.locationField),
+        ]
+        for (role, value) in candidates {
+            guard selections[role] == nil, let value, fields.contains(value),
+                  structure.allowsSharedFields || !selections.values.contains(value) else { continue }
+            selections[role] = value
+        }
+    }
+
+    private var selectionIsUsable: Bool {
+        guard selections[.date] != nil, selections[.body] != nil else { return false }
+        return structure.allowsSharedFields || BearyDiaryImportDesensitize.selectedFieldsAreUnique(Array(selections.values), among: structure.fields)
+    }
+
     private func refreshRows() {
         for role in Role.allCases {
             guard let row = rowViews[role] else { continue }
@@ -286,7 +298,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
                 row.container.accessibilityLabel = roleTitle + "，" + NSLocalizedString("settings.import.manual_none", comment: "")
             }
         }
-        confirmButton.setEnabledVisual(selections[.date] != nil && selections[.body] != nil)
+        confirmButton.setEnabledVisual(selectionIsUsable)
         // 缺选胶囊明说缺哪项；都选了就收起（栈自动塌陷）。
         if selections[.date] == nil && selections[.body] == nil {
             missingLabel.text = NSLocalizedString("settings.import.manual_missing_both", comment: "")
@@ -318,8 +330,11 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         let taken = Set(selections.compactMap { $0.key == role ? nil : $0.value })
         for field in structure.fields where field == selections[role] || structure.allowsSharedFields || !taken.contains(field) {
             actions.append(BearyConfirmSheet.Action(title: field, style: .default, handler: { [weak self] in
-                self?.selections[role] = field
-                self?.refreshRows()
+                guard let self,
+                      self.structure.allowsSharedFields
+                        || !self.selections.contains(where: { $0.key != role && $0.value == field }) else { return }
+                self.selections[role] = field
+                self.refreshRows()
             }, isSelected: field == selections[role]))
         }
         actions.append(BearyConfirmSheet.Action(
@@ -346,11 +361,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
         isRetryingAI = true
         aiRetryButton.isEnabled = false
         aiRetryButton.setTitle(NSLocalizedString("settings.import.ai_analyzing", comment: ""), for: .normal)
-        BearyDiaryImportAnalyze.analyze(
-            fileKind: structure.fileKind,
-            structure: structure.aiStructure,
-            samples: structure.aiSamples
-        ) { [weak self] result in
+        BearyDiaryImportAnalyze.analyze(structure: structure) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.isRetryingAI = false
@@ -360,12 +371,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
                 case .success(let mapping)
                     where mapping.isUsable && mapping.confidence >= BearyDiaryImportAnalyze.lowConfidenceThreshold:
                     let suggestion = mapping.fieldMapping
-                    let fields = Set(self.structure.fields)
-                    if self.selections[.date] == nil, let value = suggestion.dateField, fields.contains(value) { self.selections[.date] = value }
-                    if self.selections[.title] == nil, let value = suggestion.titleField, fields.contains(value) { self.selections[.title] = value }
-                    if self.selections[.body] == nil, let value = suggestion.bodyField, fields.contains(value) { self.selections[.body] = value }
-                    if self.selections[.tags] == nil, let value = suggestion.tagsField, fields.contains(value) { self.selections[.tags] = value }
-                    if self.selections[.location] == nil, let value = suggestion.locationField, fields.contains(value) { self.selections[.location] = value }
+                    self.applySuggestion(suggestion)
                     self.noteLabel.text = NSLocalizedString("settings.import.ai_suggestion", comment: "")
                     self.refreshRows()
                     self.showToast(message: NSLocalizedString("settings.import.ai_suggestion", comment: ""))
@@ -406,7 +412,7 @@ final class BearyDiaryImportManualMappingViewController: UIViewController {
     }
 
     @objc private func confirmButtonTapped() {
-        guard selections[.date] != nil, selections[.body] != nil else { return }
+        guard selectionIsUsable else { return }
         didReportExit = true
         onConfirm?(BearyDiaryImport.FieldMapping(
             dateField: selections[.date],
