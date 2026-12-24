@@ -63,10 +63,10 @@ enum BearyBatchOperations {
         SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
     }
 
-    /// 是否登记墓碑传播：只留本机／本地独有篇从未出境不传播；
+    /// 是否登记墓碑传播：仅只留本机不传播；
     /// 其余（含游客局域网篇）传播到各条同步路。
     private static func needsPropagation(_ entry: Entry) -> Bool {
-        entry.shouldPropagate
+        entry.isSyncable
     }
 
     // 本地先行（批2 D）：同步路由永不选 Beary 服务器路，

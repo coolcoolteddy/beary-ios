@@ -637,45 +637,27 @@ enum BearyTombstonePropagation {
     }
 
     /// 彻底删除：先记 purge 墓碑（拦复活＋各路推阶段删远端副本），
-    /// 再清回收站条目。清桶失败回滚 purge 记录（条目还在桶里，
-    /// 用户可再点彻底删除），不留「条目在桶但被墓碑拦」的怪态。
-    /// localOnly 落盘即定性（2026-12-20 严重1）：只留本机／
-    /// 本地独有篇传 true，墓碑永不外发——不再先记 syncable
-    /// 再事后改标（改标前飞行中的同步轮次会把墓碑发出去，
-    /// 一键清空此前整批漏改标）。普通篇（含游客普通篇）传
-    /// false，墓碑照常传播防复活。
-    static func writePurge(accountId: Int, entryId: String,
-                           localOnly: Bool = false) -> Bool {
-        guard !entryId.isEmpty else { return false }
-        let prior = BearyTombstoneStore.records(accountId: accountId)[entryId]
-        BearyTombstoneStore.record(.purge, entryId: entryId,
-                                   accountId: accountId,
-                                   localOnly: localOnly)
-        guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
-            BearyTombstoneStore.remove(entryId: entryId, accountId: accountId)
-            if let prior {
-                BearyTombstoneStore.record(
-                    prior, entryId: entryId, accountId: accountId,
-                    localOnly: prior == .purge && localOnly)
-            }
-            return false
-        }
-        return true
+    /// 再清回收站条目。先回读墓碑确认写入；清桶失败且原桶完整时
+    /// 回滚原值，结果不确定时保留墓碑和媒体，避免复活。
+    /// 落盘即按回收站记录定传播权限，不由单篇／批量／自动清理
+    /// 各自推断，更不先外发后改标。待同步篇照常传播防复活。
+    static func writePurge(accountId: Int, item: TrashItem) -> Bool {
+        BearyTrashSyncStore.purgeItem(accountId: accountId, expected: item)
     }
 
     /// 回收站到期清理共享收尾（2026-12-20 严重1）：与手动
-    /// 彻底删除同一条路——逐篇记 purge 墓碑（只留本机／本地
-    /// 独有标 local-only 永不外发）＋删附件目录，不再只摘
+    /// 彻底删除同一条路——逐篇记 purge 墓碑（仅只留本机标
+    /// local-only 永不外发）＋删附件目录，不再只摘
     /// 回收站条目（旧路附件目录残留、条目消失后附件转入
     /// 同步集外发）。调用方须在同步串行队列上（与日记写盘
-    /// 互斥）；返回清理后整桶与本轮清掉的条目，桶不存在
-    /// 回 nil。传播触发归调用方（有 syncable 篇才触发，
+    /// 互斥）；返回清理后整桶与本轮清掉的条目；损坏桶
+    /// 回 nil，确认不存在按空桶。传播触发归调用方（有 syncable 篇才触发，
     /// 与一键清空同口径）。
     static func purgeExpiredTrash(
         accountId: Int, retentionDays: Int, deviceOnlyOnly: Bool,
         nowMs: Int, protectedIds: Set<String> = []
     ) -> (kept: [TrashItem], purged: [TrashItem])? {
-        guard let items = BearyTrashSyncStore.loadAll(accountId: accountId)
+        guard let items = BearyTrashSyncStore.completeExportItems(accountId: accountId)
         else { return nil }
         let expired = items.filter {
             BearyTrashSyncStore.isExpiredLocalItem(
@@ -686,22 +668,20 @@ enum BearyTombstonePropagation {
         guard !expired.isEmpty else { return (items, []) }
         var purged: [TrashItem] = []
         for item in expired {
-            let localOnly = item.isDeviceOnly || item.isLocalOrigin
-            guard writePurge(accountId: accountId, entryId: item.id,
-                             localOnly: localOnly) else { continue }
+            guard writePurge(accountId: accountId, item: item) else { continue }
             BearyDiaryAttachmentStore.deleteEntryAttachments(
                 entryId: item.id, accountId: accountId)
             purged.append(item)
         }
-        let kept = BearyTrashSyncStore.loadAll(accountId: accountId)
+        let kept = BearyTrashSyncStore.completeExportItems(accountId: accountId)
             ?? items.filter { item in !purged.contains { $0.id == item.id } }
         return (kept, purged)
     }
 
     // MARK: 意图登记＋传播触发
 
-    /// 删除落盘成功后登记传播。propagate 为 false（只留本机／
-    /// 本地独有篇从未出境）时只清旧待办、不触发同步轮次。
+    /// 删除落盘成功后登记传播。propagate 为 false（仅只留本机）
+    /// 时只清旧待办、不触发同步轮次。
     static func noteDeleted(entryId: String, accountId: Int, propagate: Bool) {
         if propagate {
             BearyTombstoneStore.record(.delete, entryId: entryId, accountId: accountId)
@@ -723,13 +703,8 @@ enum BearyTombstonePropagation {
     static func notePurged(entryId: String, accountId: Int, propagate: Bool) {
         if propagate {
             propagatePending(accountId: accountId)
-        } else {
-            // 只留本机／本地独有篇从未出境：墓碑标 local-only，
-            // 永不进同步集（外发反而露存在）。暗格（archived）
-            // 篇照常同步，purge 同普通篇口径外发。
-            BearyTombstoneStore.markPurgeLocalOnly(
-                entryId: entryId, accountId: accountId)
         }
+        // Local-only classification is already committed by writePurge.
     }
 
     /// Peer deletion authority is limited to syncable replicas. Both the
