@@ -1037,7 +1037,8 @@ final class BearyChromeViewController: UIViewController {
     /// 深链／通知落点排队（冷启动锁未解或 modal 在栈时）：FIFO 队列
     /// 上限 5 条，连点多条通知不互相顶掉（R3-03-P2-01）；解锁后或
     /// modal 关闭后由 flushPendingDeepLink 逐个执行。
-    var pendingDeepLinkRoutes: [BearyRoute] = []
+    var pendingDeepLinkRoutes = BearyReminderRouteQueue<BearyRoute>()
+    var pendingDeepLinkRetryScheduled = false
     /// 外部打开文件排队（D12 第一刀：锁未解、modal／编辑器
     /// 在栈或已有导入在途时）：按到达顺序排队逐个导入，多选
     /// 打开的几份文件不互相顶掉；解锁后或栈空后由

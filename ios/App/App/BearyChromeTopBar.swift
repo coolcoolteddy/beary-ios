@@ -1881,13 +1881,12 @@ extension BearyChromeViewController {
     /// 配对等页的未保存进度不被深链静默丢弃（03 主要 1；编辑器原
     /// 已同款排队，现统一到全部 modal）。FIFO 排队上限 5 条。
     private func enqueuePendingDeepLink(_ route: BearyRoute) {
-        guard pendingDeepLinkRoutes.count < 5 else { return }
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: BearyLocalNotifications.currentReminderRouteOwner())
         pendingDeepLinkRoutes.append(route)
     }
 
-    private func openRouteWhenReady(_ route: BearyRoute) {
-        // 冷启动锁与暖重锁都排队等解锁（此前只认冷启动锁，暖重锁时
-        // 深链会把页面开在锁屏覆盖层下面，解锁即见已开页面）。
+    private func openRouteWhenReady(_ route: BearyRoute, fromQueue: Bool = false) {
+        // 冷启动锁与暖重锁都排队等解锁，不开在锁屏覆盖层下面。
         if BearyAppLockManager.shared.isLocked {
             enqueuePendingDeepLink(route)
             return
@@ -1897,45 +1896,56 @@ extension BearyChromeViewController {
             schedulePendingDeepLinkRetry()
             return
         }
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: BearyLocalNotifications.currentReminderRouteOwner())
+        // A reserved reminder retains its arrival position while the small
+        // disk read is running. Do not let a later ready route overtake it.
+        if !fromQueue, !pendingDeepLinkRoutes.isEmpty {
+            enqueuePendingDeepLink(route)
+            flushPendingDeepLink()
+            return
+        }
         navigator.open(route)
     }
 
-    /// 解锁后／modal 关闭后逐个执行排队的深链落点；本条打开 modal
-    /// 后其余继续排队等关闭（重试轮询接续）。
+    /// 解锁后／modal 关闭后逐个执行排队的深链落点。尚未证明的每日
+    /// 提醒占原FIFO槽，等后台完成触发续接，不循环轮询尚未完成的证明。
     func flushPendingDeepLink() {
-        guard !pendingDeepLinkRoutes.isEmpty else { return }
-        let route = pendingDeepLinkRoutes.removeFirst()
-        openRouteWhenReady(route)
-        if !pendingDeepLinkRoutes.isEmpty {
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: owner)
+        guard !pendingDeepLinkRoutes.isEmpty, !pendingDeepLinkRoutes.firstIsPending,
+              !BearyAppLockManager.shared.isLocked else { return }
+        guard presentedViewController == nil else {
             schedulePendingDeepLinkRetry()
+            return
         }
+        let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
+        guard let route = pendingDeepLinkRoutes.popReady(owner: owner, today: today) else { return }
+        openRouteWhenReady(route, fromQueue: true)
+        if !pendingDeepLinkRoutes.isEmpty { schedulePendingDeepLinkRetry() }
     }
 
     private func schedulePendingDeepLinkRetry() {
+        guard !pendingDeepLinkRoutes.isEmpty, !pendingDeepLinkRoutes.firstIsPending,
+              !pendingDeepLinkRetryScheduled, !BearyAppLockManager.shared.isLocked else { return }
+        pendingDeepLinkRetryScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self = self, !self.pendingDeepLinkRoutes.isEmpty else { return }
-            if self.presentedViewController == nil {
-                self.flushPendingDeepLink()
-            } else {
-                self.schedulePendingDeepLinkRetry()
-            }
+            guard let self else { return }
+            self.pendingDeepLinkRetryScheduled = false
+            self.flushPendingDeepLink()
         }
     }
 
     /// 第 25 轮 60：本地通知点按落点（BearyLocalNotifications 的 delegate 回调）。
     /// 账号已在 delegate 侧校验；单篇仍走 gotoEntry 的拉取＋可见性门。
-    func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget) {
+    func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget,
+                                     expectedReminderOwner: BearyReminderRouteQueue<BearyRoute>.Owner? = nil) {
         switch target {
         case .write:
             openRouteWhenReady(.editor)
         case .dailyReminder:
             // 今天已写就落时间线今日，不再无条件进空白编辑器
             // （排程后在别处写了／锁屏迟点都覆盖）。
-            if hasWrittenToday() {
-                openRouteWhenReady(.timeline)
-            } else {
-                openRouteWhenReady(.editor)
-            }
+            openDailyReminder(expectedOwner: expectedReminderOwner)
         case .entry(let entryId):
             openRouteWhenReady(.entry(entryId))
         case .pastDay(let dayKey):
@@ -1944,8 +1954,10 @@ extension BearyChromeViewController {
             // 回收站通知与深链同口径：暖重锁也排队，不开在覆盖层下。
             if BearyAppLockManager.shared.isLocked {
                 enqueuePendingDeepLink(.trash)
-            } else if presentedViewController == nil {
+            } else if presentedViewController == nil, pendingDeepLinkRoutes.isEmpty {
                 presentTrash()
+            } else if presentedViewController == nil {
+                openRouteWhenReady(.trash)
             } else {
                 enqueuePendingDeepLink(.trash)
                 schedulePendingDeepLinkRetry()
@@ -1953,15 +1965,50 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 今天是否已写：读今天的日文件（登录桶／游客 -1 桶同口径，
-    /// 暗格／上锁篇也算写过——提醒的目的是写没写，不是露不露）。
-    private func hasWrittenToday() -> Bool {
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        let calendar = BearyBeijingDay.deviceCalendar
-        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
-        guard let year = parts.year, let month = parts.month, let day = parts.day else { return false }
-        let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-        return !(BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) ?? []).isEmpty
+    /// Reserve the FIFO slot before the read. All file I/O and decoding run
+    /// off-main, with no current identity read on the worker queue.
+    private func openDailyReminder(expectedOwner: BearyReminderRouteQueue<BearyRoute>.Owner?) {
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        guard expectedOwner == nil || expectedOwner == owner,
+              let ticket = pendingDeepLinkRoutes.reserve(owner: owner) else { return }
+        // Reservation can prune an older stale head; honor an already-ready
+        // predecessor rather than make it wait for this new proof.
+        if !pendingDeepLinkRoutes.firstIsPending { flushPendingDeepLink() }
+        let now = Date()
+        let calendar = Calendar.current
+        let capturedDay = BearyDailyReminderProjection.DayScope(now: now, calendar: calendar)
+        // One maximum wait per ticket. Timeout consumes the same pending slot
+        // with the conservative writing route; late disk receipts do nothing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyDailyReminderProjection.routeProofTimeout) { [weak self] in
+            self?.finishDailyReminder(ticket, written: false, capturedDay: capturedDay)
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let written = BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+                BearyDailyReminderProjection.readPrimaryDay(at:
+                    BearyEntrySyncStore.dayFileURL(accountId: owner.accountId, dayKey: key))
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.finishDailyReminder(ticket, written: written, capturedDay: capturedDay)
+            }
+        }
+    }
+
+    private func finishDailyReminder(_ ticket: BearyReminderRouteQueue<BearyRoute>.Ticket,
+                                     written: Bool, capturedDay: BearyDailyReminderProjection.DayScope) {
+        guard UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows })
+            .contains(where: { $0.rootViewController === self }) else { return }
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
+        let positive = written && capturedDay.dayKey != nil && capturedDay == today
+        let route: BearyRoute = positive ? .timeline : .editor
+        let proof: BearyReminderRouteQueue<BearyRoute>.DayProof? = positive
+            ? .init(scope: capturedDay, fallback: .editor) : nil
+        let resolution = pendingDeepLinkRoutes.resolve(ticket, owner: owner, route: route, dayProof: proof)
+        // Removing a stale head may release the next valid ordinary route.
+        // A proof's duplicate/late receipt never resolves or drains a slot.
+        guard resolution != .ignored else { return }
+        flushPendingDeepLink()
     }
 
     /// 那年今日通知落点：带 dayKey 直达往年同日最近一年首篇详情；
