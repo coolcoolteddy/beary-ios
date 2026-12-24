@@ -16,6 +16,7 @@ extension BearyProfileViewController {
               let entryId = entry.id, !entryId.isEmpty,
               entry.placeholder != true else {
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             return
         }
         let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
@@ -24,6 +25,7 @@ extension BearyProfileViewController {
             // 就地按现行口径重抽，池空则藏卡并明示，不静默无反应。
             if let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: lastWalkId) ?? pool.first {
                 currentWalkEntry = next
+                randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
                 lastWalkId = next.id
                 renderRandom(visible: pool)
                 // 随机卡内容换了高度：只重算表头脚部高度钉住旧值（与
@@ -31,6 +33,7 @@ extension BearyProfileViewController {
                 refreshModulesLayoutPreservingInputFocus()
             } else {
                 currentWalkEntry = nil
+                randomBookmarkEntrySourceOwner = nil
                 BearyMotion.setHidden(true, on: randomCard)
                 refreshModulesLayoutPreservingInputFocus()
                 BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
@@ -38,6 +41,7 @@ extension BearyProfileViewController {
             return
         }
         currentWalkEntry = fresh
+        randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         onOpenEntry?(fresh)
     }
 
@@ -58,6 +62,7 @@ extension BearyProfileViewController {
         }
         guard let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
         currentWalkEntry = next
+        randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         lastWalkId = next.id
         animateRandomSwap(to: next)
         if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
@@ -143,6 +148,7 @@ extension BearyProfileViewController {
     func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
         randomMetaLabel.text = meta
+        bindReviewBookmarkMarker(randomBookmarkMarker, entryId: entry.id, sourceOwner: randomBookmarkEntrySourceOwner, row: randomContentStack)
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
         let randomTitle = (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（与本页 personalExcerptAttributed 同款 lineHeightMultiple 机制，2026-12-10 Li 定）。
@@ -192,6 +198,7 @@ extension BearyProfileViewController {
             // 卡片隐藏时必须同步清空当前条目：旧代码只藏卡不清空，
             // 隐藏后的旧篇仍留在 currentWalkEntry 里，可被点按传进详情。
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
@@ -200,10 +207,12 @@ extension BearyProfileViewController {
             // 语料刷新后当前卡仍在池内：保留，不在用户眼皮底下换卡。
         } else if let next = BearyProfilePersonalLogic.memoryEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
             currentWalkEntry = next
+            randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
             lastWalkId = next.id
         } else {
             // 同上：隐藏分支必须清空当前条目，防旧篇残留后被点按。
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             BearyMotion.setHidden(true, on: randomCard)
             return
         }

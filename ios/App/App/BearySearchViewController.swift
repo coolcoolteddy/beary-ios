@@ -153,6 +153,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var rowEntryIds: [String] = []
     /// 5-20：行身份 -> 视图映射（同批动画按 key 查表，不按下标配对）。
     var entryRowById: [String: UIButton] = [:]
+    var bookmarkPresentationProjection: BearyBookmarkProjection?
+    var searchBookmarkDataOwner: BearyBookmarkProjection.Owner?
+    var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
     /// 搜索行内联 GIF 覆盖层登记（卡片同款，标题＋正文各一）：建行时登记，
     /// 行摘掉时剪掉（见 clearResultRows／pruneDetachedEntryGIFRows）；
     /// 可见性由 updateVisibleEntryGIFs 按滚动视口驱动（见该函数）。
@@ -254,6 +257,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        refreshSearchBookmarkMarkers(BearyBookmarkStore.currentProjection())
+        bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshSearchBookmarkMarkers(projection)
+        }
         installBatchSelect()
         showInitialState()
         setupEdgeSwipeBack()

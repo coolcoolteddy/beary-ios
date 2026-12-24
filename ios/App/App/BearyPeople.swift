@@ -816,9 +816,21 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     private var groups: [BearyFaceGroup] = []
     private var exposure: BearyPeopleStore.Exposure?
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let bookmarkSourceOwner: BearyBookmarkProjection.Owner
+    private var bookmarkPresentationProjection: BearyBookmarkProjection?
+    private var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
+
+    private func canDisplayBookmark(_ projection: BearyBookmarkProjection) -> Bool {
+        guard let scope = exposure?.scope, scope.isCurrent() else { return false }
+        return bookmarkSourceOwner == projection.owner
+            && bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
+            && scope.accountId == bookmarkSourceOwner.accountId
+            && scope.authEpoch == bookmarkSourceOwner.authEpoch
+    }
 
     init(person: BearyPerson) {
         self.person = person
+        self.bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -856,6 +868,17 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
         title = person.name
+        bookmarkPresentationProjection = BearyBookmarkStore.currentProjection()
+        bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            guard let self else { return }
+            self.bookmarkPresentationProjection = projection
+            for cell in self.tableView.visibleCells {
+                guard let marker = cell.accessoryView as? BearyBookmarkMarkerView else { continue }
+                if self.canDisplayBookmark(projection) { marker.refresh(projection) }
+                else { marker.clearBinding() }
+                marker.updateAccessibilityValue(on: cell)
+            }
+        }
         tableView.backgroundColor = BearyColors.bg
         tableView.separatorStyle = .none
         tableView.dataSource = self
@@ -952,6 +975,13 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
                 cell.textLabel?.text = Self.dateText(entry.createdAt)
                 cell.detailTextLabel?.text = (entry.title?.isEmpty == false ? entry.title : entry.content)
                 cell.detailTextLabel?.numberOfLines = 2
+                let marker = BearyBookmarkMarkerView(frame: .zero)
+                if let projection = bookmarkPresentationProjection,
+                   canDisplayBookmark(projection) {
+                    marker.bind(entryId: entry.id, projection: projection)
+                }
+                marker.updateAccessibilityValue(on: cell)
+                cell.accessoryView = marker
             }
         case (3, 0) where groups.isEmpty:
             cell.textLabel?.text = NSLocalizedString("people.group.none", comment: "")

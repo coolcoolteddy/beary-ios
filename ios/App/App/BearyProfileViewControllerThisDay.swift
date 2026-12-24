@@ -59,11 +59,11 @@ extension BearyProfileViewController {
 
     func renderThisDay(visible: [Entry]) {
         // 日记时区（2026-11-21 v20 §二）：“今天”按查看设备时区，条目月日按各篇自身时区。
-        renderThisDayWithEntries(visible: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        renderThisDayWithEntries(visible: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar, bookmarkSourceOwner: reviewBookmarkCorpusOwner)
     }
 
     /// 那年今天渲染体：today/calendar 由调用方定——新语料与快照都走查看设备时区。
-    func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar) {
+    func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar, bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         // 语料为 0 时整卡隐藏；往年今天没写整卡隐藏（2026-12-17 定版），
         // 不编造、不拿别的日子顶替。
         guard !visible.isEmpty else {
@@ -133,6 +133,7 @@ extension BearyProfileViewController {
         let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
         var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
         thisDayMetaLabel.text = meta
+        bindReviewBookmarkMarker(thisDayBookmarkMarker, entryId: main.id, sourceOwner: bookmarkSourceOwner, row: thisDayContentStack)
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
         // 摘要回退充当标题、与下方正文摘要重复）；有标题的旧日记照常显示。
         // 展开列表行仍用 personalTitleAttributed 作行文案（见该函数注释）。
