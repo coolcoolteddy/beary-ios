@@ -859,11 +859,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 原账号后自动解冻。
     var editOriginFrozen = false
     var editOriginMismatchAlertRetries = 0
-    /// 账号变化通知处理（.bearyUserDidChange）：只在编辑态响应；失配时冻结、
-    /// 切回时解冻，冻结态变化才调 updatePublishState（其内一并刷新输入冻结）。
+    /// 账号变化通知处理（.bearyUserDidChange）：编辑态失配冻结、切回解冻。
+    /// 同时重绑已有图片的 AX 动作，首次身份确认或同号重登也不沿用旧动作。
     @objc func handleEditOriginAccountChanged() {
-        guard isEditMode else { return }
-        refreshEditOriginFreeze()
+        if isEditMode { refreshEditOriginFreeze() }
+        refreshAttachmentAccessibilityLabels()
     }
 
     func refreshEditOriginFreeze() {

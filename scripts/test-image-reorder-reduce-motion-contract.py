@@ -12,6 +12,9 @@ assert part.count('scaledBy(x: liftScale, y: liftScale)') == 2
 assert part.count('UIView.animate(withDuration: BearyMotion.micro') == 2
 assert finish.count('UIView.animate(withDuration: BearyMotion.micro') == 1
 assert 'scheduleDraftSave()' not in part
-assert finish.count('scheduleDraftSave()') == 1 and 'if committed { scheduleDraftSave() }' in finish
-assert 'imageItems = reordered' not in part and 'imageItems = reordered' in finish
+commit = s.split('private func commitImageReorder(', 1)[1].split('/// Cancel never writes imageItems', 1)[0]
+assert 'commitImageReorder(transaction, ended: validEnd)' in finish
+assert commit.count('scheduleDraftSave()') == 1 and 'scheduleDraftSave()' not in finish
+assert 'imageItems = reordered' not in part and 'imageItems = reordered' in commit
+assert 'UIView.performWithoutAnimation' in commit
 print('image reorder Reduce Motion source contract passed')

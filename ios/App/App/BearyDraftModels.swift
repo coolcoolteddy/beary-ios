@@ -14,6 +14,30 @@ enum BearyImageReorderAdmission {
                        editOriginFrozen: Bool, originMismatch: Bool) -> Bool {
         !isClosing && !isPublishing && !isDraftExitSaving && !editOriginFrozen && !originMismatch
     }
+
+    /// A physical local bucket is not proof of a guest identity. The new
+    /// accessible action only accepts the established confirmed guest
+    /// predicate or a resolved, current account.
+    static func accessibleOwner(currentUserId: Int?, confirmedLocalGuest: Bool,
+                                identityResolved: Bool, authUnknown: Bool,
+                                cloudSessionExpired: Bool, localAccountId: Int) -> Int? {
+        guard !authUnknown, !cloudSessionExpired else { return nil }
+        if confirmedLocalGuest {
+            return currentUserId == nil ? localAccountId : nil
+        }
+        guard identityResolved, let currentUserId, currentUserId > 0 else { return nil }
+        return currentUserId
+    }
+}
+
+enum BearyImageReorderDirection: CaseIterable, Equatable {
+    case earlier, later
+
+    func target(from index: Int, count: Int) -> Int? {
+        guard count > 0, (0..<count).contains(index) else { return nil }
+        let target = self == .earlier ? index - 1 : index + 1
+        return (0..<count).contains(target) ? target : nil
+    }
 }
 
 struct BearyImageReorderTransaction<ID: Hashable> {
@@ -37,6 +61,12 @@ struct BearyImageReorderTransaction<ID: Hashable> {
         preview.remove(at: current)
         preview.insert(id, at: target)
         return true
+    }
+
+    mutating func moveAdjacent(_ id: ID, direction: BearyImageReorderDirection) -> Bool {
+        guard let index = preview.firstIndex(of: id),
+              let target = direction.target(from: index, count: preview.count) else { return false }
+        return move(id, to: target)
     }
 
     func committedOrder(current: [ID], scope: BearyImageReorderScope, ended: Bool) -> [ID]? {

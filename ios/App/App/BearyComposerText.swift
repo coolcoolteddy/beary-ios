@@ -11,6 +11,7 @@ import CoreText
 /// 吞掉）；激活与点按手势走同一入口（失败重试／进裁剪，见 activateImageItem）。
 private final class BearyComposerImageAccessibilityElement: UIAccessibilityElement {
     var onActivate: (() -> Void)?
+    var reorderBinding = UUID()
     override func accessibilityActivate() -> Bool {
         guard let onActivate = onActivate else { return false }
         onActivate()
@@ -975,6 +976,9 @@ extension BearyComposerViewController {
     /// 多图时 VoiceOver 不再读出多个同名按钮；增删、撤销恢复、上传态变化
     /// 后都重算，序号始终与条内实际顺序一致，删除行为本身不动。
     func refreshAttachmentAccessibilityLabels() {
+        let scope = currentImageReorderScope()
+        let order = imageItems.map { ObjectIdentifier($0) }
+        let canReorder = canUseAccessibleImageReorder(scope: scope)
         for (index, item) in imageItems.enumerated() {
             item.removeButton.accessibilityLabel = item.uploading ? String(format: NSLocalizedString("composer.cancel_upload_indexed_accessibility", comment: ""), index + 1) : String(format: NSLocalizedString("composer.delete_image_indexed_accessibility", comment: ""), index + 1)
             guard let element = item.container.accessibilityElements?.first as? BearyComposerImageAccessibilityElement else { continue }
@@ -988,6 +992,25 @@ extension BearyComposerViewController {
             } else {
                 element.accessibilityLabel = String(format: NSLocalizedString("composer.image.accessibility_label", comment: ""), Int32(index + 1))
                 element.accessibilityTraits = [.button, .image]
+            }
+            // Rebuild actions with an exact binding, not a captured position.
+            // Even removal + undo of the same item retires old rotor actions.
+            element.reorderBinding = UUID()
+            let binding = element.reorderBinding
+            let directions = canReorder
+                ? BearyImageReorderDirection.allCases.filter { $0.target(from: index, count: order.count) != nil }
+                : []
+            element.accessibilityCustomActions = directions.map { direction in
+                let title = direction == .earlier
+                    ? NSLocalizedString("composer.image.move_earlier_accessibility", comment: "")
+                    : NSLocalizedString("composer.image.move_later_accessibility", comment: "")
+                return UIAccessibilityCustomAction(name: title) { [weak self, weak item, weak element] _ in
+                    guard let self, let item, let element, element.reorderBinding == binding,
+                          (item.container.accessibilityElements?.first as? BearyComposerImageAccessibilityElement) === element
+                    else { return false }
+                    return self.moveImageForAccessibility(item, element: element, direction: direction,
+                                                          scope: scope, expectedOrder: order)
+                }
             }
         }
     }
@@ -1100,6 +1123,71 @@ extension BearyComposerViewController {
             originMismatch: isPublishOriginMismatch())
     }
 
+    private func canUseAccessibleImageReorder(scope: BearyImageReorderScope) -> Bool {
+        let session = SessionManager.shared
+        guard let owner = BearyImageReorderAdmission.accessibleOwner(
+            currentUserId: session.currentUser?.id, confirmedLocalGuest: session.isConfirmedLocalGuest,
+            identityResolved: session.identityResolved, authUnknown: session.authUnknown,
+            cloudSessionExpired: session.cloudSessionExpired, localAccountId: SessionManager.localAccountId)
+        else { return false }
+        return canMutateImageReorder && draggingImageItem == nil && imageReorderTransaction == nil
+            && scope.ownerAccountId == owner && scope.currentAccountId == owner
+            && scope == currentImageReorderScope()
+    }
+
+    private func moveImageForAccessibility(_ item: ComposerImageItem,
+                                           element: BearyComposerImageAccessibilityElement,
+                                           direction: BearyImageReorderDirection,
+                                           scope: BearyImageReorderScope,
+                                           expectedOrder: [ObjectIdentifier]) -> Bool {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil,
+              canUseAccessibleImageReorder(scope: scope),
+              expectedOrder == imageItems.map({ ObjectIdentifier($0) }),
+              imageItems.contains(where: { $0 === item }) else { return false }
+        var transaction = BearyImageReorderTransaction(original: expectedOrder, scope: scope)
+        guard transaction.moveAdjacent(ObjectIdentifier(item), direction: direction),
+              commitImageReorder(transaction, ended: true) else { return false }
+        // Keep the same logical attachment focused after its numbered
+        // label and available actions have been rebuilt.
+        imageScrollView.scrollRectToVisible(item.container.convert(item.container.bounds, to: imageScrollView),
+                                            animated: false)
+        UIAccessibility.post(notification: .layoutChanged, argument: element)
+        return true
+    }
+
+    /// Both a confirmed drag and a rotor move commit the existing #117
+    /// transaction. No second order model, upload, or draft writer.
+    private func commitImageReorder(_ transaction: BearyImageReorderTransaction<ObjectIdentifier>?,
+                                    ended: Bool) -> Bool {
+        let identities = imageItems.map { ObjectIdentifier($0) }
+        guard canMutateImageReorder,
+              let order = transaction?.committedOrder(current: identities, scope: currentImageReorderScope(),
+                                                       ended: ended) else { return false }
+        let installed = imageStackView.arrangedSubviews.map { ObjectIdentifier($0) }
+        let containers = imageItems.map { ObjectIdentifier($0.container) }
+        guard installed.count == containers.count, Set(installed) == Set(containers) else { return false }
+        let byIdentity = Dictionary(uniqueKeysWithValues: imageItems.map { (ObjectIdentifier($0), $0) })
+        let reordered = order.compactMap { byIdentity[$0] }
+        guard reordered.count == imageItems.count else { return false }
+        imageItems = reordered
+        // Drag preview is already arranged. A rotor move uses the same
+        // final order immediately, with no second gesture/animation.
+        if installed != reordered.map({ ObjectIdentifier($0.container) }) {
+            UIView.performWithoutAnimation {
+                for (index, item) in imageItems.enumerated() {
+                    guard let oldIndex = imageStackView.arrangedSubviews.firstIndex(where: { $0 === item.container }),
+                          oldIndex != index else { continue }
+                    imageStackView.removeArrangedSubview(item.container)
+                    imageStackView.insertArrangedSubview(item.container, at: index)
+                }
+                view.layoutIfNeeded()
+            }
+        }
+        refreshAttachmentAccessibilityLabels()
+        scheduleDraftSave()
+        return true
+    }
+
     /// Cancel never writes imageItems: any automatic draft save during a
     /// gesture sees the original committed order. Restore only current views,
     /// never recreate items removed by another action or an old document.
@@ -1114,20 +1202,12 @@ extension BearyComposerViewController {
         let validEnd = ended && canMutateImageReorder
             && imageReorderTransaction?.matches(current: identities, scope: scope) == true
         let unchangedEnd = validEnd && imageReorderTransaction?.preview == identities
-        let order = imageReorderTransaction?.committedOrder(current: identities, scope: scope, ended: validEnd)
+        let transaction = imageReorderTransaction
         draggingImageItem = nil
         imageReorderTransaction = nil
         imageDragEndedAt = ProcessInfo.processInfo.systemUptime
         imageScrollView.isScrollEnabled = imageDragScrollWasEnabled
-        var committed = false
-        if let order {
-            let byIdentity = Dictionary(uniqueKeysWithValues: imageItems.map { (ObjectIdentifier($0), $0) })
-            let reordered = order.compactMap { byIdentity[$0] }
-            if reordered.count == imageItems.count {
-                imageItems = reordered
-                committed = true
-            }
-        }
+        let committed = commitImageReorder(transaction, ended: validEnd)
         // A cancelled/invalid gesture resets only the live arranged views.
         // The canonical model has not changed, including all attachment data.
         if !committed && !unchangedEnd {
@@ -1150,8 +1230,7 @@ extension BearyComposerViewController {
                 item.container.transform = .identity
             }
         }
-        refreshAttachmentAccessibilityLabels()
-        if committed { scheduleDraftSave() }
+        if !committed { refreshAttachmentAccessibilityLabels() }
     }
 
     /// 图片长按拖动排序：长按抬起（放大＋置顶＋锁横滚），横拖过
