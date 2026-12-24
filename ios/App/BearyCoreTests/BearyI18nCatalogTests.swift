@@ -80,6 +80,24 @@ final class BearyI18nCatalogTests: XCTestCase {
         XCTAssertEqual(json["version"] as? String, "1.0")
     }
 
+    func testShareRenderFailureDoesNotDescribePhotoSaving() throws {
+        let strings = try XCTUnwrap(try catalogJSON()["strings"] as? [String: Any])
+        func value(_ key: String, language: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let localization = try XCTUnwrap(localizations[language] as? [String: Any])
+            let unit = try XCTUnwrap(localization["stringUnit"] as? [String: Any])
+            return try XCTUnwrap(unit["value"] as? String)
+        }
+        let renderKey = "share_image.generation_failed"
+        let saveKey = "timeline.toast.image_save_failed"
+        XCTAssertEqual(try value(renderKey, language: "zh-Hans"), "图片生成失败，请重试")
+        XCTAssertEqual(try value(renderKey, language: "en"), "Couldn't generate the image. Try again.")
+        for language in ["zh-Hans", "en"] {
+            XCTAssertNotEqual(try value(renderKey, language: language), try value(saveKey, language: language))
+        }
+    }
+
     func testSampleKeysHaveChineseAndEnglish() throws {
         let json = try catalogJSON()
         let strings = try XCTUnwrap(json["strings"] as? [String: Any])
