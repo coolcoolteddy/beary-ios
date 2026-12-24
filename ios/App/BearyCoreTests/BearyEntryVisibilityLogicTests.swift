@@ -19,6 +19,26 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         return e
     }
 
+    func testPeopleMergeEligibilityUsesWholeGroupsNotClippedDisplay() {
+        let a = BearyFacePhotoRef(entryId: "a", imageKey: "a-image")
+        let b = BearyFacePhotoRef(entryId: "b", imageKey: "b-image")
+        let hidden = BearyFacePhotoRef(entryId: "hidden", imageKey: "hidden-image")
+        func group(_ id: String, _ photos: [BearyFacePhotoRef], person: String = "p", ignored: Bool = false) -> BearyFaceGroup {
+            BearyFaceGroup(id: id, personId: person, photos: photos, featureData: nil, ignored: ignored)
+        }
+        let raw = [group("one", [a]), group("partial", [b, hidden]), group("other", [b], person: "q"),
+                   group("ignored", [b], ignored: true), group("empty", [])]
+        let allowed: Set<BearyFacePhotoRef> = [a, b]
+        let displayed = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: allowed)
+            .filter { $0.personId == "p" && !$0.ignored }
+        XCTAssertEqual(displayed.map(\.id), ["one", "partial"])
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: allowed).map(\.id), ["one"])
+        XCTAssertTrue(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: []).isEmpty)
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups([raw[0]], personId: "p", allowed: allowed).count, 1)
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw + [group("two", [b])], personId: "p", allowed: allowed).map(\.id), ["one", "two"])
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: [a, b, hidden]).map(\.id), ["one", "partial"])
+    }
+
     func testMCPVisibleEntriesFilterSecretsAndSort() {
         let entries = [
             entry(id: "open-old", content: "open old", createdAt: 100),

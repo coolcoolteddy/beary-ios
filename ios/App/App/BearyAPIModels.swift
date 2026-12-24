@@ -519,6 +519,15 @@ enum BearyPeopleExposurePolicy {
                               featureSource: exact ? photo : nil)
     }
 
+    /// Only whole, currently exposed groups for this person are mergeable.
+    /// A partially projected group may still show its allowed photos, but must
+    /// never make an otherwise impossible merge appear actionable.
+    static func mergeableGroups(_ raw: [BearyFaceGroup], personId: String,
+                                allowed: Set<BearyFacePhotoRef>) -> [BearyFaceGroup] {
+        raw.filter { $0.personId == personId && !$0.ignored
+            && !$0.photos.isEmpty && $0.photos.allSatisfy { allowed.contains($0) } }
+    }
+
     static func visibleGroups(_ raw: [BearyFaceGroup], allowed: Set<BearyFacePhotoRef>) -> [BearyFaceGroup] {
         raw.compactMap { group in
             var current = group
