@@ -4246,9 +4246,39 @@ enum BearyTrashSyncStore {
         guard matched.count == 1, let current = matched.first,
               current.deletedAt == expected.deletedAt,
               current.isSyncable == expected.isSyncable else { return false }
-        let kept = items.filter { $0.id != current.id }
+        return commitVerifiedPurge(accountId: accountId, entryId: current.id,
+                                   localOnly: !current.isSyncable, items: items)
+    }
+
+    enum PeerTrashPurgeOutcome { case committed, protected, failed }
+
+    /// An authenticated peer may purge an existing syncable item or an
+    /// authoritatively absent ID. Absence must not be inferred from damaged
+    /// data, and an old device-local tombstone may not be promoted.
+    static func purgePeerItem(accountId: Int, entryId: String) -> PeerTrashPurgeOutcome {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard !entryId.isEmpty, let items = completeExportItems(accountId: accountId),
+              let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return .failed }
+        let matched = items.filter { $0.id == entryId }
+        guard matched.count <= 1 else { return .failed }
+        if let item = matched.first, !item.isSyncable || item.entrySnapshot?.isDeviceOnly == true {
+            return .protected
+        }
+        return commitVerifiedPurge(accountId: accountId, entryId: entryId, localOnly: false,
+                                   items: items, allowLocalOnlyUpgrade: false) ? .committed : .failed
+    }
+
+    /// Caller holds trashFileLock; this also covers absent peer IDs without
+    /// creating a needless empty trash file.
+    private static func commitVerifiedPurge(accountId: Int, entryId: String,
+                                            localOnly: Bool, items: [TrashItem],
+                                            allowLocalOnlyUpgrade: Bool = true) -> Bool {
+        let kept = items.filter { $0.id != entryId }
         return BearyTombstoneStore.withVerifiedPurge(
-            accountId: accountId, entryId: current.id, localOnly: !current.isSyncable) {
+            accountId: accountId, entryId: entryId, localOnly: localOnly,
+            allowLocalOnlyUpgrade: allowLocalOnlyUpgrade) {
+            guard kept.count != items.count else { return .removed }
             noteTrashWrite()
             if publishTrashFileAtomically(accountId: accountId, items: kept),
                completeExportItems(accountId: accountId)?.map({ $0.id }) == kept.map({ $0.id }) {

@@ -1011,6 +1011,7 @@ enum BearyTombstoneStore {
     /// its trash record can be removed. Never recover or overwrite a damaged
     /// table in this destructive path.
     static func withVerifiedPurge(accountId: Int, entryId: String, localOnly: Bool,
+                                  allowLocalOnlyUpgrade: Bool = true,
                                   defaults: UserDefaults = .standard,
                                   confirmPersistence: (UserDefaults) -> Bool = { $0.synchronize() },
                                   removeTrash: () -> PurgeRemovalOutcome) -> Bool {
@@ -1040,6 +1041,9 @@ enum BearyTombstoneStore {
         if let previous = records[entryId], let purge = parsePurge(previous) {
             // Do not reinterpret an existing syncable tombstone as private.
             guard !localOnly || purge.localOnly else { return false }
+            // A remote request is never authority to publish a historical
+            // device-local purge, even when the live/trash item is absent.
+            if purge.localOnly && !localOnly && !allowLocalOnlyUpgrade { return false }
             if purge.localOnly != localOnly || purge.purgedAt <= 0 || purge.deviceId.isEmpty {
                 records[entryId] = purgeValue(
                     purgedAt: purge.purgedAt > 0 ? purge.purgedAt : Int64(Date.nowMs),

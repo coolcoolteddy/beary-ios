@@ -167,7 +167,21 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            peerServer.servePurgeTrash(id: id) { [weak self] result in
+            peerServer.servePurgeTrash(id: id, commitIfAuthorized: { [weak self, weak connection] commit in
+                guard let self, let connection else { return nil }
+                // Life -> connection -> disk publication. Do not call
+                // liveConnection() from inside the connection lock.
+                return self.transportLifetime.performIfActive {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    guard self.currentConnection === connection,
+                          let peerId = self.currentPeer?.peerDeviceId,
+                          self.pairingManager.pairedDevices(accountId: self.accountId)
+                            .contains(where: { $0.peerDeviceId == peerId })
+                    else { return .failure(.network(URLError(.cancelled))) }
+                    return commit()
+                }
+            }) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success:

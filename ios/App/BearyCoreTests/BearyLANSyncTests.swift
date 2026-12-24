@@ -152,8 +152,9 @@ final class BearyLANTestPeerServer: BearyLANPeerServing {
         completion(.success(()))
     }
 
-    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        completion(.success(()))
+    func servePurgeTrash(id: String, commitIfAuthorized: @escaping BearyLANPurgeCommitGate,
+                         completion: @escaping (Result<Void, APIError>) -> Void) {
+        completion(commitIfAuthorized { .success(()) } ?? .failure(.network(URLError(.cancelled))))
     }
 
     func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
@@ -752,51 +753,86 @@ final class BearyLANSyncTests: XCTestCase {
         XCTAssertEqual(page.items.count, 0)
     }
 
-    func testLocalStoreServerDeleteFailsClosedWhenTrashBucketCorrupt() {
+    func testLocalStoreServerDeleteFailsClosedWhenTrashBucketCorrupt() throws {
+        // A disk transaction, not a wall-clock latency assertion. Use the
+        // same bounded queue fence and deadline as replica withdrawal.
+        let diskDeadline: TimeInterval = 30
+        func fenceDiskQueue(_ stage: String) -> Bool {
+            let drained = expectation(description: "LAN corrupt-trash disk queue: \(stage)")
+            BearyEntrySync.shared.queue.async { drained.fulfill() }
+            guard XCTWaiter.wait(for: [drained], timeout: diskDeadline) == .completed else {
+                XCTFail("LAN delete disk queue did not drain: \(stage)")
+                return false
+            }
+            return true
+        }
+        guard fenceDiskQueue("before fixture") else { return }
+        // All account IDs map to the local diary bucket; ensure queued writes
+        // from prior tests have completed before replacing the fixture.
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        let id = "lan-del-\(UUID().uuidString)"
         let dayMs = 1735660800000
-        let entry = BearySyncTestHelpers.makeEntry(id: "lan-del-1", createdAtMs: dayMs)
+        let entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: dayMs)
+        defer {
+            BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: testAccountId)
+            if fenceDiskQueue("before cleanup") {
+                BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+            }
+        }
         XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [entry]))
-        // Corrupt trash bucket: file exists but does not decode (and no
-        // readable .bak). Deleting must fail before touching the entry,
-        // not overwrite the bucket as if it were empty.
-        guard let trashURL = BearyTrashSyncStore.fileURL(accountId: testAccountId) else {
-            XCTFail("trash file URL unavailable")
-            return
-        }
-        try? FileManager.default.createDirectory(at: trashURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? Data("not-json".utf8).write(to: trashURL)
+        let trashURL = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let backupURL = try XCTUnwrap(BearyTrashSyncStore.backupFileURL(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: trashURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let corrupt = Data("not-json".utf8)
+        try corrupt.write(to: trashURL)
+        XCTAssertEqual(try Data(contentsOf: trashURL), corrupt)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertNil(BearyTrashSyncStore.completeExportItems(accountId: testAccountId))
         let server = BearyLANLocalStoreServer(accountId: testAccountId)
-        var deleteResult: Result<Void, APIError>?
-        let failed = expectation(description: "failed LAN delete completes")
-        server.serveDeleteEntry(id: "lan-del-1") {
-            deleteResult = $0
-            failed.fulfill()
+
+        func delete(_ stage: String, succeeds: Bool) -> Bool {
+            let finished = expectation(description: stage)
+            finished.assertForOverFulfill = true
+            var outcome: Result<Void, APIError>?
+            server.serveDeleteEntry(id: id) { result in
+                outcome = result
+                finished.fulfill()
+            }
+            guard XCTWaiter.wait(for: [finished], timeout: diskDeadline) == .completed else {
+                XCTFail("LAN delete completion missing: \(stage)")
+                return false
+            }
+            if succeeds {
+                guard case .success? = outcome else {
+                    XCTFail("LAN delete must succeed: \(stage) \(String(describing: outcome))")
+                    return false
+                }
+            } else {
+                guard case .failure? = outcome else {
+                    XCTFail("LAN delete must fail: \(stage) \(String(describing: outcome))")
+                    return false
+                }
+            }
+            return true
         }
-        wait(for: [failed], timeout: 3)
-        guard case .failure = deleteResult else {
-            XCTFail("corrupt trash bucket must fail the delete")
-            return
+
+        // Corrupt bucket must never be interpreted as empty or overwritten.
+        guard delete("corrupt trash bucket", succeeds: false) else { return }
+        XCTAssertEqual(try Data(contentsOf: trashURL), corrupt)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id }, [id])
+
+        // Genuinely absent bucket (no main or backup) permits the transaction.
+        try FileManager.default.removeItem(at: trashURL)
+        if FileManager.default.fileExists(atPath: backupURL.path) {
+            try FileManager.default.removeItem(at: backupURL)
         }
-        XCTAssertEqual(
-            BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.map { $0.id },
-            ["lan-del-1"])
-        // Bucket never created (no main, no .bak): delete proceeds and
-        // creates the bucket with the deleted entry.
-        try? FileManager.default.removeItem(at: trashURL)
-        if let backupURL = BearyTrashSyncStore.backupFileURL(accountId: testAccountId) {
-            try? FileManager.default.removeItem(at: backupURL)
-        }
-        let succeeded = expectation(description: "successful LAN delete completes")
-        server.serveDeleteEntry(id: "lan-del-1") {
-            deleteResult = $0
-            succeeded.fulfill()
-        }
-        wait(for: [succeeded], timeout: 3)
-        guard case .success = deleteResult else {
-            XCTFail("delete with no trash bucket yet must succeed")
-            return
-        }
-        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.map { $0.id }, ["lan-del-1"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: trashURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.count, 0)
+        guard delete("missing trash bucket creates verified snapshot", succeeds: true) else { return }
+        XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.map { $0.id }, [id])
+        XCTAssertEqual(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.first?.entrySnapshot?.content, entry.content)
+        XCTAssertTrue(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.isEmpty == true)
     }
 
     func testLANDeleteAndRestoreRespectWriteFailureAndRetry() throws {
@@ -845,6 +881,226 @@ final class BearyLANSyncTests: XCTestCase {
         run({ server.serveRestoreTrash(id: id, completion: $0) }, succeeds: true, label: "restore idempotent")
         XCTAssertEqual(BearyEntrySyncStore.loadEntries(accountId: testAccountId, byIds: [id])?.first?.content, entry.content)
         XCTAssertEqual(BearyTrashSyncStore.loadAll(accountId: testAccountId)?.count, 0)
+    }
+
+    func testLANPurgeFailsClosedAndRetriesVerifiedAttachmentCleanup() throws {
+        func fence() -> Bool {
+            let drained = expectation(description: "LAN purge disk queue")
+            BearyEntrySync.shared.queue.async { drained.fulfill() }
+            return XCTWaiter.wait(for: [drained], timeout: 30) == .completed
+        }
+        guard fence() else { XCTFail("disk queue blocked"); return }
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        let defaults = UserDefaults.standard
+        let previousUser = SessionManager.shared.currentUser
+        let previousEnabled = BearyLANSyncEnabled.isEnabled
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func user(_ id: Int) throws -> MeUser {
+            try XCTUnwrap(decoder.decode(MeResponse.self, from: Data("{\"user\":{\"id\":\(id)}}".utf8)).user)
+        }
+        let fixtureUser = try user(testAccountId)
+        let otherUser = try user(testAccountId + 1)
+        SessionManager.shared.currentUser = fixtureUser
+        BearyLANSyncEnabled.setEnabled(true)
+        defer {
+            SessionManager.shared.currentUser = previousUser
+            BearyLANSyncEnabled.setEnabled(previousEnabled)
+        }
+        let ownerKey = "beary.tombstone.pending.-1"
+        let attachmentKey = "beary.attachment.tombstones.-1"
+        func related(_ key: String) -> Bool {
+            key == ownerKey || key.hasPrefix(ownerKey + ".")
+                || key == attachmentKey || key.hasPrefix(attachmentKey + ".")
+        }
+        let saved = defaults.dictionaryRepresentation().filter { related($0.key) }
+        for key in defaults.dictionaryRepresentation().keys where related(key) { defaults.removeObject(forKey: key) }
+        let id = "lan-purge-" + UUID().uuidString
+        let protectedId = "lan-private-" + UUID().uuidString
+        let absentId = "lan-absent-" + UUID().uuidString
+        let historicalId = "lan-historical-" + UUID().uuidString
+        let date = 1735689600000
+        let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: testAccountId))
+        defer {
+            BearyEntrySync.shared.bumpPurgeGeneration(forAccountId: testAccountId)
+            if fence() {
+                try? FileManager.default.removeItem(at: dir)
+                for key in defaults.dictionaryRepresentation().keys where related(key) { defaults.removeObject(forKey: key) }
+                for (key, value) in saved { defaults.set(value, forKey: key) }
+                BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+            }
+        }
+        var privateEntry = BearySyncTestHelpers.makeEntry(id: protectedId, createdAtMs: date)
+        privateEntry.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId,
+                                                         grouped: ["2025-01-01": [privateEntry]]))
+        let item = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: date)
+        let privateTrash = BearySyncTestHelpers.makeTrashItem(id: protectedId, deletedAtMs: date)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: testAccountId, items: [item, privateTrash]))
+        let trashURL = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: testAccountId))
+        let goodTrash = try Data(contentsOf: trashURL)
+        let attachmentId = UUID().uuidString
+        let storedName = attachmentId + ".pdf"
+        let media = Data("synthetic bytes".utf8)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent(storedName)
+        try media.writeAtomically(to: file)
+        BearyDiaryAttachmentStore.saveEntryAttachments([
+            BearyDiaryAttachment(id: attachmentId, fileName: "fixture.pdf", storedName: storedName,
+                                 size: media.count, mimeType: "application/pdf")
+        ], entryId: id, accountId: testAccountId)
+        XCTAssertEqual(BearyDiaryAttachmentStore.completeExportAttachments(entryId: id, accountId: testAccountId)?.count, 1)
+        let server = BearyLANLocalStoreServer(accountId: testAccountId)
+        func purge(_ target: String, label: String, success: Bool, protected: Bool = false,
+                   gate: BearyLANPurgeCommitGate? = nil) -> Bool {
+            let finished = expectation(description: label)
+            var result: Result<Void, APIError>?
+            let lifetime = BearyTransportLifetime()
+            server.servePurgeTrash(id: target, commitIfAuthorized: gate ?? { commit in
+                lifetime.performIfActive(commit)
+            }) { result = $0; finished.fulfill() }
+            guard XCTWaiter.wait(for: [finished], timeout: 30) == .completed else {
+                XCTFail("LAN purge result missing")
+                return false
+            }
+            switch result {
+            case .success(_)?:
+                XCTAssertTrue(success, label)
+                return success
+            case .failure(.notFound)?:
+                XCTAssertTrue(protected, label)
+                return protected
+            case .failure(_)?:
+                XCTAssertFalse(success || protected, label)
+                return !success && !protected
+            case nil:
+                XCTFail("LAN purge returned no outcome")
+                return false
+            }
+        }
+        let revoked = BearyTransportLifetime()
+        guard purge(id, label: "revoked peer cannot commit queued purge", success: false, gate: { commit in
+            revoked.revoke()
+            return revoked.performIfActive(commit)
+        }) else { return }
+        for change in [0, 1, 2] {
+            guard purge(id, label: "current identity invalidated at gate", success: false, gate: { commit in
+                if change == 0 { SessionManager.shared.currentUser = otherUser }
+                if change == 1 { BearyLANSyncEnabled.setEnabled(false) }
+                if change == 2 { BearySyncRouter.invalidateLANRuns() }
+                return commit()
+            }) else { return }
+            SessionManager.shared.currentUser = fixtureUser
+            BearyLANSyncEnabled.setEnabled(true)
+            XCTAssertNil(defaults.object(forKey: ownerKey))
+            XCTAssertEqual(try Data(contentsOf: file), media)
+            XCTAssertEqual(try Data(contentsOf: trashURL), goodTrash)
+        }
+        XCTAssertNil(defaults.object(forKey: ownerKey))
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertEqual(try Data(contentsOf: trashURL), goodTrash)
+        guard purge(protectedId, label: "private live owner with trash duplicate", success: false, protected: true) else { return }
+        XCTAssertNil(defaults.object(forKey: ownerKey))
+        XCTAssertEqual(try Data(contentsOf: trashURL), goodTrash)
+        var future = try XCTUnwrap(JSONSerialization.jsonObject(with: goodTrash) as? [String: Any])
+        future["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureData = try JSONSerialization.data(withJSONObject: future)
+        for broken in [Data("bad trash".utf8), futureData] {
+            try broken.writeAtomically(to: trashURL)
+            guard purge(id, label: "corrupt or future trash", success: false) else { return }
+            XCTAssertNil(defaults.object(forKey: ownerKey))
+            XCTAssertEqual(try Data(contentsOf: file), media)
+            XCTAssertEqual(try Data(contentsOf: trashURL), broken)
+        }
+        try goodTrash.writeAtomically(to: trashURL)
+        defaults.set("corrupt owner barrier", forKey: ownerKey)
+        guard purge(id, label: "unverified owner barrier", success: false) else { return }
+        XCTAssertEqual(defaults.string(forKey: ownerKey), "corrupt owner barrier")
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertEqual(try Data(contentsOf: trashURL), goodTrash)
+        defaults.removeObject(forKey: ownerKey)
+        defaults.set("corrupt attachment barrier", forKey: attachmentKey)
+        guard purge(id, label: "attachment failure after committed owner", success: false) else { return }
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(id))
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertEqual(defaults.string(forKey: attachmentKey), "corrupt attachment barrier")
+        XCTAssertFalse(BearyTrashSyncStore.completeExportItems(accountId: testAccountId)?.contains(where: { $0.id == id }) ?? true)
+        defaults.removeObject(forKey: attachmentKey)
+        let attachmentBackup = BearyAuxStoreGuard.lastGoodKey(forKey: attachmentKey)
+        let metaURL = dir.appendingPathComponent("meta.json")
+        let metaBackupURL = BearyAuxStoreGuard.lastGoodURL(for: metaURL)
+        let originalMeta = try Data(contentsOf: metaURL)
+        let originalMetaBackup = try Data(contentsOf: metaBackupURL)
+        let orphan = dir.appendingPathComponent(UUID().uuidString + ".pdf")
+        let orphanMedia = Data("unlisted synthetic bytes".utf8)
+        try orphanMedia.writeAtomically(to: orphan)
+        guard purge(id, label: "valid but incomplete meta cannot erase orphan", success: false) else { return }
+        XCTAssertEqual(try Data(contentsOf: orphan), orphanMedia)
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertNil(defaults.object(forKey: attachmentKey))
+        let emptyMeta = try XCTUnwrap(BearyStoreSchema.encodeArray([BearyDiaryAttachment](), encoder: JSONEncoder()))
+        try emptyMeta.writeAtomically(to: metaURL)
+        try emptyMeta.writeAtomically(to: metaBackupURL)
+        guard purge(id, label: "valid empty meta cannot erase original attachment", success: false) else { return }
+        XCTAssertEqual(try Data(contentsOf: orphan), orphanMedia)
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        try FileManager.default.removeItem(at: orphan)
+        try originalMeta.writeAtomically(to: metaURL)
+        try originalMetaBackup.writeAtomically(to: metaBackupURL)
+        let emptyTombstones = try XCTUnwrap(BearyStoreSchema.encodeArray([BearyAttachmentSyncRecord](), encoder: JSONEncoder()))
+        defaults.set(emptyTombstones, forKey: attachmentKey)
+        var futureAttachment = try XCTUnwrap(JSONSerialization.jsonObject(with: emptyTombstones) as? [String: Any])
+        futureAttachment["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let futureAttachmentData = try JSONSerialization.data(withJSONObject: futureAttachment)
+        defaults.set(futureAttachmentData, forKey: attachmentBackup)
+        guard purge(id, label: "future tombstone recovery copy preserved", success: false) else { return }
+        XCTAssertEqual(defaults.data(forKey: attachmentBackup), futureAttachmentData)
+        XCTAssertEqual(defaults.data(forKey: attachmentKey), emptyTombstones)
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        defaults.removeObject(forKey: attachmentBackup)
+        defaults.removeObject(forKey: attachmentKey)
+        let partialLifetime = BearyTransportLifetime()
+        var commits = 0
+        guard purge(id, label: "lease revoked between owner and media commits", success: false, gate: { commit in
+            commits += 1
+            if commits == 2 { partialLifetime.revoke() }
+            return partialLifetime.performIfActive(commit)
+        }) else { return }
+        XCTAssertEqual(commits, 2)
+        XCTAssertEqual(try Data(contentsOf: file), media)
+        XCTAssertNil(defaults.object(forKey: attachmentKey))
+        var permissionChecks = 0
+        XCTAssertFalse(BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+            entryId: id, accountId: testAccountId, mayRemove: {
+                permissionChecks += 1
+                if permissionChecks == 2 { try? orphanMedia.writeAtomically(to: orphan) }
+                return true
+            }))
+        XCTAssertEqual(try Data(contentsOf: orphan), orphanMedia)
+        try FileManager.default.removeItem(at: orphan)
+        let symlinkId = "lan-symlink-" + UUID().uuidString
+        let symlinkURL = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(
+            entryId: symlinkId, accountId: testAccountId))
+        // An entry directory that points to another synthetic directory
+        // never authorizes its contents to be erased.
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: dir)
+        defer { try? FileManager.default.removeItem(at: symlinkURL) }
+        guard purge(symlinkId, label: "directory symlink cannot authorize deletion", success: false) else { return }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: metaURL.path))
+        guard purge(id, label: "absent owner retries cleanup", success: true),
+              purge(id, label: "already purged idempotent", success: true) else { return }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path))
+        XCTAssertTrue(BearyDiaryAttachmentStore.completeExportTombstones()?.contains(where: {
+            $0.attachmentId == attachmentId && $0.entryId == id && $0.deleted != 0
+        }) == true)
+        let trashBeforeAbsent = try Data(contentsOf: trashURL)
+        guard purge(absentId, label: "strictly absent id", success: true) else { return }
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(absentId))
+        XCTAssertEqual(try Data(contentsOf: trashURL), trashBeforeAbsent)
+        BearyTombstoneStore.record(.purge, entryId: historicalId, accountId: testAccountId, localOnly: true)
+        guard purge(historicalId, label: "peer cannot promote historical local purge", success: false) else { return }
+        XCTAssertTrue(BearyTombstoneStore.ids(.purge, accountId: testAccountId).contains(historicalId))
+        XCTAssertFalse(BearyTombstoneStore.purgeRecords(accountId: testAccountId).contains { $0.entryId == historicalId })
     }
 
     func testReplicaWithdrawalRemovesOnlyReplicaAndNeverPublishesPurge() throws {
