@@ -49,6 +49,31 @@ final class BearyI18nCatalogTests: XCTestCase {
         return try XCTUnwrap(json)
     }
 
+    /// Two integer counts cannot share a plural variation in a string catalog.
+    /// Keep the approved count-first label style for past-year summaries and
+    /// verify the actual formatted lines for a one-entry year and a busy day.
+    func testPastAnnualReportCountLabelsDoNotUseInvalidPlurals() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        func format(_ key: String, _ language: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let localized = try XCTUnwrap(localizations[language] as? [String: Any])
+            XCTAssertNil(localized["variations"], "Multiple numeric arguments must not use a single plural variation")
+            return try XCTUnwrap((localized["stringUnit"] as? [String: Any])?["value"] as? String)
+        }
+        let most = try format("annual_report.trivia_most_day_past", "en")
+        let share = try format("annual_report.share_fallback_past", "en")
+        XCTAssertEqual(String(format: most, 1, 2025), "Entries that day: 1, the most in 2025")
+        XCTAssertEqual(String(format: most, 2, 2025), "Entries that day: 2, the most in 2025")
+        XCTAssertEqual(String(format: share, 2025, 1, 1), "My 2025 annual report: entries 1, days written 1.")
+        XCTAssertEqual(String(format: share, 2025, 2, 1), "My 2025 annual report: entries 2, days written 1.")
+        XCTAssertEqual(String(format: share, 2025, 0, 0), "My 2025 annual report: entries 0, days written 0.")
+        XCTAssertEqual(share, try format("annual_report.share_fallback", "en"))
+        XCTAssertEqual(try format("annual_report.trivia_most_day_past", "zh-Hans"), "那天写了 %d 篇，是%d年最多产的一天")
+        XCTAssertEqual(try format("annual_report.share_fallback_past", "zh-Hans"), "我的 %d 年度报告：这一年写了 %d 篇日记，写了 %d 天。")
+    }
+
     func testCatalogSourceLanguageIsChinese() throws {
         let json = try catalogJSON()
         XCTAssertEqual(json["sourceLanguage"] as? String, "zh-Hans")
