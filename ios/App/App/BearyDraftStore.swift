@@ -574,7 +574,7 @@ enum BearyDraftStore {
         var title: String?
         var weather: String?
         var temperature: Int?
-        /// 标签完整版（2026-11-18）：检查点里的标签列；老检查点缺本键时按 nil 解码，即无标签。
+        /// 标签完整版（2026-11-18）：检查点里的标签列；老检查点缺本键按 nil 解码，不覆盖原标签。
         var tags: [String]? = nil
         var locationName: String?
         var locationDistrict: String?

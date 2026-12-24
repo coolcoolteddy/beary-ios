@@ -133,6 +133,14 @@ struct BearyDraftVideoItem: Codable {
     var mimeType: String? = nil
 }
 
+/// The live editor and durable checkpoint agree on tag changes. A missing
+/// legacy field is not an explicit request to remove tags.
+enum BearyEditCheckpointTagIdentity {
+    static func differs(_ tags: [String]?, original: [String]) -> Bool {
+        tags.map { $0 != original } ?? false
+    }
+}
+
 /// 语音日记草稿项：voiceId = 录音文件在语音库里的 id（录音时新取的
 /// UUID；发布成功后改名 entryId，见 BearyVoiceStore.adopt）；
 /// duration 秒数；fileExtension 录音文件扩展名（录音固定 m4a，
