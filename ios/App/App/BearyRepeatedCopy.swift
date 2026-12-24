@@ -18,23 +18,23 @@ enum BearyRepeatedCopy {
     // fallback（“无标题日记”vs“一篇日记”，按 fix/display-title-shared 收）；
     // 错误码映射表里三句（“正文最多 2000 字”等，按 fix/error-message-table-shared 收）。
     /// 引用的日记已删除。
-    static let quotedEntryDeleted = NSLocalizedString("repeated.quoted_entry_deleted", comment: "")
+    static var quotedEntryDeleted: String { NSLocalizedString("repeated.quoted_entry_deleted", comment: "") }
     /// 请先登录。
-    static let loginRequired = NSLocalizedString("repeated.login_required", comment: "")
+    static var loginRequired: String { NSLocalizedString("repeated.login_required", comment: "") }
     /// 操作失败，请重试。
-    static let operationFailedRetry = NSLocalizedString("common.operation_failed_retry", comment: "")
+    static var operationFailedRetry: String { NSLocalizedString("common.operation_failed_retry", comment: "") }
     /// 操作太频繁，请稍后再试。
-    static let tooFrequentRetryLater = NSLocalizedString("repeated.too_frequent_retry_later", comment: "")
+    static var tooFrequentRetryLater: String { NSLocalizedString("repeated.too_frequent_retry_later", comment: "") }
     /// 登录已过期，请重新登录。
-    static let sessionExpiredRelogin = NSLocalizedString("repeated.session_expired_relogin", comment: "")
+    static var sessionExpiredRelogin: String { NSLocalizedString("repeated.session_expired_relogin", comment: "") }
     /// 删除失败，请重试。
-    static let deleteFailedRetry = NSLocalizedString("repeated.delete_failed_retry", comment: "")
+    static var deleteFailedRetry: String { NSLocalizedString("repeated.delete_failed_retry", comment: "") }
     /// 加载中。
-    static let loading = NSLocalizedString("repeated.loading", comment: "")
+    static var loading: String { NSLocalizedString("repeated.loading", comment: "") }
     /// 发布中。
-    static let publishing = NSLocalizedString("repeated.publishing", comment: "")
+    static var publishing: String { NSLocalizedString("repeated.publishing", comment: "") }
     /// 保存中（与 publishing 配对）。
-    static let saving = NSLocalizedString("repeated.saving", comment: "")
+    static var saving: String { NSLocalizedString("repeated.saving", comment: "") }
     /// 空态：还没有收藏的日记。
-    static let emptyNoSavedEntries = NSLocalizedString("repeated.empty.no_saved_entries", comment: "")
+    static var emptyNoSavedEntries: String { NSLocalizedString("repeated.empty.no_saved_entries", comment: "") }
 }
