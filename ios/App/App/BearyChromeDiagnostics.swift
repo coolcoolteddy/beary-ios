@@ -13,9 +13,9 @@ enum DiagFile {
     /// D2：诊断日志总开关（设置页通用分区“诊断日志”行上方）。
     /// 默认开（未存过值时为 true），保持现有行为不变；关时 DiagFile 不再写入。
     /// 与消息角标开关同款取值口径：object(forKey:) as? Bool ?? true。
-    static let enabledDefaultsKey = "beary_diag_enabled"
+    static let enabledDefaultsKey = BearyDiagnosticRecordingGate.defaultsKey
     static var isEnabled: Bool {
-        UserDefaults.standard.bool(forKey: enabledDefaultsKey, defaultValue: true)
+        BearyDiagnosticRecordingGate.shared.committedEnabled
     }
     static var url: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -38,15 +38,24 @@ enum DiagFile {
 
     static func mark(_ stage: String) {
         // D2：开关关闭时不写入；关着启动时也不启动看门狗（看门狗只写日志）。
-        guard isEnabled else { return }
-        ensureWatchdogStarted()
-        let now = Date()
+        guard let ticket = BearyDiagnosticRecordingGate.shared.capture() else { return }
+        ensureWatchdogStarted(ticket: ticket)
+        enqueueLine(ticket: ticket, stage: stage, now: Date())
+    }
+
+    private static func enqueueLine(ticket: BearyDiagnosticRecordingGate.Ticket, stage: String,
+                                    now: Date, silenceBeat: TimeInterval? = nil) {
         diagQueue.async {
-            appendLine("\(diagTimeFormatter.string(from: now)) \(stage)\n")
-            writesSinceTrim += 1
-            if writesSinceTrim >= 50 {
-                writesSinceTrim = 0
-                trimIfNeeded()
+            BearyDiagnosticRecordingGate.shared.withWrite(ticket) {
+                let suffix = silenceBeat.map {
+                    " since=" + diagTimeFormatter.string(from: Date(timeIntervalSince1970: $0))
+                } ?? ""
+                appendLine("\(diagTimeFormatter.string(from: now)) \(stage)\(suffix)\n")
+                writesSinceTrim += 1
+                if writesSinceTrim >= 50 {
+                    writesSinceTrim = 0
+                    trimIfNeeded()
+                }
             }
         }
     }
@@ -58,9 +67,8 @@ enum DiagFile {
     private static var didExcludeFromBackup = false
 
     /// 文件追加（调用方须在 diagQueue 上）。
-    /// D2：唯一写入口加总闸——看门狗静默事件也走这里，关时一律不写。
+    /// Only called from enqueueLine under the shared write permit.
     private static func appendLine(_ line: String) {
-        guard isEnabled else { return }
         guard let data = line.data(using: .utf8) else { return }
         let u = url
         if FileManager.default.fileExists(atPath: u.path) {
@@ -102,7 +110,7 @@ enum DiagFile {
     // 一次。阈值取 3 倍心跳间隔：正常心跳最陈旧约 250ms＋tolerance，
     // 750ms 不误报；真卡顿时最迟约 1 秒记下，仍抓得住秒级卡死，
     // 唤醒次数降为旧口径（50/100ms）的约 1/5 与 1/2.5。
-    // 停止路径：开关关后 Timer 与后台循环各自查 isEnabled 自行退出，
+    // 停止路径：开关变更后 Timer 与后台循环各自核旧票据自行退出，
     // watchdogStarted 复位，ensureWatchdogStarted 可重入（重开再起新一代）。
     // diagLock 只保护心跳/启动态等内存状态，不再罩文件 I/O（写全走 diagQueue）。
     static let diagLock = NSLock()
@@ -112,16 +120,24 @@ enum DiagFile {
     /// 自己启动时的代次，代次对不上即 stale 实例，自行退出且不碰当前态——
     /// 关开关后重开的瞬间，旧实例的退出动作不会误杀新实例。
     private static var watchdogGeneration = 0
+    private static var watchdogTicket: BearyDiagnosticRecordingGate.Ticket?
     private static var heartbeatTimer: Timer?
     private static var silenceStart: TimeInterval?
     private static var silenceSupplementLogged = false
 
-    private static func ensureWatchdogStarted() {
+    private static func ensureWatchdogStarted(ticket: BearyDiagnosticRecordingGate.Ticket) {
         diagLock.lock()
-        let already = watchdogStarted
+        guard BearyDiagnosticRecordingGate.shared.isCurrent(ticket) else {
+            diagLock.unlock()
+            return
+        }
+        let already = watchdogStarted && watchdogTicket == ticket
         var generation = watchdogGeneration
         if !already {
             watchdogStarted = true
+            watchdogTicket = ticket
+            silenceStart = nil
+            silenceSupplementLogged = false
             heartbeat = Date().timeIntervalSince1970
             watchdogGeneration += 1
             generation = watchdogGeneration
@@ -129,13 +145,18 @@ enum DiagFile {
         diagLock.unlock()
         guard !already else { return }
         let startTimer = {
-            heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { t in
+            diagLock.lock()
+            let current = generation == watchdogGeneration
+                && BearyDiagnosticRecordingGate.shared.isCurrent(ticket)
+            diagLock.unlock()
+            guard current else { return }
+            let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { t in
                 diagLock.lock()
                 // 关闭路径：开关关了（或已被新一代看门狗取代），本 Timer 在主线程
                 // 自行失效——Timer 必须在安装它的线程上 invalidate，后台线程做不安全，
                 // 所以不在循环里跨线程停它，等它自己下一次 tick（≤250ms）时停。
                 // 是当前代时把 watchdogStarted 复位，ensureWatchdogStarted 才能重开。
-                if !isEnabled || generation != watchdogGeneration {
+                if !BearyDiagnosticRecordingGate.shared.isCurrent(ticket) || generation != watchdogGeneration {
                     if generation == watchdogGeneration {
                         watchdogStarted = false
                         if heartbeatTimer === t { heartbeatTimer = nil }
@@ -151,18 +172,24 @@ enum DiagFile {
             }
             // tolerance 让系统把这次唤醒与邻近定时器合并，省电；心跳
             // 最迟晚 50ms，750ms 阈值已留足余量，不误报。
-            heartbeatTimer?.tolerance = 0.05
-            if let t = heartbeatTimer { RunLoop.main.add(t, forMode: .common) }
+            diagLock.lock()
+            let stillCurrent = generation == watchdogGeneration
+                && BearyDiagnosticRecordingGate.shared.isCurrent(ticket)
+            if stillCurrent { heartbeatTimer = timer }
+            diagLock.unlock()
+            guard stillCurrent else { timer.invalidate(); return }
+            timer.tolerance = 0.05
+            RunLoop.main.add(timer, forMode: .common)
         }
         if Thread.isMainThread {
             startTimer()
         } else {
             DispatchQueue.main.async(execute: startTimer)
         }
-        DispatchQueue.global(qos: .background).async { watchdogLoop(generation: generation) }
+        DispatchQueue.global(qos: .background).async { watchdogLoop(generation: generation, ticket: ticket) }
     }
 
-    private static func watchdogLoop(generation: Int) {
+    private static func watchdogLoop(generation: Int, ticket: BearyDiagnosticRecordingGate.Ticket) {
         while true {
             Thread.sleep(forTimeInterval: 0.25)
             let now = Date().timeIntervalSince1970
@@ -170,9 +197,9 @@ enum DiagFile {
             diagLock.lock()
             // 关闭路径：开关关了（或已被新一代看门狗取代），本循环退出；
             // 是当前代时把 watchdogStarted 复位，ensureWatchdogStarted 才能重开。
-            // 触发不靠设置页回调——开关只写 UserDefaults，本循环每 250ms 自查一次，
+            // 每次循环核对原始记录票据，关闭或重开均作废旧实例，
             // 关后 ≤250ms 内退出；Timer 侧同理自查（≤250ms），不跨线程 invalidate。
-            if !isEnabled || generation != watchdogGeneration {
+            if !BearyDiagnosticRecordingGate.shared.isCurrent(ticket) || generation != watchdogGeneration {
                 if generation == watchdogGeneration {
                     watchdogStarted = false
                     silenceStart = nil
@@ -198,18 +225,9 @@ enum DiagFile {
             }
             diagLock.unlock()
             if let beatValue = silenceBeat {
-                diagQueue.async {
-                    let since = diagTimeFormatter.string(from: Date(timeIntervalSince1970: beatValue))
-                    appendLine("\(diagTimeFormatter.string(from: Date())) watchdog-main-silent since=\(since)\n")
-                    writesSinceTrim += 1
-                    if writesSinceTrim >= 50 { writesSinceTrim = 0; trimIfNeeded() }
-                }
+                enqueueLine(ticket: ticket, stage: "watchdog-main-silent", now: Date(), silenceBeat: beatValue)
             } else if supplement {
-                diagQueue.async {
-                    appendLine("\(diagTimeFormatter.string(from: Date())) watchdog-main-silent still-silent 2s\n")
-                    writesSinceTrim += 1
-                    if writesSinceTrim >= 50 { writesSinceTrim = 0; trimIfNeeded() }
-                }
+                enqueueLine(ticket: ticket, stage: "watchdog-main-silent still-silent 2s", now: Date())
             }
         }
     }
@@ -223,9 +241,8 @@ enum DiagFile {
     /// 节流裁剪（调用方须在 diagQueue 上）：每 50 次写入才检查一次，
     /// 不再每次 mark 全量读文件；超限才保留最后 maxLines 行。
     private static func trimIfNeeded() {
-        // D2：开关关闭时连裁剪重写也不做（仍是“写入”）；开时恢复裁剪。
+        // Called together with appendLine under the shared write permit.
         // atomic 重写会丢资源标记，重写后补回备份排除。
-        guard isEnabled else { return }
         let ls = lines()
         guard ls.count > maxLines + 20 else { return }
         let kept = ls.suffix(maxLines).joined(separator: "\n") + "\n"

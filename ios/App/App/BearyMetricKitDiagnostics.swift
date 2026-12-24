@@ -43,12 +43,14 @@ final class BearyMetricKitCollector: NSObject, MXMetricManagerSubscriber {
 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         // 开关关闭时不落盘；订阅保留，重开开关后下一次回递即可记录。
-        guard DiagFile.isEnabled else { return }
+        guard let ticket = BearyDiagnosticRecordingGate.shared.capture() else { return }
         let records = payloads.flatMap { Self.records(from: $0) }
         guard !records.isEmpty else { return }
         queue.async {
-            Self.write(records: records, now: Date())
-            Self.prune(now: Date())
+            BearyDiagnosticRecordingGate.shared.withWrite(ticket) {
+                Self.write(records: records, now: Date())
+                Self.prune(now: Date())
+            }
         }
     }
 
