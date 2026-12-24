@@ -639,6 +639,12 @@ extension String {
         guard !t.isEmpty, t.count <= 20 else { return nil }
         return t
     }
+
+    /// 仅日记卡片、详情与搜索结果的标签标题；净名仍用于查询及存储。
+    /// 先沿用归一入口，确保旧导入的前导井号不会重复展示。
+    var diaryTagDisplayTitle: String? {
+        normalizedTag.map { "#" + $0 }
+    }
 }
 
 extension Array where Element == String {

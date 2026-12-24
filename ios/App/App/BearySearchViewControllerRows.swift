@@ -134,7 +134,7 @@ extension BearySearchViewController {
         // 标签行（卡片同款：chip 高 28、圆角 14、gray 字色、无底、13pt 字）：
         // 有标签时拼在正文行之后（与卡片同序）；无标签时整行不拼、不占位。
         // 行是每次重建的，不走复用复位。
-        let tags = entry.tags?.filter { !$0.isEmpty } ?? []
+        let tags = entry.tags?.normalizedTags ?? []
         var tagsScrollView: UIScrollView?
         if !tags.isEmpty {
             let tagsStack = UIStackView()
