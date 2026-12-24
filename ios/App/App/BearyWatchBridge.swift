@@ -3,7 +3,7 @@ import UIKit
 import WatchConnectivity
 
 /// 手表桥（只在 App target 编）：WatchConnectivity 双向通路。
-/// 下发：过滤后快照 applicationContext（暗格／上锁／示例／占位整篇剔除，
+/// 下发：过滤后快照 applicationContext（暗格／上锁／示例／占位／只留本机整篇剔除，
 /// App 锁挂上发遮蔽快照）；上行：手表听写 transferUserInfo 落草稿箱，
 /// 落盘后在下一份快照带回执 id，手表才显示已保存；撤销删草稿带墓碑 id。
 /// 手表不直连 CloudKit、不持有账号，过滤权威只在手机。
@@ -16,6 +16,53 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private var pendingRefresh: DispatchWorkItem?
     private let pendingLock = NSLock()
 
+    // Read-only provenance. None of these internal account or revision IDs
+    // enter the Watch DTO or the application context.
+    private struct SnapshotSource: Equatable {
+        let owner: BearyWatchSnapshotOwner
+        let archiveRevision: Int
+        let trashSequence: Int
+        let tombstoneRevision: Int
+        let publication: Int
+    }
+
+    private static func currentSnapshotSource() -> SnapshotSource? {
+        guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+        let readOwner = {
+            let session = SessionManager.shared
+            let userId = session.currentUser?.id
+            return BearyWatchSnapshotOwner.resolve(userId: userId,
+                isConfirmedLocalGuest: userId == nil && session.isConfirmedLocalGuest,
+                localAccountId: SessionManager.localAccountId,
+                sessionGeneration: session.currentSessionGeneration, authEpoch: session.currentAuthEpoch)
+        }
+        guard let owner = Thread.isMainThread ? readOwner() : DispatchQueue.main.sync(execute: readOwner) else { return nil }
+        let source = SnapshotSource(owner: owner,
+            archiveRevision: BearyEntrySyncStore.archiveRevision(accountId: owner.accountId),
+            trashSequence: BearyTrashSyncStore.currentWriteSequence(),
+            tombstoneRevision: BearyTombstoneStore.currentPeopleExposureRevision(),
+            publication: publication)
+        let latestOwner = Thread.isMainThread ? readOwner() : DispatchQueue.main.sync(execute: readOwner)
+        guard latestOwner == owner,
+              BearyPeoplePublicationFence.shared.current() == publication else { return nil }
+        return source
+    }
+
+    private static func eligibleEntries(source: SnapshotSource) -> [Entry]? {
+        let accountId = source.owner.accountId
+        // Keep the original complete-archive gate. Read unnormalized primary
+        // rows instead of the display cache or a recovered backup.
+        guard let marker = BearyEntrySyncStore.loadStrictLocalCompletionMarker(accountId: accountId),
+              let primary = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: accountId, expectedPublication: source.publication),
+              primary.allSatisfy({ $0.id?.isEmpty == false }),
+              Set(primary.compactMap(\.id)).count == marker.entryCount,
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                    expectedSequence: source.trashSequence, expectedPublication: source.publication),
+              let tombstones = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              currentSnapshotSource() == source else { return nil }
+        return Entry.watchSummaryEntries(in: primary, blockedIds: trash.union(tombstones))
+    }
+
     func start() {
         guard WCSession.isSupported() else { return }
         WCSession.default.delegate = self
@@ -27,11 +74,19 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
             // App 锁变化由 BearyAppLock 直调 refresh(immediate:) 遮蔽。
             for name in [Notification.Name.bearySyncStateDidChange,
                          .bearyLocalEntriesDidChange,
+                         .bearyUserDidChange, .bearyLocalDataDidClear,
+                         .bearyPeoplePrivacySourcesDidChange,
                          BearyAppLanguage.didChangeNotification,
                          UIApplication.didBecomeActiveNotification] {
                 NotificationCenter.default.addObserver(
-                    forName: name, object: nil, queue: nil) { [weak self] _ in
-                    self?.refresh()
+                    forName: name, object: nil, queue: nil) { [weak self] note in
+                    if note.name == .bearyUserDidChange || note.name == .bearyLocalDataDidClear {
+                        self?.withdrawAndRefresh()
+                    } else {
+                        let privacyInvalidated = note.name == .bearyPeoplePrivacySourcesDidChange
+                            && BearyPeoplePublicationFence.shared.current() == nil
+                        self?.refresh(immediate: privacyInvalidated)
+                    }
                 }
             }
         }
@@ -57,20 +112,55 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
         queue.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
+    /// Replace a previous account's display before rebuilding its successor.
+    /// The existing v2 envelope leaves the two draft receipts intact.
+    private func withdrawAndRefresh() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let cleared = self.buildSnapshot(visible: [], privacy: .redacted)
+            if let data = try? JSONEncoder().encode(cleared) {
+                try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
+            }
+            self.refresh(immediate: true)
+        }
+    }
+
     private func performRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let snapshot = self.buildSnapshot().applyingPrivacy(Self.currentPrivacy())
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            let privacy = Self.currentPrivacy()
+            let source = privacy == .redacted ? nil : Self.currentSnapshotSource()
+            let snapshot: BearyWatchSnapshot
+            if privacy != .redacted, let source, let visible = Self.eligibleEntries(source: source) {
+                snapshot = self.buildSnapshot(visible: visible, privacy: privacy)
+            } else {
+                snapshot = self.buildSnapshot(visible: [], privacy: .redacted)
+            }
+            // A failed or stale source replaces the old context with a
+            // redacted snapshot. Receipts are independent of content.
+            let sendPrivacy = Self.currentPrivacy()
+            let current = !snapshot.redacted && source != nil && Self.currentSnapshotSource() == source
+            let final = snapshot.applyingPrivacy(current ? sendPrivacy : .redacted)
+            guard var data = try? JSONEncoder().encode(final) else { return }
+            // Encoding may outlive an account switch or privacy write; always
+            // revalidate at the last possible point before replacing context.
+            if !final.redacted {
+                let latestPrivacy = Self.currentPrivacy()
+                let latestSource = Self.currentSnapshotSource()
+                let checkedPrivacy = latestSource == source ? latestPrivacy : .redacted
+                if final.appLockPrivacy != checkedPrivacy {
+                    guard let checked = try? JSONEncoder().encode(final.applyingPrivacy(checkedPrivacy)) else { return }
+                    data = checked
+                }
+            }
             try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
         }
     }
 
-    private func buildSnapshot() -> BearyWatchSnapshot {
+    private func buildSnapshot(visible: [Entry], privacy: BearyWatchSnapshotPrivacy) -> BearyWatchSnapshot {
         let now = Date()
         let nowMs = Int(now.timeIntervalSince1970 * 1000)
         // 当前宽限截止随快照下发，手表无需等手机下次唤醒即可到点遮蔽。
-        let privacy = Self.currentPrivacy()
         if privacy == .redacted {
             return BearyWatchSnapshot(
                 version: BearyWatchShared.snapshotVersion, updatedAtMs: nowMs,
@@ -78,9 +168,6 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
                 historySummary: nil, historyDayLabel: nil,
                 lastAckDraftId: lastAckDraftId, lastDeletedDraftId: lastDeletedDraftId)
         }
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        let entries = BearyEntrySyncStore.loadAllEntries(accountId: accountId) ?? []
-        let visible = entries.filter { $0.isContentExposable }
         // createdAt is the diary's only authoritative date. Legacy delivery
         // timestamps are not a fallback, and missing dates cannot become 1970.
         let sorted = visible.compactMap { entry -> (entry: Entry, ms: Int)? in

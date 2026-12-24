@@ -223,11 +223,29 @@ struct Entry: Codable {
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
 
+    /// WatchConnectivity leaves this phone. Device-only is an explicit
+    /// privacy promise; localOrigin alone is not a propagation restriction.
+    var isWatchSummaryEligible: Bool { isContentExposable && isSyncable }
+
+    /// A duplicate live ID may retain an older, less protected copy. Unlike
+    /// the display archive, do not pick one ambiguous version for the Watch.
+    static func watchSummaryEntries(in primaryRows: [Entry], blockedIds: Set<String>) -> [Entry] {
+        let byId = Dictionary(grouping: primaryRows.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
+        return primaryRows.filter { entry in
+            guard let id = entry.id, !id.isEmpty, !blockedIds.contains(id),
+                  byId[id]?.count == 1 else { return false }
+            return entry.isWatchSummaryEligible
+        }.sorted { a, b in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+    }
+
     /// Watch is an exposure surface, not the phone's aggregate statistics.
     /// Even a count must use the same visible population as its snapshot.
     static func watchWeekCount(in entries: [Entry], dayKeys: Set<String>) -> Int {
         entries.filter { entry in
-            guard entry.isContentExposable, entry.isCountable,
+            guard entry.isWatchSummaryEligible, entry.isCountable,
                   let ms = entry.createdAt,
                   let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
             return dayKeys.contains(key)
