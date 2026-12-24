@@ -42,6 +42,74 @@ final class BearyBackupPackageTests: XCTestCase {
             files: files)
     }
 
+    func testExportStagingCleanupNeverDeletesSamePrefixOriginals() throws {
+        let originalVoice = writeFile("originals/backup-video-test.m4a", "original voice")
+        let originalDraft = writeFile("drafts/backup-video-draft.m4a", "original draft")
+        let staged = writeFile("export-staging/backup-video-test.m4a", "owned download")
+        let late = writeFile("export-staging/backup-video-late", "late download")
+        let directory = staged.deletingLastPathComponent()
+        BearyBackupPackage.discardLateExportVideo(at: originalVoice, within: directory)
+        BearyBackupPackage.discardLateExportVideo(at: late, within: directory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: late.path))
+        BearyBackupPackage.cleanupExportStagingDirectory(at: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(try Data(contentsOf: originalVoice), Data("original voice".utf8))
+        XCTAssertEqual(try Data(contentsOf: originalDraft), Data("original draft".utf8))
+    }
+
+    private final class MediaOwner {}
+
+    func testMediaReceiptDeliversExactlyOneResultAndReleasesOwner() {
+        var owner: MediaOwner? = MediaOwner()
+        weak var weakOwner = owner
+        var values: [String?] = []
+        let receipt = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 60) { [heldOwner = owner!] value in
+            withExtendedLifetime(heldOwner) { values.append(value) }
+        }
+        owner = nil
+        XCTAssertNotNil(weakOwner)
+        XCTAssertEqual(receipt.resolve("source"), .accepted)
+        XCTAssertEqual(receipt.resolve("source"), .lateAfterValue)
+        XCTAssertEqual(receipt.resolve(nil), .lateAfterValue)
+        XCTAssertEqual(values, ["source"])
+        XCTAssertNil(weakOwner)
+    }
+
+    func testMediaReceiptFailureRejectsLateValue() {
+        var results: [String?] = []
+        let receipt = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 60) { results.append($0) }
+        XCTAssertEqual(receipt.resolve(nil), .accepted)
+        XCTAssertEqual(receipt.resolve("late"), .lateAfterMissing)
+        XCTAssertEqual(results, [nil])
+    }
+
+    func testMediaReceiptTimeoutUnblocksGroupEvenIfProviderDropsCallback() {
+        let done = expectation(description: "timed out media group completes")
+        let group = DispatchGroup()
+        group.enter()
+        let queue = DispatchQueue(label: "backup-tests.media.timeout")
+        let gate = DispatchSemaphore(value: 0)
+        queue.async { gate.wait() }
+        var owner: MediaOwner? = MediaOwner()
+        weak var weakOwner = owner
+        // No provider retains this callback or receipt after initiation.
+        _ = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 0.01) { value in
+            XCTAssertNil(value)
+            group.leave()
+        }
+        // Mirror the production terminal group owning the temporary builder.
+        group.notify(queue: queue) { [heldOwner = owner!] in
+            withExtendedLifetime(heldOwner) { done.fulfill() }
+        }
+        owner = nil
+        XCTAssertNotNil(weakOwner)
+        gate.signal()
+        wait(for: [done], timeout: 2)
+        queue.sync {}
+        XCTAssertNil(weakOwner)
+    }
+
     func testVoiceExportStagesOnlyExactCurrentReference() throws {
         let stale = writeFile("old.m4a", "old")
         let cached = writeFile("hash", "current")
