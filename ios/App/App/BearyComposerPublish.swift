@@ -30,7 +30,7 @@ extension BearyComposerViewController {
         // 视频行本身即改动（保存门已拦住上传中态，这里只判脏）。
         if uploadedVideo()?.key != entry.videoKey { return true }
         if videoItem != nil && uploadedVideo() == nil { return true }
-        if selectedTags != originalTags { return true }
+        if BearyEditCheckpointTagIdentity.differs(selectedTags, original: originalTags) { return true }
         // 引用：按 id 比（补审 2 占位 id 即原 id，没动过不判
         // 脏；用户清掉／换篇才算改动，后台补拉在途不影响）。
         if lockedQuote?.entryId != originalQuoteId() { return true }
@@ -187,6 +187,7 @@ extension BearyComposerViewController {
         guard let entry = editingEntry else { return false }
         if checkpoint.content != (entry.content ?? "") { return true }
         if (checkpoint.title ?? "") != (entry.title ?? "") { return true }
+        if BearyEditCheckpointTagIdentity.differs(checkpoint.tags, original: originalTags) { return true }
         if checkpoint.weather != entry.weather { return true }
         if checkpoint.temperature != entry.temperatureC { return true }
         let checkpointLocation = DiaryLocation(name: checkpoint.locationName, district: checkpoint.locationDistrict, latitude: checkpoint.locationLatitude, longitude: checkpoint.locationLongitude, country: checkpoint.locationCountry, region: checkpoint.locationRegion, city: checkpoint.locationCity, street: checkpoint.locationStreet)
@@ -285,7 +286,7 @@ extension BearyComposerViewController {
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
         selectedTemperature = checkpoint.temperature
-        selectedTags = checkpoint.tags ?? []
+        if let tags = checkpoint.tags { selectedTags = tags }
         selectedDiaryDate = checkpoint.diaryDate
         // 原快照仍以服务端原篇为准（不是检查点值），否则恢复后的标签改动
         // 与原快照相同、PUT 漏发 tags，改动丢了。
