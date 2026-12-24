@@ -307,7 +307,12 @@ extension BearySearchViewController {
     // MARK: - 账号切换
 
     @objc func handleUserChanged() {
+        retainedSearchDisplayOwner = nil
         searchBookmarkDataOwner = nil
+        searchDebouncer.cancel()
+        cancelOwnedSearchIndexLease()
+        searchPresentationIntent.reset()
+        resetBoxSearchIcon()
         searchSeq += 1
         resetSearchPagination()
         clearResultRows()
@@ -325,11 +330,13 @@ extension BearySearchViewController {
     /// 行点按取整条 Entry：只在「我的」组里按 id 查（与 applyEditedEntry 同口径）；
     /// 行已不在结果里时返回 nil（调用方不跳页）。
     func entryForRowId(_ entryId: String) -> Entry? {
-        guard let data = lastRenderedData else { return nil }
+        guard retainedSearchDisplayOwner == currentSearchPresentationOwner(),
+              let data = lastRenderedData else { return nil }
         return data.mine?.first(where: { $0.id == entryId })
     }
 
     @objc func entryRowTapped(_ sender: UIButton) {
+        clearRetainedSearchDisplayIfOwnerChanged()
         if batchSelect?.isActive == true { return }
         for index in 0..<entryButtons.count {
             if index < rowEntryIds.count && entryButtons[index] == sender {

@@ -42,6 +42,7 @@ extension BearySearchViewController {
     }
 
     @objc func searchFieldChanged() {
+        clearRetainedSearchDisplayIfOwnerChanged()
         updateClearButtonVisibility()
         searchDebouncer.cancel()
         // 敲键即失效旧请求：序号 +1 使在途搜索回包凭序号丢弃（防抖等待
@@ -50,18 +51,36 @@ extension BearySearchViewController {
         searchSeq += 1
         // 同时作废索引侧旧轮（2026-12-21 搜索卡死）：排队中的旧轮
         // 不再跑零命中直扫/全量指纹，防抖到期只跑最新一轮。
-        BearyMineSearchIndex.shared.cancelSearches()
+        cancelOwnedSearchIndexLease()
+        searchPresentationIntent.reset()
+        searchPaginationIntent.reset()
+        isLoadingMore = false
+        updateSearchFooter()
+        resetBoxSearchIcon()
         // 中文组词未提交时不发查询：markedTextRange 非空说明输入法正在
         // 组词，当前文本只是中间态；提交后 editingChanged 会再触发，届时
         // markedTextRange 已空、防抖计时重新开始，才真正发起搜索。
         if searchField.markedTextRange != nil { return }
+        let ticket = searchPresentationIntent.begin(
+            owner: currentSearchPresentationOwner(),
+            query: (searchField.text ?? "").trimmed, sequence: searchSeq)
         // 网页 input 监听口径：250ms 防抖后执行（计时走共用防抖器）。
         searchDebouncer.schedule { [weak self] in
             guard let self = self else { return }
             // 二次守卫：计时到期时若仍在组词，跳过本次、不发中间态查询；
             // 组词提交后的 editingChanged 会重新排期。
-            if self.searchField.markedTextRange != nil { return }
-            self.runSearch(query: self.searchField.text ?? "")
+            let owner = self.currentSearchPresentationOwner()
+            let query = (self.searchField.text ?? "").trimmed
+            switch self.searchPresentationIntent.validateDebounce(
+                ticket, owner: owner, sequence: self.searchSeq,
+                currentQuery: query, composing: self.searchField.markedTextRange != nil) {
+            case .accepted:
+                self.runSearch(query: ticket.query)
+            case .discarded:
+                self.discardOwnedSearchPresentation(sequence: ticket.sequence)
+            case .invalidated, .obsolete:
+                break
+            }
         }
     }
 
@@ -89,29 +108,87 @@ extension BearySearchViewController {
     /// 本地优先：只翻本地 FTS（BearyMineSearchIndex），后台算、回主线程合并；
     /// 本地腿失败返回 []（与空结果同形）：不计失败，只按取尽处理。
     /// 新搜索会使 searchSeq 变化，旧翻页回包凭序号丢弃，不碰 UI。
+    /// Resume only the retained same-owner result. Container hide and UIKit
+    /// disappearance may both arrive; consume the interruption just once.
+    func resumeSearchPaginationIfNeeded() {
+        guard stateEmptyDecorPageActive, viewIfLoaded?.window != nil, !view.isHidden else { return }
+        clearRetainedSearchDisplayIfOwnerChanged()
+        let owner = currentSearchPresentationOwner()
+        if let result = searchPaginationIntent.result, result.owner != owner {
+            discardOwnedSearchPresentation(sequence: searchSeq)
+            return
+        }
+        let query = (searchField.text ?? "").trimmed
+        if showingResults, retainedSearchDisplayOwner == owner,
+           searchField.markedTextRange == nil {
+            searchPaginationIntent.renewAfterReturn(owner: owner, query: query) {
+                BearyMineSearchIndex.shared.beginSearch()
+            }
+            if searchPaginationIntent.consumeInterrupted(owner: owner, query: query) {
+                loadMore()
+            }
+        }
+    }
+
     func loadMore(retryFailedOnly: Bool = false) {
-        guard showingResults, !isLoadingMore else { return }
-        guard let query = lastRenderedQuery, !query.isEmpty else { return }
-        guard var merged = lastRenderedData else { return }
-        guard searchMineLocalHasMore, !retryFailedOnly else { return }
+        clearRetainedSearchDisplayIfOwnerChanged()
+        guard showingResults, !isLoadingMore, stateEmptyDecorPageActive,
+              viewIfLoaded?.window != nil, !view.isHidden,
+              searchPresentationIntent.pending == nil,
+              searchField.markedTextRange == nil else { return }
+        let owner = currentSearchPresentationOwner()
+        guard let result = searchPaginationIntent.result else { return }
+        guard result.owner == owner, retainedSearchDisplayOwner == owner else {
+            discardOwnedSearchPresentation(sequence: searchSeq)
+            return
+        }
+        guard let query = lastRenderedQuery, !query.isEmpty,
+              query == (searchField.text ?? "").trimmed, lastRenderedData != nil,
+              searchMineLocalHasMore, !retryFailedOnly else { return }
+        let generation = BearyMineSearchIndex.shared.currentSearchGeneration()
+        // A different global index owner is not a continuation of these rows.
+        guard searchPaginationIntent.indexLease == generation else { return }
+        guard let ticket = searchPaginationIntent.begin(owner: owner, query: query,
+            sequence: searchSeq, indexGeneration: generation, offset: searchMineLocalOffset) else { return }
         isLoadingMore = true
         loadMoreFailed = false
         searchFooterRetryIsLoadMore = false
         updateSearchFooter()
-        let seq = searchSeq
+        // The page ticket owns query, account, generation and offset. The
+        // read-only bookmark projection keeps its independent source proof.
         let bookmarkPageOwner = BearyBookmarkStore.currentOwner()
-        // 翻页沿用本轮轮次：敲键/新搜索作废轮次时翻页一并停，
-        // 翻页自己不 bump 轮次、不作废本轮首批。
-        let generation = BearyMineSearchIndex.shared.currentSearchGeneration()
-        var mergedChanged = false
-        var seenMineEntryIds = Set<String>(rowEntryIds)
-        let localOffset = searchMineLocalOffset
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let page = BearyMineSearchIndex.shared.searchMine(query: query, offset: localOffset, generation: generation).entries
+            let page = BearyMineSearchIndex.shared.searchMine(query: ticket.result.query,
+                accountId: ticket.result.owner.accountId ?? SessionManager.localAccountId,
+                sessionGeneration: ticket.result.owner.sessionGeneration,
+                authEpoch: ticket.result.owner.authEpoch, offset: ticket.offset, generation: ticket.indexGeneration).entries
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                if seq != self.searchSeq { return }
-                // Preserve paging behavior; only the new marker has an owner proof.
+                guard let self, self.stateEmptyDecorPageActive, self.viewIfLoaded?.window != nil,
+                      !self.view.isHidden else { return }
+                switch self.searchPaginationIntent.finish(ticket, owner: self.currentSearchPresentationOwner(),
+                    query: (self.searchField.text ?? "").trimmed, sequence: self.searchSeq,
+                    indexGeneration: BearyMineSearchIndex.shared.currentSearchGeneration(),
+                    offset: self.searchMineLocalOffset) {
+                case .obsolete:
+                    return
+                case .ownerChanged:
+                    self.discardOwnedSearchPresentation(sequence: ticket.sequence)
+                    return
+                case .invalidated:
+                    self.isLoadingMore = false
+                    self.updateSearchFooter()
+                    return
+                case .accepted:
+                    break
+                }
+                // Merge into current result, not the old mutable snapshot
+                // captured before an edit/deletion changed existing rows.
+                guard self.showingResults, self.retainedSearchDisplayOwner == ticket.result.owner,
+                      self.lastRenderedQuery == ticket.result.query, var merged = self.lastRenderedData else {
+                    self.isLoadingMore = false
+                    self.updateSearchFooter()
+                    return
+                }
                 if self.searchBookmarkDataOwner != bookmarkPageOwner || bookmarkPageOwner != BearyBookmarkStore.currentOwner() {
                     self.searchBookmarkDataOwner = nil
                 }
@@ -126,24 +203,20 @@ extension BearySearchViewController {
                 }
                 self.ftsMineEntryIds = freshLocalIds
                 self.searchLocalMineEntries.append(contentsOf: newLocalEntries)
-                var fresh: [Entry] = []
-                for entry in page {
-                    guard let entryId = entry.id else { continue }
-                    if !seenMineEntryIds.contains(entryId) {
-                        seenMineEntryIds.insert(entryId)
-                        fresh.append(entry)
-                    }
+                var seenMineEntryIds = Set<String>(self.rowEntryIds)
+                seenMineEntryIds.formUnion(merged.mine?.compactMap { $0.id } ?? [])
+                let fresh = newLocalEntries.filter { entry in
+                    guard let id = entry.id, !seenMineEntryIds.contains(id) else { return false }
+                    seenMineEntryIds.insert(id)
+                    return true
                 }
                 if !fresh.isEmpty {
-                    mergedChanged = true
                     if merged.mine == nil {
                         merged.mine = fresh
                     } else {
                         merged.mine?.append(contentsOf: fresh)
                     }
-                }
-                if mergedChanged {
-                    self.appendResultRows(data: merged, mine: fresh, query: query)
+                    self.appendResultRows(data: merged, mine: fresh, query: ticket.result.query)
                 }
                 self.isLoadingMore = false
                 self.loadMoreFailed = false
