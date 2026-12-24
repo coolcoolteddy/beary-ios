@@ -178,6 +178,7 @@ enum BearyDiaryImport {
         /// 是备份包但校验没过（损坏／被改／版本太新／已加密）：
         /// 整包拒绝并明说，不落通用识别把 data.json 当日记猜。
         var backupInvalid: Bool = false
+        var protectionRejectedEntries: Int = 0
 
         func cleanupTempFiles() {
             if let tempDirectory = tempDirectory {
@@ -399,11 +400,19 @@ enum BearyDiaryImport {
         }
         if lower.hasSuffix(".json") {
             guard let object = try? JSONSerialization.jsonObject(with: BearyExportCollections.stripUTF8BOM(data)) else { return nil }
+            guard BearyImportProtection.uniqueJSONKeys(data) else { return rejectedJSONProtection(object) }
             return parseGenericJSON(object)
         }
         if lower.hasSuffix(".csv") {
             guard let text = decodeText(data) else { return nil }
             return parseCSV(text: text)
+        }
+        if lower.hasSuffix(".jsonl"), let text = decodeText(data) {
+            let rejected = BearyImportProtection.rejectedJSONLineCount(text)
+            if rejected > 0 {
+                return ParseResult(kind: .generic, entries: [], skippedEntries: rejected,
+                                   skippedMedia: 0, protectionRejectedEntries: rejected)
+            }
         }
         return nil
     }
@@ -487,6 +496,13 @@ enum BearyDiaryImport {
                     skippedMedia: 0, backupInvalid: true)
             }
         }
+        // JSON Lines cannot carry protection into the text-only fallback.
+        // Reject before any alternative parser can present a partial archive.
+        let rejectedLines = rejectedZIPJSONLines(in: textFiles)
+        if rejectedLines > 0 {
+            return ParseResult(kind: .generic, entries: [], skippedEntries: rejectedLines,
+                               skippedMedia: 0, protectionRejectedEntries: rejectedLines)
+        }
         // 0. 榴莲日记：含 app_database.db（SQLite，可嵌套一层文件夹，
         // 如整包再套一层目录）＋同目录 image/ 文件夹。
         if textFiles.contains(where: {
@@ -504,6 +520,8 @@ enum BearyDiaryImport {
                   let dict = object as? [String: Any],
                   let rawEntries = dict["entries"] as? [[String: Any]],
                   rawEntries.contains(where: { ($0["creationDate"] as? String) != nil }) else { continue }
+            guard BearyImportProtection.uniqueJSONKeys(entryData), BearyImportProtection.wrapperAllowsRows(dict)
+            else { return rejectedJSONProtection(object) }
             return parseDayOne(rawEntries, mediaFiles: mediaFiles)
         }
         // 2. Markdown ZIP：任一 .md 文件（A front matter 或 B Beary 导出写法）。
@@ -603,9 +621,11 @@ enum BearyDiaryImport {
         // 3b. 通用猜 JSON：含日期与正文字段的条目数组。
         for file in textFiles where file.name.lowercased().hasSuffix(".json") {
             if let fileData = file.loadData(),
-               let object = try? JSONSerialization.jsonObject(with: fileData),
-               let result = parseGenericJSON(object) {
-                return result
+               let object = try? JSONSerialization.jsonObject(with: fileData) {
+                if structuralJSONRowCount(object) != nil, !BearyImportProtection.uniqueJSONKeys(fileData) {
+                    return rejectedJSONProtection(object)
+                }
+                if let result = parseGenericJSON(object) { return result }
             }
         }
         // 4. 嵌套包：zip 里套着 .lld／.zip（榴莲导出包被再压一层是
@@ -637,7 +657,7 @@ enum BearyDiaryImport {
                 continue
             }
             if var nested = parseZipFiles(extraction.entries, depth: depth + 1, budget: budget),
-               !nested.entries.isEmpty {
+               !nested.entries.isEmpty || nested.protectionRejectedEntries > 0 {
                 nested.extraTempDirectories.append(extraction.tempDirectory)
                 return nested
             }
@@ -647,12 +667,26 @@ enum BearyDiaryImport {
         return nil
     }
 
+    private static func rejectedZIPJSONLines(in files: [ZipReader.FileEntry]) -> Int {
+        files.reduce(0) { count, file in
+            guard file.name.lowercased().hasSuffix(".jsonl") else { return count }
+            guard let text = file.loadData().flatMap({ decodeText($0) }) else { return count + 1 }
+            return count + BearyImportProtection.rejectedJSONLineCount(text)
+        }
+    }
+
     // MARK: - Day One
 
     private static func parseDayOne(_ rawEntries: [[String: Any]], mediaFiles: MediaFiles) -> ParseResult {
         var entries: [ImportEntry] = []
         var skipped = 0
+        var protectionRejected = 0
         for raw in rawEntries {
+            guard let protection = BearyImportProtection.json(raw) else {
+                skipped += 1
+                protectionRejected += 1
+                continue
+            }
             // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径）；
             // 带 Z／偏移的串不受时区参数影响。无效时区名回退本机。
             let tzName = (raw["timeZone"] as? String)
@@ -756,7 +790,9 @@ enum BearyDiaryImport {
                 latitude: latitude, longitude: longitude, photos: photos,
                 voice: voice, video: video,
                 skippedMedia: entrySkippedMedia,
-                skippedVoice: entrySkippedVoice, skippedVideo: entrySkippedVideo)
+                skippedVoice: entrySkippedVoice, skippedVideo: entrySkippedVideo,
+                faceLocked: protection.faceLocked, archived: protection.archived,
+                deviceOnly: protection.deviceOnly)
             // Day One weather（条10）：conditionsDescription 映射
             // Beary 天气键＋气温；映射不出计未导，不静默丢。
             if let weather = raw["weather"] as? [String: Any] {
@@ -769,7 +805,7 @@ enum BearyDiaryImport {
             }
             entries.append(entry)
         }
-        return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: 0)
+        return ParseResult(kind: .dayOne, entries: entries, skippedEntries: skipped, skippedMedia: 0, protectionRejectedEntries: protectionRejected)
     }
 
     /// Day One weather → Beary 天气键＋气温（摄氏优先，华氏换算）。
@@ -1666,7 +1702,13 @@ enum BearyDiaryImport {
         let tz = TimeZone.current
         var entries: [ImportEntry] = []
         var skipped = 0
+        var protectionRejected = 0
         for row in rows.dropFirst() {
+            guard let protection = BearyImportProtection.csv(columns: header, row: row) else {
+                skipped += 1
+                protectionRejected += 1
+                continue
+            }
             guard dateCol < row.count, bodyCol < row.count else {
                 skipped += 1
                 continue
@@ -1716,10 +1758,12 @@ enum BearyDiaryImport {
                 locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil },
                 locationDistrict: nil, locationRegion: nil, locationCountry: nil,
                 latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia,
-                skippedVoice: skippedVoice, skippedVideo: skippedVideo))
+                skippedVoice: skippedVoice, skippedVideo: skippedVideo,
+                faceLocked: protection.faceLocked, archived: protection.archived,
+                deviceOnly: protection.deviceOnly))
         }
         return ParseResult(kind: .generic, entries: entries, skippedEntries: skipped,
-                           skippedMedia: 0)
+                           skippedMedia: 0, protectionRejectedEntries: protectionRejected)
     }
 
     private static func findColumn(_ header: [String], tokens: [String]) -> Int? {
@@ -1920,12 +1964,26 @@ enum BearyDiaryImport {
 
     // MARK: - 通用猜：JSON
 
+    private static func structuralJSONRowCount(_ object: Any) -> Int? {
+        if let array = object as? [[String: Any]] { return array.count }
+        guard let wrapper = object as? [String: Any] else { return nil }
+        return BearyImportProtection.rowKeys.compactMap { (wrapper[$0] as? [[String: Any]])?.count }.first
+    }
+
+    private static func rejectedJSONProtection(_ object: Any) -> ParseResult {
+        let skipped = max(1, structuralJSONRowCount(object) ?? 1)
+        return ParseResult(kind: .generic, entries: [], skippedEntries: skipped,
+                           skippedMedia: 0, protectionRejectedEntries: skipped)
+    }
+
     private static func parseGenericJSON(_ object: Any) -> ParseResult? {
         let rawItems: [[String: Any]]?
         var collections: BearyExportCollections.Payload?
         if let array = object as? [[String: Any]] {
             rawItems = array
         } else if let dict = object as? [String: Any] {
+            guard structuralJSONRowCount(object) != nil else { return nil }
+            guard BearyImportProtection.wrapperAllowsRows(dict) else { return rejectedJSONProtection(object) }
             collections = BearyExportCollections.payload(fromExportDictionary: dict)
             var found: [[String: Any]]?
             for key in ["entries", "diaries", "posts", "items"] {
@@ -1944,7 +2002,13 @@ enum BearyDiaryImport {
         let tz = TimeZone.current
         var entries: [ImportEntry] = []
         var skipped = 0
+        var protectionRejected = 0
         for item in items {
+            guard let protection = BearyImportProtection.json(item) else {
+                skipped += 1
+                protectionRejected += 1
+                continue
+            }
             let titleText = (item["title"] as? String ?? "")
                 .trimmed
             // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径，
@@ -2002,10 +2066,10 @@ enum BearyDiaryImport {
                 longitude: (item["location_longitude"] as? NSNumber)?.doubleValue,
                 photos: [], skippedMedia: skippedMedia,
                 skippedVoice: skippedVoice, skippedVideo: skippedVideo,
-                faceLocked: (item["face_locked"] as? Bool) ?? ((item["face_locked"] as? NSNumber)?.boolValue ?? false),
-                archived: (item["archived"] as? Bool) ?? ((item["archived"] as? NSNumber)?.boolValue ?? false),
+                faceLocked: protection.faceLocked,
+                archived: protection.archived,
                 pinned: (item["pinned"] as? Bool) ?? ((item["pinned"] as? NSNumber)?.boolValue ?? false),
-                deviceOnly: (item["device_only"] as? Bool) ?? ((item["device_only"] as? NSNumber)?.boolValue ?? false),
+                deviceOnly: protection.deviceOnly,
                 weather: item["weather"] as? String,
                 temperatureC: (item["temperature_c"] as? NSNumber)?.intValue,
                 locationCity: item["location_city"] as? String,
@@ -2131,7 +2195,7 @@ enum BearyDiaryImport {
             entries.append(entry)
         }
         var result = ParseResult(kind: .generic, entries: entries, skippedEntries: skipped,
-                                 skippedMedia: 0)
+                                 skippedMedia: 0, protectionRejectedEntries: protectionRejected)
         result.collections = collections
         return result
     }
@@ -2235,6 +2299,14 @@ enum BearyDiaryImport {
                                             dayKey: dayKey, title: title, content: content,
                                             parsed: parsed, fingerprint: fingerprint)
             if let existing = existingById[id] ?? existingByKey[key] ?? legacyHit {
+                let protection = BearyImportProtection(faceLocked: parsed.faceLocked,
+                                                       archived: parsed.archived,
+                                                       deviceOnly: parsed.deviceOnly)
+                guard protection.permitsMerge(into: existing) else {
+                    outcome.skipped += 1
+                    reportProgress()
+                    continue
+                }
                 if let sourceEntryId = parsed.sourceEntryId,
                    let existingId = existing.id, !existingId.isEmpty {
                     sourceIdMap[sourceEntryId] = existingId
@@ -2527,6 +2599,13 @@ enum BearyDiaryImport {
                                             dayKey: dayKey, title: title, content: content,
                                             parsed: parsed, fingerprint: fingerprint)
             if let existing = existingById[id] ?? existingByKey[key] ?? legacyHit {
+                let protection = BearyImportProtection(faceLocked: parsed.faceLocked,
+                                                       archived: parsed.archived,
+                                                       deviceOnly: parsed.deviceOnly)
+                guard protection.permitsMerge(into: existing) else {
+                    forecast.otherSkipped += 1
+                    continue
+                }
                 let existingPhotoCount = (existing.images ?? []).count
                 let recoverableKeys = parsed.imageKeys.filter {
                     !(existing.images ?? []).contains($0)
@@ -3430,6 +3509,17 @@ enum BearyDiaryImport {
             return false
         }
 
+        /// Protected and unknown structural records only use local mapping.
+        var allowsCloudAnalysis: Bool {
+            switch kind {
+            case .csv(let columns, let rows):
+                return BearyImportProtection.allowsCloudAnalysis(columns: columns, rows: Array(rows.dropFirst()))
+            case .json(_, let items):
+                return BearyImportProtection.allowsCloudAnalysis(items: items)
+            case .text: return true
+            }
+        }
+
         /// 文本结构的原文行；CSV/JSON 为 nil。
         var textLines: [String]? {
             if case .text(let lines) = kind { return lines }
@@ -3516,6 +3606,7 @@ enum BearyDiaryImport {
             let sorted = files
                 .filter { !$0.name.lowercased().hasSuffix("/") && !$0.name.lowercased().hasPrefix("__macosx/") }
                 .sorted { $0.name < $1.name }
+            guard rejectedZIPJSONLines(in: sorted) == 0 else { return nil }
             let zipImageCount = sorted.filter {
                 isImageFile($0.name.lowercased())
                     && !($0.name as NSString).lastPathComponent
@@ -3537,6 +3628,7 @@ enum BearyDiaryImport {
             for file in sorted where file.name.lowercased().hasSuffix(".json") {
                 if let fileData = file.loadData(),
                    let object = try? JSONSerialization.jsonObject(with: fileData),
+                   BearyImportProtection.uniqueJSONKeys(fileData),
                    let structure = jsonStructure(object) {
                     return withImageCount(structure)
                 }
@@ -3588,6 +3680,8 @@ enum BearyDiaryImport {
             if !textishFiles.isEmpty {
                 let texts = textishFiles.compactMap { file -> String? in
                     guard let fileData = file.loadData(), let raw = decodeText(fileData) else { return nil }
+                    guard !file.name.lowercased().hasSuffix(".jsonl")
+                        || BearyImportProtection.rejectedJSONLineCount(raw) == 0 else { return nil }
                     let plain = htmlToPlainText(raw).trimmed
                     return plain.nilIfEmpty
                 }
@@ -3603,11 +3697,14 @@ enum BearyDiaryImport {
             return csvStructure(text: text)
         }
         if lower.hasSuffix(".json") {
-            guard let object = try? JSONSerialization.jsonObject(with: BearyExportCollections.stripUTF8BOM(data)) else { return nil }
+            guard let object = try? JSONSerialization.jsonObject(with: BearyExportCollections.stripUTF8BOM(data)),
+                  BearyImportProtection.uniqueJSONKeys(data) else { return nil }
             return jsonStructure(object)
         }
         if lower.hasSuffix(".md") || lower.hasSuffix(".txt") || lower.hasSuffix(".jsonl") {
             guard let text = decodeText(data) else { return nil }
+            if lower.hasSuffix(".jsonl"),
+               BearyImportProtection.rejectedJSONLineCount(text) > 0 { return nil }
             return textStructure(text: text, fileKind: lower.hasSuffix(".md") ? "md" : "txt")
         }
         if lower.hasSuffix(".html") || lower.hasSuffix(".htm")
@@ -3645,6 +3742,7 @@ enum BearyDiaryImport {
         if let array = object as? [[String: Any]] {
             rawItems = array
         } else if let dict = object as? [String: Any] {
+            guard BearyImportProtection.wrapperAllowsRows(dict) else { return nil }
             var found: [[String: Any]]?
             for key in ["entries", "diaries", "posts", "items"] {
                 if let array = dict[key] as? [[String: Any]] {
@@ -3690,6 +3788,10 @@ enum BearyDiaryImport {
             var entries: [ImportEntry] = []
             var skipped = 0
             for row in rows.dropFirst() {
+                guard let protection = BearyImportProtection.csv(columns: columns, row: row) else {
+                    skipped += 1
+                    continue
+                }
                 guard dateCol < row.count, bodyCol < row.count,
                       let date = parseDateValue(row[dateCol], timeZone: tz) else {
                     skipped += 1
@@ -3733,7 +3835,9 @@ enum BearyDiaryImport {
                     locationName: locationCol.flatMap { $0 < row.count ? row[$0].trimmedWhitespace : nil },
                     locationDistrict: nil, locationRegion: nil, locationCountry: nil,
                     latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia,
-                    skippedVoice: skippedVoice, skippedVideo: skippedVideo))
+                    skippedVoice: skippedVoice, skippedVideo: skippedVideo,
+                    faceLocked: protection.faceLocked, archived: protection.archived,
+                    deviceOnly: protection.deviceOnly))
             }
             return (entries, skipped)
         case .json(_, let items):
@@ -3744,6 +3848,10 @@ enum BearyDiaryImport {
             var entries: [ImportEntry] = []
             var skipped = 0
             for item in items {
+                guard let protection = BearyImportProtection.json(item) else {
+                    skipped += 1
+                    continue
+                }
                 // 无偏移日期按条目自带时区解析（与落盘 tzName 同口径）；
                 // 无效时区名回退本机，tzName 一并回退。
                 let tzName = (["timeZone", "timezone", "tz", "tzName"]
@@ -3792,7 +3900,9 @@ enum BearyDiaryImport {
                     locationName: mapping.locationField.flatMap { stringValue(item[$0]) },
                     locationDistrict: nil, locationRegion: nil, locationCountry: nil,
                     latitude: nil, longitude: nil, photos: [], skippedMedia: skippedMedia,
-                    skippedVoice: skippedVoice, skippedVideo: skippedVideo))
+                    skippedVoice: skippedVoice, skippedVideo: skippedVideo,
+                    faceLocked: protection.faceLocked, archived: protection.archived,
+                    deviceOnly: protection.deviceOnly))
             }
             return (entries, skipped)
         case .text(let lines):
