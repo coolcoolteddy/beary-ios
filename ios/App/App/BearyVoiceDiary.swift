@@ -44,10 +44,13 @@ enum BearyVoiceStore {
     /// 语音库目录（不存在即建；单桶恒 beary_voice_-1，nil 账号
     /// 同归本地桶——151 反馈游客导入录音恒失败即此守卫，与草稿
     /// 保存失败同根，见 #4154 对草稿／图片目录的同款归一）。
-    static func directory(forAccount accountId: Int?) -> URL? {
+    static func readOnlyDirectory(forAccount accountId: Int?) -> URL? {
         _ = accountId
-        guard let base = BearyPaths.appSupport else { return nil }
-        let dir = base.appendingPathComponent("beary_voice_-1", isDirectory: true)
+        return BearyPaths.appSupport?.appendingPathComponent("beary_voice_-1", isDirectory: true)
+    }
+
+    static func directory(forAccount accountId: Int?) -> URL? {
+        guard let dir = readOnlyDirectory(forAccount: accountId) else { return nil }
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.ensureDirectory(at: dir)
         }

@@ -1119,8 +1119,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// Candidate order is not a readiness proof. An old encrypted or
     /// damaged persistent file must not hide a good legacy/rescue copy.
-    private static func localMediaCandidates(forKey key: String) -> [URL] {
+    static func localMediaCandidates(forKey key: String, createDirectories: Bool = true) -> [URL] {
         guard isContentHash(key) else { return [] }
+        if !createDirectories {
+            let support = BearyPaths.appSupport ?? BearyPaths.temporary
+            return [support.appendingPathComponent(mediaCacheFolder, isDirectory: true),
+                    legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
+                    support.appendingPathComponent("media-rescue", isDirectory: true),
+                    support.appendingPathComponent("profile-assets", isDirectory: true)]
+                .map { $0.appendingPathComponent(key) }
+        }
         var urls = [mediaCacheDirectory(), legacyMediaCacheDirectory(),
                     legacyLANMediaDirectory(), mediaRescueDirectory()]
             .map { $0.appendingPathComponent(key) }

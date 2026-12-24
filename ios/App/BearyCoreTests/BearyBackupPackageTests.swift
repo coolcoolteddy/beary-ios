@@ -42,6 +42,118 @@ final class BearyBackupPackageTests: XCTestCase {
             files: files)
     }
 
+    func testVoiceExportStagesOnlyExactCurrentReference() throws {
+        let stale = writeFile("old.m4a", "old")
+        let cached = writeFile("hash", "current")
+        let expected = BearyBackupPackage.sha256(data: Data("current".utf8))
+        let dest = tempDir.appendingPathComponent("staged.m4a")
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: stale, expectedHash: expected))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: stale, destination: dest, expectedHash: expected))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(
+            source: cached, destination: dest, expectedHash: expected))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("current".utf8))
+        XCTAssertEqual(try Data(contentsOf: stale), Data("old".utf8))
+        XCTAssertEqual(try Data(contentsOf: cached), Data("current".utf8))
+    }
+
+    func testVoiceExportMissingAndLegacyWithoutHash() throws {
+        let missing = tempDir.appendingPathComponent("missing")
+        let empty = writeFile("empty", "")
+        let legacy = writeFile("legacy.wav", "legacy")
+        let dest = tempDir.appendingPathComponent("staged.wav")
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: missing, destination: dest, expectedHash: nil))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: empty, destination: dest, expectedHash: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(
+            source: legacy, destination: dest, expectedHash: nil))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("legacy".utf8))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: empty, destination: dest, expectedHash: nil))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("legacy".utf8))
+    }
+
+    func testRemovedVoiceMetadataDoesNotAuthorizeOrphan() {
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: nil))
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: "", duration: 0, declaredExtension: nil))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: 2, declaredExtension: nil))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "m4a"))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: "declared", duration: nil, declaredExtension: nil))
+    }
+
+    func testLegacyStagingRejectsChangedOrPartialBytes() throws {
+        let source = writeFile("legacy-race.wav", "original")
+        let dest = tempDir.appendingPathComponent("staged-race.wav")
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: source, destination: dest, expectedHash: nil,
+            copy: { _, target in try Data("changed!".utf8).write(to: target) }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: source, destination: dest, expectedHash: nil,
+            copy: { _, target in
+                try Data("part".utf8).write(to: target)
+                throw CocoaError(.fileWriteUnknown)
+            }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("original".utf8))
+    }
+
+    func testLegacyVoiceExactDeclaredExtensionAndUnambiguousFallback() {
+        let m4a = writeFile("entry.m4a", "old")
+        let wav = writeFile("entry.wav", "declared")
+        _ = writeFile("entry.extra.wav", "not exact identity")
+        _ = writeFile("entry.txt", "unsupported")
+        let supported: Set<String> = ["m4a", "wav"]
+        let found = BearyBackupPackage.exactVoiceCandidates(
+            directory: tempDir, stem: "entry", supported: supported)
+        XCTAssertEqual(Set(found), Set([m4a, wav]))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: found, declaredExtension: "WAV", supported: supported), wav)
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: found, declaredExtension: nil, supported: supported))
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [m4a], declaredExtension: "wav", supported: supported))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: nil, supported: supported), wav)
+    }
+
+    func testUnsupportedDeclaredVoiceExtensionNeverGuessesExistingAudio() {
+        let wav = writeFile("unsupported-voice.wav", "old recording")
+        let supported: Set<String> = ["m4a", "wav"]
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: "unsupported", supported: supported))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: "  ", supported: supported), wav)
+    }
+
+    func testUnsupportedVoiceExtensionStillCountsDeclaredAttachment() {
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "unsupported"))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: 9, declaredExtension: "unsupported"))
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "  "))
+    }
+
+    func testLegacyVoiceReadDoesNotCreateDirectoryOrAcceptDottedPrefix() {
+        let absent = tempDir.appendingPathComponent("absent", isDirectory: true)
+        XCTAssertTrue(BearyBackupPackage.exactVoiceCandidates(
+            directory: absent, stem: "entry", supported: ["wav"]).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: absent.path))
+        _ = writeFile("entry.extra.wav", "not exact")
+        _ = writeFile("entry.wav", "")
+        XCTAssertTrue(BearyBackupPackage.exactVoiceCandidates(
+            directory: tempDir, stem: "entry", supported: ["wav"]).isEmpty)
+    }
+
     func testManifestRoundTrip() {
         let original = manifest(files: [
             BearyBackupPackage.FileRecord(path: "data.json", bytes: 3, sha256: "abc"),

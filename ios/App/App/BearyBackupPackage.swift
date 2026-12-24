@@ -99,6 +99,77 @@ enum BearyBackupPackage {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// An export staging source must be actual, nonempty regular bytes.
+    /// A content-addressed reference additionally requires the exact SHA.
+    static func verifiedExportMediaSize(at url: URL, expectedHash: String?) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size > 0 else { return nil }
+        if let expectedHash {
+            guard let measured = sha256(fileURL: url), measured.bytes == Int64(size),
+                  measured.hex == expectedHash.lowercased() else { return nil }
+        }
+        return Int64(size)
+    }
+
+    /// Exact basename identity, not a prefix scan. Only existing supported
+    /// regular source bytes count. This read never creates a directory.
+    static func exactVoiceCandidates(directory: URL, stem: String, supported: Set<String>) -> [URL] {
+        guard !stem.isEmpty, stem != ".", stem != "..", !stem.contains("/"),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
+        return names.sorted().compactMap { name in
+            let basename = (name as NSString).deletingPathExtension
+            let ext = (name as NSString).pathExtension.lowercased()
+            guard basename == stem, supported.contains(ext) else { return nil }
+            let url = directory.appendingPathComponent(name)
+            return verifiedExportMediaSize(at: url, expectedHash: nil) != nil ? url : nil
+        }
+    }
+
+    /// Legacy records without a content hash only authorize their declared
+    /// supported extension, or a single unambiguous exact-stem recording.
+    static func exactLegacyVoiceCandidate(candidates: [URL], declaredExtension: String?,
+                                          supported: Set<String>) -> URL? {
+        let matching: [URL]
+        if let ext = declaredExtension?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !ext.isEmpty {
+            guard supported.contains(ext) else { return nil }
+            matching = candidates.filter { $0.pathExtension.lowercased() == ext }
+        } else {
+            matching = candidates
+        }
+        return matching.count == 1 ? matching.first : nil
+    }
+
+    /// A retained file alone is not an attachment. Removed voices clear
+    /// all three metadata fields; legacy entries may still declare duration
+    /// or extension without a content key.
+    static func expectsExportVoice(key: String?, duration: Int?, declaredExtension: String?) -> Bool {
+        let ext = declaredExtension?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key?.isEmpty == false || (duration ?? 0) > 0 || ext?.isEmpty == false
+    }
+
+    /// Only writes the caller's private export staging destination.
+    /// Even legacy sources without a reference hash need a pre-copy SHA
+    /// and byte count; the staged bytes must match that exact snapshot.
+    static func stageExportMedia(source: URL, destination: URL, expectedHash: String?,
+                                 copy: (URL, URL) throws -> Void = { try FileManager.default.copyItem(at: $0, to: $1) }) -> Bool {
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: destination.path),
+              let originalSize = verifiedExportMediaSize(at: source, expectedHash: nil),
+              let original = sha256(fileURL: source), original.bytes == originalSize,
+              expectedHash == nil || original.hex == expectedHash?.lowercased() else { return false }
+        do {
+            try copy(source, destination)
+            if verifiedExportMediaSize(at: destination, expectedHash: original.hex) == originalSize {
+                return true
+            }
+        } catch {
+            // A partial staging file, if any, is not the source.
+        }
+        try? fm.removeItem(at: destination)
+        return false
+    }
+
     /// 校验解压产物与清单逐项一致：清单列的每个文件都在、
     /// 字节数与哈希都对；包内多出的文件（清单外）同样拒绝，
     /// 防夹带。manifest.json 本身不在 files 里（自指），
