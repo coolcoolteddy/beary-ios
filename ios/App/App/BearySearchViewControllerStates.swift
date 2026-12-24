@@ -12,6 +12,7 @@ extension BearySearchViewController {
         errorStateWrap.isHidden = true
         errorStateWrap.alpha = 1
         showingResults = false
+        retainedSearchDisplayOwner = nil
         setNoneStateCentered(false)
         stateWrap.isHidden = true
         stopEmptyDecorAnimation()
@@ -162,6 +163,7 @@ extension BearySearchViewController {
         // 有旧结果的失败仍走结果区尾行重试（showFailedStateKeepingResults），不动。
         let wasErrorHidden = errorStateWrap.isHidden
         showingResults = false
+        retainedSearchDisplayOwner = nil
         resultsStack.isHidden = true
         setSearchFooter(failed: false)
         recentWrap.isHidden = true
@@ -343,7 +345,7 @@ extension BearySearchViewController {
     /// 新一轮搜索 / 清空时复位翻页态（本地 FTS 偏移与 hasMore 只属于当批关键词）。
     func resetSearchPagination() {
         isLoadingMore = false
-        loadMoreCancelledMidFlight = false
+        searchPaginationIntent.reset()
         loadMoreFailed = false
         searchFooterRetryIsLoadMore = false
         searchLocalMineEntries = []

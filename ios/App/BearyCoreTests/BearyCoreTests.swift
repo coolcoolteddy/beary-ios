@@ -1001,6 +1001,211 @@ final class BearyDiaryPinAccountTests: XCTestCase {
 }
 
 // MARK: - T3：搜索摘要优先命中词附近的句子
+final class BearySearchPresentationIntentTests: XCTestCase {
+    private let owner = BearySearchPresentationIntent.Owner(accountId: 42, sessionGeneration: 3, authEpoch: 7)
+
+    func testPendingFirstSearchSurvivesTwoLeaveNotificationsAndResumesOnlyOnce() {
+        var state = BearySearchPresentationIntent()
+        let ticket = state.begin(owner: owner, query: "fixture", sequence: 1)
+        state.leave()
+        state.leave()
+        XCTAssertEqual(state.finish(ticket, owner: owner, sequence: 2), .obsolete)
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "fixture", composing: false), .query("fixture"))
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "fixture", composing: false), .none)
+    }
+
+    func testDebounceEmptyIntentAndCommittedResultDoNotLoseCurrentState() {
+        var state = BearySearchPresentationIntent()
+        _ = state.begin(owner: owner, query: "", sequence: 2)
+        state.leave()
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "", composing: false), .query(""))
+        let committed = state.begin(owner: owner, query: "new", sequence: 3)
+        XCTAssertEqual(state.finish(committed, owner: owner, sequence: 3), .accepted)
+        state.leave()
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "new", composing: false), .none)
+    }
+
+    func testDifferentOwnerEpochQueryAndComposingCannotResumeOldIntent() {
+        let variants = [
+            BearySearchPresentationIntent.Owner(accountId: 43, sessionGeneration: 3, authEpoch: 7),
+            BearySearchPresentationIntent.Owner(accountId: 42, sessionGeneration: 4, authEpoch: 7),
+            BearySearchPresentationIntent.Owner(accountId: 42, sessionGeneration: 3, authEpoch: 8),
+        ]
+        for nextOwner in variants {
+            var state = BearySearchPresentationIntent()
+            let ticket = state.begin(owner: owner, query: "fixture", sequence: 4)
+            XCTAssertEqual(state.finish(ticket, owner: nextOwner, sequence: 4), .discarded)
+            XCTAssertNil(state.pending)
+            state.leave()
+            XCTAssertEqual(state.resume(owner: nextOwner, currentQuery: "fixture", composing: false), .none)
+            let interrupted = state.begin(owner: owner, query: "fixture", sequence: 5)
+            state.leave()
+            XCTAssertEqual(state.finish(interrupted, owner: nextOwner, sequence: 6), .obsolete)
+            XCTAssertEqual(state.resume(owner: nextOwner, currentQuery: "fixture", composing: false), .discarded)
+        }
+        var state = BearySearchPresentationIntent()
+        _ = state.begin(owner: owner, query: "old", sequence: 5)
+        state.leave()
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "new", composing: false), .discarded)
+        _ = state.begin(owner: owner, query: "fixture", sequence: 6)
+        state.leave()
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "fixture", composing: true), .discarded)
+    }
+
+    func testVisibleDebounceOwnerChangeConsumesOnlyItsOwnTicket() {
+        var state = BearySearchPresentationIntent()
+        let changed = BearySearchPresentationIntent.Owner(
+            accountId: owner.accountId, sessionGeneration: owner.sessionGeneration, authEpoch: owner.authEpoch + 1)
+        let old = state.begin(owner: owner, query: "same", sequence: 1)
+        let new = state.begin(owner: changed, query: "new", sequence: 2)
+        XCTAssertEqual(state.validateDebounce(old, owner: changed, sequence: 2,
+                                              currentQuery: "new", composing: false), .obsolete)
+        XCTAssertEqual(state.pending, new)
+        XCTAssertEqual(state.validateDebounce(new, owner: changed, sequence: 2,
+                                              currentQuery: "new", composing: false), .accepted)
+        XCTAssertEqual(state.pending, new)
+        let stale = state.begin(owner: owner, query: "same", sequence: 3)
+        XCTAssertEqual(state.validateDebounce(stale, owner: changed, sequence: 3,
+                                              currentQuery: "same", composing: false), .discarded)
+        XCTAssertNil(state.pending)
+        XCTAssertEqual(state.finish(stale, owner: changed, sequence: 3), .obsolete)
+        state.leave()
+        XCTAssertEqual(state.resume(owner: changed, currentQuery: "same", composing: false), .none)
+    }
+
+    func testGlobalIndexInvalidationConsumesOnlyTheMatchingOwnedTicket() {
+        var state = BearySearchPresentationIntent()
+        let old = state.begin(owner: owner, query: "old", sequence: 1, indexGeneration: 10)
+        let new = state.begin(owner: owner, query: "new", sequence: 2, indexGeneration: 11)
+        XCTAssertEqual(state.finish(old, owner: owner, sequence: 2, indexGeneration: 12), .obsolete)
+        XCTAssertEqual(state.pending, new)
+        XCTAssertEqual(state.finish(new, owner: owner, sequence: 2, indexGeneration: 12), .invalidated)
+        XCTAssertNil(state.pending)
+        let fresh = state.begin(owner: owner, query: "fresh", sequence: 3, indexGeneration: 13)
+        XCTAssertEqual(state.finish(fresh, owner: owner, sequence: 3, indexGeneration: 13), .accepted)
+    }
+
+    func testLateCompletionCannotConsumeNewTicketOrRestoreAfterReset() {
+        var state = BearySearchPresentationIntent()
+        let old = state.begin(owner: owner, query: "a", sequence: 1)
+        let new = state.begin(owner: owner, query: "b", sequence: 2)
+        XCTAssertEqual(state.finish(old, owner: owner, sequence: 2), .obsolete)
+        XCTAssertEqual(state.pending, new)
+        state.leave()
+        state.reset()
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "b", composing: false), .none)
+    }
+}
+
+final class BearySearchIndexGenerationTests: XCTestCase {
+    func testStaleSceneLeaveTypingAndDoubleDisappearanceCannotCancelFreshLease() {
+        let index = BearySearchIndexGeneration()
+        let sceneA = index.advance()
+        let sceneB = index.advance()
+        XCTAssertFalse(index.compareAndCancel(expectedGeneration: sceneA))
+        XCTAssertEqual(index.current(), sceneB)
+        XCTAssertTrue(index.compareAndCancel(expectedGeneration: sceneB))
+        let afterB = index.current()
+        XCTAssertFalse(index.compareAndCancel(expectedGeneration: sceneB))
+        XCTAssertEqual(index.current(), afterB)
+        let returned = index.advance()
+        XCTAssertFalse(index.compareAndCancel(expectedGeneration: sceneB))
+        XCTAssertEqual(index.current(), returned)
+    }
+
+    func testConcurrentReplacementAndOldCancellationCannotRevokeReplacement() {
+        // Both interleavings: stale cancellation before or after replacement.
+        for _ in 0..<25 {
+            let index = BearySearchIndexGeneration()
+            let old = index.advance()
+            let newBox = SearchLeaseTestBox()
+            DispatchQueue.concurrentPerform(iterations: 2) { step in
+                if step == 0 { newBox.set(index.advance()) }
+                else { _ = index.compareAndCancel(expectedGeneration: old) }
+            }
+            XCTAssertEqual(index.current(), newBox.value())
+        }
+    }
+
+    private final class SearchLeaseTestBox {
+        private let lock = NSLock()
+        private var newValue = 0
+        func set(_ value: Int) { lock.lock(); defer { lock.unlock() }; newValue = value }
+        func value() -> Int { lock.lock(); defer { lock.unlock() }; return newValue }
+    }
+}
+
+final class BearySearchPaginationIntentTests: XCTestCase {
+    private let owner = BearySearchPresentationIntent.Owner(accountId: 42, sessionGeneration: 3, authEpoch: 7)
+
+    private func first(_ owner: BearySearchPaginationIntent.Owner, query: String = "one",
+                       seq: Int = 1) -> BearySearchPaginationIntent.ResultTicket {
+        BearySearchPresentationIntent.Ticket(owner: owner, query: query, sequence: seq, indexGeneration: seq)
+    }
+
+    func testGlobalIndexGenerationCannotBeBorrowedAndReturnLeaseIsExplicit() throws {
+        var state = BearySearchPaginationIntent()
+        state.commitFirst(first(owner))
+        XCTAssertNil(state.begin(owner: owner, query: "one", sequence: 1, indexGeneration: 2, offset: 20))
+        state.renewAfterReturn(owner: owner, query: "one") { XCTFail("not a return"); return 2 }
+        XCTAssertEqual(state.indexLease, 1)
+        state.leave()
+        let aba = BearySearchPresentationIntent.Owner(accountId: owner.accountId,
+            sessionGeneration: owner.sessionGeneration + 1, authEpoch: owner.authEpoch)
+        state.renewAfterReturn(owner: aba, query: "one") { XCTFail("not the owner"); return 2 }
+        state.renewAfterReturn(owner: owner, query: "other") { XCTFail("not the query"); return 2 }
+        XCTAssertNil(state.indexLease)
+        state.renewAfterReturn(owner: owner, query: "one") { 3 }
+        state.renewAfterReturn(owner: owner, query: "one") { XCTFail("already renewed"); return 4 }
+        XCTAssertEqual(state.indexLease, 3)
+        let ticket = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20))
+        XCTAssertEqual(state.finish(ticket, owner: owner, query: "one", sequence: 3, indexGeneration: 4, offset: 20), .invalidated)
+        XCTAssertNil(state.pending)
+        XCTAssertNil(state.begin(owner: owner, query: "one", sequence: 3, indexGeneration: 4, offset: 20))
+    }
+
+    func testRenderedOwnerAndQueryAreNeverRecapturedForOldRows() throws {
+        var state = BearySearchPaginationIntent()
+        state.commitFirst(first(owner))
+        XCTAssertNil(state.begin(owner: owner, query: "two", sequence: 2, indexGeneration: 2, offset: 20))
+        let next = BearySearchPresentationIntent.Owner(accountId: 43, sessionGeneration: 4, authEpoch: 8)
+        XCTAssertNil(state.begin(owner: next, query: "one", sequence: 2, indexGeneration: 2, offset: 20))
+        let old = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 1, indexGeneration: 1, offset: 20))
+        let aba = BearySearchPresentationIntent.Owner(accountId: 42, sessionGeneration: 5, authEpoch: 9)
+        XCTAssertEqual(state.finish(old, owner: aba, query: "one", sequence: 1, indexGeneration: 1, offset: 20), .ownerChanged)
+        XCTAssertNil(state.result)
+    }
+
+    func testDoubleLeaveCannotLoseContinuationOrLetOldCallbackClearNewRequest() throws {
+        var state = BearySearchPaginationIntent()
+        state.commitFirst(first(owner))
+        let old = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 1, indexGeneration: 1, offset: 20))
+        state.leave()
+        state.leave()
+        XCTAssertNil(state.begin(owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20))
+        state.renewAfterReturn(owner: owner, query: "one") { 3 }
+        XCTAssertTrue(state.consumeInterrupted(owner: owner, query: "one"))
+        XCTAssertFalse(state.consumeInterrupted(owner: owner, query: "one"))
+        let resumed = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20))
+        XCTAssertEqual(state.finish(old, owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20), .obsolete)
+        XCTAssertEqual(state.pending, resumed)
+        XCTAssertEqual(state.finish(resumed, owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20), .accepted)
+    }
+
+    func testPendingPageCannotConsumeNewFirstPageOrBadIndexGeneration() throws {
+        var state = BearySearchPaginationIntent()
+        state.commitFirst(first(owner))
+        let old = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 1, indexGeneration: 1, offset: 20))
+        state.reset()
+        state.commitFirst(first(owner, query: "two", seq: 2))
+        let page = try XCTUnwrap(state.begin(owner: owner, query: "two", sequence: 2, indexGeneration: 2, offset: 20))
+        XCTAssertEqual(state.finish(old, owner: owner, query: "two", sequence: 2, indexGeneration: 2, offset: 20), .obsolete)
+        XCTAssertEqual(state.pending, page)
+        XCTAssertEqual(state.finish(page, owner: owner, query: "two", sequence: 2, indexGeneration: 3, offset: 20), .invalidated)
+        XCTAssertNil(state.pending)
+    }
+}
+
 final class BearySearchSnippetTests: XCTestCase {
 
     func testStripTrailingPartialCoversEveryCutPosition() {

@@ -5,6 +5,7 @@ import UIKit
 extension BearySearchViewController {
 
     func runSearch(query: String) {
+        clearRetainedSearchDisplayIfOwnerChanged()
         let trimmed = query.trimmed
         lastQuery = trimmed
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
@@ -15,21 +16,18 @@ extension BearySearchViewController {
         // 索引串行队列里排到即返回、重活中途过期即停，不再排队跑完；
         // searchSeq 仍作回包第二道守卫。
         let generation = BearyMineSearchIndex.shared.beginSearch()
-        // sweep32-2：新一轮搜索作废上一批的翻页态与在途翻页请求。
+        // Keep local search loading-free without inferring pending work from UI.
         resetSearchPagination()
+        resetBoxSearchIcon()
         if trimmed.isEmpty {
             searchBookmarkDataOwner = nil
-            setBoxBusy(false)
+            searchPresentationIntent.reset()
             showInitialState()
             return
         }
-        // 网页口径：已有结果时保持结果区、框内圈转（2026-10-29 第 21 项：框下“正在搜索…”行已删，搜索进行时不再显示尾行）；
-        // 无结果时结果区改加载态（含登录提示）。
+        let ticket = searchPresentationIntent.begin(
+            owner: currentSearchPresentationOwner(), query: trimmed, sequence: seq, indexGeneration: generation)
         if showingResults {
-            setBoxBusy(true)
-            // 109：新一轮搜索开始即清失败尾行（setSearchFooter 注释口径：搜索进行时
-            // 不显示尾行，只转框内圈）；失败回包仍可经 showFailedStateKeepingResults 再亮。
-            // 旧回包另有 searchSeq 序号守卫，不会把旧失败亮回新一轮。
             setSearchFooter(failed: false)
         } else {
             showLoadingState()
@@ -37,11 +35,32 @@ extension BearySearchViewController {
         // 本地优先：只搜本机 FTS（BearyMineSearchIndex），不再发服务端搜索。
         // 后台算、回主线程交结果；旧轮凭轮次取消、回包凭 searchSeq 丢弃。
         DispatchQueue.global(qos: .userInitiated).async {
-            let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed, generation: generation)
+            let mineResult = BearyMineSearchIndex.shared.searchMine(query: trimmed, accountId: ticket.owner.accountId ?? SessionManager.localAccountId,
+                sessionGeneration: ticket.owner.sessionGeneration,
+                authEpoch: ticket.owner.authEpoch, generation: generation)
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                if seq != self.searchSeq { return }
-                self.setBoxBusy(false)
+                guard let self = self, self.stateEmptyDecorPageActive,
+                      self.viewIfLoaded?.window != nil, !self.view.isHidden else { return }
+                let owner = self.currentSearchPresentationOwner()
+                switch self.searchPresentationIntent.finish(ticket, owner: owner, sequence: self.searchSeq,
+                    indexGeneration: BearyMineSearchIndex.shared.currentSearchGeneration()) {
+                case .accepted:
+                    break
+                case .discarded:
+                    self.discardOwnedSearchPresentation(sequence: ticket.sequence)
+                    return
+                case .invalidated:
+                    // Another scene/new global query owns that index now.
+                    // Do not cancel it or mistake cancellation for zero hits.
+                    self.resetBoxSearchIcon()
+                    self.clearRetainedSearchDisplayIfOwnerChanged()
+                    if !self.showingResults { self.showInitialState() }
+                    return
+                case .obsolete:
+                    return
+                }
+                self.resetBoxSearchIcon()
+                self.searchPaginationIntent.commitFirst(ticket)
                 self.searchBookmarkDataOwner = bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
                     ? bookmarkSourceOwner : nil
                 self.searchLocalMineEntries = mineResult.entries
@@ -52,6 +71,7 @@ extension BearySearchViewController {
                 self.searchMineLocalOnly = true
                 let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
                 self.renderResults(data: localOnly, query: trimmed)
+                self.retainedSearchDisplayOwner = self.showingResults ? ticket.owner : nil
                 self.bindFreshSearchBookmarkMarkers(entries: mineResult.entries)
                 if self.searchMineLocalHasMore {
                     self.loadMoreFailed = false
@@ -62,17 +82,12 @@ extension BearySearchViewController {
         }
     }
 
-    /// 框内圈：加载时以转圈替换放大镜（网页 srchSetIconBusy 同款语义）。
-    /// （2026-10-29 第 21 项：框下“正在搜索…”行已删，只留框内圈；
-    /// sweep32-2：尾行另有“加载更多”与翻页失败重试态，见 updateSearchFooter。）
-    func setBoxBusy(_ busy: Bool) {
-        BearyMotion.setHidden(busy, on: searchIconView)
-        BearyMotion.setHidden(!busy, on: boxRingView)
-        if busy {
-            BearyIconMotion.startSpin(on: boxRingView, duration: BearyIconMotion.officialSpinDuration, key: "bearyBoxSpin")
-        } else {
-            BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
-        }
+    /// The local query has no busy ring. Also stop any previously installed
+    /// spin when an intent is cancelled or a page leaves.
+    func resetBoxSearchIcon() {
+        BearyMotion.setHidden(false, on: searchIconView)
+        BearyMotion.setHidden(true, on: boxRingView)
+        BearyIconMotion.stopSpin(on: boxRingView, key: "bearyBoxSpin")
     }
 
     // MARK: - 状态渲染（网页 srchStateHtml 四态口径）
@@ -93,6 +108,7 @@ extension BearySearchViewController {
         errorStateWrap.alpha = 1
         let wasStateHidden = stateWrap.isHidden
         showingResults = false
+        retainedSearchDisplayOwner = nil
         resultsStack.isHidden = true
         setSearchFooter(failed: false)
         // Q9：最近搜索只属于初始态，其他状态一律隐藏（初始态由 showInitialState 重亮）。
@@ -223,10 +239,12 @@ extension BearySearchViewController {
         // （confirmedBucket）；此前直用 lastKnownUserId，401 后切号
         // 清理反而把旧号搜索快照（含私密篇摘要）画给游客态。
         guard let bucket = BearyLocalBucket.confirmedBucket() else { return }
+        let snapshotOwner = currentSearchPresentationOwner()
         BearySearchCache.load(bucket: bucket) { [weak self] history in
             guard let strongSelf = self else { return }
             guard BearySnapshotFlags.isDiskSnapshotEnabled,
                   seq == strongSelf.searchSeq,
+                  snapshotOwner == strongSelf.currentSearchPresentationOwner(),
                   (strongSelf.searchField.text ?? "").trimmed.isEmpty,
                   strongSelf.showingResults == false,
                   let snap = history.first, !snap.query.isEmpty else { return }
@@ -243,6 +261,7 @@ extension BearySearchViewController {
             let data = SearchResult(users: snap.users, entries: snap.entries, mine: visibleMine)
             strongSelf.searchBookmarkDataOwner = nil
             strongSelf.renderResults(data: data, query: snap.query)
+            strongSelf.retainedSearchDisplayOwner = strongSelf.showingResults ? snapshotOwner : nil
             // 重放时拉黑/过期过滤可能滤空三组：renderResults 已走无结果态，
             // 快照标注随之失效，清掉标志（无结果态本身已是诚实显示）。
             if strongSelf.showingResults == false {
@@ -307,8 +326,10 @@ extension BearySearchViewController {
         let kind = (note.userInfo?["kind"] as? String) ?? ""
         guard kind == "forcedSearch" || kind == "account" else { return }
         if kind == "account" {
+            clearRetainedSearchDisplayIfOwnerChanged()
             // 账号切换：用缓存数据重渲染搜索行（只改显示）。
-            if let data = lastRenderedData, let query = lastRenderedQuery {
+            if showingResults, retainedSearchDisplayOwner == currentSearchPresentationOwner(),
+               let data = lastRenderedData, let query = lastRenderedQuery {
                 renderResults(data: data, query: query)
             }
             return

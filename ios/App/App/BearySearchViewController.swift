@@ -74,9 +74,27 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var contentStackWidthCap: NSLayoutConstraint?
     var contentStackFullWidth: NSLayoutConstraint?
     var searchSeq: Int = 0
-    /// 审计 26-21：离页时若正处加载态／框忙态，记下被中断的那一轮，返回时由
-    /// viewDidAppear 用框内文本重发一次查询；非加载态离页不记、不重发。
-    var searchInterruptedOnLeave = false
+    /// Search intent is not derived from spinner visibility.
+    var searchPresentationIntent = BearySearchPresentationIntent()
+    var searchPaginationIntent = BearySearchPaginationIntent()
+    // Accepted source of rows still displayed while IME/debounce resets
+    // pagination; independent of both pending search and bookmark proof.
+    var retainedSearchDisplayOwner: BearySearchPresentationIntent.Owner?
+
+    /// A debounce ticket has no actual index lease. Only the current
+    /// first-page request or accepted pagination generation may be revoked.
+    func cancelOwnedSearchIndexLease() {
+        guard let generation = searchPresentationIntent.pending?.indexGeneration
+                ?? searchPaginationIntent.indexLease else { return }
+        BearyMineSearchIndex.shared.compareAndCancel(expectedGeneration: generation)
+    }
+
+    func currentSearchPresentationOwner() -> BearySearchPresentationIntent.Owner {
+        BearySearchPresentationIntent.Owner(
+            accountId: SessionManager.shared.currentUser?.id,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            authEpoch: BearyAPI.shared.authEpoch) // local-first: allow read-only local auth epoch; no request
+    }
     /// S10：在途搜索请求（新搜索先取消上一路；searchSeq 保留作第二道防线）。
     var lastQuery: String = ""
     var showingResults: Bool = false
@@ -98,10 +116,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let searchFooterRow = UIView()
     let searchLoadMoreFooterView = BearyLoadMoreFooterView()
     var isLoadingMore = false
-    /// 翻页在途离页被取消：viewWillDisappear / pageDidLeave 取消在途翻页时记一笔，
-    /// 回来（viewDidAppear）按原游标续跑同一页——游标未动、去重仍以
-    /// 在屏 id 为基准，不会重行；新搜索/切号由 resetSearchPagination 清掉。
-    var loadMoreCancelledMidFlight = false
     var loadMoreFailed = false
     /// 尾行重试当前是翻页重试（true）还是整搜重试（false，见 showFailedStateKeepingResults）。
     var searchFooterRetryIsLoadMore = false
@@ -323,6 +337,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 视图走，原生返回手势同款是键盘随页收起）；行点按是点按不是滑动，
     /// 与本手势不冲突；滚动区竖滑不受影响（边缘手势只认从左边缘起的手势）。
     var edgeSwipeActive = false
+    var edgeSwipeGeneration = 0
 
     /// U4：仅首次出现聚焦输入框；从详情返回时不再重弹键盘。
     var searchFieldFocusedOnce = false
@@ -335,22 +350,8 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         // 且键盘升起与整页淡入同拍是打开卡的一环。
         // 审计 26-21：离页中断的那轮搜索返回后重发——框内有文本按当前文本重查，
         // 无文本退回初始态；非中断返回（看详情回来等）不重发。
-        if searchInterruptedOnLeave {
-            searchInterruptedOnLeave = false
-            let query = searchField.text ?? ""
-            if query.trimmed.isEmpty {
-                showInitialState()
-            } else {
-                runSearch(query: query)
-            }
-        }
-        // 详情往返：离页时取消的在途翻页回来续跑（同一游标、同一批），
-        // 正翻到一半回来不再丢那一页；无取消在途时本旗为 false，不动。
-        if loadMoreCancelledMidFlight {
-            loadMoreCancelledMidFlight = false
-            if showingResults {
-                loadMore()
-            }
+        if !resumeInterruptedSearchIfNeeded() {
+            resumeSearchPaginationIfNeeded()
         }
         // 内联 GIF：详情返回时按视口重开（盖住时已全部停播）。
         refreshVisibleEntryGIFs()
@@ -377,11 +378,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         searchDebouncer.cancel()
         searchSeq += 1
         // 索引侧旧轮一并作废，离页后不再占串行队列跑重活。
-        BearyMineSearchIndex.shared.cancelSearches()
+        cancelOwnedSearchIndexLease()
         // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
         // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 离页时在途翻页被取消：记一笔，回来时按原游标续跑（见 viewDidAppear）。
-        loadMoreCancelledMidFlight = isLoadingMore
+        searchPaginationIntent.leave()
 
         isLoadingMore = false
         updateSearchFooter()
