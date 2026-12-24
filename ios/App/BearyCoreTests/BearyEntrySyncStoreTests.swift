@@ -620,11 +620,11 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         BearySyncConflictSnapshotStore.purgeAccount(accountId: localBucketId)
         BearyTrashSyncStore.purgeAccount(accountId: testAccountId)
         BearyTrashSyncStore.purgeAccount(accountId: localBucketId)
+        // The shared -1 bookmark store restores absent primaries from
+        // last-good. Clearing only primary keys leaks a prior test's LWW
+        // tombstones into this fixture. Use the real complete reset.
+        XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
         for accountId in [testAccountId, localBucketId] {
-            UserDefaults.standard.removeObject(
-                forKey: BearyBookmarkSyncStore.key(accountId: accountId))
-            UserDefaults.standard.removeObject(
-                forKey: BearyBookmarkSyncStore.removedKey(accountId: accountId))
             if let url = BearyDiaryTemplateStore.fileURL(accountId: accountId) {
                 try? FileManager.default.removeItem(at: url)
             }
@@ -808,6 +808,37 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let retry = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
         XCTAssertTrue(retry.fullySucceeded)
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-02")?.first?.id, "g2")
+    }
+
+    func testBookmarkFixtureResetCannotRestorePriorTestsTombstones() {
+        purgeLocalBucketAndSidecars()
+        defer { purgeLocalBucketAndSidecars() }
+        let id = "fixture-reset-" + UUID().uuidString
+        let liveKey = BearyBookmarkSyncStore.key(accountId: localBucketId)
+        let removedKey = BearyBookmarkSyncStore.removedKey(accountId: localBucketId)
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: testAccountId, bookmarked: true), .changed(true))
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: testAccountId, bookmarked: false), .changed(false))
+        let oldAdmission = BearyBookmarkSyncStore.remoteAdmission()
+        let defaults = UserDefaults.standard
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: removedKey)
+        XCTAssertNotNil((defaults.object(forKey: backupKey) as? [String: Int])?[id])
+        // Reproduce the old fixture bug: deleting only the primary cannot
+        // mean a true empty table when a tombstone backup still exists.
+        defaults.removeObject(forKey: removedKey)
+        XCTAssertNotNil(BearyBookmarkSyncStore.removedTable(accountId: localBucketId)[id])
+        let evidenceKey = liveKey + ".corrupt-fixture-\(UUID().uuidString)"
+        defaults.set("synthetic quarantine evidence", forKey: evidenceKey)
+        purgeLocalBucketAndSidecars()
+        XCTAssertNil(defaults.object(forKey: liveKey))
+        XCTAssertNil(defaults.object(forKey: removedKey))
+        XCTAssertNil(defaults.object(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: liveKey)))
+        XCTAssertNil(defaults.object(forKey: backupKey))
+        XCTAssertNil(defaults.object(forKey: evidenceKey))
+        XCTAssertEqual(BearyBookmarkSyncStore.completeExportRecords(accountId: localBucketId), [])
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote([
+            BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1, deleted: 0)
+        ], accountId: testAccountId, admission: oldAdmission), .stale)
+        XCTAssertEqual(BearyBookmarkSyncStore.completeExportRecords(accountId: localBucketId), [])
     }
 
     func testSingleBucketMigrationBookmarksAndTrashUnion() {
@@ -1904,15 +1935,12 @@ final class BearyClockClampTests: XCTestCase {
         super.setUp()
         BearyClockClamp.resetForTests()
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
-        UserDefaults.standard.removeObject(
-            forKey: BearyBookmarkSyncStore.key(accountId: testAccountId))
-        UserDefaults.standard.removeObject(
-            forKey: BearyBookmarkSyncStore.removedKey(
-                accountId: testAccountId))
+        XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
     }
 
     override func tearDown() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
         BearyClockClamp.resetForTests()
         super.tearDown()
     }
