@@ -58,15 +58,19 @@ extension BearySettingsViewController {
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
+        let shareRow = makeSettingsTappableRow(content: shareContent, button: shareButton)
         let moreRows: [UIView] = [
             makeSettingsTappableRow(content: diagContent, button: diagButton),
-            makeSettingsTappableRow(content: shareContent, button: shareButton),
+            shareRow,
             devRow,
         ]
         let moreDisclosure = makeDisclosureCard(title: NSLocalizedString("settings.help.more_title", comment: ""), rows: moreRows)
         moreDisclosure.headerButton.addTarget(self, action: #selector(helpMoreDisclosureTapped), for: .touchUpInside)
         helpMoreDisclosure = moreDisclosure
         dataFeedbackWrap.addArrangedSubview(moreDisclosure.card)
+        if let shareIndex = moreRows.firstIndex(where: { $0 === shareRow }) {
+            shareBearyRowWrapper = moreDisclosure.bodyWrappers[shareIndex]
+        }
         if let devIndex = moreRows.firstIndex(where: { $0 === devRow }) {
             developerModeWrapper = moreDisclosure.bodyWrappers[devIndex]
             developerModeWrapper?.isHidden = devRow.isHidden
