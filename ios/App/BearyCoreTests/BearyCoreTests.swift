@@ -3119,3 +3119,76 @@ final class BearyReminderRouteQueueTests: XCTestCase {
         XCTAssertEqual(queue.resolve(waiting, owner: owner, route: "late"), .ignored)
     }
 }
+
+
+final class BearyFeedbackExportAuthorityTests: XCTestCase {
+    private typealias Authority = BearyFeedbackExportAuthority
+    private let owner = Authority.Owner(accountId: 1, sessionGeneration: 2, authEpoch: 3)
+    private let changed = Authority.Owner(accountId: 1, sessionGeneration: 4, authEpoch: 5)
+
+    private func receipt(_ value: UInt8 = 1) -> Authority.Receipt {
+        Authority.Receipt(owner: owner, url: URL(fileURLWithPath: "/synthetic-feedback.zip"),
+            manifest: ["synthetic.txt"], data: Data([value, 2, 3]))
+    }
+
+    func testOrdinaryTapMustMatchRenderedOutletAndNeverAutomaticallySwitch() {
+        for canMail in [false, true] {
+            let shown = Authority.Outlet.ordinary(canSendMail: canMail)
+            XCTAssertTrue(Authority.Outlet.matchesRenderedOrdinary(shown, canSendMail: canMail))
+            XCTAssertFalse(Authority.Outlet.matchesRenderedOrdinary(shown, canSendMail: !canMail))
+            XCTAssertFalse(Authority.Outlet.matchesRenderedOrdinary(nil, canSendMail: canMail))
+            let refreshed = Authority.Outlet.ordinary(canSendMail: !canMail)
+            XCTAssertTrue(Authority.Outlet.matchesRenderedOrdinary(refreshed, canSendMail: !canMail))
+        }
+    }
+
+    func testOrdinaryFeedbackCannotIncludePreparedDiagnosticsOrChangeOutlet() {
+        var authority = Authority()
+        let log = receipt()
+        let ticket = authority.begin(outlet: .feedbackMail, owner: owner)
+        XCTAssertFalse(authority.confirm(ticket, receipt: log, owner: owner))
+        XCTAssertFalse(authority.consume(ticket, outlet: .feedbackMail, owner: owner, receipt: log))
+        XCTAssertFalse(authority.consume(ticket, outlet: .feedbackShare, owner: owner, receipt: nil))
+        XCTAssertTrue(authority.consume(ticket, outlet: .feedbackMail, owner: owner, receipt: nil))
+        XCTAssertFalse(authority.consume(ticket, outlet: .feedbackMail, owner: owner, receipt: nil))
+    }
+
+    func testDiagnosticApprovalIsExactSingleUseAndChecksActualBytes() {
+        var authority = Authority()
+        let log = receipt()
+        let replacement = receipt()
+        let ticket = authority.begin(outlet: .diagnosticsShare, owner: owner)
+        XCTAssertFalse(authority.consume(ticket, outlet: .diagnosticsShare, owner: owner, receipt: log))
+        XCTAssertTrue(authority.confirm(ticket, receipt: log, owner: owner))
+        XCTAssertFalse(authority.confirm(ticket, receipt: replacement, owner: owner))
+        XCTAssertFalse(authority.consume(ticket, outlet: .diagnosticsShare, owner: owner, receipt: replacement))
+        XCTAssertFalse(authority.consume(ticket, outlet: .diagnosticsMail, owner: owner, receipt: log))
+        XCTAssertFalse(authority.consume(ticket, outlet: .diagnosticsShare, owner: changed, receipt: log))
+        XCTAssertFalse(log.verifies(Data([9, 2, 3])))
+        XCTAssertFalse(log.verifies(Data([1, 2])))
+        XCTAssertTrue(log.verifies(Data([1, 2, 3])))
+        XCTAssertTrue(authority.consume(ticket, outlet: .diagnosticsShare, owner: owner, receipt: log))
+        XCTAssertFalse(authority.consume(ticket, outlet: .diagnosticsShare, owner: owner, receipt: log))
+    }
+
+    func testCancelledAndObsoleteActionsCannotConsumeOrCancelFreshApproval() {
+        var authority = Authority()
+        let log = receipt()
+        let old = authority.begin(outlet: .diagnosticsMail, owner: owner)
+        XCTAssertTrue(authority.confirm(old, receipt: log, owner: owner))
+        authority.cancel(old)
+        XCTAssertFalse(authority.consume(old, outlet: .diagnosticsMail, owner: owner, receipt: log))
+        let fresh = authority.begin(outlet: .feedbackShare, owner: changed)
+        authority.cancel(old)
+        XCTAssertEqual(authority.pending, fresh)
+        XCTAssertFalse(authority.confirm(old, receipt: log, owner: owner))
+        authority.cancelOrdinaryFeedback()
+        XCTAssertFalse(authority.consume(fresh, outlet: .feedbackShare, owner: changed, receipt: nil))
+        let current = authority.begin(outlet: .diagnosticsShare, owner: owner)
+        XCTAssertTrue(authority.confirm(current, receipt: log, owner: owner))
+        authority.cancelOrdinaryFeedback()
+        XCTAssertEqual(authority.pending, current)
+        authority.reset()
+        XCTAssertFalse(authority.consume(current, outlet: .diagnosticsShare, owner: owner, receipt: log))
+    }
+}
