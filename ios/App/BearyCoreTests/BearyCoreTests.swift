@@ -1560,3 +1560,30 @@ final class BearyTabularDigitsTests: XCTestCase {
         assertTabular(BearyDynamicType.boldedFont(for: UIFont.systemFont(ofSize: 17)), "boldedFont") // beary-lint: allow
     }
 }
+
+
+/// Actual shared row metric kernel plus synthetic font sizes. No real diary is read.
+final class BearyAdaptiveRowHeightTests: XCTestCase {
+    func testQuoteSearchCapsuleMinimumAndAccessibilityHeight() {
+        let small = UIFont.systemFont(ofSize: 16) // beary-lint: allow (synthetic standard-font fixture)
+        let large = UIFont.systemFont(ofSize: 42) // beary-lint: allow (synthetic accessibility-font fixture)
+        let smallHeight = BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [small.lineHeight], spacing: 0, verticalInset: 8, minimumHeight: 44) // beary-lint: allow (synthetic metric fixture)
+        let largeHeight = BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [large.lineHeight], spacing: 0, verticalInset: 8, minimumHeight: 44) // beary-lint: allow (synthetic metric fixture)
+        XCTAssertEqual(smallHeight, 44)
+        XCTAssertGreaterThanOrEqual(largeHeight, large.lineHeight + 16)
+        XCTAssertGreaterThan(largeHeight, smallHeight)
+    }
+
+    func testSnapshotRowAndSixRowSheetStayConsistent() {
+        let standardHeight = BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [20, 16], spacing: 3, verticalInset: 11, minimumHeight: 64) // beary-lint: allow (synthetic legacy snapshot geometry fixture)
+        let accessibilityHeight = BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [56, 40], spacing: 3, verticalInset: 11, minimumHeight: 64) // beary-lint: allow (synthetic legacy snapshot geometry fixture)
+        XCTAssertEqual(standardHeight, 64)
+        XCTAssertEqual(accessibilityHeight, 121)
+        XCTAssertEqual(CGFloat(min(9, 6)) * accessibilityHeight, 726)
+        XCTAssertEqual(CGFloat(min(1, 6)) * accessibilityHeight, 121)
+    }
+}

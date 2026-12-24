@@ -21,6 +21,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
     var onLoadMore: (() -> Void)?
     private var searchDebounceWorkItem: DispatchWorkItem?
     private let searchField = UITextField()
+    private var searchHeightConstraint: NSLayoutConstraint?
 
     private let headerTitle = UILabel()
     /// 面板滚动区：编辑器把 quotePanel 挂进来，内容高由面板内在高定。
@@ -40,7 +41,36 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        refreshSearchCapsuleGeometry()
         updatePreferredContentSize()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if isViewLoaded, previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            view.setNeedsLayout()
+        }
+    }
+
+    private func refreshSearchCapsuleGeometry() {
+        guard let searchHeightConstraint, let font = searchField.font else { return }
+        // Placeholder is attributed; align its font with the actual scaled field font.
+        if let placeholder = searchField.attributedPlaceholder, placeholder.length > 0,
+           (placeholder.attribute(.font, at: 0, effectiveRange: nil) as? UIFont) != font {
+            let updated = NSMutableAttributedString(attributedString: placeholder)
+            updated.addAttribute(.font, value: font, range: NSRange(location: 0, length: updated.length))
+            searchField.attributedPlaceholder = updated
+        }
+        let height = BearySheetSizing.adaptiveRowHeight(
+            lineHeights: [font.lineHeight], spacing: 0, verticalInset: BearySpace.sm,
+            minimumHeight: BearyInputMetrics.inlineRowHeight)
+        if searchHeightConstraint.constant != height {
+            searchHeightConstraint.constant = height
+            view.setNeedsLayout()
+        }
+        if searchField.bounds.height > 0 {
+            searchField.layer.cornerRadius = searchField.bounds.height / 2
+        }
     }
 
     /// 按当前容器算内容高，推给系统 sheet 当 detent 高；宽/字号档变化时跟帧补齐。
@@ -96,7 +126,7 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
             changeAction: #selector(searchTextChanged))
         searchField.clearButtonMode = .whileEditing
         searchField.backgroundColor = BearyColors.surface2
-        searchField.layer.cornerRadius = 22 // beary-lint: allow（规范 §5 搜索胶囊半高，与主搜索同形）
+        searchField.layer.cornerRadius = BearyInputMetrics.inlineRowHeight / 2
         searchField.layer.masksToBounds = true
         if let icon = BearyIconImages.image(named: "icon_search", pointSize: 16) {
             let iconWrap = UIView(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
@@ -115,6 +145,8 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
         view.addSubview(headerTitle)
         view.addSubview(searchField)
         view.addSubview(panelScrollView)
+        let searchHeight = searchField.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyInputMetrics.inlineRowHeight)
+        searchHeightConstraint = searchHeight
         NSLayoutConstraint.activate([
             // 顶部留白与旧抓手区等高（抓手顶 10＋高 4＋标题间距 14）：系统抓手占顶区，标题位置不动；一律不要 ×。
             headerTitle.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.grabberTop + BearySheetChrome.grabberHeight + 14),
@@ -123,12 +155,13 @@ final class BearyQuoteSheetViewController: UIViewController, BearySystemSheetSiz
             searchField.topAnchor.constraint(equalTo: headerTitle.bottomAnchor, constant: 12),
             searchField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             searchField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-            searchField.heightAnchor.constraint(equalToConstant: 44),
+            searchHeight,
             panelScrollView.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 4),
             panelScrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             panelScrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             panelScrollView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
         ])
+        refreshSearchCapsuleGeometry()
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
