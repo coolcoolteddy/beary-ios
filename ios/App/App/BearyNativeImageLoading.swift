@@ -1134,6 +1134,27 @@ final class BearyImageLoader {
         }
     }
 
+    struct LocalPhotoRetryToken: Equatable {
+        let url: URL
+        let account: Int?
+        let generation: UInt64
+        let authEpoch: Int
+    }
+
+    func localPhotoRetryToken(url: URL?) -> LocalPhotoRetryToken? {
+        guard let url, BearyCloudKitSync.contentHashKey(forImageURL: url) != nil else { return nil }
+        let account = currentAccountId
+        return LocalPhotoRetryToken(url: url, account: account, generation: generation(for: account),
+                                    authEpoch: BearySyncRouter.epoch(for: .cloud))
+    }
+
+    func isLocalPhotoRetryCurrent(_ token: LocalPhotoRetryToken) -> Bool {
+        token.account == currentAccountId && token.authEpoch == BearySyncRouter.epoch(for: .cloud)
+            && generation(for: token.account) == token.generation
+            && !isSuppressedByEviction(key: memoryKey(for: token.url, downsampleToWidth: nil, bucket: token.account),
+                                       capturedGeneration: token.generation)
+    }
+
     /// B5 灯箱回绕交接：同步读内存缓存（只读内存，不读磁盘、不发网络；
     /// 过期／代次已变视为未命中，与 cachedMemoryEntry 同口径）。
     /// 目标图已被相邻预取暖过缓存时，调用方直接用它交接，不等一次异步回包。
@@ -1157,26 +1178,39 @@ final class BearyImageLoader {
         // 内存／磁盘读共用它，切号瞬间不读到新旧混杂值。
         let accountSnapshot = currentAccountId
         let key = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
-        if let entry = cachedMemoryEntry(forKey: key, bucket: accountSnapshot) {
-            return entry.image
+        let capturedGeneration = generation(for: accountSnapshot)
+        let capturedAuthEpoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
+        func stillCurrent() -> Bool {
+            currentAccountId == accountSnapshot && BearyAPI.shared.authEpoch == capturedAuthEpoch // local-first: allow local auth epoch getter only, no network
+                && generation(for: accountSnapshot) == capturedGeneration
+                && !isSuppressedByEviction(key: key, capturedGeneration: capturedGeneration)
         }
+        func deliver(_ image: UIImage, expiresAt: Date) -> UIImage? {
+            guard stillCurrent(), expiresAt > Date() else { return nil }
+            storeMemory(image, forKey: key, bucket: accountSnapshot, generation: capturedGeneration, expiresAt: expiresAt)
+            return stillCurrent() ? image : nil
+        }
+        if let entry = cachedMemoryEntry(forKey: key, bucket: accountSnapshot) {
+            return stillCurrent() ? entry.image : nil
+        }
+        // Content-hash photos must go through the verified raw read on a
+        // worker. Never synchronously SHA/decode a cold original on main or
+        // put a differently hashed but decodable image into the cache.
+        if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil, Thread.isMainThread { return nil }
         // 媒体迁移片6：本地媒体缓存也是「缓存」——分享成图／卡片同步
         // 首画此前只认图片磁盘缓存，本地图明明在机上却报缺图。
-        if let local = BearyCloudKitSync.localMediaData(forImageURL: url),
+        if let local = BearyCloudKitSync.verifiedLocalMediaData(forImageURL: url),
            let img = Self.decodedImage(data: local, downsampleToWidth: downsampleToWidth) {
-            storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
-            return img
+            return deliver(img, expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
         }
         // 本地化批4支17：本人历史图先查账号持久库（无 TTL）。
         if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: accountSnapshot),
-           let img = Self.decodedImage(data: own, downsampleToWidth: downsampleToWidth) {
-            storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
-            return img
+           Self.matchesContentHash(own, for: url), let img = Self.decodedImage(data: own, downsampleToWidth: downsampleToWidth) {
+            return deliver(img, expiresAt: Date().addingTimeInterval(Self.diskCacheMaxAge))
         }
         guard let disk = diskData(for: url, bucket: accountSnapshot),
-              let img = Self.decodedImage(data: disk.data, downsampleToWidth: downsampleToWidth) else { return nil }
-        storeMemory(img, forKey: key, bucket: accountSnapshot, generation: generation(for: accountSnapshot), expiresAt: disk.expiresAt)
-        return img
+              Self.matchesContentHash(disk.data, for: url), let img = Self.decodedImage(data: disk.data, downsampleToWidth: downsampleToWidth) else { return nil }
+        return deliver(img, expiresAt: disk.expiresAt)
     }
 
     /// 媒体迁移片6：这张图是不是「内容哈希引用、但本机还没同步到」。
@@ -1188,6 +1222,7 @@ final class BearyImageLoader {
         if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return false }
         if let file = diskFileURL(for: url, bucket: currentAccountId),
            FileManager.default.fileExists(atPath: file.path) { return false }
+        BearyCloudKitSync.notePhotoCacheMiss(key: key)
         return true
     }
 
@@ -1195,6 +1230,8 @@ final class BearyImageLoader {
     /// 有字节时模糊到清晰不用先取 32px 小图，直接解完整图（2026-12-23
     /// 时间线糊图：小图先到、完整图交付被竞态吞掉后永久停在模糊态）。
     func hasLocalImageBytes(url: URL) -> Bool {
+        // Presence here only selects the one-pass full-size background
+        // loader (not a proof that media is valid or synced).
         if let key = BearyCloudKitSync.contentHashKey(forImageURL: url),
            BearyCloudKitSync.localMediaFileURL(forKey: key) != nil { return true }
         if BearyOwnMediaStore.hasImage(forImageURL: url, accountId: currentAccountId) { return true }
@@ -1282,9 +1319,15 @@ final class BearyImageLoader {
     /// 供取消时摘除；最后一个订阅者取消时底层任务取消。
     /// 完成回调在后台队列执行（磁盘队列或 URLSession 回调队列），调用方
     /// 在其中解码——绝不在主线程解码。
+    private static func matchesContentHash(_ data: Data, for url: URL) -> Bool {
+        guard let hash = BearyCloudKitSync.contentHashKey(forImageURL: url) else { return true }
+        return BearyCrypto.sha256Hex(data) == hash.lowercased()
+    }
+
     private func loadRawData(for url: URL, bucket: Int?, completion: @escaping (Result<(data: Data, expiresAt: Date), BearyImageLoadError>) -> Void) -> (key: NSString, id: UUID) {
         let key = rawKey(for: url, bucket: bucket)
         let id = UUID()
+        let readGeneration = generation(for: bucket)
         inFlightRawLock.lock()
         if let existing = inFlightRaw[key] {
             existing.subscribers[id] = completion
@@ -1351,10 +1394,15 @@ final class BearyImageLoader {
             let alive = self.inFlightRaw[key] === raw && !raw.subscribers.isEmpty && !raw.finishing
             self.inFlightRawLock.unlock()
             guard alive, task.state != .canceling, task.state != .completed else { return }
+            guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration else {
+                self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
+                return
+            }
             // iCloud：内容寻址键（64 位 hex）先查 iCloud 媒体缓存——
             // 本机已有的字节不走网络（见 BearyCloudKitSync.localMediaData(forImageURL:)）。
-            if let local = BearyCloudKitSync.localMediaData(forImageURL: url),
-               Self.isDecodableImageData(local) {
+            if let local = BearyCloudKitSync.verifiedLocalMediaData(forImageURL: url),
+               Self.isDecodableImageData(local),
+               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1369,7 +1417,8 @@ final class BearyImageLoader {
             // 本地化批4支17：本人历史图持久库命中直接交付（无 TTL、
             // 不走网络）；内存到期仍按 24 小时，过期后重读持久库。
             if let own = BearyOwnMediaStore.data(forImageURL: url, accountId: bucket),
-               Self.isDecodableImageData(own) {
+               Self.matchesContentHash(own, for: url), Self.isDecodableImageData(own),
+               self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1380,7 +1429,9 @@ final class BearyImageLoader {
                 self.finishRawDelivery(raw: raw, key: key, result: .success((own, Date().addingTimeInterval(Self.diskCacheMaxAge))))
                 return
             }
-            if let disk = self.diskData(for: url, bucket: bucket), Self.isDecodableImageData(disk.data) {
+            if let disk = self.diskData(for: url, bucket: bucket), Self.matchesContentHash(disk.data, for: url),
+               Self.isDecodableImageData(disk.data), self.currentAccountId == bucket,
+               self.generation(for: bucket) == readGeneration {
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()
@@ -1412,7 +1463,12 @@ final class BearyImageLoader {
                 self.finishRawDelivery(raw: raw, key: key, result: .failure(.notSynced))
                 return
             }
-            if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil {
+            if let hash = BearyCloudKitSync.contentHashKey(forImageURL: url) {
+                guard self.currentAccountId == bucket, self.generation(for: bucket) == readGeneration else {
+                    self.finishRawDelivery(raw: raw, key: key, result: .failure(.cancelled))
+                    return
+                }
+                BearyCloudKitSync.notePhotoCacheMiss(key: hash)
                 self.inFlightRawLock.lock()
                 guard self.inFlightRaw[key] === raw, !raw.subscribers.isEmpty, !raw.finishing else {
                     self.inFlightRawLock.unlock()

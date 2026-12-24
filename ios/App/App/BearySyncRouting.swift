@@ -121,6 +121,24 @@ enum BearySyncRouter {
         return _iCloudEpoch
     }
 
+    /// A short photo-cache publication may only linearize in the same
+    /// epoch as its authorized pull. Never wait for this lock while owning
+    /// the media lock; contention simply leaves recovery pending.
+    static func withPhotoRecoveryEpoch(_ expected: Int, commit: () -> Bool) -> Bool {
+        guard epochLock.try() else { return false }
+        defer { epochLock.unlock() }
+        guard _iCloudEpoch == expected else { return false }
+        return commit()
+    }
+
+    /// Setting the enable flag and the recovery gate use the same exclusion.
+    /// Existing explicit epoch bumps retain their current lifecycle behavior.
+    static func withICloudEnabledMutation(_ mutation: () -> Void) {
+        epochLock.lock()
+        defer { epochLock.unlock() }
+        mutation()
+    }
+
     /// Drops every in-flight iCloud round: call only on Apple-ID change
     /// (via the transport's onAccountChange). The next kick captures the
     /// new epoch. beary 登出不调——登出不杀 iCloud 轮次。
@@ -286,6 +304,13 @@ enum BearySyncRouter {
         transportLock.unlock()
         transport.refreshAvailability()
         return transport
+    }
+
+    /// Loader feedback must not construct a transport, kick a sync or scan
+    /// the mirror. Only the already known exact photo-slot index is marked.
+    static func notePhotoCacheMiss(key: String) {
+        let transports = transportLock.withLock { Array(iCloudTransports.values) }
+        for transport in transports { transport.noteScannedPhotoMiss(key: key) }
     }
 
     /// Stops and drops the cached iCloud transport (Apple-ID change path).

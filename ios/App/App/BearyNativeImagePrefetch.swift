@@ -309,6 +309,9 @@ private var bearyImageShownKindKey: UInt8 = 0
 
 private var bearyImageLoadGenerationKey: UInt8 = 0
 
+private var bearyPhotoRequestTokenKey: UInt8 = 0
+private var bearyPhotoAwaitingTokenKey: UInt8 = 0
+
 /// 已显示图是缩略图还是完整图（审计跳动第 1 项）：只凭 image != nil
 /// 分不清“只有缩略图”与“完整图已到”，同图重配/重试会误判；由
 
@@ -383,6 +386,7 @@ extension UIImageView {
             blur.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         objc_setAssociatedObject(self, &bearyImageUnsyncedBlurKey, blur, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        bearyMarkAwaitingLocalPhoto()
     }
 
     func bearyHideUnsyncedBlurPlaceholder() {
@@ -390,6 +394,67 @@ extension UIImageView {
             blur.removeFromSuperview()
         }
         objc_setAssociatedObject(self, &bearyImageUnsyncedBlurKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(self, &bearyPhotoAwaitingTokenKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    private func bearyMarkAwaitingLocalPhoto() {
+        if let token = objc_getAssociatedObject(self, &bearyPhotoRequestTokenKey) as? BearyImageLoader.LocalPhotoRetryToken,
+           BearyImageLoader.shared.isLocalPhotoRetryCurrent(token) {
+            objc_setAssociatedObject(self, &bearyPhotoAwaitingTokenKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+    }
+
+    var bearyHasVerifiedLocalPhotoWaiting: Bool {
+        guard let token = objc_getAssociatedObject(self, &bearyPhotoAwaitingTokenKey) as? BearyImageLoader.LocalPhotoRetryToken,
+              let hash = BearyCloudKitSync.contentHashKey(forImageURL: token.url),
+              (objc_getAssociatedObject(self, &bearyImageURLKey) as? URL) == token.url,
+              !bearyImageFullLoaded, !bearyImageRequestInFlight else { return false }
+        return BearyCloudKitSync.isRecoveredPhotoReady(key: hash)
+            && BearyImageLoader.shared.isLocalPhotoRetryCurrent(token)
+    }
+
+    /// No observer or automatic unlock. Only an existing owner-authorized
+    /// timeline refresh may invoke this for its exact failed visible slot.
+    func bearyRetryRecoveredLocalPhoto(url: URL, width: CGFloat?,
+                                       ownerIsCurrent: @escaping () -> Bool, eligible: @escaping () -> Bool) {
+        guard let token = objc_getAssociatedObject(self, &bearyPhotoAwaitingTokenKey) as? BearyImageLoader.LocalPhotoRetryToken,
+              token.url == url, let hash = BearyCloudKitSync.contentHashKey(forImageURL: url),
+              BearyCloudKitSync.isRecoveredPhotoReady(key: hash),
+              BearyImageLoader.shared.isLocalPhotoRetryCurrent(token),
+              (objc_getAssociatedObject(self, &bearyImageURLKey) as? URL) == url,
+              !bearyImageFullLoaded, !bearyImageRequestInFlight, ownerIsCurrent(), eligible() else { return }
+        objc_setAssociatedObject(self, &bearyPhotoAwaitingTokenKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        bearyImageRequestStarted()
+        let loadGeneration = bearyImageLoadGeneration + 1
+        bearyImageLoadGeneration = loadGeneration
+        let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: width) { [weak self] result in
+            guard let self, self.bearyImageLoadGeneration == loadGeneration,
+                  (objc_getAssociatedObject(self, &bearyImageURLKey) as? URL) == url else { return }
+            self.bearyImageRequestFinished()
+            let tokenCurrent = BearyImageLoader.shared.isLocalPhotoRetryCurrent(token)
+            let ownerCurrent = ownerIsCurrent()
+            switch BearyCloudKitSync.photoRetryDisposition(sameRequest: true, tokenCurrent: tokenCurrent,
+                ownerCurrent: ownerCurrent, eligible: tokenCurrent && ownerCurrent && eligible()) {
+            case .discard: return
+            case .deferUntilVisible:
+                // Same verified request, but it scrolled away or the prior
+                // revision changed. No display and no new network attempt;
+                // the next ordinary fresh homepage refresh may reconsider.
+                objc_setAssociatedObject(self, &bearyPhotoAwaitingTokenKey, token, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+                return
+            case .deliver: break
+            }
+            if case .success(let image) = result {
+                self.bearyHideUnsyncedBlurPlaceholder()
+                self.bearyImageFullLoaded = true
+                self.bearyShownImageKind = .full
+                self.image = image
+                BearyStripDimsCache.record(key: hash, size: image.size)
+            } else if case .failure(.notSynced) = result {
+                self.bearyMarkAwaitingLocalPhoto()
+            }
+        }
+        objc_setAssociatedObject(self, &bearyImageTaskKey, task, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     private func bearyRemoveWebRingSpinner() {
@@ -464,12 +529,18 @@ extension UIImageView {
            bearyImageRequestInFlight || bearyShownImageKind != .none || self.image != nil {
             return
         }
+        // A real new configuration, including nil or an early missing
+        // photo, invalidates any callback from an earlier equal URL.
+        let loadGeneration = bearyImageLoadGeneration + 1
+        bearyImageLoadGeneration = loadGeneration
         if let old = objc_getAssociatedObject(self, &bearyImageTaskKey) as? URLSessionDataTask {
             old.cancel()
         }
         bearyRemoveWebRingSpinner()
         bearyHideUnsyncedBlurPlaceholder()
         objc_setAssociatedObject(self, &bearyImageURLKey, url, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(self, &bearyPhotoRequestTokenKey,
+            BearyImageLoader.shared.localPhotoRetryToken(url: url), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         // 缓存优先：同桶内存／磁盘里已有最新图时先同步画出来，不从空白＋
         // 转圈开始；仍走下面异步加载做后台刷新（命中内存即瞬时回包，不闪）。
         // 无缓存时行为与旧版一致（占位图／转圈）。
@@ -501,12 +572,10 @@ extension UIImageView {
         }
         let startedAt = Date()
         bearyImageRequestStarted()
-        let loadGeneration = bearyImageLoadGeneration + 1
-        bearyImageLoadGeneration = loadGeneration
         let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
-            guard current == url else { return }
+            guard current == url, self.bearyImageLoadGeneration == loadGeneration else { return }
             // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
             // 仍是当前代次才摘圈、清在途标记，不当失败出重试 UI、不动已画的图；
             // 代次已变（同 URL 重发）时旧回调不碰新加载的圈。
@@ -538,6 +607,7 @@ extension UIImageView {
                     // 已有图在屏（缓存图/占位图）时不盖毛玻璃——盖上去
                     // 是把清晰图二次模糊（2026-12-23 时间线糊图）。
                     if self.image == nil { self.bearyShowUnsyncedBlurPlaceholder() }
+                    else { self.bearyMarkAwaitingLocalPhoto() }
                 } else {
                     onFailure?(err)
                 }
@@ -567,12 +637,18 @@ extension UIImageView {
            bearyImageRequestInFlight || (self.image != nil && bearyImageFullLoaded) {
             return
         }
+        // A real new configuration, including nil or an early missing
+        // photo, invalidates any callback from an earlier equal URL.
+        let loadGeneration = bearyImageLoadGeneration + 1
+        bearyImageLoadGeneration = loadGeneration
         if let old = objc_getAssociatedObject(self, &bearyImageTaskKey) as? URLSessionDataTask {
             old.cancel()
         }
         bearyRemoveWebRingSpinner()
         bearyHideUnsyncedBlurPlaceholder()
         objc_setAssociatedObject(self, &bearyImageURLKey, url, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        objc_setAssociatedObject(self, &bearyPhotoRequestTokenKey,
+            BearyImageLoader.shared.localPhotoRetryToken(url: url), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         transform = .identity
         alpha = 1
         self.image = nil
@@ -588,8 +664,6 @@ extension UIImageView {
         // bearySetImage 的圈，不动）。
         let startedAt = Date()
         bearyImageRequestStarted()
-        let loadGeneration = bearyImageLoadGeneration + 1
-        bearyImageLoadGeneration = loadGeneration
         // 缓存优先：内存里已有完整图时直接画，不再走 32px 小图；
         // 32px 小图也只同步读内存（首页卡修 2026-12-22：原走
         // cachedImageIncludingDisk，内存未命中时在主线程同步读原图
@@ -630,7 +704,7 @@ extension UIImageView {
         let tinyTask = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: 32) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
-            guard current == url else { return }
+            guard current == url, self.bearyImageLoadGeneration == loadGeneration else { return }
             // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
             // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
             // 代次已变（同 URL 重发）时旧回调不碰新加载。
@@ -657,7 +731,7 @@ extension UIImageView {
         let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
-            guard current == url else { return }
+            guard current == url, self.bearyImageLoadGeneration == loadGeneration else { return }
             // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
             // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
             // 代次已变（同 URL 重发）时旧回调不碰新加载。
@@ -693,6 +767,7 @@ extension UIImageView {
                     // 小图已在屏时保留小图、不盖毛玻璃二次模糊；等同步
                     // 到达后重配走本地读变清晰（2026-12-23 时间线糊图）。
                     if self.image == nil { self.bearyShowUnsyncedBlurPlaceholder() }
+                    else { self.bearyMarkAwaitingLocalPhoto() }
                 } else {
                     onFailure?(err)
                 }

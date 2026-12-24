@@ -897,8 +897,12 @@ final class BearyShareImageOptionsViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + BearyShareImageMetrics.missingPhotoDownloadTimeout) {
             finish()
         }
+        let photoWidth = (BearyShareImageMetrics.canvasWidth - BearyShareImageMetrics.horizontalMargin * 2)
+            * BearyShareImageMetrics.renderScale
         for url in urls {
-            BearyImageLoader.shared.load(url: url) { _ in
+            // Use the same size as missingPhotoCount()/render. A verified
+            // cold hash photo is now warmed off-main before the recheck.
+            BearyImageLoader.shared.load(url: url, downsampleToWidth: photoWidth) { _ in
                 DispatchQueue.main.async {
                     remaining -= 1
                     if remaining <= 0 { finish() }
