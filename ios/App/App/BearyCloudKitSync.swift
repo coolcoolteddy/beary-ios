@@ -2444,13 +2444,19 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// prepared atomic rename. No decode, copy, network or callbacks here.
     /// Entry/draft mirror records are immutable after insertion; writers
     /// build separate outgoing copies, and delegate replacement takes stateLock.
-    private func withPhotoRecoveryCommit(record: CKRecord, expectedEngine: CKSyncEngine,
-                                         iCloudEpoch: Int, authEpoch: Int, authAccount: Int?,
+    private struct PhotoRecoveryCommitScope {
+        let engine: CKSyncEngine
+        let iCloudEpoch: Int
+        let authEpoch: Int
+        let authAccount: Int?
+    }
+
+    private func withPhotoRecoveryCommit(record: CKRecord, scope: PhotoRecoveryCommitScope,
                                          commit: () -> Bool) -> Bool {
-        BearySyncRouter.withPhotoRecoveryEpoch(iCloudEpoch) {
+        BearySyncRouter.withPhotoRecoveryEpoch(scope.iCloudEpoch) {
             guard Self.isEnabled, stateLock.try() else { return false }
             defer { stateLock.unlock() }
-            guard self.engine === expectedEngine, _accountUsable,
+            guard self.engine === scope.engine, _accountUsable,
                   !pendingDeletes.contains(record.recordID), pendingSaves[record.recordID] == nil,
                   let (kind, id) = mirrorKind(for: record.recordID) else { return false }
             switch kind {
@@ -2466,8 +2472,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 // getters/setters; they do not acquire media/state/epoch locks.
                 // No auth getter can be called recursively inside commit.
                 return BearyAPI.shared.authStateQueue.sync {
-                    guard BearyAPI.shared._authEpoch == authEpoch,
-                          BearyAPI.shared._authAccountId == authAccount else { return false }
+                    guard BearyAPI.shared._authEpoch == scope.authEpoch,
+                          BearyAPI.shared._authAccountId == scope.authAccount else { return false }
                     return commit()
                 }
             }
@@ -2550,24 +2556,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 && recoveryICloudEpoch == BearySyncRouter.iCloudEpoch
                 && recoveryGeneration == Self.currentMediaPurgeGeneration()
         }
-        func commitAuthorized(record: CKRecord, commit: () -> Bool) -> Bool {
-            withPhotoRecoveryCommit(record: record, expectedEngine: engine,
-                iCloudEpoch: recoveryICloudEpoch, authEpoch: recoveryAuthEpoch,
-                authAccount: recoveryAuthAccount, commit: commit)
-        }
+        let commitScope = PhotoRecoveryCommitScope(engine: engine, iCloudEpoch: recoveryICloudEpoch,
+                                                   authEpoch: recoveryAuthEpoch, authAccount: recoveryAuthAccount)
         guard recoveryAuthorized() else { throw CancellationError() }
         var recoveries: [PhotoRecoveryRequest] = []
         var secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
-                                         authorized: recoveryAuthorized, commitAuthorized: commitAuthorized, photoRecoveries: &recoveries)
+                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
         if !secured, recoveryAuthorized(), !recoveries.isEmpty,
            await recoverExpiredPhotoAssets(recoveries, generation: recoveryGeneration,
                                              authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
-                                             authorized: recoveryAuthorized, commitAuthorized: commitAuthorized) {
+                                             authorized: recoveryAuthorized, commitScope: commitScope) {
             // Re-evaluate the original snapshot with verified local bytes;
             // no metadata or engine/token replacement by a targeted fetch.
             recoveries.removeAll()
             secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
-                                         authorized: recoveryAuthorized, commitAuthorized: commitAuthorized, photoRecoveries: &recoveries)
+                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
         }
         if secured, recoveryAuthorized() {
             stateLock.withLock { assetsSecured = true }
@@ -2587,7 +2590,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 记录解不出（毒丸）算没落稳，检查点停在旧处全量兜底。
     private func secureMirrorAssets(generation: Int, authEpoch: Int, iCloudEpoch: Int,
                                     authorized: () -> Bool,
-                                    commitAuthorized: (_ record: CKRecord, _ commit: () -> Bool) -> Bool,
+                                    commitScope: PhotoRecoveryCommitScope,
                                     photoRecoveries: inout [PhotoRecoveryRequest]) -> Bool {
         var complete = true
         let records = stateLock.withLock { Array(mirror.values) }
@@ -2625,7 +2628,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             var otherMediaComplete = true
             let cached = cacheAssets(for: entry, record: record, generation: generation,
                                      authEpoch: authEpoch, iCloudEpoch: iCloudEpoch, authorized: authorized,
-                                     commitAuthorized: { commitAuthorized(record, $0) },
+                                     commitAuthorized: { self.withPhotoRecoveryCommit(record: record, scope: commitScope, commit: $0) },
                                      onlyPhotoHashes: onlyPhotos, missingPhotoFields: &missingPhotoFields,
                                      otherMediaComplete: &otherMediaComplete)
             let accepted = stateLock.withLock { () -> Bool in
@@ -2694,7 +2697,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 let logicalPath = "icloud/\(record.recordID.recordName)/mediaAssets/\(hash)"
                 if !Self.recoverMediaAsset(key: hash, logicalPath: logicalPath,
                     remoteURL: asset.fileURL, generation: generation, authEpoch: authEpoch,
-                    authorized: authorized, commitAuthorized: { commitAuthorized(record, $0) }) {
+                    authorized: authorized, commitAuthorized: { self.withPhotoRecoveryCommit(record: record, scope: commitScope, commit: $0) }) {
                     recordComplete = false
                 }
             }
@@ -3004,7 +3007,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private func recoverExpiredPhotoAssets(_ requests: [PhotoRecoveryRequest],
                                            generation: Int, authEpoch: Int, iCloudEpoch: Int,
                                            authorized: () -> Bool,
-                                           commitAuthorized: (_ record: CKRecord, _ commit: () -> Bool) -> Bool) async -> Bool {
+                                           commitScope: PhotoRecoveryCommitScope) async -> Bool {
         var recoveredAny = false
         var remaining = 4
         let byName = Dictionary(requests.map { ($0.recordID.recordName, $0) },
@@ -3048,7 +3051,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                         logicalPath: "icloud/\(request.recordID.recordName)/\(field)",
                         remoteURL: url, generation: generation, authEpoch: authEpoch,
                         authorized: currentRecordStillMatches,
-                        commitAuthorized: { commitAuthorized(request.expectedRecord, $0) }) {
+                        commitAuthorized: { self.withPhotoRecoveryCommit(record: request.expectedRecord, scope: commitScope, commit: $0) }) {
                         Self.recordPhotoReady(key: hash, generation: generation, authEpoch: authEpoch, iCloudEpoch: iCloudEpoch)
                         recoveredAny = true
                     }
