@@ -2100,3 +2100,89 @@ final class BearyEditCheckpointTagIdentityTests: XCTestCase {
         XCTAssertTrue(BearyEditCheckpointTagIdentity.differs(removed.tags, original: ["original"]))
     }
 }
+
+
+final class BearySettingsIconChangeTests: XCTestCase {
+    @MainActor func testReceiptRequiresActualTargetAndRunsOnce() {
+        let gate = BearySettingsIconChange()
+        var current: String? = "old"
+        var reply: ((Error?) -> Void)?
+        let done = expectation(description: "verified reply")
+        done.assertForOverFulfill = true
+        XCTAssertTrue(gate.start(target: "new", current: { current }, canChange: true,
+            request: { _, callback in reply = callback }) { outcome in
+                XCTAssertEqual(outcome, .changed)
+                XCTAssertFalse(gate.isPending)
+                done.fulfill()
+            })
+        XCTAssertTrue(gate.isPending)
+        XCTAssertFalse(gate.start(target: nil, current: { current }, canChange: true,
+            request: { _, _ in XCTFail("parallel request") }, completion: { _ in XCTFail("parallel completion") }))
+        current = "new"
+        reply?(nil)
+        reply?(nil)
+        wait(for: [done], timeout: 1)
+    }
+
+    @MainActor func testErrorAndTargetMismatchCannotReportSuccess() {
+        let error = NSError(domain: "fixture", code: 1)
+        for failure in [error, nil] as [NSError?] {
+            let gate = BearySettingsIconChange()
+            let done = expectation(description: "failed reply")
+            // An error cannot count as success even if another operation
+            // happened to set the same icon; nil error also needs verification.
+            var current = "old"
+            XCTAssertTrue(gate.start(target: "new", current: { current }, canChange: true,
+                request: { _, reply in
+                    if failure != nil { current = "new" }
+                    reply(failure)
+                }) { outcome in
+                    XCTAssertEqual(outcome, .failed)
+                    XCTAssertFalse(gate.isPending)
+                    done.fulfill()
+                })
+            wait(for: [done], timeout: 1)
+        }
+    }
+
+    @MainActor func testOldDuplicateCannotFinishNewRequest() {
+        let gate = BearySettingsIconChange()
+        var current: String? = "old"
+        var oldReply: ((Error?) -> Void)?
+        var newReply: ((Error?) -> Void)?
+        let first = expectation(description: "first receipt")
+        let second = expectation(description: "second receipt")
+        XCTAssertTrue(gate.start(target: "first", current: { current }, canChange: true,
+            request: { _, reply in oldReply = reply }) { outcome in
+                XCTAssertEqual(outcome, .changed)
+                XCTAssertTrue(gate.start(target: "second", current: { current }, canChange: true,
+                    request: { _, reply in newReply = reply }) { result in
+                        XCTAssertEqual(result, .changed)
+                        second.fulfill()
+                    })
+                first.fulfill()
+            })
+        current = "first"
+        oldReply?(nil)
+        wait(for: [first], timeout: 1)
+        XCTAssertTrue(gate.isPending)
+        current = "second"
+        oldReply?(nil)
+        newReply?(nil)
+        wait(for: [second], timeout: 1)
+        XCTAssertFalse(gate.isPending)
+    }
+
+    @MainActor func testDefaultNoOpAndUnsupportedChangeNeedNoSystemRequest() {
+        let gate = BearySettingsIconChange()
+        XCTAssertTrue(gate.start(target: nil, current: { nil }, canChange: false,
+            request: { _, _ in XCTFail("no-op requested system") }) { outcome in
+                XCTAssertEqual(outcome, .unchanged)
+            })
+        XCTAssertTrue(gate.start(target: nil, current: { "custom" }, canChange: false,
+            request: { _, _ in XCTFail("unsupported requested system") }) { outcome in
+                XCTAssertEqual(outcome, .failed)
+            })
+        XCTAssertFalse(gate.isPending)
+    }
+}
