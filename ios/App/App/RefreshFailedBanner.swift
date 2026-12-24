@@ -39,6 +39,10 @@ final class RefreshFailedBanner: UIView {
         messageLabel.font = BearyDynamicType.buttonRegularFont()
         messageLabel.adjustsFontForContentSizeCategory = true
         messageLabel.textColor = BearyColors.ink
+        messageLabel.numberOfLines = 1
+        messageLabel.lineBreakMode = .byTruncatingTail
+        // 窄屏大字号先截文案保重试钮完整（与统一浮条同口径）。
+        messageLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         messageLabel.text = NSLocalizedString("common.refresh_failed", comment: "")
         addSubview(messageLabel)
         retryButton.translatesAutoresizingMaskIntoConstraints = false
@@ -46,6 +50,7 @@ final class RefreshFailedBanner: UIView {
         retryButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
         retryButton.setTitleColor(BearyColors.ink, for: .normal)
+        retryButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         retryButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
         retryButton.accessibilityHint = retryAccessibilityHint
         retryButton.addTarget(self, action: #selector(retryTapped), for: .touchUpInside)
@@ -54,9 +59,15 @@ final class RefreshFailedBanner: UIView {
         NSLayoutConstraint.activate([
             heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             messageLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
-            messageLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 文案上下钉边（照统一 toast/撤销条）：字体不封顶缩放，
+            // AX 大字号时条高随内容长，44 只作下限，默认字号仍 44。
+            messageLabel.topAnchor.constraint(equalTo: topAnchor, constant: BearySpace.compactInset),
+            messageLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -BearySpace.compactInset),
             retryButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             retryButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 重试钮热区不出条（照撤销条）：上下夹在条内。
+            retryButton.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            retryButton.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
             retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
             retryButton.leadingAnchor.constraint(greaterThanOrEqualTo: messageLabel.trailingAnchor, constant: 8),
         ])
