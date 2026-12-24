@@ -49,6 +49,52 @@ final class BearyI18nCatalogTests: XCTestCase {
         return try XCTUnwrap(json)
     }
 
+    /// All existing People count keys already contain the approved plural
+    /// variants. Check the source and catalog together; rendering compiled
+    /// localization resources remains a native app check.
+    func testPeopleCountLabelsUseExistingPluralVariants() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let expected: [String: (argument: String, one: String, other: String, zh: String)] = [
+            "people.mentions_format": ("mentions.count", "Mentioned 1 time", "Mentioned 2 times", "提到 %d 次"),
+            "people.unnamed.photos_format": ("group.photos.count", "1 photo", "2 photos", "%d 张照片"),
+            "people.detail.photos_format": ("photoRefs.count", "1 photo", "2 photos", "%d 张照片"),
+        ]
+        let peoplePluralKeys = strings.compactMap { key, raw -> String? in
+            guard key.hasPrefix("people."), let entry = raw as? [String: Any],
+                  let localizations = entry["localizations"] as? [String: Any],
+                  localizations.values.contains(where: {
+                      guard let localization = $0 as? [String: Any],
+                            let variations = localization["variations"] as? [String: Any] else { return false }
+                      return variations["plural"] != nil
+                  }) else { return nil }
+            return key
+        }
+        XCTAssertEqual(Set(peoplePluralKeys), Set(expected.keys))
+        let peopleSource = try String(contentsOf: catalogURL().deletingLastPathComponent()
+            .appendingPathComponent("BearyPeople.swift"), encoding: .utf8)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        for (key, fixture) in expected {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let en = try XCTUnwrap(localizations["en"] as? [String: Any])
+            let zh = try XCTUnwrap(localizations["zh-Hans"] as? [String: Any])
+            let zhUnit = try XCTUnwrap(zh["stringUnit"] as? [String: Any])
+            XCTAssertEqual(zhUnit["value"] as? String, fixture.zh)
+            let variations = try XCTUnwrap(en["variations"] as? [String: Any])
+            let plural = try XCTUnwrap(variations["plural"] as? [String: Any])
+            func value(_ kind: String) throws -> String {
+                try XCTUnwrap(((plural[kind] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String)
+            }
+            XCTAssertEqual(String(format: try value("one"), 1), fixture.one)
+            XCTAssertEqual(String(format: try value("other"), 2), fixture.other)
+            XCTAssertTrue(peopleSource.contains("NSString.localizedStringWithFormat(NSLocalizedString(\"\(key)\",comment:\"\")asNSString,\(fixture.argument))asString"))
+            XCTAssertFalse(peopleSource.contains("String(format:NSLocalizedString(\"\(key)\""))
+        }
+        XCTAssertTrue(peopleSource.contains("mentions.isEmpty?NSLocalizedString(\"people.no_mentions\",comment:\"\")"))
+        XCTAssertTrue(peopleSource.contains("ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString(\"people.detail.no_photos\",comment:\"\")"))
+    }
+
     /// Two integer counts cannot share a plural variation in a string catalog.
     /// Keep the approved count-first label style for past-year summaries and
     /// verify the actual formatted lines for a one-entry year and a busy day.
