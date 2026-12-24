@@ -5,12 +5,11 @@ import ImageIO
 // O-2 拆分：标签 chip／图片地址／图片加载器（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
 
-// MARK: - 标签 chip 小工厂（卡片与编辑器共用）
+// MARK: - 日记展示标签 chip 小工厂（卡片、详情、搜索结果）
 
 /// 标签 chip 基础样式：13pt、gray 字色、无底；
-/// 圆角／内边距／标题后缀／动作为参数，按钮类型由调用方给
-/// （卡片 UIButton、编辑器 BearyHit44Button）。
-/// 卡片 28 高内联尺寸与编辑器按下标移除各留自己的。
+/// 圆角／内边距／标题后缀／动作为参数，按钮类型由调用方给。
+/// 仅日记展示带井号，选择器、编辑器等独立入口保持净名。
 enum BearyTagChip {
     static func make(
         tag: String,
@@ -23,7 +22,7 @@ enum BearyTagChip {
     ) -> UIButton {
         let chip = makeButton()
         chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.setTitle(tag + titleSuffix, for: .normal)
+        chip.setTitle(tag.diaryTagDisplayTitle.map { $0 + titleSuffix }, for: .normal)
         // 可见改动 B 组：标签 chip 全站一副长相（surface2 底、灰字、
         // 全圆、统一内边距），调用方传入的圆角/内边距不再各行其是。
         _ = cornerRadius
