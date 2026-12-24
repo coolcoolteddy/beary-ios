@@ -279,7 +279,7 @@ extension BearySearchViewController {
             // 本地 FTS 命中的本人日记（含已公开篇）同样收；
             // 缺失字段（nil）不进私密组；已过期篇不进。
             guard isMineSearchEntry(entry) else { continue }
-            guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
+            guard let entryId = entry.id, entryRowById[entryId] == nil else { continue }
             if let row = makeEntryRow(entry: entry, query: query) {
                 mineRows.append(row)
                 newEntryIds.append(entryId)

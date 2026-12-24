@@ -1148,6 +1148,12 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
                !view.isHidden {
                 rebuildBlurAnimatorFromCurrentProgress()
             }
+            // A close grab suspends cover motion even without travel.
+            // No settle callback follows this already-open early return.
+            // Keep a real in-flight settle frozen until its own completion.
+            if settleAnimator == nil, !view.isHidden {
+                setCoverMotionSuspended(false)
+            }
             return
         }
         // 只有从关到开的真过渡才移读屏焦点；交互关闭不够弹回打开态
@@ -1613,9 +1619,11 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             beginInteractiveClose()
         case .changed:
             updateInteractiveClose(translationX: pan.translation(in: view).x)
-        case .ended, .cancelled, .failed:
+        case .ended:
             updateInteractiveClose(translationX: pan.translation(in: view).x)
             finishInteractiveClose(velocity: pan.velocity(in: view).x)
+        case .cancelled, .failed:
+            cancelInteractiveClose()
         default:
             break
         }
