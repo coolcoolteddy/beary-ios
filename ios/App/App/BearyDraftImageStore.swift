@@ -1,12 +1,66 @@
 import UIKit
 import ImageIO
+import AVFoundation
+import Darwin
 
 // O-2 拆分：图片文件落盘（自 BearyDraftFiles.swift 纯搬移，零行为变化；directory(forAccount:)/fileURL(for:accountId:) 由 fileprivate 放宽为内部可见，供 BearyDraftStore 跨文件调用）
 
 // MARK: - 图片文件落盘
 
+/// Process-local ownership of physical draft media. A lease starts before
+/// bytes enter the shared directory and follows the live editor item. Durable
+/// records separately protect those bytes across process restarts.
+final class BearyDraftMediaLeaseRegistry {
+    final class Lease {
+        private let id: UUID
+        private let registry: BearyDraftMediaLeaseRegistry
+
+        fileprivate init(id: UUID, registry: BearyDraftMediaLeaseRegistry) {
+            self.id = id
+            self.registry = registry
+        }
+
+        deinit { registry.release(id) }
+    }
+
+    private let lock = NSLock()
+    private var owners: [UUID: Set<String>] = [:]
+
+    func acquire(_ names: Set<String>) -> Lease {
+        lock.lock()
+        defer { lock.unlock() }
+        let id = UUID()
+        owners[id] = names
+        return Lease(id: id, registry: self)
+    }
+
+    private func release(_ id: UUID) {
+        lock.lock()
+        defer { lock.unlock() }
+        owners.removeValue(forKey: id)
+    }
+
+    /// Snapshot is only an optimization. Deletion rechecks under this same
+    /// lock so an acquisition after inventory cannot be missed.
+    var referencedNames: Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return owners.values.reduce(into: Set<String>()) { $0.formUnion($1) }
+    }
+
+    @discardableResult
+    func withUnleasedFiles(_ names: Set<String>, _ body: () -> Void) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !owners.values.contains(where: { !$0.isDisjoint(with: names) }) else { return false }
+        body()
+        return true
+    }
+}
+
 enum BearyDraftImageStore {
     static let directoryName = "beary_draft_images"
+    static let mediaLeases = BearyDraftMediaLeaseRegistry()
 
     /// 单桶图片目录恒 beary_draft_images_-1，不认账号；nil 同归本地桶。
     static func directory() -> URL? {
@@ -114,16 +168,17 @@ enum BearyDraftImageStore {
     /// 任一失败返回 nil，调用方按无本地文件降级，不静默谎称已存）。
     /// 文件名同 stem：<uuid>.mp4 与 <uuid>_poster.jpg（与图片对的
     /// <uuid>.jpg / <uuid>_t.jpg 同款派生口径）。
-    static func saveDiaryVideo(data: Data, posterData: Data, forAccount accountId: Int?) -> (videoFile: String, posterFile: String)? {
+    static func saveDiaryVideo(data: Data, posterData: Data, forAccount accountId: Int?) -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease)? {
         let stem = UUID().uuidString
         let videoFile = stem + ".mp4"
         let posterFile = stem + "_poster.jpg"
+        let lease = mediaLeases.acquire([videoFile, posterFile])
         guard let videoURL = fileURL(for: videoFile, accountId: accountId),
               let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
         do {
             try data.writeAtomically(to: videoURL)
             try posterData.writeAtomically(to: posterURL)
-            return (videoFile, posterFile)
+            return (videoFile, posterFile, lease)
         } catch {
             try? FileManager.default.removeItem(at: videoURL)
             try? FileManager.default.removeItem(at: posterURL)
@@ -135,17 +190,18 @@ enum BearyDraftImageStore {
     /// HDR 原样保留）＋首帧封面 JPEG 一起落盘（原子写；任一失败返回 nil，
     /// 调用方按无本地文件降级，不静默谎称已存）。
     /// 文件名同 stem：<uuid>.<mov|mp4> 与 <uuid>_poster.jpg。
-    static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String, forAccount accountId: Int?) -> (videoFile: String, posterFile: String)? {
+    static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String, forAccount accountId: Int?) -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease)? {
         let stem = UUID().uuidString
         let ext = fileExtension.lowercased() == "mp4" ? "mp4" : "mov"
         let videoFile = stem + "." + ext
         let posterFile = stem + "_poster.jpg"
+        let lease = mediaLeases.acquire([videoFile, posterFile])
         guard let videoURL = fileURL(for: videoFile, accountId: accountId),
               let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
         do {
             try FileManager.copyItemReplacing(at: sourceURL, to: videoURL)
             try posterData.writeAtomically(to: posterURL)
-            return (videoFile, posterFile)
+            return (videoFile, posterFile, lease)
         } catch {
             try? FileManager.default.removeItem(at: videoURL)
             try? FileManager.default.removeItem(at: posterURL)
@@ -158,6 +214,108 @@ enum BearyDraftImageStore {
         guard let url = fileURL(for: name, accountId: accountId),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
+    }
+
+    /// Cheap identity check for a validated immutable pair. ctime catches
+    /// overwrites even when an old mtime and the same size are restored.
+    struct VideoFileFingerprint: Equatable {
+        let device: Int64
+        let inode: UInt64
+        let bytes: Int64
+        let modifiedSeconds: Int64
+        let modifiedNanos: Int64
+        let changedSeconds: Int64
+        let changedNanos: Int64
+
+        static func read(_ url: URL) -> Self? {
+            var metadata = stat()
+            guard url.path.withCString({ Darwin.lstat($0, &metadata) }) == 0,
+                  metadata.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+                  metadata.st_size > 0 else { return nil }
+            return Self(device: Int64(metadata.st_dev), inode: UInt64(metadata.st_ino),
+                bytes: Int64(metadata.st_size), modifiedSeconds: Int64(metadata.st_mtimespec.tv_sec),
+                modifiedNanos: Int64(metadata.st_mtimespec.tv_nsec), changedSeconds: Int64(metadata.st_ctimespec.tv_sec),
+                changedNanos: Int64(metadata.st_ctimespec.tv_nsec))
+        }
+    }
+
+    struct VideoPairTicket: Equatable {
+        let videoURL: URL
+        let posterURL: URL
+        let duration: Int
+        let video: VideoFileFingerprint
+        let poster: VideoFileFingerprint
+
+        func isCurrent() -> Bool {
+            VideoFileFingerprint.read(videoURL) == video && VideoFileFingerprint.read(posterURL) == poster
+        }
+    }
+
+    private static func localPairTicket(_ video: BearyDraftVideoItem, accountId: Int?) -> VideoPairTicket? {
+        guard let duration = video.duration, duration >= 0, let name = video.localFile,
+              let poster = video.posterFile,
+              let url = diaryVideoFileURL(for: name, accountId: accountId),
+              let posterURL = diaryVideoFileURL(for: poster, accountId: accountId),
+              let videoFingerprint = VideoFileFingerprint.read(url),
+              let posterFingerprint = VideoFileFingerprint.read(posterURL) else { return nil }
+        return VideoPairTicket(videoURL: url, posterURL: posterURL, duration: duration,
+            video: videoFingerprint, poster: posterFingerprint)
+    }
+
+    /// Actual media validation is a background operation. The ticket is
+    /// minted only if the exact two files remain unchanged across validation.
+    static func validatedVideoIntent(_ video: BearyDraftVideoItem?, accountId: Int?)
+        -> (intent: BearyDraftVideoRecovery.Intent, ticket: VideoPairTicket?) {
+        guard let video else { return (.none, nil) }
+        if video.localFile == nil && video.posterFile == nil {
+            return (BearyDraftVideoRecovery.intent(video, hasLocalVideo: false, hasLocalPoster: false), nil)
+        }
+        guard let ticket = localPairTicket(video, accountId: accountId),
+              validVideoPair(videoURL: ticket.videoURL, posterURL: ticket.posterURL, expectedDuration: ticket.duration),
+              ticket.isCurrent() else { return (.unresolved, nil) }
+        return (BearyDraftVideoRecovery.intent(video, hasLocalVideo: true, hasLocalPoster: true), ticket)
+    }
+
+    static func videoIntent(_ video: BearyDraftVideoItem?, accountId: Int?) -> BearyDraftVideoRecovery.Intent {
+        validatedVideoIntent(video, accountId: accountId).intent
+    }
+
+    /// Main-thread presentation/publish gate: no AVAsset load, no decoding.
+    static func ticketVideoIntent(_ video: BearyDraftVideoItem?, accountId: Int?,
+                                  ticket: VideoPairTicket?) -> BearyDraftVideoRecovery.Intent {
+        guard let video else { return .none }
+        if video.localFile == nil && video.posterFile == nil {
+            return BearyDraftVideoRecovery.intent(video, hasLocalVideo: false, hasLocalPoster: false)
+        }
+        guard let ticket, localPairTicket(video, accountId: accountId) == ticket else { return .unresolved }
+        return BearyDraftVideoRecovery.intent(video, hasLocalVideo: true, hasLocalPoster: true)
+    }
+
+    static func validVideoPair(videoURL: URL, posterURL: URL, expectedDuration: Int? = nil) -> Bool {
+        guard ["mov", "mp4"].contains(videoURL.pathExtension.lowercased()),
+              posterURL.lastPathComponent == videoURL.deletingPathExtension().lastPathComponent + "_poster.jpg"
+        else { return false }
+        for url in [videoURL, posterURL] {
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  (values.fileSize ?? 0) > 0 else { return false }
+        }
+        let asset = AVURLAsset(url: videoURL)
+        let seconds = CMTimeGetSeconds(asset.duration)
+        guard seconds.isFinite, seconds > 0 else { return false }
+        if let expectedDuration {
+            // Durations are saved rounded to seconds. Permit minor encoding
+            // drift, but do not certify a missing/zeroed historical duration.
+            if expectedDuration < 0 || abs(seconds - Double(expectedDuration)) > 1
+                || (expectedDuration == 0 && seconds >= 0.55) { return false }
+        }
+        guard !asset.tracks(withMediaType: .video).isEmpty,
+              let source = CGImageSourceCreateWithURL(posterURL as CFURL, nil),
+              let sourceType = CGImageSourceGetType(source), sourceType as String == "public.jpeg",
+              CGImageSourceCreateThumbnailAtIndex(source, 0,
+                  [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                   kCGImageSourceThumbnailMaxPixelSize: 32] as CFDictionary) != nil else { return false }
+        return true
     }
 
     /// 读回落盘的视频日记 mp4（空文件按缺失计，调用方按“视频已丢”处理）。
@@ -180,6 +338,22 @@ enum BearyDraftImageStore {
         }
         if let posterFile = posterFile {
             delete(posterFile, accountId: accountId)
+        }
+    }
+
+    /// Successful publish/discard is not ownership proof for the shared
+    /// directory. Another durable draft/checkpoint or live editor may still
+    /// own the same video. Leave any referenced pair to the later sweep.
+    static func deleteDiaryVideoIfUnreferencedAsync(_ names: [String], accountId: Int?) {
+        let candidates = Set(names)
+        guard !candidates.isEmpty else { return }
+        BearyDraftStore.ioQueue.async {
+            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: accountId) { referenced in
+                guard referenced.isDisjoint(with: candidates) else { return }
+                mediaLeases.withUnleasedFiles(candidates) {
+                    for name in candidates { delete(name, accountId: accountId) }
+                }
+            }
         }
     }
 
@@ -360,18 +534,23 @@ enum BearyDraftImageStore {
     /// ioQueue 内执行：核对引用后删原图＋缩略图对。只供 ioQueue 任务调，
     /// 调用方不得在主线程同步调（会读盘＋删文件，堵退场）。
     /// 第 11 轮审计 02：引用并集 = 全部普通草稿 + 全部编辑检查点（同账号，
-    /// 见 referencedLocalFiles）；草稿库读失败或任一检查点读失败时本轮
+    /// 见 withStrictReferencedLocalFiles）；草稿库读失败或任一检查点读失败时本轮
     /// 不删（宁留残留文件，不误删检查点图片——残留由下次清理回收）。
     private static func deletePairsIfUnreferenced(_ names: [String], accountId: Int?, excludingDraftId: String?) {
-        guard case .success(let drafts) = BearyDraftStore.loadAllResult(forAccount: accountId),
-              let referenced = BearyDraftStore.referencedLocalFiles(drafts: drafts, forAccount: accountId, excludingDraftId: excludingDraftId) else { return }
-        for name in names where !referenced.contains(name) {
-            deletePair(fullName: name, accountId: accountId)
+        // Never exclude the last durable version before its replacement is
+        // written. Remaining bytes are swept after the new reference commits.
+        _ = excludingDraftId
+        BearyDraftStore.withStrictReferencedLocalFiles(forAccount: accountId) { referenced in
+            for name in names where !referenced.contains(name) {
+                let pair = Set([name, thumbFileName(for: name), videoFileName(for: name), originalFileName(for: name)])
+                guard referenced.isDisjoint(with: pair) else { continue }
+                mediaLeases.withUnleasedFiles(pair) { deletePair(fullName: name, accountId: accountId) }
+            }
         }
     }
 
     /// 清理无主文件：只保留给定引用的原图与缩略图（调用方须传入全部草稿＋
-    /// 全部编辑检查点的引用并集，见 referencedLocalFiles；只传当前篇会误删
+    /// 全部编辑检查点的引用并集，见 withStrictReferencedLocalFiles；只传当前篇会误删
     /// 其他篇与检查点的图片，见编辑器 restoreDraft）。
     /// 第九轮 07：刚落盘的新图可能在草稿写库之前（图片准备走独立队列，落盘与
     /// 写库之间有窗口），引用集合里还没有它；保护期内的文件一律不删——孤文件
@@ -384,6 +563,15 @@ enum BearyDraftImageStore {
     /// 捕获账号版清理无主文件：只清指定账号目录内的无主文件，不碰其他账号目录。
     static func sweep(keeping referencedFullNames: Set<String>, accountId: Int?) {
         guard let dir = directory(forAccount: accountId) else { return }
+        let currentRefs = referencedFullNames.union(mediaLeases.referencedNames)
+        for name in sweepCandidates(in: dir, keeping: currentRefs) {
+            mediaLeases.withUnleasedFiles([name]) { delete(name, accountId: accountId) }
+        }
+    }
+
+    /// Pure sweep decision over a caller-provided directory; production and
+    /// synthetic fixtures share the same grace-period/reference policy.
+    static func sweepCandidates(in dir: URL, keeping referencedFullNames: Set<String>) -> [String] {
         var keep = Set<String>()
         for name in referencedFullNames {
             keep.insert(name)
@@ -393,8 +581,9 @@ enum BearyDraftImageStore {
             // 原图 .orig 与静图同留（只留静图会误删待确认的原图）。
             keep.insert(originalFileName(for: name))
         }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
         let now = Date()
+        var candidates: [String] = []
         for name in names {
             if !keep.contains(name) {
                 // 读属性失败时也跳过（不删），下轮再清。
@@ -402,9 +591,10 @@ enum BearyDraftImageStore {
                 if now.timeIntervalSince(modified) < sweepGracePeriod {
                     continue
                 }
-                delete(name, accountId: accountId)
+                candidates.append(name)
             }
         }
+        return candidates
     }
 
     /// 审计 A 批：一次性幂等 sweep，清除存量旧图的 isExcludedFromBackup 属性。

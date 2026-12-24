@@ -26,10 +26,8 @@ extension BearyComposerViewController {
         if uploadedImageKeys() != (entry.images ?? []) { return true }
         if imageItems.contains(where: { $0.key == nil && $0.localFile != nil }) { return true }
         if uploadedLiveVideos() != (entry.liveVideos ?? [:]) { return true }
-        // 视频：已上传 key 与原篇 video_key 比对；上传中／失败／未上传的
-        // 视频行本身即改动（保存门已拦住上传中态，这里只判脏）。
-        if uploadedVideo()?.key != entry.videoKey { return true }
-        if videoItem != nil && uploadedVideo() == nil { return true }
+        if BearyEditVideoIntent.classify(makeDraftVideoSnapshot(),
+            removed: editVideoRemoved, originalKey: entry.videoKey) != .unchanged { return true }
         if BearyEditCheckpointTagIdentity.differs(selectedTags, original: originalTags) { return true }
         // 引用：按 id 比（补审 2 占位 id 即原 id，没动过不判
         // 脏；用户清掉／换篇才算改动，后台补拉在途不影响）。
@@ -85,6 +83,8 @@ extension BearyComposerViewController {
             mentionedUserId: editingEntry?.mentionedUserId,
             mentionCleared: false,
             diaryDate: selectedDiaryDate,
+            video: makeDraftVideoSnapshot(),
+            videoRemoved: editVideoRemoved && videoItem == nil,
             voice: voiceItem.map {
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
                                     fileExtension: $0.fileExtension)
@@ -128,7 +128,9 @@ extension BearyComposerViewController {
             completion?(true)
             return
         }
+        let videoLease = videoItem?.draftMediaLease
         BearyDraftStore.ioQueue.async {
+            defer { withExtendedLifetime(videoLease) {} }
             let ok = BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
             DispatchQueue.main.async {
                 completion?(ok)
@@ -188,6 +190,8 @@ extension BearyComposerViewController {
         if checkpoint.content != (entry.content ?? "") { return true }
         if (checkpoint.title ?? "") != (entry.title ?? "") { return true }
         if BearyEditCheckpointTagIdentity.differs(checkpoint.tags, original: originalTags) { return true }
+        if BearyEditVideoIntent.classify(checkpoint.video,
+            removed: checkpoint.videoRemoved, originalKey: entry.videoKey) != .unchanged { return true }
         if checkpoint.weather != entry.weather { return true }
         if checkpoint.temperature != entry.temperatureC { return true }
         let checkpointLocation = DiaryLocation(name: checkpoint.locationName, district: checkpoint.locationDistrict, latitude: checkpoint.locationLatitude, longitude: checkpoint.locationLongitude, country: checkpoint.locationCountry, region: checkpoint.locationRegion, city: checkpoint.locationCity, street: checkpoint.locationStreet)
@@ -302,6 +306,16 @@ extension BearyComposerViewController {
             } else if let quoteId = checkpoint.quoteId {
                 restoreCheckpointQuote(quoteId: quoteId)
             }
+        }
+        if let video = checkpoint.video {
+            if BearyEditVideoIntent.classify(video, removed: false, originalKey: editingEntry?.videoKey) != .unchanged {
+                editVideoRemoved = false
+                restoreVideoItem(from: video, accountId: checkpoint.accountId)
+            }
+        } else if checkpoint.videoRemoved == true {
+            editVideoRemoved = true
+            if let old = videoItem { cancelVideoUpload(for: old, abortServerSession: true) }
+            setVideoItem(nil)
         }
         if checkpoint.voiceRemoved {
             editVoiceRemoved = true
@@ -705,13 +719,16 @@ extension BearyComposerViewController {
         // （uploading）时拦截不发，须等准备落盘闲置再保存／
         // 发布；预上传已停，闲置态 uploading/failed 均为
         // false 不误拦。只留本机篇不拦（本地文件在）。
-        if !isLocalPublishMediaExempt, hasVideoUploading() {
+        if hasVideoUploading() {
             showToast(message: NSLocalizedString("composer.video.uploading_block_publish", comment: ""))
             return
         }
         // 只留本机／编辑态不拦：失败的只是旧预上传，本地
         // 视频文件仍在，保存走本地组装（文件真丢组装失败保留）。
-        if !isLocalPublishMediaExempt, !isEditMode, hasFailedVideo() {
+        if (isEditMode && currentEditVideoIntent() == .unresolved)
+            || (!isEditMode && currentVideoIntent() == .unresolved) {
+            if let item = videoItem { markVideoFailed(item) }
+            updatePublishState()
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
         }
@@ -868,16 +885,19 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
             return
         }
+        let scope = beginVideoPickScope()
         BearyVideoDiary.compressVideo(sourceURL: sourceURL) { [weak self] result in
-            guard let self = self else { return }
+            guard let self = self, self.acceptsVideoPick(scope), self.videoItem === item else {
+                if case .success(let compressed) = result {
+                    try? FileManager.default.removeItem(at: compressed.fileURL)
+                }
+                return
+            }
             switch result {
             case .failure(let error):
                 self.showToast(message: self.videoErrorMessage(error))
             case .success(let compressed):
-                guard self.videoItem === item else { return }
-                self.cancelVideoUpload(for: item, abortServerSession: true)
-                BearyDraftImageStore.deleteDiaryVideo(videoFile: item.localFile, posterFile: item.posterFile, accountId: self.composerOriginAccountId ?? BearyDraftStore.currentAccountId)
-                self.finishPickedVideo(compressed: compressed)
+                self.finishPickedVideo(compressed: compressed, scope: scope, replacing: item)
             }
         }
     }
@@ -917,8 +937,12 @@ extension BearyComposerViewController {
                 self.showAlert(message: NSLocalizedString("composer.draft.save_failed_not_published", comment: ""))
                 return
             }
-            if self.editorEditVersion != snapshotVersion, attempt < 3,
-               let fresh = self.makePublishSnapshot(trimmed: self.trimmedContent()) {
+            if self.editorEditVersion != snapshotVersion {
+                guard attempt < 3, let fresh = self.makePublishSnapshot(trimmed: self.trimmedContent()) else {
+                    self.unfreezePublish(for: generation)
+                    self.updatePublishState()
+                    return
+                }
                 self.persistPublishSnapshot(snapshot: fresh, generation: generation, snapshotVersion: self.editorEditVersion, attempt: attempt + 1, proceedAfterPersist: proceedAfterPersist)
                 return
             }
@@ -1071,7 +1095,18 @@ extension BearyComposerViewController {
     /// transport 上传失败不丢内容——照常本地落盘待同步，
     /// 下一轮同步再推（WebDAV 推阶段补传媒体、iCloud 推
     /// 阶段挂 asset、LAN 对端按需取）。
+    func currentEditVideoIntent() -> BearyEditVideoIntent {
+        let intent = BearyEditVideoIntent.classify(makeDraftVideoSnapshot(),
+            removed: editVideoRemoved, originalKey: editingEntry?.videoKey)
+        if intent == .replacement, currentVideoIntent() == .unresolved { return .unresolved }
+        return intent
+    }
+
     func performUpdate(trimmed: String) {
+        guard currentEditVideoIntent() != .unresolved else {
+            showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
+            return
+        }
         guard let entryId = editingEntry?.id, !entryId.isEmpty else {
             showAlert(message: NSLocalizedString("composer.entry_to_edit_not_found", comment: ""))
             return
@@ -1269,17 +1304,30 @@ extension BearyComposerViewController {
         var dims = updated.imgDims ?? [:]
         for (key, value) in assembled.imgDims { dims[key] = value }
         updated.imgDims = dims.filter { assembled.images.contains($0.key) }
-        // 视频终态：无视频项即清掉原视频（移除）；有项按组装
-        // 结果重指（新视频哈希引用／原视频 key 原样）。
-        updated.videoKey = assembled.videoKey
-        updated.videoPosterKey = assembled.videoPosterKey
-        updated.videoDuration = assembled.videoDuration
-        if assembled.videoKey != editingEntry?.videoKey {
-            // 视频已换／已移除：旧签名链接作废，不留给新 key。
+        switch assembled.videoIntent {
+        case .unchanged:
+            break // Keep legacy metadata even when refill is incomplete.
+        case .removed:
+            updated.videoKey = nil
+            updated.videoPosterKey = nil
+            updated.videoDuration = nil
             updated.videoUrl = nil
-        }
-        if assembled.videoPosterKey != editingEntry?.videoPosterKey {
             updated.videoPosterUrl = nil
+        case .replacement:
+            guard let key = assembled.videoKey?.nonBlank,
+                  let poster = assembled.videoPosterKey?.nonBlank,
+                  let duration = assembled.videoDuration else {
+                failEditSave()
+                return
+            }
+            if key != updated.videoKey { updated.videoUrl = nil }
+            if poster != updated.videoPosterKey { updated.videoPosterUrl = nil }
+            updated.videoKey = key
+            updated.videoPosterKey = poster
+            updated.videoDuration = duration
+        case .unresolved:
+            failEditSave()
+            return
         }
         // 语音终态（本地化批4支16）：有语音项即音频字节进媒体
         // 缓存、voiceKey 哈希引用随条目同步；无项（移除／本无）
@@ -1442,6 +1490,7 @@ extension BearyComposerViewController {
         var videoKey: String?
         var videoPosterKey: String?
         var videoDuration: Int?
+        var videoIntent: BearyEditVideoIntent
         var uploads: [EditMediaUpload]
     }
 
@@ -1470,6 +1519,7 @@ extension BearyComposerViewController {
         }
         var images: [Image]
         var video: Video?
+        var videoIntent: BearyEditVideoIntent
     }
 
     func makeEditMediaSnapshot() -> EditMediaSnapshot {
@@ -1496,7 +1546,7 @@ extension BearyComposerViewController {
                 height: item.height,
                 mimeType: item.mimeType)
         }
-        return EditMediaSnapshot(images: images, video: video)
+        return EditMediaSnapshot(images: images, video: video, videoIntent: currentEditVideoIntent())
     }
 
     /// 本地组装（后台队列）：新图／新实况／新视频本地文件流
@@ -1508,6 +1558,7 @@ extension BearyComposerViewController {
     /// 整单失败，调用方保留编辑器与检查点，不写缺件条目、
     /// 不静默丢图。内联 GIF key 照常附在末尾。
     static func assembleEditMedia(snapshot: EditMediaSnapshot, gifKeys: [String], accountId: Int?, includePendingMedia: Bool) -> EditMediaAssembly? {
+        guard snapshot.videoIntent != .unresolved else { return nil }
         var images: [String] = []
         var liveVideos: [String: String] = [:]
         var imgDims: [String: [Int]] = [:]
@@ -1619,15 +1670,20 @@ extension BearyComposerViewController {
             seen.insert(key)
             images.append(key)
         }
-        // 视频终态：无项即清；新视频本地文件进缓存按哈希
+        // 视频组装：无项不产生引用；提交处区分显式移除与未回填。新视频本地文件进缓存按哈希
         // 引用、封面同款，缺任一整单失败；已有 key 原样，
         // pending 哈希视频一并收集上传。
         var videoKey: String?
         var videoPosterKey: String?
         var videoDuration: Int?
-        if let video = snapshot.video {
+        if snapshot.videoIntent == .replacement, let video = snapshot.video {
+            let intent = BearyDraftImageStore.videoIntent(BearyDraftVideoItem(
+                localFile: video.localFile, serverKey: video.serverKey,
+                posterKey: video.posterKey, posterFile: video.posterFile, duration: video.duration),
+                accountId: accountId)
+            guard intent != .unresolved, intent != .none else { return nil }
             videoDuration = video.duration
-            if let serverKey = video.serverKey, !serverKey.isEmpty {
+            if case .uploadedReference(let serverKey, _, _) = intent {
                 videoKey = serverKey
                 videoPosterKey = video.posterKey
                 if includePendingMedia, BearyCloudKitSync.isContentHash(serverKey),
@@ -1672,6 +1728,21 @@ extension BearyComposerViewController {
             }
             guard let videoKey = videoKey, !videoKey.isEmpty else { return nil }
         }
+        if snapshot.videoIntent == .unchanged, includePendingMedia, let video = snapshot.video,
+           let serverKey = video.serverKey, BearyCloudKitSync.isContentHash(serverKey),
+           let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: serverKey),
+           let size = fileSize(of: fileURL), size > 0,
+           let posterKey = video.posterKey,
+           let posterData = BearyCloudKitSync.localMediaData(forKey: posterKey) {
+            // Keep opportunistic upload of intact pending original video,
+            // without making its current availability a condition of text edits.
+            uploads.append(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4",
+                duration: video.duration, width: video.width, height: video.height,
+                fileSize: Int(size), posterData: posterData))
+        }
+        if snapshot.videoIntent == .replacement {
+            guard videoKey?.nonBlank != nil, videoPosterKey?.nonBlank != nil, videoDuration != nil else { return nil }
+        }
         // 哈希引用须已有校验通过的持久副本（旧 Caches 副本同步
         // 迁入再判）：编辑保存后草稿原文件会被清，字节只在
         // Caches 即原图真丢；缺一整单失败保留编辑器与检查点。
@@ -1698,7 +1769,7 @@ extension BearyComposerViewController {
         return EditMediaAssembly(
             images: images, liveVideos: liveVideos, imgDims: imgDims,
             videoKey: videoKey, videoPosterKey: videoPosterKey,
-            videoDuration: videoDuration, uploads: uploads)
+            videoDuration: videoDuration, videoIntent: snapshot.videoIntent, uploads: uploads)
     }
 
     private static func fileSize(of url: URL) -> Int64? {
