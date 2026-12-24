@@ -32,6 +32,37 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testPeoplePrivacyFenceRevokesWithoutRevisionMarkerWrite() throws {
+        let day = "2025-01-01"
+        let source = BearySyncTestHelpers.makeEntry(id: "synthetic-visible", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [source]))
+        let marker = try XCTUnwrap(BearyEntrySyncStore.revisionMarkerURL(accountId: testAccountId))
+        let future = try JSONSerialization.data(withJSONObject: ["schemaVersion": BearyStoreSchema.currentVersion + 1])
+        try future.write(to: marker)
+        let oldRevision = BearyEntrySyncStore.archiveRevision(accountId: testAccountId)
+        let oldProof = BearyPeoplePublicationFence.shared.current()
+        var protected = source
+        protected.faceLocked = 1
+        protected.updatedAt = 1735689601000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [protected]))
+        XCTAssertEqual(try Data(contentsOf: marker), future)
+        XCTAssertEqual(BearyEntrySyncStore.archiveRevision(accountId: testAccountId), oldRevision)
+        XCTAssertNotEqual(BearyPeoplePublicationFence.shared.current(), oldProof)
+    }
+
+    func testPeoplePrivacyFenceRevokesOnTrashPageAndDirectoryPurgeWithoutSyncSequenceChange() {
+        let oldProof = BearyPeoplePublicationFence.shared.current()
+        let sequence = BearyTrashSyncStore.currentWriteSequence()
+        let item = BearySyncTestHelpers.makeTrashItem(id: "synthetic-trash", deletedAtMs: 1735689700000)
+        XCTAssertTrue(BearyTrashSyncStore.mergeTrashPage(accountId: testAccountId, items: [item]))
+        XCTAssertEqual(BearyTrashSyncStore.currentWriteSequence(), sequence)
+        let pageProof = BearyPeoplePublicationFence.shared.current()
+        XCTAssertNotEqual(pageProof, oldProof)
+        BearyTrashSyncStore.purgeAccount(accountId: testAccountId)
+        XCTAssertNotEqual(BearyPeoplePublicationFence.shared.current(), pageProof)
+        XCTAssertEqual(BearyTrashSyncStore.currentWriteSequence(), sequence)
+    }
+
     // MARK: - 日文件写盘
 
     func testSaveDayRoundTripReturnsTrue() {

@@ -451,3 +451,75 @@ struct VerifyResponse: BearyOKEnvelope {
     var error: String?
     var message: String?
 }
+
+/// People faces are derived, never authorization to expose a diary.
+struct BearyFacePhotoRef: Codable, Hashable {
+    var entryId: String
+    var imageKey: String
+}
+
+struct BearyFaceGroup: Codable {
+    var id: String
+    var personId: String?
+    var photos: [BearyFacePhotoRef]
+    var featureData: Data?
+    var ignored: Bool
+    /// Exact source of the stored feature. Legacy groups without this
+    /// proof retain their photos/names but must not participate in matching.
+    var featureSource: BearyFacePhotoRef? = nil
+}
+
+enum BearyPeopleExposurePolicy {
+    /// Raw primary rows may contain duplicate IDs after a date move.
+    /// A tie is not proof of current visibility; omit that ambiguous ID.
+    static func visibleEntries(_ raw: [Entry], blockedIds: Set<String> = []) -> [Entry] {
+        let byId = Dictionary(grouping: raw.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
+        return byId.compactMap { id, rows -> Entry? in
+            guard !blockedIds.contains(id), let latest = rows.max(by: { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }),
+                  rows.filter({ ($0.updatedAt ?? 0) == (latest.updatedAt ?? 0) }).count == 1,
+                  latest.isContentExposable else { return nil }
+            return latest
+        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    static func allowedRefs(entries: [Entry]) -> Set<BearyFacePhotoRef> {
+        Set(entries.filter { $0.isContentExposable && $0.id?.isEmpty == false }.flatMap { entry in
+            (entry.images ?? []).filter { !$0.isEmpty }.map {
+                BearyFacePhotoRef(entryId: entry.id ?? "", imageKey: $0)
+            }
+        })
+    }
+
+    static func hasAuthorizedFeatureSource(_ group: BearyFaceGroup, allowed: Set<BearyFacePhotoRef>) -> Bool {
+        guard group.featureData != nil, let source = group.featureSource else { return false }
+        return group.photos.contains(source) && allowed.contains(source)
+    }
+
+    static func canMatchFeature(_ group: BearyFaceGroup, allowed: Set<BearyFacePhotoRef>) -> Bool {
+        hasAuthorizedFeatureSource(group, allowed: allowed)
+            && !group.photos.isEmpty && group.photos.allSatisfy { allowed.contains($0) }
+    }
+
+    static func splitGroup(_ group: BearyFaceGroup, photo: BearyFacePhotoRef, id: String) -> BearyFaceGroup {
+        // Only the exact source may retain that feature after splitting.
+        let exact = group.featureSource == photo && group.featureData != nil
+        return BearyFaceGroup(id: id, personId: group.personId, photos: [photo],
+                              featureData: exact ? group.featureData : nil, ignored: group.ignored,
+                              featureSource: exact ? photo : nil)
+    }
+
+    static func visibleGroups(_ raw: [BearyFaceGroup], allowed: Set<BearyFacePhotoRef>) -> [BearyFaceGroup] {
+        raw.compactMap { group in
+            var current = group
+            current.photos = group.photos.filter { allowed.contains($0) }
+            guard !current.photos.isEmpty else { return nil }
+            // Old group feature provenance is not tracked. Never use a
+            // feature if any of its original references are unauthorized.
+            if current.photos.count != group.photos.count || !canMatchFeature(group, allowed: allowed) {
+                current.featureData = nil
+                current.featureSource = nil
+            }
+            return current
+        }
+    }
+}

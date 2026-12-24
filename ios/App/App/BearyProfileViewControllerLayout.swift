@@ -201,12 +201,17 @@ extension BearyProfileViewController {
         // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
         // 点进人物列表；地图行在其后。签名未变复用同一视图：整层重建
         // 频繁时新建整卡按钮会取消进行中的点按（点不进去）。
-        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(BearyPeopleStore.groups().filter { $0.personId == nil && !$0.ignored }.count)|\(modulesCorpus.count)"
+        let peopleExposure = BearyPeopleStore.currentExposure()
+        if peopleExposure == nil { BearyPeopleStore.requestExposure() }
+        let peopleGroups = BearyPeopleStore.visibleGroups(in: peopleExposure)
+        let peopleEntries = peopleExposure?.entries ?? []
+        let scope = peopleExposure?.scope
+        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
         let peopleView: UIView
         if let cached = cachedPeopleModuleView, cachedPeopleModuleSignature == peopleSignature {
             peopleView = cached
         } else {
-            peopleView = BearyPeopleModule.make(entries: modulesCorpus, width: footerWidth) { [weak self] in
+            peopleView = BearyPeopleModule.make(entries: peopleEntries, groups: peopleGroups, width: footerWidth) { [weak self] in
                 guard let self = self else { return }
                 let list = BearyPeopleListViewController()
                 let nav = UINavigationController(rootViewController: list)
