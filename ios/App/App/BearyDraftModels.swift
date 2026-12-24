@@ -70,6 +70,39 @@ struct BearySong: Codable, Equatable {
     var appleMusicURL: String?
 }
 
+/// In-memory control intent only. A pending preview may be stopped; this does
+/// not claim that audio has started. Old end/failure events cannot clear a newer request.
+struct BearySongPlaybackState {
+    enum Action: Equatable { case play, pause, openExternal, unavailable }
+
+    struct Request: Equatable {
+        let songID: String
+        let id: UUID
+    }
+
+    private(set) var active: Request?
+
+    func action(for song: BearySong) -> Action {
+        if active?.songID == song.id { return .pause }
+        if let raw = song.previewURL, URL(string: raw) != nil { return .play }
+        if let raw = song.appleMusicURL, URL(string: raw) != nil { return .openExternal }
+        return .unavailable
+    }
+
+    mutating func begin(songID: String) -> Request {
+        let request = Request(songID: songID, id: UUID())
+        active = request
+        return request
+    }
+
+    @discardableResult
+    mutating func finish(_ request: Request) -> Bool {
+        guard active == request else { return false }
+        active = nil
+        return true
+    }
+}
+
 /// 本机草稿歌曲 sidecar：按草稿身份存，不进草稿的跨端 payload。
 /// 旧全局 pending 无可证实的归属，不自动绑定或删除。
 enum BearyDraftSongStore {

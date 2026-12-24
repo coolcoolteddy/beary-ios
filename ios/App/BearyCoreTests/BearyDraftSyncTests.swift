@@ -8,6 +8,35 @@ import CloudKit
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
 
+    func testSongPlaybackActionAndLateTerminalRequests() {
+        let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
+                          previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)
+        let b = BearySong(id: "b", title: "B", artist: "Example", artworkURL: nil,
+                          previewURL: "https://example.invalid/preview-b", appleMusicURL: nil)
+        let external = BearySong(id: "c", title: "C", artist: "Example", artworkURL: nil,
+                                 previewURL: nil, appleMusicURL: "https://example.invalid/external")
+        let unavailable = BearySong(id: "d", title: "D", artist: "Example", artworkURL: nil,
+                                    previewURL: nil, appleMusicURL: nil)
+        var state = BearySongPlaybackState()
+        XCTAssertEqual(state.action(for: a), .play)
+        XCTAssertEqual(state.action(for: external), .openExternal)
+        XCTAssertEqual(state.action(for: unavailable), .unavailable)
+        let first = state.begin(songID: a.id)
+        XCTAssertEqual(state.action(for: a), .pause)
+        XCTAssertEqual(state.action(for: b), .play)
+        XCTAssertEqual(state.action(for: external), .openExternal)
+        let second = state.begin(songID: b.id)
+        XCTAssertFalse(state.finish(first))
+        XCTAssertEqual(state.action(for: b), .pause)
+        let third = state.begin(songID: a.id)
+        XCTAssertFalse(state.finish(first)) // same song, but an older request
+        XCTAssertFalse(state.finish(second))
+        XCTAssertEqual(state.action(for: a), .pause)
+        XCTAssertTrue(state.finish(third)) // either current end, failure, or stop
+        XCTAssertFalse(state.finish(third))
+        XCTAssertEqual(state.action(for: a), .play)
+    }
+
     func testEditorDocumentGenerationRejectsLateWorkEvenWhenReopeningSameDraft() {
         var identity = BearyDraftDocumentIdentity()
         let initial = identity.generation
