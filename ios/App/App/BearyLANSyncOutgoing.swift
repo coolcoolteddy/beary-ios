@@ -17,7 +17,7 @@ extension BearyLANSync {
     /// NWBrowser does not surface TXT records).
     func connect(to endpoint: NWEndpoint) {
         Self.queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isLifecycleActive else { return }
             self.lock.lock()
             guard self.currentConnection == nil else {
                 self.lock.unlock()
@@ -38,6 +38,10 @@ extension BearyLANSync {
         peerDeviceId: String,
         completion: @escaping (Result<BearyLANConnection, APIError>) -> Void
     ) {
+        guard isLifecycleActive else {
+            completion(.failure(.network(URLError(.cancelled))))
+            return
+        }
         let parameters = Self.tlsParameters(
             psk: psk, identity: Data(pairingManager.localPeerID.utf8),
             includePeerToPeer: peerToPeerEnabled
@@ -47,7 +51,7 @@ extension BearyLANSync {
     }
 
     func tryPSKs(_ paired: [BearyLANPairedDevice], endpoint: NWEndpoint, index: Int) {
-        guard index < paired.count else { return }
+        guard isLifecycleActive, index < paired.count else { return }
         guard let psk = paired[index].pskData else {
             tryPSKs(paired, endpoint: endpoint, index: index + 1)
             return
@@ -69,6 +73,11 @@ extension BearyLANSync {
         expectedPeerDeviceId: String,
         completion: @escaping (Result<BearyLANConnection, APIError>) -> Void
     ) {
+        guard isLifecycleActive else {
+            nwConnection.cancel()
+            completion(.failure(.network(URLError(.cancelled))))
+            return
+        }
         let connection = BearyLANConnection(nwConnection: nwConnection, isServer: false)
         lock.lock()
         pendingOutgoing[ObjectIdentifier(connection)] = connection
@@ -96,6 +105,11 @@ extension BearyLANSync {
                 ]
             )
             connection.request(hello) { result in
+                guard self.isLifecycleActive else {
+                    connection.close()
+                    completeOnce(.failure(.network(URLError(.cancelled))))
+                    return
+                }
                 switch result {
                 case .success(let reply):
                     // The reply's accountId is not checked (single bucket:
@@ -152,6 +166,7 @@ extension BearyLANSync {
     }
 
     func adoptConnection(_ connection: BearyLANConnection, peerDeviceId: String, peerDeviceName: String?) {
+        guard isLifecycleActive else { connection.close(); return }
         lock.lock()
         currentConnection = connection
         let peer = PeerInfo(

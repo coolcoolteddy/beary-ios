@@ -42,7 +42,8 @@ final class BearyLANSyncSession: BearyLANSyncSessioning {
         if self.accountId != accountId || sync == nil {
             let fresh = BearyLANSync(
                 accountId: accountId,
-                peerServer: BearyLANLocalStoreServer(accountId: accountId)
+                peerServer: BearyLANLocalStoreServer(accountId: accountId),
+                requiresEnabledPreference: true
             )
             fresh.onAvailabilityChanged = { [weak self] available in
                 self?.onAvailabilityChanged?(available)
@@ -61,7 +62,10 @@ final class BearyLANSyncSession: BearyLANSyncSessioning {
     }
 
     func stop() {
-        sync?.stop()
+        let old = sync
+        sync = nil
+        accountId = nil
+        old?.stop()
     }
 }
 

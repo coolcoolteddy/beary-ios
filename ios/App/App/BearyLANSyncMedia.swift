@@ -218,16 +218,23 @@ extension BearyLANSync {
     func sendRequestSync(
         connection: BearyLANConnection, op: String, payload: [String: Any]
     ) -> Result<BearyLANMessage, APIError> {
+        guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
         let semaphore = DispatchSemaphore(value: 0)
         var result: Result<BearyLANMessage, APIError>?
         let message = BearyLANMessage(
             id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
         )
-        connection.request(message) { outcome in
-            result = outcome
-            semaphore.signal()
-        }
+        let submitted = transportLifetime.performIfActive {
+            guard isLifecycleActive, liveConnection() === connection else { return false }
+            connection.request(message) { outcome in
+                result = outcome
+                semaphore.signal()
+            }
+            return true
+        } ?? false
+        guard submitted else { return .failure(.cancelled) }
         _ = semaphore.wait(timeout: .now() + BearyLANConstants.partTimeoutSeconds)
+        guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
         return result ?? .failure(.network(URLError(.timedOut)))
     }
 
@@ -235,17 +242,24 @@ extension BearyLANSync {
     func sendPartSync(
         connection: BearyLANConnection, header: BearyLANMediaPartHeader, chunk: Data
     ) -> Result<String, APIError> {
+        guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
         let semaphore = DispatchSemaphore(value: 0)
         var result: Result<String, APIError>?
-        connection.awaitPartAck(uploadId: header.uploadId, partNumber: header.partNumber) { outcome in
-            result = outcome
-            semaphore.signal()
-        }
-        connection.sendMediaPart(header: header, bytes: chunk)
+        let submitted = transportLifetime.performIfActive {
+            guard isLifecycleActive, liveConnection() === connection else { return false }
+            connection.awaitPartAck(uploadId: header.uploadId, partNumber: header.partNumber) { outcome in
+                result = outcome
+                semaphore.signal()
+            }
+            connection.sendMediaPart(header: header, bytes: chunk)
+            return true
+        } ?? false
+        guard submitted else { return .failure(.cancelled) }
         // Wait for the ack itself, which only arrives after the part was
         // sent. If the send failed outright the ack times out and the caller
         // retries.
         _ = semaphore.wait(timeout: .now() + BearyLANConstants.partTimeoutSeconds)
+        guard isLifecycleActive, liveConnection() === connection else { return .failure(.cancelled) }
         return result ?? .failure(.network(URLError(.timedOut)))
     }
 }

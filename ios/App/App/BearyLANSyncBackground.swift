@@ -43,7 +43,7 @@ extension BearyLANSync {
             self.lock.lock()
             let shouldRun = self.started
             self.lock.unlock()
-            if shouldRun {
+            if shouldRun, self.isLifecycleActive {
                 self.startListenerIfPaired()
                 self.startBrowser()
             }
