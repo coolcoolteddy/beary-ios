@@ -15,8 +15,11 @@ assert "imageReorderTransaction = transaction" in changed
 assert "gesture.state == .cancelled || gesture.state == .failed" in handler
 assert "finishImageReorder(ended: true)" in handler
 finish = text.split("private func finishImageReorder",1)[1].split("/// 图片长按拖动排序",1)[0]
-assert finish.count("imageItems = reordered") == 1
-assert "if committed { scheduleDraftSave() }" in finish
+commit = text.split("private func commitImageReorder(", 1)[1].split("/// Cancel never writes imageItems", 1)[0]
+assert "commitImageReorder(transaction, ended: validEnd)" in finish
+assert text.count("imageItems = reordered") == 1 and "imageItems = reordered" in commit
+assert commit.count("scheduleDraftSave()") == 1 and "scheduleDraftSave()" not in finish
+assert "canMutateImageReorder" in commit and "transaction?.committedOrder" in commit
 assert "imageScrollView.isScrollEnabled = imageDragScrollWasEnabled" in finish
 assert "imageReorderTransaction = nil" in finish
 assert "imageItems.enumerated()" in finish and "current.container" in finish

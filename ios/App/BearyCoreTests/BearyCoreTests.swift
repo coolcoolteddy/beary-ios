@@ -2408,6 +2408,58 @@ final class BearyImageReorderTransactionTests: XCTestCase {
         XCTAssertEqual(transaction.committedOrder(current: canonical, scope: scope, ended: true), ["b", "c", "a"])
     }
 
+    /// No cached or unresolved user may inherit the physical guest bucket.
+    func testAccessibleReorderRequiresRealOwnerNotDeviceBucket() {
+        func owner(_ id: Int?, guest: Bool, resolved: Bool, unknown: Bool = false,
+                   expired: Bool = false) -> Int? {
+            BearyImageReorderAdmission.accessibleOwner(currentUserId: id, confirmedLocalGuest: guest,
+                identityResolved: resolved, authUnknown: unknown, cloudSessionExpired: expired,
+                localAccountId: -1)
+        }
+        // An unresolved or cached nil user is not a confirmed local guest.
+        XCTAssertNil(owner(nil, guest: false, resolved: false))
+        XCTAssertNil(owner(nil, guest: false, resolved: true))
+        XCTAssertEqual(owner(nil, guest: true, resolved: false), -1)
+        XCTAssertNil(owner(nil, guest: true, resolved: false, unknown: true))
+        XCTAssertNil(owner(101, guest: false, resolved: false))
+        XCTAssertNil(owner(101, guest: false, resolved: true, unknown: true))
+        XCTAssertNil(owner(101, guest: false, resolved: true, expired: true))
+        XCTAssertNil(owner(101, guest: true, resolved: true))
+        XCTAssertEqual(owner(101, guest: false, resolved: true), 101)
+        XCTAssertNil(owner(-1, guest: false, resolved: true))
+    }
+
+    /// Rotor actions are adjacent logical moves on the same immutable
+    /// drag transaction; no movement at a boundary or stale scope/order.
+    func testAccessibleAdjacentMovesUseTheExistingCommitAuthority() {
+        let canonical = ["a", "b", "c"]
+        var first = BearyImageReorderTransaction(original: canonical, scope: scope)
+        XCTAssertFalse(first.moveAdjacent("a", direction: .earlier))
+        XCTAssertFalse(first.moveAdjacent("c", direction: .later))
+        XCTAssertFalse(first.moveAdjacent("missing", direction: .later))
+        XCTAssertNil(first.committedOrder(current: canonical, scope: scope, ended: true))
+        XCTAssertTrue(first.moveAdjacent("b", direction: .earlier))
+        XCTAssertEqual(first.committedOrder(current: canonical, scope: scope, ended: true), ["b", "a", "c"])
+        XCTAssertEqual(canonical, ["a", "b", "c"])
+        XCTAssertNil(first.committedOrder(current: ["a", "c"], scope: scope, ended: true))
+        XCTAssertNil(first.committedOrder(current: ["c", "b", "a"], scope: scope, ended: true))
+        XCTAssertNil(first.committedOrder(current: canonical,
+            scope: .init(documentGeneration: 1, ownerAccountId: 101, currentAccountId: 101, authEpoch: 6), ended: true))
+        XCTAssertNil(first.committedOrder(current: canonical, scope: scope, ended: false))
+        var second = BearyImageReorderTransaction(original: ["b", "a", "c"], scope: scope)
+        XCTAssertTrue(second.moveAdjacent("b", direction: .later))
+        XCTAssertEqual(second.committedOrder(current: ["b", "a", "c"], scope: scope, ended: true), canonical)
+        var single = BearyImageReorderTransaction(original: ["a"], scope: scope)
+        for direction in BearyImageReorderDirection.allCases {
+            XCTAssertFalse(single.moveAdjacent("a", direction: direction))
+        }
+        var guest = BearyImageReorderTransaction(original: canonical,
+            scope: .init(documentGeneration: 1, ownerAccountId: -1, currentAccountId: -1, authEpoch: 5))
+        XCTAssertTrue(guest.moveAdjacent("a", direction: .later))
+        XCTAssertEqual(guest.committedOrder(current: canonical, scope: guest.scope, ended: true), ["b", "a", "c"])
+        XCTAssertNil(guest.committedOrder(current: canonical, scope: scope, ended: true))
+    }
+
     func testCloseConfirmationAndAllFreezeReasonsRejectLateEnd() {
         let canonical = [1, 2, 3]
         var transaction = BearyImageReorderTransaction(original: canonical, scope: scope)
