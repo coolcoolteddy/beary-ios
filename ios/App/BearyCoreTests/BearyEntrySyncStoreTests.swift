@@ -7,7 +7,7 @@ import XCTest
 //   - r17-C2 全有或全无：commitFullSync 任一日写盘失败时好日期也不发布
 //     （活盘原样不动），而不是“好日期照常落盘”；旧日文件变空数组文件
 //     （= 已同步、该日为空），不再删文件；
-//   - 回读校验：写完 id 序列对不上即判失败。
+//   - 回读校验：主文件完整字节不符即判失败，不能借缓存或备份。
 //
 // 口径说明：已同步标记（syncedAccountIdThisLaunch）由编排层 finishDiaryRun /
 // finishTrashRun 在 finalizeDay / finalizeTrash 与完整性校验都通过时才置——
@@ -71,6 +71,79 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let loaded = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")
         XCTAssertEqual(loaded?.count, 1)
         XCTAssertEqual(loaded?.first?.id, "e1")
+    }
+
+    func testVerifiedDayReceiptRejectsOldPrimaryAndFailedWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("primary/2025-01-01.json")
+        let backup = root.appendingPathComponent("backup/2025-01-01.json")
+        var old = BearySyncTestHelpers.makeEntry(id: "same-id", createdAtMs: 1735689600000)
+        old.content = "old-text"
+        var updated = old
+        updated.content = "new-text"
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [old], to: primary))
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [old], to: backup))
+        let primaryBytes = try Data(contentsOf: primary)
+        let backupBytes = try Data(contentsOf: backup)
+
+        // Fault: the writer reports success without replacing the primary.
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [updated], to: primary, write: { _, _ in }))
+        XCTAssertEqual(try Data(contentsOf: primary), primaryBytes)
+        // Fault: the atomic replacement fails before touching the file.
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [updated], to: primary, write: { _, _ in
+            throw CocoaError(.fileWriteUnknown)
+        }))
+        XCTAssertEqual(try Data(contentsOf: primary), primaryBytes)
+        // Fault: a missing primary cannot borrow the same-ID backup.
+        try FileManager.default.removeItem(at: primary)
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [updated], to: primary, write: { _, _ in }))
+        XCTAssertEqual(try Data(contentsOf: backup), backupBytes)
+    }
+
+    func testVerifiedDayReceiptRejectsPartialBytesAndDoesNotGuessRollback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("primary/2025-01-01.json")
+        let backup = root.appendingPathComponent("backup/2025-01-01.json")
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic", createdAtMs: 1735689600000)
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: backup))
+        let original = try Data(contentsOf: backup)
+        let partial = Data([0x7b])
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: primary, write: { _, url in
+            try partial.writeAtomically(to: url)
+        }))
+        // Do not replace an unexpected primary with guessed backup bytes.
+        XCTAssertEqual(try Data(contentsOf: primary), partial)
+        XCTAssertEqual(try Data(contentsOf: backup), original)
+    }
+
+    func testStagedDayReceiptsRejectChangedFileSetAndWrongDestination() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let staging = root.appendingPathComponent("staging", isDirectory: true)
+        let another = root.appendingPathComponent("another", isDirectory: true)
+        let primary = staging.appendingPathComponent("2025-01-01.json")
+        let empty = staging.appendingPathComponent("2025-01-02.json")
+        var entry = BearySyncTestHelpers.makeEntry(id: "same-id", createdAtMs: 1735689600000)
+        entry.content = "one"
+        let first = try XCTUnwrap(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: primary))
+        let second = try XCTUnwrap(BearyEntrySyncStore.writeVerifiedDayFile(entries: [], to: empty))
+        let receipts = ["2025-01-01": first, "2025-01-02": second]
+        XCTAssertTrue(BearyEntrySyncStore.verifyStagedDayReceipts(directory: staging, receipts: receipts))
+        // Exact copied bytes at a different destination are not its receipt.
+        try FileManager.default.copyItem(at: staging, to: another)
+        XCTAssertFalse(BearyEntrySyncStore.verifyStagedDayReceipts(directory: another, receipts: receipts))
+        let unexpected = staging.appendingPathComponent("2025-01-03.json")
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [], to: unexpected))
+        XCTAssertFalse(BearyEntrySyncStore.verifyStagedDayReceipts(directory: staging, receipts: receipts))
+        try FileManager.default.removeItem(at: unexpected)
+        // Same ID and count, even same length, is not the staged version.
+        entry.content = "two"
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: primary))
+        XCTAssertFalse(BearyEntrySyncStore.verifyStagedDayReceipts(directory: staging, receipts: receipts))
+        try FileManager.default.removeItem(at: empty)
+        XCTAssertFalse(BearyEntrySyncStore.verifyStagedDayReceipts(directory: staging, receipts: receipts))
     }
 
     func testFreshDayFingerprintMatchesUntilActualDiskWrite() {
