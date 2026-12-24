@@ -9,6 +9,36 @@ import CoreText
 
 extension BearyComposerViewController {
 
+    /// The ordinary draft and edit checkpoint retain the same complete
+    /// video snapshot, including pending local files and upload state.
+    func makeDraftVideoSnapshot() -> BearyDraftVideoItem? {
+        guard let item = videoItem else {
+            // Editing an older video-only diary with incomplete poster/duration
+            // may not produce a row. Retain its original reference in a
+            // checkpoint so text/tag edits are not treated as empty.
+            if !editVideoRemoved, let entry = editingEntry,
+               let key = entry.videoKey, !key.isEmpty {
+                return BearyDraftVideoItem(serverKey: key, posterKey: entry.videoPosterKey,
+                    duration: entry.videoDuration, state: .uploaded)
+            }
+            return nil
+        }
+        let state: BearyDraftImageState
+        if item.serverKey != nil {
+            state = .uploaded
+        } else if item.failed {
+            state = .failed
+        } else {
+            state = .pending
+        }
+        return BearyDraftVideoItem(localFile: item.localFile, serverKey: item.serverKey,
+            posterKey: item.posterKey, posterFile: item.posterFile, duration: item.checkpointDurationKnown ? item.duration : nil,
+            width: item.width, height: item.height, state: state, isOriginal: item.isOriginal,
+            uploadId: item.uploadId, nextPartIndex: item.nextPartIndex, partSize: item.partSize,
+            totalParts: item.totalParts, partEtags: item.partEtags,
+            fileSize: item.fileSize > 0 ? item.fileSize : nil, mimeType: item.mimeType)
+    }
+
     // MARK: - 编辑模式回填（只读原值，不碰草稿）
 
 
@@ -644,20 +674,8 @@ extension BearyComposerViewController {
                                 transcriptState: transcriptRecord.state.rawValue,
                                 transcriptInserted: transcriptRecord.inserted)
         }
-        let draftVideo: BearyDraftVideoItem?
-        if let item = videoItem {
-            let videoState: BearyDraftImageState
-            if item.serverKey != nil {
-                videoState = .uploaded
-            } else if item.failed {
-                videoState = .failed
-            } else {
-                videoState = .pending
-            }
-            draftVideo = BearyDraftVideoItem(localFile: item.localFile, serverKey: item.serverKey, posterKey: item.posterKey, posterFile: item.posterFile, duration: item.duration, width: item.width, height: item.height, state: videoState, isOriginal: item.isOriginal, uploadId: item.uploadId, nextPartIndex: item.nextPartIndex, partSize: item.partSize, totalParts: item.totalParts, partEtags: item.partEtags, fileSize: item.fileSize > 0 ? item.fileSize : nil, mimeType: item.mimeType)
-        } else {
-            draftVideo = nil
-        }
+        let draftVideo = makeDraftVideoSnapshot()
+        let videoLease = videoItem?.draftMediaLease
         let draft = BearyDraft(
             draftId: draftIdValue,
             // P1-15：草稿快照只存已落字（拼音组词期的未落字拼音不进草稿），
@@ -735,6 +753,8 @@ extension BearyComposerViewController {
         draftSavingShowWorkItem = showWork
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: showWork)
         BearyDraftStore.ioQueue.async { [weak self] in
+            // Item may be removed before this queued snapshot commits.
+            defer { withExtendedLifetime(videoLease) {} }
             let writeSucceeded = BearyDraftStore.save(draft, forAccount: saveAccountId)
             // 保存级别跟随图片状态：有失败/未上传的图 = 1（已保存，图片还没上传完），否则 2；
             // 落盘失败 = 0（失败红字）。saveAll 是原子写，失败时旧库原样保留，
@@ -843,7 +863,7 @@ extension BearyComposerViewController {
             // 回收无主文件（杀 App 后、首存前产生的孤文件）：多槽下必须保留全部草稿
             // 与全部编辑检查点的引用并集，只留本篇会误删其他篇与检查点的本地图片。
             // 检查点任一读失败时本轮跳过清理（宁留孤文件、不误删检查点图）。
-            if let referenced = BearyDraftStore.referencedLocalFiles(drafts: allDrafts, forAccount: restoreAccountId) {
+            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: restoreAccountId) { referenced in
                 BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
             }
             // 文件附件同款回收（草稿附件目录里的无主文件）：只留全部草稿记录
@@ -904,8 +924,8 @@ extension BearyComposerViewController {
     func clearDraftAndFiles(notifyOnDeleteFailure: Bool = true) {
         // 本地文件名先快照：删库是异步的，回调时 imageItems 可能已被重置。
         let localNames = imageItems.compactMap { $0.localFile }
-        // 视频本地文件（mp4＋封面）随丢弃一起清：文件名是本篇专属 UUID，
-        // 不会被其他草稿引用；发布成功不走这里（PublishCenter.succeed 清）。
+        // 视频本地文件（mp4＋封面）随丢弃一起清，但仍需核共享桶
+        // 引用与在途租约；发布成功同样走引用核对。
         let discardVideoFile = videoItem?.localFile
         let discardVideoPosterFile = videoItem?.posterFile
         let discardVideoAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
@@ -932,9 +952,8 @@ extension BearyComposerViewController {
                 if deleted {
                     // P2-11：记录已确认删除，删图走 ioQueue（删前再核对引用），不在主线程同步删。
                     BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
-                    BearyDraftStore.ioQueue.async {
-                        BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
-                    }
+                    BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
+                        [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
                 } else if notifyOnDeleteFailure {
                     self.showToast(message: NSLocalizedString("composer.draft.delete_failed", comment: ""))
                 }
@@ -943,9 +962,8 @@ extension BearyComposerViewController {
         } else {
             // 无草稿记录：只有未落盘的本地图，同样走后台队列清掉。
             BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
-            BearyDraftStore.ioQueue.async {
-                BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
-            }
+            BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
+                [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
             refreshDraftPillWidth()
         }
     }
