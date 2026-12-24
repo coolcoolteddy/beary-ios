@@ -600,6 +600,81 @@ struct BearyAttachmentSyncList: Codable {
 /// BearyBookmarkStore (app target only) stays the UI-facing API and
 /// delegates its table reads/writes here; its menuAction keeps the
 /// BearyConfirmSheet/BearyToast UI that the test target never sees.
+/// One immutable UI projection of the existing local bookmark table.
+/// The owner travels with the table so a delayed callback cannot present
+/// another session's result, even if the underlying local bucket is shared.
+struct BearyBookmarkProjection: Equatable {
+    struct Owner: Equatable {
+        let accountId: Int
+        let sessionGeneration: Int
+        let authEpoch: Int
+    }
+
+    let owner: Owner
+    let live: [String: Int]
+
+    func contains(_ entryId: String?) -> Bool {
+        Self.contains(entryId, in: live)
+    }
+
+    static func contains(_ entryId: String?, in live: [String: Int]) -> Bool {
+        guard let entryId, !entryId.isEmpty else { return false }
+        return live[entryId] != nil
+    }
+
+    var orderedEntryIds: [String] {
+        Self.orderedEntryIds(in: live)
+    }
+
+    static func orderedEntryIds(in live: [String: Int]) -> [String] {
+        live.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value
+        }.map { $0.key }
+    }
+}
+
+/// Coalesce asynchronous favorites reads to the latest actual projection.
+/// The UI may remove canceled rows immediately while disk reads are pending.
+struct BearyBookmarkProjectionLoadGate {
+    struct Request: Equatable {
+        let sequence: Int
+        let projection: BearyBookmarkProjection
+    }
+
+    struct Completion {
+        let accepted: Bool
+        let next: Request?
+    }
+
+    private var sequence = 0
+    private var queued: BearyBookmarkProjection?
+    private(set) var active: Request?
+
+    mutating func request(_ projection: BearyBookmarkProjection) -> Request? {
+        queued = projection
+        guard active == nil else { return nil }
+        return startQueued()
+    }
+
+    mutating func finish(_ request: Request, current: BearyBookmarkProjection) -> Completion? {
+        guard active == request else { return nil }
+        active = nil
+        let accepted = request.projection == current && (queued == nil || queued == current)
+        queued = accepted ? nil : current
+        return Completion(accepted: accepted, next: startQueued())
+    }
+
+    private mutating func startQueued() -> Request? {
+        guard let projection = queued else { return nil }
+        queued = nil
+        guard !projection.live.isEmpty else { return nil }
+        sequence += 1
+        let request = Request(sequence: sequence, projection: projection)
+        active = request
+        return request
+    }
+}
+
 enum BearyBookmarkSyncStore {
 
     /// Notification name for bookmark changes. Same raw value as the
@@ -607,6 +682,70 @@ enum BearyBookmarkSyncStore {
     /// which the test target does not compile); Notification.Name compares
     /// by raw value, so observers of either name see the post.
     static let bookmarksChangedName = Notification.Name("bearyBookmarksChanged")
+
+    /// The physical bookmark bucket is always -1. All read/merge/write
+    /// operations, including repair and explicit clear, use this one lock.
+    private static let stateLock = NSLock()
+    private static var quarantinedDuringMutation = false
+    // One generation for the physical -1 bucket, independent of login ID.
+    private static var clearGeneration = UUID()
+
+    static func remoteAdmission() -> UUID {
+        withStateLock { clearGeneration }
+    }
+
+    static func remoteAdmissionIsCurrent(_ admission: UUID) -> Bool {
+        withStateLock { admission == clearGeneration }
+    }
+
+    private static func withStateLock<T>(_ work: () -> T) -> T {
+        stateLock.lock()
+        let result = work()
+        let notifyCorruption = quarantinedDuringMutation
+        quarantinedDuringMutation = false
+        stateLock.unlock()
+        if notifyCorruption { BearyAuxStoreGuard.noteCorruption() }
+        return result
+    }
+
+    @discardableResult
+    private static func quarantineLocked(_ key: String) -> Bool {
+        let defaults = UserDefaults.standard
+        let stamp = Int(Date().timeIntervalSince1970)
+        let isolated = quarantineVerifiedValue(key: key,
+            read: { defaults.object(forKey: $0) },
+            write: { key, value in
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }, makeDestination: { key + ".corrupt-\(stamp)-\(UUID().uuidString)" })
+        if isolated { quarantinedDuringMutation = true }
+        return isolated
+    }
+
+    /// Keep the original until its exact raw copy is independently readable.
+    /// Failed isolation must never grant permission to overwrite the primary.
+    static func quarantineVerifiedValue(key: String, read: (String) -> Any?,
+                                        write: (String, Any?) -> Void,
+                                        makeDestination: () -> String) -> Bool {
+        guard let original = read(key) as? NSObject else { return false }
+        for _ in 0..<3 {
+            let destination = makeDestination()
+            guard destination != key, read(destination) == nil else { continue }
+            write(destination, original)
+            guard let copied = read(destination) as? NSObject,
+                  original.isEqual(copied),
+                  let stillOriginal = read(key) as? NSObject,
+                  original.isEqual(stillOriginal) else { return false }
+            write(key, nil)
+            return read(key) == nil
+        }
+        return false
+    }
+
+    private static func publishChange() {
+        BearyBroadcast.post(name: bookmarksChangedName, object: nil)
+    }
+
 
     /// Live table key (entryId -> bookmarkedAt ms).
     static func key(accountId: Int) -> String {
@@ -623,12 +762,12 @@ enum BearyBookmarkSyncStore {
     /// reads as empty for display. Write paths use the strict
     /// read and abort instead of overwriting the whole table.
     static func bookmarks(accountId: Int) -> [String: Int] {
-        strictTable(forKey: key(accountId: accountId)) ?? [:]
+        withStateLock { strictTable(forKey: key(accountId: accountId)) ?? [:] }
     }
 
     /// That account's tombstone table (display read, same guard).
     static func removedTable(accountId: Int) -> [String: Int] {
-        strictTable(forKey: removedKey(accountId: accountId)) ?? [:]
+        withStateLock { strictTable(forKey: removedKey(accountId: accountId)) ?? [:] }
     }
 
     /// Strict table read: absent key is a true empty table; a
@@ -638,93 +777,174 @@ enum BearyBookmarkSyncStore {
     /// instead of replacing the whole table from an empty read.
     private static func strictTable(forKey storeKey: String) -> [String: Int]? {
         let defaults = UserDefaults.standard
-        guard let value = defaults.object(forKey: storeKey) else { return [:] }
-        if let table = value as? [String: Int] { return table }
-        BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+        if let value = defaults.object(forKey: storeKey) {
+            if let table = value as? [String: Int] { return table }
+            guard quarantineLocked(storeKey), defaults.object(forKey: storeKey) == nil else { return nil }
+        } else if !BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey) {
+            return [:]
+        }
         let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
         if let backup = defaults.object(forKey: backupKey) as? [String: Int] {
+            guard defaults.object(forKey: storeKey) == nil else { return nil }
             defaults.set(backup, forKey: storeKey)
+            guard (defaults.object(forKey: storeKey) as? [String: Int]) == backup else { return nil }
             return backup
         }
         if defaults.object(forKey: backupKey) != nil {
-            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: backupKey)
+            quarantineLocked(backupKey)
         }
         return nil
     }
 
-    /// Write both tables with the corruption guard: if either
-    /// existing table is corrupt, quarantine it and abort the
-    /// whole write; on success keep last-good copies of both.
-    @discardableResult
+    /// Write all four keys, verify the exact transaction, and restore the
+    /// pre-commit snapshot if any readback differs. The caller holds the
+    /// physical bucket lock; no observers can read an in-process half write.
+    /// This is not a durable cross-process journal.
     private static func saveTables(live: [String: Int], removed: [String: Int], accountId: Int) -> Bool {
         let liveKey = key(accountId: accountId)
         let removedStoreKey = removedKey(accountId: accountId)
         guard strictTable(forKey: liveKey) != nil,
               strictTable(forKey: removedStoreKey) != nil else { return false }
-        UserDefaults.standard.set(live, forKey: liveKey)
-        UserDefaults.standard.set(removed, forKey: removedStoreKey)
-        UserDefaults.standard.set(live, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: liveKey))
-        UserDefaults.standard.set(removed, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: removedStoreKey))
+        let defaults = UserDefaults.standard
+        return publishVerifiedTables(
+            desired: [(liveKey, live), (removedStoreKey, removed),
+                      (BearyAuxStoreGuard.lastGoodKey(forKey: liveKey), live),
+                      (BearyAuxStoreGuard.lastGoodKey(forKey: removedStoreKey), removed)],
+            read: { defaults.object(forKey: $0) },
+            write: { key, value in
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }, onRollbackUnverified: { quarantinedDuringMutation = true })
+    }
+
+    /// Injected storage functions make publication/rollback testable without
+    /// actual user defaults. Unknown old backup values are preserved raw.
+    static func publishVerifiedTables(desired: [(String, [String: Int])],
+                                      read: (String) -> Any?,
+                                      write: (String, Any?) -> Void,
+                                      onRollbackUnverified: () -> Void = {}) -> Bool {
+        guard desired.count == 4, Set(desired.map { $0.0 }).count == 4 else { return false }
+        let before = desired.map { read($0.0) }
+        func sameRaw(_ lhs: Any?, _ rhs: Any?) -> Bool {
+            if lhs == nil || rhs == nil { return lhs == nil && rhs == nil }
+            guard let lhs = lhs as? NSObject else { return false }
+            return lhs.isEqual(rhs)
+        }
+        func rollback() -> Bool {
+            for (index, item) in desired.enumerated() { write(item.0, before[index]) }
+            if !desired.enumerated().allSatisfy({ sameRaw(read($0.element.0), before[$0.offset]) }) {
+                onRollbackUnverified()
+            }
+            return false
+        }
+        // Do not replace last-good copies before both primary tables verify.
+        for (key, table) in desired.prefix(2) { write(key, table) }
+        guard desired.prefix(2).allSatisfy({ (read($0.0) as? [String: Int]) == $0.1 }) else { return rollback() }
+        for (key, table) in desired.dropFirst(2) { write(key, table) }
+        guard desired.allSatisfy({ (read($0.0) as? [String: Int]) == $0.1 }) else { return rollback() }
         return true
     }
 
-    /// Flip the bookmark state (bookmark <-> un-bookmark), returning the new
-    /// state. Un-bookmarking writes a tombstone (un-bookmark time in ms) so
-    /// the other side's older bookmark loses the LWW; re-bookmarking clears
-    /// the tombstone. Writes tables only — the caller posts
-    /// .bearyBookmarksChanged.
+    /// Existing clear-device path only. Same physical live/removed keys and
+    /// their existing recovery/quarantine suffixes, no new deletion scope.
+    /// The whole-library caller publishes its usual post-clear notification.
+    static func clearLocalBookmarkTables() -> Bool {
+        withStateLock {
+            // Invalidate admitted exchanges before touching either table.
+            clearGeneration = UUID()
+            let defaults = UserDefaults.standard
+            let live = key(accountId: -1)
+            let removed = removedKey(accountId: -1)
+            let matches: (String) -> Bool = { value in
+                value == live || value == removed || value.hasPrefix(live + ".") || value.hasPrefix(removed + ".")
+            }
+            for key in defaults.dictionaryRepresentation().keys where matches(key) {
+                defaults.removeObject(forKey: key)
+            }
+            return !defaults.dictionaryRepresentation().keys.contains(where: matches)
+        }
+    }
+
+    enum Mutation: Equatable {
+        case unchanged(Bool)
+        case changed(Bool)
+        case failed
+    }
+
+    /// Explicit set is idempotent for a menu action whose label was captured
+    /// before another local or remote change. Retain the established toggle
+    /// and LWW tombstone semantics using the same exact write path.
+    static func setBookmarked(entryId: String, accountId: Int, bookmarked: Bool,
+                              mayCommit: (() -> Bool)? = nil) -> Mutation {
+        mutate(entryId: entryId, accountId: accountId, desired: bookmarked, mayCommit: mayCommit)
+    }
+
     @discardableResult
     static func toggle(entryId: String, accountId: Int) -> Bool {
         guard !entryId.isEmpty else { return false }
-        // Corrupt table with no last-good: abort the toggle and
-        // report the pre-toggle state; the original table is
-        // quarantined, not overwritten from an empty read.
-        guard var table = strictTable(forKey: key(accountId: accountId)),
-              var removed = strictTable(forKey: removedKey(accountId: accountId)) else {
-            return bookmarks(accountId: accountId)[entryId] != nil
+        switch mutate(entryId: entryId, accountId: accountId, desired: nil) {
+        case .changed(let bookmarked), .unchanged(let bookmarked): return bookmarked
+        case .failed: return bookmarks(accountId: accountId)[entryId] != nil
         }
-        let now = Date.nowMs
-        let bookmarked: Bool
-        if table[entryId] != nil {
-            table.removeValue(forKey: entryId)
-            removed[entryId] = now
-            bookmarked = false
-        } else {
-            table[entryId] = now
-            removed.removeValue(forKey: entryId)
-            bookmarked = true
-        }
-        guard saveTables(live: table, removed: removed, accountId: accountId) else {
-            return bookmarks(accountId: accountId)[entryId] != nil
-        }
-        return bookmarked
     }
 
-    /// This device's full bookmark set (live + tombstones), without the
-    /// device-only filter.
+    private static func mutate(entryId: String, accountId: Int, desired: Bool?,
+                               mayCommit: (() -> Bool)? = nil) -> Mutation {
+        let result = withStateLock {
+            mutateLocked(entryId: entryId, accountId: accountId, desired: desired, mayCommit: mayCommit)
+        }
+        if case .changed = result { publishChange() }
+        return result
+    }
+
+    private static func mutateLocked(entryId: String, accountId: Int, desired: Bool?,
+                                     mayCommit: (() -> Bool)?) -> Mutation {
+        guard mayCommit?() ?? true, !entryId.isEmpty,
+              var table = strictTable(forKey: key(accountId: accountId)),
+              var removed = strictTable(forKey: removedKey(accountId: accountId)) else { return .failed }
+        let current = table[entryId] != nil
+        let bookmarked = desired ?? !current
+        guard current != bookmarked else { return .unchanged(current) }
+        let now = Date.nowMs
+        if bookmarked {
+            table[entryId] = now
+            removed.removeValue(forKey: entryId)
+        } else {
+            table.removeValue(forKey: entryId)
+            removed[entryId] = now
+        }
+        guard mayCommit?() ?? true,
+              saveTables(live: table, removed: removed, accountId: accountId) else { return .failed }
+        return .changed(bookmarked)
+    }
+
+    /// Atomic display/sync snapshot of both tables, not two unrelated reads.
     static func allRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
-        var records: [BearyBookmarkSyncRecord] = []
-        for (entryId, at) in bookmarks(accountId: accountId) {
-            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
+        withStateLock {
+            let live = strictTable(forKey: key(accountId: accountId)) ?? [:]
+            let removed = strictTable(forKey: removedKey(accountId: accountId)) ?? [:]
+            return records(live: live, removed: removed)
         }
-        for (entryId, at) in removedTable(accountId: accountId) {
-            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 1))
-        }
-        return records
+    }
+
+    private static func records(live: [String: Int], removed: [String: Int]) -> [BearyBookmarkSyncRecord] {
+        live.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 0) }
+            + removed.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 1) }
     }
 
     static func completeExportRecords(accountId: Int) -> [BearyBookmarkSyncRecord]? {
-        func read(_ storeKey: String) -> [String: Int]? {
-            let defaults = UserDefaults.standard
-            guard let value = defaults.object(forKey: storeKey) else {
-                return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey) ? nil : [:]
+        withStateLock {
+            func read(_ storeKey: String) -> [String: Int]? {
+                let defaults = UserDefaults.standard
+                guard let value = defaults.object(forKey: storeKey) else {
+                    return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey) ? nil : [:]
+                }
+                return value as? [String: Int]
             }
-            return value as? [String: Int]
+            guard let live = read(key(accountId: accountId)),
+                  let removed = read(removedKey(accountId: accountId)) else { return nil }
+            return records(live: live, removed: removed)
         }
-        guard let live = read(key(accountId: accountId)),
-              let removed = read(removedKey(accountId: accountId)) else { return nil }
-        return live.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 0) }
-            + removed.map { BearyBookmarkSyncRecord(entryId: $0.key, bookmarkedAt: Int64($0.value), deleted: 1) }
     }
 
     /// Sync set (live + tombstones) for the iCloud/LAN roads:
@@ -735,129 +955,122 @@ enum BearyBookmarkSyncStore {
     /// (loadEntries returns nil) fails closed: nothing is sent this round.
     /// Call on a sync/LAN queue (loadEntries reads disk synchronously).
     static func syncRecords(accountId: Int) -> [BearyBookmarkSyncRecord] {
-        let all = allRecords(accountId: accountId)
+        syncRecordsIfReadable(accountId: accountId) ?? []
+    }
+
+    static func syncRecordsIfReadable(accountId: Int) -> [BearyBookmarkSyncRecord]? {
+        let snapshot: [BearyBookmarkSyncRecord]? = withStateLock {
+            guard let live = strictTable(forKey: key(accountId: accountId)),
+                  let removed = strictTable(forKey: removedKey(accountId: accountId)) else { return nil }
+            return records(live: live, removed: removed)
+        }
+        guard let all = snapshot else { return nil }
         guard !all.isEmpty else { return [] }
         let ids = Set(all.map { $0.entryId })
-        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return [] }
+        guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: ids) else { return nil }
         let deviceOnlyIds = Entry.deviceOnlyIds(in: entries)
         guard !deviceOnlyIds.isEmpty else { return all }
         return all.filter { !deviceOnlyIds.contains($0.entryId) }
     }
 
-    /// 游客收藏并入账号桶：游客 live＋墓碑全集按已有 LWW merge
-    /// 并入（同 id 新者胜、同毫秒墓碑胜），示例篇收藏不并。
-    /// 写回并回读核对后才清游客双表——清源防再登录别的账号时
-    /// 串并；任一步对不上保留游客表、下次登录重试（幂等）。
-    /// 无游客记录时空操作回 true。
-    /// 单桶迁移：存量账号收藏双表并入单桶（LWW，墓碑同毫秒胜），源键不删。
+    private enum MergeCommit {
+        case unchanged, changed, failed
+    }
+
+    /// Same physical table transaction for remote and migration ingestion.
+    private static func mergeRecordsLocked(_ remote: [BearyBookmarkSyncRecord],
+                                           accountId: Int) -> MergeCommit {
+        guard let previousLive = strictTable(forKey: key(accountId: accountId)),
+              let previousRemoved = strictTable(forKey: removedKey(accountId: accountId)) else { return .failed }
+        guard !remote.isEmpty else { return .unchanged }
+        let merged = BearyBookmarkSyncRecord.merge(
+            local: records(live: previousLive, removed: previousRemoved), remote: remote)
+        var live: [String: Int] = [:]
+        var removed: [String: Int] = [:]
+        for record in merged {
+            if record.deleted == 0 { live[record.entryId] = Int(record.bookmarkedAt) }
+            else { removed[record.entryId] = Int(record.bookmarkedAt) }
+        }
+        guard live != previousLive || removed != previousRemoved else { return .unchanged }
+        return saveTables(live: live, removed: removed, accountId: accountId) ? .changed : .failed
+    }
+
+    /// Legacy account keys are read-only migration sources. Keep them intact
+    /// on every path; only the verified central bucket may publish changes.
     @discardableResult
     static func mergeLegacyBookmarks(from sourceAccountId: Int) -> Bool {
         if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
-        // Target tables strict first: a display read would
-        // quarantine a corrupt table and the later save guard
-        // would see a missing key and let the merge overwrite.
-        guard strictTable(forKey: key(accountId: BearyEntrySyncStore.localBucketAccountId)) != nil,
-              strictTable(forKey: removedKey(accountId: BearyEntrySyncStore.localBucketAccountId)) != nil
-        else { return false }
-        // Source tables present but corrupt: abort the merge so
-        // it retries later instead of treating them as empty and
-        // marking the migration done (source values are kept).
-        let sourceLiveValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.\(sourceAccountId)")
-        let sourceRemovedValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.removed.\(sourceAccountId)")
-        guard (sourceLiveValue == nil || sourceLiveValue as? [String: Int] != nil),
-              (sourceRemovedValue == nil || sourceRemovedValue as? [String: Int] != nil) else { return false }
-        let live = sourceLiveValue as? [String: Int] ?? [:]
-        let removed = sourceRemovedValue as? [String: Int] ?? [:]
-        var records: [BearyBookmarkSyncRecord] = []
-        for (entryId, at) in live where !Entry.sampleEntryIds.contains(entryId) {
-            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 0))
+        let result: MergeCommit = withStateLock {
+            let sourceLiveValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.\(sourceAccountId)")
+            let sourceRemovedValue = UserDefaults.standard.object(forKey: "beary.v2.bookmarks.removed.\(sourceAccountId)")
+            guard (sourceLiveValue == nil || sourceLiveValue as? [String: Int] != nil),
+                  (sourceRemovedValue == nil || sourceRemovedValue as? [String: Int] != nil) else { return .failed }
+            let sourceRecords = records(live: sourceLiveValue as? [String: Int] ?? [:],
+                                        removed: sourceRemovedValue as? [String: Int] ?? [:])
+                .filter { !Entry.sampleEntryIds.contains($0.entryId) }
+            return mergeRecordsLocked(sourceRecords, accountId: BearyEntrySyncStore.localBucketAccountId)
         }
-        for (entryId, at) in removed where !Entry.sampleEntryIds.contains(entryId) {
-            records.append(BearyBookmarkSyncRecord(entryId: entryId, bookmarkedAt: Int64(at), deleted: 1))
-        }
-        guard !records.isEmpty else { return true }
-        let merged = BearyBookmarkSyncRecord.merge(
-            local: allRecords(accountId: BearyEntrySyncStore.localBucketAccountId), remote: records)
-        var newLive: [String: Int] = [:]
-        var newRemoved: [String: Int] = [:]
-        for record in merged {
-            if record.deleted == 0 { newLive[record.entryId] = Int(record.bookmarkedAt) }
-            else { newRemoved[record.entryId] = Int(record.bookmarkedAt) }
-        }
-        guard saveTables(live: newLive, removed: newRemoved,
-                         accountId: BearyEntrySyncStore.localBucketAccountId),
-              bookmarks(accountId: BearyEntrySyncStore.localBucketAccountId) == newLive,
-              removedTable(accountId: BearyEntrySyncStore.localBucketAccountId) == newRemoved else { return false }
-        DispatchQueue.main.async {
-            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
-        }
+        if case .changed = result { publishChange() }
+        if case .failed = result { return false }
         return true
     }
 
+    /// Single physical bucket: the guest records are already in the live
+    /// bucket. Keep the existing merge and no source removal semantics.
     @discardableResult
     static func mergeGuestBookmarks(into accountId: Int) -> Bool {
         let guestAccountId = BearyEntrySyncStore.localBucketAccountId
         if accountId == guestAccountId { return true }
-        guard accountId != guestAccountId else { return false }
-        guard strictTable(forKey: key(accountId: accountId)) != nil,
-              strictTable(forKey: removedKey(accountId: accountId)) != nil else { return false }
-        let guestRecords = allRecords(accountId: guestAccountId)
-            .filter { !Entry.sampleEntryIds.contains($0.entryId) }
-        guard !guestRecords.isEmpty else { return true }
-        let merged = BearyBookmarkSyncRecord.merge(
-            local: allRecords(accountId: accountId), remote: guestRecords)
-        var live: [String: Int] = [:]
-        var removed: [String: Int] = [:]
-        for record in merged {
-            if record.deleted == 0 {
-                live[record.entryId] = Int(record.bookmarkedAt)
-            } else {
-                removed[record.entryId] = Int(record.bookmarkedAt)
-            }
+        let result: MergeCommit = withStateLock {
+            guard let live = strictTable(forKey: key(accountId: guestAccountId)),
+                  let removed = strictTable(forKey: removedKey(accountId: guestAccountId)) else { return .failed }
+            let guest = records(live: live, removed: removed)
+                .filter { !Entry.sampleEntryIds.contains($0.entryId) }
+            return mergeRecordsLocked(guest, accountId: accountId)
         }
-        guard saveTables(live: live, removed: removed, accountId: accountId),
-              bookmarks(accountId: accountId) == live,
-              removedTable(accountId: accountId) == removed else { return false }
-        // 单桶后 guest 即活桶，不清源。
-        DispatchQueue.main.async {
-            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
-        }
+        if case .changed = result { publishChange() }
+        if case .failed = result { return false }
         return true
     }
 
-    /// Merge a peer's bookmark set into the local tables (LWW, see
-    /// BearyBookmarkSyncRecord.merge): winners go to the live/tombstone
-    /// tables; .bearyBookmarksChanged is posted (on the main thread) only
-    /// when something changed. The peer's set is already filtered on its
-    /// side (device-only never sent), so this merges as-is — a record only
-    /// carries entryId + time, no diary content.
-    @discardableResult
-    static func applyRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int) -> Bool {
-        // D24：入库前钳未来时间戳（合并算法不动）。
-        let remote = remote.map { BearyClockClamp.bookmark($0) }
-        // Local table corrupt with no last-good: abort this merge
-        // round instead of rebuilding from empty + remote and
-        // dropping local-only bookmarks and tombstones.
-        guard strictTable(forKey: key(accountId: accountId)) != nil,
-              strictTable(forKey: removedKey(accountId: accountId)) != nil else { return false }
-        let merged = BearyBookmarkSyncRecord.merge(local: allRecords(accountId: accountId), remote: remote)
-        let mergedMap = Dictionary(uniqueKeysWithValues: merged.map { ($0.entryId, $0) })
-        let oldMap = Dictionary(uniqueKeysWithValues: allRecords(accountId: accountId).map { ($0.entryId, $0) })
-        guard mergedMap != oldMap else { return false }
-        var live: [String: Int] = [:]
-        var removed: [String: Int] = [:]
-        for record in merged {
-            if record.deleted == 0 {
-                live[record.entryId] = Int(record.bookmarkedAt)
-            } else {
-                removed[record.entryId] = Int(record.bookmarkedAt)
+    enum RemoteMergeOutcome: Equatable {
+        case unchanged, changed, failed, stale
+    }
+
+    /// A transport gate can hold its existing lifetime/peer permission for
+    /// the short merge. Return before the broadcast so observers never run
+    /// while the transport or physical table lock is held.
+    typealias RemoteCommitGate = (() -> RemoteMergeOutcome) -> RemoteMergeOutcome?
+
+    static func mergeRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int,
+                            admission: UUID,
+                            commitIfAuthorized: RemoteCommitGate? = nil) -> RemoteMergeOutcome {
+        let clamped = remote.map { BearyClockClamp.bookmark($0) }
+        let commit: () -> RemoteMergeOutcome = {
+            withStateLock {
+                guard admission == clearGeneration else { return .stale }
+                switch mergeRecordsLocked(clamped, accountId: accountId) {
+                case .changed: return .changed
+                case .unchanged: return .unchanged
+                case .failed: return .failed
+                }
             }
         }
-        guard saveTables(live: live, removed: removed, accountId: accountId) else { return false }
-        DispatchQueue.main.async {
-            BearyBroadcast.post(name: Self.bookmarksChangedName, object: nil)
+        let result: RemoteMergeOutcome
+        if let commitIfAuthorized {
+            result = commitIfAuthorized(commit) ?? .stale
+        } else {
+            result = commit()
         }
-        return true
+        if result == .changed { publishChange() }
+        return result
+    }
+
+    /// Immediate ingestion compatibility (legacy import/test callers).
+    /// In-flight exchanges must carry admission captured before sending.
+    @discardableResult
+    static func applyRemote(_ remote: [BearyBookmarkSyncRecord], accountId: Int) -> Bool {
+        mergeRemote(remote, accountId: accountId, admission: remoteAdmission()) == .changed
     }
 }
 

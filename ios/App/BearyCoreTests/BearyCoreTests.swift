@@ -528,6 +528,7 @@ final class SessionManager {
     static let shared = SessionManager()
     static let localAccountId = -1
     var currentUser: MeUser?
+    var currentSessionGeneration: Int = 0
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
     var hasPriorSession = false

@@ -1496,6 +1496,7 @@ enum BearyExportCollections {
     static func apply(
         _ payload: Payload, accountId: Int, entryIdMap: [String: String]
     ) -> Report {
+        let bookmarkAdmission = BearyBookmarkSyncStore.remoteAdmission()
         let sampleIds = Entry.sampleEntryIds
         func resolve(_ entryId: String) -> String? {
             guard !entryId.isEmpty, !sampleIds.contains(entryId) else { return nil }
@@ -1563,8 +1564,8 @@ enum BearyExportCollections {
             bookmarks.append(record)
         }
         if !bookmarks.isEmpty {
-            _ = BearyBookmarkSyncStore.applyRemote(bookmarks, accountId: accountId)
-            report.bookmarks = bookmarks.count
+            let outcome = BearyBookmarkSyncStore.mergeRemote(bookmarks, accountId: accountId, admission: bookmarkAdmission)
+            if outcome == .changed || outcome == .unchanged { report.bookmarks = bookmarks.count }
         }
         return report
     }

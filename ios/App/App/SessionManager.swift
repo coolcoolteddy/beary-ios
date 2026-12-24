@@ -124,7 +124,22 @@ final class SessionManager {
     /// 账号隔离 3 号：登录代际。每次权威登录态变迁（显式退出、401 清态、
     /// refreshMe 成功且用户 id 变化）+1；refreshMe 回包与 BearyAPI 的 401
     /// 回调只认当前代际，过期回包一律丢弃，不得覆盖当前态。
-    private var sessionGeneration = 0
+    // Writers remain main-thread serialized; LAN/readers may sample on a
+    // background queue. Keep every access to the generation synchronized.
+    private let sessionGenerationLock = NSLock()
+    private var _sessionGeneration = 0
+    private var sessionGeneration: Int {
+        get {
+            sessionGenerationLock.lock()
+            defer { sessionGenerationLock.unlock() }
+            return _sessionGeneration
+        }
+        set {
+            sessionGenerationLock.lock()
+            defer { sessionGenerationLock.unlock() }
+            _sessionGeneration = newValue
+        }
+    }
     /// 会话代次只读口径：磁盘快照读取时校验——与账号 id 一起构成账号+会话
     /// 双重校验；代次推进（退出/401/换号）即旧会话快照失效。快照保存时记下
     /// 当时代次，读取时比对，不一致即弃用（r17 首屏快照；r17-C1 月历快照

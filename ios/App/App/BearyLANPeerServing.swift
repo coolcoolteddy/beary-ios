@@ -35,7 +35,9 @@ protocol BearyLANPeerServing: AnyObject {
     /// One bookmark exchange: merge the caller's full set into this peer's
     /// store and return this peer's merged full set. Both sides converge
     /// in one round trip.
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
 
     /// One profile-assets exchange: merge the caller's full set into
     /// this peer's store and return this peer's merged full set.
@@ -94,7 +96,9 @@ extension BearyLANPeerServing {
 
     /// Default for peers that do not sync bookmarks (test fakes that only
     /// serve entries): fail loudly instead of silently dropping the set.
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this peer"]))))
     }
 

@@ -401,11 +401,32 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         return fallback
     }
 
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         // 对端发来的已由对端过滤（只留本机不发出），本机照单合并；
         // 回去的是本机全集（syncRecords 自带只留本机过滤）。
-        _ = BearyBookmarkSyncStore.applyRemote(records, accountId: accountId)
-        completion(.success(BearyBookmarkSyncStore.syncRecords(accountId: accountId)))
+        let outcome = BearyBookmarkSyncStore.mergeRemote(
+            records, accountId: accountId, admission: admission, commitIfAuthorized: { commit in
+                commitIfAuthorized {
+                    guard (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == self.accountId
+                    else { return .stale }
+                    return commit()
+                }
+            })
+        guard outcome == .changed || outcome == .unchanged else {
+            completion(.failure(.network(URLError(outcome == .stale ? .cancelled : .cannotWriteToFile))))
+            return
+        }
+        guard let merged = BearyBookmarkSyncStore.syncRecordsIfReadable(accountId: accountId) else {
+            completion(.failure(.network(URLError(.cannotDecodeContentData))))
+            return
+        }
+        guard BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission) else {
+            completion(.failure(.network(URLError(.cancelled))))
+            return
+        }
+        completion(.success(merged))
     }
 
     func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {

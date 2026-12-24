@@ -716,6 +716,8 @@ class BearyTimelineViewController: UIViewController {
     static let pinnedSectionDayKey = "__pinned__"
     var lastHeaderWidth: CGFloat = 0
 
+    private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
+
     // MARK: - 生命周期
 
 
@@ -753,6 +755,9 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackArchiveChange(_:)), name: .bearyLocalEntriesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackIdentityChange), name: .bearyUserDidChange, object: nil)
+        bookmarkProjectionObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshVisibleBookmarkProjection(projection)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackSceneActivation(_:)), name: UIScene.didActivateNotification, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
@@ -836,6 +841,7 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshVisibleBookmarkProjection(BearyBookmarkStore.currentProjection())
         // 详情页置顶/取消后返回：行已瞬时重排，目标行短高亮
         // 帮视线落点（见 BearyTimelinePin pendingPinHighlightEntryId）。
         if let entryId = pendingPinHighlightEntryId {
@@ -900,7 +906,14 @@ class BearyTimelineViewController: UIViewController {
     /// 切页生命周期 7 号（最小化）：容器切页只改 isHidden，本回调不触发，
     /// 故容器 showPage 在离页/进页时显式调这两个钩子
     ///（栏恢复已有 showPage 的 setBarsVisible/setHeaderVisible 兜底，不重复）。
+    private func refreshVisibleBookmarkProjection(_ projection: BearyBookmarkProjection) {
+        for case let cell as BearyTimelineCell in tableView.visibleCells {
+            cell.refreshBookmarkProjection(projection)
+        }
+    }
+
     func pageDidEnter() {
+        refreshVisibleBookmarkProjection(BearyBookmarkStore.currentProjection())
         refreshWelcomeBackCard()
         consumeDeferredWelcomeBack()
         // 80 包 A5：进页恢复可见行表情播放（与 stopVisibleEmotes 对称）。
