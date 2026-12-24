@@ -410,3 +410,116 @@ struct BearyDraft: Codable {
         return !images.isEmpty
     }
 }
+
+/// The original video's identity is independent of refill availability.
+enum BearyDraftVideoRecovery {
+    enum Intent: Equatable {
+        case none
+        case localPair(video: String, poster: String, duration: Int)
+        case uploadedReference(key: String, posterKey: String, duration: Int)
+        case unresolved
+    }
+
+    /// Local identifiers are an explicit replacement intent. Never collapse
+    /// one missing half into a key-only or no-video publication.
+    static func intent(_ video: BearyDraftVideoItem?,
+                       hasLocalVideo: Bool, hasLocalPoster: Bool) -> Intent {
+        guard let video else { return .none }
+        guard let duration = video.duration, duration >= 0 else { return .unresolved }
+        if video.localFile != nil || video.posterFile != nil {
+            guard let file = video.localFile?.nonBlank, let poster = video.posterFile?.nonBlank,
+                  hasLocalVideo, hasLocalPoster else { return .unresolved }
+            return .localPair(video: file, poster: poster, duration: duration)
+        }
+        guard let key = video.serverKey?.nonBlank,
+              let posterKey = video.posterKey?.nonBlank else { return .unresolved }
+        return .uploadedReference(key: key, posterKey: posterKey, duration: duration)
+    }
+
+    static func needsFailedRow(_ video: BearyDraftVideoItem, hasLocalVideo: Bool,
+                               hasLocalPoster: Bool) -> Bool {
+        intent(video, hasLocalVideo: hasLocalVideo, hasLocalPoster: hasLocalPoster) == .unresolved
+    }
+}
+
+enum BearyEditVideoIntent {
+    case unchanged, removed, replacement, unresolved
+
+    static func classify(_ video: BearyDraftVideoItem?, removed: Bool?,
+                         originalKey: String?) -> Self {
+        guard let video else {
+            return removed == true && originalKey?.nonBlank != nil ? .removed : .unchanged
+        }
+        if let key = video.serverKey?.nonBlank, key == originalKey { return .unchanged }
+        guard video.duration != nil else { return .unresolved }
+        if video.serverKey?.nonBlank != nil {
+            return video.posterKey?.nonBlank != nil ? .replacement : .unresolved
+        }
+        guard video.localFile?.nonBlank != nil,
+              video.posterFile?.nonBlank != nil || video.posterKey?.nonBlank != nil else {
+            return .unresolved
+        }
+        return .replacement
+    }
+}
+
+enum BearyVideoReplacementGate {
+    static func canInstall(expectedGeneration: Int, currentGeneration: Int,
+                           expectedItem: ObjectIdentifier?, currentItem: ObjectIdentifier?,
+                           hasDurableVideo: Bool, hasPoster: Bool) -> Bool {
+        expectedGeneration == currentGeneration && expectedItem == currentItem
+            && hasDurableVideo && hasPoster
+    }
+}
+
+struct BearyVideoPickScope: Equatable {
+    let generation: Int
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+    var expectedVideoItem: ObjectIdentifier? = nil
+}
+
+/// Picker presentation identity is deliberately independent of an active
+/// video operation. Opening a photo-only picker or canceling cannot cancel
+/// an earlier accepted video which is still preparing.
+struct BearyVideoPickerPresentation: Equatable {
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+    var replacementItem: ObjectIdentifier? = nil
+
+    func operation(generation: Int) -> BearyVideoPickScope {
+        BearyVideoPickScope(generation: generation, documentGeneration: documentGeneration,
+            ownerAccountId: ownerAccountId, currentAccountId: currentAccountId, authEpoch: authEpoch,
+            expectedVideoItem: replacementItem)
+    }
+
+    func acceptVideo(current: Self, activeGeneration: inout Int) -> BearyVideoPickScope? {
+        guard self == current else { return nil }
+        activeGeneration &+= 1
+        return operation(generation: activeGeneration)
+    }
+}
+
+/// Single-use identity bound when a picker controller is presented, not when
+/// its delegate later returns data. Unrelated controllers cannot consume it.
+struct BearyVideoPickerBinding {
+    private var controller: ObjectIdentifier?
+    private var scope: BearyVideoPickerPresentation?
+
+    mutating func bind(controller: ObjectIdentifier, scope: BearyVideoPickerPresentation) {
+        self.controller = controller
+        self.scope = scope
+    }
+
+    mutating func take(controller: ObjectIdentifier) -> BearyVideoPickerPresentation? {
+        guard self.controller == controller else { return nil }
+        let result = scope
+        self.controller = nil
+        self.scope = nil
+        return result
+    }
+}

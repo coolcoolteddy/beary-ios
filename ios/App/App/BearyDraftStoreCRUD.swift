@@ -215,48 +215,64 @@ extension BearyDraftStore {
         noteCommittedWrite()
     }
 
-    /// 第 11 轮审计 02：无主文件清理用的本地图片引用并集——全部普通草稿 +
-    /// 全部编辑检查点（同账号）。检查点文件按 `beary_edit_checkpoint_<账号>_<篇>.json`
-    /// 枚举（损坏备份是同名 + `.corrupt-<时间>-<UUID>.bak`，不在枚举内；
-    /// 写盘中的 `.tmp` 也不在枚举内）。
-    /// 任一检查点枚举 / 读盘 / 解码失败、或账号为空时返回 nil，调用方本轮
-    /// 跳过删除（宁留孤文件、不误删检查点图片）；清理路径只读引用，不做
-    /// 损坏备份等写盘副作用。drafts 由调用方一次 loadAllResult 读出并传入——
-    /// 恢复与清理共用同一份数据（P2-10），不在本函数内再读一次；
-    /// excludingDraftId 只排除普通草稿（其记录正在同批删除／重写），检查点不受影响。
-    static func referencedLocalFiles(drafts: [BearyDraft], forAccount accountId: Int?, excludingDraftId: String? = nil) -> Set<String>? {
-        let accountId = accountId ?? SessionManager.localAccountId
+    /// The physical media directory and checkpoint files are always shared
+    /// local (-1) storage. Cleanup must use strict durable inventory, not
+    /// a logical account filter or a possibly recovered display snapshot.
+    static func withStrictReferencedLocalFiles(forAccount accountId: Int?,
+                                               _ body: (Set<String>) -> Void) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let base = BearyPaths.appSupport,
+              let drafts = completeExportDrafts(forAccount: SessionManager.localAccountId),
+              let referenced = strictPhysicalReferences(in: base, drafts: drafts, forLogicalAccountId: accountId) else { return }
+        body(referenced)
+    }
+
+    /// Pure directory-scoped inventory; no migration, cache, or quarantine
+    /// writes. Any unreadable/future/recovery evidence keeps bytes untouched.
+    static func strictPhysicalReferences(in base: URL, drafts: [BearyDraft], forLogicalAccountId: Int?) -> Set<String>? {
+        _ = forLogicalAccountId // Physical inventory intentionally ignores the logical account.
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
         var referenced = Set<String>()
-        for draft in drafts {
-            if let excluded = excludingDraftId, draft.draftId == excluded { continue }
-            for img in draft.images {
-                if let name = img.localFile {
-                    referenced.insert(name)
-                }
-            }
-            // 视频日记：待传 mp4 与封面 JPEG 同款保留，否则 sweep 会把
-            // 有主的视频文件当无主删掉（只留图片引用不够）。
+        func include(_ draft: BearyDraft) {
+            referenced.formUnion(draft.images.compactMap(\.localFile))
             if let video = draft.video {
-                if let name = video.localFile {
-                    referenced.insert(name)
-                }
-                if let name = video.posterFile {
-                    referenced.insert(name)
-                }
+                referenced.formUnion([video.localFile, video.posterFile].compactMap { $0 })
             }
         }
-        guard let base = BearyPaths.appSupport,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return nil }
-        let prefix = "beary_edit_checkpoint_\(accountId)_"
-        for name in names where name.hasPrefix(prefix) && name.hasSuffix(".json") {
+        for draft in drafts { include(draft) }
+        for name in names {
+            let checkpoint = name.hasPrefix("beary_edit_checkpoint_")
+            let draftFile = name.hasPrefix("beary_draft_v")
+            guard checkpoint || draftFile else { continue }
+            if name.contains(".corrupt-") || name.contains(".bad-") || name.hasSuffix(".tmp") {
+                return nil
+            }
+            guard name.hasSuffix(".json") else { continue }
             let url = base.appendingPathComponent(name)
-            guard let data = try? Data(contentsOf: url),
-                  let checkpoint = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: data),
-                  checkpoint.accountId == accountId else { return nil }
-            for img in checkpoint.images {
-                if let local = img.localFile {
-                    referenced.insert(local)
-                }
+            if checkpoint {
+                guard let data = try? Data(contentsOf: url),
+                      !BearyStoreSchema.isNewerThanSupported(data),
+                      let checkpoint = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: data),
+                      !checkpoint.entryId.isEmpty else { return nil }
+                let stem = checkpoint.entryId.sanitizedFileStem(replacingWith: "-")
+                let localName = "beary_edit_checkpoint_-1_\(stem).json"
+                let legacyName = "beary_edit_checkpoint_\(checkpoint.accountId)_\(stem).json"
+                guard name == localName || name == legacyName else { return nil }
+                referenced.formUnion(checkpoint.images.compactMap(\.localFile))
+                referenced.formUnion(checkpoint.referencedVideoFiles)
+            } else if name.hasPrefix("beary_draft_v3_"), name != "beary_draft_v3_-1.json" {
+                // A historical per-account source may still own shared bytes.
+                // Preserve all its readable references; unknown source blocks cleanup.
+                guard let data = try? Data(contentsOf: url),
+                      !BearyStoreSchema.isNewerThanSupported(data),
+                      let legacy = BearyStoreSchema.decodeArrayStrict(BearyDraft.self,
+                        from: data, decoder: JSONDecoder()) else { return nil }
+                for draft in legacy { include(draft) }
+            } else if draftFile, name != "beary_draft_v3_-1.json", name != "beary_draft_v3.json" {
+                // v1/v2 and unknown/future layouts require migration or a
+                // parser; never silently interpret them as an empty inventory.
+                return nil
             }
         }
         return referenced
