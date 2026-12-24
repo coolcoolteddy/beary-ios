@@ -1404,14 +1404,14 @@ final class BearyTimelineCell: UITableViewCell {
             responseChipView = add
         }
         if !locked, let song = BearySongStore.song(entryId: entry.id) {
-            let songButton = UIButton(type: .system)
+            let songButton = BearySongPlaybackButton(type: .system)
             songButton.setTitle(song.title, for: .normal)
             songButton.setTitleColor(BearyColors.gray, for: .normal)
             songButton.titleLabel?.font = BearyDynamicType.captionFont()
             songButton.titleLabel?.lineBreakMode = .byTruncatingTail
-            songButton.accessibilityLabel = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+            songButton.bind(song: song, entryID: entry.id, showsTransportIcon: false)
             songButton.tag = 0
-            songButton.addTarget(self, action: #selector(songTapped), for: .touchUpInside)
+            songButton.addTarget(self, action: #selector(songTapped(_:)), for: .touchUpInside)
             songButton.bearyAddPressFeedback()
             footStack.addArrangedSubview(songButton)
             if let raw = song.artworkURL, let url = URL(string: raw) {
