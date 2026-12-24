@@ -29,10 +29,29 @@ class PeopleExposureContract(unittest.TestCase):
         self.assertIn("BearyPeopleStore.visibleGroups(in: peopleExposure)", PROFILE)
         self.assertIn("groups: peopleGroups", PROFILE)
         self.assertIn("unnamed = BearyPeopleStore.visibleGroups(in: exposure)", PEOPLE)
-        self.assertIn("groups = BearyPeopleStore.visibleGroups(in: exposure)", PEOPLE)
+        self.assertIn("groupProjection = BearyPeopleStore.detailGroupProjection(in: exposure, personId: person.id)", PEOPLE)
+        self.assertIn("BearyPeopleExposurePolicy.visibleGroups(raw, allowed: exposure.allowed)", PEOPLE)
         self.assertIn("proof.allows(ref), BearyPeopleStore.photoRecognitionOn", PEOPLE)
         self.assertIn("self.photoRefs.contains(ref)", PEOPLE)
         self.assertIn("exposure?.scope.isCurrent() == true", PEOPLE)
+
+    def test_merge_action_uses_same_current_whole_group_proof(self):
+        self.assertIn("mergeableCount > 1 && BearyPeopleStore.photoRecognitionOn", PEOPLE)
+        self.assertIn("BearyPeopleStore.currentGroupsGeneration == generation", PEOPLE)
+        self.assertIn("BearyPeopleStore.currentGroupsRevision == revision", PEOPLE)
+        self.assertIn("exposure?.scope.isCurrent() == true && groupProjection?.canMerge == true", PEOPLE)
+        projection = PEOPLE.split("static func detailGroupProjection(", 1)[1].split("static var photoRecognitionOn", 1)[0]
+        self.assertEqual(projection.count("strictGroups()"), 1)
+        self.assertIn("BearyPeopleExposurePolicy.mergeableGroups(raw, personId: personId", projection)
+        self.assertIn("cell.accessibilityTraits.insert(.notEnabled)", PEOPLE)
+        self.assertIn("indexPath.row == 0, !canMergeGroups { return nil }", PEOPLE)
+        merge = PEOPLE.split("private func mergeGroups()", 1)[1].split("private func splitGroups()", 1)[0]
+        self.assertIn("guard canMergeGroups, let projection = groupProjection, let proof = exposure", merge)
+        self.assertIn("let generation = projection.generation", merge)
+        self.assertIn("let revision = projection.revision", merge)
+        self.assertIn("BearyPeopleExposurePolicy.mergeableGroups(all, personId: person.id, allowed: proof.allowed)", merge)
+        self.assertIn("guard projection.canMerge, proof.scope.isCurrent(), mine.count > 1", merge)
+        self.assertIn("exposure: proof.scope", merge)
 
     def test_scanner_does_not_match_hidden_feature_or_write_stale_scope(self):
         scanner = PEOPLE.split("enum BearyFaceScanner", 1)[1].split("// MARK: - 回顾页人物模块", 1)[0]

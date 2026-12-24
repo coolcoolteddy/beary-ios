@@ -145,6 +145,35 @@ enum BearyPeopleStore {
         return BearyPeopleExposurePolicy.visibleGroups(groups(), allowed: exposure.allowed)
     }
 
+    struct DetailGroupProjection {
+        let groups: [BearyFaceGroup]
+        let mergeableCount: Int
+        let generation: Int
+        let revision: Int
+
+        var canMerge: Bool {
+            mergeableCount > 1 && BearyPeopleStore.photoRecognitionOn
+                && BearyPeopleStore.currentGroupsGeneration == generation
+                && BearyPeopleStore.currentGroupsRevision == revision
+        }
+    }
+
+    /// One strict read, as before. Derive both the visible photos and the
+    /// action eligibility from that same raw list instead of counting clipped groups.
+    static func detailGroupProjection(in exposure: Exposure?, personId: String) -> DetailGroupProjection? {
+        let generation = currentGroupsGeneration
+        let revision = currentGroupsRevision
+        guard photoRecognitionOn, let exposure, exposure.scope.isCurrent(), let raw = strictGroups() else { return nil }
+        let groups = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: exposure.allowed)
+            .filter { $0.personId == personId && !$0.ignored }
+        let mergeableCount = BearyPeopleExposurePolicy.mergeableGroups(raw, personId: personId,
+                                                                      allowed: exposure.allowed).count
+        guard exposure.scope.isCurrent(), generation == currentGroupsGeneration,
+              revision == currentGroupsRevision, photoRecognitionOn else { return nil }
+        return DetailGroupProjection(groups: groups, mergeableCount: mergeableCount,
+                                     generation: generation, revision: revision)
+    }
+
     static var photoRecognitionOn: Bool {
         get { UserDefaults.standard.bool(forKey: scanOnKey) }
         set {
@@ -813,7 +842,11 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
 final class BearyPersonDetailViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private var person: BearyPerson
     private var entries: [Entry] = []
-    private var groups: [BearyFaceGroup] = []
+    private var groupProjection: BearyPeopleStore.DetailGroupProjection?
+    private var groups: [BearyFaceGroup] { groupProjection?.groups ?? [] }
+    private var canMergeGroups: Bool {
+        exposure?.scope.isCurrent() == true && groupProjection?.canMerge == true
+    }
     private var exposure: BearyPeopleStore.Exposure?
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let bookmarkSourceOwner: BearyBookmarkProjection.Owner
@@ -848,7 +881,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     @objc private func refreshExposure() {
         exposure = BearyPeopleStore.currentExposure()
         entries = exposure?.entries ?? []
-        groups = BearyPeopleStore.visibleGroups(in: exposure).filter { $0.personId == person.id && !$0.ignored }
+        groupProjection = BearyPeopleStore.detailGroupProjection(in: exposure, personId: person.id)
         tableView.reloadData()
         if exposure == nil { BearyPeopleStore.requestExposure() }
     }
@@ -987,7 +1020,12 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             cell.textLabel?.text = NSLocalizedString("people.group.none", comment: "")
         case (3, 0):
             cell.textLabel?.text = NSLocalizedString("people.group.merge", comment: "")
-            cell.selectionStyle = .default
+            if canMergeGroups {
+                cell.selectionStyle = .default
+            } else {
+                cell.textLabel?.textColor = BearyColors.gray
+                cell.accessibilityTraits.insert(.notEnabled)
+            }
         case (3, 1):
             cell.textLabel?.text = NSLocalizedString("people.group.split", comment: "")
             cell.selectionStyle = .default
@@ -1038,13 +1076,20 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         BearyPeopleStore.updatePerson(person)
     }
 
+    func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
+        if indexPath.section == 3, indexPath.row == 0, !canMergeGroups { return nil }
+        return indexPath
+    }
+
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0, indexPath.row == 1 {
             pickBirthday()
         } else if indexPath.section == 3, !groups.isEmpty {
             switch indexPath.row {
-            case 0: mergeGroups()
+            case 0:
+                guard canMergeGroups else { return }
+                mergeGroups()
             case 1: splitGroups()
             default: removeFirstPhotoFromGroups()
             }
@@ -1077,13 +1122,13 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     }
 
     private func mergeGroups() {
-        guard let proof = exposure, proof.scope.isCurrent(), BearyPeopleStore.photoRecognitionOn else { return }
-        let generation = BearyPeopleStore.currentGroupsGeneration
-        let revision = BearyPeopleStore.currentGroupsRevision
+        guard canMergeGroups, let projection = groupProjection, let proof = exposure,
+              proof.scope.isCurrent(), projection.canMerge else { return }
+        let generation = projection.generation
+        let revision = projection.revision
         var all = BearyPeopleStore.groups()
-        let mine = all.filter { $0.personId == person.id && !$0.ignored
-            && !$0.photos.isEmpty && $0.photos.allSatisfy { proof.allowed.contains($0) } }
-        guard mine.count > 1, let first = mine.first else { return }
+        let mine = BearyPeopleExposurePolicy.mergeableGroups(all, personId: person.id, allowed: proof.allowed)
+        guard projection.canMerge, proof.scope.isCurrent(), mine.count > 1, let first = mine.first else { return }
         var merged = first
         for group in mine.dropFirst() {
             for photo in group.photos where !merged.photos.contains(photo) { merged.photos.append(photo) }
