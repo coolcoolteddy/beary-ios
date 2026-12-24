@@ -7,6 +7,7 @@ extension BearyDiaryCardCell {
     // MARK: - configure（首页模式）
 
     func configure(with entry: Entry) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         // 换篇时回应提交器硬复位（旧篇在途回包凭代次丢弃）；同篇重配时只在
         // 空闲时同步确认态，在途意图不动。
@@ -149,6 +150,7 @@ extension BearyDiaryCardCell {
     // MARK: - configure（个人主页模式）
 
     func configure(entry: Entry, isExpanded: Bool, interactionDisabled: Bool) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         // 回应提交器：换篇硬复位（旧篇在途回包凭代次丢弃），同篇重配只在空闲时同步确认态。
         let previousEntryId = cellEntryId

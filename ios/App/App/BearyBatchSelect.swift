@@ -42,6 +42,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private(set) var isActive = false
     /// 覆盖层代次：退出淡出与重进竞态时旧 completion 不摘新栏。
     private var overlayGeneration = 0
+    // Dynamic Type rebuilds the overlay but not the selection.
+    private var selectionGeneration = UUID()
     private var isExecuting = false
     private var selected: Set<String> = []
     private var orderedSelection: [String] = []
@@ -78,7 +80,15 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private let refreshTarget = RefreshTarget()
     /// 任一多选控制器是否在多选态：时间线/九宫格实况长按凭此让位，
     /// 多选态长按不播实况、点选不被抬手压制窗吞掉。
-    private(set) static var isAnyActive = false
+    private static weak var activeSelector: BearyBatchSelectController?
+    private static var activeActivation: UUID?
+    static var isAnyActive: Bool { activeSelector?.ownsGlobalSelection == true }
+
+    /// The local overlay and the app-wide interceptor/bar gate are owned
+    /// by one exact activation, never a last-writer-wins global Bool.
+    private var ownsGlobalSelection: Bool {
+        isActive && Self.activeSelector === self && Self.activeActivation == selectionGeneration
+    }
     private var entryGesture: UILongPressGestureRecognizer?
     private var tapGesture: UITapGestureRecognizer?
     /// 多选态卡片右移让位量：勾选圈落在卡片外侧左侧留白区（预览 v3）。
@@ -136,6 +146,19 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     deinit {
         accessibilityTimer?.invalidate()
         refreshLink?.invalidate()
+        // A departing controller may lose its weak slot before teardown.
+        // An asynchronous cleanup must not release a replacement token.
+        if isActive {
+            let activation = selectionGeneration
+            DispatchQueue.main.async {
+                guard BearyBatchSelectController.activeSelector == nil, BearyBatchSelectController.activeActivation == activation else { return }
+                BearyBatchSelectController.activeActivation = nil
+                BearyAccessibilityActivate.interceptor = nil
+                if SceneDelegate.chrome?.currentPage != .search {
+                    SceneDelegate.chrome?.setBarsVisible(true, animated: true)
+                }
+            }
+        }
     }
 
     /// 行内可激活元素：合并朗读元素/整行 Activate 视图。入口动作与
@@ -219,8 +242,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
 
     func activate(preselecting entryId: String? = nil) {
         guard !isActive, let host = host else { return }
+        // Handoff removes the old bars, dim, shifts, checks and touch gate
+        // synchronously before the replacement can bind the same rows.
+        if let previous = Self.activeSelector, previous !== self {
+            previous.deactivate(replacing: true)
+        }
+        guard Self.activeSelector == nil else { return }
         isActive = true
-        Self.isAnyActive = true
+        selectionGeneration = UUID()
+        isExecuting = false
+        Self.activeSelector = self
+        Self.activeActivation = selectionGeneration
+        let activation = selectionGeneration
         selected.removeAll()
         orderedSelection.removeAll()
         if let entryId = entryId, !entryId.isEmpty {
@@ -230,7 +263,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         lastAllSelected = nil
         lastAnnouncedCount = selected.count
         BearyAccessibilityActivate.interceptor = { [weak self] view in
-            guard let self = self, self.isActive else { return false }
+            guard let self = self, self.ownsGlobalSelection,
+                  self.selectionGeneration == activation else { return false }
             for (entryId, _, rowView) in self.config.visibleRows() {
                 guard let rowView = rowView else { continue }
                 if view === rowView || view.isDescendant(of: rowView) {
@@ -280,12 +314,24 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     func deactivate() {
+        deactivate(replacing: false)
+    }
+
+    private func deactivate(replacing: Bool) {
         guard isActive else { return }
+        let activation = selectionGeneration
         isActive = false
-        BearyAccessibilityActivate.interceptor = nil
+        selectionGeneration = UUID()
+        isExecuting = false
+        config.onActiveChanged?(false)
         lastAnnouncedCount = nil
         clearAccessibilitySelection()
-        Self.isAnyActive = false
+        let releasesGlobal = Self.activeSelector === self && Self.activeActivation == activation
+        if releasesGlobal {
+            Self.activeSelector = nil
+            Self.activeActivation = nil
+            BearyAccessibilityActivate.interceptor = nil
+        }
         selected.removeAll()
         orderedSelection.removeAll()
         refreshLink?.invalidate()
@@ -293,7 +339,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         restoreRowInteractionGate()
         if let tapGesture = tapGesture { host?.view.removeGestureRecognizer(tapGesture) }
         tapGesture = nil
-        removeRowShift(animated: true)
+        removeRowShift(animated: !replacing)
         // 淡出中栏不可点（旧写法 allowUserInteraction＋钮未禁用，
         // 退出动画里还能点完成/操作）；重进时 buildOverlay 恢复。
         topBar.isUserInteractionEnabled = false
@@ -314,7 +360,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
                 fadingChecks.append(orphan)
             }
         }
-        if BearyMotion.animated(true), topBar.window != nil {
+        if !replacing, BearyMotion.animated(true), topBar.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
                 self.actionBar.alpha = 0
@@ -331,6 +377,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         } else {
             topBar.removeFromSuperview()
             actionBar.removeFromSuperview()
+            topBar.alpha = 1
+            actionBar.alpha = 1
             for view in fadingChecks { view.removeFromSuperview() }
             checkViews.removeAll()
         }
@@ -338,10 +386,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 不再要求 host 是容器直属页：多选期间 setBarsVisible 仲裁会拦下
         // 一切恢复请求（见 BearyChromeTopBar），退出时须统一恢复一次，
         // 否则弹窗页多选后栏会一直藏着。
-        if SceneDelegate.chrome?.currentPage != .search {
+        if releasesGlobal, !replacing, Self.activeSelector == nil,
+           Self.activeActivation == nil, SceneDelegate.chrome?.currentPage != .search {
             SceneDelegate.chrome?.setBarsVisible(true, animated: true)
         }
-        config.onActiveChanged?(false)
     }
 
     // MARK: - 覆盖层
@@ -533,6 +581,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         actionBarHeightConstraint?.isActive = false
         actionBarHeightConstraint = actionBar.heightAnchor.constraint(equalToConstant: barHeight)
         actionBarHeightConstraint?.isActive = true
+        updateChrome()
         layoutChecks(animatedShift: true)
         // 动效叠加修复（2026-12-21）：顶栏/操作条只淡入、不再上/下滑
         // ——与行右移、底栏隐藏同 normal 档同曲线，收敛为同钟单转场。
@@ -559,6 +608,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     @objc private func cancelTapped() { deactivate() }
 
     @objc private func selectAllTapped() {
+        guard ownsGlobalSelection else { return }
         let ids = config.allIds().filter { !$0.isEmpty }
         if selected.count == ids.count {
             selected.removeAll()
@@ -573,17 +623,20 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func actionTapped(_ sender: UIButton) {
-        guard !isExecuting, sender.tag < config.actions.count, !orderedSelection.isEmpty else { return }
+        guard ownsGlobalSelection, !isExecuting, sender.tag < config.actions.count,
+              !orderedSelection.isEmpty else { return }
         isExecuting = true
         actionButtons.forEach { $0.isEnabled = false }
         let action = config.actions[sender.tag]
         let ids = orderedSelection
+        let executionSelection = selectionGeneration
         var completed = false
         config.onAction(action.key, ids) { [weak self] success in
             guard !completed else { return }
             completed = true
+            guard self?.ownsGlobalSelection == true, self?.selectionGeneration == executionSelection else { return }
             self?.isExecuting = false
-            self?.actionButtons.forEach { $0.isEnabled = true }
+            self?.updateChrome()
             if success { self?.deactivate() }
         }
     }
@@ -617,7 +670,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             return !isActive && rowId(at: point) != nil
                 && !BearyLiveLongPress.isLivePhotoArea(host.view.hitTest(point, with: nil))
         }
-        guard isActive else { return false }
+        guard ownsGlobalSelection else { return false }
         if gestureRecognizer === tapGesture {
             // 顶栏与操作条区域的点按交给按钮。
             return !topBar.frame.contains(point) && !actionBar.frame.contains(point)
@@ -626,13 +679,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        guard isActive, let host = host, gesture.state == .ended else { return }
+        guard ownsGlobalSelection, let host = host, gesture.state == .ended else { return }
         let point = gesture.location(in: host.view)
         guard let entryId = rowId(at: point) else { return }
         toggle(entryId)
     }
 
     private func toggle(_ entryId: String) {
+        guard ownsGlobalSelection else { return }
         if selected.contains(entryId) {
             selected.remove(entryId)
             orderedSelection.removeAll { $0 == entryId }
@@ -771,7 +825,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     // MARK: - 勾选圈与计数
 
     func layoutChecks(animatedShift: Bool = false) {
-        guard isActive, let host = host else { return }
+        guard ownsGlobalSelection, let host = host else { return }
         // N1：多选态开着时系统字号跨 AX 档（设置/快捷方式改字号回前台），
         // 操作条行列须跟着换——本控制器无 trait 回调，逐帧 tick 里比对
         // 档位，跨档才整条重建 overlay（选择态不动）。
@@ -952,7 +1006,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         BearyLabelFade.setText(String(format: NSLocalizedString("batch.selected_count_format", comment: ""),
                                 selected.count), on: countPill, duration: BearyMotion.micro)
         countPill.accessibilityLabel = countPill.text
-        let enabled = !selected.isEmpty
+        let enabled = !selected.isEmpty && !isExecuting
         for button in actionButtons {
             button.isEnabled = enabled
             BearyMotion.animateAlpha(button, to: enabled ? 1 : 0.35)

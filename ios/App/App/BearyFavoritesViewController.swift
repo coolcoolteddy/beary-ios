@@ -299,6 +299,7 @@ final class BearyFavoritesViewController: UIViewController {
         for entry in favoriteEntries {
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
             if let reused = rowViewsByIdentifier[entryId] {
+                BearyBatchOperations.invalidateRowPresentation(reused)
                 if let previousIndex = listStack.arrangedSubviews.firstIndex(where: { $0 === reused }),
                    previousIndex != targetIndex {
                     listStack.removeArrangedSubview(reused)

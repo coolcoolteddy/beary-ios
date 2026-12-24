@@ -813,6 +813,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     override func prepareForReuse() {
+        BearyBatchOperations.invalidateRowPresentation(self)
         super.prepareForReuse()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
@@ -1040,6 +1041,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     func configure(entry: Entry, showsPinnedDate: Bool = false,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry

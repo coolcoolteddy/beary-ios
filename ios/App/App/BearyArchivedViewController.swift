@@ -286,6 +286,7 @@ final class BearyArchivedViewController: UIViewController {
         for entry in archivedEntries {
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
             if let reused = oldRows[entryId], previousSignatures[entryId] == newSignatures[entryId] {
+                BearyBatchOperations.invalidateRowPresentation(reused)
                 reused.alpha = 1
                 reused.isHidden = false
                 rowViewsByIdentifier[entryId] = reused
