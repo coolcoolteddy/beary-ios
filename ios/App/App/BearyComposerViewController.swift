@@ -1157,6 +1157,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// / selectionRects 探针均以其为准），显式建栈恢复该语义，使 caretRect
     /// 覆盖成为实际光标来源；附件、typingAttributes、输入法行为与原默认
     /// 栈一致，buildTextArea 里 textContainer 的 padding/inset 设定不动。
+    var indentationEdits = BearyIndentationEdits()
     let textView: BearyBodyTextView = {
         let textStorage = NSTextStorage()
         let layoutManager = NSLayoutManager()
@@ -1701,6 +1702,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             let cursor = self.textView.selectedRange
             self.applyingRemoteText = true
             self.textView.text = text
+            self.refreshFullBodyIndentation()
             let location = min(cursor.location, (text as NSString).length)
             self.textView.selectedRange = NSRange(location: location, length: 0)
             self.applyingRemoteText = false
