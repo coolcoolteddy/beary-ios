@@ -203,6 +203,115 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(diary["transcript_text"] as? String, "hello")
     }
 
+    func testNativeBackupCapacityAllowsRealLargeStoredMediaWithoutAllocatingIt() {
+        let mib: Int64 = 1024 * 1024
+        let hash = String(repeating: "a", count: 64)
+        func media(_ path: String, _ bytes: Int64) -> BearyBackupPackage.FileRecord {
+            .init(path: path, bytes: bytes, sha256: hash)
+        }
+        // 旧通用导入单文件/总量门槛的两边均合法，不分配大字节。
+        for bytes in [256 * mib - 1, 256 * mib, 256 * mib + 1, 300 * mib] {
+            let records = [media("data.json", 16), media("media/0001", bytes)]
+            XCTAssertNotNil(BearyBackupPackage.nativeCapacity(
+                manifest: manifest(files: records), manifestBytes: 128))
+        }
+        for bytes in [1024 * mib - 1, 1024 * mib, 1024 * mib + 1] {
+            let records = [media("data.json", 16), media("media/0001", bytes)]
+            XCTAssertNotNil(BearyBackupPackage.nativeCapacity(
+                manifest: manifest(files: records), manifestBytes: 128))
+        }
+        // 经典 ZIP local offset 上限仍是真备份导出/恢复共用硬边界。
+        XCTAssertNil(BearyBackupPackage.nativeCapacity(
+            manifest: manifest(files: [media("data.json", 16),
+                                       media("media/0001", Int64(UInt32.max))]),
+            manifestBytes: 128))
+        // 解码型 JSON 不是流式媒体，保留独立上限。
+        XCTAssertNil(BearyBackupPackage.nativeCapacity(
+            manifest: manifest(files: [media("data.json", 256 * mib + 1)]),
+            manifestBytes: 128))
+        XCTAssertNil(BearyBackupPackage.nativeCapacity(
+            manifest: manifest(files: [media("data.json", 16)]),
+            manifestBytes: BearyBackupPackage.maxManifestBytes + 1))
+        for total in [49_999, 50_000, 50_001, 65_534, 65_535] {
+            let records = [media("data.json", 16)]
+                + (0..<(total - 2)).map { media("media/\($0)", 0) }
+            let capacity = BearyBackupPackage.nativeCapacity(
+                manifest: manifest(files: records), manifestBytes: 128)
+            if total == 65_535 {
+                XCTAssertNil(capacity)
+            } else {
+                XCTAssertEqual(capacity?.entryCount, total)
+            }
+        }
+    }
+
+    func testNativeStoredBackupPreflightAndProductionStreamRoundTrip() throws {
+        let payloads: [(String, Data)] = [
+            ("data.json", Data("{\"diaries\":[]}".utf8)),
+            ("media/0001", Data([0x00, 0x20, 0xFE, 0xFF])),
+            ("voice/0002", Data([0xAA, 0xBB, 0xCC])),
+        ]
+        let records = payloads.map { path, bytes in
+            BearyBackupPackage.FileRecord(path: path, bytes: Int64(bytes.count),
+                                          sha256: BearyBackupPackage.sha256(data: bytes))
+        }
+        let originalManifest = manifest(files: records)
+        let manifestBytes = try XCTUnwrap(BearyBackupPackage.encodeManifest(originalManifest))
+        let archiveURL = tempDir.appendingPathComponent("native.zip")
+        let zipFiles: [(name: String, source: BearyBackupPackage.ZipSource)] =
+            [("manifest.json", .data(manifestBytes))]
+                + payloads.map { (name: $0.0, source: .data($0.1)) }
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: zipFiles, to: archiveURL))
+        let archive = try Data(contentsOf: archiveURL)
+
+        func plan(_ bytes: Data) -> BearyBackupPackage.NativeArchivePlan? {
+            BearyBackupPackage.nativeArchivePlan(archiveBytes: bytes.count) {
+                bytes.subdata(in: $0..<($0 + $1))
+            }
+        }
+        let validPlan = try XCTUnwrap(plan(archive))
+        XCTAssertEqual(validPlan.capacity.archiveBytes, Int64(archive.count))
+        XCTAssertEqual(validPlan.capacity, BearyBackupPackage.nativeCapacity(
+            manifest: originalManifest, manifestBytes: manifestBytes.count))
+
+        let destination = tempDir.appendingPathComponent("extract")
+        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+        let read: (Int, Int) -> Data? = { archive.subdata(in: $0..<($0 + $1)) }
+        XCTAssertNil(BearyBackupPackage.extractNativeArchive(
+            plan: validPlan, to: destination,
+            availableBytes: validPlan.capacity.payloadBytes - 1, read: read))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: destination.path).isEmpty)
+        let files = try XCTUnwrap(BearyBackupPackage.extractNativeArchive(
+            plan: validPlan, to: destination, availableBytes: validPlan.capacity.payloadBytes, read: read))
+        XCTAssertNil(BearyBackupPackage.verify(manifest: originalManifest, filesOnDisk: files))
+        for (path, bytes) in payloads {
+            XCTAssertEqual(try Data(contentsOf: XCTUnwrap(files[path])), bytes)
+        }
+
+        // 伪造 native manifest 不能让压缩/重叠物理区间放宽解压额度。
+        let central = Int(validPlan.capacity.localBytes)
+        var compressed = archive
+        compressed[8] = 8 // 本地 method=DEFLATE
+        compressed[central + 10] = 8 // 中央目录也造假
+        XCTAssertNil(plan(compressed))
+        var overlapping = archive
+        let secondCentral = central + 46 + "manifest.json".utf8.count
+        // 第二条本地偏移改成第一条的位置，禁止同一字节重复解出。
+        for byte in (secondCentral + 42)..<(secondCentral + 46) { overlapping[byte] = 0 }
+        XCTAssertNil(plan(overlapping))
+        var impossible = archive
+        // 在根 manifest 伪造大小，不得开出物理输入以外的容量。
+        for byte in 18..<26 { impossible[byte] = 0xFF }
+        XCTAssertNil(plan(impossible))
+        XCTAssertNil(plan(Data(archive.dropLast())))
+
+        // 物理布局合法但正文一字节被改，仍要通过后置 SHA 门。
+        let mediaURL = try XCTUnwrap(files["media/0001"])
+        try Data([0x99, 0x20, 0xFE, 0xFF]).write(to: mediaURL)
+        XCTAssertEqual(BearyBackupPackage.verify(manifest: originalManifest, filesOnDisk: files),
+                       .hashMismatch("media/0001"))
+    }
+
     /// 解析 STORED zip 本地头，取回每条目字节（测试专用，
     /// 只认本包 writeZip 的无压缩格式）。
     private static func extractStoredZip(_ data: Data) -> [String: Data] {
