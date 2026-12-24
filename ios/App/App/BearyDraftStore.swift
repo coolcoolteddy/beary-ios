@@ -494,7 +494,7 @@ enum BearyDraftStore {
     }
 
     private static func normalized(_ draft: BearyDraft, forAccount accountId: Int?) -> BearyDraft {
-        var out = draft
+        var out = draft.quoteReferenceOnly
         var kept: [BearyDraftImageItem] = []
         for item in draft.images {
             if let name = item.localFile {
@@ -547,7 +547,7 @@ enum BearyDraftStore {
         // D23：高版本草稿文件只读不写；落盘带 schemaVersion 信封。
         guard let url = fileURL(for: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder()) else { return false }
+              let data = BearyStoreSchema.encodeArray(drafts.map(\.quoteReferenceOnly), encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.writeAtomically(to: tmp)

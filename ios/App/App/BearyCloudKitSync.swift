@@ -2688,8 +2688,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
                 continue
             }
+            guard let source = BearyCloudKitRecord.draftRecord(from: record) else {
+                complete = false
+                continue
+            }
+            let ownedHashes = Set(BearyDraftSync.mediaHashes(inPayload: source.payload))
             var recordComplete = true
             for (hash, asset) in zip(hashes, assets) {
+                guard ownedHashes.contains(hash) else { continue }
                 guard Self.isContentHash(hash) else {
                     recordComplete = false
                     continue
@@ -4171,7 +4177,11 @@ extension BearyCloudKitSync {
             }
             if let existing {
                 guard let copy = existing.copy() as? CKRecord else { continue }
+                let previousHashes = copy["mediaHashes"]
                 BearyCloudKitRecord.update(copy, withDraftRecord: draft)
+                if draft.deleted == 0 {
+                    copy["mediaHashes"] = previousHashes
+                }
                 attachDraftMediaAssets(to: copy, hashes: localHashes)
                 enqueueSave(copy)
             } else {

@@ -58,7 +58,7 @@ extension Quote {
     /// 本地桶只装自己的日记，isMine 缺失按本人计（显式 false 尊重原值），
     /// 否则私密自引会被引用门判成他人未公开占位。
     init?(localEntry entry: Entry) {
-        guard entry.isContentVisible, let id = entry.id, !id.isEmpty else { return nil }
+        guard BearyQuoteSearchLogic.canPreview(entry), let id = entry.id else { return nil }
         self.init(
             id: id,
             content: entry.content,

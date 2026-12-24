@@ -270,7 +270,7 @@ enum BearyBackup {
                 if collections.bookCoverImageData[book.id] == nil { missingMedia += 1 }
             }
 
-            payload.drafts = drafts
+            payload.drafts = drafts.map(\.quoteReferenceOnly)
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
             payload.attachmentTombstones = tombstones
                 .filter { !vaultIds.contains($0.entryId) }
@@ -329,7 +329,6 @@ enum BearyBackup {
                 }
                 add(draft.video?.serverKey)
                 add(draft.video?.posterKey)
-                for key in draft.quoteImages { add(key) }
             }
             add(payload.avatar?.hash)
             return keys
@@ -1001,9 +1000,7 @@ enum BearyBackup {
                 video.posterKey = remap(video.posterKey)
                 draft.video = video
             }
-            draft.quoteImages = draft.quoteImages.compactMap {
-                ($0.nonBlank).map { keyMap[$0] ?? $0 }?.nonBlank
-            }
+            draft = draft.quoteReferenceOnly
             draftsById[draft.draftId] = draft
             winningDraftIds.insert(draft.draftId)
             report.drafts += 1

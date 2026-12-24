@@ -442,7 +442,8 @@ enum BearyCloudKitRecord {
     }
 
     /// 已有草稿记录就地更新（引擎推阶段用，带 server change token）。
-    static func update(_ record: CKRecord, withDraftRecord draft: BearyDraftSyncRecord) {
+    static func update(_ record: CKRecord, withDraftRecord source: BearyDraftSyncRecord) {
+        let draft = BearyDraftSync.referenceOnlyRecord(source)
         guard record.recordType == RecordType.draft else { return }
         record["draftId"] = draft.draftId as CKRecordValue
         record["updatedAt"] = draft.updatedAt as CKRecordValue

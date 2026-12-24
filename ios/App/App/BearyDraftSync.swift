@@ -108,7 +108,7 @@ struct BearyDraftSyncPayload: Codable {
     var attachments: [BearyDiaryAttachment]? = nil
     var diaryDate: String? = nil
     /// 媒体字节清单（摆设审计第 4 条）：本草稿引用的全部内容
-    /// 哈希（图/实况/视频/海报/引用图/附件/语音），字节腿按
+    /// 哈希（图/实况/视频/海报/附件/语音），字节腿按
     /// 此清单搬运；老 payload 缺键按 nil 解码（字节腿无清单
     /// 可搬，元数据照常合并，下轮出集补齐）。
     var mediaHashes: [String]? = nil
@@ -228,7 +228,6 @@ final class BearyDraftSync {
         }
         add(draft.video?.serverKey)
         add(draft.video?.posterKey)
-        for key in draft.quoteImages { add(key) }
         for attachment in draft.attachments ?? [] {
             add(attachment.contentHash)
         }
@@ -242,13 +241,57 @@ final class BearyDraftSync {
         guard let data = payload.data(using: .utf8),
               let decoded = try? BearyJSON.decoder.decode(
                 BearyDraftSyncPayload.self, from: data) else { return [] }
+        var owned = Set(decoded.images.flatMap { [$0.serverKey, $0.liveVideoKey].compactMap { $0 } })
+        if let key = decoded.video?.serverKey { owned.insert(key) }
+        if let key = decoded.video?.posterKey { owned.insert(key) }
+        if let key = decoded.voiceHash { owned.insert(key) }
+        owned.formUnion((decoded.attachments ?? []).compactMap { $0.contentHash })
         return (decoded.mediaHashes ?? []).filter {
-            BearyCloudKitSync.isContentHash($0)
+            owned.contains($0) && BearyCloudKitSync.isContentHash($0)
         }
     }
 
+    /// Strip legacy reference snapshots before comparing/relaying a peer's
+    /// payload, preserving unknown metadata and user-authored fields.
+    static func referenceOnlyRecord(_ record: BearyDraftSyncRecord) -> BearyDraftSyncRecord {
+        guard record.deleted == 0,
+              let data = record.payload.data(using: .utf8),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return record
+        }
+        var changed = false
+        for key in ["quote_author_name", "quote_author_avatar", "quote_created_at",
+                    "quote_content", "quote_is_public", "quote_visibility",
+                    "quoteAuthorName", "quoteAuthorAvatar", "quoteCreatedAt",
+                    "quoteContent", "quoteIsPublic", "quoteVisibility"] {
+            if object.removeValue(forKey: key) != nil { changed = true }
+        }
+        for key in ["quote_images", "quoteImages"] {
+            if let images = object[key] as? [String], !images.isEmpty {
+                object[key] = [String]()
+                changed = true
+            }
+        }
+        for key in ["media_hashes", "mediaHashes"] {
+            if let hashes = object[key] as? [String] {
+                let owned = mediaHashes(inPayload: record.payload)
+                if hashes != owned {
+                    object[key] = owned
+                    changed = true
+                }
+            }
+        }
+        guard changed,
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let payload = String(data: data, encoding: .utf8) else { return record }
+        var out = record
+        out.payload = payload
+        return out
+    }
+
     /// 草稿 → payload JSON（本机文件名字段不进 payload）。
-    static func payloadJSON(for draft: BearyDraft, voiceHash: String? = nil) -> String? {
+    static func payloadJSON(for source: BearyDraft, voiceHash: String? = nil) -> String? {
+        let draft = source.quoteReferenceOnly
         let payload = BearyDraftSyncPayload(
             images: draft.images.map { item in
                 BearyDraftSyncImage(
@@ -376,7 +419,7 @@ final class BearyDraftSync {
             videoItem.isOriginal = video.isOriginal
             draft.video = videoItem
         }
-        return draft
+        return draft.quoteReferenceOnly
     }
 
     /// 远端赢时的合并：远端全文为准；同 serverKey 的本地图项/视频保留本机文件
@@ -443,7 +486,7 @@ final class BearyDraftSync {
             }
         out.attachments = mergedAttachments.nilIfEmpty
         out.deviceOnly = local.deviceOnly
-        return out
+        return out.quoteReferenceOnly
     }
 
     /// 草稿记录内容键（tie-break 用）：标题／正文／payload 逐字段比。
@@ -451,7 +494,7 @@ final class BearyDraftSync {
     /// 同一版 payload 两次编码键序可不同、远端存的又是另一台设备
     /// 编的——不规范化同版键也不同，会无谓 upsert／forcePush 互推。
     static func tieKey(of record: BearyDraftSyncRecord) -> [String] {
-        [record.title ?? "", record.content, canonicalPayload(record.payload)]
+        [record.title ?? "", record.content, canonicalPayload(referenceOnlyRecord(record).payload)]
     }
 
     /// 本地草稿内容键：payload 现编后同样规范化，与远端记录同口径比。
@@ -544,8 +587,8 @@ final class BearyDraftSync {
     static func mergedSet(local: [BearyDraftSyncRecord],
                           remote: [BearyDraftSyncRecord]) -> [BearyDraftSyncRecord] {
         var byId: [String: BearyDraftSyncRecord] = [:]
-        for record in remote { byId[record.draftId] = record }
-        for record in local {
+        for record in remote.map({ referenceOnlyRecord($0) }) { byId[record.draftId] = record }
+        for record in local.map({ referenceOnlyRecord($0) }) {
             guard let existing = byId[record.draftId] else {
                 byId[record.draftId] = record
                 continue

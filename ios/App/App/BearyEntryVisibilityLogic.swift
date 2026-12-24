@@ -36,8 +36,12 @@ enum BearyMCPEntryVisibility {
 /// 新到旧排序、不依赖加载序（调用方取前 50 渲染）。
 /// 只留本机篇是本人本地引用，不在此滤（与 MCP 出口口径不同）。
 enum BearyQuoteSearchLogic {
+    static func canPreview(_ entry: Entry) -> Bool {
+        entry.isContentVisible && !entry.isPlaceholder && entry.id?.isEmpty == false && entry.content != nil
+    }
+
     static func candidates(from entries: [Entry], excludingId: String?) -> [Entry] {
-        entries.filter { $0.isContentVisible && $0.id != excludingId }
+        entries.filter { canPreview($0) && $0.id != excludingId }
     }
 
     static func hits(in candidates: [Entry], query: String) -> [Entry] {

@@ -64,6 +64,24 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         XCTAssertEqual(Quote(localEntry: other)?.isMine, false)
     }
 
+    func testQuoteSourceProjectionTracksCurrentLockAndAllowsLocalOnly() {
+        var source = entry(id: "source", content: "private body", createdAt: 1, deviceOnly: true)
+        source.images = ["private-image"]
+        XCTAssertTrue(BearyQuoteSearchLogic.canPreview(source))
+        XCTAssertEqual(Quote(localEntry: source)?.content, "private body")
+        source.faceLocked = 1
+        XCTAssertFalse(BearyQuoteSearchLogic.canPreview(source))
+        XCTAssertNil(Quote(localEntry: source))
+        source.faceLocked = 0
+        source.archived = 1
+        XCTAssertNil(Quote(localEntry: source))
+        source.archived = 0
+        source.placeholder = true
+        XCTAssertNil(Quote(localEntry: source))
+        source.placeholder = false
+        XCTAssertEqual(Quote(localEntry: source)?.images, ["private-image"])
+    }
+
     func testQuoteSearchFiltersVaultLockedAndSelf() {
         let entries = [
             entry(id: "self", content: "needle self", createdAt: 5),
