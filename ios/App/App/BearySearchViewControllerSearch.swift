@@ -132,62 +132,61 @@ extension BearySearchViewController {
         }
     }
 
-    /// 无结果小物件呼吸漂浮（同收藏/回收站空态口径）：圆底轻呼吸、
-    /// 三小物件错峰上下漂 3pt 往返；减动效静态终值。已在跑时直接
-    /// 返回——showState 同态重复调用不 stop+start 打回起点；离页
-    /// stop 清旗后 viewDidAppear 再调即重启。
+    /// 搜索保留已定版小物件和构图，只按共享空态规范错相位漂浮。
+    /// 中心图标不呼吸、物件透明度恒定；同态重复渲染不重启。
     func startEmptyDecorAnimation() {
-        guard BearyMotion.allowsPersistentAnimation else {
+        guard stateEmptyDecorPageActive, viewIfLoaded?.window != nil,
+              !stateWrap.isHidden, !stateEmptyIconWrap.isHidden,
+              UIApplication.shared.applicationState == .active,
+              BearyMotion.allowsPersistentAnimation else {
             stopEmptyDecorAnimation()
             return
         }
+        var ancestor: UIView? = stateEmptyIconWrap
+        while let current = ancestor {
+            guard !current.isHidden else {
+                stopEmptyDecorAnimation()
+                return
+            }
+            ancestor = current.superview
+        }
         guard !stateEmptyDecorAnimating else { return }
         stateEmptyDecorAnimating = true
-        stateEmptyCircleView.alpha = 1
-        stateEmptyCircleView.transform = .identity
-        for (index, decor) in stateEmptyDecorViews.enumerated() {
-            decor.alpha = 0.8
-            decor.transform = stateEmptyDecorBaseTransforms[index]
-        }
-        UIView.animate(withDuration: 3.2, delay: 0, // beary-lint: allow（空态呼吸周期，同 BearyStateView vaultBreathDuration）
-                       options: [.curveEaseInOut, .autoreverse, .repeat, .allowUserInteraction],
-                       animations: {
-            self.stateEmptyCircleView.transform = CGAffineTransform(scaleX: 1.03, y: 1.03)
-        })
         for (index, decor) in stateEmptyDecorViews.enumerated() {
             let base = stateEmptyDecorBaseTransforms[index]
-            decor.alpha = 0.55
-            UIView.animate(withDuration: 2.8, delay: Double(index) * 0.6, // beary-lint: allow（空态漂浮周期，同 BearyStateView paperDriftDuration）
+            let spec = BearyStateView.emptyDecorMotion(at: index)
+            decor.alpha = spec.alpha
+            decor.transform = base
+            UIView.animate(withDuration: spec.duration, delay: spec.delay,
                            options: [.curveEaseInOut, .autoreverse, .repeat, .allowUserInteraction],
                            animations: {
-                decor.alpha = 0.9
                 decor.transform = base.concatenating(
-                    CGAffineTransform(translationX: index == 1 ? -2 : 2, y: -3))
+                    CGAffineTransform(translationX: spec.driftX, y: -3))
             })
         }
     }
 
     func stopEmptyDecorAnimation() {
         stateEmptyDecorAnimating = false
-        stateEmptyCircleView.layer.removeAllAnimations()
-        stateEmptyCircleView.alpha = 1
-        stateEmptyCircleView.transform = .identity
         for (index, decor) in stateEmptyDecorViews.enumerated() {
             decor.layer.removeAllAnimations()
-            decor.alpha = 0.8
-            if index < stateEmptyDecorBaseTransforms.count {
-                decor.transform = stateEmptyDecorBaseTransforms[index]
-            }
+            decor.alpha = BearyStateView.emptyDecorMotion(at: index).alpha
+            decor.transform = stateEmptyDecorBaseTransforms[index]
         }
     }
 
-    /// 回前台重启空态呼吸：后台期间系统可能已移除动画、旗却仍为
-    /// true，start 的幂等守卫会挡住重启，故先 stop 清旗再 start；
-    /// 空态没亮或本页不在窗上时不动（回来由 viewDidAppear 启）。
+    /// 常驻动画系统门翻转或回到前台：清掉旧动画，仅在当前空态重启。
     @objc func handleEmptyDecorForeground() {
-        guard viewIfLoaded?.window != nil, !stateEmptyIconWrap.isHidden else { return }
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.handleEmptyDecorForeground() }
+            return
+        }
         stopEmptyDecorAnimation()
         startEmptyDecorAnimation()
+    }
+
+    @objc func handleEmptyDecorSuspended() {
+        stopEmptyDecorAnimation()
     }
 
     @objc func emptyActionTapped() {
