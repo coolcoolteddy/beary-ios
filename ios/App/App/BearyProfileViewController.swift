@@ -152,6 +152,12 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日锚点走查看设备时区：上次渲染「那年今天」的设备时区日期
     /// （yyyy-MM-dd，.current），与 lastBeijingDateRendered 同口径并行比对。
     var lastDeviceDateRendered: String?
+    var renderedYearEntrance: AnnualReportFillLogic.Entrance?
+    var renderedYearEntranceOwner: BearyBookmarkProjection.Owner?
+    var yearReviewLocalOwner: BearyBookmarkProjection.Owner?
+    var yearReviewServerOwner: BearyBookmarkProjection.Owner?
+    var yearReviewPageActive = false
+    var yearReviewBoundaryTimer: Timer?
     /// 113 模块分页失败态：失败不再静默全灭——本轮已拉到的页（或旧全量语料）
     /// 照常渲染，另加重试行明示失败；从未拉到页时只显重试行。
     var modulesLoadFailed = false
@@ -676,6 +682,7 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
+        yearReviewBoundaryTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
@@ -771,6 +778,7 @@ class BearyProfileViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        yearReviewPageActive = true
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
         playModulesEntranceIfNeeded()
@@ -779,6 +787,12 @@ class BearyProfileViewController: UIViewController {
         }
         chromeScrollTracker.reset()
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        yearReviewPageActive = false
+        cancelYearReviewBoundary()
     }
 
     /// 列宽：modal 态且仅 iPad 宽 ≥821 时内容列 600 居中（D-1）；容器页态 view 本身
