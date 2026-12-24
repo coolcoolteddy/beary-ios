@@ -8,6 +8,7 @@ import WatchConnectivity
 @main
 struct BearyWatchApp: App {
     @StateObject private var store = BearyWatchStore()
+    @Environment(\.scenePhase) private var scenePhase
     var body: some Scene {
         WindowGroup {
             TabView {
@@ -19,12 +20,17 @@ struct BearyWatchApp: App {
             .tabViewStyle(.verticalPage)
             .environmentObject(store)
             .onAppear { store.activate() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { store.refreshPrivacyProjection() }
+            }
         }
     }
 }
 
 final class BearyWatchStore: NSObject, ObservableObject, WCSessionDelegate {
-    @Published var snapshot: BearyWatchSnapshot?
+    @Published private var snapshot: BearyWatchSnapshot?
+    private var privacyTimer: Timer?
+    var visibleSnapshot: BearyWatchSnapshot? { snapshot?.visible(at: Date()) }
     @Published var pendingDraftId: String?
     @Published var savedDraftId: String?
 
@@ -49,12 +55,33 @@ final class BearyWatchStore: NSObject, ObservableObject, WCSessionDelegate {
         pendingDraftId = nil
     }
 
+    /// 只在主线程调。定时器保证前台到点刷新，场景回活时再次校验；
+    /// 一旦过期即释放原快照，不保留内存里的旧内容。
+    func refreshPrivacyProjection() {
+        privacyTimer?.invalidate()
+        privacyTimer = nil
+        guard let current = snapshot else { return }
+        guard let visible = current.visible(at: Date()) else {
+            snapshot = nil
+            return
+        }
+        guard let deadline = visible.appLockPrivacy?.deadline else { return }
+        let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+            self?.refreshPrivacyProjection()
+        }
+        privacyTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     private func apply(_ context: [String: Any]) {
-        guard let data = context[BearyWatchShared.snapshotKey] as? Data,
-              let decoded = try? JSONDecoder().decode(BearyWatchSnapshot.self, from: data),
-              decoded.version == BearyWatchShared.snapshotVersion else { return }
+        let decoded = (context[BearyWatchShared.snapshotKey] as? Data)
+            .flatMap { try? JSONDecoder().decode(BearyWatchSnapshot.self, from: $0) }
         DispatchQueue.main.async {
-            self.snapshot = decoded.redacted ? nil : decoded
+            // v1 没有可验证的隐私截止契约，不恢复其内容；
+            // 已知旧回执格式仍可确认草稿，未知版本连回执也不用。
+            self.snapshot = decoded?.visible(at: Date())
+            self.refreshPrivacyProjection()
+            guard let decoded, decoded.version == 1 || decoded.version == BearyWatchShared.snapshotVersion else { return }
             if let ack = decoded.lastAckDraftId, ack == self.pendingDraftId {
                 self.savedDraftId = ack
                 self.pendingDraftId = nil
@@ -86,7 +113,7 @@ struct BearyWatchTimelineView: View {
                         .font(Font.headline.monospacedDigit())
                 }
                 .listRowBackground(Color.orange)
-                if let snapshot = store.snapshot {
+                if let snapshot = store.visibleSnapshot {
                     if snapshot.items.isEmpty {
                         Text(snapshot.wroteToday ? "watch.today_done" : "watch.today_empty")
                             .foregroundStyle(.secondary)
@@ -150,7 +177,7 @@ struct BearyWatchReviewView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let snapshot = store.snapshot {
+                if let snapshot = store.visibleSnapshot {
                     if let summary = snapshot.historySummary {
                         VStack(alignment: .leading) {
                             Text("watch.history").font(Font.caption.monospacedDigit()).foregroundStyle(.secondary)
