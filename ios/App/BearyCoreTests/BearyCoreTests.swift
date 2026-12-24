@@ -2027,3 +2027,24 @@ final class BearyPeoplePublicationFenceTests: XCTestCase {
         XCTAssertEqual(fakeSyncSequence, 3)
     }
 }
+
+final class BearyEditCheckpointTagIdentityTests: XCTestCase {
+    func testLegacyMissingAndExplicitEmptyTagsAreDifferent() throws {
+        XCTAssertFalse(BearyEditCheckpointTagIdentity.differs(nil, original: ["original"]))
+        XCTAssertFalse(BearyEditCheckpointTagIdentity.differs(["original"], original: ["original"]))
+        XCTAssertTrue(BearyEditCheckpointTagIdentity.differs([], original: ["original"]))
+        XCTAssertTrue(BearyEditCheckpointTagIdentity.differs(["new"], original: ["original"]))
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "synthetic", accountId: -1, content: "text", title: nil, weather: nil,
+            temperature: nil, locationName: nil, locationDistrict: nil, locationLatitude: nil,
+            locationLongitude: nil, images: [], updatedAt: 1)
+        let legacy = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self,
+            from: JSONEncoder().encode(checkpoint))
+        XCTAssertNil(legacy.tags)
+        checkpoint.tags = []
+        let removed = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self,
+            from: JSONEncoder().encode(checkpoint))
+        XCTAssertEqual(removed.tags, [])
+        XCTAssertTrue(BearyEditCheckpointTagIdentity.differs(removed.tags, original: ["original"]))
+    }
+}

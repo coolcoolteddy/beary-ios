@@ -414,13 +414,17 @@ extension BearyComposerViewController {
     /// （可挑旧标签、可新建）；确定后记进 selectedTags 并刷新元信息行。
     @objc func didTapTagTool() {
         BearyTagPicker.show(from: self, selected: selectedTags) { [weak self] tags in
-            guard let self = self else { return }
+            guard let self = self, tags != self.selectedTags else { return }
             // 选择器删掉的标签同步删正文 #token（点删一致，2026-12-15）。
             let removed = self.selectedTags.filter { old in
                 !tags.contains { $0.lowercased() == old.lowercased() }
             }
+            let editVersion = self.editorEditVersion
             self.removeHashTokens(forTags: removed)
             self.selectedTags = tags
+            // A selection-only edit has no text delegate callback.
+            if self.editorEditVersion == editVersion { self.editorEditVersion += 1 }
+            self.scheduleDraftSave()
             self.refreshTagsRow()
             self.updatePublishState()
         }
