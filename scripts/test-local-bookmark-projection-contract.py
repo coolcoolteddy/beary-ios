@@ -24,15 +24,16 @@ assert 'perform(!bookmarked, entry: entry, owner: projection.owner' in store
 assert 'owner == currentOwner()' in store
 projection = cell.split('func refreshBookmarkProjection(',1)[1].split('func playPinTwist',1)[0]
 assert 'projection.contains(currentEntry?.id)' in projection
-assert 'insertArrangedSubview(bookmarkIconView, at: index)' in projection
-assert 'removeArrangedSubview(bookmarkIconView)' in projection
+assert 'bookmarkIconView.setMarked(' in projection
+assert 'metaStack.addArrangedSubview(bookmarkIconView)' in cell
+assert 'footStack.addArrangedSubview(bookmarkIconView)' not in cell
 assert 'reloadData' not in projection
 assert 'BearyBookmarkStore.Observation' in timeline
 assert 'refreshVisibleBookmarkProjection(projection)' in timeline
 assert 'refreshBookmarkProjection(BearyBookmarkStore.currentProjection())' in table
 assert 'BearyBookmarkStore.Observation' in detail
-assert 'bookmarkButton.removeFromSuperview()' in detail
-assert 'settleEmoteFlowHeight()' in detail
+assert 'bookmarkButton.isHidden = !bookmarked' in detail
+assert 'emoteFlowView.addSubview(bookmarkButton)' not in detail
 assert 'BearyBookmarkStore.perform(false, entry: entry, owner: bookmarkEntryOwner' in detail
 assert 'self.bookmarkEntryOwner = BearyBookmarkStore.currentOwner()' in detail
 assert 'projection.owner == bookmarkEntryOwner' in detail

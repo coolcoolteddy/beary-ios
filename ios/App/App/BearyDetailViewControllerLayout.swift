@@ -85,8 +85,8 @@ extension BearyDetailViewController {
             topCenterLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             // 左右各让出页边距＋玻璃圆 44＋间隔，长日期不压钮；
             // 对称限宽保标题居中，宽屏同口径不另放宽。
-            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg + 44 + BearySpace.sm),
-            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -(BearySpace.lg + 44 + BearySpace.sm)),
+            topCenterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.lg + 44 + 44 + BearySpace.sm),
+            topCenterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -(BearySpace.lg + 44 + 44 + BearySpace.sm)),
         ])
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -257,10 +257,8 @@ extension BearyDetailViewController {
             moreButton.widthAnchor.constraint(equalToConstant: 44),
             moreButton.heightAnchor.constraint(equalToConstant: 44),
         ])
-        // 收藏标钮（2026-12-22 Li 定挪位）：不再挂顶栏，配置好后由
-        // refreshBookmarkButton 按收藏态挂进回应行 +／chip 右侧；
-        // 未收藏隐藏且不进 flow，不占位。34×34 与 + 钮同档，热区
-        // BearyHit44Button 扩到 44。
+        // Fixed top-right slot beside the more button, not the response flow.
+        bookmarkButton.translatesAutoresizingMaskIntoConstraints = false
         bookmarkButton.setImage(BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: 20), for: .normal)
         bookmarkButton.tintColor = BearyColors.bookmarkGold
         bookmarkButton.adjustsImageWhenHighlighted = false
@@ -268,8 +266,13 @@ extension BearyDetailViewController {
         bookmarkButton.accessibilityLabel = NSLocalizedString("timeline.foot.unbookmark", comment: "")
         bookmarkButton.bearyAddPressFeedback()
         bookmarkButton.isHidden = true
-        bookmarkButton.widthAnchor.constraint(equalToConstant: 34).isActive = true
-        bookmarkButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        view.addSubview(bookmarkButton)
+        NSLayoutConstraint.activate([
+            bookmarkButton.trailingAnchor.constraint(equalTo: moreButton.leadingAnchor),
+            bookmarkButton.centerYAnchor.constraint(equalTo: moreButton.centerYAnchor),
+            bookmarkButton.widthAnchor.constraint(equalToConstant: 44),
+            bookmarkButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
         refreshBookmarkButton()
 
     }

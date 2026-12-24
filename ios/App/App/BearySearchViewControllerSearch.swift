@@ -10,6 +10,7 @@ extension BearySearchViewController {
         // 序号防旧请求：每次执行序号 +1，在途回包凭序号失效（与网页 srchSeq 同口径）。
         searchSeq += 1
         let seq = searchSeq
+        let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         // 可取消（2026-12-21 搜索卡死）：新一轮作废旧轮，旧轮在
         // 索引串行队列里排到即返回、重活中途过期即停，不再排队跑完；
         // searchSeq 仍作回包第二道守卫。
@@ -17,6 +18,7 @@ extension BearySearchViewController {
         // sweep32-2：新一轮搜索作废上一批的翻页态与在途翻页请求。
         resetSearchPagination()
         if trimmed.isEmpty {
+            searchBookmarkDataOwner = nil
             setBoxBusy(false)
             showInitialState()
             return
@@ -40,6 +42,8 @@ extension BearySearchViewController {
                 guard let self = self else { return }
                 if seq != self.searchSeq { return }
                 self.setBoxBusy(false)
+                self.searchBookmarkDataOwner = bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
+                    ? bookmarkSourceOwner : nil
                 self.searchLocalMineEntries = mineResult.entries
                 self.searchMineLocalOffset = mineResult.entries.count
                 self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: mineResult.entries.count, pageSize: 20)
@@ -48,6 +52,7 @@ extension BearySearchViewController {
                 self.searchMineLocalOnly = true
                 let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
                 self.renderResults(data: localOnly, query: trimmed)
+                self.bindFreshSearchBookmarkMarkers(entries: mineResult.entries)
                 if self.searchMineLocalHasMore {
                     self.loadMoreFailed = false
                     self.searchFooterRetryIsLoadMore = false
@@ -236,6 +241,7 @@ extension BearySearchViewController {
             let visibleMine = BearyDiaryLock.overlayLocalPrivacyState(snap.mine, accountId: BearyDiaryLock.currentAccountId)
                 .filter { $0.isContentVisible && !BearyDiaryLock.isLocked(entry: $0) }
             let data = SearchResult(users: snap.users, entries: snap.entries, mine: visibleMine)
+            strongSelf.searchBookmarkDataOwner = nil
             strongSelf.renderResults(data: data, query: snap.query)
             // 重放时拉黑/过期过滤可能滤空三组：renderResults 已走无结果态，
             // 快照标注随之失效，清掉标志（无结果态本身已是诚实显示）。

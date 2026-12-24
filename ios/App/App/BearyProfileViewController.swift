@@ -375,6 +375,7 @@ class BearyProfileViewController: UIViewController {
     /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
+    let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
     /// 那年今日右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
@@ -466,6 +467,11 @@ class BearyProfileViewController: UIViewController {
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
     let randomCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.random_walk_title", comment: ""))
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
+    let randomBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
+    var bookmarkPresentationProjection: BearyBookmarkProjection?
+    var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
+    var reviewBookmarkCorpusOwner: BearyBookmarkProjection.Owner?
+    var randomBookmarkEntrySourceOwner: BearyBookmarkProjection.Owner?
     let randomTitleLabel: UILabel = {
         let label = BearyProfilePersonalModulesCard.entryTitleLabel()
         label.font = BearyDynamicType.reviewExcerptTitleFont()
@@ -684,6 +690,10 @@ class BearyProfileViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
+        refreshReviewBookmarkMarkers(BearyBookmarkStore.currentProjection())
+        bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshReviewBookmarkMarkers(projection)
+        }
         // r17-C7：跨 0 点停留本页时「那年今天」按北京时间换日——系统跨日
         // 通知与回前台时都复核一次（见 checkBeijingDayRollover）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.significantTimeChangeNotification, object: nil)
