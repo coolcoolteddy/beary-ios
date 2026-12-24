@@ -39,8 +39,8 @@ struct BearyCaptureItem: Codable, Equatable {
 enum BearyCaptureQueue {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     private static let directoryName = "capture-queue"
-    /// 单件文字上限（分享长文截断并在排空侧提示，不静默丢尾巴
-    /// 之外的部分——截断标记由入队侧写进正文末尾，见 enqueueText）。
+    /// 单件文字上限：超限整件拒绝，调用方走现有失败反馈，
+    /// 不排入被截断的正文、不误报成功。
     static let maxTextCount = 100_000
     /// 单张照片上限：与编辑器原图口径一致不压缩，但分享扩展
     /// 内存有限，超限在扩展侧直接报失败让用户回 App 选图。
@@ -95,11 +95,8 @@ enum BearyCaptureQueue {
     @discardableResult
     static func enqueueText(_ rawText: String, source: String,
                             createdAtMs: Int? = nil) -> BearyCaptureItem? {
-        var text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        if text.count > maxTextCount {
-            text = String(text.prefix(maxTextCount))
-        }
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.count <= maxTextCount else { return nil }
         let item = BearyCaptureItem(
             id: "capture-" + UUID().uuidString.lowercased(),
             kind: .text, text: text, urlString: nil, imageFileName: nil,
