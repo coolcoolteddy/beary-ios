@@ -12,6 +12,44 @@ final class BearySheetSizingProbeTests: XCTestCase {
     /// 标准底空白：contentBottomPadding 8＋有效安全区 16。
     private let bottomBlank: CGFloat = 24
 
+    /// Verify the exact constraint shape used by DiaryBookEntries on narrow/wide pane changes.
+    func testBookEntriesColumnAndHeaderStayAlignedAcrossBreakpoints() {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 820, height: 600))
+        let table = UIView()
+        let header = UIView()
+        for child in [header, table] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            host.addSubview(child)
+        }
+        let full = table.widthAnchor.constraint(equalTo: host.widthAnchor)
+        full.priority = UILayoutPriority(999)
+        let cap = table.widthAnchor.constraint(lessThanOrEqualToConstant: 600)
+        NSLayoutConstraint.activate([
+            table.leadingAnchor.constraint(greaterThanOrEqualTo: host.leadingAnchor),
+            table.trailingAnchor.constraint(lessThanOrEqualTo: host.trailingAnchor),
+            table.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            full,
+            header.centerXAnchor.constraint(equalTo: table.centerXAnchor),
+            header.widthAnchor.constraint(equalTo: table.widthAnchor),
+            header.topAnchor.constraint(equalTo: host.topAnchor),
+            header.heightAnchor.constraint(equalToConstant: 80),
+            table.topAnchor.constraint(equalTo: header.bottomAnchor),
+            table.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+        ])
+        for (width, expected) in [(CGFloat(820), CGFloat(820)), (821, 600), (1024, 600), (600, 600), (400, 400)] {
+            host.frame.size.width = width
+            cap.isActive = width >= 821
+            host.setNeedsLayout()
+            host.layoutIfNeeded()
+            XCTAssertEqual(table.frame.width, expected, accuracy: 0.5)
+            XCTAssertEqual(table.frame.midX, width / 2, accuracy: 0.5)
+            XCTAssertEqual(header.frame.width, table.frame.width, accuracy: 0.5)
+            XCTAssertEqual(header.frame.midX, table.frame.midX, accuracy: 0.5)
+            XCTAssertFalse(table.hasAmbiguousLayout)
+            XCTAssertFalse(header.hasAmbiguousLayout)
+        }
+    }
+
     private func fittingHeight(_ view: UIView, width: CGFloat) -> CGFloat {
         view.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
