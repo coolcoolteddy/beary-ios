@@ -826,9 +826,10 @@ final class BearyChromeViewController: UIViewController {
     var syncSeamCollapseWork: DispatchWorkItem?
     var syncSeamCollapseKey: String?
     var syncSeamCollapsedKind: BearySyncSeamView.Kind?
-    /// 失败自动重试一次的预算（Li 2026-12-21）：首败自动重跑
-    /// 一轮，再败才显失败；真同步成功或主动下拉时重置预算。
-    var syncSeamFailedAutoRetried = false
+    /// UI 会话及状态代次只在主线程更新，旧展示回调不得跨代次生效。
+    var syncSeamContext: BearySyncSeamContext?
+    var syncSeamGeneration = 0
+    var syncSeamPendingRequest = 0
     /// 流程规格防闪烁：同步中浮现时刻（最短显示 800ms）与可见
     /// 同步淡出后 3 秒冷却（冷却内新同步静默阈值 2.5→5 秒）。
     var syncSeamSyncingVisibleSince: Date?
