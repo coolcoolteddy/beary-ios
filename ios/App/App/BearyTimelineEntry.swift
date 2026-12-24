@@ -307,6 +307,7 @@ extension BearyTimelineViewController {
     /// 游客首拉必 401，失败分支有游客守卫（见 fetchTimelineFirstPageFull），
     /// 本地行不被清掉、不亮失败条。
     func applyGuestLocalTimeline() {
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         let samples = BearySampleDiaries.localGuestEntries()
         guard !samples.isEmpty else {
             self.reloadTimeline()
@@ -324,6 +325,7 @@ extension BearyTimelineViewController {
             selectedDayKey = nil
         }
         timelineEntries = samples
+        registerFooterCorpus(entries: samples, owner: sourceOwner, replacing: true)
         timelineHasMore = false
         timelineState = .loaded
         timelinePageFailed = false
@@ -364,9 +366,11 @@ extension BearyTimelineViewController {
         guard SessionManager.shared.currentUser == nil,
               !SessionManager.shared.hasPriorSession,
               timelineEntries.isEmpty else { return }
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         let samples = BearySampleDiaries.localGuestEntries()
         guard !samples.isEmpty else { return }
         timelineEntries = samples
+        registerFooterCorpus(entries: samples, owner: sourceOwner, replacing: true)
         timelineHasMore = false
         if let dayKey = selectedDayKey {
             dayEntries = samples.filter { entry in
@@ -652,8 +656,10 @@ extension BearyTimelineViewController {
         // 动效 A2：变前拍旧分区，新篇（含首篇新分区）走局部插入，
         // 不再整表 reloadData 硬出现；diff 前提不成立回落整表。
         let oldSections = currentSections()
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         let entries = BearySampleDiaries.localGuestEntries()
         timelineEntries = entries
+        registerFooterCorpus(entries: entries, owner: sourceOwner, replacing: true)
         timelineHasMore = false
         timelineState = .loaded
         timelinePageFailed = false
@@ -1110,6 +1116,7 @@ extension BearyTimelineViewController {
     /// （本地全量取已显示条数与首屏条数的较大者），当日面板与日缓存
     /// 同批对齐，删改篇不靠下拉才消失。
     func refreshTimelineFromLocalAfterSync(accountId: Int) {
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         // 读盘走后台（loadReadableEntries 同步读盘口径），回主线程再落表；
         // 读盘期间账号已变则丢弃，开始编辑/滚动则转挂起等停稳消费。
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -1129,15 +1136,24 @@ extension BearyTimelineViewController {
                     return
                 }
                 let stableRevision = revisionBeforeRead == revisionAfterRead ? revisionAfterRead : nil
-                strongSelf.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId, photoRetryRevision: stableRevision)
+                strongSelf.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId,
+                    photoRetryRevision: stableRevision, footerSourceOwner: sourceOwner.accountId == accountId ? sourceOwner : nil)
             }
         }
     }
 
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
-    func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?) {
+    func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?,
+                                  footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
+        if let owner = footerSourceOwner {
+            let selectedRows = sorted.filter { entry in
+                guard let key = selectedDayKey, let createdAt = entry.createdAt else { return false }
+                return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) == key
+            }
+            registerFooterCorpus(entries: shown + selectedRows, owner: owner, replacing: true)
+        }
         // 同步完成不等于数据变了（2026-12-23 性能）：无新篇的轮次
         // 此前照样整表 reloadData＋layoutIfNeeded，同步密时首页反复
         // 重排重绘、点按被落表抢主线程。显示行 id＋updatedAt 序列

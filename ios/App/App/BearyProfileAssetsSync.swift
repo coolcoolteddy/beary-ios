@@ -564,6 +564,36 @@ struct BearyProfileAssetsSet: Codable, Equatable {
             }
     }
 
+
+    /// Strict live-day visibility proof; no missing, duplicate, archived,
+    /// or locked row may authorize its count, even if a card was visible.
+    static func verifiedCardCommentIDs(requested: Set<String>, liveEntries: [Entry]?) -> Set<String> {
+        guard let liveEntries else { return [] }
+        let matching = Dictionary(grouping: liveEntries.filter {
+            $0.id.map { requested.contains($0) } == true
+        }, by: { $0.id ?? "" })
+        return Set(matching.compactMap { id, copies in
+            copies.count == 1 && copies[0].isContentExposable ? id : nil
+        })
+    }
+
+    /// A single aggregation for the visible-card projection; never carry
+    /// comment bodies, images, or tombstones into a card view.
+    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
+        // Tombstones win for each UUID. Reject cross-entry conflicts instead
+        // of counting one ambiguous old comment on two cards. No repair/write.
+        let byUUID = Dictionary(grouping: comments.filter { !$0.uuid.isEmpty }, by: { $0.uuid })
+        var counts: [String: Int] = [:]
+        for records in byUUID.values {
+            guard let first = records.first,
+                  records.allSatisfy({ $0.entryId == first.entryId }),
+                  visibleEntryIDs.contains(first.entryId) else { continue }
+            let winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
+            if !winner.deleted { counts[first.entryId, default: 0] += 1 }
+        }
+        return counts
+    }
+
     /// 活评论引用的图哈希（去重、排序，字节补齐清单用）。
     var liveCommentImageHashes: [String] {
         Array(Set(comments.filter { !$0.deleted }.compactMap { $0.imageHash })).sorted()
@@ -819,6 +849,68 @@ enum BearyProfileAssetsStore {
     /// 某篇活评论（旧到新），详情页评论区的本地来源。
     static func liveComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
         set(accountId: accountId).liveComments(entryId: entryId)
+    }
+
+    /// Read-only numeric card snapshot using the same byte-keyed cache as
+    /// normal display reads. Never heal/overwrite an uncertain store in a
+    /// footer render; no positive count for missing/corrupt/newer data.
+    /// Same fail-closed recovery-evidence rule as C4's tombstone exposure
+    /// read. Display self-healing may have restored an old last-good while
+    /// the quarantined primary held a later deletion. Exact primary bytes
+    /// alone are insufficient authority. Never heal or alter the evidence.
+    private static func strictCardCountSource(accountId: Int) -> Data? {
+        // UI proof checks must not wait for a storage mutation.
+        guard mutationLock.try() else { return nil }
+        defer { mutationLock.unlock() }
+        let storeKey = key(accountId: accountId)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        let values = UserDefaults.standard.dictionaryRepresentation()
+        guard !values.keys.contains(where: {
+            $0.hasPrefix(storeKey + ".corrupt-") || $0.hasPrefix(backupKey + ".corrupt-")
+        }) else { return nil }
+        guard let data = values[storeKey] as? Data,
+              !BearyStoreSchema.isNewerThanSupported(data) else { return nil }
+        if let rawBackup = values[backupKey] {
+            guard let backup = rawBackup as? Data, backup == data else { return nil }
+        }
+        return data
+    }
+
+    /// Encapsulated exact source proof: raw bytes never reach card
+    /// renderers, only a one-time comparison to the current store value.
+    struct CardCountSnapshot {
+        fileprivate let sourceData: Data
+        let accountId: Int
+        let counts: [String: Int]
+
+        func isCurrent() -> Bool {
+            BearyProfileAssetsStore.strictCardCountSource(accountId: accountId) == sourceData
+        }
+    }
+
+    static func readOnlyCardCounts(accountId: Int, visibleEntryIDs: Set<String>) -> CardCountSnapshot? {
+        guard !visibleEntryIDs.isEmpty else { return nil }
+        guard let data = strictCardCountSource(accountId: accountId) else { return nil }
+        cacheLock.lock()
+        if cachedSetData == data, let cached = cachedSet {
+            cacheLock.unlock()
+            return CardCountSnapshot(sourceData: data, accountId: accountId,
+                counts: cached.liveCommentCounts(visibleEntryIDs: visibleEntryIDs))
+        }
+        cacheLock.unlock()
+        guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return nil }
+        cacheLock.lock()
+        if cachedSetData == nil || cachedSetData == data {
+            cachedSetData = data
+            cachedSet = decoded
+        }
+        cacheLock.unlock()
+        return CardCountSnapshot(sourceData: data, accountId: accountId,
+            counts: decoded.liveCommentCounts(visibleEntryIDs: visibleEntryIDs))
+    }
+
+    static func readOnlyLiveCommentCounts(accountId: Int, visibleEntryIDs: Set<String>) -> [String: Int] {
+        readOnlyCardCounts(accountId: accountId, visibleEntryIDs: visibleEntryIDs)?.counts ?? [:]
     }
 
     /// 某篇活评论条数（时间线卡片只露条数用）：不排序、只计数，

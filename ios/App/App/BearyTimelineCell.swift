@@ -403,6 +403,9 @@ final class BearyTimelineCell: UITableViewCell {
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
     private var currentEntry: Entry?
+    private(set) var footerRenderedOwner: BearyBookmarkProjection.Owner?
+    var footerProjectionEntry: Entry? { currentEntry }
+    var onFooterNeedsProjection: (() -> Void)?
     /// 当前展示篇 id（定位高亮消费前核对，防复用错行）。
     var displayedEntryId: String? { currentEntry?.id }
     /// 本地回填到的引用体（quoteTapped 导航判定用，不写回 entry 防快照落盘）。
@@ -842,6 +845,9 @@ final class BearyTimelineCell: UITableViewCell {
         dividerView.transform = .identity
         setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
         currentEntry = nil
+        footerRenderedOwner = nil
+        onFooterNeedsProjection = nil
+        applyCommentCount(0)
         titleLabel.text = nil
         titleLabel.isHidden = true
         // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
@@ -1032,10 +1038,12 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry, showsPinnedDate: Bool = false) {
+    func configure(entry: Entry, showsPinnedDate: Bool = false,
+                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry
+        footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图根本不渲染，泡泡纯替代（2026-12-17 Li 定）。
         let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         pinRow.isHidden = !entry.isPinned
@@ -1424,26 +1432,51 @@ final class BearyTimelineCell: UITableViewCell {
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
         refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
-        // 评论条数：只认本地活评论计数（详情同源）；暗格／上锁连条数不露，
-        // 无评论不进栈不占位。足行右端与回应 chip 分居两端。
-        let commentCount = (entry.isContentVisible && !locked)
-            ? BearyProfileAssetsStore.liveCommentCount(
-                entryId: entry.id ?? "", accountId: BearyCommentLocal.accountId)
-            : 0
-        if commentCount > 0 {
-            let text = String(
-                format: NSLocalizedString("timeline.comments.count", comment: ""),
-                commentCount)
-            commentCountLabel.text = text
-            commentCountStack.accessibilityLabel = text
-            footStack.addArrangedSubview(commentCountStack)
-        } else {
-            commentCountLabel.text = nil
-            commentCountStack.accessibilityLabel = nil
-        }
+        // The visible-card coordinator applies the shared, authorized
+        // comment projection. Never carry a reused row's count into this row.
+        applyCommentCount(0)
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+        onFooterNeedsProjection?()
+    }
+
+    /// In-place numeric reconciliation; preserve the right-end stack,
+    /// layout tokens and accessibility text. Zero has no reserved space.
+    func applyCommentCount(_ count: Int) {
+        let attached = commentCountStack.superview === footStack
+        if count > 0 {
+            let text = String(format: NSLocalizedString("timeline.comments.count", comment: ""), count)
+            if commentCountLabel.text != text {
+                commentCountLabel.text = text
+                commentCountStack.accessibilityLabel = text
+            }
+            if !attached { footStack.addArrangedSubview(commentCountStack) }
+        } else {
+            commentCountLabel.text = nil
+            commentCountStack.accessibilityLabel = nil
+            if attached {
+                footStack.removeArrangedSubview(commentCountStack)
+                commentCountStack.removeFromSuperview()
+            }
+        }
+    }
+
+    func bindFooterSourceIfUnproved(_ provenOwner: BearyBookmarkProjection.Owner?) {
+        // May fill an initially unproved row only from the accepted corpus.
+        // Never relabel a previously bound old-account row.
+        if footerRenderedOwner == nil { footerRenderedOwner = provenOwner }
+    }
+
+    func refreshCardCommentProjection(_ projection: BearyBookmarkStore.CardCommentProjection,
+                                      currentDays: Set<String>) {
+        guard let entry = currentEntry, footerRenderedOwner == projection.owner,
+              let id = entry.id, let day = projection.entryDays[id],
+              currentDays.contains(day) else {
+            applyCommentCount(0)
+            return
+        }
+        applyCommentCount(projection.count(for: entry, renderedOwner: footerRenderedOwner))
     }
 
     /// Update only the existing fixed marker slot, never the row geometry.

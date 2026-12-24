@@ -60,9 +60,15 @@ enum BearyBookmarkStore {
     final class Observation {
         private var tokens: [NSObjectProtocol] = []
 
-        init(_ onChange: @escaping (BearyBookmarkProjection) -> Void) {
-            for name in [BearyBookmarkSyncStore.bookmarksChangedName, .bearyUserDidChange] {
-                tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+        init(includeCardChanges: Bool = false, onInvalidation: ((Notification.Name) -> Void)? = nil,
+             _ onChange: @escaping (BearyBookmarkProjection) -> Void) {
+            var names = [BearyBookmarkSyncStore.bookmarksChangedName, .bearyUserDidChange]
+            if includeCardChanges {
+                names += [BearyProfileAssetsStore.changedName, .bearyLocalEntriesDidChange, .bearyLocalDataDidClear, .bearyPeoplePrivacySourcesDidChange]
+            }
+            for name in names {
+                tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                    onInvalidation?(note.name)
                     onChange(BearyBookmarkStore.currentProjection())
                 })
             }
@@ -71,6 +77,142 @@ enum BearyBookmarkStore {
         deinit {
             for token in tokens { NotificationCenter.default.removeObserver(token) }
         }
+    }
+
+    /// Current numeric card projection is scoped to actually rendered rows.
+    /// Its proof comes from live day files, not a prior backup or a stale
+    /// card model. The app never reads or emits comment content here.
+    struct CardPrivacyProof {
+        let accountId: Int
+        let archiveRevision: Int
+        let trashSequence: Int
+        let tombstoneRevision: Int
+        let publication: Int
+
+        static func current(accountId: Int) -> Self? {
+            guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+            return Self(accountId: accountId,
+                archiveRevision: BearyEntrySyncStore.archiveRevision(accountId: accountId),
+                trashSequence: BearyTrashSyncStore.currentWriteSequence(),
+                tombstoneRevision: BearyTombstoneStore.currentPeopleExposureRevision(),
+                publication: publication)
+        }
+
+        func isCurrent() -> Bool {
+            BearyPeoplePublicationFence.shared.current() == publication
+                && BearyEntrySyncStore.archiveRevision(accountId: accountId) == archiveRevision
+                && BearyTrashSyncStore.currentWriteSequence() == trashSequence
+                && BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision
+                && BearyPeoplePublicationFence.shared.current() == publication
+        }
+    }
+
+    // Pure row provenance: these fields bind numeric commentary to the
+    // currently loaded corpus without sharing a diary's body or media.
+    struct CardRowSource: Hashable {
+        let id: String
+        let createdAt: Int?
+        let updatedAt: Int?
+        let timeZone: String?
+        let archived: Bool
+        let locked: Bool
+        let placeholder: Bool
+
+        init?(_ entry: Entry) {
+            guard let id = entry.id, !id.isEmpty, !entry.isSample else { return nil }
+            self.id = id
+            createdAt = entry.createdAt
+            updatedAt = entry.updatedAt
+            timeZone = entry.tzName
+            archived = entry.isArchived
+            locked = entry.isFaceLocked
+            placeholder = entry.isPlaceholder
+        }
+    }
+
+    struct CardCommentProjection {
+        let owner: BearyBookmarkProjection.Owner
+        let counts: [String: Int]
+        let entryDays: [String: String]
+        let dayFingerprints: [String: String]
+        let privacy: CardPrivacyProof
+        let assetSource: BearyProfileAssetsStore.CardCountSnapshot?
+
+        func sourcesCurrent() -> Bool {
+            privacy.isCurrent() && (assetSource?.isCurrent() ?? counts.isEmpty) && privacy.isCurrent()
+        }
+
+        func count(for entry: Entry, renderedOwner: BearyBookmarkProjection.Owner?) -> Int {
+            guard renderedOwner == owner, entry.isContentExposable,
+                  let id = entry.id, let createdAt = entry.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
+                  entryDays[id] == day, dayFingerprints[day] != nil else { return 0 }
+            return counts[id] ?? 0
+        }
+    }
+
+    /// Bounded, strict read of only the requested visible days. Reuse C4
+    /// deletion/trash/publication authority; never scan the full archive
+    /// or allow an unknown primary to authorize an old count.
+    static func cardCommentProjection(entries: [Entry], owner: BearyBookmarkProjection.Owner,
+                                      privacy: CardPrivacyProof) -> CardCommentProjection {
+        func empty() -> CardCommentProjection {
+            CardCommentProjection(owner: owner, counts: [:], entryDays: [:],
+                dayFingerprints: [:], privacy: privacy, assetSource: nil)
+        }
+        let candidates = Set(entries.compactMap { $0.isContentExposable ? $0.id : nil })
+        guard privacy.isCurrent(),
+              let assetSource = BearyProfileAssetsStore.readOnlyCardCounts(
+                accountId: owner.accountId, visibleEntryIDs: candidates),
+              !assetSource.counts.isEmpty,
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: owner.accountId,
+                expectedSequence: privacy.trashSequence, expectedPublication: privacy.publication),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: owner.accountId) else { return empty() }
+        let counts = assetSource.counts
+        let blockedIDs = trash.union(blocked)
+        let targetIDs = Set(counts.keys).subtracting(blockedIDs)
+        guard !targetIDs.isEmpty else { return empty() }
+        let days = Set(entries.compactMap { entry -> String? in
+            guard let createdAt = entry.createdAt else { return nil }
+            return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
+        })
+        // Collect occurrences across every requested visible day before
+        // authorizing any ID. Duplicate/protected copies on different
+        // requested days cannot get through two independent day checks.
+        var raw: [Entry] = []
+        var fileDayByID: [String: String] = [:]
+        var dayFingerprints: [String: String] = [:]
+        for day in days {
+            let fingerprint = BearyEntrySyncStore.dayFileFingerprint(accountId: owner.accountId, dayKey: day)
+            guard let url = BearyEntrySyncStore.dayFileURL(accountId: owner.accountId, dayKey: day),
+                  let data = try? Data(contentsOf: url),
+                  !BearyStoreSchema.isNewerThanSupported(data),
+                  let decoded = BearyStoreSchema.decodeArray(Entry.self, from: data, decoder: BearyJSON.decoder),
+                  decoded.badRawItems.isEmpty,
+                  fingerprint == BearyEntrySyncStore.dayFileFingerprint(accountId: owner.accountId, dayKey: day)
+            else { return empty() }
+            dayFingerprints[day] = fingerprint
+            for entry in decoded.items {
+                guard let id = entry.id, targetIDs.contains(id) else { continue }
+                raw.append(entry)
+                fileDayByID[id] = day
+            }
+        }
+        guard privacy.isCurrent(), assetSource.isCurrent() else { return empty() }
+        let authorized = BearyProfileAssetsSet.verifiedCardCommentIDs(requested: targetIDs, liveEntries: raw)
+        var actualCounts: [String: Int] = [:]
+        var entryDays: [String: String] = [:]
+        for entry in raw {
+            guard let id = entry.id, authorized.contains(id), let count = counts[id],
+                  let createdAt = entry.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
+                  fileDayByID[id] == day else { continue }
+            actualCounts[id] = count
+            entryDays[id] = day
+        }
+        return CardCommentProjection(owner: owner, counts: actualCounts,
+            entryDays: entryDays, dayFingerprints: dayFingerprints,
+            privacy: privacy, assetSource: assetSource)
     }
 
     /// Local bookmark action shared by the menu and the detail marker.

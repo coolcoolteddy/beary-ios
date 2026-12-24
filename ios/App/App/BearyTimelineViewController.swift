@@ -717,6 +717,28 @@ class BearyTimelineViewController: UIViewController {
     var lastHeaderWidth: CGFloat = 0
 
     private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
+    private var footerProjectionGeneration = 0
+    private var footerProjectionScheduled = false
+    private var footerReadInFlight = false
+    private var footerCorpusIdentity: BearyBookmarkProjection.Owner?
+    private var footerCorpusRows = Set<BearyBookmarkStore.CardRowSource>()
+
+    /// Register only at an actual local corpus read acceptance point. Not
+    /// configure(), where a section may still belong to a previous session.
+    func registerFooterCorpus(entries: [Entry], owner: BearyBookmarkProjection.Owner, replacing: Bool = false) {
+        guard owner == BearyBookmarkStore.currentOwner() else { return }
+        if replacing || footerCorpusIdentity != owner { footerCorpusRows.removeAll() }
+        footerCorpusIdentity = owner
+        footerCorpusRows.formUnion(entries.compactMap(BearyBookmarkStore.CardRowSource.init))
+        scheduleCardFooterProjection()
+    }
+
+    func footerCorpusOwner(for entry: Entry) -> BearyBookmarkProjection.Owner? {
+        guard let owner = footerCorpusIdentity, owner == BearyBookmarkStore.currentOwner(),
+              let source = BearyBookmarkStore.CardRowSource(entry),
+              footerCorpusRows.contains(source) else { return nil }
+        return owner
+    }
 
     // MARK: - 生命周期
 
@@ -755,9 +777,22 @@ class BearyTimelineViewController: UIViewController {
         NotificationCenter.default.addObserver(self, selector: #selector(handlePublishedEntryLanded), name: .bearyPublishedEntryDidLand, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackArchiveChange(_:)), name: .bearyLocalEntriesDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackIdentityChange), name: .bearyUserDidChange, object: nil)
-        bookmarkProjectionObservation = BearyBookmarkStore.Observation { [weak self] projection in
-            self?.refreshVisibleBookmarkProjection(projection)
-        }
+        bookmarkProjectionObservation = BearyBookmarkStore.Observation(includeCardChanges: true,
+            onInvalidation: { [weak self] name in
+                // Privacy, identity, and clear transitions revoke the old
+                // count immediately; ordinary asset/marker changes keep the
+                // current row stable until the latest projection arrives.
+                if name == .bearyUserDidChange || name == .bearyLocalDataDidClear {
+                    self?.footerCorpusIdentity = nil
+                    self?.footerCorpusRows.removeAll()
+                }
+                if name == .bearyUserDidChange || name == .bearyLocalEntriesDidChange
+                    || name == .bearyLocalDataDidClear || name == .bearyPeoplePrivacySourcesDidChange {
+                    self?.clearVisibleCommentCounts()
+                }
+            }) { [weak self] projection in
+                self?.refreshVisibleBookmarkProjection(projection)
+            }
         NotificationCenter.default.addObserver(self, selector: #selector(handleWelcomeBackSceneActivation(_:)), name: UIScene.didActivateNotification, object: nil)
         // 局域网/iCloud 同步完成：静默重拉本地数据，不用下拉（游客 -1 同路）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleSyncDidComplete(_:)), name: .bearySyncDidComplete, object: nil)
@@ -909,6 +944,79 @@ class BearyTimelineViewController: UIViewController {
     private func refreshVisibleBookmarkProjection(_ projection: BearyBookmarkProjection) {
         for case let cell as BearyTimelineCell in tableView.visibleCells {
             cell.refreshBookmarkProjection(projection)
+        }
+        scheduleCardFooterProjection()
+    }
+
+    private func clearVisibleCommentCounts() {
+        for case let cell as BearyTimelineCell in tableView.visibleCells { cell.applyCommentCount(0) }
+    }
+
+    /// One runloop-coalesced read for visible rows, not one archive read per
+    /// cell or a full table reload. A changed owner/row/generation revokes it.
+    func scheduleCardFooterProjection() {
+        footerProjectionGeneration &+= 1
+        enqueueCardFooterProjection()
+    }
+
+    private func enqueueCardFooterProjection() {
+        guard !footerProjectionScheduled, !footerReadInFlight else { return }
+        footerProjectionScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.footerProjectionScheduled = false
+            guard !self.footerReadInFlight else { return }
+            let owner = BearyBookmarkStore.currentOwner()
+            let entries = self.tableView.visibleCells.compactMap { cell -> Entry? in
+                guard let diaryCell = cell as? BearyTimelineCell,
+                      let entry = diaryCell.footerProjectionEntry else { return nil }
+                let proof = self.footerCorpusOwner(for: entry)
+                diaryCell.bindFooterSourceIfUnproved(proof)
+                guard proof == owner, diaryCell.footerRenderedOwner == owner else { return nil }
+                return entry
+            }
+            guard !entries.isEmpty,
+                  let privacy = BearyBookmarkStore.CardPrivacyProof.current(accountId: owner.accountId)
+            else { self.clearVisibleCommentCounts(); return }
+            let generation = self.footerProjectionGeneration
+            self.footerReadInFlight = true
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let projection = BearyBookmarkStore.cardCommentProjection(entries: entries, owner: owner, privacy: privacy)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.footerReadInFlight = false
+                    guard generation == self.footerProjectionGeneration,
+                          owner == BearyBookmarkStore.currentOwner() else {
+                        if owner != BearyBookmarkStore.currentOwner() { self.clearVisibleCommentCounts() }
+                        self.enqueueCardFooterProjection()
+                        return
+                    }
+                    guard projection.privacy.isCurrent() else {
+                        self.clearVisibleCommentCounts()
+                        self.scheduleCardFooterProjection()
+                        return
+                    }
+                    let currentDays = Set(projection.dayFingerprints.compactMap { day, fingerprint in
+                        BearyEntrySyncStore.dayFileFingerprint(accountId: owner.accountId, dayKey: day)
+                            == fingerprint ? day : nil
+                    })
+                    // The bounded per-day stat pass can overlap a mutation.
+                    // Recheck both source authorities and the active corpus
+                    // after it, then sample publication at the final boundary.
+                    guard currentDays.count == projection.dayFingerprints.count,
+                          generation == self.footerProjectionGeneration,
+                          owner == BearyBookmarkStore.currentOwner(),
+                          projection.sourcesCurrent(),
+                          projection.privacy.isCurrent() else {
+                        self.clearVisibleCommentCounts()
+                        self.scheduleCardFooterProjection()
+                        return
+                    }
+                    for case let cell as BearyTimelineCell in self.tableView.visibleCells {
+                        cell.refreshCardCommentProjection(projection, currentDays: currentDays)
+                    }
+                }
+            }
         }
     }
 
