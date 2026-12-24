@@ -15,6 +15,68 @@ enum BearyBackupPackage {
     static let manifestFileName = "manifest.json"
     static let dataFileName = "data.json"
 
+    /// Backup originals may have arbitrary filenames, including a prefix
+    /// also used by an export downloader. Ownership comes only from the
+    /// per-operation UUID staging directory, never from a filename prefix.
+    static func cleanupExportStagingDirectory(at directory: URL) {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// A timed-out downloader may still deliver its own temporary file.
+    /// Do not touch a path outside this operation's dedicated directory.
+    static func discardLateExportVideo(at file: URL, within directory: URL) {
+        guard file.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path else {
+            return
+        }
+        try? FileManager.default.removeItem(at: file)
+    }
+
+    /// One terminal receipt per download. A provider that never replies
+    /// cannot hold a backup's group open indefinitely. A late/duplicate
+    /// callback cannot publish bytes or release the same group slot twice.
+    final class MediaFetchCompletion<Value> {
+        enum Resolution: Equatable {
+            case accepted
+            case lateAfterMissing
+            case lateAfterValue
+        }
+
+        private let lock = NSLock()
+        private var completion: ((Value?) -> Void)?
+        private var timer: DispatchSourceTimer?
+        private var acceptedValue = false
+
+        init(timeout: TimeInterval, completion: @escaping (Value?) -> Void) {
+            self.completion = completion
+            let deadline = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+            timer = deadline
+            deadline.schedule(deadline: .now() + timeout)
+            // The timer must survive even if a provider drops its callback.
+            // resolve detaches the handler and cancels it on every terminal path.
+            deadline.setEventHandler { [self] in _ = resolve(nil) }
+            deadline.resume()
+        }
+
+        @discardableResult
+        func resolve(_ value: Value?) -> Resolution {
+            lock.lock()
+            guard let callback = completion else {
+                let late: Resolution = acceptedValue ? .lateAfterValue : .lateAfterMissing
+                lock.unlock()
+                return late
+            }
+            acceptedValue = value != nil
+            completion = nil
+            let deadline = timer
+            timer = nil
+            lock.unlock()
+            deadline?.setEventHandler(handler: nil)
+            deadline?.cancel()
+            callback(value)
+            return .accepted
+        }
+    }
+
     /// 清单里的逐文件记录：包内相对路径＋字节数＋SHA-256。
     /// 恢复前逐项核对，任一对不上整包拒绝，不部分恢复。
     struct FileRecord: Codable, Equatable {
