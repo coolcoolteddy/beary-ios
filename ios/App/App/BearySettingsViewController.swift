@@ -213,6 +213,7 @@ final class BearySettingsViewController: UIViewController {
     var imageLayoutDetailLabel: UILabel?
     /// 自定义图标各格按钮（回页重算 Plus 锁态，见 refreshAppIconLockStates）。
     var appIconButtons: [UIButton] = []
+    var renderedAppIconName: String?
 
     // 设备分组
     let deviceCountLabel = UILabel()
@@ -264,6 +265,8 @@ final class BearySettingsViewController: UIViewController {
         // 用户变化广播到达时补刷账号卡（登录／退出／/me 刷新改名改头像
         // 都走这里；直接刷新路径见 refreshAccountCard）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSettingsIconReceipt(_:)),
+                                               name: BearySettingsIconChange.didFinishNotification, object: nil)
     }
 
     deinit {
