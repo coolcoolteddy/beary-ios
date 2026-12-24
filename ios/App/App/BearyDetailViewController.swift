@@ -301,11 +301,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
     /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
     let moreButton = BearyGlassButton.navCircle(type: .custom)
-    /// 收藏标钮（2026-12-22 Li 定）：已收藏时回应行添加表情 +／已贴
-    /// chip 右侧实心书签（官方 icon_bookmark_fill＋bookmarkGold，
-    /// 与卡片同位），点按取消收藏；未收藏整钮隐藏不占位。
-    /// 挂进 emoteFlowView 流式排版，renderEmotes 重建后由
-    /// refreshBookmarkButton 重新挂回行末。
+    /// The fixed top-right marker uses the original cancellation action.
     let bookmarkButton = BearyHit44Button(type: .custom)
     private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
     let bookmarkEntryOwner: BearyBookmarkProjection.Owner
@@ -741,24 +737,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
     }
 
-    /// 收藏标显隐随当前收藏态（菜单里改过收藏回页也对得上）；
-    /// 已收藏且不在回应行里时挂到行末（+／chip 右侧）。
+    /// Keep the shared owner-bound projection, changing only visibility.
     func refreshBookmarkButton(projection: BearyBookmarkProjection = BearyBookmarkStore.currentProjection()) {
-        // Identity notifications may not grant the old detail entry a new owner.
         let bookmarked = projection.owner == bookmarkEntryOwner && projection.contains(entry.id)
-        let isAttached = bookmarkButton.superview === emoteFlowView
-        let didChange = bookmarkButton.isHidden == bookmarked || isAttached != bookmarked
         bookmarkButton.isHidden = !bookmarked
-        if bookmarked, !isAttached {
-            emoteFlowView.addSubview(bookmarkButton)
-        } else if !bookmarked, isAttached {
-            bookmarkButton.removeFromSuperview()
-        }
-        guard didChange else { return }
-        // Reconcile both insertion and removal, including wrap height.
-        emoteFlowView.setNeedsLayout()
-        settleEmoteFlowHeight()
-        view.setNeedsLayout()
     }
 
     @objc func bookmarkTapped() {

@@ -99,6 +99,7 @@ extension BearySearchViewController {
         searchFooterRetryIsLoadMore = false
         updateSearchFooter()
         let seq = searchSeq
+        let bookmarkPageOwner = BearyBookmarkStore.currentOwner()
         // 翻页沿用本轮轮次：敲键/新搜索作废轮次时翻页一并停，
         // 翻页自己不 bump 轮次、不作废本轮首批。
         let generation = BearyMineSearchIndex.shared.currentSearchGeneration()
@@ -110,6 +111,10 @@ extension BearySearchViewController {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 if seq != self.searchSeq { return }
+                // Preserve paging behavior; only the new marker has an owner proof.
+                if self.searchBookmarkDataOwner != bookmarkPageOwner || bookmarkPageOwner != BearyBookmarkStore.currentOwner() {
+                    self.searchBookmarkDataOwner = nil
+                }
                 self.searchMineLocalHasMore = BearyPagination.hasMoreByPage(count: page.count, pageSize: 20)
                 self.searchMineLocalOffset += page.count
                 var freshLocalIds = self.ftsMineEntryIds

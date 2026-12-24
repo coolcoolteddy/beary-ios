@@ -98,6 +98,12 @@ extension BearyProfileViewController {
 
     /// A different principal or cleared store cannot reuse the old presentation.
     func clearStatsForSourceChange() {
+        reviewBookmarkCorpusOwner = nil
+        randomBookmarkEntrySourceOwner = nil
+        thisDayBookmarkMarker.clearBinding()
+        thisDayBookmarkMarker.updateAccessibilityValue(on: thisDayContentStack)
+        randomBookmarkMarker.clearBinding()
+        randomBookmarkMarker.updateAccessibilityValue(on: randomContentStack)
         statsRequest += 1
         cachedStatsSnapshot = nil
         showingCachedStats = false
