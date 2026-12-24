@@ -59,7 +59,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private func performRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let snapshot = self.buildSnapshot()
+            let snapshot = self.buildSnapshot().applyingPrivacy(Self.currentPrivacy())
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
             try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
         }
@@ -67,15 +67,12 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
 
     private func buildSnapshot() -> BearyWatchSnapshot {
         let nowMs = Int(Date().timeIntervalSince1970 * 1000)
-        // 锁屏挂着、或进后台已过免验时刻（立即档进后台即到点）都遮蔽；
-        // 15 分钟档后台到期无唤醒点，靠回前台重锁即时遮蔽（小组件有
-        // 时间线预生成占位，手表 applicationContext 无未来投递）。
-        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
-        if BearyAppLockManager.shared.isLocked
-            || (redactAfterMs != nil && redactAfterMs! <= nowMs) {
+        // 当前宽限截止随快照下发，手表无需等手机下次唤醒即可到点遮蔽。
+        let privacy = Self.currentPrivacy()
+        if privacy == .redacted {
             return BearyWatchSnapshot(
                 version: BearyWatchShared.snapshotVersion, updatedAtMs: nowMs,
-                redacted: true, wroteToday: false, weekCount: 0, items: [],
+                redacted: true, appLockPrivacy: privacy, wroteToday: false, weekCount: 0, items: [],
                 historySummary: nil, historyDayLabel: nil,
                 lastAckDraftId: lastAckDraftId, lastDeletedDraftId: lastDeletedDraftId)
         }
@@ -108,13 +105,26 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
         }
         return BearyWatchSnapshot(
             version: BearyWatchShared.snapshotVersion, updatedAtMs: nowMs,
-            redacted: false,
+            redacted: false, appLockPrivacy: privacy,
             wroteToday: sorted.contains { calendar.isDate(date(of: $0), inSameDayAs: today) },
             weekCount: entries.filter { $0.isCountable && date(of: $0) >= weekStart }.count,
             items: Array(items),
             historySummary: history.map { Self.summary(of: $0) },
             historyDayLabel: history.map { dayFormatter.string(from: date(of: $0)) },
             lastAckDraftId: lastAckDraftId, lastDeletedDraftId: lastDeletedDraftId)
+    }
+
+    private static func currentPrivacy() -> BearyWatchSnapshotPrivacy {
+        // App 锁状态属于主线程；读取在同一个主线程回合内完成，
+        // 不从桥接队列直接读 lockOverlay / 后台时刻。
+        let read = {
+            let manager = BearyAppLockManager.shared
+            return BearyWatchSnapshotPrivacy.current(
+                locked: manager.isLocked,
+                redactAfterMs: manager.widgetRedactAfterMs,
+                nowMs: Int(Date().timeIntervalSince1970 * 1000))
+        }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
     }
 
     private static func summary(of entry: Entry) -> String {

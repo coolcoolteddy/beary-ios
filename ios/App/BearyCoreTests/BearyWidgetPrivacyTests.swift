@@ -65,3 +65,62 @@ final class BearyWidgetPrivacyTests: XCTestCase {
         XCTAssertTrue(e.isCountable)
     }
 }
+
+/// P16-01：两端共编的手表快照隐私契约，使用纯合成数据。
+final class BearyWatchSnapshotPrivacyTests: XCTestCase {
+    private func snapshot(privacy: BearyWatchSnapshotPrivacy?, version: Int = BearyWatchShared.snapshotVersion,
+                          redacted: Bool = false) -> BearyWatchSnapshot {
+        BearyWatchSnapshot(
+            version: version, updatedAtMs: 1000,
+            redacted: redacted, appLockPrivacy: privacy,
+            wroteToday: true, weekCount: 3,
+            items: [BearyWatchItem(id: "local", dayLabel: "day", timeLabel: "time", summary: "synthetic")],
+            historySummary: "history", historyDayLabel: "history-day",
+            lastAckDraftId: "ack", lastDeletedDraftId: "deleted")
+    }
+
+    func testWatchProjectionUntilDeadlineAndOnLaterResume() throws {
+        let sent = snapshot(privacy: .redactAtMs(2000))
+        let decoded = try JSONDecoder().decode(BearyWatchSnapshot.self, from: JSONEncoder().encode(sent))
+        XCTAssertEqual(decoded.visible(at: Date(timeIntervalSince1970: 1.999)), sent)
+        XCTAssertNil(decoded.visible(at: Date(timeIntervalSince1970: 2)))
+        XCTAssertNil(decoded.visible(at: Date(timeIntervalSince1970: 30)))
+        // 手机重新解锁并发送新契约才恢复无截止快照。
+        let unlocked = snapshot(privacy: .noScheduledRedaction)
+        XCTAssertEqual(unlocked.visible(at: Date(timeIntervalSince1970: 30)), unlocked)
+    }
+
+    func testLegacyAndMissingPrivacyMetadataCannotRevealButAckDecodes() throws {
+        for version in [1, BearyWatchShared.snapshotVersion] {
+            let missing = snapshot(privacy: nil, version: version)
+            let decoded = try JSONDecoder().decode(BearyWatchSnapshot.self, from: JSONEncoder().encode(missing))
+            XCTAssertNil(decoded.visible(at: Date(timeIntervalSince1970: 1)))
+            XCTAssertEqual(decoded.lastAckDraftId, "ack")
+            XCTAssertEqual(decoded.lastDeletedDraftId, "deleted")
+        }
+        XCTAssertNil(snapshot(privacy: .noScheduledRedaction, version: 1)
+            .visible(at: Date(timeIntervalSince1970: 1)))
+    }
+
+    func testPhonePrivacyPolicyAndRedactionKeepsOnlyAcknowledgements() {
+        XCTAssertEqual(BearyWatchSnapshotPrivacy.current(locked: false, redactAfterMs: nil, nowMs: 1000),
+                       .noScheduledRedaction)
+        XCTAssertEqual(BearyWatchSnapshotPrivacy.current(locked: false, redactAfterMs: 2000, nowMs: 1000),
+                       .redactAtMs(2000))
+        XCTAssertEqual(BearyWatchSnapshotPrivacy.current(locked: false, redactAfterMs: 2000, nowMs: 2000),
+                       .redacted)
+        XCTAssertEqual(BearyWatchSnapshotPrivacy.current(locked: true, redactAfterMs: nil, nowMs: 1000),
+                       .redacted)
+        let result = snapshot(privacy: .noScheduledRedaction).applyingPrivacy(.redacted)
+        XCTAssertTrue(result.redacted)
+        XCTAssertFalse(result.wroteToday)
+        XCTAssertEqual(result.weekCount, 0)
+        XCTAssertTrue(result.items.isEmpty)
+        XCTAssertNil(result.historySummary)
+        XCTAssertNil(result.historyDayLabel)
+        XCTAssertEqual(result.lastAckDraftId, "ack")
+        XCTAssertEqual(result.lastDeletedDraftId, "deleted")
+        XCTAssertNil(result.visible(at: Date(timeIntervalSince1970: 1)))
+        XCTAssertNil(result.applyingPrivacy(.noScheduledRedaction).visible(at: Date(timeIntervalSince1970: 1)))
+    }
+}

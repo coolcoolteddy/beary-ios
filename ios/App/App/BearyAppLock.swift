@@ -226,7 +226,7 @@ final class BearyAppLockManager {
         // 同步补丁不等后台队列，防进程挂起前写不落盘。
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
         // 立即验证档进后台即遮蔽手表快照；15 分钟档此刻未到点，
-        // 快照照常（与小组件宽限同口径），回前台重锁时再遮蔽。
+        // 快照带宽限截止（与小组件宽限同口径），手表到点自行遮蔽。
         BearyWatchBridge.shared.refresh(immediate: true)
     }
 
