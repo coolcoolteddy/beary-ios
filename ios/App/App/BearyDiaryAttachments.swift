@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
@@ -737,6 +738,117 @@ enum BearyDiaryAttachmentStore {
         try? FileManager.default.removeItem(at: dir)
     }
 
+    /// LAN peer purge is acknowledged only once attachment tombstones are
+    /// verified and the directory is gone. A malformed table or metadata
+    /// never authorizes deleting bytes (the owner purge remains retryable).
+    static func deleteEntryAttachmentsForVerifiedPurge(
+        entryId: String, accountId: Int?, mayRemove: () -> Bool
+    ) -> Bool {
+        metaLock.lock()
+        defer { metaLock.unlock() }
+        guard let dir = entryDirectory(entryId: entryId, accountId: accountId, createRootDirectory: false),
+              let items = completeExportAttachments(entryId: entryId, accountId: accountId) else { return false }
+        // Preserve unknown files, quarantines, symlinks and divergent
+        // recovery copies; a valid but incomplete meta is not proof.
+        let names: [String]
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: dir.path)
+            guard attrs[.type] as? FileAttributeType == .typeDirectory else { return false }
+            names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return items.isEmpty && mayRemove()
+        } catch { return false }
+        let metaName = "meta.json"
+        let backupName = metaName + ".lastgood"
+        let storedNames = Set(items.map { $0.storedName })
+        guard storedNames.count == items.count,
+              items.allSatisfy({ isValidSyncId($0.id) && $0.size >= 0 && isAllowedStoredName($0.storedName, in: dir) }),
+              Set(names).isSubset(of: storedNames.union([metaName, backupName])) else { return false }
+        if names.contains(backupName) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(backupName)),
+                  BearyStoreSchema.decodeArrayForCompleteExport(
+                    BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) == items else { return false }
+        }
+        var verifiedHashes: [String: String] = [:]
+        for name in names {
+            let file = dir.appendingPathComponent(name)
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  attrs[.type] as? FileAttributeType == .typeRegular else { return false }
+            if let item = items.first(where: { $0.storedName == name }) {
+                guard (attrs[.size] as? NSNumber)?.int64Value == Int64(item.size),
+                      let hash = fileHash(at: file),
+                      item.contentHash?.isEmpty != false || item.contentHash == hash else { return false }
+                verifiedHashes[name] = hash
+            }
+        }
+        if !items.isEmpty {
+            tombstoneLock.lock()
+            defer { tombstoneLock.unlock() }
+            let defaults = UserDefaults.standard
+            let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: tombstoneKey)
+            guard let existing = completeExportTombstonesLocked(),
+                  existing.allSatisfy({ $0.deleted != 0 }) else { return false }
+            if let backup = defaults.object(forKey: backupKey) {
+                guard let data = backup as? Data,
+                      BearyStoreSchema.decodeArrayForCompleteExport(
+                        BearyAttachmentSyncRecord.self, from: data, decoder: JSONDecoder()) == existing else { return false }
+            }
+            let attachmentIds = Set(items.map { $0.id })
+            guard attachmentIds.count == items.count,
+                  !existing.contains(where: { attachmentIds.contains($0.attachmentId) && $0.entryId != entryId }),
+                  mayRemove() else { return false }
+            let additions = items.map { item -> BearyAttachmentSyncRecord in
+                let hash = verifiedHashes[item.storedName]
+                    ?? item.contentHash.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? existing.first { $0.attachmentId == item.id && !$0.contentHash.isEmpty }?.contentHash ?? ""
+                return BearyAttachmentSyncRecord(
+                    attachmentId: item.id, entryId: entryId, contentHash: hash,
+                    fileName: item.fileName, storedName: item.storedName,
+                    size: Int64(item.size), mimeType: item.mimeType,
+                    updatedAt: Int64(Date.nowMs), deleted: 1)
+            }
+            let merged = BearyAttachmentSyncRecord.merge(local: existing, remote: additions)
+                .filter { $0.deleted != 0 }
+            guard saveAttachmentTombstonesLocked(merged), defaults.synchronize(),
+                  completeExportTombstonesLocked() == merged,
+                  let backup = defaults.data(forKey: backupKey),
+                  BearyStoreSchema.decodeArrayForCompleteExport(
+                    BearyAttachmentSyncRecord.self, from: backup, decoder: JSONDecoder()) == merged
+            else { return false }
+        }
+        // Never recursively delete the directory: a backup import may
+        // publish a new file outside this lock. Remove only proven paths;
+        // rmdir then refuses any newly appeared unknown/recovery bytes.
+        guard mayRemove() else { return false }
+        do {
+            for (name, hash) in verifiedHashes {
+                let file = dir.appendingPathComponent(name)
+                guard mayRemove(), fileHash(at: file) == hash else { return false }
+                guard file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
+            }
+            guard mayRemove(),
+                  let remaining = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+                  Set(remaining).isSubset(of: [metaName, backupName]) else { return false }
+            // Backup first: a failed primary deletion is retryable without
+            // a recovery-only directory that would need manual inspection.
+            for name in [backupName, metaName] where remaining.contains(name) {
+                let file = dir.appendingPathComponent(name)
+                guard mayRemove(), let data = try? Data(contentsOf: file),
+                      BearyStoreSchema.decodeArrayForCompleteExport(
+                        BearyDiaryAttachment.self, from: data, decoder: JSONDecoder()) == items
+                else { return false }
+                guard file.path.withCString({ Darwin.unlink($0) }) == 0 else { return false }
+            }
+            guard mayRemove() else { return false }
+            let result = dir.path.withCString { Darwin.rmdir($0) }
+            guard result == 0 || errno == ENOENT else { return false }
+            bumpSyncCacheGeneration()
+            return true
+        } catch { return false }
+    }
+
     /// 撤销某台设备的附件副本：与永久删除不同，绝不记录同步墓碑，
     /// 否则墓碑回传会删掉保留在原设备的附件。
     @discardableResult
@@ -781,6 +893,10 @@ enum BearyDiaryAttachmentStore {
     static func completeExportTombstones() -> [BearyAttachmentSyncRecord]? {
         tombstoneLock.lock()
         defer { tombstoneLock.unlock() }
+        return completeExportTombstonesLocked()
+    }
+
+    private static func completeExportTombstonesLocked() -> [BearyAttachmentSyncRecord]? {
         let defaults = UserDefaults.standard
         guard let value = defaults.object(forKey: tombstoneKey) else {
             return BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: tombstoneKey) ? nil : []

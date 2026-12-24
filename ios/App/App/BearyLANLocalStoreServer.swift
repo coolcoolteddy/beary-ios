@@ -273,53 +273,56 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
 
-    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        guard !id.isEmpty else {
+    func servePurgeTrash(id: String, commitIfAuthorized: @escaping BearyLANPurgeCommitGate,
+                         completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard BearyDiaryAttachmentStore.isValidSyncId(id) else {
             completion(.failure(.notFound))
             return
         }
-        let items = BearyTrashSyncStore.loadAll(accountId: accountId)
-        let target = items?.first(where: { $0.id == id })
-        // 只留本机条目／只留本机活篇不接受对端彻底删除
-        // （同 serveDeleteEntry 口径），守卫在记墓碑之前：
-        // 对端本就不该知道它存在，按不存在回、不记墓碑。
-        if let target, !target.isSyncable {
-            completion(.failure(.notFound))
-            return
-        }
-        if target == nil,
-           let live = BearyEntrySyncStore.loadEntries(
-               accountId: accountId, byIds: Set([id]))?.first,
-           !live.isSyncable {
-            completion(.failure(.notFound))
-            return
-        }
-        // 先记墓碑再删（恒胜优先）：篇不在回收站（已删净／
-        // 只剩活篇／桶读不出）或清桶写盘失败时墓碑都已在
-        // 册，离线副本日后推不回来；残留副本靠下轮墓碑
-        // 交换的合并集删除清掉。附件目录随篇一并删。
-        BearyTombstoneStore.record(.purge, entryId: id, accountId: accountId)
-        BearyDiaryAttachmentStore.deleteEntryAttachments(
-            entryId: id, accountId: accountId)
-        guard var items else {
-            // 桶读不出：墓碑已记，但清桶没做成，回失败让
-            // 调用方下轮重试（墓碑幂等，重试不重复记）。
-            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
-            return
-        }
-        guard target != nil else {
-            // 篇本就不在回收站：目标态已达成，回 success
-            // （调用方对 success／notFound 同为确认，墓碑
-            // 已记才是关键）。
-            completion(.success(()))
-            return
-        }
-        items.removeAll { $0.id == id }
-        guard BearyTrashSyncStore.saveAll(accountId: accountId, items: items) else {
-            completion(.failure(.network(URLError(.cannotWriteToFile))))
-            return
-        }
-        completion(.success(()))
+        // The incoming transport has already checked its live authenticated
+        // connection. Keep its auth/route generation when entering the disk
+        // queue; a revoked peer must not leave a queued destructive write.
+        let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: { [self] () -> Result<Void, APIError> in
+            guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+            // Check live ownership even when the target also exists in trash;
+            // a partially moved private replica must never be deleted by a peer.
+            guard let live = BearyDiaryBookStore.completeExportEntries(accountId: accountId) else {
+                return .failure(.network(URLError(.cannotOpenFile)))
+            }
+            if live.contains(where: { $0.id == id }) {
+                // Inspect all matching live copies when the full archive says
+                // this ID exists. An ambiguous private duplicate is protected.
+                guard let matches = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [id]),
+                      !matches.isEmpty else { return .failure(.network(URLError(.cannotOpenFile))) }
+                guard matches.allSatisfy({ $0.isSyncable }) else { return .failure(.notFound) }
+            }
+            let owner = commitIfAuthorized {
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                switch BearyTrashSyncStore.purgePeerItem(accountId: accountId, entryId: id) {
+                case .protected:
+                    return .failure(.notFound)
+                case .failed:
+                    return .failure(.network(URLError(.cannotWriteToFile)))
+                case .committed:
+                    return .success(())
+                }
+            }
+            guard let owner else { return .failure(.network(URLError(.cancelled))) }
+            if case .failure = owner { return owner }
+            // Only after a verified owner tombstone + trash commitment may
+            // the attachment bytes be removed. Reacquire the live lease;
+            // an absent owner is retryable after a partial commitment.
+            return commitIfAuthorized {
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                guard BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+                    entryId: id, accountId: accountId, mayRemove: { authority.isCurrentLANPeer() }) else {
+                    return .failure(.network(URLError(.cannotWriteToFile)))
+                }
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                return .success(())
+            } ?? .failure(.network(URLError(.cancelled)))
+        }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
 
     /// Only withdraw local replicas; do not create diary or attachment
