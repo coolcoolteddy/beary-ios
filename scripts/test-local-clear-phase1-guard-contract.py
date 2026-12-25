@@ -128,7 +128,8 @@ class Source(unittest.TestCase):
         self.assertIn("BearyDraftStore.ioQueue.async", composer)
         self.assertIn("BearyDraftStore.save(draft, forAccount: accountId)", publish)
         self.assertIn("static func saveAsyncReporting", async_store)
-        self.assertIn("let ok = save(draft, forAccount: accountId)", async_store)
+        self.assertIn("let ok = performAdmittedAsyncMutation(ticket: ticket)", async_store)
+        self.assertIn("save(draft, forAccount: accountId)", async_store)
 
 class Fixture(unittest.TestCase):
     def test_failure_new_same_name_and_reboot_do_not_delete(self):
