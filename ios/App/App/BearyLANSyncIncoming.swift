@@ -334,7 +334,8 @@ extension BearyLANSync {
                 }
             }
         case Self.opSyncDrafts:
-            guard let dicts = payload["drafts"] as? [[String: Any]],
+            let owner = BearyDraftExchangeOwner(accountId: accountId)
+            guard owner.isCurrent(), let dicts = payload["drafts"] as? [[String: Any]],
                   let list = BearyLANJSON.decode(BearyDraftSyncList.self, from: ["drafts": dicts]) else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
@@ -344,11 +345,15 @@ extension BearyLANSync {
             // 旧对端不带 phase 按 commit 走（元数据照常交换）。
             let draftPhase = payload["phase"] as? String ?? "commit"
             let draftPresent = payload["presentHashes"] as? [String] ?? []
-            peerServer.serveSyncDrafts(list.drafts, phase: draftPhase, presentHashes: draftPresent) { [weak self] result in
+            peerServer.serveSyncDrafts(list.drafts, phase: draftPhase, presentHashes: draftPresent, owner: owner) { [weak self] result in
                 guard let self else { return }
+                guard owner.isCurrent() else {
+                    self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
+                    return
+                }
                 switch result {
                 case .success(let outcome):
-                    guard let dicts = BearyLANJSON.array(from: outcome.merged) else {
+                    guard let dicts = BearyLANJSON.array(from: outcome.merged), owner.isCurrent() else {
                         self.reply(to: message, payload: nil, errorCode: "failed", on: connection)
                         return
                     }
@@ -384,17 +389,18 @@ extension BearyLANSync {
             // 对端按哈希拉草稿媒体字节：只放行本机可同步草稿
             // 引用的哈希（只留本机草稿不进集、其字节不外发），
             // 本机走媒体会话把字节推回去，complete 后才回包。
-            guard let hash = payload["hash"] as? String,
+            let owner = BearyDraftExchangeOwner(accountId: accountId)
+            guard owner.isCurrent(), let hash = payload["hash"] as? String,
                   BearyCloudKitSync.isContentHash(hash),
                   let localDrafts = BearyDraftSync.shared.localSnapshot(
-                    accountId: accountId),
+                    accountId: accountId, shouldContinue: owner.isCurrent),
                   localDrafts.contains(where: {
                       $0.deleted == 0
                           && BearyDraftSync.mediaHashes(
                             inPayload: $0.payload).contains(hash)
                   }),
-                  let fileURL = BearyCloudKitSync.localMediaFileURL(
-                    forKey: hash),
+                  let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: hash),
+                  owner.isCurrent(),
                   let handle = try? FileHandle(forReadingFrom: fileURL),
                   let size = try? FileManager.default.attributesOfItem(
                     atPath: fileURL.path)[.size] as? NSNumber
@@ -408,20 +414,22 @@ extension BearyLANSync {
                 width: 0, height: 0,
                 fingerprint: hash, previewData: nil,
                 readChunk: { offset, length in
+                    guard owner.isCurrent() else { return nil }
                     do {
                         try handle.seek(toOffset: UInt64(offset))
-                        return try handle.read(upToCount: length)
+                        let bytes = try handle.read(upToCount: length)
+                        return owner.isCurrent() ? bytes : nil
                     } catch {
                         return nil
                     }
                 },
                 resume: BearyMediaResumeState(), progress: nil,
-                onResumeState: nil, isCancelled: { false }
+                onResumeState: nil, isCancelled: { !owner.isCurrent() }
             ) { [weak self] result in
                 try? handle.close()
                 guard let self else { return }
                 switch result {
-                case .success(let uploaded) where uploaded.key == hash:
+                case .success(let uploaded) where uploaded.key == hash && owner.isCurrent():
                     self.reply(to: message, payload: ["hash": hash],
                                errorCode: nil, on: connection)
                 default:

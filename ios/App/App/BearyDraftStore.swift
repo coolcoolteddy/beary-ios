@@ -1,6 +1,21 @@
 import UIKit
 import ImageIO
 
+/// The existing durable unresolved-clear marker, shared by UI and store
+/// admission. It is not an authorization to re-enumerate/delete local data.
+enum BearyLocalClearDurableState {
+    static let inflightKey = "beary_clear_local_data_inflight"
+    static var hasUnresolved: Bool {
+        UserDefaults.standard.bool(forKey: inflightKey)
+    }
+    static func markUnresolved() {
+        UserDefaults.standard.set(true, forKey: inflightKey)
+    }
+    static func markCompleted() {
+        UserDefaults.standard.removeObject(forKey: inflightKey)
+    }
+}
+
 // ===== 原生编辑器草稿 v3（多槽）=====
 // 单桶（2026-12-15）：草稿文件与图片目录恒本地桶
 //（beary_draft_v3_-1.json、beary_draft_images_-1/），不认账号；

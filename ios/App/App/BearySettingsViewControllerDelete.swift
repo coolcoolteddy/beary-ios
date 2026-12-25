@@ -8,9 +8,6 @@ import UIKit
 private enum BearyClearLocalDataState {
     static var isRunning = false
     static var requestGeneration: UInt64 = 0
-    /// 旧布尔只表示曾有未完成清除；没有冻结目标身份，绝不是可续删的授权。
-    /// 失败或进程退出时保留，用户再次明确选择、完成设备验证后才开始新请求。
-    static let inflightKey = "beary_clear_local_data_inflight"
 }
 
 /// 只绑定一次 UI 清除选择及会话，不能用作存储写入票据。
@@ -216,7 +213,7 @@ extension BearySettingsViewController {
     /// 历史布尔无法辨别失败后新写的同路径日记。启动时绝不重扫活动库，
     /// 保留未完成标记供同步设置页显示；不伪造成功、不启动清除或发布清除广播。
     static var hasUnresolvedLocalClear: Bool {
-        UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey)
+        BearyLocalClearDurableState.hasUnresolved
     }
 
     static func prepareLocalClearIntent() -> BearyLocalClearIntent? {
@@ -283,14 +280,14 @@ extension BearySettingsViewController {
         // 同一请求只消费一次；原选择/认证回包不能被下一笔清除复用。
         BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
-        UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
+        BearyLocalClearDurableState.markUnresolved()
         DispatchQueue.global(qos: .userInitiated).async {
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false
                 // 清净才删持久标记；失败保留明确未完成状态，不再用此布尔重扫新数据。
                 if failures == 0 {
-                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
+                    BearyLocalClearDurableState.markCompleted()
                 }
                 broadcastAfterClearLocalData(failures: failures)
                 completion(failures)
