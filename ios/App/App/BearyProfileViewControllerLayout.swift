@@ -207,9 +207,9 @@ extension BearyProfileViewController {
         let peopleEntries = peopleExposure?.entries ?? []
         let scope = peopleExposure?.scope
         let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
-        let peopleView: UIView
-        if let cached = cachedPeopleModuleView, cachedPeopleModuleSignature == peopleSignature {
-            peopleView = cached
+        let peopleView: UIView?
+        if cachedPeopleModuleSignature == peopleSignature {
+            peopleView = cachedPeopleModuleView
         } else {
             peopleView = BearyPeopleModule.make(entries: peopleEntries, groups: peopleGroups, width: footerWidth) { [weak self] in
                 guard let self = self else { return }
@@ -223,9 +223,11 @@ extension BearyProfileViewController {
             cachedPeopleModuleView = peopleView
             cachedPeopleModuleSignature = peopleSignature
         }
-        peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
-        moduleContentView.addSubview(peopleView)
-        totalHeight += 16 + peopleView.frame.height
+        if let peopleView {
+            peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
+            moduleContentView.addSubview(peopleView)
+            totalHeight += 16 + peopleView.frame.height
+        }
         // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。

@@ -757,7 +757,7 @@ class BearyProfileViewController: UIViewController {
     }
 
     @objc private func handlePeopleExposureChanged() {
-        guard isViewLoaded, cachedPeopleModuleView != nil else { return }
+        guard isViewLoaded else { return }
         refreshFooter()
     }
 
