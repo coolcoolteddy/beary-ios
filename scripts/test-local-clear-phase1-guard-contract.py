@@ -33,7 +33,9 @@ class Source(unittest.TestCase):
                           "broadcastAfterClearLocalData", "isRunning = true", "DispatchQueue"):
             self.assertNotIn(forbidden, cold)
         self.assertIn("resumeClearLocalDataIfNeeded()", app)
-        self.assertIn("UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey)", settings)
+        self.assertIn("BearyLocalClearDurableState.hasUnresolved", settings)
+        self.assertIn('static let inflightKey = "beary_clear_local_data_inflight"', store)
+        self.assertIn("UserDefaults.standard.bool(forKey: inflightKey)", store)
 
     def test_local_retry_is_a_new_explicit_scope_and_device_check(self):
         selection = span(sync, "@objc func deleteDataRowTapped()", "private func requestDeleteData")
@@ -70,9 +72,9 @@ class Source(unittest.TestCase):
         shared = span(settings, "static func performClearLocalDataShared", "private static func clearSingleBucketLocalData")
         self.assertIn("guard isCurrentLocalClearIntent(intent)", shared)
         self.assertIn("!intent.requiresFreshConfirmation || acknowledgedUnresolved", shared)
-        self.assertLess(shared.index("requestGeneration += 1"), shared.index("UserDefaults.standard.set(true"))
+        self.assertLess(shared.index("requestGeneration += 1"), shared.index("BearyLocalClearDurableState.markUnresolved()"))
         self.assertIn("BearyClearLocalDataState.isRunning = false", shared)
-        self.assertLess(shared.index("if failures == 0"), shared.index("removeObject"))
+        self.assertLess(shared.index("if failures == 0"), shared.index("BearyLocalClearDurableState.markCompleted()"))
         self.assertIn("broadcastAfterClearLocalData(failures: failures)", shared)
         self.assertIn('"diaryFailed": failures != 0', settings)
         d22 = span(scene, "private func performClearLocalForICloudGate(", "static var chrome")
