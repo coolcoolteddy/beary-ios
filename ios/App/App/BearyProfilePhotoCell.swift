@@ -4,6 +4,17 @@ import UIKit
 
 final class BearyProfilePhotoCell: UICollectionViewCell {
 
+    // 按压与到图都缩放照片，分层持有 transform，避免手指按住时
+    // 到图回包把按压态提前复位。
+    private let pressFeedbackView: UIView = {
+        let view = UIView()
+        view.translatesAutoresizingMaskIntoConstraints = false
+        // 原图片视图不接管触摸，新增容器保持同一命中路径与读屏树。
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
+    }()
+
     private let photoImageView: UIImageView = {
         let imageViewValue = UIImageView()
         imageViewValue.translatesAutoresizingMaskIntoConstraints = false
@@ -64,13 +75,18 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         accessibilityTraits = .button
         photoImageView.isAccessibilityElement = false
         failedLabel.isAccessibilityElement = false
-        contentView.addSubview(photoImageView)
+        contentView.addSubview(pressFeedbackView)
+        pressFeedbackView.addSubview(photoImageView)
         contentView.addSubview(failedLabel)
         NSLayoutConstraint.activate([
-            photoImageView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            photoImageView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            photoImageView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            photoImageView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            pressFeedbackView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            pressFeedbackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            pressFeedbackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            pressFeedbackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            photoImageView.topAnchor.constraint(equalTo: pressFeedbackView.topAnchor),
+            photoImageView.leadingAnchor.constraint(equalTo: pressFeedbackView.leadingAnchor),
+            photoImageView.trailingAnchor.constraint(equalTo: pressFeedbackView.trailingAnchor),
+            photoImageView.bottomAnchor.constraint(equalTo: pressFeedbackView.bottomAnchor),
             failedLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             failedLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             failedLabel.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 4),
@@ -84,21 +100,27 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
 
     /// r22-A10：照片格按下即时视觉反馈——手指落下时照片轻缩 0.95
     /// （micro 0.16s，与按钮 pressDownVisual 同档同幅），抬手／取消回弹。
-    /// 九宫格与个人照片页共用本 cell，修在 cell 侧一次到位；只动
-    /// photoImageView，不动 cell 本体（错峰入场动的就是 cell transform）。
+    /// 九宫格与个人照片页共用：按压只动外层容器（含照片实况角标），
+    /// 不动图片自己的到图淡入，也不动 cell 的错峰入场。
     /// 减动效时直达终值；抬手后的震动与打开／重试逻辑不动。
     override var isHighlighted: Bool {
         didSet {
             guard isHighlighted != oldValue else { return }
-            let pressed = CGAffineTransform(scaleX: 0.95, y: 0.95)
-            guard BearyMotion.animated(true) else {
-                photoImageView.transform = isHighlighted ? pressed : .identity
-                return
-            }
-            UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
-                self.photoImageView.transform = self.isHighlighted ? pressed : .identity
-            })
+            updatePressFeedback(animated: true)
         }
+    }
+
+    private func updatePressFeedback(animated: Bool) {
+        let target = isHighlighted
+            ? CGAffineTransform(scaleX: 0.95, y: 0.95) : .identity
+        guard BearyMotion.animated(animated) else {
+            pressFeedbackView.layer.removeAllAnimations()
+            pressFeedbackView.transform = target
+            return
+        }
+        UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState], animations: {
+            self.pressFeedbackView.transform = target
+        })
     }
 
     override func prepareForReuse() {
@@ -111,8 +133,9 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         accessibilityHint = nil
         photoImageView.image = nil
         photoImageView.bearyHideUnsyncedBlurPlaceholder()
-        // r22-A10：按压残留态一并复位（见上方 isHighlighted）；淡入
-        // 动画残留态（alpha/transform）也一并复位，防残留到下一格。
+        // 两层动画各自复位，防上一格按压或到图残留到下一格。
+        pressFeedbackView.layer.removeAllAnimations()
+        pressFeedbackView.transform = .identity
         photoImageView.transform = .identity
         photoImageView.alpha = 1
         photoImageView.layer.removeAllAnimations()
@@ -171,6 +194,8 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         isFailed = false
         photoImageView.image = nil
         photoImageView.bearyHideUnsyncedBlurPlaceholder()
+        // 同格重配时可能仍按住手指，按压层只归一到当前高亮态。
+        updatePressFeedback(animated: false)
         photoImageView.alpha = 1
         photoImageView.transform = .identity
         photoImageView.layer.removeAllAnimations()
