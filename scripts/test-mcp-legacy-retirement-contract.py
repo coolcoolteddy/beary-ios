@@ -63,7 +63,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(REQUEST.count('retirementProof: retirementProof'),2)
         self.assertIn('fetchEntriesWithToken(scope.token, scope: .timeline, limit: 1, retirementProof: true)',PROOF)
         self.assertIn('token: token, retirementProof: true)',API)
-        self.assertEqual((API+MCP).count('retirementProof: true'),2)
+        # Key management shares the same proof session; the two retirement GETs remain scoped.
+        self.assertEqual((API+MCP).count('retirementProof: true'),3)
         native = (ROOT/'ios/App/BearyCoreTests/BearyCoreTests.swift').read_text()
         self.assertIn('BearyRetirementProofHTTP.uncached(original)',native)
         self.assertIn('XCTAssertNil(configuration.urlCache)',native)

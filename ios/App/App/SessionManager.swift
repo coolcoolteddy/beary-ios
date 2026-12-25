@@ -988,6 +988,17 @@ final class SessionManager {
         return (value?.isEmpty == false) ? value : nil
     }
 
+    /// Background-safe proof of a unique cookie under the same name/domain
+    /// predicate used by currentSessionCookie. Never select a first match
+    /// when multiple domain/path variants make the actual credential unclear.
+    /// The existing shared transport remains unchanged.
+    func currentMCPCredentialDigest() -> Data? {
+        let candidates = (HTTPCookieStorage.shared.cookies ?? []).filter { cookie in
+            cookie.name == "teddy_session" && isBearyCookie(cookie)
+        }
+        return BearyMCPKeyMetadataCache.uniqueCredentialDigest(candidates.map { ($0.value, $0.expiresDate) })
+    }
+
     /// 清共享存储里的 beary cookie（显式退出用；401 过期不用它）。
     func clearLocalCookies() {
         let store = HTTPCookieStorage.shared
