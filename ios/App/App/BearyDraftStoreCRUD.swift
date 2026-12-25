@@ -210,9 +210,10 @@ extension BearyDraftStore {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let url = fileURL(), BearyStoreSchema.mayWrite(to: url) else { return }
+        // 重新判断磁盘真值；即使清除失败也不能用旧缓存掩盖。
+        invalidateDraftClearStateUnderWriteLock()
+        defer { invalidateDraftClearStateUnderWriteLock() }
         try? FileManager.default.removeItem(at: url)
-        // B5：整库文件已删即一次提交，旧快照失效。
-        noteCommittedWrite()
     }
 
     /// The physical media directory and checkpoint files are always shared
