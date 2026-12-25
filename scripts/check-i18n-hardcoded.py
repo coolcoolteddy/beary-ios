@@ -3,7 +3,10 @@
 
 设计（防炸队里约 270 支排队 PR）：
 - 只看 `git diff <base>...HEAD` 的新增行（+ 行），不动存量；
-- 只扫 Swift 源码（ios/App/App/*.swift、ios/App/BearyCoreTests/*.swift）；
+- 只扫 Swift 源码（ios/App/ 下全部生产 target：App/BearyWidget/
+  BearyWatch/BearyWatchWidget/BearyShareExtension，及 BearyCoreTests）；
+  Watch/WatchWidget 文案进各自 Localizable.xcstrings，Widget/Share
+  新增文案同样走 NSLocalizedString（catalog 归属见 docs/i18n-plan.md）；
 - 已包进 NSLocalizedString(...) / String(localized: ...) 的 key 参数不算
   （key 是语义 key，不含中文）；
 - 注释里的中文不算；DateFormatter 的 dateFormat（如 "M月d日"）不算，
@@ -44,7 +47,14 @@ CJK = re.compile(r"[\u4e00-\u9fff]")
 ASCII_LETTER = re.compile(r"[A-Za-z]")
 # 注意：只扫 *.swift，不扫同目录下的 .xcstrings（catalog 里是翻译数据，
 # 不能把它当新增硬编码文案查——此前写目录曾误扫 catalog，已改 glob）。
-SWIFT_PATHS = ["ios/App/App/*.swift", "ios/App/BearyCoreTests/*.swift"]
+SWIFT_PATHS = [
+    "ios/App/App/*.swift",
+    "ios/App/BearyWidget/*.swift",
+    "ios/App/BearyWatch/*.swift",
+    "ios/App/BearyWatchWidget/*.swift",
+    "ios/App/BearyShareExtension/*.swift",
+    "ios/App/BearyCoreTests/*.swift",
+]
 ALLOWLIST_FILES = {
     "ios/App/BearyCoreTests/BearyI18nCatalogTests.swift",
     # BearyCoreTests.swift：日记正文／标签名是中文分词与星图模型的测试数据
