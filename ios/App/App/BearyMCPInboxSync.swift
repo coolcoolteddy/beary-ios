@@ -23,6 +23,27 @@ import UIKit
 // 时间线照旧读服务器列表——App 支可先合，服务端部署须 Li 点头。
 // 失败静默下次 kick 重试（登录／切号／回前台），不弹 toast。
 
+/// Shared admission for both online MCP lanes, without changing key ownership
+/// or the offline Plus grace used by local diary editing.
+private enum BearyMCPExecutionGate {
+    static func entitlementIsCurrent(accountId: Int) -> Bool {
+        let session = SessionManager.shared
+        guard accountId > 0, !session.authUnknown, !session.cloudSessionExpired,
+              session.identityResolved, let user = session.currentUser, user.id == accountId,
+              BearyAPI.shared.authAccountId == accountId else { return false }
+        let now = Date()
+        return BearyPlusGateLogic.allowsRemoteMCP(
+            plus: user.plus, plusFree: user.plusFree, plusUntil: user.plusUntil,
+            nowMs: Int(now.timeIntervalSince1970 * 1000),
+            storeConfirmed: BearyRevenueCat.shared.hasCurrentMCPEntitlement(accountId: accountId, now: now))
+    }
+
+    static func canRun(accountId: Int) -> Bool {
+        entitlementIsCurrent(accountId: accountId)
+            && (BearyMCPKeyMetadataCache.load(accountId: accountId) ?? []).contains { $0.revokedAt == nil }
+    }
+}
+
 final class BearyMCPInboxSync {
     static let shared = BearyMCPInboxSync()
 
@@ -33,7 +54,21 @@ final class BearyMCPInboxSync {
     private var inFlight = false
     private var pendingKick = false
 
-    private init() {}
+    private var plusObservers: [NSObjectProtocol] = []
+
+    private init() {
+        plusObservers = [.bearyPlusStatusChanged, BearyRevenueCat.mcpEntitlementDidChangeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, let accountId = SessionManager.shared.currentUser?.id else { return }
+                if !Self.hasActiveKey(userId: accountId) {
+                    BearyMCPCommandSync.shared.stopPolling(userId: accountId)
+                    self.queue.async { [weak self] in self?.pendingKick = false }
+                } else if UIApplication.shared.applicationState == .active {
+                    self.kick(userId: accountId)
+                }
+            }
+        }
+    }
 
     // MARK: - 退役标记
 
@@ -52,8 +87,7 @@ final class BearyMCPInboxSync {
     }
 
     private static func hasActiveKey(userId: Int) -> Bool {
-        (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
-            .contains { $0.revokedAt == nil }
+        BearyMCPExecutionGate.canRun(accountId: userId)
     }
 
     // MARK: - 触发
@@ -71,7 +105,7 @@ final class BearyMCPInboxSync {
         }
         BearyMCPCommandSync.shared.kick(userId: userId)
         queue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, Self.hasActiveKey(userId: userId) else { return }
             guard !self.inFlight else {
                 self.pendingKick = true
                 return
@@ -313,8 +347,7 @@ final class BearyMCPCommandSync {
     // MARK: - 触发与前台轮询
 
     fileprivate static func hasActiveKey(userId: Int) -> Bool {
-        (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
-            .contains { $0.revokedAt == nil }
+        BearyMCPExecutionGate.canRun(accountId: userId)
     }
 
     func kick(userId: Int) {
@@ -324,7 +357,7 @@ final class BearyMCPCommandSync {
             return
         }
         queue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, Self.hasActiveKey(userId: userId) else { return }
             self.pollingUserId = userId
             self.schedulePollLocked(after: 20)
             guard !self.inFlight else {
@@ -418,6 +451,7 @@ final class BearyMCPCommandSync {
             return
         }
         let favoriteScope = BearyMCPCommandExecutor.FavoriteCommandScope(accountId: userId)
+        guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         BearyAPI.shared.mcpCommandsClaim { [weak self] result in
             guard let self = self else { return }
             switch result {
@@ -426,6 +460,7 @@ final class BearyMCPCommandSync {
                 BearyLog.debug(tag: "BearyMCPCommandSync", "claim failed error=%@", error.localizedDescription)
                 self.finish(userId: userId)
             case .success(let object):
+                guard favoriteScope.isCurrent() else { self.finish(userId: userId); return }
                 let commands = Self.parseCommands(object)
                 guard !commands.isEmpty else {
                     self.finish(userId: userId)
@@ -478,14 +513,13 @@ final class BearyMCPCommandSync {
             return
         }
         let command = commands[index]
-        let isProtected = BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type, payload: command.payload)
-            || BearyMCPCommandExecutor.isSnapshotCommand(type: command.type)
-        guard !isProtected || favoriteScope.isCurrent() else { finish(userId: userId); return }
+        guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         if let stored = Self.executedResult(accountId: userId, commandId: command.id) {
             // Rechecking actual primary and bookmark tables is disk work.
             // A claim/result callback may arrive on main.
             queue.async { [weak self] in
                 guard let self else { return }
+                guard favoriteScope.isCurrent() else { self.finish(userId: userId); return }
                 self.post(command: command, result: stored, userId: userId, favoriteScope: favoriteScope, includeContent: false) { [weak self] in
                     self?.execute(commands, index: index + 1, userId: userId, favoriteScope: favoriteScope)
                 }
@@ -494,16 +528,20 @@ final class BearyMCPCommandSync {
         }
         queue.async { [weak self] in
             guard let self = self else { return }
+            guard favoriteScope.isCurrent() else { self.finish(userId: userId); return }
             BearyMCPCommandExecutor.execute(commandId: command.id, type: command.type,
                                             payload: command.payload, accountId: userId, favoriteScope: favoriteScope) { result in
                 // 执行期间最后一把 key 被吊销：结果不回传出口。
-                guard Self.hasActiveKey(userId: userId),
-                      !isProtected || favoriteScope.isCurrent() else {
+                // A completed local write must remain idempotent even when
+                // Plus/key authority vanished during execution. Never republish
+                // its ledger into a cleared or different owner's scope.
+                guard favoriteScope.receiptScopeIsCurrent() else {
                     self.finish(userId: userId)
                     return
                 }
                 // 先记 executed 再回传：回传失败下轮只重发 result。
                 Self.recordExecuted(accountId: userId, commandId: command.id, result: result)
+                guard favoriteScope.isCurrent() else { self.finish(userId: userId); return }
                 self.post(command: command, result: result, userId: userId, favoriteScope: favoriteScope, includeContent: true) { [weak self] in
                     self?.execute(commands, index: index + 1, userId: userId, favoriteScope: favoriteScope)
                 }
@@ -514,6 +552,7 @@ final class BearyMCPCommandSync {
     private func post(command: Command, result: [String: Any], userId: Int,
                       favoriteScope: BearyMCPCommandExecutor.FavoriteCommandScope, includeContent: Bool,
                       completion: @escaping () -> Void) {
+        guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         var result = result
         let committedBeforePost = result["committed_fields"] as? [String] ?? []
         var favoriteProof: BearyBookmarkStore.CardPrivacyProof?
@@ -598,6 +637,7 @@ final class BearyMCPCommandSync {
             result["committed_fields"] = committedBeforePost
             result["unconfirmed_fields"] = ["bookmark"]
         }
+        guard favoriteScope.isCurrent() else { finish(userId: userId); return }
         BearyAPI.shared.mcpCommandResult(id: command.id, status: ok ? "done" : "failed",
                                          result: result) { postResult in
             if case .failure(let error) = postResult {
@@ -689,7 +729,7 @@ enum BearyMCPCommandExecutor {
         }
 
         // Safe inside the bookmark lock: never call remoteAdmission there.
-        func ownerIsCurrent() -> Bool {
+        func identityIsCurrent() -> Bool {
             accountId > 0 && owner.accountId == accountId
                 && SessionManager.shared.currentUser?.id == accountId
                 && !SessionManager.shared.authUnknown
@@ -698,9 +738,16 @@ enum BearyMCPCommandExecutor {
                 && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
         }
 
+        func ownerIsCurrent() -> Bool {
+            identityIsCurrent() && BearyMCPExecutionGate.entitlementIsCurrent(accountId: accountId)
+        }
+
+        func receiptScopeIsCurrent() -> Bool {
+            identityIsCurrent() && BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission)
+        }
+
         func isCurrent() -> Bool {
-            ownerIsCurrent() && BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission)
-                && BearyMCPCommandSync.hasActiveKey(userId: accountId)
+            receiptScopeIsCurrent() && BearyMCPCommandSync.hasActiveKey(userId: accountId)
         }
     }
 
@@ -716,6 +763,7 @@ enum BearyMCPCommandExecutor {
 
     static func execute(commandId: String, type: String, payload: [String: Any],
                         accountId: Int, favoriteScope: FavoriteCommandScope? = nil, completion: @escaping (ResultDict) -> Void) {
+        guard favoriteScope?.isCurrent() == true else { completion(notFound); return }
         switch type {
         case "search", "search_diary_entries":
             completion(search(payload: payload, accountId: accountId))

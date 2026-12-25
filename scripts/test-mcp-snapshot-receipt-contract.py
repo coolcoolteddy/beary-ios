@@ -86,8 +86,9 @@ class Contract(unittest.TestCase):
         self.assertIn('restoreReceiptKey: receipt',MCP)
 
     def test_captured_scope_and_final_post_proof(self):
-        self.assertIn('|| BearyMCPCommandExecutor.isSnapshotCommand(type: command.type)',MCP)
-        self.assertIn('!isProtected || favoriteScope.isCurrent()',MCP)
+        execution=MCP.split('private func execute(_ commands:',1)[1].split('private func post(command:',1)[0]
+        self.assertGreaterEqual(execution.count('guard favoriteScope.isCurrent()'),4)
+        self.assertNotIn('!isProtected || favoriteScope.isCurrent()',execution)
         proof=MCP.split('struct SnapshotCommandProof',1)[1].split('static func snapshotEntryNoLongerVisible',1)[0]
         self.assertIn('privacy.isCurrent(), scope.isCurrent()',proof)
         self.assertIn('withCurrentMCPRead(receipt',proof)

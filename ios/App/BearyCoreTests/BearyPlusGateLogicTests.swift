@@ -33,6 +33,20 @@ final class BearyPlusGateLogicTests: XCTestCase {
             plus: nil, plusFree: false, plusUntil: nil, nowMs: nowMs))
     }
 
+    func testOnlineMCPDoesNotUseOfflineGraceOrExpiredServerFlags() {
+        let now = nowMs
+        XCTAssertFalse(BearyPlusGateLogic.allowsRemoteMCP(plus: nil, plusFree: nil,
+            plusUntil: nil, nowMs: now, storeConfirmed: false))
+        XCTAssertFalse(BearyPlusGateLogic.allowsRemoteMCP(plus: true, plusFree: true,
+            plusUntil: now, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: false, plusFree: false,
+            plusUntil: now + 1, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: true, plusFree: nil,
+            plusUntil: nil, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: nil, plusFree: nil,
+            plusUntil: now - 1, nowMs: now, storeConfirmed: true))
+    }
+
     // MARK: 离线宽限
 
     func testGraceWithinSevenDays() {

@@ -36,6 +36,16 @@ enum BearyPlusGateLogic {
         return nil
     }
 
+    /// MCP is an online entitlement, not a local capacity feature. A known
+    /// server deadline supersedes stale boolean flags; unknown is not consent.
+    /// A separately confirmed, owner-bound store entitlement may still grant.
+    static func allowsRemoteMCP(plus: Bool?, plusFree: Bool?, plusUntil: Int?,
+                                nowMs: Int, storeConfirmed: Bool) -> Bool {
+        if storeConfirmed { return true }
+        if let until = plusUntil { return until >= permanentPlusUntilMs || until > nowMs }
+        return realPlusState(plus: plus, plusFree: plusFree, plusUntil: nil, nowMs: nowMs) == true
+    }
+
     /// 保管库快照是否在宽限内确认过 Plus：plusUntil 未过期／永久
     /// 本身就是确认，不看快照年龄；否则快照须在宽限期内且本身
     /// 为 Plus。无保存时刻（旧记录）不宽限，保存时刻在未来

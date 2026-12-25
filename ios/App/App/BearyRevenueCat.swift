@@ -110,6 +110,50 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// 是否已同步过一次 CustomerInfo（未同步前门走服务端 /me 兜底）。
     private(set) var hasSyncedEntitlement = false
 
+    // MCP is an online privilege. Publish a minimal, owner-bound entitlement
+    // receipt for its background execution lanes; never inherit an anonymous
+    // SDK identity, developer overrides, or an expired active cached bit.
+    static let mcpEntitlementDidChangeNotification = Notification.Name("bearyMCPEntitlementDidChange")
+    private struct MCPSDKIdentity: Equatable {
+        let accountId: Int
+        let authEpoch: Int
+        let sessionGeneration: Int
+        let sdkGeneration: Int
+
+        func ownerIsCurrent() -> Bool {
+            SessionManager.shared.isCurrentAuthSession(accountId: accountId, epoch: authEpoch)
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+        }
+    }
+
+    // SDK identity proof is produced only on main, after successful logIn.
+    private var mcpSDKIdentity: MCPSDKIdentity?
+    private let mcpEntitlementLock = NSLock()
+    private var mcpEntitlement: (identity: MCPSDKIdentity, expiration: Date?)?
+
+    func hasCurrentMCPEntitlement(accountId: Int, now: Date) -> Bool {
+        mcpEntitlementLock.lock()
+        let receipt = mcpEntitlement
+        mcpEntitlementLock.unlock()
+        guard let receipt, receipt.identity.accountId == accountId,
+              receipt.identity.ownerIsCurrent() else { return false }
+        return receipt.expiration.map { $0 > now } ?? true
+    }
+
+    private func publishMCPEntitlement(identity: MCPSDKIdentity?, active: Bool, expiration: Date?) {
+        mcpEntitlementLock.lock()
+        let previous = mcpEntitlement
+        let next = active ? identity.map { (identity: $0, expiration: expiration) } : nil
+        mcpEntitlement = next
+        let changed = previous?.identity != next?.identity || previous?.expiration != next?.expiration
+        mcpEntitlementLock.unlock()
+        if changed {
+            DispatchQueue.main.async {
+                BearyBroadcast.post(name: Self.mcpEntitlementDidChangeNotification, object: nil)
+            }
+        }
+    }
+
     private var isConfigured = false
     private var lastSyncedUserId: String?
     /// 是否已真正发起过一次身份同步。冷启动游客 desired 为 nil、
@@ -150,13 +194,17 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// SessionManager 与 configure 均在主线程）。
     func syncIdentity(userId: Int?) {
         let desired = userId.map { String($0) }
-        guard desired != lastSyncedUserId || !identitySyncStarted else { return }
+        let mcpOwnerNeedsProof = userId != nil && mcpSDKIdentity?.ownerIsCurrent() != true
+        guard desired != lastSyncedUserId || !identitySyncStarted
+            || (mcpOwnerNeedsProof && !identitySyncInFlight) else { return }
         // 登出／切号先清缓存权益再异步同步（2026-12-13 Plus 阶段3
         // 修支C）：logIn/logOut 回包前，游客／新账号不得短暂继承旧
         // 账号 Plus 态。清后 hasSyncedEntitlement 为 false，门回落
         // /me 三字段（游客为 nil 即非 Plus、新账号读自己的 /me），
         // 回包后 applyCustomerInfo 再立新身份权益。
         let wasPlusActive = isPlusActive
+        mcpSDKIdentity = nil
+        publishMCPEntitlement(identity: nil, active: false, expiration: nil)
         hasSyncedEntitlement = false
         isPlusActive = false
         if entitlementSnapshot != nil {
@@ -176,6 +224,9 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         identitySyncInFlight = true
         identitySyncGeneration += 1
         let generation = identitySyncGeneration
+        let requestedMCPIdentity = userId.map { MCPSDKIdentity(accountId: $0,
+            authEpoch: BearyAPI.shared.authEpoch, sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            sdkGeneration: generation) }
         let previousTask = identitySyncTask
         identitySyncTask = Task {
             await previousTask?.value
@@ -195,7 +246,15 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     // 写回新身份，在途标记留给当前代次收尾。
                     guard self.identitySyncGeneration == generation else { return }
                     self.identitySyncInFlight = false
-                    self.applyCustomerInfo(info)
+                    // desired is not proof. The SDK login must have completed
+                    // successfully under the same owner and actual SDK user ID.
+                    if let requestedMCPIdentity, requestedMCPIdentity.ownerIsCurrent(),
+                       Purchases.shared.appUserID == String(requestedMCPIdentity.accountId) {
+                        self.mcpSDKIdentity = requestedMCPIdentity
+                    } else {
+                        self.mcpSDKIdentity = nil
+                    }
+                    self.applyCustomerInfo(info, mcpProof: self.mcpSDKIdentity)
                 }
             } catch {
                 // 身份同步失败不阻塞登录流程：缓存已清、门走 /me
@@ -207,6 +266,8 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                     guard self.identitySyncGeneration == generation else { return }
                     self.identitySyncStarted = false
                     self.identitySyncInFlight = false
+                    self.mcpSDKIdentity = nil
+                    self.publishMCPEntitlement(identity: nil, active: false, expiration: nil)
                 }
             }
         }
@@ -229,13 +290,14 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         // 拍下发起时代次：refresh 在途期间发生身份切换时，拉到的
         // CustomerInfo 可能还是旧身份的，代次变了就不应用。
         let generation = identitySyncGeneration
+        let mcpProof = mcpSDKIdentity
         Task {
             do {
                 let info = try await Purchases.shared.customerInfo()
                 let active = await MainActor.run {
                     (self.identitySyncInFlight || self.identitySyncGeneration != generation)
                         ? self.isPlusActive
-                        : self.applyCustomerInfo(info)
+                        : self.applyCustomerInfo(info, mcpProof: mcpProof)
                 }
                 await MainActor.run { completion?(active) }
             } catch {
@@ -247,7 +309,7 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// 应用一份 CustomerInfo：更新缓存权益态，翻转时广播 bearyPlusStatusChanged。
     /// 必须在主线程调用。
     @discardableResult
-    private func applyCustomerInfo(_ info: CustomerInfo) -> Bool {
+    private func applyCustomerInfo(_ info: CustomerInfo, mcpProof: MCPSDKIdentity? = nil) -> Bool {
         let entitlement = info.entitlements[Self.plusEntitlementID]
         let active = entitlement?.isActive == true
         let snapshot: BearyPlusEntitlementSnapshot? = active ? entitlement.map {
@@ -261,6 +323,15 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         // 翻转与广播值都按统一门并集口径算：RevenueCat 无权益但服务端
         // 已授予时，统一态仍是 Plus，不广播假的非 Plus。
         let wasPlus = SessionManager.shared.isPlus
+        // Only the generation-checked identity/refresh requests can grant a
+        // remote MCP entitlement. Unbound delegate and old purchase/restore
+        // callbacks may revoke it conservatively but can never grant it.
+        if let mcpProof, mcpProof == mcpSDKIdentity, mcpProof.sdkGeneration == identitySyncGeneration,
+           !identitySyncInFlight, mcpProof.ownerIsCurrent(), Purchases.shared.appUserID == String(mcpProof.accountId) {
+            publishMCPEntitlement(identity: mcpProof, active: active, expiration: snapshot?.expirationDate)
+        } else if !active {
+            publishMCPEntitlement(identity: nil, active: false, expiration: nil)
+        }
         hasSyncedEntitlement = true
         isPlusActive = active
         if entitlementSnapshot != snapshot {
