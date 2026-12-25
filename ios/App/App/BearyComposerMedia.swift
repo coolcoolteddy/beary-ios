@@ -1580,7 +1580,9 @@ extension BearyComposerViewController {
     func removeVoiceItem() {
         guard let item = voiceItem else { return }
         commitPendingRemoval()
-        if isEditMode {
+        // Recovered-unknown scope cannot display a verified original.
+        // Cancelling a staged recording is not deletion of that original.
+        if isEditMode, !editVoiceRefillUnknown {
             editVoiceRemoved = true
         }
         pendingRemovedVoice = item
@@ -1641,7 +1643,7 @@ extension BearyComposerViewController {
     /// 编辑回填录音：原篇在语音库里有文件即建项（voiceId 记 sanitized
     /// entryId，与已归属的文件名一致；无录音时不行，调用方先清旧项）。
     func fillVoiceItemFromEntry(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty,
+        guard !editVoiceRefillUnknown, let entryId = entry.id, !entryId.isEmpty,
               let url = BearyVoiceStore.audioURL(for: entry, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
               let duration = BearyVoiceStore.duration(of: url) else { return }
         guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
@@ -1661,6 +1663,7 @@ extension BearyComposerViewController {
             }
         }
         editVoiceRemoved = false
+        editVoiceRefillUnknown = false
         return source
     }
 

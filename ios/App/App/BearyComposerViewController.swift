@@ -1105,6 +1105,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 文件只在 PUT 成功后删，见 commitVoiceEdit——语音只存本地、无服务端备份，
     /// 未保存的移除不删文件）。
     var editVoiceRemoved = false
+    var editVoiceRefillUnknown = false
     /// 语音行容器（contentStack 内、视频行之后）：无录音／不在录音时隐藏、不占位。
     let voiceRowView = UIStackView()
     /// 转录入口行（录音条下固定一行，编辑器与详情同款；无录音时隐藏）。
