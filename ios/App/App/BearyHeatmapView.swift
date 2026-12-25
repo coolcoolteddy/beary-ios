@@ -998,7 +998,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             moodTrail.removeLast().view.removeFromSuperview()
             return
         }
-        UIView.animate(withDuration: 0.4, delay: 0.08, options: [.allowUserInteraction, .curveEaseIn]) {
+        UIView.animate(withDuration: BearyMotion.screen, delay: 0.08, options: [.allowUserInteraction, .curveEaseIn]) {
             icon.alpha = 0
         } completion: { [weak self] _ in
             icon.removeFromSuperview()
