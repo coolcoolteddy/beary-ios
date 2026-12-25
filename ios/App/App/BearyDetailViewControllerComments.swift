@@ -520,10 +520,6 @@ extension BearyDetailViewController {
             commentsLoadedKey = loadKey
             legacyComments = []
             commentsLoadFailed = false
-            if viewerId > 0, !entry.isLocalOrigin,
-               !BearyProfileAssetsStore.commentMigratedEntryIds(accountId: viewerId).contains(entryId) {
-                loadLegacyComments(entryId: entryId, viewerId: viewerId)
-            }
         }
         renderComments()
         applyCommentBottomInsets()
@@ -549,48 +545,7 @@ extension BearyDetailViewController {
         renderComments()
     }
 
-    /// 单篇旧评论拉取迁移：旧行先 fallback 显示，逐条迁入本地后
-    /// 逐条换本地行；失败亮常驻重试行（本地行照常显示），
-    /// 重试走重试行点按。带代次＋篇目＋看者复核回包（opt-A16）。
-    func loadLegacyComments(entryId: String, viewerId: Int) {
-        commentsLoadSeq += 1
-        let seq = commentsLoadSeq
-        commentsLoading = true
-        var migratedAny = false
-        renderComments()
-        BearyCommentMigration.fetchAndMigrateEntry(
-            entryId: entryId, accountId: viewerId,
-            onLegacy: { [weak self] notes in
-                guard let self = self, seq == self.commentsLoadSeq,
-                      self.entry.id == entryId,
-                      BearyCommentLocal.accountId == viewerId else { return }
-                self.legacyComments = notes
-                self.reloadLocalComments(entryId: entryId)
-                self.renderComments()
-            },
-            onProgress: { [weak self] in
-                guard let self = self, seq == self.commentsLoadSeq,
-                      self.entry.id == entryId,
-                      BearyCommentLocal.accountId == viewerId else { return }
-                migratedAny = true
-                self.reloadLocalComments(entryId: entryId)
-                self.renderComments()
-            }
-        ) { [weak self] success in
-            guard let self = self, seq == self.commentsLoadSeq,
-                  self.entry.id == entryId,
-                  BearyCommentLocal.accountId == viewerId else { return }
-            self.commentsLoading = false
-            self.commentsLoadFailed = !success
-            self.reloadLocalComments(entryId: entryId)
-            self.renderComments()
-            if migratedAny {
-                BearyEntrySync.shared.kickProfileAssetsForCurrentUser()
-            }
-        }
-    }
-
-        /// 文末评论行：旧评论与无锚直写就是评论、留文末评论区，不迁移
+    /// 文末评论行：旧评论与无锚直写就是评论、留文末评论区，不迁移
     /// 成批注；段下批注已插进正文不重复列，唯锚点失效的批注降级
     /// 到这里并留原句引用。旧到新排序。
     private var commentDisplayItems: [BearyCommentDisplayItem] {
@@ -738,11 +693,9 @@ extension BearyDetailViewController {
 
     @objc func commentsRetryTapped() {
         guard let entryId = entry.id else { return }
-        let viewerId = BearyCommentLocal.accountId
-        guard viewerId > 0 else { return }
         commentsLoadFailed = false
+        reloadLocalComments(entryId: entryId)
         renderComments()
-        loadLegacyComments(entryId: entryId, viewerId: viewerId)
     }
 
     /// 旧评论配图 URL：优先服务端回包的签名链接（image_url／thumb_url，23–24 小时有效），
@@ -1349,10 +1302,6 @@ extension BearyDetailViewController {
         guard items.indices.contains(sender.tag), let entryId = entry.id else { return }
         let item = items[sender.tag]
         let accountId = BearyCommentLocal.accountId
-        if let legacy = item.legacyNote {
-            deleteLegacyComment(legacy, entryId: entryId, accountId: accountId)
-            return
-        }
         guard let removed = comments.first(where: { $0.uuid == item.key }) else { return }
         deleteLocalComment(removed)
     }
@@ -1368,79 +1317,6 @@ extension BearyDetailViewController {
         }
         commentDeleteKickWorkItem = workItem
         DispatchQueue.main.asyncAfter(deadline: .now() + 9, execute: workItem)
-    }
-
-    /// 旧 fallback 行删除：乐观摘行，迁入本地成功后写墓碑；
-    /// 窗口内撤销则迁完即恢复；迁移失败行插回（撤销已点则
-    /// 只插回不 toast，用户意图已是保留）。
-    private func deleteLegacyComment(_ legacy: BearyAPI.DiaryNote, entryId: String, accountId: Int) {
-        legacyComments.removeAll { $0.id == legacy.id }
-        renderComments()
-        var undoRequested = false
-        var migratedRecord: BearyCommentSyncRecord?
-        BearyToast.show(in: view,
-                        message: NSLocalizedString("detail.comments.deleted", comment: ""),
-                        actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
-            guard let self = self else { return }
-            undoRequested = true
-            if let migratedRecord {
-                // 墓碑已落：用迁移时留下的活记录恢复（正文／图哈希
-                // 齐全，墓碑本身已剥离不能作恢复源）；迁移前已是
-                // 墓碑（别处删过）时只有旧行原文可恢复、图不恢复。
-                let restored = migratedRecord.deleted
-                    ? BearyCommentSyncRecord(
-                        uuid: migratedRecord.uuid, entryId: entryId,
-                        content: legacy.content, imageHash: nil,
-                        createdAt: Int64(legacy.createdAt), deleted: false)
-                    : migratedRecord
-                BearyProfileAssetsStore.restoreComment(restored, accountId: accountId)
-                self.reloadLocalComments(entryId: entryId)
-                self.renderComments()
-                self.scheduleCommentDeleteKick()
-            }
-            // 迁移还在途：完成回调里凭 undoRequested 恢复。
-        }
-        BearyCommentMigration.migrateNote(legacy, entryId: entryId, accountId: accountId) { [weak self] success in
-            guard let self = self else { return }
-            let uuid = BearyProfileAssetsStore.legacyCommentUUID(
-                accountId: accountId, serverNoteId: legacy.id)
-            guard success,
-                  let migrated = BearyProfileAssetsStore.set(accountId: accountId)
-                    .comments.first(where: { $0.uuid == uuid }) else {
-                if !self.legacyComments.contains(where: { $0.id == legacy.id }) {
-                    self.legacyComments.append(legacy)
-                    self.renderComments()
-                }
-                if !undoRequested {
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-                }
-                return
-            }
-            if undoRequested {
-                // 撤销已点：迁入的活记录直接保留显示，不写墓碑；
-                // 迁移前已是墓碑时按旧行原文恢复（图不恢复）。
-                if migrated.deleted {
-                    BearyProfileAssetsStore.restoreComment(
-                        BearyCommentSyncRecord(
-                            uuid: uuid, entryId: entryId, content: legacy.content,
-                            imageHash: nil, createdAt: Int64(legacy.createdAt),
-                            deleted: false),
-                        accountId: accountId)
-                }
-                self.reloadLocalComments(entryId: entryId)
-                self.renderComments()
-                self.scheduleCommentDeleteKick()
-                return
-            }
-            migratedRecord = migrated
-            if !migrated.deleted {
-                BearyProfileAssetsStore.removeComment(
-                    uuid: uuid, entryId: entryId, accountId: accountId)
-            }
-            self.reloadLocalComments(entryId: entryId)
-            self.renderComments()
-            self.scheduleCommentDeleteKick()
-        }
     }
 
     /// polish-p2-16：新评论落行后滚到底，最后一行露在回复条上方；

@@ -11,7 +11,7 @@ shared = (r / 'BearySearchSnippet.swift').read_text()
 assert 'setBoxBusy(true)' not in search
 assert 'BearyIconMotion.startSpin(on: boxRingView' not in search
 assert 'searchMine(query: trimmed, accountId: ticket.owner.accountId ?? SessionManager.localAccountId,' in search
-assert 'authEpoch: ticket.owner.authEpoch, generation: generation)' in search
+assert 'authEpoch: ticket.owner.authEpoch, generation: generation, onCatchUp: catchUp)' in search
 assert 'searchPresentationIntent.finish(ticket, owner: owner, sequence: self.searchSeq,' in search
 assert 'indexGeneration: BearyMineSearchIndex.shared.currentSearchGeneration()' in search
 assert 'searchPresentationIntent.begin(' in box

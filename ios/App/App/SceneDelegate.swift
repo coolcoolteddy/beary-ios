@@ -18,6 +18,96 @@ private func bearyUserInterfaceStyle(forThemeMode mode: String) -> UIUserInterfa
 class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCenterDelegate {
     var window: UIWindow?
 
+    // CK account changes invalidate process-wide sync state, not a specific
+    // window. Lazy static registration remains alive across scene reconnects.
+    private static let iCloudAccountChangedObserver = NotificationCenter.default.addObserver(
+        forName: Notification.Name.CKAccountChanged, object: nil, queue: .main) { _ in
+        BearySyncRouter.invalidateICloudRuns()
+        BearySyncRouter.dropAllICloudTransports()
+        BearyEntrySync.shared.kickForCurrentUser()
+    }
+
+    // The app supports one scene. A replacement connection may begin before
+    // UIKit disconnects its predecessor; only the newest connection owns routes.
+    // All access is on the main scene/notification lane.
+    private static var currentSceneConnection: UUID?
+    private var sceneConnection: UUID?
+    private weak var observedScene: UIScene?
+    private var sceneObservationGeneration: UInt64 = 0
+    private var sceneNotificationTokens: [NSObjectProtocol] = []
+    private var quickWriteDarwinToken: UUID?
+    private var captureDarwinToken: UUID?
+
+    private func isCurrentSceneObservation(_ generation: UInt64) -> Bool {
+        guard let connection = sceneConnection else { return false }
+        return observedScene != nil && sceneObservationGeneration == generation &&
+            Self.currentSceneConnection == connection
+    }
+
+    private static func releaseSceneConnection(_ connection: UUID) {
+        if currentSceneConnection == connection { currentSceneConnection = nil }
+    }
+
+    private func mayConsumeSceneRequest(coldStart: Bool) -> Bool {
+        guard isCurrentSceneObservation(sceneObservationGeneration) else { return false }
+        return coldStart || (observedScene?.activationState == .foregroundActive &&
+            UIApplication.shared.applicationState == .active)
+    }
+
+    private func removeSceneObservers() {
+        if let connection = sceneConnection { Self.releaseSceneConnection(connection) }
+        sceneConnection = nil
+        sceneObservationGeneration &+= 1
+        observedScene = nil
+        sceneNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        sceneNotificationTokens.removeAll()
+        if let token = quickWriteDarwinToken { BearyQuickWriteRequest.stopObservingDarwin(token: token) }
+        if let token = captureDarwinToken { BearyCaptureRequest.stopObservingDarwin(token: token) }
+        quickWriteDarwinToken = nil
+        captureDarwinToken = nil
+    }
+
+    private func beginSceneObservation(_ scene: UIScene) -> UInt64 {
+        removeSceneObservers()
+        observedScene = scene
+        let connection = UUID()
+        sceneConnection = connection
+        Self.currentSceneConnection = connection
+        iCloudGateSheetShowing = false
+        iCloudGateDismissedThisForeground = false
+        iCloudGateRetryScheduled = false
+        return sceneObservationGeneration
+    }
+
+    private func observeSceneNotification(_ name: Notification.Name, generation: UInt64,
+                                          handler: @escaping (SceneDelegate) -> Void) {
+        let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            guard let self, self.isCurrentSceneObservation(generation) else { return }
+            handler(self)
+        }
+        sceneNotificationTokens.append(token)
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        guard observedScene === scene else { return }
+        removeSceneObservers()
+    }
+
+    deinit {
+        // Fallback when an old delegate is released without disconnect.
+        // Token-scoped main cleanup cannot erase a replacement scene's handler.
+        if let connection = sceneConnection {
+            DispatchQueue.main.async { SceneDelegate.releaseSceneConnection(connection) }
+        }
+        sceneNotificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        if let token = quickWriteDarwinToken {
+            DispatchQueue.main.async { BearyQuickWriteRequest.stopObservingDarwin(token: token) }
+        }
+        if let token = captureDarwinToken {
+            DispatchQueue.main.async { BearyCaptureRequest.stopObservingDarwin(token: token) }
+        }
+    }
+
     /// D22 指纹门确认弹窗状态：已弹出／本次前台已划掉（回前台
     /// 再弹）／锁屏等待重试已排。同步在确认前一直停着，弹窗
     /// 只是把选择递到用户面前，不弹也不丢待确认态。
@@ -53,6 +143,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 首屏启动静帧在后台预解码；主线程挂图时优先用已解码像素。
         BearyFirstScreenImagePredecode.start()
         guard let windowScene = scene as? UIWindowScene else { return }
+        let observationGeneration = beginSceneObservation(scene)
 
         window = UIWindow(windowScene: windowScene)
         // 外观手动切换（审计 N3）：建窗时读存档主题应用一次（未存档按 system 跟随系统）。
@@ -74,27 +165,23 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // （现行确认底 sheet，不新设计）；冷启动探针在建窗后才
         // 回包，钩子先挂好不丢检出。
         BearyICloudAccountGate.onGateNeeded = { [weak self] _ in
-            self?.presentICloudGateIfNeeded()
+            guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
+            self.presentICloudGateIfNeeded()
         }
         // Apple ID 在系统设置里换掉即停引擎丢 transport，不等
         // CKSyncEngine 的 accountChange 事件慢慢到；下一轮 kick
         // 重建探针过指纹门，确认前不推不拉（D22）。
-        NotificationCenter.default.addObserver(
-            forName: Notification.Name.CKAccountChanged, object: nil,
-            queue: .main) { _ in
-            BearySyncRouter.invalidateICloudRuns()
-            BearySyncRouter.dropAllICloudTransports()
-            BearyEntrySync.shared.kickForCurrentUser()
-        }
+        _ = Self.iCloudAccountChangedObserver
         // 附属 store 损坏提示（2026-12-20 Li 定）：隔离发生时
         // 弹一次「部分数据读取失败，已保留原文件」；建窗前
         // 已检测到的挂在 pending 里，建窗后补弹。
-        NotificationCenter.default.addObserver(forName: BearyAuxStoreGuard.corruptNoticeName, object: nil, queue: .main) { [weak self] _ in
-            guard let self = self, let window = self.window,
+        observeSceneNotification(BearyAuxStoreGuard.corruptNoticeName, generation: observationGeneration) { owner in
+            guard let window = owner.window,
                   BearyAuxStoreGuard.consumePendingNotice() else { return }
             BearyToast.show(in: window, message: NSLocalizedString("store.corrupt_kept_original", comment: ""))
         }
-        if BearyAuxStoreGuard.consumePendingNotice(), let window = window {
+        if isCurrentSceneObservation(observationGeneration), let window = window,
+           BearyAuxStoreGuard.consumePendingNotice() {
             BearyToast.show(in: window, message: NSLocalizedString("store.corrupt_kept_original", comment: ""))
         }
         // 截图测试种子（仅 -BearyScreenshotPage 启动参数在位时生效）：
@@ -135,7 +222,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 冷启动生物识别锁（2026-10-31）：开关开着时在建窗后立即挂窗口级锁屏，
         // 同 runloop 内盖住首帧内容；解锁后补跑被推迟的 veil 起播（见容器）。
         if let chrome = window?.rootViewController as? BearyChromeViewController, let window = window {
-            BearyAppLockManager.shared.onUnlocked = { [weak chrome] in
+            BearyAppLockManager.shared.onUnlocked = { [weak self, weak chrome] in
+                guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
                 chrome?.startDeferredLaunchVeil()
                 chrome?.flushPendingDeepLink()
                 chrome?.flushPendingOpenedFile()
@@ -145,28 +233,29 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             // 按当前 root 解析（语言切换换根后旧容器已释放，
             // 捕获旧 chrome 会让新容器的排队落点永远等不到补跑）。
             BearyAppLockManager.shared.onEveryUnlock = { [weak self] in
-                let chrome = self?.window?.rootViewController as? BearyChromeViewController
+                guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
+                let chrome = self.window?.rootViewController as? BearyChromeViewController
                 chrome?.flushPendingDeepLink()
                 chrome?.flushPendingOpenedFile()
                 // 标记若在锁定时才写下、回前台消费已错过，解锁时补消费
                 //（此时已解锁，落点直开编辑器；无标记时为空操作）。
-                self?.consumeQuickWriteRequest()
-                self?.consumeCaptureRequest()
+                self.consumeQuickWriteRequest()
+                self.consumeCaptureRequest()
                 // 解锁后排空捕捉队列：锁着时分享进来的件此时建篇，
                 // 角标与小组件随排空广播刷新。
-                self?.drainCaptureQueue()
+                self.drainCaptureQueue()
             }
             BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
         // 简体中文后重开也要生效）；语言切档发广播后重建根界面，使走
         // Bundle 的文案刷新。不重跑冷启动锁与 deep link（锁只冷启动一次，
-        // deep link 只认启动意图）；旧根的通知订阅随旧根释放而失效
-        // （block 订阅捕 weak self，iOS 9 起 selector 订阅自动注销）。
+        // deep link 只认启动意图）；旧根的通知订阅随旧根释放而失效。
+        // 场景自身 block 订阅由本连接代次与 token 明确管理。
         // 文案走 Localizable.xcstrings＋Bundle 覆盖，重建根界面刷新。
         BearyAppLanguage.installBundleOverrideIfNeeded()
-        NotificationCenter.default.addObserver(forName: BearyAppLanguage.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
-            guard let self = self, let window = self.window else { return }
+        observeSceneNotification(BearyAppLanguage.didChangeNotification, generation: observationGeneration) { owner in
+            guard let window = owner.window else { return }
             // Y6：换根会同步释放正在编辑的编辑器——先冲刷待保存草稿（400ms
             // 防抖窗口内的输入否则会丢），再换根。写盘已入队
             // BearyDraftStore.ioQueue，调完即可换根，不必等回调。
@@ -218,38 +307,41 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 _ = handleQuickWriteShortcut(shortcutItem)
             }
             // 控制中心／快捷指令冷启动：消费意图留下的请求标记。
-            consumeQuickWriteRequest()
-            consumeCaptureRequest()
-            drainCaptureQueue()
+            consumeQuickWriteRequest(coldStart: true)
+            consumeCaptureRequest(coldStart: true)
+            drainCaptureQueue(coldStart: true)
         }
         // 意图在 App 进程内运行时（快捷指令／Siri）即时消费标记；
         // 扩展进程（控制中心）靠 sceneDidBecomeActive 消费兜底。
-        NotificationCenter.default.addObserver(forName: BearyQuickWriteRequest.didMarkNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.consumeQuickWriteRequest()
+        observeSceneNotification(BearyQuickWriteRequest.didMarkNotification, generation: observationGeneration) { owner in
+            owner.consumeQuickWriteRequest()
         }
         // R2 G-22：扩展进程（控制中心）标记经 Darwin 通知即时唤醒消费，
         // 回前台 + 1.5s 延迟保留作兜底。后台收到不消费（呈现不了
         // 编辑器、标记会被清掉），留给 sceneDidBecomeActive 兜底。
-        BearyQuickWriteRequest.startObservingDarwin { [weak self] in
-            guard UIApplication.shared.applicationState == .active else { return }
-            self?.consumeQuickWriteRequest()
+        quickWriteDarwinToken = BearyQuickWriteRequest.startObservingDarwin { [weak self] in
+            guard let self, self.isCurrentSceneObservation(observationGeneration),
+                  UIApplication.shared.applicationState == .active else { return }
+            self.consumeQuickWriteRequest()
         }
         // 捕捉意图（语音／照片／预填）同口径：同进程广播即时
         // 消费，扩展进程靠 Darwin 唤醒＋回前台兜底。
-        NotificationCenter.default.addObserver(forName: BearyCaptureRequest.didMarkNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.consumeCaptureRequest()
+        observeSceneNotification(BearyCaptureRequest.didMarkNotification, generation: observationGeneration) { owner in
+            owner.consumeCaptureRequest()
         }
-        BearyCaptureRequest.startObservingDarwin { [weak self] in
-            guard UIApplication.shared.applicationState == .active else { return }
-            self?.consumeCaptureRequest()
+        captureDarwinToken = BearyCaptureRequest.startObservingDarwin { [weak self] in
+            guard let self, self.isCurrentSceneObservation(observationGeneration),
+                  UIApplication.shared.applicationState == .active else { return }
+            self.consumeCaptureRequest()
         }
     }
 
     /// 消费 AppIntent 留下的快速记录标记，走既有深链落点
     /// （App 锁未解时 openRouteWhenReady 排队等解锁，不绕锁）。
-    private func consumeQuickWriteRequest() {
+    private func consumeQuickWriteRequest(coldStart: Bool = false) {
         // 先确认落点可达再消费标记，免得 root 未就绪时标记被清掉丢落点。
-        guard let chrome = window?.rootViewController as? BearyChromeViewController,
+        guard mayConsumeSceneRequest(coldStart: coldStart),
+              let chrome = window?.rootViewController as? BearyChromeViewController,
               let url = URL(string: "beary://editor"),
               BearyQuickWriteRequest.consumeIfFresh() else { return }
         _ = chrome.handleDeepLink(url: url)
@@ -285,8 +377,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     /// 消费捕捉意图标记，走深链落点（锁未解时排队等解锁）。
-    private func consumeCaptureRequest() {
-        guard let chrome = window?.rootViewController as? BearyChromeViewController,
+    private func consumeCaptureRequest(coldStart: Bool = false) {
+        guard mayConsumeSceneRequest(coldStart: coldStart),
+              let chrome = window?.rootViewController as? BearyChromeViewController,
               let mode = BearyCaptureRequest.consumeIfFresh() else { return }
         let urlString = "beary://capture/\(mode.rawValue)"
         guard let url = URL(string: urlString) else { return }
@@ -297,8 +390,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     /// （分享扩展官方不能打开宿主 App，下次打开自动进编辑器是
     /// 审核最稳落点）。锁未解不排，解锁钩子补跑；已有编辑器
     /// 在栈时只排空建草稿，不打断正在写的内容。
-    private func drainCaptureQueue() {
-        guard !BearyAppLockManager.shared.isLocked else { return }
+    private func drainCaptureQueue(coldStart: Bool = false) {
+        guard mayConsumeSceneRequest(coldStart: coldStart),
+              !BearyAppLockManager.shared.isLocked else { return }
         guard BearyCaptureQueue.pendingCount() > 0 else { return }
         guard let chrome = window?.rootViewController as? BearyChromeViewController,
               !chrome.isComposerPresented(),
@@ -331,6 +425,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
+        guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
         BearyAppLog.event("app foreground")
         // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
         // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
@@ -345,9 +440,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 分享／快捷指令攒下的捕捉件回前台排空进草稿箱；App 锁
         // 未解时不排（建草稿不露内容，草稿数等解锁后一起走）。
         drainCaptureQueue()
+        let observationGeneration = sceneObservationGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.consumeQuickWriteRequest()
-            self?.consumeCaptureRequest()
+            guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
+            self.consumeQuickWriteRequest()
+            self.consumeCaptureRequest()
         }
         // 圣诞帽：节日期间图标自动戴帽、过后自动摘（只在需切换时调）。
         BearyChristmasHat.applyIconIfNeeded()
@@ -495,6 +592,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
+        guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
         // 本地通知：回前台按最新本地数据 + 开关重算待发送（5 分钟内只刷一次）。
         BearyLocalNotifications.shared.refreshAll()
         // 图标角标：消息页已删，无未读来源，回前台清零。
@@ -545,7 +643,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     /// 重试（0.5 秒一探，待确认解除即停），划掉的回前台再弹。
     /// 确认前 iCloud 同步一直停着（指纹门），不弹不等于放行。
     func presentICloudGateIfNeeded() {
-        guard let reason = BearyICloudAccountGate.pendingReason,
+        guard isCurrentSceneObservation(sceneObservationGeneration),
+              let reason = BearyICloudAccountGate.pendingReason,
               BearyCloudKitSync.isEnabled,
               !iCloudGateSheetShowing,
               !iCloudGateDismissedThisForeground,
@@ -555,9 +654,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         guard !BearyAppLockManager.shared.isLocked else {
             guard !iCloudGateRetryScheduled else { return }
             iCloudGateRetryScheduled = true
+            let generation = sceneObservationGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                self?.iCloudGateRetryScheduled = false
-                self?.presentICloudGateIfNeeded()
+                guard let self, self.isCurrentSceneObservation(generation) else { return }
+                self.iCloudGateRetryScheduled = false
+                self.presentICloudGateIfNeeded()
             }
             return
         }

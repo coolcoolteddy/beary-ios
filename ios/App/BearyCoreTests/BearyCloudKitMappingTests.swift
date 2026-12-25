@@ -180,6 +180,49 @@ final class BearyCloudKitMappingTests: XCTestCase {
         XCTAssertEqual(back.deleted, 0)
     }
 
+    func testTemplateRecordAdmissionRejectsMissingAndInconsistentMarkers() throws {
+        let template = BearyDiaryTemplate(id: "tpl-bad", name: "Morning", body: "Today",
+                                          createdAt: 100, updatedAt: 200)
+        let sync = try XCTUnwrap(BearyTemplateSync.record(for: template))
+        let missing = BearyCloudKitRecord.record(forTemplateRecord: sync)
+        missing["deleted"] = nil
+        XCTAssertNil(BearyCloudKitRecord.templateRecord(from: missing))
+        let fractional = BearyCloudKitRecord.record(forTemplateRecord: sync)
+        fractional["deleted"] = NSNumber(value: 0.5)
+        XCTAssertNil(BearyCloudKitRecord.templateRecord(from: fractional))
+        let mismatched = BearyCloudKitRecord.record(forTemplateRecord: sync)
+        mismatched["updatedAt"] = NSNumber(value: sync.updatedAt + 1)
+        XCTAssertNil(BearyCloudKitRecord.templateRecord(from: mismatched))
+        let wrongId = BearyCloudKitRecord.record(forTemplateRecord: sync)
+        wrongId["templateId"] = "other" as CKRecordValue
+        XCTAssertNil(BearyCloudKitRecord.templateRecord(from: wrongId))
+        let forged = BearyCloudKitRecord.record(forTemplateRecord: sync)
+        forged["deleted"] = NSNumber(value: 1)
+        XCTAssertNil(BearyCloudKitRecord.templateRecord(from: forged))
+    }
+
+    func testQuarantinedTemplateReturnsValidSubsetButNeverCompleteLeg() throws {
+        let accountId = 987123456
+        BearySyncDecodeQuarantine.purge(accountId: accountId)
+        defer { BearySyncDecodeQuarantine.purge(accountId: accountId) }
+        let good = try XCTUnwrap(BearyTemplateSync.record(for:
+            .init(id: "synthetic-good", name: "Morning", body: "Today", createdAt: 1, updatedAt: 2)))
+        let bad = try XCTUnwrap(BearyTemplateSync.record(for:
+            .init(id: "synthetic-bad", name: "Evening", body: "Tonight", createdAt: 1, updatedAt: 2)))
+        let goodRecord = BearyCloudKitRecord.record(forTemplateRecord: good)
+        let badRecord = BearyCloudKitRecord.record(forTemplateRecord: bad)
+        badRecord["updatedAt"] = NSNumber(value: bad.updatedAt + 1)
+        for _ in 0..<BearySyncDecodeQuarantine.failureThreshold {
+            XCTAssertThrowsError(try BearyCloudKitSync.validatedTemplates(records: [goodRecord, badRecord], accountId: accountId))
+        }
+        let partial = try BearyCloudKitSync.validatedTemplates(records: [goodRecord, badRecord], accountId: accountId)
+        XCTAssertFalse(partial.isComplete)
+        XCTAssertEqual(partial.records, [good])
+        let healthy = try BearyCloudKitSync.validatedTemplates(records: [goodRecord], accountId: accountId)
+        XCTAssertTrue(healthy.isComplete)
+        XCTAssertEqual(healthy.records, [good])
+    }
+
     func testEntryWithoutFaceLockedOmitsFaceLockedFields() {
         let entry = makeEntry(["id": "entry-plain", "content": "Body", "createdAt": 1735689600000])
         guard let record = BearyCloudKitRecord.record(for: entry) else {
