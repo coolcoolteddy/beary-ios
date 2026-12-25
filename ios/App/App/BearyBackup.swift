@@ -14,74 +14,16 @@ import Foundation
 
 enum BearyBackup {
 
-    struct MediaRef: Codable, Equatable {
-        /// 原媒体 key（内容哈希或旧服务端 key）。
-        var key: String
-        /// 包内相对路径 media/<n>。
-        var path: String
-    }
-
-    struct AttachmentRef: Codable, Equatable {
-        var entryId: String
-        var item: BearyDiaryAttachment
-        var path: String
-    }
-
-    struct VoiceRef: Codable, Equatable {
-        var entryId: String
-        var fileExtension: String
-        var path: String
-    }
-
-    /// 草稿本地文件（图片／实况／原图／视频／封面／草稿附件／
-    /// 草稿语音）：kind 决定恢复落点目录，name 是原文件名。
-    struct DraftFileRef: Codable, Equatable {
-        var kind: String
-        var name: String
-        var path: String
-    }
-
-    /// 转录 sidecar（分段文本／幂等键／失败码／来源指纹）：
-    /// key 为篇 id 或草稿 voiceId，path 为包内相对路径。
-    /// 主文本另有 Entry／草稿镜像兜底，sidecar 保的是断点
-    /// 续跑与不重复扣配额的状态（R3 15-02）。
-    struct TranscriptSidecarRef: Codable, Equatable {
-        var key: String
-        var path: String
-    }
-
-    struct AttachmentTombstone: Codable, Equatable {
-        var entryId: String
-        var item: BearyDiaryAttachment
-    }
-
-    struct SettingEntry: Codable, Equatable {
-        var key: String
-        var value: String
-    }
-
-    /// data.json 全文。Entry／TrashItem 走 snake_case 口径
-    /// （BearyJSON），其余集合与各自落盘口径往返一致。
-    struct Payload: Codable {
-        var diaries: [Entry] = []
-        var collections: BearyExportCollections.Payload = .init()
-        var drafts: [BearyDraft] = []
-        var trash: [TrashItem] = []
-        var templates: [BearyDiaryTemplate] = []
-        var settings: [SettingEntry] = []
-        var media: [MediaRef] = []
-        var attachments: [AttachmentRef] = []
-        var voice: [VoiceRef] = []
-        var draftFiles: [DraftFileRef] = []
-        var attachmentTombstones: [AttachmentTombstone] = []
-        /// 头像记录（hash＋LWW 时间戳）：字节随 media 段按 hash
-        /// 进包，恢复按 LWW 合并，不盖更新的头像。可选同上。
-        var avatar: BearyAvatarSyncRecord? = nil
-        /// 转录 sidecar 引用：可选字段，旧包无此键解为 nil
-        /// （恢复走镜像播种，主文本不丢）；旧版读新包忽略
-        /// 未知键，格式版本不升。
-        var transcriptSidecars: [TranscriptSidecarRef]? = nil
-    }
+    // v1 DTOs live in the shared, model-only backup package so the exact
+    // streaming export and legacy Codable decoder are independently testable.
+    typealias MediaRef = BearyBackupPackage.MediaRef
+    typealias AttachmentRef = BearyBackupPackage.AttachmentRef
+    typealias VoiceRef = BearyBackupPackage.VoiceRef
+    typealias DraftFileRef = BearyBackupPackage.DraftFileRef
+    typealias TranscriptSidecarRef = BearyBackupPackage.TranscriptSidecarRef
+    typealias AttachmentTombstone = BearyBackupPackage.AttachmentTombstone
+    typealias SettingEntry = BearyBackupPackage.SettingEntry
+    typealias Payload = BearyBackupPackage.Payload
 
     struct ExportReport {
         var zipURL: URL
@@ -163,7 +105,8 @@ enum BearyBackup {
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
             do {
                 try FileManager.default.createDirectory(
-                    at: stagingDir, withIntermediateDirectories: true)
+                    at: stagingDir, withIntermediateDirectories: false,
+                    attributes: [.posixPermissions: 0o700])
             } catch {
                 completion(.failure(ExportError.buildFailed))
                 return
@@ -593,28 +536,21 @@ enum BearyBackup {
         private func finish() -> Result<ExportReport, Error> {
             // 媒体引用按 key 排序，包内容稳定可比对。
             payload.media.sort { $0.key < $1.key }
-            let encoder = JSONEncoder()
-            encoder.keyEncodingStrategy = .convertToSnakeCase
-            encoder.outputFormatting = [.sortedKeys]
-            guard let dataJSON = try? encoder.encode(payload) else {
+            // Stage the v1 metadata as bounded records, not a single Data that
+            // would remain resident throughout media hashing and ZIP writing.
+            let metadataURL = stagingDir.appendingPathComponent("metadata-" + UUID().uuidString + ".json")
+            let metadata: BearyBackupPackage.VerifiedMetadata
+            do {
+                metadata = try BearyBackupPackage.writeMetadataFile(payload, to: metadataURL)
+            } catch {
                 cleanup()
+                let failure = error as NSError
+                if (failure.domain == NSCocoaErrorDomain && failure.code == NSFileWriteOutOfSpaceError)
+                    || (failure.domain == NSPOSIXErrorDomain && failure.code == Int(POSIXErrorCode.ENOSPC.rawValue)) {
+                    return .failure(ExportError.diskFull)
+                }
                 return .failure(ExportError.buildFailed)
             }
-            var records: [BearyBackupPackage.FileRecord] = [
-                BearyBackupPackage.FileRecord(
-                    path: BearyBackupPackage.dataFileName,
-                    bytes: Int64(dataJSON.count),
-                    sha256: BearyBackupPackage.sha256(data: dataJSON)),
-            ]
-            for staged in stagedFiles {
-                guard let measured = BearyBackupPackage.sha256(fileURL: staged.source) else {
-                    cleanup()
-                    return .failure(ExportError.buildFailed)
-                }
-                records.append(BearyBackupPackage.FileRecord(
-                    path: staged.name, bytes: measured.bytes, sha256: measured.hex))
-            }
-            records.sort { $0.path < $1.path }
             let counts = BearyBackupPackage.Counts(
                 diaries: payload.diaries.count,
                 mediaFiles: payload.media.count,
@@ -627,6 +563,19 @@ enum BearyBackup {
                 templates: payload.templates.count,
                 settings: payload.settings.count,
                 attachments: payload.attachments.count)
+            // Finish is terminal; no other stage needs the in-memory records
+            // after metadata and counts have been captured.
+            payload = Payload()
+            var records: [BearyBackupPackage.FileRecord] = [metadata.record]
+            for staged in stagedFiles {
+                guard let measured = BearyBackupPackage.sha256(fileURL: staged.source) else {
+                    cleanup()
+                    return .failure(ExportError.buildFailed)
+                }
+                records.append(BearyBackupPackage.FileRecord(
+                    path: staged.name, bytes: measured.bytes, sha256: measured.hex))
+            }
+            records.sort { $0.path < $1.path }
             let manifest = BearyBackupPackage.Manifest(
                 format: BearyBackupPackage.formatName,
                 formatVersion: BearyBackupPackage.formatVersion,
@@ -642,7 +591,7 @@ enum BearyBackup {
             }
             var zipFiles: [(name: String, source: BearyBackupPackage.ZipSource)] = [
                 (name: BearyBackupPackage.manifestFileName, source: .data(manifestJSON)),
-                (name: BearyBackupPackage.dataFileName, source: .data(dataJSON)),
+                (name: BearyBackupPackage.dataFileName, source: .verifiedMetadata(metadata)),
             ]
             for staged in stagedFiles {
                 zipFiles.append((name: staged.name, source: .file(staged.source)))

@@ -15,6 +15,109 @@ enum BearyBackupPackage {
     static let manifestFileName = "manifest.json"
     static let dataFileName = "data.json"
 
+    struct MediaRef: Codable, Equatable {
+        /// 原媒体 key（内容哈希或旧服务端 key）。
+        var key: String
+        /// 包内相对路径 media/<n>。
+        var path: String
+    }
+
+    struct AttachmentRef: Codable, Equatable {
+        var entryId: String
+        var item: BearyDiaryAttachment
+        var path: String
+    }
+
+    struct VoiceRef: Codable, Equatable {
+        var entryId: String
+        var fileExtension: String
+        var path: String
+    }
+
+    /// 草稿本地文件（图片／实况／原图／视频／封面／草稿附件／
+    /// 草稿语音）：kind 决定恢复落点目录，name 是原文件名。
+    struct DraftFileRef: Codable, Equatable {
+        var kind: String
+        var name: String
+        var path: String
+    }
+
+    /// 转录 sidecar（分段文本／幂等键／失败码／来源指纹）：
+    /// key 为篇 id 或草稿 voiceId，path 为包内相对路径。
+    /// 主文本另有 Entry／草稿镜像兜底，sidecar 保的是断点
+    /// 续跑与不重复扣配额的状态（R3 15-02）。
+    struct TranscriptSidecarRef: Codable, Equatable {
+        var key: String
+        var path: String
+    }
+
+    struct AttachmentTombstone: Codable, Equatable {
+        var entryId: String
+        var item: BearyDiaryAttachment
+    }
+
+    struct SettingEntry: Codable, Equatable {
+        var key: String
+        var value: String
+    }
+
+    /// data.json 全文。Entry／TrashItem 走 snake_case 口径
+    /// （BearyJSON），其余集合与各自落盘口径往返一致。
+    struct Payload: Codable {
+        var diaries: [Entry] = []
+        var collections: BearyExportCollections.Payload = .init()
+        var drafts: [BearyDraft] = []
+        var trash: [TrashItem] = []
+        var templates: [BearyDiaryTemplate] = []
+        var settings: [SettingEntry] = []
+        var media: [MediaRef] = []
+        var attachments: [AttachmentRef] = []
+        var voice: [VoiceRef] = []
+        var draftFiles: [DraftFileRef] = []
+        var attachmentTombstones: [AttachmentTombstone] = []
+        /// 头像记录（hash＋LWW 时间戳）：字节随 media 段按 hash
+        /// 进包，恢复按 LWW 合并，不盖更新的头像。可选同上。
+        var avatar: BearyAvatarSyncRecord? = nil
+        /// 转录 sidecar 引用：可选字段，旧包无此键解为 nil
+        /// （恢复走镜像播种，主文本不丢）；旧版读新包忽略
+        /// 未知键，格式版本不升。
+        var transcriptSidecars: [TranscriptSidecarRef]? = nil
+
+        private enum CodingKeys: String, CodingKey, CaseIterable {
+            case diaries, collections, drafts, trash, templates, settings, media
+            case attachments, voice, draftFiles, attachmentTombstones, avatar, transcriptSidecars
+        }
+
+        /// The stream uses the same exhaustive key list as synthesized v1
+        /// Codable. Only nil optional top-level values are omitted.
+        func writeMetadata(to writer: MetadataJSONWriter) throws {
+            let keys = CodingKeys.allCases.filter { key in
+                switch key {
+                case .avatar: return avatar != nil
+                case .transcriptSidecars: return transcriptSidecars != nil
+                default: return true
+                }
+            }
+            try writer.object(keys: keys) { key in
+                switch key {
+                case .diaries: try writer.array(diaries)
+                case .collections: try collections.writeBackupMetadata(to: writer)
+                case .drafts: try writer.array(drafts)
+                case .trash: try writer.array(trash)
+                case .templates: try writer.array(templates)
+                case .settings: try writer.array(settings)
+                case .media: try writer.array(media)
+                case .attachments: try writer.array(attachments)
+                case .voice: try writer.array(voice)
+                case .draftFiles: try writer.array(draftFiles)
+                case .attachmentTombstones: try writer.array(attachmentTombstones)
+                case .avatar: try writer.value(avatar)
+                case .transcriptSidecars: try writer.array(transcriptSidecars ?? [])
+                }
+            }
+        }
+    }
+
     /// Backup originals may have arbitrary filenames, including a prefix
     /// also used by an export downloader. Ownership comes only from the
     /// per-operation UUID staging directory, never from a filename prefix.
@@ -467,6 +570,7 @@ enum BearyBackupPackage {
     enum ZipSource {
         case data(Data)
         case file(URL)
+        case verifiedMetadata(VerifiedMetadata)
     }
 
     /// Injectable file operations for synthetic I/O fault fixtures only.
@@ -478,7 +582,286 @@ enum BearyBackupPackage {
         var closeOutput: (FileHandle) throws -> Void = { try $0.close() }
     }
 
-    private struct ZipFingerprint: Equatable {
+    enum MetadataStreamError: Error {
+        case capacityExceeded
+        case cancelled
+        case invalidKey
+        case verificationFailed
+    }
+
+    /// A bounded JSON sink for the v1 DTO's explicit CodingKeys. JSONEncoder
+    /// still owns scalar/nested record encoding (including date, Data, escape
+    /// and snake-case strategy). Only array/dictionary framing is streamed.
+    final class MetadataJSONWriter {
+        private struct DynamicKey: CodingKey {
+            let stringValue: String
+            let intValue: Int? = nil
+            init?(stringValue: String) { self.stringValue = stringValue }
+            init?(intValue: Int) { return nil }
+        }
+
+        private struct KeyProbe: Encodable {
+            let name: String
+            func encode(to encoder: Encoder) throws {
+                guard let key = DynamicKey(stringValue: name) else { throw MetadataStreamError.invalidKey }
+                var object = encoder.container(keyedBy: DynamicKey.self)
+                try object.encode(0, forKey: key)
+            }
+        }
+
+        private let encoder: JSONEncoder = {
+            let encoder = JSONEncoder()
+            encoder.keyEncodingStrategy = .convertToSnakeCase
+            encoder.outputFormatting = [.sortedKeys]
+            return encoder
+        }()
+        private let handle: FileHandle
+        private let io: ZipIO
+        private let limit: Int
+        private let isCancelled: () -> Bool
+        private static let writeBufferLimit = 64 * 1024
+        private var pendingBytes = Data()
+        private var bytes = 0
+        private var hasher = SHA256()
+
+        fileprivate init(handle: FileHandle, io: ZipIO, limit: Int, isCancelled: @escaping () -> Bool) {
+            self.handle = handle
+            self.io = io
+            self.limit = limit
+            self.isCancelled = isCancelled
+        }
+
+        fileprivate func checkCancellation() throws {
+            if isCancelled() { throw MetadataStreamError.cancelled }
+        }
+
+        fileprivate func flush() throws {
+            try checkCancellation()
+            guard !pendingBytes.isEmpty else { return }
+            try io.write(handle, pendingBytes)
+            pendingBytes.removeAll(keepingCapacity: true)
+        }
+
+        private func append(_ data: Data) throws {
+            try checkCancellation()
+            guard data.count <= limit - bytes else { throw MetadataStreamError.capacityExceeded }
+            // Coalesce punctuation/small records to avoid a syscall per
+            // field. A large record writes directly without copying into
+            // the bounded buffer.
+            let bufferLimit = Self.writeBufferLimit
+            if data.count >= bufferLimit {
+                try flush()
+                try io.write(handle, data)
+            } else {
+                if pendingBytes.count > bufferLimit - data.count { try flush() }
+                pendingBytes.append(data)
+            }
+            hasher.update(data: data)
+            bytes += data.count
+        }
+
+        private func punctuation(_ text: String) throws { try append(Data(text.utf8)) }
+
+        func value<T: Encodable>(_ value: T) throws {
+            try checkCancellation()
+            try autoreleasepool {
+                try append(encoder.encode(value))
+            }
+        }
+
+        func array<T: Encodable>(_ values: [T]) throws {
+            try punctuation("[")
+            for (index, item) in values.enumerated() {
+                if index != 0 { try punctuation(",") }
+                try value(item)
+            }
+            try punctuation("]")
+        }
+
+        /// Codable dictionaries use their literal String keys, not property
+        /// key conversion. Encode each key as a JSON string and each value
+        /// separately, retaining stable ordering without a full base64 map Data.
+        func stringDictionary(_ dictionary: [String: String]) throws {
+            try punctuation("{")
+            for (index, key) in dictionary.keys.sorted().enumerated() {
+                if index != 0 { try punctuation(",") }
+                try value(key)
+                try punctuation(":")
+                guard let item = dictionary[key] else { throw MetadataStreamError.invalidKey }
+                try value(item)
+            }
+            try punctuation("}")
+        }
+
+        /// Ask the very same JSONEncoder for the wire spelling of each
+        /// CodingKey via a tiny actual keyed object, rather than implementing
+        /// an independent camel-to-snake-case rule.
+        func object<Key: CodingKey>(keys: [Key], field: (Key) throws -> Void) throws {
+            var wireNames: [(Key, String)] = []
+            var seen = Set<String>()
+            for key in keys {
+                try checkCancellation()
+                let probe = try encoder.encode(KeyProbe(name: key.stringValue))
+                guard let object = try JSONSerialization.jsonObject(with: probe) as? [String: Any],
+                      object.count == 1, let name = object.keys.first,
+                      seen.insert(name).inserted else { throw MetadataStreamError.invalidKey }
+                wireNames.append((key, name))
+            }
+            wireNames.sort { $0.1 < $1.1 }
+            try punctuation("{")
+            for (index, pair) in wireNames.enumerated() {
+                if index != 0 { try punctuation(",") }
+                try value(pair.1)
+                try punctuation(":")
+                try field(pair.0)
+            }
+            try punctuation("}")
+        }
+
+        fileprivate func expectedRecord() -> FileRecord {
+            FileRecord(path: BearyBackupPackage.dataFileName, bytes: Int64(bytes),
+                       sha256: hasher.finalize().map { String(format: "%02x", $0) }.joined())
+        }
+    }
+
+    /// The read-only descriptor refers to the same unlinked inode from
+    /// encoding through ZIP. The immutable record never follows a path.
+    final class VerifiedMetadata {
+        let record: FileRecord
+        fileprivate let reader: FileHandle
+
+        fileprivate init(record: FileRecord, reader: FileHandle) {
+            self.record = record
+            self.reader = reader
+        }
+
+        deinit { try? reader.close() }
+
+        fileprivate func stream(io: ZipIO,
+                                consume: (Data) -> Bool = { _ in true }) -> ZipFingerprint? {
+            let duplicate = Darwin.dup(reader.fileDescriptor)
+            guard duplicate >= 0 else { return nil }
+            let input = FileHandle(fileDescriptor: duplicate, closeOnDealloc: true)
+            guard let actual = BearyBackupPackage.streamZipInput(input, io: io,
+                    maximumBytes: UInt64(record.bytes), rewind: true, consume: consume),
+                  actual.size == UInt64(record.bytes),
+                  actual.digest.map({ String(format: "%02x", $0) }).joined() == record.sha256 else {
+                return nil
+            }
+            return actual
+        }
+    }
+
+    /// Only the caller's unique 0700 staging directory is accepted; all
+    /// pathname operations before unlink use a pinned, no-follow directory.
+    /// Once protected, unlink before any private diary bytes are written.
+    /// Even a failing write cannot leave metadata at its former pathname.
+    static func writeMetadataFile(_ payload: Payload, to destination: URL,
+                                  byteLimit: Int = maxDataBytes,
+                                  io: ZipIO = ZipIO(),
+                                  isCancelled: @escaping () -> Bool = { false }) throws -> VerifiedMetadata {
+        guard byteLimit >= 0, byteLimit <= maxDataBytes else { throw MetadataStreamError.capacityExceeded }
+        if isCancelled() { throw MetadataStreamError.cancelled }
+        let directory = destination.deletingLastPathComponent()
+        let name = destination.lastPathComponent
+        let directoryFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard directoryFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(directoryFD) }
+        var directoryInfo = stat()
+        guard Darwin.fstat(directoryFD, &directoryInfo) == 0,
+              directoryInfo.st_mode & mode_t(0o777) == mode_t(0o700),
+              directoryInfo.st_uid == Darwin.geteuid() else {
+            throw MetadataStreamError.verificationFailed
+        }
+        let fd = Darwin.openat(directoryFD, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW,
+                               mode_t(S_IRUSR | S_IWUSR))
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var identity = stat()
+        guard Darwin.fstat(fd, &identity) == 0 else {
+            try? handle.close()
+            throw MetadataStreamError.verificationFailed
+        }
+        func isOwnPath() -> Bool {
+            var current = stat()
+            var parent = stat()
+            return Darwin.lstat(directory.path, &parent) == 0
+                && parent.st_dev == directoryInfo.st_dev && parent.st_ino == directoryInfo.st_ino
+                && Darwin.fstatat(directoryFD, name, &current, AT_SYMLINK_NOFOLLOW) == 0
+                && current.st_dev == identity.st_dev && current.st_ino == identity.st_ino
+                && current.st_nlink == 1
+        }
+        var closed = false
+        var unlinked = false
+        defer {
+            // Before unlink the inode is still pinned. This cleanup is only
+            // within the caller's exclusively created staging directory.
+            if !unlinked, isOwnPath() { _ = Darwin.unlinkat(directoryFD, name, 0) }
+            if !closed { try? handle.close() }
+        }
+        // The app's private temporary directory is outside device backup.
+        // Retain the existing after-first-unlock background protection.
+        guard isOwnPath() else { throw MetadataStreamError.verificationFailed }
+        #if os(iOS)
+        let protection = FileProtectionType.completeUntilFirstUserAuthentication
+        try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: destination.path)
+        let stored = try FileManager.default.attributesOfItem(atPath: destination.path)[.protectionKey]
+        let protectionMatches = (stored as? FileProtectionType)?.rawValue == protection.rawValue
+            || (stored as? String) == protection.rawValue
+        // Simulator accepts setAttributes but never records NSFileProtectionKey,
+        // so a missing class is not a failed write there. A reported class still
+        // has to match. Device read-back stays strict.
+        #if targetEnvironment(simulator)
+        guard protectionMatches || stored == nil else {
+            throw MetadataStreamError.verificationFailed
+        }
+        #else
+        guard protectionMatches else {
+            throw MetadataStreamError.verificationFailed
+        }
+        #endif
+        #endif
+        guard isOwnPath() else { throw MetadataStreamError.verificationFailed }
+        let readerFD = Darwin.openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard readerFD >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let reader = FileHandle(fileDescriptor: readerFD, closeOnDealloc: true)
+        var transferredReader = false
+        defer { if !transferredReader { try? reader.close() } }
+        var readIdentity = stat()
+        guard Darwin.fstat(readerFD, &readIdentity) == 0,
+              readIdentity.st_dev == identity.st_dev, readIdentity.st_ino == identity.st_ino,
+              isOwnPath(), Darwin.unlinkat(directoryFD, name, 0) == 0 else {
+            throw MetadataStreamError.verificationFailed
+        }
+        unlinked = true
+        guard Darwin.fstat(readerFD, &readIdentity) == 0, readIdentity.st_nlink == 0 else {
+            throw MetadataStreamError.verificationFailed
+        }
+        let writer = MetadataJSONWriter(handle: handle, io: io, limit: byteLimit, isCancelled: isCancelled)
+        try payload.writeMetadata(to: writer)
+        try writer.flush()
+        try writer.checkCancellation()
+        let expected = writer.expectedRecord()
+        try io.syncOutput(handle)
+        try io.closeOutput(handle)
+        closed = true
+        try writer.checkCancellation()
+        let duplicate = Darwin.dup(readerFD)
+        guard duplicate >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let verificationReader = FileHandle(fileDescriptor: duplicate, closeOnDealloc: true)
+        guard let actual = streamZipInput(verificationReader, io: io,
+                maximumBytes: UInt64(expected.bytes), rewind: true, consume: { _ in !isCancelled() }),
+              actual.size == UInt64(expected.bytes),
+              actual.digest.map({ String(format: "%02x", $0) }).joined() == expected.sha256 else {
+            try writer.checkCancellation()
+            throw MetadataStreamError.verificationFailed
+        }
+        try writer.checkCancellation()
+        transferredReader = true
+        return VerifiedMetadata(record: expected, reader: reader)
+    }
+
+    fileprivate struct ZipFingerprint: Equatable {
         let crc: UInt32
         let size: UInt64
         let digest: Data
@@ -542,6 +925,12 @@ enum BearyBackupPackage {
                 crc = measured.crc
                 size = measured.size
                 sourceFingerprint = measured
+            case .verifiedMetadata(let metadata):
+                guard file.name == metadata.record.path,
+                      let measured = metadata.stream(io: io) else { return false }
+                crc = measured.crc
+                size = measured.size
+                sourceFingerprint = measured
             }
             guard size <= UInt64(UInt32.max) else { return false }
             var header = Data()
@@ -564,6 +953,10 @@ enum BearyBackupPackage {
             case .file(let fileURL):
                 guard let sourceFingerprint,
                       let copied = streamZipFile(fileURL, io: io, consume: write),
+                      copied == sourceFingerprint else { return false }
+            case .verifiedMetadata(let metadata):
+                guard let sourceFingerprint,
+                      let copied = metadata.stream(io: io, consume: write),
                       copied == sourceFingerprint else { return false }
             }
             central.append((name: nameData, crc: crc, size: UInt32(size), offset: entryOffset))
@@ -650,16 +1043,24 @@ enum BearyBackupPackage {
     ) -> ZipFingerprint? {
         let fd = Darwin.open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard fd >= 0 else { return nil }
+        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        return streamZipInput(input, io: io, maximumBytes: maximumBytes, consume: consume)
+    }
+
+    private static func streamZipInput(
+        _ input: FileHandle, io: ZipIO, maximumBytes: UInt64,
+        rewind: Bool = false, consume: (Data) -> Bool
+    ) -> ZipFingerprint? {
+        let fd = input.fileDescriptor
+        var closed = false
+        defer { if !closed { try? input.close() } }
         var info = stat()
         guard Darwin.fstat(fd, &info) == 0,
               info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              info.st_size >= 0, UInt64(info.st_size) <= maximumBytes else {
-            Darwin.close(fd)
-            return nil
+              info.st_size >= 0, UInt64(info.st_size) <= maximumBytes else { return nil }
+        if rewind {
+            do { try input.seek(toOffset: 0) } catch { return nil }
         }
-        let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        var closed = false
-        defer { if !closed { try? input.close() } }
         var crc: UInt32 = 0xFFFFFFFF
         var size: UInt64 = 0
         var digest = SHA256()
