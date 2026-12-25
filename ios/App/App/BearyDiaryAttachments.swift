@@ -1428,46 +1428,19 @@ enum BearyDiaryAttachmentStore {
     /// 单桶迁移：存量账号附件（已发布篇目录＋草稿附件文件）拷入单桶，
     /// 目标同名优先，源不删。
     @discardableResult
-    static func mergeLegacyBucket(from sourceAccountId: Int, excludingEntryIds: Set<String>) -> Bool {
-        if sourceAccountId == BearyEntrySyncStore.localBucketAccountId { return true }
+    static func mergeLegacyBucket(from sourceAccountId: Int, excludingEntryIds: Set<String>,
+                                  phase: BearyLegacyMediaProof.Phase = .publish) -> Bool {
+        let targetId = BearyEntrySyncStore.localBucketAccountId
+        if sourceAccountId == targetId { return true }
         guard let base = BearyPaths.appSupport else { return false }
-        var ok = true
-        let sourceRoot = base.appendingPathComponent("\(entryDirectoryName)_\(sourceAccountId)", isDirectory: true)
-        if FileManager.default.fileExists(atPath: sourceRoot.path),
-           let targetRoot = entryRootDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceRoot.path) else { return false }
-            for name in names where !excludingEntryIds.contains(name) {
-                let sourceDir = sourceRoot.appendingPathComponent(name, isDirectory: true)
-                var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: sourceDir.path, isDirectory: &isDir), isDir.boolValue else { continue }
-                let destination = targetRoot.appendingPathComponent(name, isDirectory: true)
-                if FileManager.default.fileExists(atPath: destination.path) { continue }
-                do {
-                    try FileManager.ensureDirectory(at: targetRoot)
-                    try FileManager.default.copyItem(at: sourceDir, to: destination)
-                } catch {
-                    try? FileManager.default.removeItem(at: destination)
-                    ok = false
-                }
-            }
-        }
-        let sourceDraftDir = base.appendingPathComponent("\(draftDirectoryName)_\(sourceAccountId)", isDirectory: true)
-        if FileManager.default.fileExists(atPath: sourceDraftDir.path),
-           let targetDraftDir = draftDirectory(forAccount: BearyEntrySyncStore.localBucketAccountId) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDraftDir.path) else { return false }
-            for name in names {
-                let destination = targetDraftDir.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: destination.path) { continue }
-                do {
-                    try FileManager.ensureDirectory(at: targetDraftDir)
-                    try FileManager.default.copyItem(at: sourceDraftDir.appendingPathComponent(name), to: destination)
-                } catch {
-                    try? FileManager.default.removeItem(at: destination)
-                    ok = false
-                }
-            }
-        }
-        return ok
+        return BearyLegacyMediaProof.transferChildren(
+            from: base.appendingPathComponent("\(entryDirectoryName)_\(sourceAccountId)", isDirectory: true),
+            to: base.appendingPathComponent("\(entryDirectoryName)_\(targetId)", isDirectory: true),
+            kind: .directory, excluding: excludingEntryIds, phase: phase)
+            && BearyLegacyMediaProof.transferChildren(
+                from: base.appendingPathComponent("\(draftDirectoryName)_\(sourceAccountId)", isDirectory: true),
+                to: base.appendingPathComponent("\(draftDirectoryName)_\(targetId)", isDirectory: true),
+                kind: .regular, phase: phase)
     }
 
     @discardableResult

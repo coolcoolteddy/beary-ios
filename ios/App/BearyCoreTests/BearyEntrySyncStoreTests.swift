@@ -886,6 +886,35 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.count, 1)
     }
 
+    func testHistoricalMediaCollisionAbortsBeforePublishingDiary() throws {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        let base = try XCTUnwrap(BearyPaths.appSupport)
+        let sourceRoot = base.appendingPathComponent("beary_own_media_\(testAccountId)", isDirectory: true)
+        let targetRoot = base.appendingPathComponent("beary_own_media_\(localBucketId)", isDirectory: true)
+        let name = "synthetic-migration-conflict-" + UUID().uuidString
+        let source = sourceRoot.appendingPathComponent(name)
+        let target = targetRoot.appendingPathComponent(name)
+        for dir in [sourceRoot, targetRoot] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: target)
+        }
+        try Data([1]).write(to: source)
+        try Data([2]).write(to: target)
+        writeLegacyDay(dayKey: "2025-01-01", entries: [guestEntry(id: "media-collision", createdAtMs: 1735689600000)])
+        let result = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertFalse(result.fullySucceeded)
+        XCTAssertTrue(result.sidecarsFailed)
+        XCTAssertEqual(result.mergedEntryCount, 0)
+        XCTAssertTrue((BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01") ?? []).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: source), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: target), Data([2]))
+    }
+
     func testSingleBucketMigrationConflictNewerLegacyWinsWithSnapshot() {
         purgeLocalBucketAndSidecars()
         purgeLegacyBucket()
