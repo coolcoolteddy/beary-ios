@@ -149,7 +149,7 @@ final class BearyHeatmapGridModelTests: XCTestCase {
         let source = try heatmapSource()
         XCTAssertTrue(source.contains("BearyHeatmapBitmapCacheKey.shouldReuse"))
         XCTAssertTrue(source.contains("cachedBitmap"))
-        let draw = try section(source, from: "private func drawGrid(", to: "// MARK: - 点按与读屏")
+        let draw = try section(source, from: "private func drawGrid(", to: "private func drawRipples(")
         XCTAssertTrue(draw.contains("var drawImages: [String: CGImage]"))
         XCTAssertTrue(draw.contains("gridDays[index][day - 1].emote"))
     }
