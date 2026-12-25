@@ -150,14 +150,22 @@ extension BearyProfileViewController {
         randomContentStack.bearyAddRowPressFeedback()
         let randomPhotosRow = UIStackView(arrangedSubviews: [randomThumbView, randomThumbView2])
         randomPhotosRow.axis = .horizontal
+        randomPhotosRow.alignment = .top
         randomPhotosRow.distribution = .fill
         randomPhotosRow.spacing = BearySpace.sm
         // 每图恒半宽：只有一张时不被 fillEqually 拉满整行。
+        // 高度先用占位，真实尺寸到了再按宽高比改，封顶 240。
+        let thumbHeight = randomThumbView.heightAnchor.constraint(
+            equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
+        let thumb2Height = randomThumbView2.heightAnchor.constraint(
+            equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
+        randomThumbHeightConstraint = thumbHeight
+        randomThumb2HeightConstraint = thumb2Height
         NSLayoutConstraint.activate([
             randomThumbView.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
             randomThumbView2.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
-            randomThumbView.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
-            randomThumbView2.heightAnchor.constraint(equalToConstant: 120).bearyPriority998(),
+            thumbHeight,
+            thumb2Height,
         ])
         randomThumbView.isUserInteractionEnabled = true
         randomThumbView2.isUserInteractionEnabled = true

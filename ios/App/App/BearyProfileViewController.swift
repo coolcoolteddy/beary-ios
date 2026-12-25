@@ -488,7 +488,7 @@ class BearyProfileViewController: UIViewController {
     let randomThumbView: UIImageView = {
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFill
+        imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.backgroundColor = BearyColors.surface2
         imageView.layer.cornerRadius = BearyCorners.single
@@ -496,11 +496,16 @@ class BearyProfileViewController: UIViewController {
         imageView.isAccessibilityElement = false
         return imageView
     }()
+    /// 记忆回访配图高度约束：换篇时先拆旧约束再装新约束。
+    var randomThumbHeightConstraint: NSLayoutConstraint?
+    var randomThumb2HeightConstraint: NSLayoutConstraint?
+    /// 当前篇的配图 key：换篇后旧远程回调对不上就丢弃。
+    var randomPhotoKeys: [String] = []
     /// 记忆回访第二张照片（正文下双图并排）。
     let randomThumbView2: UIImageView = {
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFill
+        imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.backgroundColor = BearyColors.surface2
         imageView.layer.cornerRadius = BearyCorners.single
