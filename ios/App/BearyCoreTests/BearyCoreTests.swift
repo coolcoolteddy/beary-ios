@@ -2013,7 +2013,11 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
         XCTAssertNotEqual(fresh, original)
         XCTAssertFalse(gate.withWrite(original) { XCTFail("off/on ABA admitted stale event") })
         XCTAssertTrue(gate.withWrite(fresh) {
-            XCTAssertNoThrow(try Data("fresh event".utf8).write(to: log))
+            do {
+                try Data("fresh event".utf8).write(to: log)
+            } catch {
+                XCTFail("fresh event write failed")
+            }
         })
         XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "fresh event")
     }
