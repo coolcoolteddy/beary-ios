@@ -51,6 +51,32 @@ final class BearyAnnualReportFillLogicTests: XCTestCase {
         XCTAssertNotEqual(AnnualReportFillLogic.Entrance(year: 2026, count: 2), .init(year: 2026, count: 3))
     }
 
+    func testCountCopySelectsSingularOnlyForOne() {
+        for key in AnnualReportCountCopy.Key.allCases {
+            XCTAssertEqual(key.localizationKey(count: 0), key.rawValue)
+            XCTAssertEqual(key.localizationKey(count: 1), key.rawValue + ".one")
+            XCTAssertEqual(key.localizationKey(count: 2), key.rawValue)
+            XCTAssertEqual(key.localizationKey(count: 1001), key.rawValue)
+        }
+    }
+
+    func testCountCopySelectsTwoIndependentCounts() {
+        for key in AnnualReportCountCopy.PairKey.allCases {
+            for first in [0, 1, 2, 1001] {
+                for second in [0, 1, 2, 1001] {
+                    let suffix: String
+                    switch (first == 1, second == 1) {
+                    case (true, true): suffix = ".one_both"
+                    case (true, false): suffix = ".one_first"
+                    case (false, true): suffix = ".one_second"
+                    case (false, false): suffix = ""
+                    }
+                    XCTAssertEqual(key.localizationKey(first: first, second: second), key.rawValue + suffix)
+                }
+            }
+        }
+    }
+
     // MARK: - 占比
 
     func testPercentRoundingAndZeroDivision() {

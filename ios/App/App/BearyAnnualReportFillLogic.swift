@@ -258,3 +258,86 @@ enum AnnualReportFillLogic {
         return best
     }
 }
+
+/// 年度回顾把数字和单位分开排版；选择对应本地化单位而不是从显示文字反推数量。
+/// 现有中英目录均保留原复数/中文，单数目录仅补英文语法。
+enum AnnualReportCountCopy {
+    enum Key: String, CaseIterable {
+        case days = "year_review.fancy.unit_days"
+        case entries = "year_review.fancy.unit_entries"
+        case fancyChars = "year_review.fancy.unit_chars"
+        case fancyPhotos = "year_review.fancy.unit_photos"
+        case chars = "annual_report.unit_chars"
+        case pages = "annual_report.unit_pages"
+        case photos = "annual_report.unit_photos"
+        case mostDayPast = "annual_report.trivia_most_day_past"
+        case exclaimPast = "annual_report.trivia_exclaim_past"
+        case nightPast = "annual_report.night_note_past"
+        case nightCurrent = "annual_report.night_note"
+        case fancyNightPast = "year_review.fancy.late_night_caption_past"
+        case fancyNightCurrent = "year_review.fancy.late_night_caption"
+
+        case fancyCover = "year_review.fancy.cover_subtitle"
+        case fancyMostDay = "year_review.fancy.rhythm_most_day"
+        case fancyShortest = "year_review.fancy.chars_avg_label"
+        case fancyLongest = "year_review.fancy.chars_longest"
+        case fancyWordDocs = "year_review.fancy.word_doc_count"
+        case lineChart = "annual_report.chart_line_label"
+        case lineChartTied = "annual_report.chart_line_label_tied"
+        case barChart = "annual_report.chart_bar_label"
+        case barChartTied = "annual_report.chart_bar_label_tied"
+        case hourChart = "annual_report.chart_hours_label"
+        case hourChartTied = "annual_report.chart_hours_label_tied"
+        case daysSuffix = "annual_report.days_note_suffix"
+        case daysSuffixTied = "annual_report.days_note_suffix_tied"
+        case barsSuffix = "annual_report.bars_note_suffix"
+        case barsSuffixTied = "annual_report.bars_note_suffix_tied"
+        case hoursMid = "annual_report.hours_note_mid"
+        case hoursSuffix = "annual_report.hours_note_suffix"
+        case hoursTied = "annual_report.hours_tied_note"
+        case wordsLongest = "annual_report.words_note2"
+        case wordsPerDay = "annual_report.small_words_per_day"
+        case streakBusy = "annual_report.fill_streak_busiest"
+        case nightMain = "annual_report.fill_night_main"
+        case nightSub = "annual_report.fill_night_sub"
+        case nightPeak = "annual_report.fill_night_peak"
+        case monthlyTiedOnly = "annual_report.monthly_note_tied_only"
+        case weekdayWork = "annual_report.fill_workdays_detail"
+        case weekdayWeekend = "annual_report.fill_weekend_detail"
+        case weekdayBest = "annual_report.fill_weekday_best"
+        case weekdayBestTied = "annual_report.fill_weekday_best_tied"
+        case moodMore = "annual_report.moods_note1_more"
+        case moodSingle = "annual_report.moods_note1_single"
+        case moodSecond = "annual_report.moods_note2"
+
+        func localizationKey(count: Int) -> String {
+            count == 1 ? rawValue + ".one" : rawValue
+        }
+    }
+
+    /// 两个独立计数不互相借用复数规则；模板参数位置不变。
+    enum PairKey: String, CaseIterable {
+        case bookMath = "annual_report.book_math"
+        case topMonth = "annual_report.fill_top_month_detail"
+        case firstHalf = "annual_report.fill_first_half_detail"
+        case secondHalf = "annual_report.fill_second_half_detail"
+        case firstLast = "annual_report.small_first_last_interval"
+
+        func localizationKey(first: Int, second: Int) -> String {
+            switch (first == 1, second == 1) {
+            case (true, true): return rawValue + ".one_both"
+            case (true, false): return rawValue + ".one_first"
+            case (false, true): return rawValue + ".one_second"
+            case (false, false): return rawValue
+            }
+        }
+    }
+
+    static func text(_ key: PairKey, first: Int, second: Int) -> String {
+        NSLocalizedString(key.localizationKey(first: first, second: second), comment: "")
+    }
+
+    static func text(_ key: Key, count: Int) -> String {
+        NSLocalizedString(key.localizationKey(count: count), comment: "")
+    }
+}
