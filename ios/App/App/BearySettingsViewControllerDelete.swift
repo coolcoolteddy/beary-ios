@@ -305,6 +305,10 @@ extension BearySettingsViewController {
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
     private static func clearSingleBucketLocalData() -> Int {
+        // Retire existing book editors before touching book files; a new
+        // editor receipt may not enter until this actual clear returns.
+        BearyDiaryBookStore.beginEditorClear()
+        defer { BearyDiaryBookStore.endEditorClear() }
         // This existing clear path writes/removes primary and trash roots
         // directly. Only revoke exposure here, do not change clear scope.
         BearyPeoplePublicationFence.shared.begin()
