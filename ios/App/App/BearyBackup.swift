@@ -1053,8 +1053,9 @@ enum BearyBackup {
         }
 
         // 日记：本机同 id 且更新则保留本机（恢复不回滚新编辑）。
+        let existing = BearyDiaryBookStore.localEntries(accountId: accountId)
         var existingById: [String: Entry] = [:]
-        for entry in BearyDiaryBookStore.localEntries(accountId: accountId) {
+        for entry in existing {
             if let id = entry.id, !id.isEmpty { existingById[id] = entry }
         }
         var restoredEntryIds = Set<String>()

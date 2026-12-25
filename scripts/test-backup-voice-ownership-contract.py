@@ -160,7 +160,10 @@ class BackupVoiceOwnershipContract(unittest.TestCase):
         self.assertIn('!live.contains(where: hasVoice)', BACKUP)
         self.assertIn('!trashed.compactMap(\\.entrySnapshot).contains(where: hasVoice)', BACKUP)
         self.assertIn('voiceSources.ownerCounts[$0.entryId] == nil', BACKUP)
-        self.assertIn('for entry in BearyDiaryBookStore.localEntries(accountId: accountId)', BACKUP)
+        self.assertIn('let existing = BearyDiaryBookStore.localEntries(accountId: accountId)', BACKUP)
+        self.assertLess(BACKUP.index('for ref in payload.media {'), BACKUP.index('let existing = BearyDiaryBookStore.localEntries(accountId: accountId)'))
+        self.assertIn('for entry in existing {', BACKUP)
+        self.assertIn('let vaultIds = Set(existing.filter', BACKUP)
         self.assertIn('== ext else { return .unavailable }', BACKUP)
         self.assertIn('guard ids.contains(id) else { return nil }', STORE)
 
