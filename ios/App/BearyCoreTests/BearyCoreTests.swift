@@ -1937,7 +1937,7 @@ final class BearyLanguageResolverTests: XCTestCase {
         XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
             modeRawValue: nil, preferredLanguages: ["zh-Hans-CN"]), "zh-Hans")
         XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
-            modeRawValue: "system", preferredLanguages: ["zh-Hant-TW"]), "zh-Hant")
+            modeRawValue: "system", preferredLanguages: ["zh-Hant-TW"]), "zh-Hans")
         XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
             modeRawValue: nil, preferredLanguages: ["en-US"]), "en")
     }
@@ -1954,6 +1954,123 @@ final class BearyLanguageResolverTests: XCTestCase {
             modeRawValue: "zh-Hans", preferredLanguages: ["en-US"]), "zh-Hans")
         XCTAssertEqual(BearyLanguageResolver.languageIdentifier(
             modeRawValue: "en", preferredLanguages: ["zh-Hans-CN"]), "en")
+    }
+
+
+    func testOnlyFirstSystemLanguageSelectsCatalogWithIndependentRegion() {
+        let cases: [(String?, [String], String?, String, String)] = [
+            (nil, ["zh-Hans-CN", "en-US"], "US", "zh-Hans", "US"),
+            ("system", ["zh-Hant-TW", "en-US"], "TW", "zh-Hans", "TW"),
+            ("system", ["en-GB", "zh-Hans-CN"], "AU", "en", "AU"),
+            ("system", ["fr-FR", "zh-Hans-CN", "en-US"], "FR", "en", "FR"),
+            (nil, ["ja-JP", "zh-Hant-TW"], "JP", "en", "JP"),
+            ("system", [], nil, "en", "US"),
+            ("obsolete-mode", ["de-DE", "zh-Hans-CN"], "DE", "en", "DE"),
+            ("zh-Hans", ["en-US"], "GB", "zh-Hans", "CN"),
+            ("en", ["zh-Hant-TW"], "GB", "en", "GB")
+        ]
+        for (mode, languages, region, expectedLanguage, expectedRegion) in cases {
+            let selection = BearyLanguageResolver.selection(modeRawValue: mode,
+                preferredLanguages: languages, regionCode: region)
+            XCTAssertEqual(selection.languageIdentifier, expectedLanguage)
+            XCTAssertEqual(selection.regionIdentifier, expectedRegion)
+            XCTAssertEqual(selection.locale.languageCode, expectedLanguage == "zh-Hans" ? "zh" : "en")
+            XCTAssertEqual(selection.locale.regionCode, expectedRegion)
+        }
+    }
+
+    func testAppAndWidgetModeAdaptersResolveFreshPreferences() throws {
+        let appSuite = "beary.synthetic.language.app.\(UUID().uuidString)"
+        let widgetSuite = "beary.synthetic.language.widget.\(UUID().uuidString)"
+        let app = try XCTUnwrap(UserDefaults(suiteName: appSuite))
+        let widget = try XCTUnwrap(UserDefaults(suiteName: widgetSuite))
+        defer {
+            app.removePersistentDomain(forName: appSuite)
+            widget.removePersistentDomain(forName: widgetSuite)
+        }
+        func resolve(_ defaults: UserDefaults, _ languages: [String]) -> BearyLanguageResolver.Selection {
+            BearyLanguageResolver.selection(defaults: defaults, preferredLanguages: languages, regionCode: "GB")
+        }
+        func setMode(_ mode: String) {
+            for defaults in [app, widget] { defaults.set(mode, forKey: BearyLanguageResolver.defaultsKey) }
+        }
+        let unsupportedFirst = ["fr-FR", "zh-Hans-CN"]
+        setMode("system")
+        XCTAssertEqual(resolve(app, unsupportedFirst), resolve(widget, unsupportedFirst))
+        XCTAssertEqual(resolve(widget, unsupportedFirst).languageIdentifier, "en")
+        setMode("zh-Hans")
+        XCTAssertEqual(resolve(app, unsupportedFirst), resolve(widget, unsupportedFirst))
+        XCTAssertEqual(resolve(widget, unsupportedFirst).regionIdentifier, "CN")
+        setMode("en")
+        XCTAssertEqual(resolve(app, ["zh-Hant-TW"]), resolve(widget, ["zh-Hant-TW"]))
+        XCTAssertEqual(resolve(app, ["zh-Hant-TW"]).languageIdentifier, "en")
+        setMode("system")
+        XCTAssertEqual(resolve(widget, ["zh-Hant-TW"]).languageIdentifier, "zh-Hans")
+        XCTAssertEqual(resolve(widget, ["en-US", "zh-Hans-CN"]).languageIdentifier, "en")
+        XCTAssertEqual(resolve(app, ["en-US", "zh-Hans-CN"]), resolve(widget, ["en-US", "zh-Hans-CN"]))
+    }
+
+    func testExplicitCatalogLookupAndSourceFallback() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "Beary-language-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeCatalogs(includeEnglish: Bool, includeChinese: Bool = true) throws -> BearyLanguageResolver.Catalogs {
+            let bundleURL = root.appendingPathComponent("\(UUID().uuidString).bundle", isDirectory: true)
+            try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: true)
+            let plist: [String: Any] = ["CFBundleIdentifier": "com.beary.synthetic.\(UUID().uuidString)",
+                "CFBundleName": "LanguageFixture", "CFBundlePackageType": "BNDL",
+                "CFBundleDevelopmentRegion": "en"]
+            let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try plistData.write(to: bundleURL.appendingPathComponent("Info.plist"))
+            let resources = [
+                ("en", #""common" = "synthetic-en";"#),
+                ("zh-Hans", #""common" = "synthetic-zh"; "source-only" = "synthetic-source";"#),
+                ("Base", #""base-only" = "synthetic-base";"#),
+                ("fr", #""common" = "synthetic-fr"; "secondary-only" = "wrong-language";"#)
+            ]
+            for (language, content) in resources
+                where (includeEnglish || language != "en") && (includeChinese || language != "zh-Hans") {
+                let resource = bundleURL.appendingPathComponent("\(language).lproj", isDirectory: true)
+                try FileManager.default.createDirectory(at: resource, withIntermediateDirectories: true)
+                try Data(content.utf8).write(to: resource.appendingPathComponent("Localizable.strings"))
+                if language == "Base" {
+                    try Data(#""table-key" = "base-table"; "base-table-only" = "base-table-only-value";"#.utf8).write(to: resource.appendingPathComponent("Fixture.strings"))
+                } else if language == "zh-Hans" {
+                    try Data(#""table-key" = "source-table";"#.utf8).write(to: resource.appendingPathComponent("Fixture.strings"))
+                } else if language == "fr" {
+                    try Data(#""secondary-table-key" = "wrong-table-language";"#.utf8).write(to: resource.appendingPathComponent("Fixture.strings"))
+                }
+            }
+            return BearyLanguageResolver.Catalogs(root: try XCTUnwrap(Bundle(url: bundleURL)))
+        }
+        let catalogs = try makeCatalogs(includeEnglish: true)
+        let english = BearyLanguageResolver.selection(modeRawValue: "system",
+            preferredLanguages: ["fr-FR", "zh-Hans-CN"], regionCode: "FR")
+        let chinese = BearyLanguageResolver.selection(modeRawValue: "system",
+            preferredLanguages: ["zh-Hant-TW", "en-US"], regionCode: "TW")
+        XCTAssertEqual(catalogs.localizedString(forKey: "common", table: nil, selection: english), "synthetic-en")
+        XCTAssertEqual(catalogs.localizedString(forKey: "common", table: nil, selection: chinese), "synthetic-zh")
+        XCTAssertEqual(catalogs.localizedString(forKey: "source-only", table: nil, selection: english), "synthetic-source")
+        XCTAssertEqual(catalogs.localizedString(forKey: "base-only", table: nil, selection: english), "synthetic-base")
+        XCTAssertEqual(catalogs.localizedString(forKey: "table-key", table: "Fixture", selection: english), "source-table")
+        XCTAssertEqual(catalogs.localizedString(forKey: "base-table-only", table: "Fixture", selection: english), "base-table-only-value")
+        // These are final override returns, not a nil which could ask Bundle
+        // to negotiate again. A secondary catalog contains the key on disk.
+        XCTAssertEqual(catalogs.localizedString(forKey: "secondary-only", table: nil, selection: english), "secondary-only")
+        XCTAssertEqual(catalogs.localizedString(forKey: "secondary-table-key", value: "explicit default",
+            table: "Fixture", selection: english), "explicit default")
+        XCTAssertEqual(catalogs.localizedString(forKey: "missing", value: nil, table: nil, selection: english), "missing")
+        XCTAssertEqual(catalogs.localizedString(forKey: "missing", value: "", table: nil, selection: english), "missing")
+        XCTAssertEqual(catalogs.localizedString(forKey: "missing", value: "caller value", table: "MissingTable",
+            selection: english), "caller value")
+        let missingEnglish = try makeCatalogs(includeEnglish: false)
+        XCTAssertEqual(missingEnglish.localizedString(forKey: "common", table: nil, selection: english), "synthetic-zh")
+        XCTAssertEqual(missingEnglish.localizedString(forKey: "secondary-only", value: "safe default",
+            table: nil, selection: english), "safe default")
+        let missingBoth = try makeCatalogs(includeEnglish: false, includeChinese: false)
+        XCTAssertEqual(missingBoth.localizedString(forKey: "table-key", table: "Fixture", selection: english), "base-table")
+        XCTAssertEqual(missingBoth.localizedString(forKey: "common", value: nil, table: nil, selection: english), "common")
+        XCTAssertEqual(missingBoth.localizedString(forKey: "common", value: "explicit", table: nil, selection: english), "explicit")
     }
 }
 
