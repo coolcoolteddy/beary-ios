@@ -1534,7 +1534,16 @@ extension BearyComposerViewController {
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
         let playerView = BearyVoicePlayerView()
-        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: "")) else { return nil }
+        let saved = editingEntry.flatMap { entry in
+            entry.id.map { BearyVoiceStore.sanitizedId($0) == voiceId } == true ? entry : nil
+        }
+        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: ""), ownerAccountId: accountId,
+            durationHint: TimeInterval(duration), savedEntry: saved, mayAccess: { [weak self] in
+                guard let self, !self.isPublishOriginMismatch() else { return false }
+                guard let saved else { return true }
+                return self.editingEntry?.id == saved.id && self.editingEntry?.voiceKey == saved.voiceKey
+                    && (!saved.isFaceLocked || BearyDiaryLock.isRevealed(entry: saved))
+            }) else { return nil }
         // 行内宽分配：播放卡是唯一弹性项吃满余宽，移除钮 required
         // 抗拉/抗压只占标题宽——否则 stack .fill 把余宽给移除钮、
         // 卡被压到内部最小宽（2026-12-13 真机：卡窄、移除飘远）。

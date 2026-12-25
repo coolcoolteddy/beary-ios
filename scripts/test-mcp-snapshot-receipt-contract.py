@@ -61,6 +61,25 @@ class Contract(unittest.TestCase):
         self.assertIn('decodeArrayForCompleteExport',backup)
         self.assertIn('after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }',backup)
 
+    def test_conflict_writer_keeps_synchronous_nonescaping_gate(self):
+        # Optional closure parameters are escaping in Swift. Use a concrete
+        # nonescaping gate and a true default for the established legacy writer.
+        verified=STORE.split('static func saveVerifiedConflictSnapshot(',1)[1].split('private static func strictConflictSnapshots(',1)[0]
+        locked=STORE.split('private static func saveConflictSnapshotLocked(',1)[1].split('/// 读某篇的冲突快照',1)[0]
+        legacy=STORE.split('static func saveConflictSnapshot(',1)[1].split('static func saveVerifiedConflictSnapshot(',1)[0]
+        self.assertIn('mayCommit: () -> Bool)',verified)
+        self.assertIn('queue.sync',verified)
+        self.assertIn('mayCommit: mayCommit)',verified)
+        self.assertIn('mayCommit: () -> Bool = { true }',locked)
+        self.assertNotIn('@escaping',locked)
+        self.assertNotIn('queue.async',locked)
+        self.assertIn('queue.sync { saveConflictSnapshotLocked(accountId:',legacy)
+        self.assertNotIn('mayCommit:',legacy)
+        self.assertEqual(locked.count('guard mayCommit() else { return false }'),2)
+        self.assertLess(locked.index('guard mayCommit()'),locked.index('snapshots.contains'))
+        self.assertLess(locked.rindex('guard mayCommit()'),locked.index('data.writeAtomically'))
+        self.assertIn('mayCommit() else { return false }',verified)
+
     def test_restore_reack_requires_exact_local_digest_not_timestamp(self):
         import hashlib,json
         row={'id':'fixture','version':7,'date':3,'pinned':False,'content':'first'}

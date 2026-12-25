@@ -76,7 +76,7 @@ class DraftRemoteAck(unittest.TestCase):
         self.assertIn("self.deletionLease(accountId: accountId)?.stamps.isEmpty == true",run)
         peer=part(draft,"func serveExchange(remote:","private func applyExchangeResult")
         self.assertIn("applyExchangeResult(.unproven(merged)",peer)
-        owner=part(draft,"private struct BearyDraftExchangeOwner","/// Same-version media")
+        owner=part(draft,"struct BearyDraftExchangeOwner","/// Same-version media")
         self.assertIn("authEpoch = BearyAPI.shared.authEpoch",owner)
         self.assertIn("BearyAPI.shared.authEpoch == authEpoch",owner)
         self.assertNotIn("SessionManager.shared.currentAuthEpoch",owner)
@@ -90,6 +90,8 @@ class DraftRemoteAck(unittest.TestCase):
         self.assertEqual(project.count("/* BearyAPI.swift in Sources */ = {isa = PBXBuildFile;"),2)
         self.assertEqual(project.count("/* BearyDraftSync.swift in Sources */ = {isa = PBXBuildFile;"),2)
         self.assertIn("currentSessionGeneration == sessionGeneration",owner)
+        self.assertIn("BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch", owner)
+        self.assertIn("clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch", owner)
     def test_physical_proof_and_journal_write_receipt(self):
         physical=part(store,"static func strictDeletionSettlementDrafts(","/// 读全部")
         self.assertIn("writeLock.lock()",physical)

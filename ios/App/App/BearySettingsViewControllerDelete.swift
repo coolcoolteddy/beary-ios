@@ -7,12 +7,15 @@ import UIKit
 /// 清除本机数据的防重入标记（extension 不能加存储属性，文件级静态）。
 private enum BearyClearLocalDataState {
     static var isRunning = false
-    /// 清除进行中的持久标记（R2-C P1-18）：开始清前落盘、清净后
-    /// 删；中途杀进程残留 half-clean 时，下次冷启动凭它补清。
-    /// 只挂设置页清除入口，不挂 clearSingleBucketLocalData 本身——
-    /// D22 指纹门「清空本地再拉」复用同一清除口径，那条路清完要
-    /// 重新拉回数据，残留标记会在下次启动把拉回的数据再清掉。
-    static let inflightKey = "beary_clear_local_data_inflight"
+    static var requestGeneration: UInt64 = 0
+}
+
+/// 只绑定一次 UI 清除选择及会话，不能用作存储写入票据。
+/// 既往未完成标记不是授权，是否明确提示该状态必须由确认入口传入。
+struct BearyLocalClearIntent {
+    fileprivate let generation: UInt64
+    fileprivate let authEpoch: Int
+    let requiresFreshConfirmation: Bool
 }
 
 extension BearySettingsViewController {
@@ -207,32 +210,48 @@ extension BearySettingsViewController {
     // MARK: - 清除本机数据（2026-12-15 单桶定版；入口 2026-12-23
     // 并入同步页「删除数据」三选弹窗，本文件只留共享清除实现）
 
-    /// 冷启动补清（R2-C P1-18）：上次清除中途杀进程、持久标记
-    /// 还在时，后台把清除补完并走同一套清后广播；无标记直接返回。
-    /// AppDelegate 启动时调，界面先按残留数据渲染、补清广播到后
-    /// 静默重拉，不阻塞启动。
-    static func resumeClearLocalDataIfNeeded() {
-        guard UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey),
-              !BearyClearLocalDataState.isRunning else { return }
-        BearyClearLocalDataState.isRunning = true
-        DispatchQueue.global(qos: .userInitiated).async {
-            let failures = clearSingleBucketLocalData()
-            DispatchQueue.main.async {
-                BearyClearLocalDataState.isRunning = false
-                if failures == 0 {
-                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
-                }
-                broadcastAfterClearLocalData()
-            }
-        }
+    /// 历史布尔无法辨别失败后新写的同路径日记。启动时绝不重扫活动库，
+    /// 保留未完成标记供同步设置页显示；不伪造成功、不启动清除或发布清除广播。
+    static var hasUnresolvedLocalClear: Bool {
+        BearyLocalClearDurableState.hasUnresolved
     }
 
-    /// 清后刷新走现有广播：时间线/合集靠同步完成广播静默重拉本地
-    /// （diaryFailed=false 才刷新），收藏与头像资产各走自己的变更
+    static func prepareLocalClearIntent() -> BearyLocalClearIntent? {
+        guard !BearyClearLocalDataState.isRunning else { return nil }
+        BearyClearLocalDataState.requestGeneration += 1
+        return BearyLocalClearIntent(generation: BearyClearLocalDataState.requestGeneration,
+                                     authEpoch: SessionManager.shared.currentAuthEpoch,
+                                     requiresFreshConfirmation: hasUnresolvedLocalClear)
+    }
+
+    static func isCurrentLocalClearOwner(_ intent: BearyLocalClearIntent) -> Bool {
+        intent.authEpoch == SessionManager.shared.currentAuthEpoch
+    }
+
+    static func isCurrentLocalClearIntent(_ intent: BearyLocalClearIntent) -> Bool {
+        !BearyClearLocalDataState.isRunning
+            && intent.generation == BearyClearLocalDataState.requestGeneration
+            && isCurrentLocalClearOwner(intent)
+            && intent.requiresFreshConfirmation == hasUnresolvedLocalClear
+    }
+
+    static func cancelLocalClearIntent(_ intent: BearyLocalClearIntent) {
+        guard isCurrentLocalClearIntent(intent) else { return }
+        BearyClearLocalDataState.requestGeneration += 1
+    }
+
+    static func resumeClearLocalDataIfNeeded() {
+        guard hasUnresolvedLocalClear else { return }
+        BearyLog.debug(tag: "BearyLocalClear", message: "unfinished clear requires a new explicit confirmation")
+    }
+
+    /// 清后刷新走现有广播：专用刷新撤掉过期内存快照；只有实际全清
+    /// 才用 diaryFailed=false 声明同步完成，失败保留未完成提示。
+    /// 收藏与头像资产各走自己的变更
     /// 广播；小组件快照立即重算，不留旧摘录。本地通知待发送/已
     /// 送达含日记归属信息（entryId/日期），清后显式撤掉再按空库
     /// 重算，不等下次重算差分。设置页当场刷新由调用方另做。
-    static func broadcastAfterClearLocalData() {
+    static func broadcastAfterClearLocalData(failures: Int) {
         // 专用清除广播先行：各页清内存缓存（时间线表/日缓存/月历、
         // 回顾语料、抽屉篇数）并立即重拉空态，不等重启。借同步
         // 广播带单桶号 -1 会被登录态按真号守卫丢弃，且清后读盘
@@ -240,7 +259,7 @@ extension BearySettingsViewController {
         // 只靠下一行。共享条目加载器的内存快照同批失效。
         BearySharedEntryLoader.shared.invalidateAll()
         BearyBroadcast.post(name: .bearyLocalDataDidClear, object: nil)
-        BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": false])
+        BearyBroadcast.post(name: .bearySyncDidComplete, object: nil, userInfo: ["accountId": SessionManager.localAccountId, "diaryFailed": failures != 0])
         BearyBroadcast.post(name: BearyBookmarkSyncStore.bookmarksChangedName, object: nil)
         BearyBroadcast.post(name: BearyProfileAssetsStore.changedName, object: nil)
         BearyWidgetSnapshotWriter.refresh()
@@ -250,22 +269,29 @@ extension BearySettingsViewController {
     /// 共享清除入口（同步页删除数据弹窗「仅删本机／都删」调用）：
     /// 防重入＋持久标记＋后台清＋清后广播，失败数回调给调用方
     /// 出结果提示与重试。已在清时回调 1（当失败，调用方给重试）。
-    static func performClearLocalDataShared(completion: @escaping (Int) -> Void) {
-        guard !BearyClearLocalDataState.isRunning else {
+    static func performClearLocalDataShared(intent: BearyLocalClearIntent,
+                                           acknowledgedUnresolved: Bool,
+                                           completion: @escaping (Int) -> Void) {
+        guard isCurrentLocalClearIntent(intent),
+              !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
             completion(1)
             return
         }
+        // 同一请求只消费一次；原选择/认证回包不能被下一笔清除复用。
+        BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
-        UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
+        BearyLocalClearDurableState.markUnresolved()
         DispatchQueue.global(qos: .userInitiated).async {
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false
-                // 清净才删持久标记；有失败留着，下次冷启动补清重试。
+                // 清净才删持久标记；失败保留明确未完成状态，不再用此布尔重扫新数据。
                 if failures == 0 {
-                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
+                    BearyLocalClearDurableState.markCompleted()
+                } else {
+                    BearyLocalClearDurableState.markFailed()
                 }
-                broadcastAfterClearLocalData()
+                broadcastAfterClearLocalData(failures: failures)
                 completion(failures)
             }
         }
@@ -276,9 +302,12 @@ extension BearySettingsViewController {
     /// 返回删失败的条目数（0 为全清）。UserDefaults 只清日记相关
     /// 键，账号/会员/设置键不动。共享媒体目录（icloud-media，
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
-    /// D22 指纹门「清空本地再拉」复用同一清除口径（SceneDelegate
-    /// 调用），故不 private；清除范围与设置页入口完全一致。
-    static func clearSingleBucketLocalData() -> Int {
+    /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
+    private static func clearSingleBucketLocalData() -> Int {
+        // Retire existing book editors before touching book files; a new
+        // editor receipt may not enter until this actual clear returns.
+        BearyDiaryBookStore.beginEditorClear()
+        defer { BearyDiaryBookStore.endEditorClear() }
         // This existing clear path writes/removes primary and trash roots
         // directly. Only revoke exposure here, do not change clear scope.
         BearyPeoplePublicationFence.shared.begin()
@@ -288,26 +317,27 @@ extension BearySettingsViewController {
         // 文件名不在下面前缀表里（icloud-engine-*）：显式走
         // store 的 clear()，先递增 clearEpoch 挡下在途提交写回、
         // 再删两文件，只加前缀行挡不住在途写。
-        BearyCloudKitCheckpointStore.clear()
+        if !BearyCloudKitCheckpointStore.clear() {
+            failures += 1
+        }
         // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
         // 表／键表里：走人物 store 自己的清除入口（递增代次挡
         // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。
         if !BearyPeopleStore.clearAllLocalData() {
             failures += 1
         }
+        // 草稿库/草稿独有文件由现有草稿 store 写锁负责，不在通用前缀扫中
+        // 绕过其版本、缓存与损坏诊断失效。
+        failures += BearyDraftStore.clearExplicitLocalBucketDraftFiles()
         let filePrefixes = [
             "beary_entry_sync_-1",
             "beary_trash_sync_-1",
             "beary_sync_conflict_snapshots_-1",
-            "beary_draft_v3_-1",
-            "beary_draft_images_-1",
             "beary_diary_books_-1.json",
             "beary_diary_book_covers_-1",
             "beary_voice_-1",
-            "beary_draft_attachments_-1",
             "beary_entry_attachments_-1",
             "beary_diary_templates_-1.json",
-            "beary_edit_checkpoint_-1_",
             "beary_own_media_-1",
             "beary_mine_search_-1",
             "beary_snapshot_cache_-1_",

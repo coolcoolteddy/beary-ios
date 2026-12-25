@@ -126,18 +126,21 @@ final class BearyBookSync {
         let authEpoch: Int
         let purgeGeneration: Int
         let clearEpoch: Int
+        let admittedAtCapture: Bool
 
         static func capture(_ accountId: Int) -> Self {
             Self(accountId: accountId, sessionGeneration: SessionManager.shared.currentSessionGeneration,
                  authEpoch: BearyAPI.shared.authEpoch,
                  purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
-                 clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch)
+                 clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch,
+                 admittedAtCapture: !BearyLocalClearDurableState.hasUnresolved)
         }
 
         var isCurrent: Bool {
             let account = SessionManager.shared.currentUser?.id
                 ?? (SessionManager.shared.isConfirmedLocalGuest ? SessionManager.localAccountId : nil)
-            return account == accountId
+            return admittedAtCapture && account == accountId
+                && !BearyLocalClearDurableState.hasUnresolved
                 && SessionManager.shared.currentSessionGeneration == sessionGeneration
                 && BearyAPI.shared.authEpoch == authEpoch
                 && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
@@ -408,6 +411,49 @@ final class BearyBookSync {
         return outcome
     }
 
+    struct CoverApplication {
+        let record: BearyBookSyncRecord
+        let bytes: Data
+        let isRepair: Bool
+    }
+
+    /// The metadata LWW result, not the remotes' ID alone, controls cover
+    /// application. Equal metadata with a different hash is unresolved;
+    /// it cannot overwrite a valid local cover. Only an explicitly named
+    /// content-addressed pointer may be repaired at the same version.
+    static func coverApplications(set: BearyBookSyncSet, outcome: BearyBookSyncMergeOutcome,
+                                  baseline: BearyDiaryBookStore.State,
+                                  readCover: (String) -> Data?) -> [CoverApplication]? {
+        let localById = Dictionary(grouping: baseline.books, by: \.id)
+        let winners = Dictionary(grouping: outcome.bookUpserts, by: \.id)
+        var applications: [CoverApplication] = []
+        for record in set.books where record.deleted == 0 {
+            guard let hash = record.coverHash else { continue }
+            if outcome.deletedBookIds.contains(record.bookId) { continue }
+            guard (localById[record.bookId]?.count ?? 0) <= 1 else { return nil }
+            let current = localById[record.bookId]?.first
+            let remoteWins = winners[record.bookId]?.count == 1
+                && winners[record.bookId]?.first == book(from: record)
+            // The loser is never even admitted to byte staging.
+            if !remoteWins && outcome.forcePushBookIds.contains(record.bookId) { continue }
+            let localData = current?.customCoverImageFileName.flatMap(readCover)
+            if !remoteWins {
+                guard let current, persistedLiveMatches(current, record: record) else { continue }
+                if let localData, !localData.isEmpty, BearyCrypto.sha256Hex(localData) == hash { continue }
+                guard current.customCoverImageFileName == BearyDiaryBookStore.versionedCoverFileName(bookId: record.bookId, hash: hash)
+                else { return nil }
+            }
+            if let localData, !localData.isEmpty, BearyCrypto.sha256Hex(localData) == hash {
+                applications.append(CoverApplication(record: record, bytes: localData, isRepair: !remoteWins))
+            } else {
+                guard let bytes = set.coverDataByHash[hash], !bytes.isEmpty,
+                      BearyCrypto.sha256Hex(bytes) == hash else { return nil }
+                applications.append(CoverApplication(record: record, bytes: bytes, isRepair: !remoteWins))
+            }
+        }
+        return applications
+    }
+
     /// 全集交换合并（transport 腿用）：本与归属各自 per-id LWW
     /// 按 updatedAt 毫秒，同毫秒墓碑胜、活记录同毫秒内容键字典
     /// 序大者胜（不看本地／远端位置）；封面字节取并集、只留合并后活本引用
@@ -546,6 +592,7 @@ final class BearyBookSync {
                                      pendingAtStart: [String: Int64],
                                      observedDeletes: [String: Int64] = [:]) -> Bool {
         guard owner.isCurrent, Self.validBookRecords(returned.books),
+              let admission = BearyDiaryBookStore.editorAdmission(),
               var state = loadState(accountId: accountId),
               let localState = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
         let set = BearyClockClamp.bookSet(returned)
@@ -556,21 +603,14 @@ final class BearyBookSync {
         guard owner.isCurrent, saveState(state, accountId: accountId), owner.isCurrent else { return false }
         let fenced = Self.mergedSet(local: Self.deletionSet(retained), remote: set)
         let outcome = Self.merge(books: fenced.books, assignments: fenced.assignments, localState: localState)
-        guard owner.isCurrent, BearyDiaryBookStore.applySyncedBooks(
-            bookUpserts: outcome.bookUpserts,
-            deletedBookIds: outcome.deletedBookIds,
-            assignmentChanges: outcome.assignmentChanges,
-            forAccount: accountId), owner.isCurrent else { return false }
-        let liveBookIds = Set(BearyDiaryBookStore.loadBooks(accountId: accountId).map { $0.id })
-        for record in fenced.books where record.deleted == 0 && liveBookIds.contains(record.bookId) {
-            guard owner.isCurrent, let hash = record.coverHash,
-                  let data = fenced.coverDataByHash[hash],
-                  BearyCrypto.sha256Hex(data) == hash,
-                  let fileName = BearyDiaryBookStore.saveCoverImage(
-                    accountId: accountId, bookId: record.bookId, data: data) else { continue }
-            _ = BearyDiaryBookStore.setCoverImageFileName(
-                accountId: accountId, bookId: record.bookId, fileName: fileName)
-        }
+        guard let covers = Self.coverApplications(set: fenced, outcome: outcome, baseline: localState,
+            readCover: { BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: $0) }),
+            owner.isCurrent, BearyDiaryBookStore.applySyncedBooks(
+                bookUpserts: outcome.bookUpserts,
+                deletedBookIds: outcome.deletedBookIds,
+                assignmentChanges: outcome.assignmentChanges,
+                forAccount: accountId, expectedBaseline: localState, verifiedCovers: covers,
+                admission: admission, ownerIsCurrent: { owner.isCurrent }), owner.isCurrent else { return false }
         guard owner.isCurrent, var latest = loadState(accountId: accountId),
               let actual = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
         let absent = Set(latest.pendingDeletes.keys).subtracting(actual.books.map(\.id))
