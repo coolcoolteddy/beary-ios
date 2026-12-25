@@ -2522,7 +2522,12 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(layoutSource.contains("ifletpeopleView{peopleView.frame="))
 
         XCTAssertTrue(profileSource.contains(
-            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()}"))
+            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()startPeopleRecognitionIfNeeded()}"))
+        // An initially hidden module cannot launch its own scanner. The visible
+        // Review page must start the same authorized scan without requiring a module.
+        XCTAssertTrue(profileSource.contains("@objcfuncstartPeopleRecognitionIfNeeded(){guardyearReviewPageActive,isOwnProfile,isViewLoaded,!view.isHidden,view.window!=nil,UIApplication.shared.applicationState==.activeelse{return}"))
+        XCTAssertTrue(profileSource.contains("guardproof.sourceVerified,peopleRecognitionScanScope!=proof.scopeelse{return}"))
+        XCTAssertTrue(profileSource.contains("overridefuncviewWillAppear(_animated:Bool){super.viewWillAppear(animated)yearReviewPageActive=truestartPeopleRecognitionIfNeeded()"))
         XCTAssertFalse(profileSource.contains("cachedPeopleModuleView!=nil"))
     }
 }
