@@ -66,9 +66,12 @@ class LegacyMediaProofContract(unittest.TestCase):
 
     def test_actual_retirement_gate(self):
         migrate = ENTRY.split("static func migrateLegacyBucketsToSingleBucket()", 1)[1].split("private static func saveSingleBucketReport", 1)[0]
-        self.assertLess(migrate.index("let evidence = result.legacyMediaEvidence"), migrate.index("retireLegacyBucketFiles("))
-        self.assertLess(migrate.index("phase: .receipt"), migrate.index("retireLegacyBucketFiles("))
-        self.assertEqual(migrate.count("legacyMediaEvidence(from: sourceId) == evidence"), 2)
+        run = ENTRY.split("private static func runPreparedLegacyImport", 1)[1].split("/// Former backup names", 1)[0]
+        self.assertIn("BearyLegacyRetirement.prepare(", migrate)
+        self.assertLess(run.index("BearyLegacyRetirement.beginImport("), run.index("let result = mergeLegacyBucket"))
+        self.assertLess(run.index("phase: .receipt"), run.index("BearyLegacyRetirement.admitVerifiedImport"))
+        self.assertIn("legacyMediaEvidence(from: sourceId) == evidence", run)
+        self.assertIn("BearyLegacyRetirement.finish(base: base, plan: admitted", run)
         self.assertIn("failed.append(sourceId)", migrate)
 
 
