@@ -653,6 +653,7 @@ extension BearyComposerViewController {
         // 发布在途与关闭保存期间同冻——正文/标题只读
         // （UITextView 不可编辑时仍可选区复制），各入口钮同禁。
         let frozen = isPublishing || isDraftExitSaving || isClosing || editOriginFrozen
+        if frozen { invalidateSavedVideoPreview() }
         textView.isEditable = !frozen
         headlineField.isEditable = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、

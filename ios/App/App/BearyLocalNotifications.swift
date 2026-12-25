@@ -22,6 +22,15 @@ final class BearyLocalNotifications: NSObject {
 
         var defaultsKey: String { "beary.localNotifications.\(rawValue)" }
 
+        /// Product defaults are independent of the system authorization
+        /// status. A new kind must choose an explicit default here.
+        var defaultEnabled: Bool {
+            switch self {
+            case .dailyReminder, .trashExpiry: return true
+            case .pastDay: return false
+            }
+        }
+
         /// 设置页与开发者模式测试用的显示名。
         var title: String {
             switch self {
@@ -48,7 +57,6 @@ final class BearyLocalNotifications: NSObject {
     private static let firstEntryPromptShownKey = "beary.localNotifications.firstEntryPromptShown"
     /// 首篇通知卡下滑误关次数：误关最多再来一次（D6，与导入卡同口径）。
     private static let firstEntryPromptDismissCountKey = "beary.localNotifications.firstEntryPromptDismissCount"
-    private static let legacyDefaultMigrationDoneKey = "beary.localNotifications.legacyDefaultMigrated"
     /// 每晚提醒按本地日分条排程：标识 = 前缀 + 本地日（YYYY-MM-DD），
     /// 每天一条独立标识；旧的单条固定标识 beary.local.daily-reminder
     /// 在下一轮差分提交里被当作失效项清掉，无需单独迁移。
@@ -138,10 +146,12 @@ final class BearyLocalNotifications: NSObject {
         return gen == generation && accountId == latestAccountId
     }
 
-    private func setLatestAccountId(_ accountId: Int?) {
+    private func setLatestAccountId(_ accountId: Int?, generation gen: UInt64) -> Bool {
         stateLock.lock()
+        defer { stateLock.unlock() }
+        guard gen == generation else { return false }
         latestAccountId = accountId
-        stateLock.unlock()
+        return true
     }
 
     private override init() {
@@ -166,21 +176,35 @@ final class BearyLocalNotifications: NSObject {
 
     // MARK: - 开关
 
+    /// Settings snapshots may read on a background queue while the user
+    /// changes a preference on main. Consume the old pause marker and update
+    /// its replacement under one lock, so migration cannot undo that choice.
+    private let preferenceLock = NSLock()
+
     /// 开关默认值：无已存值时，回收站到期提醒与 21:00 写日记提醒默认开
     /// （回收站 Li 2026-12-08 定；21:00 提醒 Li 2026-12-09 定默认开），
     /// 其余一项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
     /// 其余一项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
+        preferenceLock.lock()
+        defer { preferenceLock.unlock() }
         if kind == .dailyReminder { migratePausedDailyReminderIfNeeded() }
         if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
-            return kind == .trashExpiry || kind == .dailyReminder
+            return kind.defaultEnabled
         }
         return UserDefaults.standard.bool(forKey: kind.defaultsKey)
     }
 
     func setEnabled(_ enabled: Bool, for kind: Kind) {
+        preferenceLock.lock()
+        if kind == .dailyReminder {
+            // A new explicit choice supersedes the old pause flag, including
+            // reset-to-defaults before the first preference read.
+            UserDefaults.standard.removeObject(forKey: Self.dailyReminderPausedKey)
+        }
         UserDefaults.standard.set(enabled, forKey: kind.defaultsKey)
+        preferenceLock.unlock()
         BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
         refreshAll(force: true)
     }
@@ -190,6 +214,7 @@ final class BearyLocalNotifications: NSObject {
     /// 用户在通知页重新打开写日记提醒即恢复。只在读开关时惰性迁移一次。
     private static let dailyReminderPausedKey = "beary.localNotifications.dailyReminderPaused"
 
+    // Called only with preferenceLock held by isEnabled.
     private func migratePausedDailyReminderIfNeeded() {
         guard UserDefaults.standard.bool(forKey: Self.dailyReminderPausedKey) else { return }
         UserDefaults.standard.set(false, forKey: Self.dailyReminderPausedKey)
@@ -197,26 +222,10 @@ final class BearyLocalNotifications: NSObject {
         BearySettingsSync.shared.noteLocalChange(key: Kind.dailyReminder.defaultsKey)
     }
 
-    /// 一次性迁移（#2076 后补）：旧默认开时代收过提醒的老用户，无已存值时继续收。
-    /// 判定用两个事实：① 弹过首篇弹窗（firstEntryPromptShownKey）；② 当前已授权
-    /// （.authorized／.provisional）。旧弹窗点“好”只请求授权、不写开关值，三项默认开，
-    /// 所以同时满足这两条的老用户就是之前在收提醒的人；没弹过弹窗的新用户、拒绝授权
-    /// 的用户都不符合。只写无已存值的种类；已存值（手动改过开关）一律不动。
-    /// 待发送请求不作判定信号：每日提醒只排当晚一条、到期只在有待办事件时才有
-    /// 待发送，查不到不代表没收过。
-    /// 在 refreshAll 的授权回调里跑：授权状态现成，跑完再读开关；只跑一次（标记键防重复）。
-    private func runLegacyDefaultMigrationIfNeeded(authorizationStatus: UNAuthorizationStatus) {
-        guard !UserDefaults.standard.bool(forKey: Self.legacyDefaultMigrationDoneKey) else { return }
-        // 标记只在判定成立后写：未授权/未弹首篇卡时不消耗迁移，
-        // 后续授权再跑（R3-04 F4）；写入走记账，与 setEnabled 同口径跨设备一致。
-        guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
-        guard UserDefaults.standard.bool(forKey: Self.firstEntryPromptShownKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.legacyDefaultMigrationDoneKey)
-        for kind in Kind.allCases where UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
-            UserDefaults.standard.set(true, forKey: kind.defaultsKey)
-            BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
-        }
-    }
+    // System authorization is not evidence of per-kind consent. The old
+    // first-entry marker also recorded dismissed sheets; it cannot distinguish
+    // legacy users from a newly authorized user. Never synthesize stored
+    // choices from it. Previously stored true/false values remain untouched.
 
     // MARK: - 权限
 
@@ -254,10 +263,10 @@ final class BearyLocalNotifications: NSObject {
     }
 
     /// 门槛 4：写完第一篇日记后问一次。先弹自建说明卡，只留一个「继续」钮
-    /// （HIG：授权前置说明卡只能一个按钮）；点后只开每日 21:00 写作提醒这一项
-    /// （其余两项仍关，留设置里按需开），再调系统框；不另设「暂时不用」钮，
-    /// 不想开的在设置里关通知开关。系统态已决定（已授权／已拒绝）或卡已弹过，
-    /// 均不再弹。说明卡先讲清三类提醒（各在设置里单独开关）；卡被已有弹窗挡住时
+    /// （HIG：授权前置说明卡只能一个按钮）；点后请求系统通知权限，
+    /// 不改用户已存的种类开关。未设置者仍按当前默认（写作、回收站开，
+    /// 那年今日关）。系统态已决定（已授权／已拒绝）或卡已弹过，
+    /// 均不再弹。卡被已有弹窗挡住时
     /// 不记已展示，稍后重试。
     func promptAfterFirstEntryIfNeeded(from presenter: UIViewController) {
         promptAfterFirstEntryIfNeeded(from: presenter, retryCount: 0)
@@ -283,8 +292,8 @@ final class BearyLocalNotifications: NSObject {
                     BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.first_entry_prompt.confirm", comment: ""), style: .default) { [weak self, weak presenter] in
                         guard let self = self, let presenter = presenter else { return }
                         UserDefaults.standard.set(true, forKey: Self.firstEntryPromptShownKey)
-                        // 只开刚答应的写作提醒一项；其余两项不动（默认关，设置里按需开）。
-                        self.setEnabled(true, for: .dailyReminder)
+                        // This authorizes delivery, not a preference override.
+                        // Stored choices and the current defaults remain authoritative.
                         self.requestAuthorizationIfNeeded {
                             BearyToast.show(in: presenter.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) { [weak self] in
                                 self?.openSystemSettings()
@@ -357,43 +366,94 @@ final class BearyLocalNotifications: NSObject {
 
     /// 幂等重算。非强制时 5 分钟内只刷一次（回前台高频触发时不反复读盘）；
     /// 发布 / 撤回 / 切号 / 开关翻转走强制。
-    func refreshAll(force: Bool = false) {
+    enum RefreshResult: Equatable {
+        case succeeded
+        case failed
+        case abandoned
+    }
+
+    private struct RefreshAttempt {
+        let generation: UInt64
+        let auth: Int
+        let session: Int
+        let clear: Int
+        let isCancelled: () -> Bool
+        let completion: ((RefreshResult) -> Void)?
+    }
+
+    private func isCurrent(_ attempt: RefreshAttempt) -> Bool {
+        !attempt.isCancelled()
+            && isCurrentGeneration(attempt.generation)
+            && SessionManager.shared.currentAuthEpoch == attempt.auth
+            && SessionManager.shared.currentSessionGeneration == attempt.session
+            && BearyCloudKitCheckpointStore.currentClearEpoch == attempt.clear
+    }
+
+    /// Publish the result on the same executor as account changes. A
+    /// snapshot that was correct off-main must still belong to this attempt
+    /// when the background completion is delivered.
+    private func complete(_ attempt: RefreshAttempt, result: RefreshResult) {
+        guard attempt.completion != nil else { return }
+        DispatchQueue.main.async {
+            attempt.completion?(self.isCurrent(attempt) ? result : .abandoned)
+        }
+    }
+
+    func refreshAll(force: Bool = false, isCancelled: @escaping () -> Bool = { false },
+                    completion: ((RefreshResult) -> Void)? = nil) {
+        // All admission/owner snapshots are taken together on main, including
+        // callers arriving on the background task or OS notification queue.
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { completion?(.abandoned); return }
+                self.refreshAll(force: force, isCancelled: isCancelled, completion: completion)
+            }
+            return
+        }
+        guard !isCancelled() else { completion?(.abandoned); return }
         purgeLegacyPastSelfNotifications()
-        if !force, let last = lastRefreshAt, Date().timeIntervalSince(last) < 300 { return }
+        if !force, let last = lastRefreshAt, Date().timeIntervalSince(last) < 300 {
+            completion?(.abandoned)
+            return
+        }
         lastRefreshAt = Date()
-        // 代次先行：本次重算一旦开始，在途的旧重算提交即失效（第 5 项）；
-        // 未授权 / 无账号的清理同样先推进代次，旧提交不得把通知写回来。
-        let gen = nextGeneration()
+        let attempt = RefreshAttempt(generation: nextGeneration(),
+            auth: SessionManager.shared.currentAuthEpoch,
+            session: SessionManager.shared.currentSessionGeneration,
+            clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+            isCancelled: isCancelled, completion: completion)
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] settings in
-            guard let self = self else { return }
-            // 一次性迁移先跑：授权状态现成，跑完再读开关（见 runLegacyDefaultMigrationIfNeeded）。
-            self.runLegacyDefaultMigrationIfNeeded(authorizationStatus: settings.authorizationStatus)
-            guard Self.isAuthorized(settings) else {
-                self.setLatestAccountId(nil)
-                self.removeAllLocalPending(center: center, generation: gen)
-                return
-            }
             DispatchQueue.main.async {
-                // 游客同路排程（2026-12-11 Li 定）：本地通知不需登录，
-                // 未登录用本地分桶哨兵 -1（与草稿／日记同一桶）重算，
-                // 开关拨了即生效，不再只记偏好等登录。
-                // 身份未确认且有缓存会话时本轮跳过、不清待发送：可能是
-                // 已登录用户冷启动 /me 未回，此时按游客重算会把已排提醒
-                // 换成游客桶的；/me 回包后 notifyUserChanged 触发强制重算。
+                guard let self, self.isCurrent(attempt) else {
+                    completion?(.abandoned)
+                    return
+                }
+                guard Self.isAuthorized(settings) else {
+                    guard self.setLatestAccountId(nil, generation: attempt.generation) else {
+                        completion?(.abandoned); return
+                    }
+                    self.removeAllLocalPending(center: center, attempt: attempt)
+                    return
+                }
+                // A cached, unresolved account must not be replaced with
+                // guest reminders. The later authoritative identity refresh
+                // will make its own attempt; this one has no receipt.
                 if SessionManager.shared.currentUser == nil,
                    !SessionManager.shared.identityResolved,
                    SessionManager.shared.hasCachedSession {
+                    completion?(.abandoned)
                     return
                 }
                 let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-                self.setLatestAccountId(accountId)
+                guard self.setLatestAccountId(accountId, generation: attempt.generation) else {
+                    completion?(.abandoned); return
+                }
                 let enabled = Dictionary(uniqueKeysWithValues: Kind.allCases.map { ($0, self.isEnabled($0)) })
-                // 回收站保留天数在主线程随账号一起拍下再进后台重算，
-                // 免得切号／Plus 翻转后按新档位排旧账号的到期提醒。
                 let trashRetentionDays = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
                 DispatchQueue.global(qos: .utility).async {
-                    self.rebuild(center: center, accountId: accountId, enabled: enabled, trashRetentionDays: trashRetentionDays, generation: gen)
+                    self.rebuild(center: center, accountId: accountId, enabled: enabled,
+                                 trashRetentionDays: trashRetentionDays, attempt: attempt)
                 }
             }
         }
@@ -434,16 +494,19 @@ final class BearyLocalNotifications: NSObject {
         }
     }
 
-    private func removeAllLocalPending(center: UNUserNotificationCenter, generation gen: UInt64) {
-        // 快照与写盘分离：先取待发送快照，真正删除时回到串行队列再验一次代次，
-        // 避免删除与新提交交错（第 5 项）。
+    private func removeAllLocalPending(center: UNUserNotificationCenter, attempt: RefreshAttempt) {
         center.getPendingNotificationRequests { [weak self] requests in
-            guard let self = self else { return }
+            guard let self else { attempt.completion?(.abandoned); return }
             let ids = requests.map(\.identifier).filter { $0.hasPrefix("beary.local.") }
-            guard !ids.isEmpty else { return }
             self.commitQueue.async {
-                guard self.isCurrentGeneration(gen) else { return }
-                center.removePendingNotificationRequests(withIdentifiers: ids)
+                guard self.isCurrent(attempt) else { attempt.completion?(.abandoned); return }
+                if !ids.isEmpty { center.removePendingNotificationRequests(withIdentifiers: ids) }
+                guard attempt.completion != nil else { return }
+                center.getPendingNotificationRequests { remaining in
+                    guard self.isCurrent(attempt) else { attempt.completion?(.abandoned); return }
+                    let cleared = !remaining.contains { $0.identifier.hasPrefix("beary.local.") }
+                    self.complete(attempt, result: cleared ? .succeeded : .failed)
+                }
             }
         }
     }
@@ -456,7 +519,7 @@ final class BearyLocalNotifications: NSObject {
     /// userInfo 已是游客桶，不会被本清理误删（归属过滤）。
     func purgeForDeletedAccount(accountId: Int) {
         let gen = nextGeneration()
-        setLatestAccountId(nil)
+        guard setLatestAccountId(nil, generation: gen) else { return }
         let center = UNUserNotificationCenter.current()
         center.getPendingNotificationRequests { [weak self] requests in
             guard let self = self else { return }
@@ -554,12 +617,14 @@ final class BearyLocalNotifications: NSObject {
     /// 重算时重新尝试添加，即恢复路径）。
     static private(set) var lastScheduleError: String?
 
-    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, generation gen: UInt64) {
-        // 第 4 项：先取消已关种类的待发送——这一步不需要归档；归档读不到时
-        // 下面直接 return，但已关提醒不会再响。取消走串行提交队列，代次过期即丢弃。
+    private func rebuild(center: UNUserNotificationCenter, accountId: Int, enabled: [Kind: Bool], trashRetentionDays: Int, attempt: RefreshAttempt) {
+        guard isCurrent(attempt) else { attempt.completion?(.abandoned); return }
+        // Disabled kinds are cancelled even if archive projection fails.
         let disabledKinds = Kind.allCases.filter { enabled[$0] != true }
+        let disabledCleanup = DispatchGroup()
         if !disabledKinds.isEmpty {
-            cancelKinds(disabledKinds, center: center, generation: gen)
+            disabledCleanup.enter()
+            cancelKinds(disabledKinds, center: center, attempt: attempt) { disabledCleanup.leave() }
         }
         let now = Date()
         let nowMs = Int(now.timeIntervalSince1970 * 1000)
@@ -579,8 +644,12 @@ final class BearyLocalNotifications: NSObject {
         } else if accountId == SessionManager.localAccountId {
             entries = Self.loadLocalBucketEntries(accountId: accountId)
         } else {
+            disabledCleanup.notify(queue: commitQueue) {
+                self.complete(attempt, result: .failed)
+            }
             return
         }
+        guard isCurrent(attempt) else { attempt.completion?(.abandoned); return }
         var desired: [DesiredRequest] = []
 
         // 1. 每晚写日记提醒：接下来 7 晚 21:00（本地时间），每天一条独立标识；
@@ -704,9 +773,10 @@ final class BearyLocalNotifications: NSObject {
         // fireDate 按设备本地墙钟推算，commitDesired 拆分也用本地日历：
         // 触发分量带本地时区，跨时区后仍按当地 21:00/9:00 响（R3-04 F1）。
         let desiredSnapshot = desired
-        commitQueue.async { [weak self] in
-            guard let self = self else { return }
-            self.commitDesired(desiredSnapshot, center: center, accountId: accountId, generation: gen, calendar: localCalendar)
+        disabledCleanup.notify(queue: commitQueue) { [weak self] in
+            guard let self else { attempt.completion?(.abandoned); return }
+            self.commitDesired(desiredSnapshot, center: center, accountId: accountId,
+                               attempt: attempt, calendar: localCalendar)
         }
     }
 
@@ -731,15 +801,16 @@ final class BearyLocalNotifications: NSObject {
     /// 取消指定种类的全部待发送（第 4 项：不依赖归档，先行取消）。
     /// 每晚提醒与那年今日按日分条（前缀）。
     /// 测试通知（beary.local.test-…）不属于任一种类，不会被取消。
-    private func cancelKinds(_ kinds: [Kind], center: UNUserNotificationCenter, generation gen: UInt64) {
+    private func cancelKinds(_ kinds: [Kind], center: UNUserNotificationCenter,
+                             attempt: RefreshAttempt, completion: @escaping () -> Void) {
         center.getPendingNotificationRequests { [weak self] requests in
-            guard let self = self else { return }
+            guard let self else { completion(); return }
             let ids = requests.map(\.identifier).filter { id in
                 kinds.contains { kind in Self.identifier(id, belongsTo: kind) }
             }
-            guard !ids.isEmpty else { return }
             self.commitQueue.async {
-                guard self.isCurrentGeneration(gen) else { return }
+                defer { completion() }
+                guard self.isCurrent(attempt), !ids.isEmpty else { return }
                 center.removePendingNotificationRequests(withIdentifiers: ids)
             }
         }
@@ -757,11 +828,14 @@ final class BearyLocalNotifications: NSObject {
     /// 清掉失效的（已关开关 / 已删篇 / 已过期），只提交新增
     /// 或变化的；触发时刻与正文都相同的已排提醒不再重复提交。
     /// 音效只在这里设一次（content.sound）：音效支按 kind 在此取专属音效文件。
-    private func commitDesired(_ desired: [DesiredRequest], center: UNUserNotificationCenter, accountId: Int, generation gen: UInt64, calendar: Calendar) {
-        guard isCurrentCommit(gen, accountId: accountId) else { return }
+    private func commitDesired(_ desired: [DesiredRequest], center: UNUserNotificationCenter, accountId: Int, attempt: RefreshAttempt, calendar: Calendar) {
+        func current() -> Bool {
+            isCurrent(attempt) && isCurrentCommit(attempt.generation, accountId: accountId)
+        }
+        guard current() else { attempt.completion?(.abandoned); return }
         let desiredIds = Set(desired.map(\.identifier))
         center.getPendingNotificationRequests { [weak self] requests in
-            guard let self = self else { return }
+            guard let self else { attempt.completion?(.abandoned); return }
             var pending: [String: UNNotificationRequest] = [:]
             // 开发者测试通知不进差分（与 purge 两函数同口径，R3-04 F6）。
             for request in requests where request.identifier.hasPrefix("beary.local.")
@@ -770,10 +844,14 @@ final class BearyLocalNotifications: NSObject {
             }
             let stale = Set(pending.keys).subtracting(desiredIds)
             self.commitQueue.async {
-                guard self.isCurrentCommit(gen, accountId: accountId) else { return }
+                guard current() else { attempt.completion?(.abandoned); return }
                 if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: Array(stale)) }
                 Self.lastScheduleError = nil
+                let adds = DispatchGroup()
+                let resultLock = NSLock()
+                var firstError: String?
                 for item in desired {
+                    guard current() else { break }
                     if let existing = pending[item.identifier],
                        Self.isSameReminder(existing, as: item, calendar: calendar) {
                         continue
@@ -789,11 +867,37 @@ final class BearyLocalNotifications: NSObject {
                     comps.timeZone = calendar.timeZone
                     let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
                     let request = UNNotificationRequest(identifier: item.identifier, content: content, trigger: trigger)
+                    guard current() else { break }
+                    adds.enter()
                     center.add(request) { error in
-                        if let error = error {
-                            Self.lastScheduleError = "\(item.identifier): \(error.localizedDescription)"
+                        if let error {
+                            resultLock.withLock {
+                                if firstError == nil { firstError = "\(item.identifier): \(error.localizedDescription)" }
+                            }
                             BearyLog.debug(tag: "BearyLocalNotifications", "schedule failed id=%@ error=%@", item.identifier, error.localizedDescription)
                         }
+                        adds.leave()
+                    }
+                }
+                // An OS add already submitted cannot be recalled by cancelling
+                // this task. Never report it successful before the callback
+                // and a fresh pending-set receipt, nor issue more after expiry.
+                adds.notify(queue: self.commitQueue) {
+                    guard current() else { attempt.completion?(.abandoned); return }
+                    let error = resultLock.withLock { firstError }
+                    Self.lastScheduleError = error
+                    guard attempt.completion != nil else { return }
+                    center.getPendingNotificationRequests { actual in
+                        guard current() else { attempt.completion?(.abandoned); return }
+                        let managed = actual.filter { $0.identifier.hasPrefix("beary.local.")
+                            && !$0.identifier.hasPrefix("beary.local.test-") }
+                        let matches = managed.count == desired.count
+                            && Set(managed.map(\.identifier)) == desiredIds
+                            && desired.allSatisfy { item in
+                                managed.contains { $0.identifier == item.identifier
+                                    && Self.isSameReminder($0, as: item, calendar: calendar) }
+                            }
+                        self.complete(attempt, result: error == nil && matches ? .succeeded : .failed)
                     }
                 }
             }
@@ -834,7 +938,9 @@ final class BearyLocalNotifications: NSObject {
               request.content.categoryIdentifier == categoryIdentifier(for: item.kind),
               request.content.threadIdentifier == "beary.local.\(item.kind.rawValue)",
               (request.content.userInfo["accountId"] as? Int) == (item.userInfo["accountId"] as? Int),
-              let trigger = request.trigger as? UNCalendarNotificationTrigger else { return false }
+              (request.content.userInfo["kind"] as? String) == (item.userInfo["kind"] as? String),
+              (request.content.userInfo["dayKey"] as? String) == (item.userInfo["dayKey"] as? String),
+              let trigger = request.trigger as? UNCalendarNotificationTrigger, !trigger.repeats else { return false }
         let wanted = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.fireDate)
         let existing = trigger.dateComponents
         return existing.timeZone == calendar.timeZone

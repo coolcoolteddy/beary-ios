@@ -8,6 +8,49 @@ import CloudKit
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
 
+    private func deletionFixture(_ id: String, _ stamp: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
+        BearyDraftSyncRecord(draftId: id, title: nil, content: "", payload: "{}",
+                             updatedAt: stamp, deleted: deleted)
+    }
+
+    func testQuarantinedLocalEchoCannotSettlePendingDeletion() {
+        let tombstone = deletionFixture("fixture", 20, 1)
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: .unproven([tombstone]), pending: ["fixture": 20],
+            persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+        let mismatch = BearyDraftExchangeReceipt(records: [tombstone],
+            confirmedRemoteRecords: [deletionFixture("fixture", 19, 1)])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: mismatch, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+    }
+
+    func testRealReceiptRequiresCurrentStampAndPersistedLocalResult() {
+        let tombstone = deletionFixture("fixture", 20, 1)
+        let proof = BearyDraftExchangeReceipt(records: [tombstone], confirmedRemoteRecords: [tombstone])
+        XCTAssertEqual(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []), ["fixture"])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 21], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 20], persistedAbsent: [], persistedLive: []).isEmpty)
+        let duplicate = BearyDraftExchangeReceipt(records: [tombstone, tombstone], confirmedRemoteRecords: [tombstone])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: duplicate, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+    }
+
+    func testOldAndEqualLiveNeverRevivePendingDeletion() {
+        let older = deletionFixture("a", 9, 0)
+        let equal = deletionFixture("b", 10, 0)
+        let newer = deletionFixture("c", 11, 0)
+        let pending = ["a": Int64(10), "b": Int64(10), "c": Int64(10)]
+        XCTAssertEqual(BearyDraftDeletionSettlement.recordsForApply([older, equal, newer], pending: pending), [newer])
+        let proof = BearyDraftExchangeReceipt(records: [newer], confirmedRemoteRecords: [newer])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: pending, persistedAbsent: [], persistedLive: []).isEmpty)
+        XCTAssertEqual(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: pending, persistedAbsent: [], persistedLive: ["c"]), ["c"])
+    }
+
     func testSongPlaybackActionAndLateTerminalRequests() {
         let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
                           previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)
@@ -456,6 +499,35 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.draftId, "export-raw")
         XCTAssertEqual(try Data(contentsOf: legacy), legacyData)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testDeletionSettlementRefusesPhysicalAmbiguityAndRepairEvidence() throws {
+        // Uses the existing isolated XCTest runner store, never CloudKit/LAN.
+        let current = try XCTUnwrap(BearyDraftStore.fileURL(for: testAccountId))
+        let legacy = try XCTUnwrap(BearyDraftStore.legacyGlobalFileURL())
+        let v2 = try XCTUnwrap(BearyDraftStore.legacyV2FileURL())
+        let damage = URL(fileURLWithPath: current.path + ".bad-test-" + UUID().uuidString)
+        let defaults = UserDefaults.standard
+        for url in [current, legacy, v2] { try? FileManager.default.removeItem(at: url) }
+        defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        defer {
+            _ = BearyDraftStore.saveAll([], forAccount: testAccountId)
+            for url in [current, legacy, v2, damage] { try? FileManager.default.removeItem(at: url) }
+            defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        }
+        let draft = makeDraft(id: "physical-proof", content: "synthetic", updatedAt: 1000)
+        try JSONEncoder().encode([draft]).writeAtomically(to: legacy)
+        // The legacy-only source must not be interpreted as an empty store.
+        if let proof = BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId) {
+            XCTAssertEqual(proof.map(\.draftId), ["physical-proof"])
+        }
+        try JSONEncoder().encode([BearyDraft]()).writeAtomically(to: current)
+        XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+        try FileManager.default.removeItem(at: legacy)
+        try Data("synthetic partial repair evidence".utf8).writeAtomically(to: damage)
+        XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: damage.path))
+        XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.count, 0)
     }
 
     func testMergeLegacyDraftBucketUnion() {
