@@ -13,8 +13,12 @@ def section(source, start, end):
 class ReviewContracts(unittest.TestCase):
     def test_scope_single_update(self):
         source = read("BearyHeatmapView.swift")
-        for begin, end in (("func configure(dayCounts:", "private static func displayMonths"),
-                           ("private func scopeChanged()", "func setScope("),
+        configure = section(source, "func configure(dayCounts:", "private func beginConfigure()")
+        self.assertIn("heatmapModelQueue.async", configure)
+        self.assertIn("BearyHeatmapGridModel.prepare", configure)
+        self.assertNotIn("applyScopeState()", configure)
+        self.assertIn("applyScopeState()", section(source, "private func applyPreparedModel", "private static func displayMonths"))
+        for begin, end in (("private func scopeChanged()", "func setScope("),
                            ("private func scopeChangedFromFullscreen()", "private func applyScopeState()")):
             self.assertIn("applyScopeState()", section(source, begin, end))
         shared = section(source, "private func applyScopeState()", "@objc private func canvasTapped")
@@ -51,7 +55,9 @@ class ReviewContracts(unittest.TestCase):
         modules = read("BearyProfileViewControllerModules.swift")
         self.assertIn("BearyLocationMap.hasGroups", modules)
         self.assertIn("renderedMapThumbnailCoordinates.elementsEqual", modules)
-        heat = section(read("BearyHeatmapView.swift"), "private func drawGrid(", "// MARK: - 点按与读屏")
+        heatSource = read("BearyHeatmapView.swift")
+        self.assertIn("BearyHeatmapBitmapCacheKey.shouldReuse", heatSource)
+        heat = section(heatSource, "private func drawGrid(", "// MARK: - 点按与读屏")
         self.assertIn("var drawImages: [String: CGImage]", heat)
         self.assertIn("var failedImages = Set<String>()", heat)
         self.assertIn("gridDays[index][day - 1].emote", heat)

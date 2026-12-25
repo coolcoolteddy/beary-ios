@@ -150,6 +150,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         return control
     }()
     private let canvas = BearyHeatmapCanvasView()
+    /// 建模代次：快速切换年份／数据时，旧后台结果不得覆盖新结果。
+    private var configureGeneration = 0
+    private static let heatmapModelQueue = DispatchQueue(label: "beary.heatmap.model", qos: .userInitiated)
+    private var preparedModel: BearyHeatmapPreparedModel?
+    /// 入场描线若赶在建模完成前被调用，模型落地后再播，避免空月直接画满。
+    private var pendingEntranceAfterModel = false
+    /// 模型落地后通知容器重算脚部高度；configure 改为异步后，卡高要等模型才定。
+    var onPreparedModelApplied: (() -> Void)?
+    private var cachedBitmap: UIImage?
+    private var cachedBitmapKey: BearyHeatmapBitmapCacheKey?
     private var dayCounts: [String: Int] = [:]
     /// 心情图：当天最后一篇的小熊回应 key（没选回应不入表，画原点）。
     private var dayEmoteKeys: [String: String] = [:]
@@ -185,6 +195,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 连写线入场描一次（0.35s easeOut）；减动效直接画满。
     func playEntranceLineAnimation() {
         lineDisplayLink?.invalidate()
+        if monthsList.isEmpty, preparedModel == nil, todayYear == 0 {
+            pendingEntranceAfterModel = true
+            return
+        }
         guard BearyMotion.animated(true), !monthsList.isEmpty else {
             lineProgress = 1
             canvas.setNeedsDisplay()
@@ -256,7 +270,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.contentMode = .redraw
-        canvas.onDraw = { [weak self] context, rect in self?.drawGrid(context: context, rect: rect) }
+        canvas.onDraw = { [weak self] context, rect in self?.drawCachedGrid(context: context, rect: rect) }
         addSubview(canvas)
         let tap = UITapGestureRecognizer(target: self, action: #selector(canvasTapped(_:)))
         canvas.addGestureRecognizer(tap)
@@ -316,11 +330,13 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            invalidateBitmapCache()
             canvas.setNeedsDisplay()
         }
         // 第 28 项：字号档变了重算画布高（轴/月份名随字长）并重绘。
         if previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
             canvasHeightConstraint?.constant = adaptiveCanvasHeight(monthCount: monthsList.count)
+            invalidateBitmapCache()
             canvas.setNeedsDisplay()
         }
     }
@@ -395,60 +411,75 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     func configure(entries: [Entry]) {
-        let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
-        let projection = BearyHeatmapProjection.make(from: entries, responseKey: BearyBearResponse.currentKey(entry:))
-        configure(dayCounts: projection.dayCounts, earliestMs: nil, timeZone: calendar.timeZone,
-                  dayEmoteKeys: projection.dayEmoteKeys)
+        let generation = beginConfigure()
+        let captured = entries
+        Self.heatmapModelQueue.async { [weak self] in
+            let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: captured)
+            let projection = BearyHeatmapProjection.make(from: captured, responseKey: BearyBearResponse.currentKey(entry:))
+            let timeZone = calendar.timeZone
+            guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
+            let model = BearyHeatmapGridModel.prepare(
+                dayCounts: projection.dayCounts, dayEmoteKeys: projection.dayEmoteKeys,
+                todayYear: today.year, todayMonth: today.month, todayDay: today.day)
+            DispatchQueue.main.async {
+                self?.applyPreparedModel(model, generation: generation, timeZone: timeZone)
+            }
+        }
     }
 
     /// 按日计数画首篇月 → 当前月（至多近 12 个月）；零篇出涟漪态。
     /// earliestMs 为旧窗口口径参数，保留签名。
+    /// 逐月逐日建模在后台完成；建模期间保留上一份画面与文案，不先清空。
     func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current,
                    dayEmoteKeys: [String: String] = [:]) {
-        // 只计数快照也必须替换整个投影，不能留下上一份内容。
-        self.dayEmoteKeys = dayEmoteKeys
-        guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
+        let generation = beginConfigure()
+        let counts = dayCounts
+        let emotes = dayEmoteKeys
+        Self.heatmapModelQueue.async { [weak self] in
+            guard let today = BearyBeijingDay.todayComponents(timeZone: timeZone) else { return }
+            let model = BearyHeatmapGridModel.prepare(
+                dayCounts: counts, dayEmoteKeys: emotes,
+                todayYear: today.year, todayMonth: today.month, todayDay: today.day)
+            DispatchQueue.main.async {
+                self?.applyPreparedModel(model, generation: generation, timeZone: timeZone)
+            }
+        }
+    }
+
+    private func beginConfigure() -> Int {
+        configureGeneration += 1
+        return configureGeneration
+    }
+
+    /// 主线程只接收已建好的模型。代次不符则丢弃，旧内容继续显示。
+    private func applyPreparedModel(_ model: BearyHeatmapPreparedModel, generation: Int, timeZone: TimeZone) {
+        guard BearyHeatmapGridModel.accepts(resultGeneration: generation, currentGeneration: configureGeneration) else { return }
+        preparedModel = model
+        dayEmoteKeys = model.dayEmoteKeys
         configuredTimeZone = timeZone
-        self.dayCounts = dayCounts
-        todayYear = today.year
-        todayMonth = today.month
-        todayDay = today.day
+        dayCounts = model.dayCounts
+        todayYear = model.todayYear
+        todayMonth = model.todayMonth
+        todayDay = model.todayDay
         monthFormatter = Self.makeDateFormatter(template: "MMM")
-        allMonthsList = Self.displayMonths(dayCounts: dayCounts, todayYear: today.year, todayMonth: today.month)
+        allMonthsList = model.allMonths.map { MonthRef(year: $0.year, month: $0.month) }
+        invalidateBitmapCache()
         applyScopeState()
         lineDisplayLink?.invalidate()
         lineDisplayLink = nil
         lineProgress = 1
         canvas.setNeedsDisplay()
+        onPreparedModelApplied?()
+        if pendingEntranceAfterModel {
+            pendingEntranceAfterModel = false
+            playEntranceLineAnimation()
+        }
     }
 
     /// 首篇月 → 当前月逐月列出，超 12 个月截近 12 个月；无篇返回空。
     private static func displayMonths(dayCounts: [String: Int], todayYear: Int, todayMonth: Int) -> [MonthRef] {
-        var first: MonthRef?
-        for (key, count) in dayCounts where count > 0 {
-            let parts = key.split(separator: "-")
-            guard parts.count == 3, let year = Int(parts[0]), let month = Int(parts[1]),
-                  (1...12).contains(month) else { continue }
-            let ref = MonthRef(year: year, month: month)
-            if let current = first {
-                if (ref.year, ref.month) < (current.year, current.month) { first = ref }
-            } else {
-                first = ref
-            }
-        }
-        guard var start = first else { return [] }
-        let today = MonthRef(year: todayYear, month: todayMonth)
-        // 首篇在未来月（补写未来日）：只显当前月，不画未来空月。
-        if (start.year, start.month) > (today.year, today.month) { start = today }
-        var list: [MonthRef] = []
-        var cursor = start
-        while (cursor.year, cursor.month) <= (today.year, today.month) {
-            list.append(cursor)
-            cursor = cursor.month == 12
-                ? MonthRef(year: cursor.year + 1, month: 1)
-                : MonthRef(year: cursor.year, month: cursor.month + 1)
-        }
-        return Array(list.suffix(maxMonths))
+        BearyHeatmapGridModel.displayMonths(dayCounts: dayCounts, todayYear: todayYear, todayMonth: todayMonth)
+            .map { MonthRef(year: $0.year, month: $0.month) }
     }
 
     private func daysInMonth(_ ref: MonthRef) -> Int {
@@ -613,6 +644,55 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         return path
     }
 
+    private func invalidateBitmapCache() {
+        cachedBitmap = nil
+        cachedBitmapKey = nil
+    }
+
+    private func bitmapCacheKey(rect: CGRect) -> BearyHeatmapBitmapCacheKey {
+        BearyHeatmapBitmapCacheKey(
+            width: rect.width,
+            height: rect.height,
+            scale: traitCollection.displayScale,
+            userInterfaceStyle: traitCollection.userInterfaceStyle.rawValue,
+            accessibilityContrast: traitCollection.accessibilityContrast.rawValue,
+            contentSizeCategory: traitCollection.preferredContentSizeCategory.rawValue,
+            localeIdentifier: Self.appLocale().identifier,
+            scopeIsMonth: scope == .month,
+            isFullscreen: isFullscreen,
+            isPaperEmbedded: isPaperEmbedded,
+            singleMonthRows: singleMonthRows,
+            todayYear: todayYear,
+            todayMonth: todayMonth,
+            todayDay: todayDay,
+            months: monthsList.map { BearyHeatmapMonth(year: $0.year, month: $0.month) },
+            dayCounts: dayCounts,
+            dayEmoteKeys: dayEmoteKeys)
+    }
+
+    /// 相同尺寸／数据／主题复用已渲染位图；入场描线期间仍逐帧直绘。
+    private func drawCachedGrid(context: CGContext, rect: CGRect) {
+        let key = bitmapCacheKey(rect: rect)
+        if BearyHeatmapBitmapCacheKey.shouldReuse(cached: cachedBitmapKey, incoming: key, lineProgress: lineProgress),
+           let image = cachedBitmap {
+            image.draw(in: rect)
+            return
+        }
+        if BearyHeatmapBitmapCacheKey.canStore(lineProgress: lineProgress), rect.width > 1, rect.height > 1 {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = traitCollection.displayScale
+            format.opaque = false
+            let image = UIGraphicsImageRenderer(size: rect.size, format: format).image { renderer in
+                drawGrid(context: renderer.cgContext, rect: CGRect(origin: .zero, size: rect.size))
+            }
+            cachedBitmap = image
+            cachedBitmapKey = key
+            image.draw(in: rect)
+            return
+        }
+        drawGrid(context: context, rect: rect)
+    }
+
     private func drawGrid(context: CGContext, rect: CGRect) {
         guard todayYear > 0 else { return }
         if monthsList.isEmpty {
@@ -644,11 +724,28 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         context.setLineJoin(.round)
         // Resolve date keys and counts once per draw, rather than formatting the
         // same dates again for both line passes and every point.
-        let gridDays = monthsList.map { ref in
-            (1...daysInMonth(ref)).map { day in
-                let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
-                return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
-                        emote: dayEmoteKeys[key])
+        // 建模已在后台完成时直接用预建格；否则保持旧的逐日回落，绘制结果相同。
+        let gridDays: [[(count: Int, future: Bool, emote: String?)]]
+        if let preparedModel {
+            let cells = scope == .month ? preparedModel.monthGrid : preparedModel.yearGrid
+            if cells.count == monthsList.count {
+                gridDays = cells.map { row in row.map { (count: $0.count, future: $0.future, emote: $0.emote) } }
+            } else {
+                gridDays = monthsList.map { ref in
+                    (1...daysInMonth(ref)).map { day in
+                        let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                        return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
+                                emote: dayEmoteKeys[key])
+                    }
+                }
+            }
+        } else {
+            gridDays = monthsList.map { ref in
+                (1...daysInMonth(ref)).map { day in
+                    let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
+                    return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
+                            emote: dayEmoteKeys[key])
+                }
             }
         }
         func hasSegment(monthIndex: Int, day: Int) -> Bool {
@@ -818,6 +915,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
         guard todayYear > 0 else { onScopeChange?(scope); return }
         applyScopeState()
+        invalidateBitmapCache()
         // 画布高更新后再通知容器重算脚部高度，顺序反了算到旧高。
         onScopeChange?(scope)
         UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
@@ -883,14 +981,21 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             self?.onScopeChange?(newScope)
         }
         copy.onSelectDay = onSelect
-        copy.configure(dayCounts: dayCounts, earliestMs: nil, timeZone: configuredTimeZone,
-                       dayEmoteKeys: dayEmoteKeys)
+        // 源卡模型已建好时直接落到全屏副本，避免再等一轮后台建模闪空。
+        if let preparedModel {
+            copy.configureGeneration = 1
+            copy.applyPreparedModel(preparedModel, generation: 1, timeZone: configuredTimeZone)
+        } else {
+            copy.configure(dayCounts: dayCounts, earliestMs: nil, timeZone: configuredTimeZone,
+                           dayEmoteKeys: dayEmoteKeys)
+        }
         return copy
     }
 
     private func scopeChangedFromFullscreen() {
         guard todayYear > 0 else { return }
         applyScopeState()
+        invalidateBitmapCache()
         canvas.setNeedsDisplay()
     }
 
