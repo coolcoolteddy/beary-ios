@@ -5,14 +5,113 @@ import UIKit
 
 // MARK: - 反馈日志（2026-10-28 反馈 v3，路线 A：不做后端，走邮件附件）
 
+/// Shared authorization for persistent diagnostic records. Every queued
+/// writer carries the epoch from the event, not a fresh permission at write
+/// time. The UI may revoke immediately, but acknowledges a setting only
+/// after all already-admitted, bounded writes have completed.
+final class BearyDiagnosticRecordingGate {
+    typealias Ticket = UInt64
+    static let defaultsKey = "beary_diag_enabled"
+    static let settingDidChange = Notification.Name("bearyDiagnosticRecordingSettingDidChange")
+    static let shared = BearyDiagnosticRecordingGate(
+        enabled: (UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true),
+        persist: { enabled in
+            UserDefaults.standard.set(enabled, forKey: defaultsKey)
+            return (UserDefaults.standard.object(forKey: defaultsKey) as? Bool ?? true)
+        })
+
+    private let stateLock = NSLock()
+    private let activeWrites = DispatchGroup()
+    private let settingQueue = DispatchQueue(label: "beary.diagnostics.setting", qos: .utility)
+    private var enabled: Bool
+    private var pending = false
+    private var epoch: Ticket = 0
+    private let persist: (Bool) -> Bool
+
+    /// The injected persistence callback returns the actual stored setting.
+    init(enabled: Bool, persist: @escaping (Bool) -> Bool) {
+        self.enabled = enabled
+        self.persist = persist
+    }
+
+    var settingState: (enabled: Bool, changing: Bool) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (enabled, pending)
+    }
+
+    var committedEnabled: Bool { settingState.enabled }
+
+    private func notifySettingChange() {
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: Self.settingDidChange, object: self)
+        }
+    }
+
+    func capture() -> Ticket? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return enabled && !pending ? epoch : nil
+    }
+
+    func isCurrent(_ ticket: Ticket) -> Bool {
+        capture() == ticket
+    }
+
+    /// Admit under the state lock, then write on the caller's existing I/O
+    /// queue without holding any gate lock. The setting drain includes every
+    /// admitted write, but does not serialize independent log files.
+    @discardableResult
+    func withWrite(_ ticket: Ticket, _ body: () -> Void) -> Bool {
+        stateLock.lock()
+        guard enabled, !pending, epoch == ticket else {
+            stateLock.unlock()
+            return false
+        }
+        activeWrites.enter()
+        stateLock.unlock()
+        defer { activeWrites.leave() }
+        body()
+        return true
+    }
+
+    /// Invalidate old queued events immediately, before draining any active
+    /// write. Completion reports the resulting value on settingQueue, never
+    /// blocks the main thread on file I/O. A failed change also gets a new epoch.
+    @discardableResult
+    func setEnabled(_ value: Bool, completion: @escaping (Bool) -> Void) -> Bool {
+        stateLock.lock()
+        guard !pending else {
+            stateLock.unlock()
+            return false
+        }
+        pending = true
+        epoch &+= 1
+        stateLock.unlock()
+        notifySettingChange()
+        // No new admissions until this transition resolves; notify is a
+        // drain, not a wait, and never holds stateLock over I/O.
+        activeWrites.notify(queue: settingQueue) {
+            let actual = self.persist(value)
+            self.stateLock.lock()
+            self.enabled = actual
+            self.pending = false
+            self.stateLock.unlock()
+            self.notifySettingChange()
+            completion(actual)
+        }
+        return true
+    }
+}
+
 /// App 通用日志：反馈页日志包（zip）的日志来源。只记事件名与 API 方法 /
 /// 路径 / 状态码，绝不记用户内容——调用方只能传固定事件名，禁止把正文、
 /// 标题、邮箱、token、会话值、错误描述原文拼进事件；API 日志只记 path（不记
 /// query、不记 body、不记 header），query 里可能含搜索词等用户输入。
 /// 文件 beary-app.log 写 Documents 目录，上限 1MB，超了截旧留新（保留后
 /// 512KB、从首个换行处起）；不进设备备份（与 DiagFile 同口径）。
-/// 与 DiagFile 的区别：DiagFile 是诊断打点（可由设置页开关关闭），本日志是
-/// 反馈日志管线，始终开启——否则用户关了诊断开关后反馈 zip 里就没有日志。
+/// 与 DiagFile 走同一记录开关；关闭只停止新落盘，不删除原日志。
+/// 反馈包仍走用户主动确认与现有脱敏管线。
 /// 原始文件不进反馈包：路径里有条目 / 账号 id 与 handle，2026-12-20 起
 /// 反馈包只带 sanitizedTail 的脱敏尾巴（见下），原始日志只留本机。
 /// 部署目标 iOS 15.0、Swift 5.0：只用闭包回调，不用 async/await，不用 if-let 简写。
@@ -37,13 +136,17 @@ enum BearyAppLog {
 
     /// 固定事件名日志（如 "app launch"、"feedback mail sent"）。
     static func event(_ name: String) {
+        let gate = BearyDiagnosticRecordingGate.shared
+        guard let ticket = gate.capture() else { return }
         let now = Date()
         queue.async {
-            appendLine("\(timeFormatter.string(from: now)) \(name)\n")
-            writesSinceTrim += 1
-            if writesSinceTrim >= 50 {
-                writesSinceTrim = 0
-                trimIfNeeded()
+            gate.withWrite(ticket) {
+                appendLine("\(timeFormatter.string(from: now)) \(name)\n")
+                writesSinceTrim += 1
+                if writesSinceTrim >= 50 {
+                    writesSinceTrim = 0
+                    trimIfNeeded()
+                }
             }
         }
     }
