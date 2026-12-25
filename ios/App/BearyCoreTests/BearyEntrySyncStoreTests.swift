@@ -63,6 +63,75 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyTrashSyncStore.currentWriteSequence(), sequence)
     }
 
+    // MARK: - 有界日缓存
+
+    func testDayReadCacheKeepsHotDaysAndNeverExceedsCapacity() {
+        typealias Key = BearyEntrySyncStore.DayCacheKey
+        func key(_ day: Int) -> Key {
+            Key(primaryDirectory: "/fixture/primary", backupDirectory: "/fixture/backup",
+                dayKey: String(day))
+        }
+        var cache = BearyEntrySyncStore.DayReadCache()
+        for day in 0..<512 {
+            cache.store(key(day), fingerprint: "initial", entries: [])
+            XCTAssertLessThanOrEqual(cache.count, 512)
+        }
+        XCTAssertNotNil(cache.lookup(key(0), fingerprint: "initial"))
+        cache.store(key(512), fingerprint: "initial", entries: [])
+        XCTAssertEqual(cache.count, 512)
+        XCTAssertNotNil(cache.lookup(key(0), fingerprint: "initial"))
+        XCTAssertNil(cache.lookup(key(1), fingerprint: "initial"))
+        XCTAssertNotNil(cache.lookup(key(2), fingerprint: "initial"))
+        cache.store(key(512), fingerprint: "replacement", entries: nil)
+        XCTAssertEqual(cache.count, 512)
+        XCTAssertNil(cache.lookup(key(512), fingerprint: "initial"))
+        let missing = cache.lookup(key(512), fingerprint: "replacement")
+        XCTAssertNotNil(missing)
+        XCTAssertNil(missing?.entries)
+        XCTAssertNotNil(cache.lookup(key(2), fingerprint: "initial"))
+    }
+
+    func testDayReadCacheRejectsOtherPhysicalDirectoriesAndChangedFingerprint() {
+        typealias Key = BearyEntrySyncStore.DayCacheKey
+        let original = Key(primaryDirectory: "/fixture/a", backupDirectory: "/fixture/a.bak", dayKey: "2025-02-03")
+        let otherPrimary = Key(primaryDirectory: "/fixture/b", backupDirectory: "/fixture/a.bak", dayKey: original.dayKey)
+        let otherBackup = Key(primaryDirectory: "/fixture/a", backupDirectory: "/fixture/b.bak", dayKey: original.dayKey)
+        var cache = BearyEntrySyncStore.DayReadCache(capacity: 3)
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-day-cache", createdAtMs: 1738540800000)
+        cache.store(original, fingerprint: "same-metadata", entries: [entry])
+        XCTAssertNil(cache.lookup(otherPrimary, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(otherBackup, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(original, fingerprint: "changed-metadata"))
+        cache.store(otherPrimary, fingerprint: "same-metadata", entries: nil)
+        XCTAssertNotNil(cache.lookup(otherPrimary, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(otherPrimary, fingerprint: "same-metadata")?.entries)
+        XCTAssertEqual(cache.lookup(original, fingerprint: "same-metadata")?.entries?.first?.id, entry.id)
+    }
+
+    func testLoadDayCacheObservesChangedPrimaryFingerprintAndSharedPhysicalBucket() throws {
+        let day = "2025-01-01"
+        var source = BearySyncTestHelpers.makeEntry(id: "synthetic-cache-source", createdAtMs: 1735689600000)
+        source.content = "synthetic old"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [source]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: day))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: primary.path)
+        let originalFingerprint = BearyEntrySyncStore.dayFileFingerprint(accountId: testAccountId, dayKey: day)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: day)?.first?.content, "synthetic old")
+        // A different logical account deliberately reads the same local bucket.
+        XCTAssertEqual(BearyEntrySyncStore.dayFileURL(accountId: -1, dayKey: day), primary)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: -1, dayKey: day)?.first?.content, "synthetic old")
+        source.content = "synthetic updated"
+        source.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [source]))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_100)],
+                                              ofItemAtPath: primary.path)
+        XCTAssertNotEqual(BearyEntrySyncStore.dayFileFingerprint(accountId: -1, dayKey: day), originalFingerprint)
+        let loaded = try XCTUnwrap(BearyEntrySyncStore.loadDay(accountId: -1, dayKey: day)?.first)
+        XCTAssertEqual(loaded.content, "synthetic updated")
+        XCTAssertEqual(loaded.faceLocked, 1)
+    }
+
     // MARK: - 日文件写盘
 
     func testSaveDayRoundTripReturnsTrue() {

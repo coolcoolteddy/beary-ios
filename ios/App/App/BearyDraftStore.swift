@@ -411,6 +411,28 @@ enum BearyDraftStore {
         }
     }
 
+    /// Deletion settlement needs a physical complete source, including proof
+    /// that an ordinary earlier read did not salvage away a damaged row.
+    /// Recovery evidence is conservatively unresolved, never an empty store.
+    static func strictDeletionSettlementDrafts(forAccount accountId: Int) -> [BearyDraft]? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let current = fileURL(for: accountId, createDirectory: false),
+              let legacy = legacyGlobalFileURL(), let v2 = legacyV2FileURL() else { return nil }
+        let prefixes = [current, legacy, v2].map { $0.lastPathComponent }
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: current.deletingLastPathComponent().path)
+            guard !names.contains(where: { name in
+                prefixes.contains { name.hasPrefix($0 + ".bad-") || name.hasPrefix($0 + ".corrupt-") }
+            }) else { return nil }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // Entire directory absent; completeExportDrafts still verifies
+            // every current and legacy source (including UserDefaults v1).
+        } catch { return nil }
+        return completeExportDrafts(forAccount: accountId)
+    }
+
     /// 读全部（兼容老调用方）：失败时返回 []，但 lastLoadError 会置失败标记，
     /// 调用方不得把该 [] 当成“无草稿”。
     static func loadAll() -> [BearyDraft] {
