@@ -74,11 +74,14 @@ class FirstPage(unittest.TestCase):
             self.assertIn(k,CAT)
             for lang in ('en','zh-Hans'):
                 self.assertIn(lang,CAT[k]['localizations'],(k,lang))
-    def test_one_plant_celebration_phase(self):
+    def test_plant_transition_on_every_page_change(self):
         g=part('    private func goToPage(', '    private func recedeGarden(')
-        self.assertIn('page == Stage.welcome.rawValue, index == Stage.write.rawValue',g)
+        self.assertIn('guard gardenReady else',g)
+        self.assertNotIn('page == Stage.welcome.rawValue, index == Stage.write.rawValue',g)
         self.assertIn('slideToPage(index, generation:',g)
         self.assertIn('fadeToPage(index, generation:',g)
+        self.assertIn('setGardenPose(covered: false)',g)
+        self.assertIn('self.recedeGarden(generation:',g)
         self.assertNotIn('asyncAfter',g)
         self.assertIn('transitionGeneration == generation',g)
         self.assertIn('UIView.animate(withDuration: 0.28',TEXT)

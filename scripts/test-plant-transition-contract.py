@@ -14,9 +14,12 @@ class PlantTransitionContract(unittest.TestCase):
         tap = section("    private func goToPage(", "    private func recedeGarden(")
         for forbidden in ("installGarden(", "GardenArtwork.render(", "rebuildGardenPaths", "UIGraphicsImageRenderer", "asyncAfter"):
             self.assertNotIn(forbidden, tap)
-        self.assertIn("guard gardenReady, page == Stage.welcome.rawValue", tap)
+        self.assertIn("guard gardenReady else", tap)
+        self.assertNotIn("page == Stage.welcome.rawValue, index == Stage.write.rawValue", tap)
         self.assertIn("slideToPage(index, generation:", tap)
         self.assertIn("fadeToPage(index, generation:", tap)
+        self.assertIn("setGardenPose(covered: false)", tap)
+        self.assertIn("self.recedeGarden(generation:", tap)
         prep = section("    private func prepareGardenIfNeeded(", "    /// 空间同款 mulberry")
         self.assertLess(prep.index("DispatchQueue.global"), prep.index("GardenArtwork.render()"))
         self.assertLess(prep.index("DispatchQueue.main.async"), prep.index("self.installGarden(artwork)"))
