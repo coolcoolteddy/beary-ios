@@ -118,7 +118,17 @@ class SpotlightWithdrawal(unittest.TestCase):
         self.assertLess(invalidate.index('stateLock.lock()'),invalidate.index('BearySpotlightIndexing.setEnabled(setting)'))
         clear=(Path(__file__).resolve().parents[1]/'ios/App/App/BearySettingsViewControllerDelete.swift').read_text()
         clear_entry=clear.split('static func performClearLocalDataShared',1)[1].split('private static func clearSingleBucketLocalData',1)[0]
-        self.assertLess(clear_entry.index('UserDefaults.standard.set(true'),clear_entry.index('BearySpotlightIndex.refreshIfNeeded()'))
+        self.assertLess(clear_entry.index('BearyLocalClearDurableState.markUnresolved()'),clear_entry.index('BearySpotlightIndex.refreshIfNeeded()'))
+        durable=(Path(__file__).resolve().parents[1]/'ios/App/App/BearyDraftStore.swift').read_text().split('enum BearyLocalClearDurableState',1)[1].split('// =====',1)[0]
+        self.assertIn('static let inflightKey = "beary_clear_local_data_inflight"',durable)
+        self.assertIn('UserDefaults.standard.bool(forKey: inflightKey)',durable)
+        begin=durable.split('static func markUnresolved()',1)[1].split('static func markCompleted()',1)[0]
+        self.assertIn('UserDefaults.standard.set(true, forKey: inflightKey)',begin)
+        self.assertLess(begin.index('localMutationGeneration &+= 1'),begin.index('UserDefaults.standard.set(true'))
+        finish=durable.split('static func markCompleted()',1)[1].split('static func markFailed()',1)[0]
+        self.assertIn('UserDefaults.standard.removeObject(forKey: inflightKey)',finish)
+        self.assertIn('BearyLocalClearDurableState.markCompleted()',clear_entry)
+        self.assertIn('BearyLocalClearDurableState.markFailed()',clear_entry)
         self.assertLess(clear_entry.index('BearySpotlightIndex.refreshIfNeeded()'),clear_entry.index('DispatchQueue.global'))
         self.assertIn('if failures == 0',clear_entry)
     def test_index_inflight_revoked_never_overtakes_withdrawal(self):

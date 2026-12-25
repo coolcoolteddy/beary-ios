@@ -1,6 +1,60 @@
 import UIKit
 import ImageIO
 
+/// The existing durable unresolved-clear marker, shared by UI and store
+/// admission. It is not an authorization to re-enumerate/delete local data.
+enum BearyLocalClearDurableState {
+    static let inflightKey = "beary_clear_local_data_inflight"
+    static var hasUnresolved: Bool {
+        UserDefaults.standard.bool(forKey: inflightKey)
+    }
+    // Local queued mutations need the lifetime of an actual clear request,
+    // not the durable unresolved flag (a failed clear still permits new local
+    // writing). This is runtime admission for the same clear authority; there
+    // is no second durable marker or retrospective deletion permission.
+    struct LocalMutationTicket {
+        fileprivate let generation: UInt64
+    }
+    private static let localMutationLock = NSLock()
+    private static var localMutationGeneration: UInt64 = 0
+    private static var localClearRunning = false
+
+    static func captureLocalMutation() -> LocalMutationTicket? {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        guard !localClearRunning else { return nil }
+        return LocalMutationTicket(generation: localMutationGeneration)
+    }
+
+    static func acceptsLocalMutation(_ ticket: LocalMutationTicket?) -> Bool {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        guard let ticket else { return false }
+        return !localClearRunning && ticket.generation == localMutationGeneration
+    }
+
+    static func markUnresolved() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        localMutationGeneration &+= 1
+        localClearRunning = true
+        UserDefaults.standard.set(true, forKey: inflightKey)
+    }
+    static func markCompleted() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        UserDefaults.standard.removeObject(forKey: inflightKey)
+        localClearRunning = false
+    }
+    static func markFailed() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        // Keep the durable marker for explicit retry, but allow new local
+        // writes in the new runtime generation. Old tickets stay retired.
+        localClearRunning = false
+    }
+}
+
 // ===== 原生编辑器草稿 v3（多槽）=====
 // 单桶（2026-12-15）：草稿文件与图片目录恒本地桶
 //（beary_draft_v3_-1.json、beary_draft_images_-1/），不认账号；
