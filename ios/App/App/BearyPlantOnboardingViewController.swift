@@ -1149,14 +1149,21 @@ extension BearyPlantOnboardingViewController {
         doneMetaLabel.text = timelineMetaLabel.text
         doneBodyLabel.text = previewText()
         let name = displayName.trimmed
-        if !name.isEmpty {
-            writeTitleLabel?.text = String(
-                format: NSLocalizedString("onboarding.plant.title_write_named_format", comment: ""), name)
-            storeTitleLabel?.text = String(
-                format: NSLocalizedString("onboarding.plant.title_store_named_format", comment: ""), name)
-            doneTitleLabel?.text = String(
-                format: NSLocalizedString("onboarding.plant.title_done_named_format", comment: ""), name)
+        // Re-project each title from the current committed name on every
+        // refresh. Returning to the name page and clearing it must restore
+        // the original localized titles, not retain a previous personalized one.
+        func currentTitle(_ plain: String, namedFormat: String) -> String {
+            name.isEmpty ? plain : String(format: namedFormat, name)
         }
+        writeTitleLabel?.text = currentTitle(
+            NSLocalizedString("onboarding.plant.title_write", comment: ""),
+            namedFormat: NSLocalizedString("onboarding.plant.title_write_named_format", comment: ""))
+        storeTitleLabel?.text = currentTitle(
+            NSLocalizedString("onboarding.plant.title_store", comment: ""),
+            namedFormat: NSLocalizedString("onboarding.plant.title_store_named_format", comment: ""))
+        doneTitleLabel?.text = currentTitle(
+            NSLocalizedString("onboarding.plant.title_done", comment: ""),
+            namedFormat: NSLocalizedString("onboarding.plant.title_done_named_format", comment: ""))
         var parts: [String] = []
         if !name.isEmpty {
             parts.append(String(
