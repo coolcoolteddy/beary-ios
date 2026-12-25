@@ -163,6 +163,13 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var dayCounts: [String: Int] = [:]
     /// 心情图：当天最后一篇的小熊回应 key（没选回应不入表，画原点）。
     private var dayEmoteKeys: [String: String] = [:]
+    // Static grid stays cached. Only the active day and its fading trail are views.
+    private lazy var moodPan = UIPanGestureRecognizer(target: self, action: #selector(traceMood(_:)))
+    private var moodGeometry: Geometry?
+    private var previousMoodPoint: CGPoint?
+    private var activeMoodDay: String?
+    private var moodTrail: [(key: String, view: UIImageView)] = []
+    private var moodCanvasSize: CGSize = .zero
     /// 显示月份（首篇月 → 当前月，至多近 12 个月）；空数组＝零篇涟漪态。
     private var monthsList: [MonthRef] = []
     private var allMonthsList: [MonthRef] = []
@@ -274,6 +281,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         addSubview(canvas)
         let tap = UITapGestureRecognizer(target: self, action: #selector(canvasTapped(_:)))
         canvas.addGestureRecognizer(tap)
+        moodPan.maximumNumberOfTouches = 1
+        moodPan.cancelsTouchesInView = false
+        moodPan.delegate = self
+        canvas.addGestureRecognizer(moodPan)
         canvas.isAccessibilityElement = true
         canvas.accessibilityTraits = .button
         canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
@@ -645,6 +656,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func invalidateBitmapCache() {
+        clearMoodTrail()
         cachedBitmap = nil
         cachedBitmapKey = nil
     }
@@ -725,17 +737,16 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         // Resolve date keys and counts once per draw, rather than formatting the
         // same dates again for both line passes and every point.
         // 建模已在后台完成时直接用预建格；否则保持旧的逐日回落，绘制结果相同。
-        let gridDays: [[(count: Int, future: Bool, emote: String?)]]
+        let gridDays: [[(count: Int, future: Bool)]]
         if let preparedModel {
             let cells = scope == .month ? preparedModel.monthGrid : preparedModel.yearGrid
             if cells.count == monthsList.count {
-                gridDays = cells.map { row in row.map { (count: $0.count, future: $0.future, emote: $0.emote) } }
+                gridDays = cells.map { row in row.map { (count: $0.count, future: $0.future) } }
             } else {
                 gridDays = monthsList.map { ref in
                     (1...daysInMonth(ref)).map { day in
                         let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
-                        return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
-                                emote: dayEmoteKeys[key])
+                        return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day))
                     }
                 }
             }
@@ -743,8 +754,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             gridDays = monthsList.map { ref in
                 (1...daysInMonth(ref)).map { day in
                     let key = BearyBeijingDay.dayKey(year: ref.year, month: ref.month, day: day)
-                    return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day),
-                            emote: dayEmoteKeys[key])
+                    return (count: dayCounts[key] ?? 0, future: isFuture(ref, day: day))
                 }
             }
         }
@@ -787,25 +797,6 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             }
         }
         // 点：半径随篇数与档位缩放，铅笔主层＋蜡笔内层（clip 内缩放错位）。
-        let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
-        let dark = traitCollection.userInterfaceStyle == .dark
-        // Keep only a frame-local lookup. The existing global bitmap LRU still
-        // owns reuse across draws; even failed render/lookups run once per key here.
-        var drawImages: [String: CGImage] = [:]
-        var failedImages = Set<String>()
-        func imageForDraw(_ key: String) -> CGImage? {
-            if let hit = drawImages[key] { return hit }
-            if failedImages.contains(key) { return nil }
-            guard let image = BearyEmoteImages.image(for: key, dark: dark)
-                ?? BearyEmoteView.renderedStaticImage(for: key, dark: dark,
-                    size: CGSize(width: side, height: side)),
-                  let cgImage = image.cgImage else {
-                failedImages.insert(key)
-                return nil
-            }
-            drawImages[key] = cgImage
-            return cgImage
-        }
         for (index, ref) in monthsList.enumerated() {
             for day in 1...daysInMonth(ref) where !gridDays[index][day - 1].future {
                 let c = center(monthIndex: index, day: day, geo: geo)
@@ -816,17 +807,6 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
                     context.addPath(path)
                     context.setFillColor(BearyColors.alpha(ink, 0.18).cgColor)
                     context.fillPath()
-                    continue
-                }
-                // 心情图：选了回应显示官方表情静态图，没选画原点。
-                // Use the official static frame or existing Lottie bitmap fallback.
-                if let emoteKey = gridDays[index][day - 1].emote,
-                   let cgImage = imageForDraw(emoteKey) {
-                    context.saveGState()
-                    context.translateBy(x: c.x, y: c.y)
-                    context.scaleBy(x: 1, y: -1)
-                    context.draw(cgImage, in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side))
-                    context.restoreGState()
                     continue
                 }
                 let radius: CGFloat = [2.2, 2.8, 3.4, 4.0][min(n, 4) - 1] * geo.scale
@@ -940,6 +920,103 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             view = current.superview
         }
         return true
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === moodPan, let scroll = other.view as? UIScrollView else { return false }
+        return other === scroll.panGestureRecognizer && canvas.isDescendant(of: scroll)
+    }
+
+    @objc private func traceMood(_ pan: UIPanGestureRecognizer) {
+        let point = pan.location(in: canvas)
+        switch pan.state {
+        case .began:
+            guard !monthsList.isEmpty, !dayEmoteKeys.isEmpty else { return }
+            moodGeometry = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
+            let delta = pan.translation(in: canvas)
+            previousMoodPoint = CGPoint(x: point.x - delta.x, y: point.y - delta.y)
+        case .changed, .ended:
+            break
+        default:
+            clearMoodTrail()
+            return
+        }
+        guard let geo = moodGeometry, geo.pitchX > 0, geo.rowPitch > 0 else { return }
+        // Sample between callbacks so a quick sweep still visits narrow year cells.
+        let start = previousMoodPoint ?? point
+        let dx = point.x - start.x, dy = point.y - start.y
+        let steps = min(80, max(1, Int(ceil(2 * max(abs(dx) / geo.pitchX, abs(dy) / geo.rowPitch)))))
+        for step in 0...steps {
+            let t = CGFloat(step) / CGFloat(steps)
+            visitMood(at: CGPoint(x: start.x + dx * t, y: start.y + dy * t), geo: geo)
+        }
+        previousMoodPoint = canvas.bounds.contains(point) ? point : nil
+        if pan.state == .ended {
+            leaveMood()
+            moodGeometry = nil
+            previousMoodPoint = nil
+        }
+    }
+
+    private func visitMood(at point: CGPoint, geo: Geometry) {
+        let row = Int(floor((point.y - geo.topInset) / geo.rowPitch))
+        let column = Int(floor((point.x - geo.originX) / geo.pitchX + 0.5))
+        let index = row / rowsPerMonth
+        let day = row % rowsPerMonth * columnsPerRow + column + 1
+        guard canvas.bounds.contains(point), row >= 0, monthsList.indices.contains(index),
+              (0..<columnsPerRow).contains(column),
+              let key = writingDayKey(monthsList[index], day: day), let mood = dayEmoteKeys[key] else {
+            leaveMood()
+            return
+        }
+        guard key != activeMoodDay else { return }
+        leaveMood()
+        let side = min(max(geo.pitchX, geo.rowPitch) * 0.92, 22 * geo.scale)
+        let size = CGSize(width: side, height: side)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        guard let image = BearyEmoteImages.image(for: mood, dark: dark)
+            ?? BearyEmoteView.renderedStaticImage(for: mood, dark: dark, size: size) else { return }
+        if let old = moodTrail.firstIndex(where: { $0.key == key }) {
+            moodTrail.remove(at: old).view.removeFromSuperview()
+        }
+        if moodTrail.count >= 12 { moodTrail.removeFirst().view.removeFromSuperview() }
+        let icon = UIImageView(image: image)
+        icon.isAccessibilityElement = false
+        icon.contentMode = .scaleAspectFit
+        icon.bounds = CGRect(origin: .zero, size: size)
+        icon.center = center(monthIndex: index, day: day, geo: geo)
+        canvas.addSubview(icon)
+        moodTrail.append((key, icon))
+        activeMoodDay = key
+    }
+
+    private func leaveMood() {
+        guard let key = activeMoodDay, let icon = moodTrail.last?.view else { return }
+        activeMoodDay = nil
+        guard BearyMotion.animated(true) else {
+            moodTrail.removeLast().view.removeFromSuperview()
+            return
+        }
+        UIView.animate(withDuration: 0.4, delay: 0.08, options: [.allowUserInteraction, .curveEaseIn]) {
+            icon.alpha = 0
+        } completion: { [weak self] _ in
+            icon.removeFromSuperview()
+            self?.moodTrail.removeAll { $0.key == key && $0.view === icon }
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { clearMoodTrail() }
+    }
+
+    private func clearMoodTrail() {
+        activeMoodDay = nil
+        previousMoodPoint = nil
+        moodGeometry = nil
+        moodTrail.forEach { $0.view.removeFromSuperview() }
+        moodTrail.removeAll()
     }
 
     private var presentingFullscreen = false
@@ -1145,6 +1222,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if moodCanvasSize != canvas.bounds.size {
+            clearMoodTrail()
+            moodCanvasSize = canvas.bounds.size
+        }
         updateAccessibilityDayFrames()
     }
 
