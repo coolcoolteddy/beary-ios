@@ -1158,6 +1158,11 @@ extension BearyComposerViewController {
         let deviceOnly = editingEntry?.isDeviceOnly == true || composerDeviceOnly
         let guestLocal = isGuestLocalEdit
         let pendingLocal = isPendingLocalEdit
+        // The same immutable edit policy controls byte collection and route
+        // selection. An ordinary synced entry may still acquire a transport
+        // after assembly; only explicitly local edits skip collecting uploads.
+        let collectTransportUploads = BearyGuestPublishPolicy.shouldUploadEditMedia(
+            deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
         // 落盘桶：游客本地篇落 -1 桶，其余落发起账号桶；账号
         // 缺失停单保留，不误落游客桶与游客篇混桶。
         let bucketAccountId = guestLocal ? SessionManager.localAccountId : requestOriginAccountId
@@ -1185,7 +1190,8 @@ extension BearyComposerViewController {
                     snapshot: mediaSnapshot,
                     gifKeys: gifKeys,
                     accountId: requestOriginAccountId,
-                    includePendingMedia: pendingLocal)
+                    includePendingMedia: pendingLocal,
+                    collectTransportUploads: collectTransportUploads)
                 DispatchQueue.main.async {
                     guard self.editSaveGeneration == generation else { return }
                     guard let assembled = assembled else {
@@ -1195,8 +1201,7 @@ extension BearyComposerViewController {
                     // 选路只定一次：只留本机／游客不选（不为本地
                     // 保存起 LAN 监听等副作用），其余 WebDAV>
                     // iCloud>LAN（与发布中心同口径）。
-                    let transport = BearyGuestPublishPolicy.shouldUploadEditMedia(
-                        deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
+                    let transport = collectTransportUploads
                         ? BearyPublishCenter.selectTransport(accountId: requestOriginAccountId).transport
                         : nil
                     self.uploadEditMedia(assembled.uploads, transport: transport) { [weak self] in
@@ -1601,12 +1606,18 @@ extension BearyComposerViewController {
     /// 文件进不了缓存／读不到字节／视频缺封面即返回 nil
     /// 整单失败，调用方保留编辑器与检查点，不写缺件条目、
     /// 不静默丢图。内联 GIF key 照常附在末尾。
-    static func assembleEditMedia(snapshot: EditMediaSnapshot, gifKeys: [String], accountId: Int?, includePendingMedia: Bool) -> EditMediaAssembly? {
+    static func assembleEditMedia(snapshot: EditMediaSnapshot, gifKeys: [String], accountId: Int?, includePendingMedia: Bool, collectTransportUploads: Bool) -> EditMediaAssembly? {
         guard snapshot.videoIntent != .unresolved else { return nil }
         var images: [String] = []
         var liveVideos: [String: String] = [:]
         var imgDims: [String: [Int]] = [:]
         var uploads: [EditMediaUpload] = []
+        // Do not retain a batch of transport-only Data for a definitely local
+        // edit. All existing per-item preparation/validation still runs before
+        // the committed hash references and dimensions are returned.
+        func collectUpload(_ upload: @autoclosure () -> EditMediaUpload) {
+            if collectTransportUploads { uploads.append(upload()) }
+        }
         var seen = Set<String>()
         for item in snapshot.images {
             var imageKey = item.key
@@ -1701,12 +1712,12 @@ extension BearyComposerViewController {
                     liveVideos[imageKey] = liveKey
                 }
                 if let uploadData = uploadData {
-                    uploads.append(.image(data: uploadData, mimeType: uploadMimeType, width: uploadWidth, height: uploadHeight, liveVideoData: liveUploadData))
+                    collectUpload(.image(data: uploadData, mimeType: uploadMimeType, width: uploadWidth, height: uploadHeight, liveVideoData: liveUploadData))
                 } else if let liveUploadData = liveUploadData,
                           let data = BearyCloudKitSync.localMediaData(forKey: imageKey) {
                     // 图本身已在路上、只有新实况要传：图字节随
                     // 同一次 uploadMedia 带上（内容寻址去重）。
-                    uploads.append(.image(data: data, mimeType: BearyImagePrep.mimeType(of: data) ?? "image/jpeg", width: item.width, height: item.height, liveVideoData: liveUploadData))
+                    collectUpload(.image(data: data, mimeType: BearyImagePrep.mimeType(of: data) ?? "image/jpeg", width: item.width, height: item.height, liveVideoData: liveUploadData))
                 }
             }
         }
@@ -1735,7 +1746,7 @@ extension BearyComposerViewController {
                    let size = fileSize(of: fileURL),
                    let posterKey = video.posterKey,
                    let posterData = BearyCloudKitSync.localMediaData(forKey: posterKey) {
-                    uploads.append(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4", duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
+                    collectUpload(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4", duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
                 }
             } else {
                 guard let name = video.localFile,
@@ -1768,7 +1779,7 @@ extension BearyComposerViewController {
                     return nil
                 }
                 let mimeType = video.mimeType ?? (name.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4")
-                uploads.append(.video(fileURL: fileURL, mimeType: mimeType, duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
+                collectUpload(.video(fileURL: fileURL, mimeType: mimeType, duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
             }
             guard let videoKey = videoKey, !videoKey.isEmpty else { return nil }
         }
@@ -1780,7 +1791,7 @@ extension BearyComposerViewController {
            let posterData = BearyCloudKitSync.localMediaData(forKey: posterKey) {
             // Keep opportunistic upload of intact pending original video,
             // without making its current availability a condition of text edits.
-            uploads.append(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4",
+            collectUpload(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4",
                 duration: video.duration, width: video.width, height: video.height,
                 fileSize: Int(size), posterData: posterData))
         }
