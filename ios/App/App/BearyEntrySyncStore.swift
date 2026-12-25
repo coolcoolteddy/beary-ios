@@ -1,5 +1,245 @@
 import CryptoKit
+import Darwin
 import Foundation
+
+/// Historical media migration is copy-only. Admission requires a regular file
+/// or a fully equivalent directory tree, not simply an existing destination.
+/// An unknown or conflicting target is never removed or overwritten.
+enum BearyLegacyMediaProof {
+    enum Phase: Equatable { case prepare, publish, receipt }
+    enum Kind: Equatable { case regular, directory }
+    private enum Probe {
+        case absent, found(FileAttributeType), unknown
+    }
+
+    private static let fm = FileManager.default
+
+    private static func probe(_ url: URL) -> Probe {
+        do {
+            let attrs = try fm.attributesOfItem(atPath: url.path)
+            guard let type = attrs[.type] as? FileAttributeType else { return .unknown }
+            return .found(type)
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain,
+               [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return .absent
+            }
+            return .unknown
+        }
+    }
+
+    private static func stableAttributes(_ url: URL) -> [FileAttributeKey: Any]? {
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              attrs[.systemNumber] != nil, attrs[.systemFileNumber] != nil,
+              attrs[.size] != nil, attrs[.modificationDate] != nil else { return nil }
+        return attrs
+    }
+
+    private static func unchanged(_ before: [FileAttributeKey: Any], at url: URL) -> Bool {
+        guard let after = stableAttributes(url) else { return false }
+        return [FileAttributeKey.type, .systemNumber, .systemFileNumber, .size, .modificationDate]
+            .allSatisfy { key in
+                guard let lhs = before[key] as? NSObject, let rhs = after[key] as? NSObject else { return false }
+                return lhs.isEqual(rhs)
+            }
+    }
+
+    enum SourceStamp: Equatable {
+        case absent
+        case present(FileAttributeType, UInt64, UInt64, UInt64, Date)
+    }
+    typealias SourceEvidence = [String: SourceStamp]
+
+    private static func capture(_ url: URL, excluding: Set<String> = [],
+                                into evidence: inout SourceEvidence) -> Bool {
+        switch probe(url) {
+        case .absent:
+            evidence[url.path] = .absent
+            return true
+        case .found(.typeDirectory), .found(.typeRegular): break
+        default: return false
+        }
+        guard let attrs = stableAttributes(url),
+              let type = attrs[.type] as? FileAttributeType,
+              let device = attrs[.systemNumber] as? NSNumber,
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let size = attrs[.size] as? NSNumber,
+              let modified = attrs[.modificationDate] as? Date else { return false }
+        evidence[url.path] = .present(type, device.uint64Value, inode.uint64Value,
+                                     size.uint64Value, modified)
+        if type == .typeDirectory {
+            guard let names = try? fm.contentsOfDirectory(atPath: url.path) else { return false }
+            for name in names where !excluding.contains(name) {
+                guard capture(url.appendingPathComponent(name), into: &evidence),
+                      evidence[url.appendingPathComponent(name).path] != SourceStamp.absent else { return false }
+            }
+        } else if type != .typeRegular { return false }
+        return unchanged(attrs, at: url)
+    }
+
+    /// Retain source identity across prepare/publication/receipt. A source
+    /// disappearing after its first observation is not equivalent to no source.
+    static func sourceEvidence(base: URL, sourceAccountId: Int,
+                               excludingEntryIds: Set<String>) -> SourceEvidence? {
+        guard case .found(.typeDirectory) = probe(base) else { return nil }
+        var evidence: SourceEvidence = [:]
+        let roots: [(String, Set<String>)] = [
+            ("beary_entry_attachments_\(sourceAccountId)", excludingEntryIds),
+            ("beary_draft_attachments_\(sourceAccountId)", []),
+            ("beary_draft_images_\(sourceAccountId)", []),
+            ("beary_own_media_\(sourceAccountId)", [])
+        ]
+        for (name, exclusions) in roots {
+            guard capture(base.appendingPathComponent(name), excluding: exclusions, into: &evidence) else { return nil }
+        }
+        let prefix = "beary_snapshot_cache_\(sourceAccountId)_"
+        guard let names = try? fm.contentsOfDirectory(atPath: base.path) else { return nil }
+        for name in names where name.hasPrefix(prefix) {
+            let url = base.appendingPathComponent(name)
+            guard capture(url, into: &evidence), evidence[url.path] != SourceStamp.absent else { return nil }
+        }
+        guard let after = try? fm.contentsOfDirectory(atPath: base.path),
+              Set(after.filter { $0.hasPrefix(prefix) }) == Set(names.filter { $0.hasPrefix(prefix) }) else { return nil }
+        return evidence
+    }
+
+    /// No symlink, special file or unreadable subtree can constitute a receipt.
+    private static func prove(_ source: URL, _ target: URL?, kind: Kind) -> Bool {
+        guard case .found(.typeDirectory) = probe(source.deletingLastPathComponent()),
+              let sourceBefore = stableAttributes(source) else { return false }
+        if let target {
+            guard case .found(.typeDirectory) = probe(target.deletingLastPathComponent()) else { return false }
+        }
+        let targetBefore = target.flatMap(stableAttributes)
+        if target != nil && targetBefore == nil { return false }
+        let expected: FileAttributeType = kind == .directory ? .typeDirectory : .typeRegular
+        guard sourceBefore[.type] as? FileAttributeType == expected,
+              target == nil || targetBefore?[.type] as? FileAttributeType == expected else { return false }
+        if kind == .directory {
+            guard let names = try? fm.contentsOfDirectory(atPath: source.path) else { return false }
+            if let target {
+                guard let other = try? fm.contentsOfDirectory(atPath: target.path),
+                      Set(names) == Set(other) else { return false }
+            }
+            for name in names {
+                let child = source.appendingPathComponent(name)
+                let childKind: Kind
+                switch probe(child) {
+                case .found(.typeDirectory): childKind = .directory
+                case .found(.typeRegular): childKind = .regular
+                default: return false
+                }
+                guard prove(child, target?.appendingPathComponent(name), kind: childKind) else { return false }
+            }
+        } else {
+            // Open even when the target is absent. No byte equality is
+            // claimed until actual publication plus complete readback; avoid
+            // a redundant full-file read on an absent-target preflight.
+            guard let sourceRead = try? FileHandle(forReadingFrom: source) else { return false }
+            defer { try? sourceRead.close() }
+            if let target {
+                guard let targetRead = try? FileHandle(forReadingFrom: target) else { return false }
+                defer { try? targetRead.close() }
+                do {
+                    while true {
+                        let lhs = try sourceRead.read(upToCount: 256 * 1024) ?? Data()
+                        let rhs = try targetRead.read(upToCount: 256 * 1024) ?? Data()
+                        guard lhs == rhs else { return false }
+                        if lhs.isEmpty { break }
+                    }
+                } catch { return false }
+            }
+        }
+        guard unchanged(sourceBefore, at: source) else { return false }
+        if let target, let targetBefore { return unchanged(targetBefore, at: target) }
+        return target == nil
+    }
+
+    // Darwin exclusive rename works for files AND directories and cannot
+    // replace even a destination that appears after preflight. Source and
+    // staged item are on separate paths; staging lives beside the target.
+    private static func publishExclusive(_ staged: URL, to target: URL) -> Bool {
+        staged.withUnsafeFileSystemRepresentation { src in
+            target.withUnsafeFileSystemRepresentation { dst in
+                guard let src, let dst else { return false }
+                return renamex_np(src, dst, UInt32(RENAME_EXCL)) == 0
+            }
+        }
+    }
+
+    static func transfer(_ source: URL, to target: URL, kind: Kind, phase: Phase) -> Bool {
+        switch probe(target.deletingLastPathComponent()) {
+        case .absent, .found(.typeDirectory): break
+        default: return false
+        }
+        switch probe(target) {
+        case .found:
+            return prove(source, target, kind: kind)
+        case .unknown:
+            return false
+        case .absent:
+            guard phase != .receipt, prove(source, nil, kind: kind) else { return false }
+            if phase == .prepare { return true }
+        }
+        let parent = target.deletingLastPathComponent()
+        let stage = parent.appendingPathComponent(".beary-legacy-copy-" + UUID().uuidString, isDirectory: true)
+        let item = stage.appendingPathComponent("payload")
+        do {
+            if case .absent = probe(parent) {
+                try fm.createDirectory(at: parent, withIntermediateDirectories: false)
+            }
+            guard case .found(.typeDirectory) = probe(parent) else { return false }
+            try fm.createDirectory(at: stage, withIntermediateDirectories: false,
+                                   attributes: [.posixPermissions: 0o700])
+        } catch { return false }
+        defer { try? fm.removeItem(at: stage) }
+        do {
+            try fm.copyItem(at: source, to: item)
+        } catch { return false }
+        guard prove(source, item, kind: kind) else { return false }
+        if !publishExclusive(item, to: target) {
+            // Another writer may have installed the exact same bytes. Never
+            // delete its item on a failed publication.
+            return prove(source, target, kind: kind)
+        }
+        return prove(source, target, kind: kind)
+    }
+
+    static func transferChildren(from source: URL, to target: URL, kind: Kind,
+                                 excluding: Set<String> = [], phase: Phase) -> Bool {
+        switch probe(source) {
+        case .absent: return true
+        case .found(.typeDirectory): break
+        default: return false
+        }
+        switch probe(target) {
+        case .absent, .found(.typeDirectory): break
+        default: return false
+        }
+        guard let before = stableAttributes(source),
+              let names = try? fm.contentsOfDirectory(atPath: source.path) else { return false }
+        for name in names where !excluding.contains(name) {
+            guard transfer(source.appendingPathComponent(name), to: target.appendingPathComponent(name),
+                           kind: kind, phase: phase) else { return false }
+        }
+        return unchanged(before, at: source)
+    }
+
+    static func transferPrefixedFiles(in base: URL, from sourcePrefix: String, to targetPrefix: String,
+                                      phase: Phase) -> Bool {
+        guard case .found(.typeDirectory) = probe(base),
+              let names = try? fm.contentsOfDirectory(atPath: base.path) else { return false }
+        for name in names where name.hasPrefix(sourcePrefix) {
+            let target = targetPrefix + String(name.dropFirst(sourcePrefix.count))
+            guard transfer(base.appendingPathComponent(name), to: base.appendingPathComponent(target),
+                           kind: .regular, phase: phase) else { return false }
+        }
+        // Target staging in this same root mutates its mtime, so verify the
+        // actual source membership rather than the root's directory mtime.
+        guard let after = try? fm.contentsOfDirectory(atPath: base.path) else { return false }
+        return Set(after.filter { $0.hasPrefix(sourcePrefix) }) == Set(names.filter { $0.hasPrefix(sourcePrefix) })
+    }
+}
 
 /// In-process exposure fence independent of persistent revision.marker and
 /// sync CAS counters. A privacy projection cannot observe a primary/trash
@@ -319,16 +559,61 @@ enum BearyEntrySyncStore {
     /// (size, mtime) 为指纹：指纹未变直接回上次解码结果（值类型 COW），
     /// 任一文件被写（原子写必换 mtime/size）即失效重读，不钉旧数据。
     /// nil（缺失/损坏）同样缓存：损坏日不反复解码隔离，文件一变即重试。
-    private struct DayCacheEntry {
-        var fingerprint: String
-        var entries: [Entry]?
+    struct DayCacheKey: Hashable {
+        let primaryDirectory: String?
+        let backupDirectory: String?
+        let dayKey: String
     }
-    private static var dayCache: [String: DayCacheEntry] = [:]
+
+    struct DayCacheEntry {
+        let fingerprint: String
+        let entries: [Entry]?
+        fileprivate var lastAccess: UInt64
+    }
+
+    /// Called only under dayCacheLock in production; no I/O or other locks.
+    /// Hits and replacement are constant-work dictionary accesses. A full
+    /// insertion evicts one least-recently-used entry with a bounded scan.
+    struct DayReadCache {
+        private var records: [DayCacheKey: DayCacheEntry] = [:]
+        private var clock: UInt64 = 0
+        let capacity: Int
+
+        init(capacity: Int = 512) {
+            precondition(capacity > 0)
+            self.capacity = capacity
+        }
+
+        var count: Int { records.count }
+
+        mutating func lookup(_ key: DayCacheKey, fingerprint: String) -> DayCacheEntry? {
+            guard var record = records[key], record.fingerprint == fingerprint else { return nil }
+            clock &+= 1
+            record.lastAccess = clock
+            records[key] = record
+            return record
+        }
+
+        mutating func store(_ key: DayCacheKey, fingerprint: String, entries: [Entry]?) {
+            if records[key] == nil, records.count >= capacity,
+               let oldest = records.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key {
+                records.removeValue(forKey: oldest)
+            }
+            clock &+= 1
+            records[key] = DayCacheEntry(fingerprint: fingerprint, entries: entries, lastAccess: clock)
+        }
+    }
+    private static var dayCache = DayReadCache()
     private static let dayCacheLock = NSLock()
 
     /// Same file metadata check as loadDay. A freshly read UI snapshot may
     /// only skip another full loadDay if this fingerprint is still current.
     static func dayFileFingerprint(accountId: Int, dayKey: String) -> String {
+        dayFileFingerprint(primary: accountDir(accountId: accountId),
+                           backup: backupDir(accountId: accountId), dayKey: dayKey)
+    }
+
+    private static func dayFileFingerprint(primary: URL?, backup: URL?, dayKey: String) -> String {
         func part(_ directory: URL?) -> String {
             guard let directory else { return "-" }
             let url = directory.appendingPathComponent("\(dayKey).json")
@@ -338,7 +623,7 @@ enum BearyEntrySyncStore {
             let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
             return "\(size)@\(mtime)"
         }
-        return part(accountDir(accountId: accountId)) + "|" + part(backupDir(accountId: accountId))
+        return part(primary) + "|" + part(backup)
     }
 
     static func loadDay(accountId: Int, dayKey: String) -> [Entry]? {
@@ -371,22 +656,28 @@ enum BearyEntrySyncStore {
                 return entry
             }
         }
-        let fingerprint = dayFileFingerprint(accountId: accountId, dayKey: dayKey)
+        // Cache the physical source, not the logical account: the current diary
+        // policy deliberately shares the -1 bucket. Fingerprint and read must
+        // use the same captured pair of directories.
+        let primary = accountDir(accountId: accountId)
+        let backup = backupDir(accountId: accountId)
+        let cacheKey = DayCacheKey(primaryDirectory: primary?.path,
+                                   backupDirectory: backup?.path, dayKey: dayKey)
+        let fingerprint = dayFileFingerprint(primary: primary, backup: backup, dayKey: dayKey)
         dayCacheLock.lock()
-        if let cached = dayCache[dayKey], cached.fingerprint == fingerprint {
+        if let cached = dayCache.lookup(cacheKey, fingerprint: fingerprint) {
             dayCacheLock.unlock()
             return cached.entries
         }
         dayCacheLock.unlock()
         let result: [Entry]?
-        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
+        if let live = loadDayFile(dayKey: dayKey, directory: primary) {
             result = deduped(live)
         } else {
-            result = deduped(loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)))
+            result = deduped(loadDayFile(dayKey: dayKey, directory: backup))
         }
         dayCacheLock.lock()
-        if dayCache.count > 512 { dayCache.removeAll() }
-        dayCache[dayKey] = DayCacheEntry(fingerprint: fingerprint, entries: result)
+        dayCache.store(cacheKey, fingerprint: fingerprint, entries: result)
         dayCacheLock.unlock()
         return result
     }
@@ -846,14 +1137,62 @@ enum BearyEntrySyncStore {
         return result
     }
 
+    /// Metadata read back for a local edit with no recording item or new
+    /// removal action. This is not a sync tombstone or a cleanup permission.
+    struct LocalVoicePreservation {
+        let entryId: String
+        let sourceDay: String
+        let key: String?
+        let duration: Int?
+        let fileExtension: String?
+
+        init?(entry: Entry) {
+            guard let id = entry.id, !id.isEmpty, let created = entry.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return nil }
+            entryId = id
+            sourceDay = day
+            key = entry.voiceKey
+            duration = entry.voiceDuration
+            fileExtension = entry.voiceFileExtension
+        }
+
+        func matches(_ entry: Entry) -> Bool {
+            entry.id == entryId && entry.voiceKey == key
+                && entry.voiceDuration == duration && entry.voiceFileExtension == fileExtension
+        }
+
+        func applying(to entry: Entry) -> Entry {
+            var result = entry
+            result.voiceKey = key
+            result.voiceDuration = duration
+            result.voiceFileExtension = fileExtension
+            return result
+        }
+    }
+
+    /// An unreadable primary or duplicate ID cannot supply a recording proof.
+    private static func primaryVoiceRows(accountId: Int, dayKey: String, entryId: String) -> [Entry]? {
+        guard let url = dayFileURL(accountId: accountId, dayKey: dayKey),
+              let bytes = primaryDayBytes(at: url),
+              let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                Entry.self, from: bytes, decoder: BearyJSON.decoder) else { return nil }
+        return rows.filter { $0.id == entryId }
+    }
+
     /// 写某日落盘（单日写透：时间线日拉取/预取成功、发布/编辑 upsert 均走这里）。
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
-    static func saveDay(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
+    static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
         guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
         let oldEntries = loadDay(accountId: accountId, dayKey: dayKey)
+        if let localVoicePreservation {
+            guard dayKey == localVoicePreservation.sourceDay,
+                  let matches = primaryVoiceRows(accountId: accountId, dayKey: dayKey,
+                    entryId: localVoicePreservation.entryId), matches.count == 1,
+                  localVoicePreservation.matches(matches[0]) else { return false }
+        }
         let oldCount = oldEntries?.count ?? 0
         // 只留本机是纯本地标记（服务端没有这列）：入盘版 deviceOnly 为 nil
         // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 true/false 才覆盖。
@@ -969,6 +1308,10 @@ enum BearyEntrySyncStore {
             // 本地语音文件（写盘成功后删，见下方）。换了新
             // voiceKey 同样删旧 entryId 文件，播放按新哈希物化。
             for index in resolved.indices {
+                if let localVoicePreservation, resolved[index].id == localVoicePreservation.entryId {
+                    resolved[index] = localVoicePreservation.applying(to: resolved[index])
+                    continue
+                }
                 guard let id = resolved[index].id, let old = oldById[id],
                       old.voiceKey != nil else { continue }
                 let incomingMs = resolved[index].updatedAt ?? resolved[index].createdAt ?? 0
@@ -981,6 +1324,10 @@ enum BearyEntrySyncStore {
                     voiceFilesToDelete.append(id)
                 }
             }
+        }
+        if let localVoicePreservation {
+            let matches = resolved.filter { $0.id == localVoicePreservation.entryId }
+            guard matches.count == 1, localVoicePreservation.matches(matches[0]) else { return false }
         }
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
@@ -2540,6 +2887,26 @@ enum BearyEntrySyncStore {
         return false
     }
 
+    /// Same-day unknown local recording refill only. Date migration has its
+    /// own existing writer/retry behavior; do not introduce a new cross-day
+    /// transaction or a duplicate-source admission requirement here.
+    static func commitLocalVoicePreservation(accountId: Int, proposal: Entry) -> Entry? {
+        guard let id = proposal.id, let created = proposal.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: proposal.tzName),
+              let before = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
+              before.count == 1, let preservation = LocalVoicePreservation(entry: before[0]),
+              preservation.sourceDay == day else { return nil }
+        let intended = preservation.applying(to: proposal)
+        let clamped = BearyClockClamp.entry(intended)
+        guard let committedMs = clamped.createdAt,
+              BearyBeijingDay.dayKey(ofMs: committedMs, tzName: clamped.tzName) == day,
+              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation),
+              let rows = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
+              rows.count == 1, preservation.matches(rows[0]) else { return nil }
+        // The actual resolved primary includes other existing overlay policy.
+        return rows[0]
+    }
+
     /// 发布/编辑 upsert：按篇时区定日，日文件内同 id 替换、否则追加并按服务端序重排。
     /// 编辑可改日期（createdAt 挪日）：先写新日、成功后再摘其他
     /// 日文件的同 id 旧副本——顺序反过来时新日写盘失败会把篇
@@ -2547,10 +2914,13 @@ enum BearyEntrySyncStore {
     /// 保留检查点重试，期间读侧去重取 updatedAt 新者不显两份。
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
-    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false) -> Bool {
+    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false, localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
         // D24：单篇入库前钳未来时间戳，落钳后日期文件。
         let entry = BearyClockClamp.entry(entry)
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
+        if let localVoicePreservation {
+            guard !removeFromOtherDays, dayKey == localVoicePreservation.sourceDay else { return false }
+        }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
         // 会让第二份重复永远留在盘上。无 id/空 id 不按 id 匹配（nil==nil
@@ -2563,7 +2933,7 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries) else { return false }
+        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日
         // upsert 不付这个价。
@@ -2605,6 +2975,7 @@ enum BearyEntrySyncStore {
         var failedDayKeys: [String] = []
         var sidecarsFailed = false
         var aborted = false
+        var legacyMediaEvidence: BearyLegacyMediaProof.SourceEvidence?
         var fullySucceeded: Bool { !aborted && failedDayKeys.isEmpty && !sidecarsFailed }
     }
 
@@ -3110,20 +3481,25 @@ enum BearyEntrySyncStore {
         for sourceId in sourceIds {
             let result = mergeLegacyBucket(from: sourceId)
             report.mergedEntryCount += result.mergedEntryCount
-            if result.fullySucceeded {
+            if result.fullySucceeded,
+               let evidence = result.legacyMediaEvidence,
+               legacyMediaEvidence(from: sourceId) == evidence,
+               mergeLegacyProvedMedia(from: sourceId, phase: .receipt),
+               legacyMediaEvidence(from: sourceId) == evidence {
                 if !report.sourceAccountIds.contains(sourceId) {
                     report.sourceAccountIds.append(sourceId)
                 }
                 retireLegacyBucketFiles(sourceAccountId: sourceId)
             } else {
+                // A previously reported source can remain after a partial
+                // retirement. Do not keep it labeled complete on failed proof.
+                report.sourceAccountIds.removeAll { $0 == sourceId }
                 failed.append(sourceId)
             }
         }
         report.failedSourceAccountIds = failed
         report.completedAtMs = Int64(Date.nowMs)
-        if failed.isEmpty {
-            UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
-        }
+        UserDefaults.standard.set(failed.isEmpty, forKey: singleBucketDoneKey)
         saveSingleBucketReport(report)
         healLocalBucketCompletion(accountId: localBucketAccountId)
         return report
@@ -3142,6 +3518,15 @@ enum BearyEntrySyncStore {
         if sourceAccountId == localBucketAccountId { return outcome }
         guard let sourceDir = legacyAccountDir(accountId: sourceAccountId),
               let targetDir = accountDir(accountId: localBucketAccountId) else {
+            outcome.aborted = true
+            return outcome
+        }
+        // Known media collisions fail before publishing any old diary or
+        // draft metadata. Actual copies remain in the original sidecar phase.
+        guard let mediaEvidence = legacyMediaEvidence(from: sourceAccountId),
+              mergeLegacyProvedMedia(from: sourceAccountId, phase: .prepare),
+              legacyMediaEvidence(from: sourceAccountId) == mediaEvidence else {
+            outcome.sidecarsFailed = true
             outcome.aborted = true
             return outcome
         }
@@ -3281,22 +3666,33 @@ enum BearyEntrySyncStore {
                 outcome.failedDayKeys = sourceDayKeys
             }
         }
+        // Recheck at actual publication; a partial/failed copy cannot settle
+        // the historical bucket, even if diary records were already merged.
+        guard legacyMediaEvidence(from: sourceAccountId) == mediaEvidence,
+              mergeLegacyProvedMedia(from: sourceAccountId, phase: .publish),
+              legacyMediaEvidence(from: sourceAccountId) == mediaEvidence else {
+            outcome.sidecarsFailed = true
+            return outcome
+        }
         // 附属数据并集。
         let booksOk = BearyDiaryBookStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds)
-        let attachmentsOk = BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds)
+        let attachmentsOk = BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds, phase: .receipt)
         let bookmarksOk = BearyBookmarkSyncStore.mergeLegacyBookmarks(from: sourceAccountId)
         let trashOk = BearyTrashSyncStore.mergeLegacyTrash(from: sourceAccountId)
         let templatesOk = BearyDiaryTemplateStore.mergeLegacyTemplates(from: sourceAccountId)
         let snapshotsOk = BearySyncConflictSnapshotStore.mergeLegacySnapshots(from: sourceAccountId)
         let checkpointsOk = mergeLegacyEditCheckpoints(from: sourceAccountId)
         let voiceOk = mergeLegacyVoiceSidecars(from: sourceAccountId)
-        let draftsOk = BearyDraftStore.mergeLegacyDraftBucket(from: sourceAccountId)
+        let draftsOk = BearyDraftStore.mergeLegacyDraftBucket(from: sourceAccountId, mediaPhase: .receipt)
         let profileOk = BearyProfileAssetsStore.mergeLegacySet(from: sourceAccountId)
-        let ownMediaOk = mergeLegacyOwnMedia(from: sourceAccountId)
-        let snapshotCacheOk = mergeLegacySnapshotCache(from: sourceAccountId)
+        let ownMediaOk = mergeLegacyOwnMedia(from: sourceAccountId, phase: .receipt)
+        let snapshotCacheOk = mergeLegacySnapshotCache(from: sourceAccountId, phase: .receipt)
+        let draftImagesOk = BearyDraftStore.mergeLegacyDraftImages(from: sourceAccountId, phase: .receipt)
         outcome.sidecarsFailed = !(booksOk && attachmentsOk && bookmarksOk && trashOk
             && templatesOk && snapshotsOk && checkpointsOk && voiceOk && draftsOk
-            && profileOk && ownMediaOk && snapshotCacheOk)
+            && profileOk && ownMediaOk && snapshotCacheOk && draftImagesOk
+            && legacyMediaEvidence(from: sourceAccountId) == mediaEvidence)
+        if !outcome.sidecarsFailed { outcome.legacyMediaEvidence = mediaEvidence }
         return outcome
     }
 
@@ -3340,38 +3736,33 @@ enum BearyEntrySyncStore {
         return ok
     }
 
-    private static func mergeLegacyOwnMedia(from sourceAccountId: Int) -> Bool {
-        guard let base = BearyPaths.appSupport else { return false }
-        let sourceDir = base.appendingPathComponent("beary_own_media_\(sourceAccountId)", isDirectory: true)
-        guard FileManager.default.fileExists(atPath: sourceDir.path) else { return true }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceDir.path) else { return false }
-        let targetDir = base.appendingPathComponent("beary_own_media_\(localBucketAccountId)", isDirectory: true)
-        var ok = true
-        for name in names {
-            let destination = targetDir.appendingPathComponent(name)
-            if FileManager.default.fileExists(atPath: destination.path) { continue }
-            do {
-                try FileManager.ensureDirectory(at: targetDir)
-                try FileManager.default.copyItem(at: sourceDir.appendingPathComponent(name), to: destination)
-            } catch { ok = false }
-        }
-        return ok
+    private static func legacyMediaEvidence(from sourceAccountId: Int) -> BearyLegacyMediaProof.SourceEvidence? {
+        guard let base = BearyPaths.appSupport else { return nil }
+        return BearyLegacyMediaProof.sourceEvidence(base: base, sourceAccountId: sourceAccountId,
+                                                    excludingEntryIds: Entry.sampleEntryIds)
     }
 
-    private static func mergeLegacySnapshotCache(from sourceAccountId: Int) -> Bool {
+    private static func mergeLegacyProvedMedia(from sourceAccountId: Int, phase: BearyLegacyMediaProof.Phase) -> Bool {
+        BearyDiaryAttachmentStore.mergeLegacyBucket(from: sourceAccountId, excludingEntryIds: Entry.sampleEntryIds,
+                                                    phase: phase)
+            && BearyDraftStore.mergeLegacyDraftImages(from: sourceAccountId, phase: phase)
+            && mergeLegacyOwnMedia(from: sourceAccountId, phase: phase)
+            && mergeLegacySnapshotCache(from: sourceAccountId, phase: phase)
+    }
+
+    private static func mergeLegacyOwnMedia(from sourceAccountId: Int, phase: BearyLegacyMediaProof.Phase) -> Bool {
         guard let base = BearyPaths.appSupport else { return false }
-        let prefix = "beary_snapshot_cache_\(sourceAccountId)_"
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
-        var ok = true
-        for name in names where name.hasPrefix(prefix) {
-            let destination = base.appendingPathComponent(
-                "beary_snapshot_cache_\(localBucketAccountId)_" + String(name.dropFirst(prefix.count)))
-            if FileManager.default.fileExists(atPath: destination.path) { continue }
-            do {
-                try FileManager.default.copyItem(at: base.appendingPathComponent(name), to: destination)
-            } catch { ok = false }
-        }
-        return ok
+        return BearyLegacyMediaProof.transferChildren(
+            from: base.appendingPathComponent("beary_own_media_\(sourceAccountId)", isDirectory: true),
+            to: base.appendingPathComponent("beary_own_media_\(localBucketAccountId)", isDirectory: true),
+            kind: .regular, phase: phase)
+    }
+
+    private static func mergeLegacySnapshotCache(from sourceAccountId: Int, phase: BearyLegacyMediaProof.Phase) -> Bool {
+        guard let base = BearyPaths.appSupport else { return false }
+        return BearyLegacyMediaProof.transferPrefixedFiles(in: base,
+            from: "beary_snapshot_cache_\(sourceAccountId)_",
+            to: "beary_snapshot_cache_\(localBucketAccountId)_", phase: phase)
     }
 
     private static func mergeLegacyEditCheckpoints(from sourceAccountId: Int) -> Bool {

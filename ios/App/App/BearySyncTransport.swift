@@ -875,8 +875,28 @@ enum BearyBookmarkSyncStore {
     /// before another local or remote change. Retain the established toggle
     /// and LWW tombstone semantics using the same exact write path.
     static func setBookmarked(entryId: String, accountId: Int, bookmarked: Bool,
-                              mayCommit: (() -> Bool)? = nil) -> Mutation {
-        mutate(entryId: entryId, accountId: accountId, desired: bookmarked, mayCommit: mayCommit)
+                              admission: UUID? = nil, mayCommit: (() -> Bool)? = nil) -> Mutation {
+        mutate(entryId: entryId, accountId: accountId, desired: bookmarked, admission: admission, mayCommit: mayCommit)
+    }
+
+    /// Command acknowledgements must never turn an unavailable display table
+    /// into a false "not bookmarked". Verify both tables and clear admission
+    /// under the same physical bucket lock as the actual write.
+    static func confirmedBookmarkState(entryId: String, accountId: Int, admission: UUID,
+                                       mayRead: () -> Bool) -> Bool? {
+        withStateLock {
+            guard admission == clearGeneration, mayRead(), !entryId.isEmpty,
+                  let live = strictTable(forKey: key(accountId: accountId)),
+                  let removed = strictTable(forKey: removedKey(accountId: accountId)),
+                  mayRead() else { return nil }
+            return confirmedLiveState(entryId: entryId, live: live, removed: removed)
+        }
+    }
+
+    static func confirmedLiveState(entryId: String, live: [String: Int]?, removed: [String: Int]?) -> Bool? {
+        guard !entryId.isEmpty, let live, let removed,
+              live[entryId] == nil || removed[entryId] == nil else { return nil }
+        return live[entryId] != nil
     }
 
     @discardableResult
@@ -889,9 +909,10 @@ enum BearyBookmarkSyncStore {
     }
 
     private static func mutate(entryId: String, accountId: Int, desired: Bool?,
-                               mayCommit: (() -> Bool)? = nil) -> Mutation {
+                               admission: UUID? = nil, mayCommit: (() -> Bool)? = nil) -> Mutation {
         let result = withStateLock {
-            mutateLocked(entryId: entryId, accountId: accountId, desired: desired, mayCommit: mayCommit)
+            guard admission == nil || admission == clearGeneration else { return Mutation.failed }
+            return mutateLocked(entryId: entryId, accountId: accountId, desired: desired, mayCommit: mayCommit)
         }
         if case .changed = result { publishChange() }
         return result
@@ -1691,6 +1712,7 @@ protocol BearySyncTransport: AnyObject {
     /// All four roads implement it; the dormant server road
     /// inherits the loud-failure default.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void)
 
     // MARK: - Diary books
 
@@ -1736,7 +1758,7 @@ protocol BearySyncTransport: AnyObject {
     /// last-write-wins, tombstone wins an exact tie. iCloud and
     /// LAN implement it; the dormant server road inherits the
     /// loud-failure default.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void)
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void)
 
     // MARK: - Media
 
@@ -1828,6 +1850,11 @@ extension BearySyncTransport {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
     }
 
+    /// The legacy merged reply is only a projection, not a durable remote ACK.
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void) {
+        syncDrafts(local) { result in completion(result.map { BearyDraftExchangeReceipt.unproven($0) }) }
+    }
+
     /// Default no-op for roads that do not sync diary books
     /// (server road): fail loudly instead of dropping the set.
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
@@ -1850,7 +1877,7 @@ extension BearySyncTransport {
     /// Default no-op for roads that do not sync templates
     /// (server road): fail loudly instead of silently dropping
     /// the set, so the leg retries on a road that has it.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "template sync is not supported by this transport"]))))
     }
 

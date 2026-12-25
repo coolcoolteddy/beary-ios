@@ -113,6 +113,12 @@ extension BearySearchViewController {
         resetSearchPagination()
         resetBoxSearchIcon()
         retainedSearchDisplayOwner = nil
+        retainedMineSearchSource = nil
+        needsMineSourceRefresh = false
+        mineSourceRefreshLease = nil
+        awaitingMineIndexSequence = nil
+        awaitingMineIndexGeneration = nil
+        mineIndexCatchUpCompletion = nil
         searchBookmarkDataOwner = nil
         lastRenderedData = nil
         lastRenderedQuery = nil
@@ -131,6 +137,12 @@ extension BearySearchViewController {
         guard let source = retainedSearchDisplayOwner,
               source != currentSearchPresentationOwner() else { return }
         retainedSearchDisplayOwner = nil
+        retainedMineSearchSource = nil
+        needsMineSourceRefresh = false
+        mineSourceRefreshLease = nil
+        awaitingMineIndexSequence = nil
+        awaitingMineIndexGeneration = nil
+        mineIndexCatchUpCompletion = nil
         searchBookmarkDataOwner = nil
         resetSearchPagination()
         clearResultRows()
@@ -147,6 +159,8 @@ extension BearySearchViewController {
     @discardableResult
     func resumeInterruptedSearchIfNeeded() -> Bool {
         clearRetainedSearchDisplayIfOwnerChanged()
+        _ = discardInvalidMineSearchSource()
+        if refreshInvalidMineSearchIfNeeded(allowNewOwner: true) { return true }
         let owner = currentSearchPresentationOwner()
         let currentQuery = (searchField.text ?? "").trimmed
         switch searchPresentationIntent.resume(owner: owner, currentQuery: currentQuery,

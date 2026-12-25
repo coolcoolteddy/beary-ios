@@ -50,6 +50,7 @@ extension BearyComposerViewController {
         // 加载期间改过，补拉在途输入未冻结（见 refreshPublishingInputFreeze），无条件重填
         // 会把手改静默盖回服务端旧值；与气温/位置/@ 的 editQuoteFetchAttempted 守卫同款口径。
         if !editQuoteFetchAttempted {
+            resetMetadataForDocumentReplacement()
             // 内联图预填：先从 entry.images 里分出内联图片键（只进 inlineGifKeys，
             // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
             // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
@@ -91,8 +92,7 @@ extension BearyComposerViewController {
             selectedLocation = originalLocation
         }
         refreshMetaRow()
-        // 编辑无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
-        autoFillWeatherIfNeeded()
+        // Editing is a readback of the saved diary, not permission to sample today's environment.
         // A host entry can contain a legacy quote snapshot. It is never
         // authorization to show the source: resolve the source itself now.
         if let quoteId = entry.quoteId ?? entry.quote?.id {
@@ -129,7 +129,7 @@ extension BearyComposerViewController {
         }
         // 编辑回填录音：原篇在语音库里有文件即建项；用户已移除时
         // 不再加回（editVoiceRemoved），重复回填也不多建一项。
-        if !editVoiceRemoved, voiceItem == nil {
+        if !editVoiceRemoved, !editVoiceRefillUnknown, voiceItem == nil {
             fillVoiceItemFromEntry(entry)
         }
         // 文件附件回填（只跑一次：setupEditContent 可能二次调用，二次回填会把
@@ -829,6 +829,7 @@ extension BearyComposerViewController {
         // 动过编辑器或已切篇，整单跳过恢复，不覆盖已填字段。
         let restoreBaselineVersion = editorEditVersion
         let restoreDocumentGeneration = draftDocumentIdentity.generation
+        let restoreMetadataScope = currentMetadataScope()
         let restoreBaselineDraftId = currentDraftId
         let restoreBaselineClearedDraftId = clearedCurrentDraftId
         // P0-1：恢复读盘认打开时绑定的账号（入队前捕获，执行中不再重读
@@ -843,11 +844,8 @@ extension BearyComposerViewController {
             // 第 11 轮审计 02：读失败时直接跳过恢复与清理（loadAllResult 的
             // failure 不得当成“无草稿”，见 loadAll 注释）。
             guard case .success(let allDrafts) = BearyDraftStore.loadAllResult(forAccount: restoreAccountId) else {
-                // 读盘失败即按无草稿处理：新编辑器仍自动取当地天气（主线程调，见 autoFillWeatherIfNeeded）。
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.draftDocumentIdentity.matches(restoreDocumentGeneration) else { return }
-                    self.autoFillWeatherIfNeeded()
-                }
+                // An unreadable draft store is not proof that the current document is new.
+                // Do not auto-fill, or enqueue a metadata save, from an unknown source.
                 return
             }
             // 纯自动空稿不自动恢复（2026-12-22）：留在草稿箱可清理，
@@ -856,6 +854,10 @@ extension BearyComposerViewController {
                 // 无草稿即新编辑器：自动取当地天气（主线程调，见 autoFillWeatherIfNeeded）。
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.draftDocumentIdentity.matches(restoreDocumentGeneration) else { return }
+                    let current = self.currentMetadataScope()
+                    guard current.owner == restoreMetadataScope.owner,
+                          self.acceptsMetadata(current) else { return }
+                    self.metadataFreshDocumentOwner = current.owner
                     self.autoFillWeatherIfNeeded()
                 }
                 return
@@ -882,6 +884,8 @@ extension BearyComposerViewController {
                 // 快照是打开时拍的，落地前用户可能已在草稿箱里删了这篇；
                 // 落地时它已在已删集合里就整单跳过，不把已删草稿填回来。
                 guard self.draftDocumentIdentity.matches(restoreDocumentGeneration),
+                      self.currentMetadataScope().owner == restoreMetadataScope.owner,
+                      self.acceptsMetadata(self.currentMetadataScope()),
                       self.editorEditVersion == restoreBaselineVersion,
                       self.currentDraftId == restoreBaselineDraftId,
                       self.clearedCurrentDraftId == restoreBaselineClearedDraftId,
@@ -1148,14 +1152,7 @@ extension BearyComposerViewController {
         draftSavingShown = false
         draftStatusLevel = nil
         setDraftExitSaving(false)
-        weatherFetchGeneration += 1
-        pickedLocationWeatherFetchInFlight = false
-        autoLocationFillInFlight = false
-        autoLocationFillAttempted = false
-        weatherRetryAvailable = false
-        weatherRetryCoordinates = nil
-        weatherDisplayOnlyTemperature = nil
-        endWeatherPlaceholder()
+        resetMetadataForDocumentReplacement()
         videoPickGeneration += 1
         for item in imageItems { cancelUpload(for: item) }
         // 先在旧身份下结束撤销缓冲，再解绑旧媒体。
@@ -1193,6 +1190,7 @@ extension BearyComposerViewController {
     /// 都走同一个入口，不在每条路径分别猜哪些可选字段需清空。
     private func replaceDraftDocument(with draft: BearyDraft?, accountId: Int?, preservingUndoDraftId: String? = nil) {
         beginDraftDocumentReplacement()
+        metadataFreshDocumentOwner = draft == nil ? BearyBookmarkStore.currentOwner() : nil
         // 新白稿按既有新建规则重取默认日记本，而不是继承旧篇当前字段。
         composerOriginAccountId = accountId
         currentDraftId = draft?.draftId
@@ -1270,7 +1268,7 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
         // 此时新文档全部字段都明确落地，再允许后台任务写入。
         verifyRestoredQuote()
-        autoFillWeatherIfNeeded()
+        if draft == nil { autoFillWeatherIfNeeded() }
     }
 
 
