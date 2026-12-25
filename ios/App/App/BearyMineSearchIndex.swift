@@ -302,7 +302,7 @@ final class BearyMineSearchIndex {
         let key = receipt.key
         guard let files = primaryFiles(accountId: key.accountId),
               let markerURL = BearyEntrySyncStore.completionMarkerURL(accountId: key.accountId),
-              let markerData = try? Data(contentsOf: markerURL),
+              let markerData = FileManager.default.contents(atPath: markerURL.path),
               let marker = BearyEntrySyncStore.strictLocalCompletionMarker(from: markerData),
               marker.entryCount <= maxProofRows,
               let rows = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: key.accountId,

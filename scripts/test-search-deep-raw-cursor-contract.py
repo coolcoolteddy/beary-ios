@@ -95,6 +95,8 @@ class SearchRawCursor(unittest.TestCase):
                      "storedPartialArchive() == false","storedSchemaVersion() == currentSchemaVersion",
                      'PRAGMA data_version',"sqlite3_total_changes(db)","FileIdentity.read(url)"):
             self.assertIn(term,KEY)
+        self.assertIn("FileManager.default.contents(atPath: markerURL.path)", PROOF)
+        self.assertNotIn("Data(contentsOf:", PROOF) # proof reads the local marker only
         for term in ("strictLocalCompletionMarker","strictPeopleProjectionEntries","strictPeopleTrashIds",
                      "strictPeopleBlockedIds","receipt.rawIDs.intersection(eligibleIDs) == receipt.seenIDs",
                      "indexedIDs == eligibleIDs","strictIndexedIDs","rows.count == marker.entryCount",
