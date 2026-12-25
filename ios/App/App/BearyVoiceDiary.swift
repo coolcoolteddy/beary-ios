@@ -375,11 +375,19 @@ final class BearyVoiceRecorder: NSObject {
     private var smoothedLevel: Float = 0
     private var lastTick: CFTimeInterval = 0
     private var interruptionObserver: NSObjectProtocol?
+    private var clearObserver: NSObjectProtocol?
+    // Constructed for one explicit start action, before permission can
+    // suspend that action. Never acquire a fresh ticket on a late callback.
+    private let localClearTicket = BearyLocalClearDurableState.captureLocalMutation()
+    private var recordingGeneration: UInt64 = 0
     private var finished = false
 
     deinit {
         displayLink?.invalidate()
         if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = clearObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         // 析构即停录（编辑器中途退出时麦克风不一直开着）；不调 onFinish。
@@ -395,49 +403,83 @@ final class BearyVoiceRecorder: NSObject {
     /// 开始录音：先要麦克风权限（被拒即 permissionDenied），再配会话起录。
     /// 回调在主线程。
     func start(accountId: Int?) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.start(accountId: accountId) }
+            return
+        }
         guard !isRecording else { return }
+        stopObservingClear()
+        recordingGeneration &+= 1
+        let generation = recordingGeneration
         self.accountId = accountId
         finished = false
         reachedMaxDuration = false
+        guard BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket) else {
+            queueFinish(.failure(.saveFailed), generation: generation)
+            return
+        }
+        // The explicit clear posts this event synchronously on main after
+        // retiring admission and before starting its sweep worker.
+        clearObserver = NotificationCenter.default.addObserver(
+            forName: BearyLocalClearDurableState.didBeginNotification,
+            object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.retireForClear()
+        }
         let session = AVAudioSession.sharedInstance()
         switch session.recordPermission {
         case .denied:
-            DispatchQueue.main.async { self.onFinish?(.failure(.permissionDenied)) }
+            queueFinish(.failure(.permissionDenied), generation: generation)
             return
         case .undetermined:
             session.requestRecordPermission { [weak self] granted in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
-                    guard !self.finished else { return }
+                    guard self.recordingGeneration == generation, !self.finished else { return }
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(self.localClearTicket) else {
+                        self.retireForClear()
+                        return
+                    }
                     if granted {
-                        self.beginRecording()
+                        self.beginRecording(generation: generation)
                     } else {
-                        self.onFinish?(.failure(.permissionDenied))
+                        self.queueFinish(.failure(.permissionDenied), generation: generation)
                     }
                 }
             }
             return
         case .granted:
-            beginRecording()
+            beginRecording(generation: generation)
         @unknown default:
-            beginRecording()
+            beginRecording(generation: generation)
         }
     }
 
-    private func beginRecording() {
-        guard !finished else { return }
+    private func beginRecording(generation: UInt64) {
+        guard recordingGeneration == generation, !finished else { return }
+        // Only startup's finite sidecar / file creation is admitted. The
+        // live recording never holds a claim across frames: clear stops it
+        // synchronously before the worker and invalidates its receipt.
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            beginRecordingAdmitted(generation: generation)
+            return true
+        }
+        if admitted != true { retireForClear() }
+    }
+
+    private func beginRecordingAdmitted(generation: UInt64) {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [])
             try session.setActive(true)
         } catch {
-            DispatchQueue.main.async { self.onFinish?(.failure(.sessionFailed)) }
+            queueFinish(.failure(.sessionFailed), generation: generation)
             return
         }
         // 直接写语音库：先落引用 sidecar 再起录，杀 App 也能恢复。
         guard let (voiceId, recordURL) = BearyVoiceStore.beginRecordingFile(accountId: accountId) else {
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         recordingVoiceId = voiceId
@@ -451,14 +493,14 @@ final class BearyVoiceRecorder: NSObject {
         guard let recorder = try? AVAudioRecorder(url: recordURL, settings: settings) else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
+            queueFinish(.failure(.startFailed), generation: generation)
             return
         }
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
+            queueFinish(.failure(.startFailed), generation: generation)
             return
         }
         self.recorder = recorder
@@ -493,6 +535,10 @@ final class BearyVoiceRecorder: NSObject {
 
     fileprivate func meterTick(_ link: CADisplayLink) {
         guard isRecording, let start = startDate, let recorder = recorder else { return }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket) else {
+            retireForClear()
+            return
+        }
         recorder.updateMeters()
         let power = recorder.averagePower(forChannel: 0)
         let normalized = max(0, min(1, Float((power + 45) / 39)))
@@ -515,7 +561,20 @@ final class BearyVoiceRecorder: NSObject {
     /// 停表：<1 秒即丢弃（tooShort），否则拷进语音库回 voiceId 与时长。
     /// 重复调只认第一次（打断与点停止撞上时不重复回调）。
     func stop() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.stop() }
+            return
+        }
         guard isRecording, !finished else { return }
+        let generation = recordingGeneration
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            stopAdmitted(generation: generation)
+            return true
+        }
+        if admitted != true { retireForClear() }
+    }
+
+    private func stopAdmitted(generation: UInt64) {
         finished = true
         displayLink?.invalidate()
         displayLink = nil
@@ -524,7 +583,7 @@ final class BearyVoiceRecorder: NSObject {
             interruptionObserver = nil
         }
         guard let recorder = recorder else {
-            finishFailed(.startFailed)
+            finishFailed(.startFailed, generation: generation)
             return
         }
         let elapsed = recorder.currentTime
@@ -534,12 +593,12 @@ final class BearyVoiceRecorder: NSObject {
         isRecording = false
         BearySoundPlayer.restoreAmbientSession()
         guard let voiceId = recordingVoiceId else {
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         guard elapsed >= 1 else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            DispatchQueue.main.async { self.onFinish?(.failure(.tooShort)) }
+            queueFinish(.failure(.tooShort), generation: generation)
             return
         }
         // 文件已在语音库；验可读时长才算成稿，引用 sidecar 留着
@@ -547,40 +606,96 @@ final class BearyVoiceRecorder: NSObject {
         guard FileManager.default.fileExists(atPath: recordURL.path),
               BearyVoiceStore.duration(of: recordURL) != nil else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         let duration = Int(elapsed.rounded())
-        DispatchQueue.main.async { self.onFinish?(.success((voiceId: voiceId, duration: duration))) }
+        queueFinish(.success((voiceId: voiceId, duration: duration)), generation: generation)
     }
 
     /// 取消录音：停表并删文件，不调 onFinish（调用方直接撤行）。
     func cancel() {
-        // 权限未回时取消也要生效：finished 先置位，权限回调回来
-        // beginRecording 见 finished 直接放弃，不 resurrect 录音。
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.cancel() }
+            return
+        }
+        // Cancel retires the permission and already queued terminal result.
+        recordingGeneration &+= 1
         finished = true
-        guard isRecording else { return }
+        stopObservingClear()
+        stopRecorderObservers()
+        let activeRecorder = recorder
+        let voiceId = recordingVoiceId
+        recorder = nil
+        recordingVoiceId = nil
+        isRecording = false
+        guard let activeRecorder else { return }
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            activeRecorder.stop()
+            // Preserve ordinary explicit cancellation's original cleanup,
+            // but never delete a file from a retired local-clear generation.
+            if let voiceId {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            }
+            return true
+        }
+        if admitted != true { activeRecorder.stop() }
+        BearySoundPlayer.restoreAmbientSession()
+    }
+
+    private func stopObservingClear() {
+        if let observer = clearObserver {
+            NotificationCenter.default.removeObserver(observer)
+            clearObserver = nil
+        }
+    }
+
+    private func stopRecorderObservers() {
         displayLink?.invalidate()
         displayLink = nil
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
             interruptionObserver = nil
         }
-        if let recorder = recorder {
-            recorder.stop()
-            if let voiceId = recordingVoiceId {
-                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            }
-        }
-        recorder = nil
-        isRecording = false
-        BearySoundPlayer.restoreAmbientSession()
     }
 
-    private func finishFailed(_ failure: Failure) {
+    private func retireForClear() {
+        // Invalidate permission and terminal callbacks before stopping the
+        // recorder. A native stop may enqueue callbacks. Leave the actual
+        // archived recording/sidecar to the one confirmed clear worker.
+        recordingGeneration &+= 1
+        let generation = recordingGeneration
+        finished = true
+        stopObservingClear()
+        stopRecorderObservers()
+        let activeRecorder = recorder
+        recorder = nil
+        recordingVoiceId = nil
+        isRecording = false
+        if let activeRecorder {
+            activeRecorder.stop()
+            BearySoundPlayer.restoreAmbientSession()
+        }
+        queueFinish(.failure(.saveFailed), generation: generation)
+    }
+
+    private func queueFinish(_ result: Result<(voiceId: String, duration: Int), Failure>, generation: UInt64) {
+        guard recordingGeneration == generation else { return }
+        finished = true
+        DispatchQueue.main.async {
+            guard self.recordingGeneration == generation else { return }
+            self.stopObservingClear()
+            let admitted = BearyLocalClearDurableState.acceptsLocalMutation(self.localClearTicket)
+            // The recording may have stopped and been verified just before
+            // clear began. That is not a valid success after clear starts.
+            self.onFinish?(admitted ? result : .failure(.saveFailed))
+        }
+    }
+
+    private func finishFailed(_ failure: Failure, generation: UInt64) {
         isRecording = false
         BearySoundPlayer.restoreAmbientSession()
-        DispatchQueue.main.async { self.onFinish?(.failure(failure)) }
+        queueFinish(.failure(failure), generation: generation)
     }
 }
 
@@ -1668,11 +1783,13 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         // observers nor player objects, and ordinary unlock state changes
         // do not hide or stop unrelated recordings.
         for name in [Notification.Name.bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyLocalClearDurableState.didBeginNotification,
                      .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
             ownerObservers.append(NotificationCenter.default.addObserver(forName: name,
                 object: nil, queue: .main) { [weak self] _ in
                 guard let self, self.isPlaying else { return }
                 let ownerOrBytesInvalid = name == .bearyLocalDataDidClear
+                    || name == BearyLocalClearDurableState.didBeginNotification
                     || self.playbackSource?.current() != true
                 if ownerOrBytesInvalid || self.activeSavedProof?.current() == false
                     || self.mayAccessSource?() == false {

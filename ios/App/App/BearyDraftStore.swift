@@ -12,10 +12,11 @@ enum BearyLocalClearDurableState {
     // not the durable unresolved flag (a failed clear still permits new local
     // writing). This is runtime admission for the same clear authority; there
     // is no second durable marker or retrospective deletion permission.
-    struct LocalMutationTicket {
+    struct LocalMutationTicket: Equatable {
         fileprivate let generation: UInt64
     }
-    private static let localMutationLock = NSLock()
+    private static let localMutationLock = NSCondition()
+    private static var admittedLocalMutations = 0
     private static var localMutationGeneration: UInt64 = 0
     private static var localClearRunning = false
 
@@ -31,6 +32,38 @@ enum BearyLocalClearDurableState {
         defer { localMutationLock.unlock() }
         guard let ticket else { return false }
         return !localClearRunning && ticket.generation == localMutationGeneration
+    }
+
+    /// One lifecycle event for the same durable marker. The explicit clear
+    /// entry posts it synchronously on main after marking, before its worker.
+    static let didBeginNotification = Notification.Name("bearyLocalClearDidBegin")
+
+    /// Claim a finite synchronous mutation under its original runtime ticket.
+    /// A clear may retire new admission during work, but its background worker
+    /// drains admitted work before touching the destination files. No authority
+    /// lock is held during I/O or when calling an existing store.
+    static func withLocalMutation<T>(_ ticket: LocalMutationTicket?, _ work: () -> T) -> T? {
+        localMutationLock.lock()
+        guard let ticket, !localClearRunning, ticket.generation == localMutationGeneration else {
+            localMutationLock.unlock()
+            return nil
+        }
+        admittedLocalMutations += 1
+        localMutationLock.unlock()
+        defer {
+            localMutationLock.lock()
+            admittedLocalMutations -= 1
+            localMutationLock.broadcast()
+            localMutationLock.unlock()
+        }
+        return work()
+    }
+
+    /// Only the clear worker waits; no UI/store lock held while waiting.
+    static func drainAdmittedLocalMutations() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        while admittedLocalMutations > 0 { localMutationLock.wait() }
     }
 
     static func markUnresolved() {

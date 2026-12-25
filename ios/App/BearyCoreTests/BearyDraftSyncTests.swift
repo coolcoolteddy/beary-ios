@@ -60,6 +60,64 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertTrue(BearyLocalClearDurableState.acceptsLocalMutation(BearyLocalClearDurableState.captureLocalMutation()))
     }
 
+    func testShortLocalClaimDrainsBeforeClearAndRetiresOriginalTicket() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        BearyLocalClearDurableState.markCompleted()
+        let claimEntered = DispatchSemaphore(value: 0)
+        let releaseClaim = DispatchSemaphore(value: 0)
+        let claimFinished = DispatchSemaphore(value: 0)
+        let drainStarted = DispatchSemaphore(value: 0)
+        let drainFinished = DispatchSemaphore(value: 0)
+        let workers = DispatchGroup()
+        defer {
+            releaseClaim.signal()
+            XCTAssertTrue(workers.wait(timeout: .now() + 5) == .success)
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        guard let old = BearyLocalClearDurableState.captureLocalMutation() else {
+            XCTFail("Expected original local admission")
+            return
+        }
+        // Pure synthetic work. No directory or diary accesses, no real clear.
+        DispatchQueue.global().async(group: workers) {
+            _ = BearyLocalClearDurableState.withLocalMutation(old) {
+                claimEntered.signal()
+                // The defer above always releases this isolated worker.
+                releaseClaim.wait()
+                return true
+            }
+            claimFinished.signal()
+        }
+        guard claimEntered.wait(timeout: .now() + 5) == .success else {
+            XCTFail("The short claim did not enter")
+            return
+        }
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertFalse(BearyLocalClearDurableState.acceptsLocalMutation(old))
+        XCTAssertNil(BearyLocalClearDurableState.captureLocalMutation())
+        XCTAssertNil(BearyLocalClearDurableState.withLocalMutation(old) {
+            XCTFail("Retired ticket admitted new work")
+            return true
+        })
+        DispatchQueue.global().async(group: workers) {
+            drainStarted.signal()
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
+            drainFinished.signal()
+        }
+        XCTAssertTrue(drainStarted.wait(timeout: .now() + 5) == .success)
+        XCTAssertTrue(drainFinished.wait(timeout: .now() + .milliseconds(50)) == .timedOut)
+        releaseClaim.signal()
+        XCTAssertTrue(claimFinished.wait(timeout: .now() + 5) == .success)
+        XCTAssertTrue(drainFinished.wait(timeout: .now() + 5) == .success)
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+        XCTAssertNil(BearyLocalClearDurableState.withLocalMutation(old) { true })
+        XCTAssertEqual(BearyLocalClearDurableState.withLocalMutation(
+            BearyLocalClearDurableState.captureLocalMutation()) { true }, true)
+    }
+
     private func deletionFixture(_ id: String, _ stamp: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
         BearyDraftSyncRecord(draftId: id, title: nil, content: "", payload: "{}",
                              updatedAt: stamp, deleted: deleted)
