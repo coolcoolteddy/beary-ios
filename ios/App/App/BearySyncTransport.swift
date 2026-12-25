@@ -1679,6 +1679,7 @@ protocol BearySyncTransport: AnyObject {
     /// All four roads implement it; the dormant server road
     /// inherits the loud-failure default.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void)
 
     // MARK: - Diary books
 
@@ -1814,6 +1815,11 @@ extension BearySyncTransport {
     /// road): fail loudly instead of silently dropping the set.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
+    }
+
+    /// The legacy merged reply is only a projection, not a durable remote ACK.
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void) {
+        syncDrafts(local) { result in completion(result.map { BearyDraftExchangeReceipt.unproven($0) }) }
     }
 
     /// Default no-op for roads that do not sync diary books
