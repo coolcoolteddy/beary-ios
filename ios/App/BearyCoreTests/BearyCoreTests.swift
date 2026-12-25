@@ -3467,3 +3467,25 @@ final class BearyFeedbackExportAuthorityTests: XCTestCase {
         XCTAssertFalse(authority.consume(current, outlet: .diagnosticsShare, owner: owner, receipt: log))
     }
 }
+
+final class BearyRetirementProofHTTPTests: XCTestCase {
+    func testProofRequestBypassesCachesWithoutMutatingOrdinaryRequest() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.invalid/entries?limit=1"))
+        var original = URLRequest(url: url)
+        original.setValue("synthetic", forHTTPHeaderField: "Cookie")
+        let request = BearyRetirementProofHTTP.uncached(original)
+        XCTAssertEqual(request.url, original.url)
+        XCTAssertEqual(request.httpMethod, original.httpMethod)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Cookie"), "synthetic")
+        XCTAssertEqual(request.cachePolicy, .reloadIgnoringLocalCacheData)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Cache-Control"), "no-cache, no-store, max-age=0")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Pragma"), "no-cache")
+        XCTAssertEqual(original.cachePolicy, .useProtocolCachePolicy)
+        XCTAssertNil(original.value(forHTTPHeaderField: "Cache-Control"))
+        let configuration = BearyRetirementProofHTTP.configuration()
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertEqual(configuration.requestCachePolicy, request.cachePolicy)
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertFalse(configuration.httpShouldSetCookies)
+    }
+}

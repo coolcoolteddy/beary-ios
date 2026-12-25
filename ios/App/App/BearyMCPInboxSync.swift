@@ -239,76 +239,128 @@ final class BearyMCPInboxSync {
     /// 退役标记。任一页失败即停（不置标记），下轮从头重扫（seed 与
     /// ACK 均幂等，已 ACK 的篇服务端已立刻删、不再进队列也不在
     /// 列表里，重扫落盘是空操作）。
-    private func sweepLegacyIfNeeded(userId: Int, landedAny: Bool) {
-        guard !Self.isServerListRetired(userId: userId) else {
-            finish(userId: userId, landedAny: landedAny)
-            return
+    /// Only the retirement receipt uses this captured credential. The
+    /// existing landing/ACK writers below are not made transactional here.
+    private struct LegacyRetirementScope {
+        let owner: BearyMCPCommandExecutor.FavoriteCommandScope
+        let token: String
+        func isCurrentOnMain() -> Bool {
+            Thread.isMainThread && owner.isCurrent()
+                && SessionManager.shared.hasCurrentConfirmedMeCredential(accountId: owner.accountId, epoch: owner.owner.authEpoch)
+                && SessionManager.shared.currentSessionToken() == token
         }
-        sweepLegacyPage(userId: userId, before: nil, beforeId: nil, landedAny: landedAny)
     }
 
-    private func sweepLegacyPage(userId: Int, before: Int?, beforeId: String?, landedAny: Bool) {
-        guard Self.hasActiveKey(userId: userId),
-              SessionManager.shared.currentUser?.id == userId else {
-            finish(userId: userId, landedAny: landedAny)
-            return
-        }
-        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50, before: before, beforeId: beforeId) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .failure(let error):
-                BearyLog.debug(tag: "BearyMCPInboxSync", "legacy sweep failed error=%@", error.localizedDescription)
+    private func sweepLegacyIfNeeded(userId: Int, landedAny: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard !Self.isServerListRetired(userId: userId), Self.hasActiveKey(userId: userId),
+                  let token = SessionManager.shared.currentSessionToken() else {
                 self.finish(userId: userId, landedAny: landedAny)
-            case .success(let list):
-                guard Self.hasActiveKey(userId: userId) else {
+                return
+            }
+            let scope = LegacyRetirementScope(owner: .init(accountId: userId), token: token)
+            self.sweepLegacyPage(scope: scope, before: nil, beforeId: nil, landedAny: landedAny)
+        }
+    }
+
+    /// Never land or ACK from these proof-only queries. They confirm the
+    /// actual absence of remaining server records after an ordinary sweep.
+    private func verifyLegacyRetirement(scope: LegacyRetirementScope, landedAny: Bool) {
+        let userId = scope.owner.accountId
+        guard scope.isCurrentOnMain() else { finish(userId: userId, landedAny: landedAny); return }
+        BearyAPI.shared.fetchEntriesWithToken(scope.token, scope: .timeline, limit: 1, retirementProof: true) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard scope.isCurrentOnMain(), case .success(let list) = result,
+                      let entries = list.entries, entries.isEmpty else {
                     self.finish(userId: userId, landedAny: landedAny)
                     return
                 }
-                let entries = list.entries ?? []
-                let landedIds = self.land(entries.map { MCPInboxItem(entry: $0) }, userId: userId)
-                let isLastPage = entries.count < 50
-                let nextBefore = entries.last?.createdAt
-                let nextBeforeId = entries.last?.id
-                let proceed: () -> Void = { [weak self] in
-                    guard let self = self else { return }
-                    if isLastPage || nextBefore == nil || nextBeforeId == nil {
+                BearyAPI.shared.mcpLegacyInboxIsEmpty(token: scope.token) { [weak self] result in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        guard scope.isCurrentOnMain(), case .success(true) = result else {
+                            self.finish(userId: userId, landedAny: landedAny)
+                            return
+                        }
                         Self.setServerListRetired(userId: userId)
-                        // 扫入退役后无 key 不再轮询指令（有 key 照常）。
                         BearyMCPCommandSync.shared.stopPollingIfNoActiveKey(userId: userId)
                         self.finish(userId: userId, landedAny: true)
-                    } else {
-                        self.sweepLegacyPage(
-                            userId: userId, before: nextBefore, beforeId: nextBeforeId,
-                            landedAny: landedAny || !landedIds.isEmpty)
-                    }
-                }
-                guard !landedIds.isEmpty else {
-                    // 本页无可落（空页／全失败）：空页即扫完；有篇却
-                    // 全落盘失败则停下不置标记，下轮重试。
-                    if entries.isEmpty {
-                        proceed()
-                    } else {
-                        self.finish(userId: userId, landedAny: landedAny)
-                    }
-                    return
-                }
-                guard Self.hasActiveKey(userId: userId) else {
-                    self.finish(userId: userId, landedAny: true)
-                    return
-                }
-                BearyAPI.shared.mcpInboxAck(ids: landedIds) { [weak self] ackResult in
-                    guard let self = self else { return }
-                    switch ackResult {
-                    case .failure(let error):
-                        BearyLog.debug(tag: "BearyMCPInboxSync", "legacy ack failed error=%@", error.localizedDescription)
-                        self.finish(userId: userId, landedAny: true)
-                    case .success:
-                        proceed()
                     }
                 }
             }
         }
     }
+
+    private func sweepLegacyPage(scope: LegacyRetirementScope, before: Int?, beforeId: String?,
+                                 seen: Set<String> = [], landedAny: Bool) {
+        let userId = scope.owner.accountId
+        guard scope.isCurrentOnMain() else { finish(userId: userId, landedAny: landedAny); return }
+        // Keep the existing listing/overlay and existing landing contract.
+        // The extra isolated read-only checks above never call this writer.
+        BearyAPI.shared.fetchEntries(scope: .timeline, limit: 50, before: before, beforeId: beforeId, forceRefresh: true) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard scope.isCurrentOnMain(), case .success(let list) = result,
+                      let entries = list.entries else {
+                    self.finish(userId: userId, landedAny: landedAny)
+                    return
+                }
+                if entries.isEmpty {
+                    self.verifyLegacyRetirement(scope: scope, landedAny: landedAny)
+                    return
+                }
+                let ids = entries.compactMap { entry -> String? in
+                    guard let id = entry.id, id.nonBlank == id else { return nil }
+                    return id
+                }
+                // Do not repeat the existing writer on an overlapping/malformed
+                // cursor page; leave migration pending for a later kick.
+                guard ids.count == entries.count, Set(ids).count == ids.count,
+                      seen.isDisjoint(with: ids) else {
+                    self.finish(userId: userId, landedAny: landedAny)
+                    return
+                }
+                self.queue.async {
+                    guard scope.owner.isCurrent() else {
+                        self.finish(userId: userId, landedAny: landedAny)
+                        return
+                    }
+                    let landedIds = self.land(entries.map { MCPInboxItem(entry: $0) }, userId: userId)
+                    DispatchQueue.main.async {
+                        guard scope.isCurrentOnMain(), !landedIds.isEmpty else {
+                            self.finish(userId: userId, landedAny: landedAny || !landedIds.isEmpty)
+                            return
+                        }
+                        // This is the pre-existing ACK call and receipt set;
+                        // this change neither introduces an ACK path nor
+                        // redefines which records count as locally landed.
+                        BearyAPI.shared.mcpInboxAck(ids: landedIds) { [weak self] ackResult in
+                            DispatchQueue.main.async {
+                                guard let self else { return }
+                                guard scope.isCurrentOnMain(), case .success = ackResult,
+                                      Set(landedIds) == Set(ids) else {
+                                    self.finish(userId: userId, landedAny: true)
+                                    return
+                                }
+                                if entries.count < 50 {
+                                    self.verifyLegacyRetirement(scope: scope, landedAny: true)
+                                } else if let nextBefore = entries.last?.createdAt, let nextBeforeId = entries.last?.id?.nonBlank,
+                                          nextBefore != before || nextBeforeId != beforeId {
+                                    self.sweepLegacyPage(scope: scope, before: nextBefore, beforeId: nextBeforeId,
+                                                         seen: seen.union(ids), landedAny: true)
+                                } else {
+                                    self.finish(userId: userId, landedAny: true)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
 }
 
 
