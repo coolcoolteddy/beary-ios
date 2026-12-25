@@ -593,6 +593,32 @@ enum BearyCloudKitRecord {
             sortOrder: Int(sortOrder), updatedAt: updatedAt, deleted: deleted))
     }
 
+    /// Strict admission for the actual sync mirror, not just its receipt.
+    /// A failed encrypted payload or invalid deleted flag may never become
+    /// a persistent local tombstone. Existing legacy plain live records
+    /// lacking the deleted field still decode as live.
+    static func verifiedBookMirrorRecord(_ record: CKRecord, expectedId: String) -> BearyBookSyncRecord? {
+        guard !expectedId.isEmpty, record.recordType == RecordType.book,
+              record.recordChangeTag != nil,
+              record.recordID.recordName == bookRecordName(bookId: expectedId),
+              encryptedPayloadDecodable(record),
+              let rawStamp = int64(record, "updatedAt"), rawStamp > 0,
+              let book = bookRecord(from: record), book.bookId == expectedId else { return nil }
+        if let rawFlag = record["deleted"] {
+            guard let flag = rawFlag as? NSNumber,
+                  flag.doubleValue == 0 || flag.doubleValue == 1,
+                  book.deleted == flag.intValue else { return nil }
+        } else if book.deleted != 0 { return nil }
+        return book
+    }
+
+    /// A clock-clamped projection cannot prove the raw remote version.
+    static func verifiedBookVersionStamp(_ record: CKRecord, book: BearyBookSyncRecord) -> Int64? {
+        guard verifiedBookMirrorRecord(record, expectedId: book.bookId) == book,
+              let stamp = int64(record, "updatedAt"), stamp == book.updatedAt else { return nil }
+        return stamp
+    }
+
     /// 归属记录 -> CKRecord（含解绑墓碑）。
     static func record(forAssignmentRecord assignment: BearyBookAssignmentRecord, zoneID: CKRecordZone.ID = zoneID()) -> CKRecord {
         let record = CKRecord(

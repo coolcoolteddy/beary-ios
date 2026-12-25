@@ -533,6 +533,13 @@ final class SessionManager {
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
     var hasPriorSession = false
+    /// The book-sync owner fence uses the production confirmed-guest
+    /// predicate, not identityResolved alone. Tests can model a cached
+    /// credential without granting a guest write.
+    var hasCachedSession = false
+    var isConfirmedLocalGuest: Bool {
+        currentUser == nil && !hasPriorSession && !hasCachedSession
+    }
     /// 生产口径：身份已确认（登录成功／确认游客等）才 true，冷启动
     /// 未回包 false，展示读口此时回 nil 不冒充游客。替身默认 true
     /// （已确认游客，与用例置 currentUser=nil 模拟游客同口径）；
