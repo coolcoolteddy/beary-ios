@@ -23,14 +23,11 @@ import WidgetKit
 
 /// App 内强制语言同步到小组件（05 主要 5）：主 App 把语言档写进
 /// App Group，这里按同一档换 Bundle.main 的类，与主 App 同一机制。
-/// 跟随系统时不强制，走系统默认（developmentRegion 已与主 App 一致为 en）。
+/// 跟随系统也走与 App 相同的首选语言规则，不交给 Bundle 二次选择。
 enum BearyWidgetLanguage {
     private static var installed = false
-    static var forcedBundle: Bundle? {
-        guard let raw = UserDefaults(suiteName: "group.com.teddyhn.beary")?.string(forKey: "beary_app_language"),
-              raw == "zh-Hans" || raw == "en",
-              let path = Bundle.main.path(forResource: raw, ofType: "lproj") else { return nil }
-        return Bundle(path: path)
+    static var selection: BearyLanguageResolver.Selection {
+        BearyLanguageResolver.selection(defaults: UserDefaults(suiteName: BearyLanguageResolver.appGroupID))
     }
     static func installIfNeeded() {
         guard !installed else { return }
@@ -41,10 +38,8 @@ enum BearyWidgetLanguage {
 
 final class BearyWidgetLanguageBundle: Bundle {
     override func localizedString(forKey key: String, value: String?, table tableName: String?) -> String {
-        if let forced = BearyWidgetLanguage.forcedBundle {
-            return forced.localizedString(forKey: key, value: value, table: tableName)
-        }
-        return super.localizedString(forKey: key, value: value, table: tableName)
+        BearyLanguageResolver.mainCatalogs.localizedString(
+            forKey: key, value: value, table: tableName, selection: BearyWidgetLanguage.selection)
     }
 }
 
@@ -718,6 +713,7 @@ struct BearyWidgetEntryView: View {
     private static func displayDateLabel(dayKey: String) -> String {
         guard let date = parseDayKey(dayKey) else { return dayKey }
         let formatter = DateFormatter()
+        formatter.locale = BearyWidgetLanguage.selection.locale
         formatter.setLocalizedDateFormatFromTemplate("yMMMMd")
         return formatter.string(from: date)
     }
