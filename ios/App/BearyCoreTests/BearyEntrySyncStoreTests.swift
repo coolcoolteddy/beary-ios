@@ -15,6 +15,93 @@ import XCTest
 // 三行门控由代码审查 + PR CI 覆盖，不在此用网络与 SessionManager 搭台测。
 // 测试桶用固定大号测试账号，setUp / tearDown 各清一次，不碰真实账号桶。
 
+/// Isolated repair receipts use only a UUID temporary fixture, never the
+/// shared app bucket or a real diary.
+final class BearyRepairDayReceiptTests: XCTestCase {
+    func testMaintenancePublicationAdmissionDoesNotEnterAlreadyActiveFence() {
+        let fence = BearyPeoplePublicationFence()
+        fence.begin()
+        XCTAssertNil(fence.withPublicationIfIdle {
+            XCTFail("Maintenance entered during a clear/publication")
+            return true
+        })
+        fence.end()
+        XCTAssertEqual(fence.withPublicationIfIdle {
+            XCTAssertNil(fence.current())
+            return true
+        }, true)
+        XCTAssertNotNil(fence.current())
+    }
+
+    func testPartiallyDamagedAndNewerFileIsUnknownWithoutQuarantineOrOverwrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-source", createdAtMs: 1735689600000)
+        let raw = try JSONSerialization.jsonObject(with: BearyJSON.encoder.encode(entry))
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let partial = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion, "items": [raw, "damaged"]
+        ])
+        try partial.write(to: primary)
+        guard case .unknown = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("A partially damaged primary cannot prove complete or missing")
+        }
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), partial)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [primary.lastPathComponent])
+        let newer = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion + 1, "items": [raw]
+        ])
+        try newer.write(to: primary)
+        guard case .unknown = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("A newer primary is not repairable absence")
+        }
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), newer)
+    }
+
+    func testRepairPublicationRevokedAfterStagingLeavesNoPrimaryOrTemporaryFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-revocation", createdAtMs: 1735689600000)
+        var checks = 0
+        let receipt = BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry],
+            to: primary, mayPublish: {
+                checks += 1
+                return checks < 3
+            })
+        XCTAssertNil(receipt)
+        XCTAssertEqual(checks, 3)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        guard case .missing = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Revoked staged repair cannot create a primary")
+        }
+    }
+
+    func testKnownMissingRepairCreatesVerifiedFileAndNeverReplacesExistingPrimary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-source", createdAtMs: 1735689600000)
+        guard case .missing = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Expected proven absent fixture")
+        }
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        let original = try Data(contentsOf: primary)
+        guard case .complete(let restored, _) = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Expected strict physical receipt")
+        }
+        XCTAssertEqual(restored.map(\.id), [entry.id])
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [primary.lastPathComponent])
+    }
+}
+
 final class BearyEntrySyncStoreTests: XCTestCase {
     private let testAccountId = 987654321
 

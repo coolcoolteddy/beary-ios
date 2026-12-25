@@ -205,14 +205,17 @@ final class BearyMineSearchIndex {
     /// 时不清空旧索引、不记修订号，返回 false——下次搜索仍会重试
     /// 重建，不把「没建」误报成「已重建」。同步调用，调用方须在
     /// 后台队列调；内部串行队列与搜索共用，不与搜索并发写库。
-    func rebuildIndexForRepair() -> Bool {
+    func rebuildIndexForRepair(accountId: Int, sessionGeneration: Int, authEpoch: Int,
+                               shouldContinue: @escaping () -> Bool) -> Bool {
         queue.sync {
+            func current() -> Bool {
+                shouldContinue() && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration,
+                                                   authEpoch: authEpoch)
+            }
+            guard current() else { return false }
             cursorReceipt = nil
-            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-            guard openIfNeeded(accountId: accountId) else { return false }
+            guard openIfNeeded(accountId: accountId), current() else { return false }
             let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
-            let sessionGeneration = SessionManager.shared.currentSessionGeneration
-            let authEpoch = BearyAPI.shared.authEpoch // local-first: allow read-only local auth epoch; no request
             // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
             // 不再写标记，标记一旦没了旧口径连修复都救不回来。无标记只
             // 索引可读日并记部分态，不写标记、不把半截盘认完整。
@@ -229,11 +232,18 @@ final class BearyMineSearchIndex {
                 loaded = nil
                 partial = false
             }
-            guard let loaded = loaded else { return false }
+            guard let loaded = loaded, current(),
+                  BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision else { return false }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            return rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial, forceRebuild: true) {
-                !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
-            }
+            // The merged atomic index writer already guards BEGIN/COMMIT
+            // and stores metadata inside that transaction. Preserve that
+            // writer; use the real maintenance admission for cancellation.
+            guard rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
+                                  forceRebuild: true, isCancelled: { !current() }) else { return false }
+            // A partial index is useful for search, but is not proof that
+            // the explicit whole-storage repair completed successfully.
+            return !partial && current() && BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision
+                && storedRevision() == revision && storedPartialArchive() == partial
         }
     }
 
