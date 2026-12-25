@@ -1335,10 +1335,28 @@ enum BearyExportCollections {
 
         init() {}
 
-        private enum CodingKeys: String, CodingKey {
+        private enum CodingKeys: String, CodingKey, CaseIterable {
             case comments, commentImageData, snapshots, books
             case bookCoverImageData, bookAssignments, defaultsSeeded
             case bookmarks, entryFiles
+        }
+
+        /// The native backup streams the very same collection schema. Large
+        /// arrays and base64-valued dictionaries never encode as a single Data.
+        func writeBackupMetadata(to writer: BearyBackupPackage.MetadataJSONWriter) throws {
+            try writer.object(keys: CodingKeys.allCases) { key in
+                switch key {
+                case .comments: try writer.array(comments)
+                case .commentImageData: try writer.stringDictionary(commentImageData)
+                case .snapshots: try writer.array(snapshots)
+                case .books: try writer.array(books)
+                case .bookCoverImageData: try writer.stringDictionary(bookCoverImageData)
+                case .bookAssignments: try writer.array(bookAssignments)
+                case .defaultsSeeded: try writer.value(defaultsSeeded)
+                case .bookmarks: try writer.array(bookmarks)
+                case .entryFiles: try writer.array(entryFiles)
+                }
+            }
         }
 
         /// 容缺解码：旧包／第三方 JSON 缺哪段哪段为空，不整包失败。

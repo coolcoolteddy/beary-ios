@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 
 // 真备份包纯逻辑单测（D25）：清单往返、逐文件校验
@@ -14,7 +15,7 @@ final class BearyBackupPackageTests: XCTestCase {
         tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("beary-backup-tests-" + UUID().uuidString)
         try? FileManager.default.createDirectory(
-            at: tempDir, withIntermediateDirectories: true)
+            at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     }
 
     override func tearDown() {
@@ -322,6 +323,268 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertTrue(data.starts(with: [0x50, 0x4B, 0x03, 0x04]))
         XCTAssertNotNil(data.range(of: Data("manifest.json".utf8)))
         XCTAssertNotNil(data.range(of: Data("media-bytes".utf8)))
+    }
+
+    private func fullMetadataFixture(diaryCount: Int = 2) -> BearyBackupPackage.Payload {
+        var payload = BearyBackupPackage.Payload()
+        let unicode = "fixture \u{85CF}\u{5B57} 👩🏽‍💻 e\u{0301} / \"quoted\" \\ newline\n"
+        payload.diaries = (0..<diaryCount).map { index in
+            var entry = BearySyncTestHelpers.makeEntry(id: "fixture-\(index)", createdAtMs: 1735689600000 + index)
+            entry.content = String(repeating: unicode, count: 128 + (index % 7))
+            entry.title = unicode
+            entry.tags = [unicode, "fixture-tag"]
+            return entry
+        }
+        let attachment = BearyDiaryAttachment(id: "file", fileName: unicode, storedName: "item.bin",
+            size: 4, mimeType: "application/octet-stream", contentHash: "fixture-hash", updatedAt: 123)
+        var draft = BearyDraft(draftId: "draft", content: unicode, images: [], clientReq: "req",
+            updatedAt: 123, weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+            quoteCreatedAt: nil, quoteContent: nil, quoteImages: [],
+            quoteIsPublic: nil, quoteDeleted: false)
+        draft.attachments = [attachment]
+        payload.drafts = [draft]
+        var trash = BearySyncTestHelpers.makeTrashItem(id: "trash", deletedAtMs: 1735689600001)
+        trash.entrySnapshot = payload.diaries.first
+        payload.trash = [trash]
+        payload.templates = [BearyDiaryTemplate(id: "t", name: unicode, body: unicode, createdAt: 12, updatedAt: 34)]
+        payload.settings = [.init(key: "literal_key", value: unicode)]
+        payload.media = [.init(key: "hash", path: "media/01")]
+        payload.attachments = [.init(entryId: "fixture-0", item: attachment, path: "attachments/01")]
+        payload.voice = [.init(entryId: "fixture-0", fileExtension: "m4a", path: "voice/01")]
+        payload.draftFiles = [.init(kind: "draft-attachment", name: "item.bin", path: "draft-files/01")]
+        payload.attachmentTombstones = [.init(entryId: "fixture-1", item: attachment)]
+        payload.avatar = BearyAvatarSyncRecord(hash: "hash", updatedAt: 42, deviceId: "device")
+        payload.transcriptSidecars = [.init(key: "fixture-0", path: "transcript/01")]
+        var snapshot = BearyEntrySnapshot()
+        snapshot.id = -123
+        snapshot.entryId = "fixture-0"
+        snapshot.title = unicode
+        snapshot.content = unicode
+        snapshot.createdAt = 1735689600000
+        payload.collections.comments = [BearyCommentSyncRecord(uuid: "c", entryId: "fixture-0",
+            content: unicode, imageHash: "aCamelKey", createdAt: 123, deleted: false)]
+        let data = Data((0..<65536).map { UInt8($0 % 251) }).base64EncodedString()
+        payload.collections.commentImageData = ["aCamelKey": data, "a_camel_key": "AAE=",
+                                                "Unicode\u{9375}/\"": "AAAA"]
+        payload.collections.snapshots = [.init(entryId: "fixture-0", snapshots: [snapshot],
+            pendingStarred: ["aCamelKey": true], pendingClear: false)]
+        payload.collections.books = [BearyDiaryBook(id: "bookCamel", name: unicode,
+            coverTheme: "china", createdAt: 123)]
+        payload.collections.bookCoverImageData = ["bookCamel": data]
+        payload.collections.bookAssignments = [.init(entryId: "fixture-0", bookId: "bookCamel", updatedAt: 99)]
+        payload.collections.defaultsSeeded = true
+        payload.collections.bookmarks = [BearyBookmarkSyncRecord(entryId: "fixture-0", bookmarkedAt: 42, deleted: 0)]
+        payload.collections.entryFiles = [.init(entryId: "fixture-0", fileName: "unicode.md")]
+        return payload
+    }
+
+    private func assertSameV1Metadata(_ payload: BearyBackupPackage.Payload,
+                                      file: URL, byteLimit: Int = BearyBackupPackage.maxDataBytes) throws {
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        let old = try encoder.encode(payload)
+        let metadata = try BearyBackupPackage.writeMetadataFile(payload, to: file, byteLimit: byteLimit)
+        let record = metadata.record
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        let zip = file.appendingPathExtension("zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [
+            (name: record.path, source: .verifiedMetadata(metadata))
+        ], to: zip))
+        let streamed = try XCTUnwrap(Self.extractStoredZip(try Data(contentsOf: zip))[record.path])
+        XCTAssertEqual(record.path, BearyBackupPackage.dataFileName)
+        XCTAssertEqual(record.bytes, Int64(streamed.count))
+        XCTAssertEqual(record.sha256, BearyBackupPackage.sha256(data: streamed))
+        let oldObject = try XCTUnwrap(JSONSerialization.jsonObject(with: old) as? NSDictionary)
+        let newObject = try XCTUnwrap(JSONSerialization.jsonObject(with: streamed) as? NSDictionary)
+        XCTAssertEqual(oldObject, newObject)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let decodedOld = try decoder.decode(BearyBackupPackage.Payload.self, from: old)
+        let decodedNew = try decoder.decode(BearyBackupPackage.Payload.self, from: streamed)
+        let roundtripOld = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(decodedOld)) as? NSDictionary)
+        let roundtripNew = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(decodedNew)) as? NSDictionary)
+        XCTAssertEqual(roundtripOld, roundtripNew)
+    }
+
+    func testMetadataStreamSameActualV1PayloadIncludingAllFieldsAndOptionalOmission() throws {
+        let full = fullMetadataFixture()
+        try assertSameV1Metadata(full, file: tempDir.appendingPathComponent("full.json"))
+        try assertSameV1Metadata(.init(), file: tempDir.appendingPathComponent("empty.json"))
+        var explicitEmpty = full
+        explicitEmpty.avatar = nil
+        explicitEmpty.transcriptSidecars = []
+        try assertSameV1Metadata(explicitEmpty, file: tempDir.appendingPathComponent("optional.json"))
+    }
+
+    func testLargeMetadataWritesBoundedPiecesAndZipRoundTripsVerifiedBytes() throws {
+        let payload = fullMetadataFixture(diaryCount: 900)
+        let metadata = tempDir.appendingPathComponent("large.json")
+        var largestChunk = 0
+        var io = BearyBackupPackage.ZipIO()
+        io.write = { handle, data in
+            largestChunk = max(largestChunk, data.count)
+            try handle.write(contentsOf: data)
+        }
+        let verified = try BearyBackupPackage.writeMetadataFile(payload, to: metadata, io: io)
+        let record = verified.record
+        XCTAssertGreaterThan(record.bytes, 1024 * 1024)
+        XCTAssertLessThan(Int64(largestChunk) * 5, record.bytes, "stream must not encode the entire payload")
+        let manifest = manifest(files: [record])
+        let manifestData = try XCTUnwrap(BearyBackupPackage.encodeManifest(manifest))
+        XCTAssertNotNil(BearyBackupPackage.nativeCapacity(manifest: manifest, manifestBytes: manifestData.count))
+        let zip = tempDir.appendingPathComponent("streamed.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [
+            (name: BearyBackupPackage.manifestFileName, source: .data(manifestData)),
+            (name: BearyBackupPackage.dataFileName, source: .verifiedMetadata(verified))
+        ], to: zip))
+        let extracted = Self.extractStoredZip(try Data(contentsOf: zip))
+        let metadataBytes = try XCTUnwrap(extracted[BearyBackupPackage.dataFileName])
+        XCTAssertEqual(Int64(metadataBytes.count), record.bytes)
+        XCTAssertEqual(BearyBackupPackage.sha256(data: metadataBytes), record.sha256)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: metadata.path))
+        let encoder = JSONEncoder()
+        encoder.keyEncodingStrategy = .convertToSnakeCase
+        encoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: encoder.encode(payload)) as? NSDictionary,
+                       try JSONSerialization.jsonObject(with: metadataBytes) as? NSDictionary)
+    }
+
+    func testMetadataStreamCapacityCancellationAndIOFailureOnlyCleanOwnAttempt() throws {
+        let payload = fullMetadataFixture()
+        let good = tempDir.appendingPathComponent("good.json")
+        let record = try BearyBackupPackage.writeMetadataFile(payload, to: good).record
+        let original = Data("unrelated fixture".utf8)
+        try original.write(to: good)
+        let capped = tempDir.appendingPathComponent("capped.json")
+        XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(payload, to: capped,
+            byteLimit: Int(record.bytes) - 1)) { error in
+            guard let streamError = error as? BearyBackupPackage.MetadataStreamError,
+                  case .capacityExceeded = streamError else {
+                return XCTFail("expected capacity rejection")
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: capped.path))
+        XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(payload, to: good))
+        XCTAssertEqual(try Data(contentsOf: good), original)
+
+        var writes = 0
+        var cancelIO = BearyBackupPackage.ZipIO()
+        cancelIO.write = { handle, data in
+            try handle.write(contentsOf: data)
+            writes += 1
+        }
+        let cancelled = tempDir.appendingPathComponent("cancelled.json")
+        XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(payload, to: cancelled,
+            io: cancelIO, isCancelled: { writes >= 1 }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cancelled.path))
+
+        var reads = 0
+        var readCancelIO = BearyBackupPackage.ZipIO()
+        readCancelIO.read = { handle, length in
+            let bytes = try handle.read(upToCount: length)
+            reads += 1
+            return bytes
+        }
+        let cancelledRead = tempDir.appendingPathComponent("cancelled-read.json")
+        XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(payload, to: cancelledRead,
+            io: readCancelIO, isCancelled: { reads >= 1 }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cancelledRead.path))
+        let exactLimit = tempDir.appendingPathComponent("exact-limit.json")
+        XCTAssertEqual(try BearyBackupPackage.writeMetadataFile(payload, to: exactLimit,
+            byteLimit: Int(record.bytes)).record, record)
+
+        // The former pathname is already unlinked before a writer callback.
+        // A new file at that name is unrelated and must never become the
+        // ZIP source, acquire metadata protection, or be deleted.
+        let raced = tempDir.appendingPathComponent("race.json")
+        let replacement = Data("replacement fixture".utf8)
+        var replaced = false
+        var raceIO = BearyBackupPackage.ZipIO()
+        raceIO.write = { handle, data in
+            if !replaced {
+                replaced = true
+                XCTAssertFalse(FileManager.default.fileExists(atPath: raced.path))
+                try replacement.write(to: raced)
+            }
+            try handle.write(contentsOf: data)
+        }
+        let lease = try BearyBackupPackage.writeMetadataFile(payload, to: raced, io: raceIO)
+        let raceZip = tempDir.appendingPathComponent("race.zip")
+        XCTAssertTrue(BearyBackupPackage.writeZip(files: [
+            (name: lease.record.path, source: .verifiedMetadata(lease))
+        ], to: raceZip))
+        let actual = try XCTUnwrap(Self.extractStoredZip(try Data(contentsOf: raceZip))[lease.record.path])
+        XCTAssertEqual(BearyBackupPackage.sha256(data: actual), lease.record.sha256)
+        XCTAssertEqual(try Data(contentsOf: raced), replacement)
+
+        for fault in 0..<6 {
+            var broken = BearyBackupPackage.ZipIO()
+            switch fault {
+            case 0: broken.write = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+            case 1: broken.write = { _, _ in } // fake success, read-back must reject
+            case 2: broken.syncOutput = { _ in throw CocoaError(.fileWriteUnknown) }
+            case 3: broken.closeOutput = { _ in throw CocoaError(.fileWriteUnknown) }
+            case 4: broken.read = { _, _ in throw CocoaError(.fileReadUnknown) }
+            default: broken.closeInput = { _ in throw CocoaError(.fileReadUnknown) }
+            }
+            let output = tempDir.appendingPathComponent("failed-\(fault).json")
+            XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(payload, to: output, io: broken))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+            XCTAssertEqual(try Data(contentsOf: good), original)
+        }
+    }
+
+    func testVerifiedMetadataRejectsSameLengthMutationBeforeOrBetweenZipScans() throws {
+        for beforeScan in [true, false] {
+            var fixtureHandle: FileHandle?
+            var metadataIO = BearyBackupPackage.ZipIO()
+            metadataIO.write = { handle, bytes in
+                if fixtureHandle == nil {
+                    let fd = Darwin.dup(handle.fileDescriptor)
+                    guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+                    fixtureHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+                }
+                try handle.write(contentsOf: bytes)
+            }
+            let lease = try BearyBackupPackage.writeMetadataFile(fullMetadataFixture(),
+                to: tempDir.appendingPathComponent("pinned-\(beforeScan).json"), io: metadataIO)
+            let writer = try XCTUnwrap(fixtureHandle)
+            defer { try? writer.close() }
+            func mutate() throws {
+                try writer.seek(toOffset: 0)
+                // First byte was an opening brace; change only one byte.
+                try writer.write(contentsOf: Data([0x5B]))
+            }
+            var zipIO = BearyBackupPackage.ZipIO()
+            var mutated = false
+            if beforeScan {
+                try mutate()
+            } else {
+                zipIO.write = { handle, bytes in
+                    if !mutated {
+                        mutated = true
+                        try mutate() // after first source scan, before payload copy
+                    }
+                    try handle.write(contentsOf: bytes)
+                }
+            }
+            let zip = tempDir.appendingPathComponent("bad-\(beforeScan).zip")
+            XCTAssertFalse(BearyBackupPackage.writeZip(files: [
+                (name: lease.record.path, source: .verifiedMetadata(lease))
+            ], to: zip, io: zipIO))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: zip.path))
+        }
+    }
+
+    func testMetadataRejectsNonPrivateDirectoryWithoutCreatingFile() throws {
+        let directory = tempDir.appendingPathComponent("not-private")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+            attributes: [.posixPermissions: 0o755])
+        let destination = directory.appendingPathComponent("private.json")
+        XCTAssertThrowsError(try BearyBackupPackage.writeMetadataFile(.init(), to: destination))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
     }
 
     func testClassicZipTotalLengthMayExceedUInt32SectionLimits() {
