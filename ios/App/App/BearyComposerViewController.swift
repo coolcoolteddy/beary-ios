@@ -433,6 +433,64 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 非 nil 即编辑模式：回填正文/心情/天气/图片/@；引用可改可删。
     var editingEntry: Entry?
+    /// Captured when the editor is constructed, never renewed by a late save.
+    let editDocumentClearTicket = BearyLocalClearDurableState.captureLocalMutation()
+    var editDocumentRetiredByClear = false
+    var editDocumentCloseRequested = false
+
+    var editDocumentClearIsCurrent: Bool {
+        BearyLocalClearDurableState.acceptsLocalMutation(editDocumentClearTicket)
+    }
+
+    /// Only actual local clear retires an edit. Ordinary resync/auth changes
+    /// retain the existing account-freeze path. No discard cleanup on retirement.
+    @objc func retireClearedEditDocument() {
+        guard !editDocumentClearIsCurrent else { return }
+        if !editDocumentRetiredByClear {
+            editDocumentRetiredByClear = true
+            editSaveGeneration += 1
+            editVoiceMarkerReceipt = nil
+            editAttachmentRemovalReceipt = nil
+            publishGeneration &+= 1
+            draftDocumentIdentity.replace()
+            videoPickGeneration &+= 1
+            voiceSuccessToken &+= 1
+            transcriptRowView.clear()
+            cameraPreviewScope = nil
+            cameraPickerIdentity = nil
+            // The recorder observes the shared clear-start event itself. Do
+            // not call cancel() here, which is a user-requested file deletion.
+            for item in imageItems { cancelUpload(for: item) }
+            if let videoItem { cancelVideoUpload(for: videoItem) }
+            invalidateVideoPreview()
+            draftTimer?.invalidate()
+            draftTimer = nil
+            draftFirstDirtyAt = nil
+            pendingUndoTimer?.invalidate()
+            pendingUndoTimer = nil
+            pendingRemovedImage = nil
+            pendingRemovedVoice = nil
+            pendingRemovedAttachment = nil
+            retireCheckpointPrompt()
+            metadataRetired = true
+            invalidateMetadataRequests()
+            isClosing = true
+            isPublishing = false
+            realtimeSession?.stop()
+            realtimeSession = nil
+        }
+        // Dismissal itself does not submit or delete any user files.
+        if viewIfLoaded?.window != nil, !editDocumentCloseRequested, !isBeingDismissed {
+            editDocumentCloseRequested = true
+            if let presentedViewController {
+                presentedViewController.dismiss(animated: false) { [weak self] in
+                    self?.dismiss(animated: false)
+                }
+            } else {
+                dismiss(animated: false)
+            }
+        }
+    }
     /// 编辑基线：打开编辑器时条目的 updated_at（毫秒）；本地
     /// 保存成功后以新值刷新（媒体迁移片4 起保存不走服务端，
     /// 不再作冲突比对，仅留作同会话再保存的基线记录）。
@@ -440,6 +498,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑保存代次（媒体迁移片4）：每次保存 +1，异步组装／
     /// 上传／落盘回调只认本代次，超时看门狗与重入不串单。
     var editSaveGeneration = 0
+    // The first marker identity survives a partial save; a retry must not
+    // adopt an unrelated replacement marker under the original clear ticket.
+    var editVoiceMarkerReceipt: BearyEditorVoiceMarkerReceipt?
+    var editAttachmentRemovalReceipt: (entryId: String, original: [BearyDiaryAttachment],
+                                       current: [BearyDiaryAttachment], removed: [BearyDiaryAttachment])?
+    let editAttachmentEffects = BearyDiaryAttachmentStore.EditAttachmentEffects()
     /// 用户亲手清掉编辑引用（媒体迁移片4）：本地篇保存时
     /// lockedQuote 为空分不清「引用体没补拉」与「用户清了」，
     /// 靠本旗标区分，后者不复活原 quoteId。
@@ -1364,6 +1428,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 设备运行时隐藏（见 buildToolbarRow）。
     let cameraToolButton = BearyComposerToolButton(type: .system)
     /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
+    var cameraPreviewScope: BearyPickerPreviewScope?
+    var cameraPickerIdentity: ObjectIdentifier?
     var cameraSavedSelectedRange: NSRange?
     var cameraSavedWasFirstResponder = false
     /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
@@ -1626,6 +1692,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireClearedEditDocument), name: BearyLocalClearDurableState.didBeginNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireClearedEditDocument), name: .bearyLocalDataDidClear, object: nil)
         for name in [.bearyUserDidChange, .bearyLocalDataDidClear, BearyAPI.authEpochDidChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(invalidateVideoPreview), name: name, object: nil)
         }
@@ -1896,6 +1964,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if !editDocumentClearIsCurrent {
+            retireClearedEditDocument()
+            return
+        }
         if videoPreviewPlayer?.presentingViewController == nil {
             invalidateVideoPreview()
         }

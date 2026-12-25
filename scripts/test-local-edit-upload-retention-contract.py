@@ -2,6 +2,7 @@
 """Production source wiring + synthetic policy/result model, not native memory measurement."""
 from pathlib import Path
 from itertools import product
+import re
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "ios/App/App/BearyComposerPublish.swift").read_text()
@@ -13,10 +14,10 @@ assert "!deviceOnly && !guestLocalEdit && hasTransport" in policy
 assert route.count("BearyGuestPublishPolicy.shouldUploadEditMedia") == 1
 assert "deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true" in route
 assert route.index("let collectTransportUploads =") < route.index("let mediaSnapshot = makeEditMediaSnapshot()") < route.index("saveEditCheckpointNow")
-assert "includePendingMedia: pendingLocal,\n                    collectTransportUploads: collectTransportUploads" in route
+assert re.search(r"includePendingMedia: pendingLocal,\s+collectTransportUploads: collectTransportUploads", route)
 assert route.index("guard !isEditOriginMismatch()") < route.index("let requestOriginAccountId") < route.index("let collectTransportUploads")
-assert route.index("guard saved else") < route.index("Self.assembleEditMedia(")
-assert route.index("guard let assembled = assembled else") < route.index("let transport = collectTransportUploads") < route.index("self.uploadEditMedia(")
+assert route.index("guard saved, attemptIsCurrent() else") < route.index("Self.assembleEditMedia(")
+assert route.index("guard attemptIsCurrent(), let assembled = assembled, let attachments,") < route.index("let transport = collectTransportUploads") < route.index("self.uploadEditMedia(")
 assert route.index("guard let self = self, self.editSaveGeneration == generation else", route.index("self.uploadEditMedia(")) < route.index("self.commitEditSave(")
 assert "if collectTransportUploads { uploads.append(upload()) }" in assembly
 assert assembly.count("uploads.append(") == 1
@@ -28,9 +29,10 @@ assert "if item.uploadMode == .original, !assembledOriginal" in assembly
 assert "if let liveData = item.liveVideoData, !liveData.isEmpty" in assembly
 assert "let liveHash = try? BearyCloudKitSync.cacheMediaFile(" in assembly
 assert "liveVideos[imageKey] = liveKey" in assembly
-assert "guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }" in assembly
-assert assembly.index("ensurePersistentMedia(forKey: key)") < assembly.index("return EditMediaAssembly(")
-assert "guard let transport = transport, let first = uploads.first else" in upload
+assert "guard ensure(key) else { return nil }" in assembly
+assert "editorEnsurePersistentMedia(forKey: key, clearTicket: editorClearTicket)" in assembly
+assert assembly.index("guard ensure(key)") < assembly.index("return EditMediaAssembly(")
+assert "guard isCurrent(), let transport = transport, let first = uploads.first else" in upload
 
 
 def model(items, device_only, guest_local, available_transport, *, saved=True, current_scope=True):
