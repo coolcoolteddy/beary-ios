@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import Darwin
 
 /// 本人日记设备 FTS 索引（第十二轮 02：搜索「我的」组走设备索引）。
 ///
@@ -42,6 +43,69 @@ final class BearyMineSearchIndex {
 
     private var db: OpaquePointer?
     private var openAccountId: Int?
+    private var connectionGeneration = 0
+
+    // A cursor is an optimization for one exact query session, never an
+    // authority for the index's publication. It retains identities only.
+    private let maxCursorRows = 8_192
+    private let maxProofRows = 20_000
+    private struct FileIdentity: Equatable {
+        let device: Int64
+        let inode: UInt64
+        let size: Int64
+        let modifiedSeconds: Int64
+        let modifiedNanos: Int64
+        let changedSeconds: Int64
+        let changedNanos: Int64
+
+        static func read(_ url: URL) -> Self? {
+            var st = stat()
+            guard url.path.withCString({ Darwin.lstat($0, &st) }) == 0,
+                  st.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), st.st_size > 0 else { return nil }
+            return Self(device: Int64(st.st_dev), inode: UInt64(st.st_ino), size: Int64(st.st_size),
+                        modifiedSeconds: Int64(st.st_mtimespec.tv_sec), modifiedNanos: Int64(st.st_mtimespec.tv_nsec),
+                        changedSeconds: Int64(st.st_ctimespec.tv_sec), changedNanos: Int64(st.st_ctimespec.tv_nsec))
+        }
+    }
+
+    private struct CursorKey: Equatable {
+        let query: String
+        let accountId: Int
+        let sessionGeneration: Int
+        let authEpoch: Int
+        let searchGeneration: Int
+        let revision: Int
+        let publication: Int
+        let trashSequence: Int
+        let tombstoneRevision: Int
+        let connectionGeneration: Int
+        let connectionChanges: Int32
+        let dataVersion: Int64
+        let database: FileIdentity
+        let indexFingerprint: String
+        let indexedCount: Int
+    }
+
+    private struct PrimaryFile: Equatable {
+        let name: String
+        let identity: FileIdentity
+    }
+
+    private struct PrimaryProof {
+        let files: [PrimaryFile]
+        let eligibleIDs: Set<String>
+    }
+
+    private struct CursorReceipt {
+        let key: CursorKey
+        let nextOffset: Int
+        let rawOffset: Int
+        let rawIDs: Set<String>
+        let seenIDs: Set<String>
+        let primaryProof: PrimaryProof?
+    }
+
+    private var cursorReceipt: CursorReceipt?
 
     /// 搜索轮次（可取消，2026-12-21 搜索卡死）：新一轮 beginSearch /
     /// 敲键 cancelSearches 都 +1。旧轮在串行队列里排到时先查轮次，
@@ -58,7 +122,12 @@ final class BearyMineSearchIndex {
 
     /// 开新一轮搜索并作废旧轮，返回本轮轮次号（调用方传给 searchMine）。
     func beginSearch() -> Int {
-        indexGeneration.advance()
+        let generation = indexGeneration.advance()
+        queue.async { [weak self] in
+            guard let self, self.isGenerationCurrent(generation) else { return }
+            if self.cursorReceipt?.key.searchGeneration != generation { self.cursorReceipt = nil }
+        }
+        return generation
     }
 
     /// Global cancellation is reserved for index-wide destructive maintenance
@@ -69,7 +138,14 @@ final class BearyMineSearchIndex {
 
     @discardableResult
     func compareAndCancel(expectedGeneration: Int) -> Bool {
-        indexGeneration.compareAndCancel(expectedGeneration: expectedGeneration)
+        let cancelled = indexGeneration.compareAndCancel(expectedGeneration: expectedGeneration)
+        if cancelled {
+            queue.async { [weak self] in
+                guard let self, self.cursorReceipt?.key.searchGeneration == expectedGeneration else { return }
+                self.cursorReceipt = nil
+            }
+        }
+        return cancelled
     }
 
     /// 当前轮次号（翻页沿用本轮，不另开轮次、不作废自己）。
@@ -130,6 +206,7 @@ final class BearyMineSearchIndex {
     /// 后台队列调；内部串行队列与搜索共用，不与搜索并发写库。
     func rebuildIndexForRepair() -> Bool {
         queue.sync {
+            cursorReceipt = nil
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             guard openIfNeeded(accountId: accountId) else { return false }
             // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
@@ -158,7 +235,124 @@ final class BearyMineSearchIndex {
         }
     }
 
-    private func searchMineLocked(query: String, accountId: Int, sessionGeneration: Int, authEpoch: Int, offset: Int, generation: Int) -> (entries: [Entry], partialArchive: Bool) {
+    // Reading this key proves the same in-process index and unchanged known
+    // storage stamps. It does not repair the existing index publication
+    // protocol or allow a stale/partial/unknown index to authorize reuse.
+    private func cursorKey(query: String, accountId: Int, sessionGeneration: Int,
+                           authEpoch: Int, generation: Int, revision: Int) -> CursorKey? {
+        guard revision > 0, isGenerationCurrent(generation),
+              ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
+              openAccountId == accountId, let db,
+              let publication = BearyPeoplePublicationFence.shared.current(),
+              BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
+              storedRevision() == revision, storedPartialArchive() == false,
+              storedSchemaVersion() == currentSchemaVersion,
+              let fingerprint = storedFingerprint(), let count = storedIndexedCount(), count >= 0,
+              let url = dbURL(accountId: accountId), let database = FileIdentity.read(url) else { return nil }
+        let trashSequence = BearyTrashSyncStore.currentWriteSequence()
+        let tombstoneRevision = BearyTombstoneStore.currentPeopleExposureRevision()
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA data_version", -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+        let dataVersion = sqlite3_column_int64(stmt, 0)
+        guard sqlite3_step(stmt) == SQLITE_DONE,
+              BearyPeoplePublicationFence.shared.current() == publication,
+              BearyTrashSyncStore.currentWriteSequence() == trashSequence,
+              BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision else { return nil }
+        return CursorKey(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
+                         authEpoch: authEpoch, searchGeneration: generation, revision: revision,
+                         publication: publication, trashSequence: trashSequence, tombstoneRevision: tombstoneRevision,
+                         connectionGeneration: connectionGeneration, connectionChanges: sqlite3_total_changes(db),
+                         dataVersion: dataVersion, database: database, indexFingerprint: fingerprint, indexedCount: count)
+    }
+
+    // This stat-only check detects ordinary primary replacements, deletion
+    // or corruption writes even if the persistent revision failed to advance.
+    // No missing/unreadable metadata qualifies for a fast cursor.
+    private func primaryFiles(accountId: Int) -> [PrimaryFile]? {
+        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+              names.count <= maxProofRows else { return nil }
+        func isDayFile(_ name: String) -> Bool {
+            guard name.hasSuffix(".json") else { return false }
+            let key = String(name.dropLast(5))
+            guard key.count == 10 else { return false }
+            let chars = Array(key)
+            return chars[4] == "-" && chars[7] == "-"
+                && key.prefix(4).allSatisfy({ $0.isNumber })
+                && key.dropFirst(5).prefix(2).allSatisfy({ $0.isNumber })
+                && key.suffix(2).allSatisfy({ $0.isNumber })
+        }
+        guard let marker = BearyEntrySyncStore.completionMarkerURL(accountId: accountId),
+              let revision = BearyEntrySyncStore.revisionMarkerURL(accountId: accountId) else { return nil }
+        var files: [PrimaryFile] = []
+        let selected = names.filter(isDayFile).sorted()
+            + [marker.lastPathComponent, revision.lastPathComponent]
+        for name in selected {
+            guard let identity = FileIdentity.read(dir.appendingPathComponent(name)) else { return nil }
+            files.append(PrimaryFile(name: name, identity: identity))
+        }
+        return files
+    }
+
+    /// Strict primary proof is paid only when the user actually requests the
+    /// next page. Do not cache Entry/text, backup or ambiguous duplicate rows.
+    private func provePrimaryForCursor(_ receipt: CursorReceipt) -> PrimaryProof? {
+        let key = receipt.key
+        guard let files = primaryFiles(accountId: key.accountId),
+              let markerURL = BearyEntrySyncStore.completionMarkerURL(accountId: key.accountId),
+              let markerData = FileManager.default.contents(atPath: markerURL.path),
+              let marker = BearyEntrySyncStore.strictLocalCompletionMarker(from: markerData),
+              marker.entryCount <= maxProofRows,
+              let rows = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: key.accountId,
+                    expectedPublication: key.publication), rows.count == marker.entryCount,
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: key.accountId,
+                    expectedSequence: key.trashSequence, expectedPublication: key.publication),
+              let tombstones = BearyTombstoneStore.strictPeopleBlockedIds(accountId: key.accountId) else { return nil }
+        var allIDs = Set<String>()
+        var eligibleIDs = Set<String>()
+        let blocked = trash.union(tombstones)
+        for row in rows {
+            guard let id = row.id, !id.isEmpty, allIDs.insert(id).inserted, !row.isPlaceholder else { return nil }
+            if row.isContentVisible && !row.isSample {
+                guard !blocked.contains(id) else { return nil }
+                eligibleIDs.insert(id)
+            }
+        }
+        // The current FTS table must contain exactly the proved live visible
+        // IDs once each. This still is not an atomic text-index receipt (#19):
+        // we use the same SQLite predicate/rank and decline the optimization
+        // for mismatched membership or failed SQLite reads.
+        guard eligibleIDs.count == key.indexedCount,
+              let db, let indexedIDs = strictIndexedIDs(db: db, count: key.indexedCount),
+              indexedIDs == eligibleIDs,
+              receipt.rawIDs.intersection(eligibleIDs) == receipt.seenIDs,
+              primaryFiles(accountId: key.accountId) == files,
+              cursorKey(query: key.query, accountId: key.accountId, sessionGeneration: key.sessionGeneration,
+                        authEpoch: key.authEpoch, generation: key.searchGeneration, revision: key.revision) == key
+        else { return nil }
+        return PrimaryProof(files: files, eligibleIDs: eligibleIDs)
+    }
+
+    private func strictIndexedIDs(db: OpaquePointer, count: Int) -> Set<String>? {
+        guard count <= maxProofRows else { return nil }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT entry_id FROM mine_fts", -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        var ids = Set<String>()
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            guard let text = sqlite3_column_text(stmt, 0) else { return nil }
+            let id = String(cString: text)
+            guard !id.isEmpty, ids.insert(id).inserted, ids.count <= count else { return nil }
+            step = sqlite3_step(stmt)
+        }
+        return step == SQLITE_DONE && ids.count == count ? ids : nil
+    }
+
+    private func searchMineLocked(query: String, accountId: Int, sessionGeneration: Int, authEpoch: Int,
+                                  offset: Int, generation: Int, allowCursor: Bool = true) -> (entries: [Entry], partialArchive: Bool) {
         // 排队期间已被新一轮/敲键作废：直接回空，不读盘、不查库，
         // 把串行队列让给最新一轮（调用方另有序号守卫丢弃本回包）。
         guard isGenerationCurrent(generation) else { return ([], false) }
@@ -254,6 +448,19 @@ final class BearyMineSearchIndex {
         let trimmed = query.trimmed
             .replacingOccurrences(of: "\0", with: "")
         let shortQuery = trimmed.unicodeScalars.count < 3 || phrase == nil
+        let key = allowCursor && markerComplete && !partialArchive && indexUsable && !revisionChanged && !markerJustLost
+            ? cursorKey(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
+                        authEpoch: authEpoch, generation: generation, revision: revision) : nil
+        var prior: CursorReceipt?
+        var proof: PrimaryProof?
+        if offset > 0, let key, let receipt = cursorReceipt, receipt.key == key,
+           receipt.nextOffset == offset, receipt.seenIDs.count == offset,
+           let currentProof = receipt.primaryProof ?? provePrimaryForCursor(receipt),
+           primaryFiles(accountId: accountId) == currentProof.files {
+            prior = receipt
+            proof = currentProof
+        }
+        cursorReceipt = nil
         // 建索引后才过期的篇：入库时还是存活态，查询时按当前时间再挡一道。
         // 过滤放截取之前：按页取（LIMIT 20 OFFSET k），每页先滤掉过期篇，
         // 凑够 20 条有效结果或取不到行为止——首批 20 条全过期也不丢后面的有效匹配。
@@ -262,7 +469,15 @@ final class BearyMineSearchIndex {
             : "SELECT entry_id FROM mine_fts WHERE mine_fts MATCH ? ORDER BY (title LIKE ? ESCAPE '\\') DESC, created_at DESC, entry_id DESC LIMIT ? OFFSET ?"
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return ([], false) }
-        defer { sqlite3_finalize(stmt) }
+        var finalized = false
+        defer { if !finalized { sqlite3_finalize(stmt) } }
+        func restartWithoutCursor() -> (entries: [Entry], partialArchive: Bool) {
+            sqlite3_finalize(stmt)
+            finalized = true
+            cursorReceipt = nil
+            return searchMineLocked(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
+                                    authEpoch: authEpoch, offset: offset, generation: generation, allowCursor: false)
+        }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         // 参数位：短查询 pattern×4（title/tags/body 命中＋标题加权）＋LIMIT，
         // FTS phrase＋pattern（标题加权）＋LIMIT；OFFSET 恒在末位。
@@ -290,37 +505,57 @@ final class BearyMineSearchIndex {
         // 搜索去重（issue 7）：FTS5 表对 entry_id 无唯一约束，索引行重复时
         // 同一篇会多次命中；结果集按 id 去重（首个为准），重复命中不占
         // offset 名额、不进结果，翻页 offset 只计有效去重命中。
-        var seenIds = Set<String>()
-        var skipped = 0
-        var ftsOffset = 0
+        var seenIds = prior?.seenIDs ?? []
+        var skipped = prior == nil ? 0 : offset
+        var ftsOffset = prior?.rawOffset ?? 0
+        var rawIDs = prior?.rawIDs ?? []
+        var resumable = key != nil
+        // Rebuilt source snapshot already resides in memory. Index once
+        // rather than filter the whole corpus for every SQLite batch.
+        let loadedById = loadedEntries.map { loaded in
+            Dictionary(loaded.compactMap { entry in entry.id.map { ($0, entry) } },
+                       uniquingKeysWith: { _, latest in latest })
+        }
         while results.count < pageSize {
             // 翻页取回中途被作废即停，不再逐页读盘。
             guard isGenerationCurrent(generation) else { return ([], false) }
             // 先 reset 再 bind：step 到 DONE 后未 reset 就 bind 会得
             // SQLITE_MISUSE、offset 绑不上，下一轮重查同一页——命中
             // 不足一页时死循环堵死串行队列，搜索恒无结果（2026-12-21）。
-            sqlite3_reset(stmt)
-            sqlite3_bind_int(stmt, Int32(offsetParam), Int32(ftsOffset))
-            var pageIds: [String] = []
-            while sqlite3_step(stmt) == SQLITE_ROW {
-                guard let text = sqlite3_column_text(stmt, 0) else { continue }
-                pageIds.append(String(cString: text))
+            let reset = sqlite3_reset(stmt)
+            let bound = sqlite3_bind_int64(stmt, Int32(offsetParam), Int64(ftsOffset))
+            if reset != SQLITE_OK || bound != SQLITE_OK {
+                if prior != nil { return restartWithoutCursor() }
+                resumable = false
+                break
             }
+            var rawPage: [String?] = []
+            var step = sqlite3_step(stmt)
+            while step == SQLITE_ROW {
+                rawPage.append(sqlite3_column_text(stmt, 0).map { String(cString: $0) })
+                step = sqlite3_step(stmt)
+            }
+            if step != SQLITE_DONE || rawPage.contains(where: { $0 == nil }) {
+                if prior != nil { return restartWithoutCursor() }
+                resumable = false
+            }
+            let pageIds = rawPage.compactMap { $0 }
             guard !pageIds.isEmpty else { break }
-            ftsOffset += pageIds.count
             // 命中取回：刚重建过时手头已有全量快照，直接按 id 挑；否则只读
             // 命中 id 所在的日文件（最新日优先、找齐即停），不读全量。
             let pageEntries: [Entry]
-            if let loaded = loadedEntries {
-                let wanted = Set(pageIds)
-                pageEntries = loaded.filter { $0.id.map { wanted.contains($0) } ?? false }
+            if let loaded = loadedById {
+                pageEntries = Set(pageIds).compactMap { loaded[$0] }
             } else {
                 // 命中取回：部分态走容错取回（坏日跳过不判 nil），与建索引的
                 // 可读日快照同口径；完整态仍走严格取回（任一日坏即整体空）。
                 let loaded = partialArchive
                     ? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: Set(pageIds))
                     : BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set(pageIds))
-                guard let loaded = loaded else { return ([], false) }
+                guard let loaded = loaded else {
+                    if prior != nil { return restartWithoutCursor() }
+                    return ([], false)
+                }
                 pageEntries = loaded
             }
             var pageById: [String: Entry] = [:]
@@ -334,25 +569,43 @@ final class BearyMineSearchIndex {
             // 过滤放截取之前：每页先取命中 id、按 id 取回正文再滤掉过期篇，
             // 凑够 20 条有效结果或取不到行为止——首批 20 条全过期也不丢
             // 后面的有效匹配。
-            for id in pageIds {
-                if let entry = pageById[id] {
-                    // 暗格篇不进搜索结果（2026-12-09 暗格）：陈旧索引里可能
-                    // 还留着放进暗格前的行，查询时再挡一道；不占 offset 名额。
-                    // 上锁篇同样不进搜索结果（2026-12-11 日记上锁）：锁后索引
-                    // 重建前，陈旧索引里的行由这道挡住。
-                    if !entry.isContentVisible || entry.isSample { continue }
-                    // 搜索去重（issue 7）：同一 id 在索引里出现多次时只收一次。
-                    if seenIds.contains(id) { continue }
-                    // 翻页 offset 只计有效命中：先跳过前面 offset 条，再收一页。
-                    if skipped < offset {
-                        skipped += 1
-                        continue
-                    }
-                    seenIds.insert(id)
-                    results.append(entry)
-                    if results.count >= pageSize { break }
+            for rawID in rawPage {
+                // Only consume a row when the loop visits it. The last
+                // SQLite batch may contain unused hits after the page fills.
+                ftsOffset += 1
+                guard let id = rawID else { continue }
+                if resumable && ftsOffset <= maxCursorRows { rawIDs.insert(id) }
+                else { resumable = false }
+                let entry = pageById[id]
+                let eligible = entry.map { $0.isContentVisible && !$0.isSample } ?? false
+                if let proof, proof.eligibleIDs.contains(id) != eligible {
+                    // Never infer a vanished/locked ID or an empty page from
+                    // a prior cursor when the current read disagrees.
+                    return restartWithoutCursor()
                 }
+                guard eligible, let entry else { continue }
+                // Deduplicate the skipped prefix too, before counting offset.
+                guard seenIds.insert(id).inserted else { continue }
+                if skipped < offset {
+                    skipped += 1
+                    continue
+                }
+                results.append(entry)
+                if results.count >= pageSize { break }
             }
+        }
+        if let proof, let key {
+            guard primaryFiles(accountId: accountId) == proof.files,
+                  cursorKey(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
+                    authEpoch: authEpoch, generation: generation, revision: revision) == key
+            else { return restartWithoutCursor() }
+        }
+        if resumable, let key, results.count == pageSize, seenIds.count == offset + results.count,
+           ftsOffset <= maxCursorRows,
+           cursorKey(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
+                     authEpoch: authEpoch, generation: generation, revision: revision) == key {
+            cursorReceipt = CursorReceipt(key: key, nextOffset: offset + results.count,
+                                          rawOffset: ftsOffset, rawIDs: rawIDs, seenIDs: seenIds, primaryProof: proof)
         }
         // 零命中自愈（2026-12-16 搜索恒空）：索引与活盘对不上时 FTS/LIKE
         // 会恒空且修订号相等不再重建。首批零命中时直扫活盘可见篇做子串
@@ -477,6 +730,8 @@ final class BearyMineSearchIndex {
         // 不会在清完后重开库把命中递出。
         cancelSearches()
         queue.sync {
+            cursorReceipt = nil
+            connectionGeneration &+= 1
             zeroHitHealAccountId = nil
             zeroHitHealRevision = nil
             if openAccountId == accountId, let db = db {
@@ -508,6 +763,8 @@ final class BearyMineSearchIndex {
 
     private func openIfNeeded(accountId: Int) -> Bool {
         if openAccountId == accountId, db != nil { return true }
+        cursorReceipt = nil
+        connectionGeneration &+= 1
         if let db = db {
             sqlite3_close(db)
             self.db = nil
@@ -747,6 +1004,7 @@ final class BearyMineSearchIndex {
     /// 中途过期即停（写库在事务内，停手即回滚、不留半截索引，
     /// 也不记指纹/修订号，下轮重试）；修复路径不传、恒跑完。
     private func rebuildIfNeeded(entries: [Entry], isCancelled: @escaping () -> Bool = { false }) -> Bool {
+        cursorReceipt = nil
         let interval = BearyPerf.begin("search.index.rebuild")
         defer { BearyPerf.end(interval) }
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
