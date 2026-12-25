@@ -20,6 +20,17 @@ final class BearyPeoplePublicationFence {
 
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
 
+    /// Atomically admit a short, nonblocking external submission against
+    /// the same fence used by primary/trash writers. Never perform disk
+    /// work or wait for the external callback inside this closure.
+    func performIfCurrent(_ expected: Int, _ submission: () -> Void) -> Bool {
+        lock.withLock {
+            guard writers == 0, generation == expected else { return false }
+            submission()
+            return true
+        }
+    }
+
     func begin() {
         let first = lock.withLock {
             generation &+= 1

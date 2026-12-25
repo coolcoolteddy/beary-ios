@@ -284,6 +284,9 @@ extension BearySettingsViewController {
         BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
         UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
+        // Withdrawal begins at the real durable intent, before the worker
+        // has removed any files; a failed clear must never re-index remnants.
+        BearySpotlightIndex.refreshIfNeeded()
         DispatchQueue.global(qos: .userInitiated).async {
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
