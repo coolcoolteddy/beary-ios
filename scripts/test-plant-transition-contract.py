@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Static transition regression gate; not a substitute for native recordings."""
+from pathlib import Path
+import re, unittest
+
+SOURCE = Path(__file__).resolve().parents[1] / "ios/App/App/BearyPlantOnboardingViewController.swift"
+TEXT = SOURCE.read_text()
+
+def section(start, end):
+    return TEXT[TEXT.index(start):TEXT.index(end, TEXT.index(start) + len(start))]
+
+class PlantTransitionContract(unittest.TestCase):
+    def test_tap_never_builds_or_renders(self):
+        tap = section("    private func goToPage(", "    private func recedeGarden(")
+        for forbidden in ("installGarden(", "GardenArtwork.render(", "rebuildGardenPaths", "UIGraphicsImageRenderer", "asyncAfter"):
+            self.assertNotIn(forbidden, tap)
+        self.assertIn("guard gardenReady, page == Stage.welcome.rawValue", tap)
+        self.assertIn("slideToPage(index, generation:", tap)
+        self.assertIn("fadeToPage(index, generation:", tap)
+        prep = section("    private func prepareGardenIfNeeded(", "    /// 空间同款 mulberry")
+        self.assertLess(prep.index("DispatchQueue.global"), prep.index("GardenArtwork.render()"))
+        self.assertLess(prep.index("DispatchQueue.main.async"), prep.index("self.installGarden(artwork)"))
+
+    def test_one_owner_per_phase_and_no_backwards_fill(self):
+        tap = section("    private func goToPage(", "    private func fadeToPage(")
+        self.assertNotIn("fillMode", tap)
+        self.assertNotIn("isRemovedOnCompletion = false", tap)
+        self.assertNotIn("transform.rotation", tap)
+        self.assertNotIn("transform.scale", tap)
+        self.assertIn("layer.add(group, forKey: \"garden.phase\")", TEXT)
+        self.assertNotIn("layer.setValue(", section("    private func installGarden(", "    private func showPage("))
+        self.assertEqual(tap.count("Self.phaseKeys(\"transform\""), 4)
+
+    def test_swap_only_after_actual_cover_completion(self):
+        tap = section("    private func goToPage(", "    private func recedeGarden(")
+        self.assertLess(tap.index("CATransaction.setCompletionBlock"), tap.index("self.showPage(index"))
+        self.assertLess(tap.index("self.showPage(index"), tap.index("self.view.layoutIfNeeded()"))
+        self.assertLess(tap.index("self.view.layoutIfNeeded()"), tap.index("self.recedeGarden(generation:"))
+        self.assertNotIn("asyncAfter", tap)
+        self.assertIn("self.transitionGeneration == generation", tap)
+
+    def test_phase_bounds(self):
+        cover, retreat = 0.86, 0.65
+        # Worst possible normalized delays including edge/jitter and stem order.
+        for end in (0.10+0.49, .61*.24+.46, .25+.07+.39, .29+.13+.32):
+            self.assertLessEqual(end, cover)
+        for end in (.23+.05+.34, .15+.26, .10+.10+.44, .16+.43):
+            self.assertLessEqual(end, retreat)
+        self.assertRegex(TEXT, r"static let grow: CFTimeInterval = 0\.78")
+        self.assertRegex(TEXT, r"static let hold: CFTimeInterval = 0\.08")
+        self.assertRegex(TEXT, r"static let recede: CFTimeInterval = 0\.65")
+
+    def test_interruption_and_reduced_motion(self):
+        cancel = section("    private func cancelGardenTransition(", "/// 植物装饰色板")
+        self.assertIn("transitionGeneration += 1", cancel)
+        self.assertIn("finishGardenTransition()", cancel)
+        self.assertIn("if transitioning { cancelGardenTransition() }", TEXT)
+        self.assertIn("UIApplication.didEnterBackgroundNotification",TEXT)
+        self.assertIn("UIAccessibility.reduceMotionStatusDidChangeNotification",TEXT)
+        finish = section("    private func finishGardenTransition(", "    private func cancelGardenTransition(")
+        self.assertIn("setGardenPose(covered: false)", finish)
+        self.assertIn("setTransitionLocked(operationInProgress)", finish)
+
+    def test_preserve_approved_artwork_and_geometry(self):
+        self.assertIn("PlantRNG(state: 20261222)",TEXT)
+        self.assertIn("0..<44",TEXT);self.assertIn("0..<11",TEXT)
+        self.assertIn("0..<6",TEXT);self.assertIn("0..<14",TEXT)
+        self.assertIn("canopyLayer.transform = CATransform3DMakeScale",TEXT)
+        self.assertIn("size: CGSize(width: 216, height: 432)",TEXT)
+        self.assertIn("gardenReady = true",TEXT)
+
+if __name__ == "__main__":unittest.main()
