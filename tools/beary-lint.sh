@@ -214,6 +214,9 @@ if [ "$MODE" = "full" ]; then
     if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
         python3 "$ROOT/tools/check-distribution-channel.py" --full "$ROOT"
     fi
+    if [ -f "$ROOT/scripts/check-itunes-exception-registry.py" ]; then
+        python3 "$ROOT/scripts/check-itunes-exception-registry.py" || exit 1
+    fi
     exit 0
 fi
 
@@ -226,6 +229,9 @@ if [ "$MODE" = "difffile" ]; then
     fi
     if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
         python3 "$ROOT/tools/check-distribution-channel.py" --diff-file "$DIFF_FILE" "$ROOT" || rc=1
+    fi
+    if [ -f "$ROOT/scripts/check-itunes-exception-registry.py" ]; then
+        python3 "$ROOT/scripts/check-itunes-exception-registry.py" || rc=1
     fi
     exit $rc
 fi
@@ -248,5 +254,8 @@ if [ -f "$ROOT/tools/check-local-first.py" ]; then
 fi
 if [ -f "$ROOT/tools/check-distribution-channel.py" ]; then
     python3 "$ROOT/tools/check-distribution-channel.py" --base "$BASE" "$ROOT" || rc=1
+fi
+if [ -f "$ROOT/scripts/check-itunes-exception-registry.py" ]; then
+    python3 "$ROOT/scripts/check-itunes-exception-registry.py" || rc=1
 fi
 exit $rc
