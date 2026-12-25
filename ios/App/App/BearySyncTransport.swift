@@ -875,8 +875,28 @@ enum BearyBookmarkSyncStore {
     /// before another local or remote change. Retain the established toggle
     /// and LWW tombstone semantics using the same exact write path.
     static func setBookmarked(entryId: String, accountId: Int, bookmarked: Bool,
-                              mayCommit: (() -> Bool)? = nil) -> Mutation {
-        mutate(entryId: entryId, accountId: accountId, desired: bookmarked, mayCommit: mayCommit)
+                              admission: UUID? = nil, mayCommit: (() -> Bool)? = nil) -> Mutation {
+        mutate(entryId: entryId, accountId: accountId, desired: bookmarked, admission: admission, mayCommit: mayCommit)
+    }
+
+    /// Command acknowledgements must never turn an unavailable display table
+    /// into a false "not bookmarked". Verify both tables and clear admission
+    /// under the same physical bucket lock as the actual write.
+    static func confirmedBookmarkState(entryId: String, accountId: Int, admission: UUID,
+                                       mayRead: () -> Bool) -> Bool? {
+        withStateLock {
+            guard admission == clearGeneration, mayRead(), !entryId.isEmpty,
+                  let live = strictTable(forKey: key(accountId: accountId)),
+                  let removed = strictTable(forKey: removedKey(accountId: accountId)),
+                  mayRead() else { return nil }
+            return confirmedLiveState(entryId: entryId, live: live, removed: removed)
+        }
+    }
+
+    static func confirmedLiveState(entryId: String, live: [String: Int]?, removed: [String: Int]?) -> Bool? {
+        guard !entryId.isEmpty, let live, let removed,
+              live[entryId] == nil || removed[entryId] == nil else { return nil }
+        return live[entryId] != nil
     }
 
     @discardableResult
@@ -889,9 +909,10 @@ enum BearyBookmarkSyncStore {
     }
 
     private static func mutate(entryId: String, accountId: Int, desired: Bool?,
-                               mayCommit: (() -> Bool)? = nil) -> Mutation {
+                               admission: UUID? = nil, mayCommit: (() -> Bool)? = nil) -> Mutation {
         let result = withStateLock {
-            mutateLocked(entryId: entryId, accountId: accountId, desired: desired, mayCommit: mayCommit)
+            guard admission == nil || admission == clearGeneration else { return Mutation.failed }
+            return mutateLocked(entryId: entryId, accountId: accountId, desired: desired, mayCommit: mayCommit)
         }
         if case .changed = result { publishChange() }
         return result
