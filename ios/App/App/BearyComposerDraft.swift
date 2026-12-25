@@ -129,7 +129,7 @@ extension BearyComposerViewController {
         }
         // 编辑回填录音：原篇在语音库里有文件即建项；用户已移除时
         // 不再加回（editVoiceRemoved），重复回填也不多建一项。
-        if !editVoiceRemoved, voiceItem == nil {
+        if !editVoiceRemoved, !editVoiceRefillUnknown, voiceItem == nil {
             fillVoiceItemFromEntry(entry)
         }
         // 文件附件回填（只跑一次：setupEditContent 可能二次调用，二次回填会把
