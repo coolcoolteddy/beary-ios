@@ -820,6 +820,9 @@ final class BearyChromeViewController: UIViewController {
     /// 下拉手势驱动缝线进行中（Li 2026-12-16）：拉动进度直接画橙墨，
     /// 松手过阈值触发同步；期间状态机不抢缝线。
     var syncSeamPullActive = false
+    /// 下拉滞回武装（2026-12-25 Sol P0-1）：拉满置位，回落到解除线
+    /// 以下才清；武装期文案与虚线保持满格，松手仍触发，防临界闪烁。
+    var syncSeamPullArmed = false
     /// 下拉渐强震动已触发档位（0 无／1 selection／2 light／3 medium，
     /// Li 2026-12-16）：一轮下拉只升不降、每档至多震一次，松手清零。
     var syncSeamPullHapticStage = 0
