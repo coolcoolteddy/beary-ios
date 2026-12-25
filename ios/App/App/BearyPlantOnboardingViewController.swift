@@ -2301,7 +2301,7 @@ extension BearyPlantOnboardingViewController {
                 self.showPage(index, animated: true)
                 self.view.layoutIfNeeded()
                 guard self.transitioning, self.transitionGeneration == generation else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                // Page navigation uses the existing visual press/gesture feedback only.
                 self.recedeGarden(generation: generation)
             }
         }

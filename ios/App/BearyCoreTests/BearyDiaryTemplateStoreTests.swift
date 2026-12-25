@@ -160,12 +160,102 @@ final class BearyDiaryTemplateStoreTests: XCTestCase {
         XCTAssertEqual(state.tombstones.map { $0.id }, [template.id])
 
         let live = try XCTUnwrap(BearyTemplateSync.record(for: template))
-        let tombstone = BearyTemplateSyncRecord(
-            templateId: template.id, updatedAt: live.updatedAt,
-            deleted: 1, payload: live.payload)
+        let tombstone = try XCTUnwrap(BearyTemplateSync.record(forTombstone:
+            .init(id: template.id, deletedAt: template.updatedAt)))
         let merged = BearyTemplateSync.mergedSet(
             local: [live], remote: [tombstone])
         XCTAssertEqual(merged.first?.deleted, 1)
+    }
+
+    func testMalformedHigherTemplateCannotEraseDurableGoodVersion() throws {
+        let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Morning", body: "Today"))
+        let live = try XCTUnwrap(BearyTemplateSync.record(for: template))
+        var bad = live
+        bad.updatedAt += 100
+        bad.payload = "{broken"
+        var forgedDeletion = live
+        forgedDeletion.deleted = 1
+        var mismatchedStamp = live
+        mismatchedStamp.updatedAt += 100
+        var invalidFlag = live
+        invalidFlag.deleted = 2
+        for malformed in [bad, forgedDeletion, mismatchedStamp, invalidFlag] {
+            XCTAssertEqual(BearyTemplateSync.mergedSet(local: [live], remote: [malformed]), [live])
+            XCTAssertFalse(BearyTemplateSync.shared.applyExchangeResult([malformed],
+                accountId: testAccountId, isCurrent: { true }))
+            XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId), [template])
+        }
+        var changed = template
+        changed.name = "Evening"
+        changed.updatedAt += 1
+        let valid = try XCTUnwrap(BearyTemplateSync.record(for: changed))
+        // Apply valid data, but do not acknowledge the malformed exchange.
+        XCTAssertFalse(BearyTemplateSync.shared.applyExchangeResult([bad, valid],
+            accountId: testAccountId, isCurrent: { true }))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId), [changed])
+    }
+
+    func testTemplateTombstoneVersionAndOwnerFences() throws {
+        let template = try XCTUnwrap(BearyDiaryTemplateStore.saveTemplate(
+            accountId: testAccountId, name: "Morning", body: "Today"))
+        let marker = try XCTUnwrap(BearyTemplateSync.record(forTombstone:
+            .init(id: template.id, deletedAt: template.updatedAt + 1)))
+        XCTAssertFalse(BearyTemplateSync.shared.applyExchangeResult([marker],
+            accountId: testAccountId, isCurrent: { false }))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId), [template])
+        XCTAssertTrue(BearyTemplateSync.shared.applyExchangeResult([marker],
+            accountId: testAccountId, isCurrent: { true }))
+        XCTAssertTrue(BearyDiaryTemplateStore.loadTemplates(accountId: testAccountId).isEmpty)
+        let live = try XCTUnwrap(BearyTemplateSync.record(for: template))
+        XCTAssertTrue(BearyTemplateSync.shared.applyExchangeResult([live],
+            accountId: testAccountId, isCurrent: { true }))
+        XCTAssertEqual(BearyTemplateSync.shared.localSnapshot(accountId: testAccountId), [marker])
+    }
+
+    func testMigratedDualTemplateAndTombstoneAreNormalizedOnDisk() throws {
+        let live = BearyDiaryTemplate(id: "synthetic", name: "Morning", body: "Today",
+                                      createdAt: 1, updatedAt: 2)
+        let marker = BearyDiaryTemplateStore.Tombstone(id: live.id, deletedAt: 2)
+        let dual = BearyDiaryTemplateStore.State(templates: [live], tombstones: [marker])
+        XCTAssertTrue(BearyDiaryTemplateStore.saveState(accountId: testAccountId, state: dual))
+        XCTAssertTrue(BearyTemplateSync.shared.applyExchangeResult([], accountId: testAccountId, isCurrent: { true }))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadState(accountId: testAccountId),
+                       .init(templates: [], tombstones: [marker]))
+
+        var newer = live
+        newer.updatedAt = 3
+        let newerDual = BearyDiaryTemplateStore.State(templates: [newer], tombstones: [marker])
+        XCTAssertTrue(BearyDiaryTemplateStore.saveState(accountId: testAccountId, state: newerDual))
+        let oldLive = try XCTUnwrap(BearyTemplateSync.record(for: live))
+        XCTAssertTrue(BearyTemplateSync.shared.applyExchangeResult([oldLive], accountId: testAccountId, isCurrent: { true }))
+        XCTAssertEqual(BearyDiaryTemplateStore.loadState(accountId: testAccountId), newerDual)
+    }
+
+    func testTemplateExchangeCoverageRequiresActualReturnedVersion() throws {
+        let template = BearyDiaryTemplate(id: "synthetic", name: "Morning", body: "Today",
+                                           createdAt: 1, updatedAt: 2)
+        let sent = try XCTUnwrap(BearyTemplateSync.record(for: template))
+        XCTAssertFalse(BearyTemplateSync.hasVerifiedCoverage(sent: [sent], received: []))
+        var old = template
+        old.updatedAt = 1
+        let stale = try XCTUnwrap(BearyTemplateSync.record(for: old))
+        XCTAssertFalse(BearyTemplateSync.hasVerifiedCoverage(sent: [sent], received: [stale]))
+        var invalid = sent
+        invalid.updatedAt += 100
+        XCTAssertFalse(BearyTemplateSync.hasVerifiedCoverage(sent: [sent], received: [invalid]))
+        let marker = try XCTUnwrap(BearyTemplateSync.record(forTombstone: .init(id: sent.templateId, deletedAt: 2)))
+        XCTAssertTrue(BearyTemplateSync.hasVerifiedCoverage(sent: [sent], received: [marker]))
+        XCTAssertTrue(BearyTemplateSync.hasVerifiedCoverage(sent: [sent], received: [sent]))
+    }
+
+    func testTemplateTimestampOverflowRejectedWithoutTrapping() {
+        var bad = BearyDiaryTemplate(id: "bad", name: "Morning", body: "Today",
+                                     createdAt: 1, updatedAt: Double.greatestFiniteMagnitude)
+        XCTAssertNil(BearyTemplateSync.record(for: bad))
+        bad.updatedAt = .nan
+        XCTAssertNil(BearyTemplateSync.record(for: bad))
+        XCTAssertNil(BearyTemplateSync.record(forTombstone: .init(id: "bad", deletedAt: .infinity)))
     }
 
     func testCorruptTemplatesFileHealsFromLastGood() throws {
