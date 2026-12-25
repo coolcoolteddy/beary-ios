@@ -5,8 +5,17 @@ import UIKit
 
 extension BearyAPI {
 
+    static var authEpochDidChange: Notification.Name {
+        Notification.Name("bearyAuthEpochDidChange")
+    }
+
     func bumpAuthEpoch() {
         authStateQueue.sync { _authEpoch += 1 }
+        // Even the same account can lose its credential authority. Notify
+        // existing player owners after invalidation and outside the auth lock.
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: Self.authEpochDidChange)
+        }
     }
 
     /// 第 7 轮 #7：加载回包过期判定（账号 ID + 鉴权代次双重校验）。

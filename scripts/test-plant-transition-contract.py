@@ -42,6 +42,29 @@ class PlantTransitionContract(unittest.TestCase):
         self.assertNotIn("asyncAfter", tap)
         self.assertIn("self.transitionGeneration == generation", tap)
 
+    def test_ordinary_navigation_uses_shared_visual_feedback_only(self):
+        # Button, swipe and interrupted/reduced-motion paths share the
+        # same navigation policy, irrespective of the warmed garden.
+        nav = section("    private func goToPage(", "/// 植物装饰色板")
+        callers = section("    @objc private func primaryTapped()", "    private func stopRecordingThen(")
+        swipe = section("    @objc private func swipePanned(", "    @objc private func keyboardWillChangeFrame(")
+        for path in (nav, callers, swipe):
+            self.assertNotRegex(path, r"(UI(?:Impact|Selection|Notification)FeedbackGenerator|BearyHaptics|impactOccurred|selectionChanged|notificationOccurred|AudioServicesPlaySystemSound)")
+        self.assertIn("advanceFromSwipe() { primaryTapped() }", swipe)
+        self.assertIn("goToPage(page - 1)", swipe)
+        self.assertIn("saveThen", callers)
+        shared = SOURCE.with_name("BearyIconMotion.swift").read_text()
+        press = shared.split("func bearyAddPressFeedback()", 1)[1].split("extension UIView", 1)[0]
+        self.assertIn("BearyIconMotion.pressDownVisual", press)
+        self.assertNotIn("BearyHaptics", press)
+        self.assertIn("backButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("skipButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("voiceRemoveButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("button.bearyAddPressFeedback()", TEXT)
+        self.assertIn("private let primaryButton = BearyButton(", TEXT)
+        button = SOURCE.with_name("BearyButton.swift").read_text()
+        self.assertIn("self.bearyAddPressFeedback()", button)
+
     def test_phase_bounds(self):
         cover, retreat = 0.86, 0.65
         # Worst possible normalized delays including edge/jitter and stem order.
