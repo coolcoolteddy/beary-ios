@@ -958,6 +958,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let identity = BearyGuestPublishPolicy.snapshotIdentity(
             isLoggedIn: SessionManager.shared.isLoggedIn,
             currentAccountId: currentAccountIdForPublish())
+        let transcript: BearyTranscriptRecord?
+        if voiceItem != nil {
+            guard let confirmed = transcriptRowView.snapshotForCommit(stopOperation: true) else {
+                showToast(message: NSLocalizedString("transcript.failed_toast", comment: ""))
+                return nil
+            }
+            transcript = confirmed
+        } else { transcript = nil }
         var snapshot = PublishSnapshot(
             content: trimmed,
             weather: selectedWeather,
@@ -993,7 +1001,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             attachments: attachmentItems,
             voice: voiceItem.map {
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
-                                    fileExtension: $0.fileExtension)
+                                    fileExtension: $0.fileExtension,
+                                    transcriptText: transcript?.transcriptText,
+                                    transcriptState: transcript?.state.rawValue,
+                                    transcriptInserted: transcript?.inserted ?? false,
+                                    transcriptSourceHash: transcript?.sourceHash)
             },
             bookId: selectedBookId,
             deviceOnly: composerDeviceOnly,

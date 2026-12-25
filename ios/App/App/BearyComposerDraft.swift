@@ -667,12 +667,22 @@ extension BearyComposerViewController {
         // 恢复时按 state 续传／重试；失败态原样带回。
         // 语音日记随草稿走（见 BearyDraft.voice）：只记 voiceId／duration／
         // 扩展名，文件在语音库里；恢复时文件不在即不建项。
-        let transcriptRecord = transcriptRowView.currentRecord
+        let transcriptRecord: BearyTranscriptRecord
+        if voiceItem != nil {
+            guard let confirmed = transcriptRowView.snapshotForDraft() else {
+                draftStatusLevel = 0
+                updateDraftStatusLabel()
+                completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: currentDraftId != nil))
+                return
+            }
+            transcriptRecord = confirmed
+        } else { transcriptRecord = BearyTranscriptRecord() }
         let draftVoice: BearyDraftVoiceItem? = voiceItem.map {
             BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension,
                                 transcriptText: transcriptRecord.transcriptText,
                                 transcriptState: transcriptRecord.state.rawValue,
-                                transcriptInserted: transcriptRecord.inserted)
+                                transcriptInserted: transcriptRecord.inserted,
+                                transcriptSourceHash: transcriptRecord.sourceHash)
         }
         let draftVideo = makeDraftVideoSnapshot()
         let videoLease = videoItem?.draftMediaLease
