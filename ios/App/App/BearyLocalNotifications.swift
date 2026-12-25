@@ -22,6 +22,15 @@ final class BearyLocalNotifications: NSObject {
 
         var defaultsKey: String { "beary.localNotifications.\(rawValue)" }
 
+        /// Product defaults are independent of the system authorization
+        /// status. A new kind must choose an explicit default here.
+        var defaultEnabled: Bool {
+            switch self {
+            case .dailyReminder, .trashExpiry: return true
+            case .pastDay: return false
+            }
+        }
+
         /// 设置页与开发者模式测试用的显示名。
         var title: String {
             switch self {
@@ -48,7 +57,6 @@ final class BearyLocalNotifications: NSObject {
     private static let firstEntryPromptShownKey = "beary.localNotifications.firstEntryPromptShown"
     /// 首篇通知卡下滑误关次数：误关最多再来一次（D6，与导入卡同口径）。
     private static let firstEntryPromptDismissCountKey = "beary.localNotifications.firstEntryPromptDismissCount"
-    private static let legacyDefaultMigrationDoneKey = "beary.localNotifications.legacyDefaultMigrated"
     /// 每晚提醒按本地日分条排程：标识 = 前缀 + 本地日（YYYY-MM-DD），
     /// 每天一条独立标识；旧的单条固定标识 beary.local.daily-reminder
     /// 在下一轮差分提交里被当作失效项清掉，无需单独迁移。
@@ -166,21 +174,35 @@ final class BearyLocalNotifications: NSObject {
 
     // MARK: - 开关
 
+    /// Settings snapshots may read on a background queue while the user
+    /// changes a preference on main. Consume the old pause marker and update
+    /// its replacement under one lock, so migration cannot undo that choice.
+    private let preferenceLock = NSLock()
+
     /// 开关默认值：无已存值时，回收站到期提醒与 21:00 写日记提醒默认开
     /// （回收站 Li 2026-12-08 定；21:00 提醒 Li 2026-12-09 定默认开），
     /// 其余一项一律关（2026-11-21 首篇弹窗改法：弹窗只问写作提醒，
     /// 其余一项不再默认开启，留给用户在设置里按需打开）。已存值一律不动，不重置、
     /// 不覆盖；老用户之前手动改过的开关保持原样。
     func isEnabled(_ kind: Kind) -> Bool {
+        preferenceLock.lock()
+        defer { preferenceLock.unlock() }
         if kind == .dailyReminder { migratePausedDailyReminderIfNeeded() }
         if UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
-            return kind == .trashExpiry || kind == .dailyReminder
+            return kind.defaultEnabled
         }
         return UserDefaults.standard.bool(forKey: kind.defaultsKey)
     }
 
     func setEnabled(_ enabled: Bool, for kind: Kind) {
+        preferenceLock.lock()
+        if kind == .dailyReminder {
+            // A new explicit choice supersedes the old pause flag, including
+            // reset-to-defaults before the first preference read.
+            UserDefaults.standard.removeObject(forKey: Self.dailyReminderPausedKey)
+        }
         UserDefaults.standard.set(enabled, forKey: kind.defaultsKey)
+        preferenceLock.unlock()
         BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
         refreshAll(force: true)
     }
@@ -190,6 +212,7 @@ final class BearyLocalNotifications: NSObject {
     /// 用户在通知页重新打开写日记提醒即恢复。只在读开关时惰性迁移一次。
     private static let dailyReminderPausedKey = "beary.localNotifications.dailyReminderPaused"
 
+    // Called only with preferenceLock held by isEnabled.
     private func migratePausedDailyReminderIfNeeded() {
         guard UserDefaults.standard.bool(forKey: Self.dailyReminderPausedKey) else { return }
         UserDefaults.standard.set(false, forKey: Self.dailyReminderPausedKey)
@@ -197,26 +220,10 @@ final class BearyLocalNotifications: NSObject {
         BearySettingsSync.shared.noteLocalChange(key: Kind.dailyReminder.defaultsKey)
     }
 
-    /// 一次性迁移（#2076 后补）：旧默认开时代收过提醒的老用户，无已存值时继续收。
-    /// 判定用两个事实：① 弹过首篇弹窗（firstEntryPromptShownKey）；② 当前已授权
-    /// （.authorized／.provisional）。旧弹窗点“好”只请求授权、不写开关值，三项默认开，
-    /// 所以同时满足这两条的老用户就是之前在收提醒的人；没弹过弹窗的新用户、拒绝授权
-    /// 的用户都不符合。只写无已存值的种类；已存值（手动改过开关）一律不动。
-    /// 待发送请求不作判定信号：每日提醒只排当晚一条、到期只在有待办事件时才有
-    /// 待发送，查不到不代表没收过。
-    /// 在 refreshAll 的授权回调里跑：授权状态现成，跑完再读开关；只跑一次（标记键防重复）。
-    private func runLegacyDefaultMigrationIfNeeded(authorizationStatus: UNAuthorizationStatus) {
-        guard !UserDefaults.standard.bool(forKey: Self.legacyDefaultMigrationDoneKey) else { return }
-        // 标记只在判定成立后写：未授权/未弹首篇卡时不消耗迁移，
-        // 后续授权再跑（R3-04 F4）；写入走记账，与 setEnabled 同口径跨设备一致。
-        guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
-        guard UserDefaults.standard.bool(forKey: Self.firstEntryPromptShownKey) else { return }
-        UserDefaults.standard.set(true, forKey: Self.legacyDefaultMigrationDoneKey)
-        for kind in Kind.allCases where UserDefaults.standard.object(forKey: kind.defaultsKey) == nil {
-            UserDefaults.standard.set(true, forKey: kind.defaultsKey)
-            BearySettingsSync.shared.noteLocalChange(key: kind.defaultsKey)
-        }
-    }
+    // System authorization is not evidence of per-kind consent. The old
+    // first-entry marker also recorded dismissed sheets; it cannot distinguish
+    // legacy users from a newly authorized user. Never synthesize stored
+    // choices from it. Previously stored true/false values remain untouched.
 
     // MARK: - 权限
 
@@ -254,10 +261,10 @@ final class BearyLocalNotifications: NSObject {
     }
 
     /// 门槛 4：写完第一篇日记后问一次。先弹自建说明卡，只留一个「继续」钮
-    /// （HIG：授权前置说明卡只能一个按钮）；点后只开每日 21:00 写作提醒这一项
-    /// （其余两项仍关，留设置里按需开），再调系统框；不另设「暂时不用」钮，
-    /// 不想开的在设置里关通知开关。系统态已决定（已授权／已拒绝）或卡已弹过，
-    /// 均不再弹。说明卡先讲清三类提醒（各在设置里单独开关）；卡被已有弹窗挡住时
+    /// （HIG：授权前置说明卡只能一个按钮）；点后请求系统通知权限，
+    /// 不改用户已存的种类开关。未设置者仍按当前默认（写作、回收站开，
+    /// 那年今日关）。系统态已决定（已授权／已拒绝）或卡已弹过，
+    /// 均不再弹。卡被已有弹窗挡住时
     /// 不记已展示，稍后重试。
     func promptAfterFirstEntryIfNeeded(from presenter: UIViewController) {
         promptAfterFirstEntryIfNeeded(from: presenter, retryCount: 0)
@@ -283,8 +290,8 @@ final class BearyLocalNotifications: NSObject {
                     BearyConfirmSheet.Action(title: NSLocalizedString("local_notifications.first_entry_prompt.confirm", comment: ""), style: .default) { [weak self, weak presenter] in
                         guard let self = self, let presenter = presenter else { return }
                         UserDefaults.standard.set(true, forKey: Self.firstEntryPromptShownKey)
-                        // 只开刚答应的写作提醒一项；其余两项不动（默认关，设置里按需开）。
-                        self.setEnabled(true, for: .dailyReminder)
+                        // This authorizes delivery, not a preference override.
+                        // Stored choices and the current defaults remain authoritative.
                         self.requestAuthorizationIfNeeded {
                             BearyToast.show(in: presenter.view, message: NSLocalizedString("local_notifications.permission_denied_toast", comment: ""), actionTitle: NSLocalizedString("local_notifications.go_to_settings", comment: "")) { [weak self] in
                                 self?.openSystemSettings()
@@ -367,8 +374,6 @@ final class BearyLocalNotifications: NSObject {
         let center = UNUserNotificationCenter.current()
         center.getNotificationSettings { [weak self] settings in
             guard let self = self else { return }
-            // 一次性迁移先跑：授权状态现成，跑完再读开关（见 runLegacyDefaultMigrationIfNeeded）。
-            self.runLegacyDefaultMigrationIfNeeded(authorizationStatus: settings.authorizationStatus)
             guard Self.isAuthorized(settings) else {
                 self.setLatestAccountId(nil)
                 self.removeAllLocalPending(center: center, generation: gen)
