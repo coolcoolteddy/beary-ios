@@ -1024,7 +1024,7 @@ private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
 }
 
 private final class BearyPersonListCell: UITableViewCell {
-    static let reuseID = "beary-person-list-row"
+    static let reuseID = "BearyPersonListCell"
     private static let avatarDiameter: CGFloat = 44
     private let openButton = UIButton(type: .custom)
     private let initial = UILabel()
