@@ -10,6 +10,7 @@ import UIKit
 // 兜底），隐藏项不列。
 // 卡片样式照 dsh 原版 screen_expand("card")：surface1 底、圆角 12、内边距 12、
 // 图标 22＋名 14 半粗在上行、说明 11 灰在下行；组头组名 14 加粗＋“N 项”13 灰。
+// 组内标题与说明来自本地 xcstrings；服务端只决定顺序与显隐。
 
 final class BearyPlusBenefitsViewController: UIViewController {
 
@@ -24,7 +25,7 @@ final class BearyPlusBenefitsViewController: UIViewController {
         let items: [BenefitItem]
     }
 
-    /// 展开页分组：读服务端配置（store 内置默认兜底）；组名仍走本地化，组内项是服务端文案。
+    /// 展开页分组：顺序／显隐读服务端配置（store 内置默认兜底）；组名与组内文案走本地化。
     private var groups: [BenefitGroup] {
         BearyPlusBenefitsStore.shared.groupedBenefits.map { entry in
             BenefitGroup(nameKey: entry.group.nameKey, items: entry.items.map {
