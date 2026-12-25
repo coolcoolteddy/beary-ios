@@ -3543,26 +3543,63 @@ final class BearySearchSQLiteInodeTests: XCTestCase {
         let connection = try XCTUnwrap(handle)
         defer { sqlite3_close(connection) }
         XCTAssertEqual(sqlite3_exec(connection, "CREATE TABLE fixture(value INTEGER)", nil, nil, nil), SQLITE_OK)
-        func moved() -> Int32 {
-            var value: Int32 = -1
-            XCTAssertEqual(sqlite3_file_control(connection, "main", SQLITE_FCNTL_HAS_MOVED, &value), SQLITE_OK)
-            return value
+        struct FileIdentity: Equatable {
+            let device: UInt64
+            let inode: UInt64
         }
-        XCTAssertEqual(moved(), 0)
+        func identity(_ file: URL) throws -> FileIdentity {
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            return FileIdentity(device: try XCTUnwrap(attributes[.systemNumber] as? NSNumber).uint64Value,
+                                inode: try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber).uint64Value)
+        }
+        func movedResult(_ handle: OpaquePointer) -> (code: Int32, value: Int32) {
+            var value: Int32 = -1
+            let code = sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &value)
+            return (code, value)
+        }
+        func assertUnmoved(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            XCTAssertEqual(result.code, SQLITE_OK, file: file, line: line)
+            XCTAssertEqual(result.value, 0, file: file, line: line)
+        }
+        func assertRetired(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            // Apple SQLite's vnode monitoring rejects API calls after an illegal rename
+            // (WWDC16 session 242). Upstream SQLite instead reports HAS_MOVED = 1.
+            // SQLITE_IOERR_VNODE is extended result 6922 (27 << 8 | SQLITE_IOERR).
+            // Accept only these two concrete rejections, never an arbitrary VFS error.
+            let vnodeError = SQLITE_IOERR | (27 << 8)
+            XCTAssertTrue((result.code == SQLITE_OK && result.value == 1) || result.code == vnodeError,
+                          "Unexpected VFS move response: \(result.code), \(result.value)", file: file, line: line)
+        }
+
+        let originalIdentity = try identity(url)
+        assertUnmoved(connection)
         XCTAssertEqual(sqlite3_exec(connection, "INSERT INTO fixture VALUES(1)", nil, nil, nil), SQLITE_OK)
-        XCTAssertEqual(moved(), 0)
+        XCTAssertEqual(try identity(url), originalIdentity)
+        assertUnmoved(connection)
         let old = folder.appendingPathComponent("old.sqlite3")
         try FileManager.default.moveItem(at: url, to: old)
-        XCTAssertEqual(moved(), 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
         var replacement: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(url.path, &replacement, flags, nil), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(replacement, "CREATE TABLE replacement(value INTEGER)", nil, nil, nil), SQLITE_OK)
-        XCTAssertEqual(sqlite3_close(replacement), SQLITE_OK)
-        XCTAssertEqual(moved(), 1)
+        let replacementConnection = try XCTUnwrap(replacement)
+        XCTAssertEqual(sqlite3_exec(replacementConnection, "CREATE TABLE replacement(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        let replacementIdentity = try identity(url)
+        XCTAssertNotEqual(replacementIdentity, originalIdentity)
+        assertUnmoved(replacementConnection)
+        XCTAssertEqual(sqlite3_close(replacementConnection), SQLITE_OK)
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
         let link = folder.appendingPathComponent("link.sqlite3")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let targetBytes = try Data(contentsOf: url)
         var symlinkHandle: OpaquePointer?
         XCTAssertNotEqual(sqlite3_open_v2(link.path, &symlinkHandle, flags, nil), SQLITE_OK)
         if let symlinkHandle { sqlite3_close(symlinkHandle) }
+        XCTAssertEqual(try identity(url), replacementIdentity)
+        XCTAssertEqual(try Data(contentsOf: url), targetBytes)
     }
 }

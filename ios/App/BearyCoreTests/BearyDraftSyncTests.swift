@@ -8,6 +8,58 @@ import CloudKit
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
 
+    func testQueuedDraftClearAdmissionRejectsOldSaveAndDeleteButAllowsNewLocalWrite() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let oldSave = BearyLocalClearDurableState.captureLocalMutation()
+        let oldDelete = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNotNil(oldSave)
+        XCTAssertNotNil(oldDelete)
+        var rows = ["same-id": "old"]
+        BearyLocalClearDurableState.markUnresolved()
+        let during = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNil(during)
+        // The fixture models the actual clear boundary; no real store data
+        // is created, read, or deleted by this test.
+        rows.removeAll()
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+        let fresh = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNotNil(fresh)
+        XCTAssertTrue(BearyDraftStore.performAdmittedAsyncMutation(ticket: fresh) {
+            rows["same-id"] = "new"
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: oldSave) {
+            rows["same-id"] = "old"
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: oldDelete) {
+            rows.removeValue(forKey: "same-id")
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: during) {
+            XCTFail("A during-clear ticket must never become current")
+            return true
+        })
+        XCTAssertEqual(rows, ["same-id": "new"])
+        let completedThenCleared = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: completedThenCleared) {
+            // A clear starting after admission invalidates the success
+            // receipt. In production its draft phase drains this write lock.
+            BearyLocalClearDurableState.markUnresolved()
+            return true
+        })
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertFalse(BearyLocalClearDurableState.acceptsLocalMutation(completedThenCleared))
+        XCTAssertTrue(BearyLocalClearDurableState.acceptsLocalMutation(BearyLocalClearDurableState.captureLocalMutation()))
+    }
+
     private func deletionFixture(_ id: String, _ stamp: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
         BearyDraftSyncRecord(draftId: id, title: nil, content: "", payload: "{}",
                              updatedAt: stamp, deleted: deleted)
