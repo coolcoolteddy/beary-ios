@@ -66,16 +66,12 @@ extension BearyDiaryMapViewController {
         if DiaryLocation(entry: entry).hasCoordinates {
             BearyLocationDisplayNames.resolvedNames(for: entry, completion: apply)
         } else if let coordinate = locatedCoordinates[group.id] {
-            let geocoder = CLGeocoder()
-            geocoder.reverseGeocodeLocation(CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) { placemarks, _ in
-                DispatchQueue.main.async {
-                    guard let placemark = placemarks?.first else { apply(nil); return }
-                    apply((BearyLocationDisplay.nameForCurrentLocation(from: placemark),
-                           BearyLocationDisplay.district(from: placemark),
-                           placemark.country, placemark.administrativeArea,
-                           placemark.locality, placemark.thoroughfare))
-                }
-            }
+            // 文本编码坐标补层级也走坐标级收口（L15-01 横扫）：共用
+            // 成功／负缓存与自动定位开关闸，不再直发无缓存的反解；
+            // 开关关／负缓存命中时 apply(nil)，层级留存量字段回退。
+            BearyLocationDisplayNames.resolvedNames(
+                latitude: coordinate.latitude, longitude: coordinate.longitude,
+                completion: apply)
         }
     }
 

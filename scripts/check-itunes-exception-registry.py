@@ -20,6 +20,9 @@ REQUIRED_FIELDS = ("host", "trigger", "send", "receive", "fallback")
 SWIFT_ROOTS = (
     ROOT / "ios/App/App",
     ROOT / "ios/App/BearyWidget",
+    ROOT / "ios/App/BearyWatch",
+    ROOT / "ios/App/BearyWatchWidget",
+    ROOT / "ios/App/BearyShareExtension",
 )
 ALLOW_RE = re.compile(r"//\s*local-first:\s*allow\s+\S")
 FIELD_RE = re.compile(r"^-\s*(host|trigger|send|receive|fallback):\s*(.*)$")

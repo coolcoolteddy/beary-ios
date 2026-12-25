@@ -85,6 +85,9 @@ enum BearySyncSeamTiming {
     static let syncedLinger: TimeInterval = 0.6
     /// 待同步／失败全显一阵后收小字。
     static let collapseDelay: TimeInterval = 6
+    /// 下拉滞回解除线（满格=1）：拉满武装后回落至此线以下才解除，
+    /// 约 25pt 滞回带，文案/虚线/松手触发三处同读武装态。
+    static let pullDisarmProgress: CGFloat = 0.82
 }
 
 /// 滚动收栏进度跟踪（Li 2026-12-21 定根本修法：顶栏＋吸顶条合成
@@ -797,6 +800,7 @@ extension BearyChromeViewController {
             syncSeamSyncingVisibleSince = nil
             syncSeamCooldownUntil = nil
             syncSeamPullActive = false
+            syncSeamPullArmed = false
             syncSeamPullHapticStage = 0
             syncSeamOverpullSoundPlayed = false
         }
@@ -1260,6 +1264,7 @@ extension BearyChromeViewController {
         guard let progress else {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
+            syncSeamPullArmed = false
             syncSeamPullHapticStage = 0
             syncSeamOverpullSoundPlayed = false
             seam.springBackPullMorph()
@@ -1275,6 +1280,7 @@ extension BearyChromeViewController {
         // 同步中下拉不重复进度：只显正在同步（橙色真实填色），手势
         // 仍占缝线防状态机抢字，松手走 nil／begin 收尾。
         if context.state == .syncing {
+            syncSeamPullArmed = false
             syncSeamPullActive = true
             syncSeamShownSyncing = true
             cancelSyncSeamDelay()
@@ -1305,11 +1311,17 @@ extension BearyChromeViewController {
             syncSeamOverpullSoundPlayed = true
             BearySoundPlayer.play(.syncStretch)
         }
-        let text = progress >= 1
+        if progress >= 1 {
+            syncSeamPullArmed = true
+        } else if progress < BearySyncSeamTiming.pullDisarmProgress {
+            syncSeamPullArmed = false
+        }
+        let full = syncSeamPullArmed || progress >= 1
+        let text = full
             ? NSLocalizedString("settings.sync_seam.pull_release", comment: "")
             : NSLocalizedString("settings.sync_seam.pull", comment: "")
         showSyncSeam(seam, kind: .pull, text: text)
-        seam.setPullDashedProgress(progress)
+        seam.setPullDashedProgress(full ? max(progress, 1) : progress)
     }
 
     /// 下拉过阈值松手：虚线退场、填色清零，之后跟真实
@@ -1320,6 +1332,7 @@ extension BearyChromeViewController {
         let context = updateSyncSeamContext()
         invalidateSyncSeamCallbacks()
         syncSeamPullActive = false
+        syncSeamPullArmed = false
         syncSeamPullHapticStage = 0
         syncSeamOverpullSoundPlayed = false
         seam.springBackPullMorph()
@@ -1341,6 +1354,7 @@ extension BearyChromeViewController {
         guard let seam = syncSeamView else { return }
         let context = updateSyncSeamContext()
         syncSeamPullActive = false
+        syncSeamPullArmed = false
         syncSeamPullHapticStage = 0
         syncSeamOverpullSoundPlayed = false
         seam.springBackPullMorph()

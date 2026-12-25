@@ -1,4 +1,5 @@
 import UIKit
+import AVKit
 import CoreLocation
 import Photos
 import PhotosUI
@@ -552,8 +553,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     enum ComposerInput { case headline, body }
     var lastFocusedComposerInput: ComposerInput?
     var selectedWeather: String? {
-        didSet { editorEditVersion += 1 }
+        didSet {
+            editorEditVersion += 1
+            guard selectedWeather != oldValue else { return }
+            stopWeatherIntro()
+            weatherIntroPending = selectedWeather != nil
+            playWeatherIntroIfReady()
+        }
     }
+    private var weatherIntroPending = false
+    private var weatherIntroVisible = false
+    private var weatherIntro: CALayer?
     /// 天气气温（摄氏度整数）：自动填后才有值；无天气类型时为空。
     var selectedTemperature: Int? {
         didSet { editorEditVersion += 1 }
@@ -561,6 +571,27 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 当地天气取数代次：选新地点/切草稿/重置空白时旧回包过期作废，不覆盖
     /// 新一次的结果；再选地点会重新取数（代次再 +1）。
     var weatherFetchGeneration = 0
+    var locationFetchGeneration = 0
+    var metadataPickerGeneration = 0
+    var metadataFreshDocumentOwner: BearyBookmarkProjection.Owner?
+    var metadataRetired = false
+    var weatherUserDecided = false
+    var locationUserDecided = false
+    struct MetadataScope: Equatable {
+        let document: Int
+        let owner: BearyBookmarkProjection.Owner
+        let diaryDay: String
+        let today: String
+        let timeZone: String
+    }
+    var weatherRetryScope: MetadataScope?
+    struct WeatherCoordinates: Equatable {
+        let latitude: Double
+        let longitude: Double
+    }
+    /// In-memory provenance of an automatic weather sample. Legacy draft
+    /// metadata keeps its recorded auto/manual flag, not an invented source.
+    var automaticWeatherCoordinates: WeatherCoordinates?
     /// 选地点天气取数进行中：自动填天气不抢代次（见 autoFillWeatherIfNeeded）。
     var pickedLocationWeatherFetchInFlight = false
     /// 新篇自动填位置进行中：天气自动填回落让路，等位置落定后再取天气。
@@ -692,7 +723,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         didSet {
             // 值未变不增版本：恢复／重置时同值赋值不是用户
             // 改动，不造假脏。
-            if oldValue != selectedDiaryDate { editorEditVersion += 1 }
+            if oldValue != selectedDiaryDate {
+                editorEditVersion += 1
+                stopWeatherIntro()
+            }
         }
     }
     /// 当前正在写的草稿篇 id（v3 多槽键）：恢复/从箱打开时取该篇 draftId，
@@ -747,8 +781,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
-    var isClosing = false
-    var isPublishing = false
+    var isClosing = false {
+        didSet { if isClosing && !oldValue { retireMetadataForBusyEditor() } }
+    }
+    var isPublishing = false {
+        didSet { if isPublishing && !oldValue { retireMetadataForBusyEditor() } }
+    }
     /// P1-4：本篇已发布成功标记——成功回包后待执行的自动保存计时器
     /// 若触发，saveDraftNow 不得把内存里已发布的内容当新草稿落盘。
     /// 只在切篇/重置为空白时清掉（新篇重新计）；用户输入不经过它清，
@@ -762,13 +800,16 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 结束（成功／失败任一终态）即恢复。只由退出保存路径置位，日常防抖
     /// 保存不动它；setDraftExitSaving(false) 只走终态分支，不走 #1002 式
     /// 版本复核的重存中途（重存期间冻结保持，见 saveDraftVersionedForExit）。
-    var isDraftExitSaving = false
+    var isDraftExitSaving = false {
+        didSet { if isDraftExitSaving && !oldValue { retireMetadataForBusyEditor() } }
+    }
     /// 审计四轮增量 09：编辑检查点恢复提示状态（每编辑器实例只弹一次）。
     /// pending 由回填末尾的检查点查到后挂起，viewDidAppear 后才弹
     /// （存量引用提示同款 composerDidAppear 守卫）；弹层挡住时 1 秒
     /// 重试、最多 3 次，仍被挡时留盘、下次进编辑器再问。
     var editCheckpointPromptShown = false
     var pendingEditCheckpoint: BearyDraftStore.BearyEditCheckpoint?
+    var pendingEditCheckpointMetadataScope: MetadataScope?
     var editCheckpointPromptRetries = 0
     /// 一并公开引用发布流程代次（quote-freeze）：每次点发布（新建态）即 +1，
     /// 交接给发布中心的回调只认创建时的代次；过期回调直接
@@ -862,6 +903,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 账号变化通知处理（.bearyUserDidChange）：编辑态失配冻结、切回解冻。
     /// 同时重绑已有图片的 AX 动作，首次身份确认或同号重登也不沿用旧动作。
     @objc func handleEditOriginAccountChanged() {
+        invalidateMetadataRequests()
+        if isViewLoaded, metaFlowView.superview != nil { refreshMetaRow() }
         if isEditMode { refreshEditOriginFreeze() }
         refreshAttachmentAccessibilityLabels()
     }
@@ -1040,6 +1083,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见
     /// startVideoUpload），上传中/失败拦截保存（见 didTapPublish）。
     var videoItem: ComposerVideoItem?
+    var videoPreviewGeneration = 0
+    var videoPreviewPending = false
+    var videoPreviewUsesSavedMedia = false
+    var videoPreviewPlayer: AVPlayerViewController? // local-first: allow local preview controller reference only
+    var videoPreviewStatusObservation: NSKeyValueObservation?
+    var videoPreviewOriginSession = 0
+    var videoPreviewOriginAuthEpoch = 0
+    var videoPreviewOriginClearEpoch = 0
     /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
     /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
     var videoPickGeneration = 0
@@ -1526,6 +1577,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
         composerOriginAccountId = currentAccountIdForPublish()
+        videoPreviewOriginSession = SessionManager.shared.currentSessionGeneration
+        videoPreviewOriginAuthEpoch = SessionManager.shared.currentAuthEpoch
+        videoPreviewOriginClearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         if isEditMode {
             setupEditContent()
         } else {
@@ -1546,10 +1600,21 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计四轮 07：失活/入后台时冲刷未落盘的草稿——防抖只有 400ms 窗口，
         // 进程若在窗口内被终止，最后输入会丢。deinit 已统一 removeObserver。
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.willResignActiveNotification, object: nil)
+        for name in [UIApplication.willResignActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification,
+                     Notification.Name.NSProcessInfoPowerStateDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(stopWeatherIntro), name: name, object: nil)
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
+        for name in [.bearyUserDidChange, .bearyLocalDataDidClear, BearyAPI.authEpochDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateVideoPreview), name: name, object: nil)
+        }
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateSavedVideoPreview), name: name, object: nil)
+        }
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-exit")
     }
 
@@ -1613,6 +1678,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let weatherIntro, weatherIntro.frame != weatherIntroFrame {
+            weatherIntro.frame = weatherIntroFrame
+            weatherIntro.mask?.frame = weatherIntro.bounds
+        }
+        if weatherIntroPending { playWeatherIntroIfReady() }
         // 草稿 pill 宽度兜底（2026-10-29，同上）：每次布局后按当前标题重算一次宽度
         // 约束常量，约束若在某次布局中被打破也能在下次布局恢复；同值重设不触发重排。
         refreshDraftPillWidth()
@@ -1650,6 +1720,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        metadataRetired = false
         // B 修法配套：退场换锚后若页面又出现（仅非交互式退场取消的理论路径），
         // 把底锚换回键盘顶，编辑态布局不受影响；正常首次出现时旗标为 false，无动作。
         if toolbarReanchoredForDismiss {
@@ -1671,10 +1742,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        weatherIntroVisible = false
+        stopWeatherIntro()
         cancelImageReorderPreview()
+        if videoPreviewPlayer == nil || videoPreviewOwnerIsClosing() {
+            invalidateVideoPreview()
+        }
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
+            metadataRetired = true
+            invalidateMetadataRequests()
             realtimeSession?.stop()
             realtimeSession = nil
             reanchorToolbarForDismiss()
@@ -1686,6 +1764,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         // draftTimer 是 0.4s 一次性防抖，到点自释，不在这里失效（否则会丢
         // 一笔待保存的草稿）；deinit 仍保留作兜底。
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A fullscreen player itself hides the composer. When its actual
+        // presentation or owner disappears, revoke saved playback instead of
+        // letting the retained AVPlayer outlive the editing context.
+        if videoPreviewUsesSavedMedia {
+            if videoPreviewOwnerIsClosing() || videoPreviewPlayer?.presentingViewController == nil
+                || videoPreviewPlayer?.isBeingDismissed == true {
+                invalidateSavedVideoPreview()
+            }
+        }
     }
 
     /// 关闭退场冻结（动效叠加修复 2026-12-21，推荐口径）：退场开始
@@ -1783,7 +1874,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if videoPreviewPlayer?.presentingViewController == nil {
+            invalidateVideoPreview()
+        }
         composerDidAppear = true
+        weatherIntroVisible = true
+        playWeatherIntroIfReady()
         // Handoff 捐赠：正在写时让另一台设备接力进编辑器；活动只带
         // 草稿 id、不带正文，草稿本身经 iCloud／局域网同步到达。
         let activity = NSUserActivity(activityType: "com.teddyhn.beary.write")
@@ -1819,7 +1915,132 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         view.superview?.setNeedsLayout()
     }
 
+    // 天气只作正文背后的短暂装饰，不加入 arrangedSubviews，不参与排版或触摸。
+    private var weatherIntroFrame: CGRect {
+        var frame = textView.frame
+        frame.size.height = min(frame.height, 120)
+        return frame
+    }
+
+    @objc private func stopWeatherIntro() {
+        weatherIntro?.removeFromSuperlayer()
+        weatherIntro = nil
+    }
+
+    private func playWeatherIntroIfReady() {
+        guard weatherIntroPending, weatherIntroVisible, textView.window != nil,
+              weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
+        weatherIntroPending = false
+        guard let key = selectedWeather, BearyText.isValidWeatherKey(key),
+              currentDiaryDateKey() == diaryTodayKey(),
+              !UIAccessibility.isReduceMotionEnabled, !BearyPowerState.isConstrained,
+              UIApplication.shared.applicationState == .active else { return }
+
+        let scene = CALayer()
+        scene.frame = weatherIntroFrame
+        scene.masksToBounds = true
+        let mask = CAGradientLayer()
+        mask.frame = scene.bounds
+        mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        mask.locations = [0, 0.45, 1]
+        scene.mask = mask
+        contentStack.layer.insertSublayer(scene, below: textView.layer)
+        weatherIntro = scene
+
+        let duration: CFTimeInterval = 1.9
+        let width = scene.bounds.width
+        let height = scene.bounds.height
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let mist = dark ? UIColor.white : UIColor.systemGray
+        let sky = dark ? UIColor.systemTeal : UIColor.systemBlue
+        func drift(_ layer: CALayer, dx: CGFloat, dy: CGFloat) {
+            let move = CABasicAnimation(keyPath: "transform")
+            move.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
+            move.toValue = NSValue(caTransform3D: CATransform3DMakeTranslation(dx, dy, 0))
+            move.duration = duration
+            layer.add(move, forKey: "drift")
+        }
+
+        // 用两组路径模拟远近雨雪，不为每一滴创建视图或刷新定时器。
+        func particles(speed: CGFloat, length: CGFloat, count: Int, color: UIColor) {
+            for depth in [CGFloat(0.65), 1] {
+                let travel = speed * depth * CGFloat(duration)
+                let path = UIBezierPath()
+                for _ in 0..<count {
+                    let x = CGFloat.random(in: 0...(width + 50))
+                    let y = CGFloat.random(in: -travel...height)
+                    path.move(to: CGPoint(x: x, y: y))
+                    path.addLine(to: CGPoint(x: x - length * 0.17, y: y + length * depth))
+                }
+                let streaks = CAShapeLayer()
+                streaks.frame = scene.bounds
+                streaks.path = path.cgPath
+                streaks.fillColor = nil
+                streaks.lineCap = .round
+                streaks.lineWidth = (length > 2 ? 1 : 2.8) * depth
+                streaks.strokeColor = color.withAlphaComponent(0.34 * depth).cgColor
+                scene.addSublayer(streaks)
+                drift(streaks, dx: -max(8, travel * 0.17), dy: travel)
+            }
+        }
+
+        func glow(_ rect: CGRect, color: UIColor, dx: CGFloat) {
+            let light = CAGradientLayer()
+            light.frame = rect
+            light.type = .radial
+            light.startPoint = CGPoint(x: 0.5, y: 0.5)
+            light.endPoint = CGPoint(x: 1, y: 1)
+            light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
+            scene.addSublayer(light)
+            drift(light, dx: dx, dy: 0)
+        }
+
+        switch key {
+        case "rain", "drizzle", "thunder":
+            let light = key == "drizzle"
+            particles(speed: light ? 86 : 145, length: light ? 6 : 13,
+                      count: light ? 26 : 56, color: sky)
+            if key == "thunder" {
+                glow(CGRect(x: width * 0.4, y: -50, width: width * 0.7, height: 150),
+                     color: UIColor.systemIndigo.withAlphaComponent(0.22), dx: -28)
+            }
+        case "snow", "hail", "night":
+            let night = key == "night"
+            particles(speed: night ? 2 : (key == "hail" ? 96 : 26), length: 0.5,
+                      count: night ? 10 : 24, color: night ? .systemIndigo : (dark ? .white : .systemCyan))
+        case "sun":
+            glow(CGRect(x: width * 0.76 - 125, y: -90, width: 250, height: 210),
+                 color: UIColor.systemOrange.withAlphaComponent(0.24), dx: 32)
+        default:
+            let band: CGFloat = key == "wind" ? 10 : (key == "fog" ? 36 : 85)
+            let density: CGFloat = key == "cloud" ? 0.14 : 0.22
+            for i in 0..<4 {
+                glow(CGRect(x: width * (CGFloat(i) * 0.25 - 0.26), y: CGFloat(i) * 18 - 5,
+                            width: width * 0.68, height: band),
+                     color: mist.withAlphaComponent(density), dx: key == "wind" ? 125 : 25)
+            }
+        }
+
+        // 第 1.5 秒开始渐隐，结束时只移除本次动画，避免旧回调清掉新天气。
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0, 1, 1, 0]
+        fade.keyTimes = [0, 0.08, NSNumber(value: 1.5 / duration), 1]
+        fade.duration = duration
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self, weak scene] in
+            guard let self, self.weatherIntro === scene else { return }
+            self.stopWeatherIntro()
+        }
+        scene.opacity = 0
+        scene.add(fade, forKey: "fade")
+        CATransaction.commit()
+    }
+
     deinit {
+        videoPreviewStatusObservation?.invalidate()
+        videoPreviewPlayer?.player?.pause()
+        videoPreviewPlayer?.player = nil
         draftTimer?.invalidate()
         pendingUndoTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
