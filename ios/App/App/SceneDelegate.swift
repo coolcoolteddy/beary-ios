@@ -47,28 +47,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 埋点停发（纯本地定版）：不再上报 app_open，本地日志保留。
         // 登出队列补发（数据同步审阅 #8）：上次登出未落定的，下次启动补发。
         BearyLogoutQueue.flush()
-        // 离线保存已删（2026-12-07 本地优先收窄）：清掉残留的
-        // beary_offline_save_<uid> 副本桶（内容是已同步日记的复本，
-        // 删了不影响已同步的日记与图片缓存）；只删此前缀的目录。
-        if let base = BearyPaths.appSupport,
-           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            // 残留目录删除挪后台（R3 审计 18-M03）：该前缀全仓
-            // 零读者（离线保存已删），删多大的目录都不该堵首帧；
-            // 扫目录本身同步留着，下面的备份排除补设还要靠它。
-            let stale = names.filter { $0.hasPrefix("beary_offline_save_") }
-                .map { base.appendingPathComponent($0) }
-            if !stale.isEmpty {
-                DispatchQueue.global(qos: .utility).async {
-                    for url in stale {
-                        try? FileManager.default.removeItem(at: url)
-                    }
-                }
-            }
-        }
-        // 可重建缓存/索引不进设备备份（专家第三轮第 16 项）：存量文件
-        // 不重写就设不上排除，冷启动按前缀补设，旧个人页缓存直接删。
-        // 日记正文等用户数据不排除，换机恢复靠它。
-        FileManager.excludeRebuildableCachesFromBackup()
+        // 离线保存残留清扫与可重建缓存的备份排除仍按原前缀执行，
+        // 但扫目录和 isExcludedFromBackup 改到后台，避免堵住首帧。
+        BearyColdStartLaunch.prepareFilesystemInBackground()
+        // 首屏启动静帧在后台预解码；主线程挂图时优先用已解码像素。
+        BearyFirstScreenImagePredecode.start()
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
@@ -1230,11 +1213,18 @@ final class BearyChromeViewController: UIViewController {
             // 重跑）；放 sessionFlipArmed 早退之前，冷启动也不跳过。
             // 单桶后登录只切会员/设置，不再认领游客桶。
             if let uid = user?.id {
-                BearyEntrySync.shared.kickAll(userId: uid, settingsAccountId: uid)
+                // 冷启动整轮同步延后到首屏首次显示之后；kickAll 本身的
+                // 选路、去重与腿顺序不变。显示前若切号或 epoch 变化，排队作废。
+                BearyColdStartSync.scheduleLaunchKick(
+                    userId: uid,
+                    authEpoch: BearyAPI.shared.authEpoch,
+                    currentUserId: SessionManager.shared.currentUser?.id,
+                    currentEpoch: BearyAPI.shared.authEpoch)
                 // MCP 收编（本地化批4支20）：登录／切号拉中转队列落
                 // 本地＋存量扫入；服务端未部署时静默失败不退役。
                 BearyMCPInboxSync.shared.kick(userId: uid)
             } else {
+                BearyColdStartSync.cancelPendingLaunchKick()
                 BearyEntrySync.shared.noteLoggedOutAll()
                 BearySettingsSync.shared.noteLoggedOut()
                 BearyMCPInboxSync.shared.noteLoggedOut()
@@ -1342,6 +1332,10 @@ final class BearyChromeViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // 首屏首次显示后再放行冷启动整轮同步；之后的登录／切号 kick 仍即时走同一入口。
+        BearyColdStartSync.noteFirstScreenShown(
+            currentUserId: SessionManager.shared.currentUser?.id,
+            currentEpoch: BearyAPI.shared.authEpoch)
         // 引导时序（v3 接线）：旧顺序先弹引导、后跑 veil——引导虽为 modal 不会被
         // veil 子视图盖住，但 veil 揭开动画会在引导层下空跑；现改为 veil 优先：
         // veil 仍在时由 removeLaunchVeil 完成时触发自动引导，veil 已不在时
