@@ -1215,6 +1215,7 @@
 		A12207020000000000000005 /* BearyPlusGateLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000004 /* BearyPlusGateLogicTests.swift */; };
 		P12225010000000000000005 /* BearyPlusBenefitsProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */; };
 		T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */; };
+		S12225060000000000000002 /* BearyHeatmapScopeTouchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */; };
 		C12212220000000000000002 /* BearyChristmasActivityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212220000000000000001 /* BearyChristmasActivityLogic.swift */; };
 		C12212220000000000000003 /* BearyChristmasActivityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212220000000000000001 /* BearyChristmasActivityLogic.swift */; };
 		C12212220000000000000005 /* BearyChristmasActivityLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */; };
@@ -2426,6 +2427,7 @@
 		A12207020000000000000004 /* BearyPlusGateLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogicTests.swift; sourceTree = "<group>"; };
 		P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsProjectionTests.swift; sourceTree = "<group>"; };
 		T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashRestoreStaleTests.swift; sourceTree = "<group>"; };
+		S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapScopeTouchTests.swift; sourceTree = "<group>"; };
 		C12212220000000000000001 /* BearyChristmasActivityLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChristmasActivityLogic.swift; sourceTree = "<group>"; };
 		C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChristmasActivityLogicTests.swift; sourceTree = "<group>"; };
 		C12212220000000000000006 /* BearyChristmasActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChristmasActivity.swift; sourceTree = "<group>"; };
@@ -3600,6 +3602,7 @@
 				T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */,
 				H12225040000000000000004 /* BearyHeatmapGridModelTests.swift */,
 				C12225050000000000000006 /* BearyColdStartLaunchTests.swift */,
+				S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */,
 				C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */,
 				E86700000000000000000004 /* BearyImportSegmentSourceTests.swift */,
 				A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */,
@@ -5151,6 +5154,7 @@
 				H12225040000000000000005 /* BearyHeatmapGridModelTests.swift in Sources */,
 				C12225050000000000000005 /* BearyColdStartGates.swift in Sources */,
 				C12225050000000000000007 /* BearyColdStartLaunchTests.swift in Sources */,
+				S12225060000000000000002 /* BearyHeatmapScopeTouchTests.swift in Sources */,
 				C12212220000000000000003 /* BearyChristmasActivityLogic.swift in Sources */,
 				C12212220000000000000005 /* BearyChristmasActivityLogicTests.swift in Sources */,
 				A12207030000000000000003 /* BearyEntryVisibilityLogic.swift in Sources */,
