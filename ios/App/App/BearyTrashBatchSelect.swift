@@ -56,6 +56,11 @@ extension BearyTrashViewController {
                     self.loadFirstPage()
                     // 回收站批量恢复后小组件快照同步（恢复篇重新计入统计／回访池）。
                     BearyWidgetSnapshotWriter.refresh()
+                    // 批量恢复全成功只给一次 selection（与单篇恢复同档，
+                    // 逐篇震会叠震）；临到期假条目未落盘，不给成功信号。
+                    if items.contains(where: { $0.id.hasPrefix("dev-fake-trash") == false }) {
+                        BearyHaptics.selection()
+                    }
                     BearyToast.show(in: self.view,
                                     message: NSString.localizedStringWithFormat(NSLocalizedString("batch.restored_format", comment: "") as NSString,
                                                     items.count) as String,
@@ -92,6 +97,13 @@ extension BearyTrashViewController {
                         guard let self = self else { done(false); return }
                         if ok {
                             self.loadFirstPage()
+                            // 批量彻底删除全成功只给一次 swoosh + press
+                            //（与单篇/一键清空同口径，逐篇震会叠震）；
+                            // 有失败只 toast；临到期假条目未落盘，不给成功信号。
+                            if items.contains(where: { $0.id.hasPrefix("dev-fake-trash") == false }) {
+                                BearySoundPlayer.play(.deleteSwoosh)
+                                BearyHaptics.press()
+                            }
                             BearyToast.show(in: self.view,
                                             message: NSString.localizedStringWithFormat(NSLocalizedString("batch.purged_format", comment: "") as NSString,
                                                             items.count) as String)

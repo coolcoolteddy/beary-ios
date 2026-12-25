@@ -76,6 +76,9 @@ extension BearyTrashViewController {
                     return
                 }
                 self.trashRemovedDuringSilentRefresh.insert(identifier)
+                // 恢复落盘成功给 selection（与收藏/批量完成同档）；
+                // 乐观摘行时不震，失败回滚只 toast 不震。
+                BearyHaptics.selection()
                 BearyTombstonePropagation.noteRestored(entryId: identifier, accountId: accountId, propagate: propagate)
                 self.showToast(
                     message: NSLocalizedString("trash.restored.generic", comment: ""),
@@ -199,6 +202,11 @@ extension BearyTrashViewController {
                         // id 时游客为 nil、附件目录函数无操作，游客
                         // 彻底删除附件实际不删（2026-12-20 严重1）。
                         BearyDiaryAttachmentStore.deleteEntryAttachments(entryId: identifier, accountId: requestAccountId ?? SessionManager.localAccountId)
+                        // 彻底删除成功反馈与日记删除同口径（2026-12-20
+                        // 分档定版）：墓碑落盘成功才给 swoosh + light，
+                        // 失败分支只摇头 + toast。双开关门控在内部。
+                        BearySoundPlayer.play(.deleteSwoosh)
+                        BearyHaptics.press()
                         self.removeRow(identifier: identifier)
                         // 防回插 + 后台落盘：口径与恢复成功处完全一致
                         // （主线程先记已移除 id，再走同步串行后台队列清桶）。
@@ -455,6 +463,12 @@ extension BearyTrashViewController {
                 if failedCount > 0 {
                     self.showToast(message: BearyRepeatedCopy.deleteFailedRetry)
                 } else {
+                    // 批量清空全成功只给一次删除反馈（与单篇同口径，
+                    // 逐篇震会叠震）；有失败只 toast，不给成功信号。
+                    if succeeded.isEmpty == false {
+                        BearySoundPlayer.play(.deleteSwoosh)
+                        BearyHaptics.press()
+                    }
                     self.showToast(message: NSString.localizedStringWithFormat(
                         NSLocalizedString("trash.empty_all_done_format", comment: "") as NSString,
                         succeededIds.count) as String)
