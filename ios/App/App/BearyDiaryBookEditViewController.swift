@@ -9,8 +9,8 @@ import UIKit
 // 选中第一个景深主题「中国·归舟」；存量 coverTheme="none" 的本子不迁移，
 // 编辑时网格无格选中、不动封面保存仍保留 none。
 // 自定义图片走系统图片选择器（编辑资料同款 PHPicker）＋ Mantis 固定 1:1
-// 裁剪（App 唯一裁剪实现），缩到 512px 存本地；保存后后台上传 R2 拿 key
-// 随本同步（失败不拦保存，下轮同步自愈）；自定义纯色 #RRGGBB 存模型，
+// 裁剪（App 唯一裁剪实现），缩到 512px 存本地。编辑器只按已验证的本地回执
+// 完成，提交后由现有同步腿处理封面；自定义纯色 #RRGGBB 存模型，
 // 随本同步。封面字体（2026-12-09 Li 定 25 款、2026-12-14 实现）：
 // 封面网格下加字体选择（中文 10＋英文 15 两行横滑，字体名用自身字体
 // 显示），选完把本名按该字体印在封面上（选中格实时预览，抽屉／本内页
@@ -34,6 +34,11 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     }
 
     private let editingBook: BearyDiaryBook?
+    private let editorTransaction: BearyDiaryBookStore.EditorTransaction
+    private let editorAccountId: Int
+    private let editorAuthEpoch: Int
+    private let editorSessionGeneration: Int
+    private var didCommitSave = false
     private var selectedTheme: BearyProfileViewController.FestivalTheme
     /// 当前封面选择；选主题时才改 selectedTheme，选自定义时 selectedTheme
     /// 留作兜底（图片文件丢了时退回该主题封面，同步也只推它）。
@@ -42,7 +47,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
     private var pendingCoverImage: UIImage?
     /// 待存图是否由本次选图新裁出（是才在保存后上传拿 key；只改名未重选图时
     /// 沿用旧 key，不重传）。
-    private var pendingCoverImageChanged = false
+    private var coverIntent: BearyDiaryBookStore.EditorCoverIntent = .original
     /// 待存自定义纯色（#RRGGBB）；nil = 未选或已清掉。
     private var pendingCoverColorHex: String?
     /// 待存封面字体 id（BearyBookCoverFont）；nil = 从未选过、不印本名。
@@ -81,6 +86,10 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
 
     init(book: BearyDiaryBook?) {
         self.editingBook = book
+        self.editorAccountId = SessionManager.shared.currentUser?.id ?? -1
+        self.editorAuthEpoch = SessionManager.shared.currentAuthEpoch
+        self.editorSessionGeneration = SessionManager.shared.currentSessionGeneration
+        self.editorTransaction = BearyDiaryBookStore.EditorTransaction(book: book, admission: BearyDiaryBookStore.editorAdmission())
         // 新建默认选中第一个景深主题「中国·归舟」（2026-12-14 Li 定）；
         // 编辑存量本按其 coverTheme，none 原样保留、网格无格选中。
         if let book = book {
@@ -374,110 +383,55 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             : NSLocalizedString("books.name_placeholder", comment: "")
     }
 
+    private var editorOwnerIsCurrent: Bool {
+        editorAccountId == (SessionManager.shared.currentUser?.id ?? -1)
+            && editorAuthEpoch == SessionManager.shared.currentAuthEpoch
+            && editorSessionGeneration == SessionManager.shared.currentSessionGeneration
+            && editorTransaction.admission != nil
+            && editorTransaction.admission == BearyDiaryBookStore.editorAdmission()
+    }
+
     @objc private func didTapSave() {
         let name = (nameField.text ?? "").trimmed
-        guard !name.isEmpty else { return }
-        let accountId = SessionManager.shared.currentUser?.id ?? -1
-        if let book = editingBook {
-            saveEditedBook(book, name: name, accountId: accountId)
-        } else {
-            saveNewBook(name: name, accountId: accountId)
+        guard !name.isEmpty, !didCommitSave else { return }
+        guard editorOwnerIsCurrent else {
+            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
         }
-    }
-
-    /// 重命名：按当前选择定自定义字段；自定义图片先落盘再改记录，
-    /// 落盘失败留旧图、不拦保存（封面退回主题／纯色兜底）。
-    /// 新裁的图保存后后台上传拿 R2 key、补写进本随同步走；上传失败
-    /// key 留空，本地封面照常用，下轮同步自愈重传。
-    private func saveEditedBook(_ book: BearyDiaryBook, name: String, accountId: Int) {
-        var fileName = book.customCoverImageFileName
-        var key = book.customCoverImageKey
-        var hex = book.customCoverColorHex
-        var coverData: Data?
+        let cover: BearyDiaryBookStore.EditorCover
         switch selectedChoice {
+        case .theme:
+            cover = .theme
         case .custom:
-            if let image = pendingCoverImage {
-                if let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality),
-                   let saved = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: book.id, data: data) {
-                    fileName = saved
-                    // 本次新裁的图才重传拿 key；只改名未重选图时沿用旧 key。
-                    if pendingCoverImageChanged {
-                        key = nil
-                        coverData = data
-                    }
+            if coverIntent == .image || (editingBook == nil && pendingCoverImage != nil) {
+                guard let image = pendingCoverImage,
+                      let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality) else {
+                    BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                    return
                 }
-                hex = nil
-            } else if let pendingHex = pendingCoverColorHex {
-                hex = pendingHex
-                fileName = nil
-                key = nil
+                cover = .image(data)
+            } else if let hex = pendingCoverColorHex {
+                cover = .color(hex)
+            } else {
+                // Existing cover not changed: keep its pointer/key even
+                // when the local cache cannot be decoded or is unavailable.
+                cover = .preserve
             }
-            // 待存图与纯色都空（存量自定义图文件读不到、进自定义页又取消）：
-            // fileName/key/hex 保持本子原值，不把存量封面清掉。
-        case .theme(let theme):
-            selectedTheme = theme
-            fileName = nil
-            hex = nil
-            key = nil
         }
-        guard BearyDiaryBookStore.renameBook(accountId: accountId, bookId: book.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: fileName, customCoverImageKey: key, customCoverColorHex: hex, coverFont: selectedCoverFont) else {
+        guard let committed = BearyDiaryBookStore.saveEditorBook(accountId: editorAccountId,
+            transaction: editorTransaction, name: name, theme: selectedTheme.rawValue,
+            font: selectedCoverFont, cover: cover, ownerIsCurrent: { self.editorOwnerIsCurrent }),
+            editorOwnerIsCurrent else {
             BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
-        var updated = book
-        updated.name = name
-        updated.coverTheme = selectedTheme.rawValue
-        updated.customCoverImageFileName = fileName
-        updated.customCoverImageKey = key
-        updated.customCoverColorHex = hex
-        if let selectedCoverFont = selectedCoverFont {
-            updated.coverFont = selectedCoverFont
-        }
-        if let data = coverData {
-            uploadCoverImageKey(data: data, bookId: book.id, fileName: fileName)
-        }
+        // The receipt contains the actual unique name and model. Do not
+        // synthesize a separate row from the old input snapshot.
+        didCommitSave = true
+        saveButton.setEnabledVisual(false)
         dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            self?.onSaved?(updated)
-        }
-    }
-
-    /// 新裁的封面图后台上传拿 key、补写进本（改名即刷新 updatedAt、记一笔，
-    /// 同步随即把 key 推上服务端）。上传失败不做任何事：本地封面照常用，
-    /// 下轮同步轮次自愈重传；期间本被删／封面又被换掉时也不写（按当前本核对）。
-    private func uploadCoverImageKey(data: Data, bookId: String, fileName: String?) {
-        BearyBookSync.uploadCoverImageData(data) { uploadedKey in
-            guard let uploadedKey = uploadedKey else { return }
-            let accountId = SessionManager.shared.currentUser?.id ?? -1
-            guard let current = BearyDiaryBookStore.loadBooks(accountId: accountId).first(where: { $0.id == bookId }),
-                  current.customCoverImageFileName == fileName else { return }
-            _ = BearyDiaryBookStore.renameBook(accountId: accountId, bookId: bookId, name: current.name, coverTheme: current.coverTheme, customCoverImageFileName: current.customCoverImageFileName, customCoverImageKey: uploadedKey, customCoverColorHex: current.customCoverColorHex, coverFont: current.coverFont)
-        }
-    }
-
-    /// 新建：先建本再贴自定义图片（文件名取本 id）；贴图失败本还在，
-    /// 封面退回主题兜底。
-    private func saveNewBook(name: String, accountId: Int) {
-        let hex: String?
-        if case .custom = selectedChoice, pendingCoverImage == nil {
-            hex = pendingCoverColorHex
-        } else {
-            hex = nil
-        }
-        guard var created = BearyDiaryBookStore.createBook(accountId: accountId, name: name, coverTheme: selectedTheme.rawValue, customCoverColorHex: hex, coverFont: selectedCoverFont) else {
-            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
-            return
-        }
-        if case .custom = selectedChoice,
-           let image = pendingCoverImage,
-           let data = image.jpegData(compressionQuality: Self.coverImageJPEGQuality),
-           let saved = BearyDiaryBookStore.saveCoverImage(accountId: accountId, bookId: created.id, data: data),
-           BearyDiaryBookStore.renameBook(accountId: accountId, bookId: created.id, name: name, coverTheme: selectedTheme.rawValue, customCoverImageFileName: saved, customCoverColorHex: nil, coverFont: selectedCoverFont) {
-            created.customCoverImageFileName = saved
-            // 新图后台上传拿 key（同重命名口径：失败不拦、同步自愈）。
-            uploadCoverImageKey(data: data, bookId: created.id, fileName: saved)
-        }
-        dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            self?.onSaved?(created)
+            guard let self = self, self.editorOwnerIsCurrent else { return }
+            self.onSaved?(committed)
         }
     }
 
@@ -507,11 +461,13 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
             initialImage: selectedChoice == .custom ? pendingCoverImage : nil,
             initialColorHex: selectedChoice == .custom ? pendingCoverColorHex : nil)
         page.onDone = { [weak self] image, hex, imageChanged in
-            guard let self = self else { return }
+            guard let self = self, self.editorOwnerIsCurrent else { return }
             // 存量自定义封面原样完成（图未新裁、色未变）不拦；新裁图或
             // 换了新纯色属新换自定义封面，免费档撞门且不回写待存字段，
             // 当前选择与存量封面原样保留。
-            let isNewCustomCover = imageChanged
+            let nextIntent = self.coverIntent.acceptingCustom(hasImage: image != nil,
+                imageChanged: imageChanged, previousWasCustom: self.selectedChoice == .custom)
+            let isNewCustomCover = nextIntent == .image
                 || (hex != nil && hex != self.editingBook?.customCoverColorHex)
             if isNewCustomCover,
                !BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) {
@@ -519,7 +475,7 @@ final class BearyDiaryBookEditViewController: UIViewController, BearySystemSheet
                 return
             }
             self.pendingCoverImage = image
-            self.pendingCoverImageChanged = imageChanged
+            self.coverIntent = nextIntent
             self.pendingCoverColorHex = hex
             self.selectedChoice = .custom
             BearyMotion.crossfade(self.collectionView) { self.collectionView.reloadData() }
@@ -782,7 +738,7 @@ extension BearyDiaryBookEditViewController: UICollectionViewDataSource, UICollec
             selectedTheme = theme
             selectedChoice = .theme(theme)
             pendingCoverImage = nil
-            pendingCoverImageChanged = false
+            coverIntent = .theme
             pendingCoverColorHex = nil
             BearyMotion.crossfade(collectionView) { self.collectionView.reloadData() }
         case .custom:

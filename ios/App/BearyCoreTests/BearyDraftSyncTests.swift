@@ -51,6 +51,22 @@ final class BearyDraftSyncTests: XCTestCase {
             receipt: proof, pending: pending, persistedAbsent: [], persistedLive: ["c"]), ["c"])
     }
 
+    /// 不访问任何文件：真实清除失效口径必须递增版本，撤掉旧损坏诊断。
+    func testLocalClearInvalidatesDraftVersionAndDiagnosisWithoutDisk() {
+        BearyDraftStore.writeLock.lock()
+        defer { BearyDraftStore.writeLock.unlock() }
+        let before = BearyDraftStore.currentCommittedVersion()
+        BearyDraftStore.lastLoadError = .legacyCorrupt(backupURL: nil)
+        BearyDraftStore.lastEditCheckpointError = .corrupt(backupURL: nil, accountId: nil,
+                                                           fileURL: URL(fileURLWithPath: "/synthetic/checkpoint"),
+                                                           entryId: "synthetic")
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        XCTAssertGreaterThan(BearyDraftStore.currentCommittedVersion(), before)
+        XCTAssertNil(BearyDraftStore.lastLoadError)
+        XCTAssertNil(BearyDraftStore.lastPartialRecovery)
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
     func testSongPlaybackActionAndLateTerminalRequests() {
         let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
                           previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)

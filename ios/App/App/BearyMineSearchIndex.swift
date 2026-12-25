@@ -315,15 +315,21 @@ final class BearyMineSearchIndex {
     /// 时不清空旧索引、不记修订号，返回 false——下次搜索仍会重试
     /// 重建，不把「没建」误报成「已重建」。同步调用，调用方须在
     /// 后台队列调；内部串行队列与搜索共用，不与搜索并发写库。
-    func rebuildIndexForRepair() -> Bool {
+    func rebuildIndexForRepair(accountId: Int, sessionGeneration: Int, authEpoch: Int,
+                               shouldContinue: @escaping () -> Bool) -> Bool {
         queue.sync {
-            cursorReceipt = nil
-            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-            let sessionGeneration = SessionManager.shared.currentSessionGeneration
-            let authEpoch = BearyAPI.shared.authEpoch // local-first: allow read-only local auth epoch; no request
-            guard let source = PageSourceStamp.capture(accountId: accountId),
+            guard shouldContinue(),
                   ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
-                  openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else { return false }
+                  let source = PageSourceStamp.capture(accountId: accountId) else { return false }
+            func current() -> Bool {
+                shouldContinue() && source.isCurrentForPresentation()
+                    && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration,
+                                      authEpoch: authEpoch)
+            }
+            guard current() else { return false }
+            cursorReceipt = nil
+            guard openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
+                  current() else { return false }
             let revision = source.revision
             // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
             // 不再写标记，标记一旦没了旧口径连修复都救不回来。无标记只
@@ -341,15 +347,20 @@ final class BearyMineSearchIndex {
                 loaded = nil
                 partial = false
             }
-            guard let loaded = loaded else { return false }
+            guard let loaded = loaded, current(),
+                  BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision else { return false }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            let rebuilt = rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial, forceRebuild: true) {
-                !source.isCurrentForPresentation() || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
-            }
-            let verified = rebuilt && validateOpenConnection(accountId: accountId) && source.isCurrentOnIndexQueue()
-                && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
-            if verified, retryRebuildAccountId == accountId { retryRebuildAccountId = nil }
-            return verified
+            // Preserve the atomic writer, maintenance admission and source stamp.
+            guard rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
+                                  forceRebuild: true, isCancelled: { !current() }) else { return false }
+            // Metadata must come from the same verified physical connection.
+            guard validateOpenConnection(accountId: accountId), source.isCurrentOnIndexQueue(),
+                  current(), storedRevision() == revision, storedPartialArchive() == partial else { return false }
+            if retryRebuildAccountId == accountId { retryRebuildAccountId = nil }
+            // A partial index can serve search, but is not a whole-storage receipt.
+            return !partial && current() && source.isCurrentOnIndexQueue()
+                && validateOpenConnection(accountId: accountId)
+
         }
     }
 

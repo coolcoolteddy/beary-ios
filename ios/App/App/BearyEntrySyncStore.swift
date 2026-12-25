@@ -283,6 +283,23 @@ final class BearyPeoplePublicationFence {
         defer { end() }
         return try work()
     }
+
+    /// A maintenance publication may only enter when no other publication
+    /// is already active (including a clear that has not yet bumped its
+    /// epoch). This is admission, not an exclusive writer transaction:
+    /// existing writers may still begin after admission.
+    func withPublicationIfIdle<T>(_ work: () throws -> T) rethrows -> T? {
+        let admitted = lock.withLock {
+            guard writers == 0 else { return false }
+            generation &+= 1
+            writers += 1
+            return true
+        }
+        guard admitted else { return nil }
+        onChange()
+        defer { end() }
+        return try work()
+    }
 }
 
 // ===== 登录后全量同步落盘：纯存储核 =====
@@ -1065,64 +1082,208 @@ enum BearyEntrySyncStore {
         var archiveIncomplete = false
     }
 
-    /// 检查日记文件完整性并就地修复（同步读盘，调用方须在后台队列调）：
-    /// 活盘整目录缺失先走 recoverIfNeeded 搬回 .bak；逐日核活盘文件，
-    /// 活盘缺失/损坏而 .bak 可读的，把 .bak 那日写回活盘（走 saveDay
-    /// 收口，回读校验与修订号都照常）；两边都坏的天数只计数、不动文件。
-    /// 最后对齐完整性标记：本地桶（-1）无同步轮次、全部日文件可读时
-    /// 按实际篇数补写标记；登录账号只在标记已存在且账号相符、全部
-    /// 日文件可读时重算计数（标记缺失不补写，见结果类型注）。
-    static func repairLocalArchive(accountId: Int) -> LocalArchiveRepairResult {
+    /// Repair evidence is deliberately stricter than the display loader:
+    /// read-only, no quarantine, no cache/backup normalization and no partial
+    /// success. Existing bytes that cannot be fully decoded are not absence.
+    enum RepairDayRead {
+        case missing
+        case complete([Entry], digest: Data)
+        case unknown
+    }
+
+    static func strictRepairDayRead(at url: URL) -> RepairDayRead {
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular else { return .unknown }
+            guard let bytes = try? Data(contentsOf: url) else { return .unknown }
+            guard let entries = BearyStoreSchema.decodeArrayForCompleteExport(
+                Entry.self, from: bytes, decoder: BearyJSON.decoder) else { return .unknown }
+            return .complete(entries, digest: Data(SHA256.hash(data: bytes)))
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // Only the stat can throw this branch; a subsequent read
+            // failure above is unknown rather than absence.
+            return .missing
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// This uses the canonical exact-byte physical writer, but creates only
+    /// a previously absent destination. A sibling staging inode is complete
+    /// before the no-replace hard link; a new primary is never overwritten.
+    /// No ordinary saveDay merge/quarantine or interim completion healing.
+    static func writeVerifiedMissingRepairDayFile(entries: [Entry], to url: URL,
+                                                  mayPublish: () -> Bool = { true }) -> DayWriteReceipt? {
+        guard mayPublish(), case .missing = strictRepairDayRead(at: url) else { return nil }
+        return writeVerifiedDayFile(entries: entries, to: url, write: { data, destination in
+            guard mayPublish() else { throw CocoaError(.fileWriteUnknown) }
+            let temporary = destination.deletingLastPathComponent()
+                .appendingPathComponent(".repair-\(UUID().uuidString).tmp")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try data.writeAtomically(to: temporary)
+            guard mayPublish() else { throw CocoaError(.fileWriteUnknown) }
+            try FileManager.default.linkItem(at: temporary, to: destination)
+        })
+    }
+
+    static func repairLocalArchive(accountId: Int, shouldContinue: () -> Bool,
+                                   mayPublish: () -> Bool) -> LocalArchiveRepairResult {
         var result = LocalArchiveRepairResult()
-        recoverIfNeeded(accountId: accountId)
-        guard let liveDir = accountDir(accountId: accountId) else {
+        // Missing directories can represent a fresh empty archive; all
+        // other enumeration failures are unknown, never a healthy empty set.
+        func repairDayKeys(_ directory: URL?) -> [String]? {
+            guard let directory else { return nil }
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+                guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
+                return names.filter { $0.hasSuffix(".json") }
+                    .map { $0.droppingJSONSuffix }
+                    .filter { isDayKey($0) }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
+        }
+        guard shouldContinue(),
+              let liveDir = accountDir(accountId: accountId),
+              let backup = backupDir(accountId: accountId),
+              let liveKeys = repairDayKeys(liveDir),
+              let backupKeys = repairDayKeys(backup) else {
             result.archiveIncomplete = true
             return result
         }
-        let backup = backupDir(accountId: accountId)
-        var keys = Set(dayKeys(in: liveDir))
-        if let backup = backup {
-            keys.formUnion(dayKeys(in: backup))
-        }
+        let keys = Set(liveKeys).union(backupKeys)
+        var backupReceipts: [String: Data] = [:]
+        // Preflight *all* days before the first write. A partially damaged
+        // live day might contain newer unique rows; never overwrite it with
+        // an old backup or allow another day's restore to heal its marker.
         for dayKey in keys.sorted() {
-            if loadDayFile(dayKey: dayKey, directory: liveDir) != nil { continue }
-            if let restored = loadDayFile(dayKey: dayKey, directory: backup),
-               saveDay(accountId: accountId, dayKey: dayKey, entries: restored) {
-                result.repairedEntryCount += restored.count
-            } else {
+            guard shouldContinue() else { result.archiveIncomplete = true; return result }
+            let name = dayKey + ".json"
+            switch strictRepairDayRead(at: liveDir.appendingPathComponent(name)) {
+            case .complete:
+                continue
+            case .unknown:
                 result.unrecoverableDayCount += 1
+            case .missing:
+                // A name just observed in liveKeys then vanished is a race,
+                // not authority to resurrect a backup.
+                guard !liveKeys.contains(dayKey),
+                      case .complete(_, let digest) = strictRepairDayRead(at: backup.appendingPathComponent(name)) else {
+                    result.unrecoverableDayCount += 1
+                    continue
+                }
+                backupReceipts[dayKey] = digest
             }
         }
-        // 标记对齐只在全部日文件可读时做：有坏日时总数算不准，
-        // 写了标记反而把坏盘认成完整（fail-closed，与 healLocalBucket 同口径）。
-        guard result.unrecoverableDayCount == 0 else { return result }
+        guard result.unrecoverableDayCount == 0, shouldContinue(),
+              let markerURL = completionMarkerURL(accountId: accountId) else {
+            result.archiveIncomplete = true
+            return result
+        }
+        // A malformed/unsupported marker is not a missing marker.
+        func markerEvidence(at url: URL) -> (marker: EntrySyncCompletion?, digest: Data?)? {
+            do {
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular else { return nil }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return (nil, nil)
+            } catch { return nil }
+            guard let bytes = try? Data(contentsOf: url),
+                  let marker = strictLocalCompletionMarker(from: bytes) else { return nil }
+            return (marker, Data(SHA256.hash(data: bytes)))
+        }
+        guard let originalMarker = markerEvidence(at: markerURL) else {
+            result.archiveIncomplete = true
+            return result
+        }
+        var expectedMinimum = originalMarker.marker?.entryCount ?? 0
+        if originalMarker.marker == nil {
+            // When the primary is absent, the backup's known nonempty
+            // marker remains evidence against declaring an empty archive.
+            guard let backupMarker = markerEvidence(at: backup.appendingPathComponent(completionMarkerName)) else {
+                result.archiveIncomplete = true
+                return result
+            }
+            expectedMinimum = backupMarker.marker?.entryCount ?? 0
+        }
+        // Restore only proved-missing primary files from the exact readable
+        // backup. Do not move the backup directory or write a partial marker.
+        for dayKey in backupReceipts.keys.sorted() {
+            guard shouldContinue(),
+                  let expected = backupReceipts[dayKey],
+                  case .complete(let restored, let actual) = strictRepairDayRead(at: backup.appendingPathComponent(dayKey + ".json")),
+                  actual == expected,
+                  case .missing = strictRepairDayRead(at: liveDir.appendingPathComponent(dayKey + ".json")),
+                  shouldContinue() else {
+                result.archiveIncomplete = true
+                return result
+            }
+            let saved = BearyPeoplePublicationFence.shared.withPublicationIfIdle { () -> Bool in
+                guard mayPublish(),
+                      writeVerifiedMissingRepairDayFile(entries: restored,
+                        to: liveDir.appendingPathComponent(dayKey + ".json"),
+                        mayPublish: mayPublish) != nil,
+                      mayPublish() else { return false }
+                bumpRevision(accountId: accountId)
+                return true
+            }
+            guard saved == true, shouldContinue() else {
+                result.archiveIncomplete = true
+                result.unrecoverableDayCount += 1
+                return result
+            }
+            result.repairedEntryCount += restored.count
+        }
+        guard shouldContinue(), let finalKeys = repairDayKeys(liveDir), Set(finalKeys) == keys else {
+            result.archiveIncomplete = true
+            return result
+        }
         var seenIds = Set<String>()
         var total = 0
-        for dayKey in dayKeys(in: liveDir) {
-            guard let entries = loadDayFile(dayKey: dayKey, directory: liveDir) else { return result }
+        for dayKey in finalKeys {
+            guard shouldContinue(),
+                  case .complete(let entries, _) = strictRepairDayRead(at: liveDir.appendingPathComponent(dayKey + ".json")) else {
+                result.archiveIncomplete = true
+                return result
+            }
             for entry in entries {
-                if let id = entry.id {
+                // Match loadAllEntries: only nonempty IDs identify the
+                // same diary. Empty and absent legacy IDs each count.
+                if let id = entry.id, !id.isEmpty {
                     if seenIds.contains(id) { continue }
                     seenIds.insert(id)
                 }
                 total += 1
             }
         }
-        let marker = loadCompletion(accountId: accountId)
-        if let marker = marker {
-            if marker.entryCount != total, writeCompletion(accountId: accountId, entryCount: total) {
-                result.markerHealed = true
-            }
-        } else {
-            // 本地桶无标记且有日文件：读侧恒 nil（日记在合集/记忆/搜索
-            // 全看不到），补写标记即恢复可读；真空（无日文件）不建标记，
-            // 与「从未写过」保持可区分。
-            if total > 0 || !keys.isEmpty {
-                result.markerHealed = writeCompletion(accountId: accountId, entryCount: total)
-            } else if !keys.isEmpty {
-                result.archiveIncomplete = true
-            }
+        // Never heal away evidence of missing data, or overwrite a marker
+        // that changed after the repair started.
+        guard shouldContinue(), total >= expectedMinimum,
+              let currentMarker = markerEvidence(at: markerURL),
+              currentMarker.digest == originalMarker.digest else {
+            result.archiveIncomplete = true
+            return result
         }
+        if originalMarker.marker?.entryCount != total
+            && (originalMarker.marker != nil || total > 0 || !keys.isEmpty) {
+            let written = BearyPeoplePublicationFence.shared.withPublicationIfIdle { () -> Bool in
+                // Another publication may have completed after the outside
+                // check but before admission. Re-read the exact marker
+                // within the admitted phase before replacing it.
+                guard mayPublish(), let admittedMarker = markerEvidence(at: markerURL),
+                      admittedMarker.digest == originalMarker.digest,
+                      mayPublish() else { return false }
+                return writeCompletion(accountId: accountId, entryCount: total)
+            }
+            result.markerHealed = written == true && shouldContinue()
+                && loadStrictLocalCompletionMarker(accountId: accountId)?.entryCount == total
+            result.archiveIncomplete = !result.markerHealed
+        }
+        if !shouldContinue() { result.archiveIncomplete = true }
         return result
     }
 
