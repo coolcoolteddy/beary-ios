@@ -1,6 +1,7 @@
 import XCTest
 import UIKit
 import AVFoundation
+import SQLite3
 
 // ===== 第一阶段单测：路由解析 + 模型解码 + Scope =====
 // 注意：测试 target 不带宿主 App，直接把 BearyAPI.swift 与 BearyNavigator.swift 编进测试包，
@@ -3525,5 +3526,43 @@ final class BearyFeedbackExportAuthorityTests: XCTestCase {
         XCTAssertEqual(authority.pending, current)
         authority.reset()
         XCTAssertFalse(authority.consume(current, outlet: .diagnosticsShare, owner: owner, receipt: log))
+    }
+}
+
+// VFS behavior used by the search index's physical-connection check. Temporary
+// fictional databases only; no Beary diary archive or app data.
+final class BearySearchSQLiteInodeTests: XCTestCase {
+    func testMovedHandleAndNoFollowOnSystemSQLite() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("fixture.sqlite3")
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        XCTAssertEqual(sqlite3_open_v2(url.path, &handle, flags, nil), SQLITE_OK)
+        let connection = try XCTUnwrap(handle)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "CREATE TABLE fixture(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        func moved() -> Int32 {
+            var value: Int32 = -1
+            XCTAssertEqual(sqlite3_file_control(connection, "main", SQLITE_FCNTL_HAS_MOVED, &value), SQLITE_OK)
+            return value
+        }
+        XCTAssertEqual(moved(), 0)
+        XCTAssertEqual(sqlite3_exec(connection, "INSERT INTO fixture VALUES(1)", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(moved(), 0)
+        let old = folder.appendingPathComponent("old.sqlite3")
+        try FileManager.default.moveItem(at: url, to: old)
+        XCTAssertEqual(moved(), 1)
+        var replacement: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(url.path, &replacement, flags, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(replacement, "CREATE TABLE replacement(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_close(replacement), SQLITE_OK)
+        XCTAssertEqual(moved(), 1)
+        let link = folder.appendingPathComponent("link.sqlite3")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        var symlinkHandle: OpaquePointer?
+        XCTAssertNotEqual(sqlite3_open_v2(link.path, &symlinkHandle, flags, nil), SQLITE_OK)
+        if let symlinkHandle { sqlite3_close(symlinkHandle) }
     }
 }
