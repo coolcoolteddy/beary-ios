@@ -170,6 +170,17 @@ extension BearyDynamicType {
         scaledFont(for: UIFont.systemFont(ofSize: 20, weight: .semibold))
     }
 
+    /// 书页回顾的统计数字：使用原生衬线字，不改变全站统计 token。
+    static func reviewMetricFont(primary: Bool) -> UIFont {
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: primary ? 56 : 36, weight: .semibold)), textStyle: .title1)
+    }
+
+    /// 回访摘要的文章标题，独立于时间线卡片字号。
+    static func reviewExcerptTitleFont() -> UIFont {
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: 23, weight: .bold)), textStyle: .title2)
+    }
+
+
     /// 语义：底部 sheet 标题。定版值：18 semibold，scaled（2026-12-14 字阶整档升
     /// 17→18 并 token 化，原内联在 BearyNativeDesign.configureTitle）。
     /// 缩放走 .headline 文本样式曲线，与 pageTitleFont 相邻档不同字重。

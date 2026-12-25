@@ -342,13 +342,17 @@ final class BearyDiaryImportPreviewViewController: UIViewController {
             confirmButton.isEnabled = false
         }
         // 样例抽最早一篇：标题一行（无标题时取正文前 40 字）、日期一行。
-        let rawSampleTitle = !first.title.trimmed.isEmpty
-            ? first.title : String(first.content.prefix(40))
+        guard let sample = entries.first(where: { !$0.faceLocked && !$0.archived }) else {
+            BearyMotion.setHidden(true, on: sampleCard)
+            return
+        }
+        let rawSampleTitle = !sample.title.trimmed.isEmpty
+            ? sample.title : String(sample.content.prefix(40))
         sampleTitleLabel.text = rawSampleTitle
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
-        sampleDateLabel.text = Self.dateTimeString(ms: first.createdAtMs, tzName: first.tzName)
+        sampleDateLabel.text = Self.dateTimeString(ms: sample.createdAtMs, tzName: sample.tzName)
     }
 
     // 日期走 App 语言统一入口（不自建系统 locale 的 DateFormatter，

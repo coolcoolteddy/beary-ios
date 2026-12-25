@@ -58,7 +58,7 @@ extension Quote {
     /// 本地桶只装自己的日记，isMine 缺失按本人计（显式 false 尊重原值），
     /// 否则私密自引会被引用门判成他人未公开占位。
     init?(localEntry entry: Entry) {
-        guard entry.isContentVisible, let id = entry.id, !id.isEmpty else { return nil }
+        guard BearyQuoteSearchLogic.canPreview(entry), let id = entry.id else { return nil }
         self.init(
             id: id,
             content: entry.content,
@@ -222,6 +222,35 @@ struct Entry: Codable {
     /// 正文（2026-12-19 Li 定），暗格、占位、示例不计。
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
+
+    /// WatchConnectivity leaves this phone. Device-only is an explicit
+    /// privacy promise; localOrigin alone is not a propagation restriction.
+    var isWatchSummaryEligible: Bool { isContentExposable && isSyncable }
+
+    /// A duplicate live ID may retain an older, less protected copy. Unlike
+    /// the display archive, do not pick one ambiguous version for the Watch.
+    static func watchSummaryEntries(in primaryRows: [Entry], blockedIds: Set<String>) -> [Entry] {
+        let byId = Dictionary(grouping: primaryRows.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
+        return primaryRows.filter { entry in
+            guard let id = entry.id, !id.isEmpty, !blockedIds.contains(id),
+                  byId[id]?.count == 1 else { return false }
+            return entry.isWatchSummaryEligible
+        }.sorted { a, b in
+            if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
+            return (a.id ?? "") > (b.id ?? "")
+        }
+    }
+
+    /// Watch is an exposure surface, not the phone's aggregate statistics.
+    /// Even a count must use the same visible population as its snapshot.
+    static func watchWeekCount(in entries: [Entry], dayKeys: Set<String>) -> Int {
+        entries.filter { entry in
+            guard entry.isWatchSummaryEligible, entry.isCountable,
+                  let ms = entry.createdAt,
+                  let key = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { return false }
+            return dayKeys.contains(key)
+        }.count
+    }
     /// 系统搜索（Spotlight）可进（2026-12-20 D11，Li 定 opt-in）：
     /// 内容可露档（暗格、上锁、占位、示例全排除）之外，仅本机
     /// （deviceOnly/localOrigin）也永不进；进索引的也只写标题与
@@ -266,18 +295,13 @@ struct Entry: Codable {
     var localOrigin: Bool?
     /// 本地独有判定：只认显式 true；缺失／false 一律不算（fail-closed）。
     var isLocalOrigin: Bool { localOrigin == true }
-    /// 本地独有档（同步排除唯一入口，2026-12-20 收口第5项）：
-    /// 只留本机或本地独有任一成立。同步收尾保留、附件排除、
-    /// 本地权威判定都认这一档，不再各处手写两标记的或。
+    /// 本地保留档：只留本机或尚待确认的本地版本。
+    /// 同步收尾／本地权威判定使用此档，不是对端传播权限。
     var isLocalOnly: Bool { isDeviceOnly || isLocalOrigin }
     /// isLocalOnly 的旧名（同步收尾调用点在用），转调唯一入口。
     var isLocalOnlyEntry: Bool { isLocalOnly }
-    /// 传播档：服务端／墓碑传播只认非本地独有篇——只留本机与
-    /// 本地独有篇从未出境，删／恢复／彻底删除都不向外传播。
-    var shouldPropagate: Bool { !isLocalOnly }
-    /// 对端同步档（iCloud／LAN）：只挡只留本机，本地独有篇
-    /// 照常随对端同步（见 localOrigin 注释）。与 shouldPropagate
-    /// 是两档，混用即外泄或误删，调用点按腿选档。
+    /// 对端传播档（iCloud／LAN）：正文、回收站、附件和删除墓碑
+    /// 同一权限，只挡显式只留本机。localOrigin 不是从未外发的证据。
     var isSyncable: Bool { !isDeviceOnly }
     /// 只留本机 id 集合（收藏／评论／日记本指派等附属记录的
     /// 排除集）：构造口径一处，附属腿不再各写一份 filter。
@@ -455,4 +479,85 @@ struct VerifyResponse: BearyOKEnvelope {
     var isNew: Bool?
     var error: String?
     var message: String?
+}
+
+/// People faces are derived, never authorization to expose a diary.
+struct BearyFacePhotoRef: Codable, Hashable {
+    var entryId: String
+    var imageKey: String
+}
+
+struct BearyFaceGroup: Codable {
+    var id: String
+    var personId: String?
+    var photos: [BearyFacePhotoRef]
+    var featureData: Data?
+    var ignored: Bool
+    /// Exact source of the stored feature. Legacy groups without this
+    /// proof retain their photos/names but must not participate in matching.
+    var featureSource: BearyFacePhotoRef? = nil
+}
+
+enum BearyPeopleExposurePolicy {
+    /// Raw primary rows may contain duplicate IDs after a date move.
+    /// A tie is not proof of current visibility; omit that ambiguous ID.
+    static func visibleEntries(_ raw: [Entry], blockedIds: Set<String> = []) -> [Entry] {
+        let byId = Dictionary(grouping: raw.filter { $0.id?.isEmpty == false }, by: { $0.id ?? "" })
+        return byId.compactMap { id, rows -> Entry? in
+            guard !blockedIds.contains(id), let latest = rows.max(by: { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }),
+                  rows.filter({ ($0.updatedAt ?? 0) == (latest.updatedAt ?? 0) }).count == 1,
+                  latest.isContentExposable else { return nil }
+            return latest
+        }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    static func allowedRefs(entries: [Entry]) -> Set<BearyFacePhotoRef> {
+        Set(entries.filter { $0.isContentExposable && $0.id?.isEmpty == false }.flatMap { entry in
+            (entry.images ?? []).filter { !$0.isEmpty }.map {
+                BearyFacePhotoRef(entryId: entry.id ?? "", imageKey: $0)
+            }
+        })
+    }
+
+    static func hasAuthorizedFeatureSource(_ group: BearyFaceGroup, allowed: Set<BearyFacePhotoRef>) -> Bool {
+        guard group.featureData != nil, let source = group.featureSource else { return false }
+        return group.photos.contains(source) && allowed.contains(source)
+    }
+
+    static func canMatchFeature(_ group: BearyFaceGroup, allowed: Set<BearyFacePhotoRef>) -> Bool {
+        hasAuthorizedFeatureSource(group, allowed: allowed)
+            && !group.photos.isEmpty && group.photos.allSatisfy { allowed.contains($0) }
+    }
+
+    static func splitGroup(_ group: BearyFaceGroup, photo: BearyFacePhotoRef, id: String) -> BearyFaceGroup {
+        // Only the exact source may retain that feature after splitting.
+        let exact = group.featureSource == photo && group.featureData != nil
+        return BearyFaceGroup(id: id, personId: group.personId, photos: [photo],
+                              featureData: exact ? group.featureData : nil, ignored: group.ignored,
+                              featureSource: exact ? photo : nil)
+    }
+
+    /// Only whole, currently exposed groups for this person are mergeable.
+    /// A partially projected group may still show its allowed photos, but must
+    /// never make an otherwise impossible merge appear actionable.
+    static func mergeableGroups(_ raw: [BearyFaceGroup], personId: String,
+                                allowed: Set<BearyFacePhotoRef>) -> [BearyFaceGroup] {
+        raw.filter { $0.personId == personId && !$0.ignored
+            && !$0.photos.isEmpty && $0.photos.allSatisfy { allowed.contains($0) } }
+    }
+
+    static func visibleGroups(_ raw: [BearyFaceGroup], allowed: Set<BearyFacePhotoRef>) -> [BearyFaceGroup] {
+        raw.compactMap { group in
+            var current = group
+            current.photos = group.photos.filter { allowed.contains($0) }
+            guard !current.photos.isEmpty else { return nil }
+            // Old group feature provenance is not tracked. Never use a
+            // feature if any of its original references are unauthorized.
+            if current.photos.count != group.photos.count || !canMatchFeature(group, allowed: allowed) {
+                current.featureData = nil
+                current.featureSource = nil
+            }
+            return current
+        }
+    }
 }

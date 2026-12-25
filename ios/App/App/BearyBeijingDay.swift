@@ -172,6 +172,44 @@ enum BearyBeijingDay {
         return (y, m, d)
     }
 
+    /// Fresh formatters share the native date locale/Chinese-format rule.
+    /// The caller owns the formatter (background snapshots must not use the
+    /// main-thread display cache).
+    static func localizedFormatter(locale: Locale, template: String, zhFormat: String,
+                                   timeZone: TimeZone? = nil) -> DateFormatter {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        if let timeZone { formatter.timeZone = timeZone }
+        if locale.languageCode == "zh" {
+            formatter.dateFormat = zhFormat
+        } else {
+            formatter.setLocalizedDateFormatFromTemplate(template)
+        }
+        return formatter
+    }
+
+    /// Convert a date to the same calendar day key used by diary grouping.
+    static func dayKey(for date: Date, calendar: Calendar) -> String? {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = parts.year, let month = parts.month, let day = parts.day else { return nil }
+        return dayKey(year: year, month: month, day: day)
+    }
+
+    /// Seven viewing-calendar dates, with a locale-defined first weekday.
+    /// Calendar day addition (not fixed seconds) handles DST and year rollover.
+    static func weekDayKeys(containing date: Date, calendar: Calendar, firstWeekday: Int) -> Set<String> {
+        let today = calendar.startOfDay(for: date)
+        let first = (1...7).contains(firstWeekday) ? firstWeekday : 2
+        let offset = (calendar.component(.weekday, from: today) - first + 7) % 7
+        guard let start = calendar.date(byAdding: .day, value: -offset, to: today) else { return [] }
+        let days = (0..<7).compactMap { day in
+            calendar.date(byAdding: .day, value: day, to: start)
+                .flatMap { dayKey(for: $0, calendar: calendar) }
+        }
+        guard days.count == 7 else { return [] }
+        return Set(days)
+    }
+
     /// 每周首日按 locale 取（#2092 日期本地化同口径）：时区仍是北京
     /// （GMT+8），只换每周首日；周一起始的 mondayOf 不动。
     /// 异常值回落周一（2）。

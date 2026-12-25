@@ -402,6 +402,115 @@ extension Data {
     }
 }
 
+/// One verified temporary resource stream. A PhotoKit callback can deliver
+/// bytes before returning its request ID; a cancellation requested early is
+/// replayed once on registration. Native write/close errors never produce data.
+final class BearyResourceWriteSink {
+    enum Outcome {
+        case data(Data)
+        case readFailed
+        case oversize
+    }
+    private enum Failure: Equatable { case write, limit }
+    private let lock = NSLock()
+    private let url: URL
+    private let handle: FileHandle
+    private let maxBytes: Int?
+    private let writeChunk: (FileHandle, Data) throws -> Void
+    private let closeHandle: (FileHandle) throws -> Void
+    private var byteCount = 0
+    private var failure: Failure?
+    private var finished = false
+    private var cancel: (() -> Void)?
+    private var cancellationDelivered = false
+
+    init?(url: URL, maxBytes: Int?,
+          writeChunk: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) },
+          closeHandle: @escaping (FileHandle) throws -> Void = { try $0.close() }) {
+        guard !FileManager.default.fileExists(atPath: url.path),
+              FileManager.default.createFile(atPath: url.path, contents: nil) else { return nil }
+        guard let handle = try? FileHandle(forWritingTo: url) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        self.url = url
+        self.handle = handle
+        self.maxBytes = maxBytes
+        self.writeChunk = writeChunk
+        self.closeHandle = closeHandle
+    }
+
+    deinit {
+        if !finished {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    /// The handler runs outside the lock: PhotoKit may deliver its
+    /// cancellation completion immediately and reenter finish.
+    func setCancellation(_ action: @escaping () -> Void) {
+        lock.lock()
+        guard !finished, !cancellationDelivered else { lock.unlock(); return }
+        if failure != nil {
+            cancellationDelivered = true
+            lock.unlock()
+            action()
+        } else {
+            cancel = action
+            lock.unlock()
+        }
+    }
+
+    func append(_ chunk: Data) {
+        lock.lock()
+        guard !finished, failure == nil else { lock.unlock(); return }
+        let (next, overflow) = byteCount.addingReportingOverflow(chunk.count)
+        if overflow || maxBytes.map({ next > $0 }) == true {
+            failure = .limit
+        } else {
+            do {
+                try writeChunk(handle, chunk)
+                byteCount = next
+            } catch {
+                failure = .write
+            }
+        }
+        var cancelNow: (() -> Void)?
+        if failure != nil, let action = cancel, !cancellationDelivered {
+            cancellationDelivered = true
+            cancel = nil
+            cancelNow = action
+        }
+        lock.unlock()
+        cancelNow?()
+    }
+
+    /// Completion settles once after all in-flight writes drain. A short
+    /// write, failed close, empty data, or resource error cannot be success.
+    func finish(resourceSucceeded: Bool) -> Outcome? {
+        lock.lock()
+        guard !finished else { lock.unlock(); return nil }
+        finished = true
+        let failed = failure
+        let expectedBytes = byteCount
+        cancel = nil
+        lock.unlock()
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try closeHandle(handle)
+        } catch {
+            try? handle.close()
+            return failed == .limit ? .oversize : .readFailed
+        }
+        if failed == .limit { return .oversize }
+        guard failed == nil, resourceSucceeded, expectedBytes > 0,
+              FileManager.default.fileSize(at: url) == Int64(expectedBytes),
+              let data = try? Data(contentsOf: url), data.count == expectedBytes else { return .readFailed }
+        return .data(data)
+    }
+}
+
 extension FileManager {
     /// 文件字节数唯一入口：此前 20 处各写 attributesOfItem
     /// 取 [.size] 再转 NSNumber/Int。取不到（文件不存在/无权限）
@@ -638,6 +747,12 @@ extension String {
             .trimmed
         guard !t.isEmpty, t.count <= 20 else { return nil }
         return t
+    }
+
+    /// 仅日记卡片、详情与搜索结果的标签标题；净名仍用于查询及存储。
+    /// 先沿用归一入口，确保旧导入的前导井号不会重复展示。
+    var diaryTagDisplayTitle: String? {
+        normalizedTag.map { "#" + $0 }
     }
 }
 

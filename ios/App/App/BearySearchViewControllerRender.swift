@@ -41,6 +41,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：成功渲染时错误 wrap 必藏（它与 stateWrap 分属两个 arranged subview）。
         errorStateWrap.isHidden = true
         // 结果出现时最近搜索区隐藏（只属于初始态）。
@@ -146,6 +147,7 @@ extension BearySearchViewController {
                entryRowContentSignatures[entryId] == entryRowContentSignature(entry: entry) {
                 // 审计三轮 06：内容未变才复用旧行；签名变了（正文/首图/状态变了）
                 // 走下面的 makeEntryRow 重建该行，旧行随 keep 集摘除。
+                BearyBatchOperations.invalidateRowPresentation(row)
                 reusedEntryIds.insert(entryId)
                 mineRows.append(row)
                 mineRowIds.append(entryId)
@@ -261,6 +263,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：成功渲染时错误 wrap 必藏（与 renderResults 同口径）。
         errorStateWrap.isHidden = true
         recentWrap.isHidden = true
@@ -277,7 +280,7 @@ extension BearySearchViewController {
             // 本地 FTS 命中的本人日记（含已公开篇）同样收；
             // 缺失字段（nil）不进私密组；已过期篇不进。
             guard isMineSearchEntry(entry) else { continue }
-            guard let entryId = entry.id, rowEntryIds.contains(entryId) == false else { continue }
+            guard let entryId = entry.id, entryRowById[entryId] == nil else { continue }
             if let row = makeEntryRow(entry: entry, query: query) {
                 mineRows.append(row)
                 newEntryIds.append(entryId)

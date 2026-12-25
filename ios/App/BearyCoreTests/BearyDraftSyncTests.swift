@@ -1,11 +1,41 @@
 import XCTest
 import Foundation
+import CloudKit
 
 // 草稿同步 v1 单测：只测纯函数（payload 编解码、合并）与 applySyncedDrafts 落盘；
 // 不发网络（BearyAPI 不进断言）。落盘用测试专用账号 987654，只读写测试运行器
 // 自己沙箱的 Application Support，用完即删（见 BearyCoreTests.swift 节首说明）。
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
+
+    func testSongPlaybackActionAndLateTerminalRequests() {
+        let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
+                          previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)
+        let b = BearySong(id: "b", title: "B", artist: "Example", artworkURL: nil,
+                          previewURL: "https://example.invalid/preview-b", appleMusicURL: nil)
+        let external = BearySong(id: "c", title: "C", artist: "Example", artworkURL: nil,
+                                 previewURL: nil, appleMusicURL: "https://example.invalid/external")
+        let unavailable = BearySong(id: "d", title: "D", artist: "Example", artworkURL: nil,
+                                    previewURL: nil, appleMusicURL: nil)
+        var state = BearySongPlaybackState()
+        XCTAssertEqual(state.action(for: a), .play)
+        XCTAssertEqual(state.action(for: external), .openExternal)
+        XCTAssertEqual(state.action(for: unavailable), .unavailable)
+        let first = state.begin(songID: a.id)
+        XCTAssertEqual(state.action(for: a), .pause)
+        XCTAssertEqual(state.action(for: b), .play)
+        XCTAssertEqual(state.action(for: external), .openExternal)
+        let second = state.begin(songID: b.id)
+        XCTAssertFalse(state.finish(first))
+        XCTAssertEqual(state.action(for: b), .pause)
+        let third = state.begin(songID: a.id)
+        XCTAssertFalse(state.finish(first)) // same song, but an older request
+        XCTAssertFalse(state.finish(second))
+        XCTAssertEqual(state.action(for: a), .pause)
+        XCTAssertTrue(state.finish(third)) // either current end, failure, or stop
+        XCTAssertFalse(state.finish(third))
+        XCTAssertEqual(state.action(for: a), .play)
+    }
 
     func testEditorDocumentGenerationRejectsLateWorkEvenWhenReopeningSameDraft() {
         var identity = BearyDraftDocumentIdentity()
@@ -270,28 +300,65 @@ final class BearyDraftSyncTests: XCTestCase {
 
     // MARK: - 落盘应用
 
+    private func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String]) -> Bool {
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: testAccountId) else { return false }
+        return BearyDraftStore.applySyncedDrafts(upserts: upserts, deletedIds: deletedIds, forAccount: testAccountId, expectedVersion: snapshot.version)
+    }
+
     func testApplySyncedDraftsRoundTrip() {
         if let url = BearyDraftStore.fileURL(for: testAccountId) {
             try? FileManager.default.removeItem(at: url)
         }
         let d1 = makeDraft(id: "draft-store-1", content: "first draft", updatedAt: 1000)
         let d2 = makeDraft(id: "draft-store-2", content: "second draft", updatedAt: 2000)
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1, d2], deletedIds: [], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [d1, d2], deletedIds: []))
         var all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertEqual(all.count, 2)
 
         var d1Edited = d1
         d1Edited.content = "first draft edited"
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [d1Edited], deletedIds: ["draft-store-2"], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [d1Edited], deletedIds: ["draft-store-2"]))
         all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertEqual(all.count, 1)
         XCTAssertEqual(all[0].draftId, "draft-store-1")
         XCTAssertEqual(all[0].content, "first draft edited")
 
         // 清理：删空后文件应消失，不留空数组文件。
-        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: ["draft-store-1"], forAccount: testAccountId))
+        XCTAssertTrue(applySyncedDrafts(upserts: [], deletedIds: ["draft-store-1"]))
         all = BearyDraftStore.loadAll(forAccount: testAccountId)
         XCTAssertTrue(all.isEmpty)
+    }
+
+    func testStaleSyncCommitCannotRestoreDeletedDraft() throws {
+        let draft = makeDraft(id: "cas-deleted", content: "synthetic", updatedAt: 1000)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        let stale = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: testAccountId))
+        var remote = draft
+        remote.content = "remote stale decision"
+        remote.updatedAt = 2000
+        let outcome = BearyDraftSync.merge(records: [makeRecord(for: remote)], localDrafts: stale.drafts)
+        XCTAssertEqual(outcome.upserts.count, 1)
+        XCTAssertTrue(applySyncedDrafts(upserts: [], deletedIds: [draft.draftId]))
+        XCTAssertFalse(BearyDraftStore.applySyncedDrafts(
+            upserts: outcome.upserts, deletedIds: outcome.deletedIds,
+            forAccount: testAccountId, expectedVersion: stale.version))
+        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: testAccountId).isEmpty)
+    }
+
+    func testStaleSyncTombstoneCannotEraseNewerLocalEdit() throws {
+        let draft = makeDraft(id: "cas-edited", content: "original", updatedAt: 1000)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        let stale = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: testAccountId))
+        var edited = draft
+        edited.content = "new local text"
+        edited.updatedAt = 3000
+        XCTAssertTrue(BearyDraftStore.saveAll([edited], forAccount: testAccountId))
+        XCTAssertFalse(BearyDraftStore.applySyncedDrafts(
+            upserts: [], deletedIds: [draft.draftId],
+            forAccount: testAccountId, expectedVersion: stale.version))
+        XCTAssertEqual(BearyDraftStore.loadAll(forAccount: testAccountId).first?.content, edited.content)
     }
 
     // MARK: - 游客草稿并入（并集＋冲突副本）
@@ -482,6 +549,154 @@ final class BearyDraftSyncTests: XCTestCase {
             [hash, liveHash, voiceHash])
     }
 
+    func testCommittedReceiptRejectsMissingTrashedNewerAndChangedDraft() throws {
+        var draft = makeDraft(id: "receipt", content: "body", updatedAt: 100)
+        var primary = Entry()
+        primary.id = "entry"
+        primary.content = "body"
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let fingerprint = try XCTUnwrap(draft.publicationFingerprint)
+        let receipt = BearyPublishReceipt(entryId: "entry", clientReq: draft.clientReq, accountId: 1,
+                                          draftFingerprint: fingerprint, expectedEntry: primary)
+        func canRetry(_ current: Entry?, account: Int = 1, trashed: Bool = false, purged: Bool = false) -> Bool {
+            receipt.permitsSidecarRetry(accountId: account, clientReq: draft.clientReq,
+                draftFingerprint: draft.publicationFingerprint, current: current, resolvedId: "entry",
+                trashed: trashed, purged: purged)
+        }
+        XCTAssertTrue(canRetry(primary))
+        XCTAssertFalse(canRetry(nil))
+        XCTAssertFalse(canRetry(primary, trashed: true))
+        XCTAssertFalse(canRetry(primary, purged: true))
+        XCTAssertFalse(canRetry(primary, account: 2))
+        var newer = primary
+        newer.content = "manual edit"
+        newer.updatedAt = 2000
+        XCTAssertFalse(canRetry(newer))
+        newer = primary
+        newer.faceLocked = 1
+        XCTAssertFalse(canRetry(newer))
+        draft.updatedAt = 300
+        draft.lastPublishFailure = "retry"
+        XCTAssertTrue(canRetry(primary))
+        draft.content = "new recovery text"
+        XCTAssertFalse(canRetry(primary))
+    }
+
+    func testLocalPublicationIntentPrecedesPrimaryAndCannotReplayAfterKill() throws {
+        let draft = makeDraft(id: "local-intent", content: "synthetic draft", updatedAt: 100)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        var primary = Entry()
+        primary.id = draft.clientReq
+        primary.content = draft.content
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let receipt = BearyPublishReceipt(entryId: draft.clientReq, clientReq: draft.clientReq,
+            accountId: testAccountId, draftFingerprint: draft.publicationFingerprint, expectedEntry: primary)
+        XCTAssertTrue(receipt.permitsInitialLocalWrite(accountId: testAccountId, clientReq: draft.clientReq,
+            draftFingerprint: draft.publicationFingerprint, entry: primary, existingRemainderIsClear: true))
+        var wrotePrimary = false
+        XCTAssertTrue(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: {
+                // Read actual bytes during the primary callback: a kill after
+                // this point has enough durable proof for receipt-only recovery.
+                // The callback already holds the store lock; do not reenter
+                // the complete-export API, which acquires the same lock.
+                guard let url = BearyDraftStore.fileURL(for: self.testAccountId, createDirectory: false),
+                      let data = try? Data(contentsOf: url),
+                      let persisted = BearyStoreSchema.decodeArrayForCompleteExport(
+                        BearyDraft.self, from: data, decoder: JSONDecoder()) else {
+                    XCTFail("durable intent missing")
+                    return false
+                }
+                XCTAssertEqual(persisted.first?.committedReceipt, receipt)
+                wrotePrimary = true
+                return true
+            }))
+        XCTAssertTrue(wrotePrimary)
+        let restored = try XCTUnwrap(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.committedReceipt)
+        func canRetry(_ current: Entry?, trashed: Bool = false, purged: Bool = false) -> Bool {
+            restored.permitsSidecarRetry(accountId: testAccountId, clientReq: draft.clientReq,
+                draftFingerprint: draft.publicationFingerprint, current: current, resolvedId: draft.clientReq,
+                trashed: trashed, purged: purged)
+        }
+        XCTAssertTrue(canRetry(primary))
+        XCTAssertFalse(canRetry(nil))
+        XCTAssertFalse(canRetry(primary, trashed: true))
+        XCTAssertFalse(canRetry(primary, purged: true))
+        var edited = primary
+        edited.content = "changed primary"
+        XCTAssertFalse(canRetry(edited))
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: restored,
+            forAccount: testAccountId, writePrimary: { XCTFail("must not replay primary"); return true }))
+    }
+
+    func testLocalPublicationIntentMissingOrUncertainPrimaryFailsClosed() throws {
+        let draft = makeDraft(id: "intent-before-write", content: "preserved", updatedAt: 100)
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        defer { _ = BearyDraftStore.saveAll([], forAccount: testAccountId) }
+        var primary = Entry()
+        primary.id = draft.clientReq
+        primary.content = draft.content
+        primary.createdAt = 1000
+        primary.updatedAt = 1000
+        let receipt = BearyPublishReceipt(entryId: draft.clientReq, clientReq: draft.clientReq,
+            accountId: testAccountId, draftFingerprint: draft.publicationFingerprint, expectedEntry: primary)
+        XCTAssertFalse(receipt.permitsInitialLocalWrite(accountId: testAccountId, clientReq: draft.clientReq,
+            draftFingerprint: draft.publicationFingerprint, entry: primary, existingRemainderIsClear: false))
+        var edited = draft
+        edited.content = "new draft"
+        XCTAssertTrue(BearyDraftStore.saveAll([edited], forAccount: testAccountId))
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { XCTFail("changed draft"); return true }))
+        XCTAssertTrue(BearyDraftStore.saveAll([draft], forAccount: testAccountId))
+        // Simulate failure after the receipt is durable but before the primary write.
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { false }))
+        let recovered = try XCTUnwrap(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first)
+        XCTAssertEqual(recovered.content, draft.content)
+        XCTAssertEqual(recovered.committedReceipt, receipt)
+        XCTAssertFalse(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: testAccountId, writePrimary: { XCTFail("uncertain publication"); return true }))
+    }
+
+    func testLegacyQuoteNeverRelayedOrIncludedInDraftMedia() throws {
+        let ownHash = String(repeating: "a", count: 64)
+        let sourceHash = String(repeating: "b", count: 64)
+        var draft = makeDraft(id: "d1", content: "my draft", updatedAt: 100)
+        draft.quoteId = "source"
+        draft.quoteContent = "secret source"
+        draft.quoteAuthorName = "secret author"
+        draft.quoteImages = [sourceHash, ownHash]
+        draft.images = [BearyDraftImageItem(localFile: nil, serverKey: ownHash, state: .uploaded)]
+        let record = try XCTUnwrap(BearyDraftSync.record(for: draft))
+        XCTAssertFalse(record.payload.contains("secret source"))
+        XCTAssertFalse(record.payload.contains(sourceHash))
+        XCTAssertEqual(BearyDraftSync.mediaHashes(for: draft), [ownHash])
+        XCTAssertEqual(BearyDraftSync.draft(from: record)?.quoteId, "source")
+        XCTAssertNil(BearyDraftSync.draft(from: record)?.quoteContent)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(record.payload.utf8)) as? [String: Any])
+        object["quote_content"] = "secret source"
+        object["quote_author_name"] = "secret author"
+        object["quote_images"] = [sourceHash, ownHash]
+        object["media_hashes"] = [sourceHash, ownHash]
+        object["future_field"] = "keep this"
+        var legacy = record
+        legacy.payload = String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy.payload), [ownHash])
+        XCTAssertNil(BearyDraftSync.draft(from: legacy)?.quoteContent)
+        let relay = try XCTUnwrap(BearyDraftSync.mergedSet(local: [], remote: [legacy]).first)
+        XCTAssertEqual(relay.content, "my draft")
+        XCTAssertEqual(relay.updatedAt, legacy.updatedAt)
+        XCTAssertFalse(relay.payload.contains("secret source"))
+        XCTAssertFalse(relay.payload.contains(sourceHash))
+        XCTAssertTrue(relay.payload.contains("keep this"))
+        XCTAssertEqual(BearyDraftSync.draft(from: relay)?.quoteId, "source")
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: relay.payload), [ownHash])
+        XCTAssertEqual(BearyDraftSync.referenceOnlyRecord(relay), relay)
+    }
+
     // R3 10 B-M01：远端 voice 无转录（旧版设备推的）时，
     // 同录音本地转录文本补回；state 归一 done，inserted
     // 保留远端值；远端已有文本时按整篇 LWW 不拼接。
@@ -567,5 +782,149 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertFalse(draft.hasContent)
         draft.weatherAutoFilled = false
         XCTAssertTrue(draft.hasContent)
+    }
+}
+
+final class BearyDraftAssetPushPlanTests: XCTestCase {
+    private func record(_ content: String, version: Int64 = 55, deleted: Int = 0) -> BearyDraftSyncRecord {
+        BearyDraftSyncRecord(draftId: "fixture", title: nil, content: content,
+            payload: "{}", updatedAt: version, deleted: deleted)
+    }
+
+    func testSameVersionRemoteTombstoneCannotBeOverwrittenByAssets() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("active"),
+            remote: record("", deleted: 1), localHashes: ["a"], remoteHashes: [],
+            mirrorHashes: []), .skip)
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("", deleted: 1),
+            remote: record("active"), localHashes: [], remoteHashes: ["a"],
+            mirrorHashes: []), .replace)
+    }
+
+    func testEqualVersionDifferentDocumentRepairsOnlyMutuallyReferencedMissingHashes() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("local"),
+            remote: record("remote"), localHashes: ["local", "both", "existing", "both"],
+            remoteHashes: ["remote", "both", "existing"], mirrorHashes: ["existing"]),
+            .repairAssets(["both"]))
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("local"),
+            remote: record("remote"), localHashes: ["local"],
+            remoteHashes: ["remote"], mirrorHashes: []), .skip)
+    }
+
+    func testVersionsRemainAuthoritative() {
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("older", version: 54),
+            remote: record("newer"), localHashes: ["a"], remoteHashes: ["a"],
+            mirrorHashes: []), .skip)
+        XCTAssertEqual(BearyDraftAssetPushPlan.decide(local: record("newer", version: 56),
+            remote: record("", deleted: 1), localHashes: ["a"], remoteHashes: [],
+            mirrorHashes: []), .replace)
+    }
+}
+
+
+final class BearyDraftRepairBoundaryTests: XCTestCase {
+    func testLegacyCloudReferencesWithoutManifestDoNotBroadenExplicitEmptyOrLAN() throws {
+        let photo = String(repeating: "a", count: 64)
+        let live = String(repeating: "b", count: 64)
+        let unrelated = String(repeating: "c", count: 64)
+        let draft = BearyDraft(
+            draftId: "synthetic", content: "test",
+            images: [BearyDraftImageItem(localFile: nil, serverKey: photo, state: .uploaded, liveVideoKey: live)],
+            clientReq: "test", updatedAt: 1,
+            weather: nil, recipientId: nil, recipientName: nil, recipientAvatar: nil,
+            quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil, quoteCreatedAt: nil,
+            quoteContent: nil, quoteImages: [unrelated], quoteIsPublic: nil, quoteDeleted: false)
+        let payload = try XCTUnwrap(BearyDraftSync.payloadJSON(for: draft))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        object.removeValue(forKey: "media_hashes")
+        object["quote_images"] = [unrelated]
+        object["future_key"] = ["unchanged": true]
+        func json() throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        }
+        let legacy = try json()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy), [])
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: legacy, cloudLegacyReferences: true), [photo, live])
+        object["media_hashes"] = [String]()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [])
+        object["media_hashes"] = NSNull()
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [])
+        object["media_hashes"] = [unrelated, live]
+        XCTAssertEqual(BearyDraftSync.mediaHashes(inPayload: try json(), cloudLegacyReferences: true), [live])
+    }
+
+    func testExpiredAssetURLNeverUsedAndMissingOldBytesDefersWholeRepair() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let oldData = Data("old bytes".utf8)
+        let newData = Data("new bytes".utf8)
+        let old = BearyCrypto.sha256Hex(oldData), new = BearyCrypto.sha256Hex(newData)
+        let expired = folder.appendingPathComponent("expired")
+        try oldData.write(to: expired)
+        let archived = CKAsset(fileURL: expired)
+        try FileManager.default.removeItem(at: expired)
+        let oldLocal = folder.appendingPathComponent(old)
+        let newLocal = folder.appendingPathComponent(new)
+        try oldData.write(to: oldLocal)
+        try newData.write(to: newLocal)
+        let candidates = [old: oldLocal, new: newLocal]
+        func verified(_ hash: String) -> URL? {
+            guard let file = candidates[hash],
+                  BearyCloudKitSync.isVerifiedDraftRepairFile(file, hash: hash) else { return nil }
+            return file
+        }
+        let plan = try XCTUnwrap(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [old, new], verifiedURL: verified))
+        XCTAssertEqual(plan.map { $0.0 }, [old, new])
+        XCTAssertEqual(plan.map { $0.1 }, [oldLocal, newLocal])
+        XCTAssertNotEqual(plan[0].1, archived.fileURL)
+        try Data("corrupt".utf8).write(to: oldLocal)
+        XCTAssertNil(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [old, new], verifiedURL: verified))
+        XCTAssertNil(BearyDraftAssetReattachment.build(
+            existing: [old], requested: [new], remoteOwned: [new], verifiedURL: verified))
+    }
+
+    func testOldAcknowledgementNeverOwnsReplacementPendingOrRefetchedMirror() {
+        final class Fixture {}
+        let sent = Fixture(), replacement = Fixture(), oldMirror = Fixture(), refetched = Fixture()
+        XCTAssertTrue(BearyDraftSendOwnership.sameIdentity(current: sent, sent: sent))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: replacement, sent: sent))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: refetched, sent: oldMirror))
+        XCTAssertTrue(BearyDraftSendOwnership.sameIdentity(current: nil as Fixture?, sent: nil))
+        XCTAssertFalse(BearyDraftSendOwnership.sameIdentity(current: refetched, sent: nil))
+    }
+}
+
+
+final class BearyDraftSendCycleTests: XCTestCase {
+    func testOldEngineCannotFinishOrOwnNewCycleAfterReset() {
+        final class EngineFixture {}
+        let oldEngine = EngineFixture(), newEngine = EngineFixture()
+        // Old event passed an outer check before reset.
+        let old = BearyDraftSendCycle(engine: oldEngine)
+        var current = BearyDraftSendCycle(engine: newEngine)
+        let newToken = current.token
+        XCTAssertFalse(current.finish(engine: oldEngine))
+        XCTAssertEqual(current.depth, 1)
+        XCTAssertFalse(current.permits(engine: oldEngine, token: old.token))
+        XCTAssertFalse(current.permits(engine: newEngine, token: old.token))
+        XCTAssertTrue(current.permits(engine: newEngine, token: newToken))
+        XCTAssertTrue(current.finish(engine: newEngine))
+    }
+
+    func testOverlappingUnidentifiedSDKCyclesFailClosedUntilBothFinish() {
+        final class EngineFixture {}
+        let engine = EngineFixture()
+        var cycle = BearyDraftSendCycle(engine: engine)
+        XCTAssertTrue(cycle.permits(engine: engine, token: cycle.token))
+        cycle.overlap()
+        XCTAssertFalse(cycle.permits(engine: engine, token: cycle.token))
+        XCTAssertFalse(cycle.finish(engine: engine))
+        XCTAssertFalse(cycle.permits(engine: engine, token: cycle.token))
+        XCTAssertTrue(cycle.finish(engine: engine))
+        let next = BearyDraftSendCycle(engine: engine)
+        XCTAssertNotEqual(next.token, cycle.token)
+        XCTAssertTrue(next.permits(engine: engine, token: next.token))
     }
 }

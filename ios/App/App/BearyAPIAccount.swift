@@ -4,6 +4,98 @@ import UIKit
 
 // O-2 拆分：账户与会话（验证码／登录／Apple 登录）（自 BearyAPI.swift 纯搬移，零行为变化）
 
+/// In-memory identity of one authoritative /me flight; never persisted
+/// or logged. A raw cookie change matters before the account ID changes.
+struct BearyMeRequestScope: Equatable {
+    let token: String?
+    let epoch: Int
+    let generation: Int
+    let sequence: Int
+    let usesScreenshotSeed: Bool
+
+    func matches(token: String?, epoch: Int, generation: Int, sequence: Int,
+                 usesScreenshotSeed: Bool) -> Bool {
+        self.token == token && self.epoch == epoch && self.generation == generation
+            && self.sequence == sequence && self.usesScreenshotSeed == usesScreenshotSeed
+    }
+
+    /// Only an isolated response can prove the request credential's owner.
+    /// Screenshot seed may resolve local UI but never a real credential.
+    func confirmedCredential(for accountId: Int?) -> BearyMeConfirmedCredential? {
+        guard !usesScreenshotSeed, let token, !token.isEmpty, let accountId, accountId > 0 else { return nil }
+        return BearyMeConfirmedCredential(accountId: accountId, token: token)
+    }
+
+    var canResolveAuthenticatedUser: Bool { token?.isEmpty == false || usesScreenshotSeed }
+}
+
+struct BearyMeConfirmedCredential: Equatable {
+    let accountId: Int
+    let token: String
+
+    func matches(accountId: Int?, token: String?) -> Bool {
+        self.accountId == accountId && self.token == token
+    }
+}
+
+struct BearyMeCredentialObservation {
+    private(set) var token: String?
+
+    mutating func update(_ next: String?) -> Bool {
+        guard token != next else { return false }
+        token = next
+        return true
+    }
+
+    /// A real 401 can arrive just as the original cookie disappears. It
+    /// expires the preserved local owner, never a nonnil replacement token.
+    static func shouldExpireLostSession(previousToken: String?, nextToken: String?,
+                                        requestAccountId: Int?, localAccountId: Int?,
+                                        triggerStillCurrent: Bool, unauthorized: Bool) -> Bool {
+        previousToken?.isEmpty == false && nextToken == nil
+            && requestAccountId != nil && requestAccountId == localAccountId
+            && triggerStillCurrent && unauthorized
+    }
+
+    static func shouldAdvanceEpochOnExpiry(wasExpired: Bool, authorityAlreadyInvalidated: Bool) -> Bool {
+        !wasExpired && !authorityAlreadyInvalidated
+    }
+}
+
+
+/// Main-thread registry. Taking an old scope cannot consume a replacement
+/// flight's waiters. The generic payload permits direct synthetic XCTest.
+struct BearyMeFlightRegistry<Value> {
+    struct Flight {
+        let scope: BearyMeRequestScope
+        let previousUserId: Int?
+        let expiresAtMs: Double?
+        var waiters: [Value]
+    }
+
+    private(set) var active: Flight?
+
+    mutating func append(_ waiter: Value?, matching scope: BearyMeRequestScope) -> Bool {
+        guard var flight = active, flight.scope == scope else { return false }
+        if let waiter { flight.waiters.append(waiter) }
+        active = flight
+        return true
+    }
+
+    @discardableResult
+    mutating func replace(with next: Flight?) -> [Value] {
+        let retired = active?.waiters ?? []
+        active = next
+        return retired
+    }
+
+    mutating func take(matching scope: BearyMeRequestScope) -> Flight? {
+        guard let flight = active, flight.scope == scope else { return nil }
+        active = nil
+        return flight
+    }
+}
+
 extension BearyAPI {
 
     // MARK: - 账户与会话
@@ -17,6 +109,24 @@ extension BearyAPI {
             guard let self = self else { return }
             self.handleMeResponse(data: data, status: status, error: error, completion: completion)
         }
+    }
+
+    /// Authoritative refresh uses the original isolated credential. Only
+    /// the existing offline screenshot seed may resolve a synthetic user,
+    /// directly from memory and never through the shared-cookie transport.
+    func fetchMeForAuthority(_ scope: BearyMeRequestScope,
+                             completion: @escaping (Result<MeUser?, APIError>) -> Void) {
+        if scope.usesScreenshotSeed {
+            guard BearyDevPreviewState.networkSimulation == .offline,
+                  let json = BearyDevPreviewState.screenshotSeedMeJSON,
+                  let data = json.data(using: .utf8) else {
+                completion(.failure(.cancelled))
+                return
+            }
+            handleMeResponse(data: data, status: 200, error: nil, completion: completion)
+            return
+        }
+        fetchMeWithToken(scope.token ?? "", completion: completion)
     }
 
     /// TF 早期支持认领：取 AppTransaction 的 JWS 交服务端验签，

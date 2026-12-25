@@ -61,6 +61,8 @@ extension BearyDraftStore {
         // 入队时拍下诊断快照；队列内只认这份快照仍是最新诊断，防别路读取改写标志后误删。
         let diagnosisAtEnqueue = lastLoadError
         ioQueue.async {
+            writeLock.lock()
+            defer { writeLock.unlock() }
             var ok = false
             if let err = diagnosisAtEnqueue,
                case let .corruptStore(_, errAccountId, errFileURL, errFingerprint, errGeneration) = err,

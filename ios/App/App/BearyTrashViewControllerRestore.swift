@@ -61,7 +61,7 @@ extension BearyTrashViewController {
         if trashValue.isFaceLocked { entry.faceLocked = 1 }
         entry.updatedAt = Date.nowMs
         let entryToSave = entry
-        let propagate = trashValue.shouldPropagate
+        let propagate = trashValue.isSyncable
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
             let ok = BearyTombstonePropagation.writeRestore(accountId: accountId, entry: entryToSave)
             if ok {
@@ -233,9 +233,9 @@ extension BearyTrashViewController {
             // 不取消——彻底删除后更要删干净。落盘失败行不摘、
             // toast 失败（finishPurge 的 failure 分支）。
             let purgeAccountId = requestAccountId ?? SessionManager.localAccountId
-            let propagatePurge = trashValue.shouldPropagate
+            let propagatePurge = trashValue.isSyncable
             BearyEntrySync.shared.runDiaryDiskWrite(accountId: purgeAccountId) {
-                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, entryId: identifier, localOnly: !propagatePurge)
+                let ok = BearyTombstonePropagation.writePurge(accountId: purgeAccountId, item: trashValue)
                 DispatchQueue.main.async {
                     if ok {
                         BearyTombstonePropagation.notePurged(entryId: identifier, accountId: purgeAccountId, propagate: propagatePurge)
@@ -425,12 +425,9 @@ extension BearyTrashViewController {
             var succeeded: [TrashItem] = []
             var failedCount = 0
             for item in realItems {
-                // 逐篇按标记定性：只留本机／本地独有篇墓碑
-                // local-only 永不外发（此前整批默认 syncable，
-                // 一键清空把只留本机篇墓碑发进同步集，严重1）。
+                // 逐篇统一按回收站记录定性，只有只留本机墓碑不外发。
                 if BearyTombstonePropagation.writePurge(
-                    accountId: accountId, entryId: item.id,
-                    localOnly: item.isDeviceOnly || item.isLocalOrigin) {
+                    accountId: accountId, item: item) {
                     succeeded.append(item)
                 } else {
                     failedCount += 1
@@ -460,7 +457,7 @@ extension BearyTrashViewController {
                 BearyLocalNotifications.shared.refreshAll(force: true)
                 // 传播只触发一轮：墓碑已逐篇落盘，各路推阶段从墓碑
                 // 导出待删，失败下轮重试（单篇 notePurged 同口径）。
-                if succeeded.contains(where: { $0.shouldPropagate }) {
+                if succeeded.contains(where: { $0.isSyncable }) {
                     BearyTombstonePropagation.propagatePending(accountId: accountId)
                 }
                 if failedCount > 0 {

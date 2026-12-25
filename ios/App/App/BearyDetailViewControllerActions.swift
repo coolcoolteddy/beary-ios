@@ -71,7 +71,8 @@ extension BearyDetailViewController {
                 onDelete: { [weak self] in
                     guard let self = self else { return }
                     self.onDelete?(self.entry)
-                }
+                },
+                bookmarkOwner: bookmarkEntryOwner
             ))
         }
         // 2026-11-17 底部弹窗取消行去掉：关闭走抓手下滑／点外收起，不再垫底放“取消”。

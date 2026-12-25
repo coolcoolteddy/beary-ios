@@ -217,7 +217,7 @@ extension BearyTrashViewController {
                                         + (item.entrySnapshot?.images ?? []))
                             }
                             if result.purged.contains(where: {
-                                !$0.isDeviceOnly && !$0.isLocalOrigin
+                                $0.isSyncable
                             }) {
                                 BearyTombstonePropagation
                                     .propagatePending(accountId: uid)

@@ -129,7 +129,7 @@ extension BearyDiaryCardCell {
         if let quoteIdValue = quoteId, BearyDiaryLock.isEntryLocked(id: quoteIdValue) {
             quoteTapGoneOrLocked = true
             BearyQuoteExpandState.forget(key: expandKey)
-            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
+            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
             quoteView.isHidden = false
             return
         }
@@ -148,7 +148,7 @@ extension BearyDiaryCardCell {
             // A2：锁定／未公开占位为终态，忘掉该键的展开态。
             BearyQuoteExpandState.forget(key: expandKey)
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quotePublishedAt, locked: locked, visibility: quoteVisibility)
-            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: authorHandle, sourceDateMs: createdAt, sourceTimeZone: quoteTimeZone)
+            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteView.isHidden = false
             return
         case .full:
@@ -507,7 +507,7 @@ extension BearyDiaryCardCell {
             BearyQuoteExpandState.forget(key: profileExpandKey)
             if quoteValue.isEffectivelyPublic == false {
                 let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quoteValue.publishedAt, locked: quoteValue.locked == true, visibility: quoteValue.visibility)
-                quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quoteValue.authorHandle, sourceDateMs: quoteValue.createdAt, sourceTimeZone: quoteValue.diaryTimeZone)
+                quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             } else {
                 quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
             }
@@ -522,7 +522,7 @@ extension BearyDiaryCardCell {
             // A2：此占位为终态，忘掉该键的展开态。
             BearyQuoteExpandState.forget(key: profileExpandKey)
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quoteValue.publishedAt, locked: false, visibility: quoteValue.visibility)
-            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quoteValue.authorHandle, sourceDateMs: quoteValue.createdAt, sourceTimeZone: quoteValue.diaryTimeZone)
+            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteView.isHidden = false
             return
         }

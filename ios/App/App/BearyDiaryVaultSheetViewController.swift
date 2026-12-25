@@ -99,6 +99,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         // 从没删过远端副本、无 pending 记录）与落盘后崩溃的窗口。
         if entry.isDeviceOnly, let entryId = entry.id {
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+            if let stored = BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: entry),
+               stored.isDeviceOnly, BearyDeviceOnlyConverter.hasPendingServerMedia(stored) {
+                BearyDeviceOnlyMediaBackfill.mark(entryId: entryId, accountId: accountId)
+            }
             purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: false)
             BearyDeviceOnlyMediaBackfill.retryPending(accountId: accountId, force: true)
         }
@@ -349,19 +353,21 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
         guard !archiveBusy else { return }
         archiveBusy = true
         refreshActionRows()
+        let previous = entry
         entry.archived = target ? 1 : 0
         entry.archivedAt = target ? Date.nowMs : nil
         entry.updatedAt = Date.nowMs
-        persistLocally { [weak self] in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.archiveBusy = false
-                self.refreshActionRows()
-                BearyEntrySync.shared.kickForCurrentUser(force: true)
+        persistLocally { [weak self] success in
+            guard let self else { return }
+            guard success else {
+                self.privacyWriteFailed(previous: previous)
+                return
             }
+            self.archiveBusy = false
+            self.onChanged?(self.entry)
+            self.refreshActionRows()
+            BearyEntrySync.shared.kickForCurrentUser(force: true)
         }
-        onChanged?(entry)
-        refreshActionRows()
         // 本地先行（批2 D）：暗格只落本地桶 + kick 同步路对账，
         // 不再镜像 archive/unarchive 到 Beary 服务器。
     }
@@ -389,35 +395,44 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("vault.device_only.off.confirm", comment: ""), style: .default, handler: { [weak self] in
                     guard let self = self else { return }
+                    guard !self.deviceOnlyBusy else { return }
+                    let previous = self.entry
+                    self.deviceOnlyBusy = true
+                    self.refreshActionRows()
                     self.entry.deviceOnly = false
                     self.entry.updatedAt = Date.nowMs
                     // 关闭即取消待删并重新同步：旧 pending 不能把重新上传的
                     // 副本删掉，bump updatedAt 让各路重新推这篇。
                     let entryId = self.entry.id
                     let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-                    if let entryId = entryId {
-                        BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
-                        BearyDeviceOnlyMediaBackfill.cancel(entryId: entryId, accountId: accountId)
-                    }
-                    self.persistLocally {
+                    self.persistLocally { success in
+                        guard success else {
+                            self.privacyWriteFailed(previous: previous)
+                            return
+                        }
+                        self.deviceOnlyBusy = false
+                        if let entryId = entryId {
+                            BearyDeviceOnlyRemotePurge.cancel(entryId: entryId, accountId: accountId)
+                            BearyDeviceOnlyMediaBackfill.cancel(entryId: entryId, accountId: accountId)
+                        }
                         // 只留本机期间日记本指派被拦着没推、水位可能已越过
                         // 它：落盘后（真实态已非只留本机）有关联记录就同值
                         // 重记一笔新时间戳，恢复同步后指派能推上去；落盘前
                         // 重记会被 BookSync 的只留本机过滤再次拦下。
                         if let entryId = entryId {
-                            let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
-                            if bookState.assignmentUpdatedAt[entryId] != nil {
-                                BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookState.assignments[entryId])
+                            BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                                let bookState = BearyDiaryBookStore.loadState(accountId: accountId)
+                                if bookState.assignmentUpdatedAt[entryId] != nil {
+                                    BearyDiaryBookStore.assign(accountId: accountId, entryId: entryId, bookId: bookState.assignments[entryId])
+                                }
                             }
                         }
-                        DispatchQueue.main.async {
-                            BearyEntrySync.shared.kickForCurrentUser(force: true)
-                        }
+                        self.onChanged?(self.entry)
+                        self.refreshWarningVisibility()
+                        self.refreshActionRows()
+                        BearyEntrySync.shared.kickForCurrentUser(force: true)
+                        completion?()
                     }
-                    self.onChanged?(self.entry)
-                    self.refreshWarningVisibility()
-                    self.refreshActionRows()
-                    completion?()
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel, handler: nil)
             ]
@@ -439,55 +454,88 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
             return
         }
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let previous = entry
         entry.deviceOnly = true
         entry.updatedAt = Date.nowMs
-        BearyDeviceOnlyMediaBackfill.mark(entryId: entryId, accountId: accountId)
-        persistLocally()
-        onChanged?(entry)
-        refreshWarningVisibility()
+        persistLocally { [weak self] success in
+            guard let self else { return }
+            guard success else {
+                self.privacyWriteFailed(previous: previous)
+                return
+            }
+            BearyDeviceOnlyMediaBackfill.mark(entryId: entryId, accountId: accountId)
+            // Record the existing cleanup intent now; the read-back/media gate
+            // defers all remote work until conversion is complete.
+            self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: false)
+            self.onChanged?(self.entry)
+            self.refreshWarningVisibility()
+            self.convertCommittedMedia(entryId: entryId, accountId: accountId, completion: completion)
+        }
+    }
+
+    private func convertCommittedMedia(entryId: String, accountId: Int, completion: (() -> Void)?) {
         let snapshot = entry
         BearyDeviceOnlyConverter.convert(entry: snapshot) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard case .success(let outcome) = result else { return }
+                guard let self = self,
+                      (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId else { return }
+                guard case .success(let outcome) = result else {
+                    self.deviceOnlyBusy = false
+                    self.refreshActionRows()
+                    BearyDeviceOnlyMediaBackfill.recordFailure(entryId: entryId, accountId: accountId)
+                    return
+                }
+                let previous = self.entry
                 BearyDeviceOnlyConverter.applyReplacements(outcome.replacements, to: &self.entry)
                 self.entry.deviceOnly = true
                 self.entry.updatedAt = Date.nowMs
                 if !BearyDeviceOnlyConverter.hasPendingServerMedia(self.entry) {
-                    BearyDeviceOnlyMediaBackfill.clear(entryId: entryId, accountId: accountId)
-                    self.finishDeviceOnlyOn(convertedEntry: self.entry, completion: completion)
+                    self.finishDeviceOnlyOn(convertedEntry: self.entry, previous: previous, completion: {
+                        self.deleteCommittedMedia(keys: outcome.keysToDelete, entryId: entryId, accountId: accountId)
+                        completion?()
+                    })
                 } else {
                     // 部分没补上：已补项哈希引用照常落盘，标记不回滚，
                     // 待补状态记失败次数＋退避，轻提示联网后自动补完。
                     BearyDeviceOnlyMediaBackfill.recordFailure(entryId: entryId, accountId: accountId)
-                    self.persistLocally { [weak self] in
-                        guard let self = self else { return }
-                        self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
-                    }
-                    self.onChanged?(self.entry)
-                    self.refreshWarningVisibility()
-                    self.deviceOnlyBusy = false
-                    self.refreshActionRows()
-                    self.showToast(message: NSLocalizedString("vault.device_only.media_pending", comment: ""))
-                    completion?()
-                }
-                // 已补项的服务端媒体副本可删；待补项的 key 不在
-                // keysToDelete 里，副本留着供重试下载。游客无服务端
-                // 副本可删，deleteImages 必 401，只弹误导 toast，跳过。
-                if !outcome.keysToDelete.isEmpty && SessionManager.shared.isLoggedIn {
-                    BearyAPI.shared.deleteImages(keys: outcome.keysToDelete, entryId: entryId) { [weak self] deleteResult in
-                        DispatchQueue.main.async {
-                            guard let self = self else { return }
-                            var skipped = false
-                            if case .success(let resp) = deleteResult, let skippedKeys = resp.skipped, !skippedKeys.isEmpty {
-                                skipped = true
-                            } else if case .failure = deleteResult {
-                                skipped = true
-                            }
-                            if skipped {
-                                self.showToast(message: NSLocalizedString("vault.device_only.delete_skipped", comment: ""))
-                            }
+                    self.persistLocally { [weak self] success in
+                        guard let self else { return }
+                        guard success else {
+                            self.privacyWriteFailed(previous: previous)
+                            return
                         }
+                        self.deleteCommittedMedia(keys: outcome.keysToDelete, entryId: entryId, accountId: accountId)
+                        // The remaining server media is still needed; do not
+                        // dispatch full replica deletion from a partial conversion.
+                        self.onChanged?(self.entry)
+                        self.refreshWarningVisibility()
+                        self.deviceOnlyBusy = false
+                        self.refreshActionRows()
+                        self.showToast(message: NSLocalizedString("vault.device_only.media_pending", comment: ""))
+                        completion?()
+                    }
+                }
+            }
+        }
+    }
+
+    private func deleteCommittedMedia(keys: [String], entryId: String, accountId: Int) {
+        guard !keys.isEmpty, SessionManager.shared.isLoggedIn,
+              SessionManager.shared.currentUser?.id == accountId else { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard BearyEntrySync.accountMatchesCurrentUser(accountId),
+                  BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready else { return }
+            BearyAPI.shared.deleteImages(keys: keys, entryId: entryId) { [weak self] deleteResult in
+                DispatchQueue.main.async {
+                guard let self else { return }
+                var skipped = false
+                if case .success(let resp) = deleteResult, let skippedKeys = resp.skipped, !skippedKeys.isEmpty {
+                    skipped = true
+                } else if case .failure = deleteResult {
+                    skipped = true
+                }
+                    if skipped {
+                        self.showToast(message: NSLocalizedString("vault.device_only.delete_skipped", comment: ""))
                     }
                 }
             }
@@ -495,20 +543,26 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
     }
 
     /// 打开只留本机收尾（转换成功或无服务端媒体时）：设标记、落盘、通知容器。
-    private func finishDeviceOnlyOn(convertedEntry: Entry, completion: (() -> Void)? = nil) {
+    private func finishDeviceOnlyOn(convertedEntry: Entry, previous: Entry? = nil, completion: (() -> Void)? = nil) {
+        let rollback = previous ?? entry
         entry = convertedEntry
         entry.deviceOnly = true
         entry.updatedAt = Date.nowMs
-        persistLocally { [weak self] in
-            guard let self = self, let entryId = self.entry.id else { return }
-            let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        persistLocally { [weak self] success in
+            guard let self, let entryId = self.entry.id else { return }
+            guard success else {
+                self.privacyWriteFailed(previous: rollback)
+                return
+            }
+            BearyDeviceOnlyMediaBackfill.clear(entryId: entryId, accountId: accountId)
             self.purgeRemoteCopies(entryId: entryId, accountId: accountId, toastOnFailure: true)
+            self.onChanged?(self.entry)
+            self.refreshWarningVisibility()
+            self.deviceOnlyBusy = false
+            self.refreshActionRows()
+            completion?()
         }
-        onChanged?(entry)
-        refreshWarningVisibility()
-        deviceOnlyBusy = false
-        refreshActionRows()
-        completion?()
     }
 
     /// 删各已生效同步路上的已有副本；删不掉的路记 pending、页内
@@ -557,10 +611,10 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
 
     /// 本地落盘：按当前账号（未登录走本地 -1 桶）写日文件；与编辑保存
     /// 的 upsertEdited 不同——后者有登录态守卫，游客写盘会被丢掉。
-    private func persistLocally(completion: (() -> Void)? = nil) {
+    private func persistLocally(completion: @escaping (Bool) -> Void) {
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let entryToSave = entry
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: {
             // MCP 止血同类：篇只在服务端库、本地无副本时，落盘
             // 副本打 localOrigin＋基线，同步清理保留、暗格列表
             // 读得到；本地已有副本不改标记（正常同步篇不误标）。
@@ -577,15 +631,30 @@ final class BearyDiaryVaultSheetViewController: UIViewController {
                         BearyEntrySyncStore.contentFingerprint(entryToSave)
                 }
             }
-            _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
+            guard BearyEntrySyncStore.commitPrivacyEntry(accountId: accountId, proposal: entryToSave) else {
+                return false
+            }
             // 隐私变更即时重算小组件快照（落盘后重算，读到的已是新态）：
             // 移入暗格的今天篇摘要不得残留在主屏／锁屏。
             BearyWidgetSnapshotWriter.refresh()
             // 隐私 a：暗格变更即重排本地通知——刚进暗格的往年篇不得再
             // 触发那年今日通知（排程后状态变化靠此处撤除）。
             BearyLocalNotifications.shared.refreshAll(force: true)
-            completion?()
-        }
+            return true
+        }, completion: { result in
+            DispatchQueue.main.async {
+                completion(result == true && (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId)
+            }
+        })
+    }
+
+    private func privacyWriteFailed(previous: Entry) {
+        entry = previous
+        archiveBusy = false
+        deviceOnlyBusy = false
+        refreshWarningVisibility()
+        refreshActionRows()
+        showToast(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
     }
 
     private func showToast(message: String) {
@@ -1024,14 +1093,23 @@ enum BearyDeviceOnlyMediaBackfill {
             inFlight.remove(flightKey)
             lock.unlock()
         }
-        guard let stored = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
-            .first(where: { $0.id == entryId }), stored.isDeviceOnly else {
-            // 篇已删或已关闭只留本机：待补状态作废，不再下载。
+        guard BearyEntrySync.accountMatchesCurrentUser(accountId) else { return }
+        let status = BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId)
+        if status == .ordinary {
             clear(entryId: entryId, accountId: accountId)
             return
         }
-        guard BearyDeviceOnlyConverter.hasPendingServerMedia(stored) else {
+        if status == .ready {
+            BearyDeviceOnlyRemotePurge.purge(
+                entryId: entryId, accountId: accountId, includeServer: SessionManager.shared.isLoggedIn)
             clear(entryId: entryId, accountId: accountId)
+            return
+        }
+        guard let stored = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
+            .first(where: { $0.id == entryId }), stored.isDeviceOnly,
+              BearyDeviceOnlyConverter.hasPendingServerMedia(stored) else {
+            // Missing/corrupt local bytes or unavailable account are not success.
+            recordFailure(entryId: entryId, accountId: accountId)
             return
         }
         var outcome: BearyDeviceOnlyConverter.Outcome?
@@ -1047,26 +1125,29 @@ enum BearyDeviceOnlyMediaBackfill {
         }
         var appliedKeys: [String] = []
         var stillPending = true
-        var wrote = false
-        let writeSem = DispatchSemaphore(value: 0)
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-            defer { writeSem.signal() }
+        let wrote = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
             guard var fresh = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])?
-                .first(where: { $0.id == entryId }), fresh.isDeviceOnly else {
-                stillPending = false
-                return
-            }
+                .first(where: { $0.id == entryId }), fresh.isDeviceOnly else { return false }
             appliedKeys = BearyDeviceOnlyConverter.applyReplacements(outcome.replacements, to: &fresh)
             stillPending = BearyDeviceOnlyConverter.hasPendingServerMedia(fresh)
             if !appliedKeys.isEmpty {
                 fresh.updatedAt = Date.nowMs
-                wrote = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: fresh)
+                return BearyEntrySyncStore.commitPrivacyEntry(accountId: accountId, proposal: fresh)
             }
+            return false
         }
-        _ = writeSem.wait(timeout: .now() + 60)
-        if !stillPending {
+        // An uncommitted or cancelled write cannot clear pending or remove media.
+        guard wrote else {
+            recordFailure(entryId: entryId, accountId: accountId)
+            return
+        }
+        let ready = BearyEntrySync.accountMatchesCurrentUser(accountId)
+            && BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+        if !stillPending && ready {
+            BearyDeviceOnlyRemotePurge.purge(
+                entryId: entryId, accountId: accountId, includeServer: SessionManager.shared.isLoggedIn)
             clear(entryId: entryId, accountId: accountId)
-        } else if appliedKeys.isEmpty || !wrote {
+        } else if !stillPending || appliedKeys.isEmpty || !wrote {
             // 一项没补上或落盘失败：记失败退避。部分补上且落盘
             // 成功的不算失败，下一次触发继续补剩下的。
             recordFailure(entryId: entryId, accountId: accountId)
@@ -1075,7 +1156,7 @@ enum BearyDeviceOnlyMediaBackfill {
         }
         // 已实际换掉引用的旧 key 删服务端副本（字节已在本机）；
         // 只删当前登录账号自己的，游客／切账号不误删。
-        if !appliedKeys.isEmpty, SessionManager.shared.isLoggedIn,
+        if ready, !appliedKeys.isEmpty, SessionManager.shared.isLoggedIn,
            SessionManager.shared.currentUser?.id == accountId {
             BearyAPI.shared.deleteImages(keys: appliedKeys, entryId: entryId) { _ in }
         }

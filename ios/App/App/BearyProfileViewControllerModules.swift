@@ -4,6 +4,38 @@ import MapKit
 // O-2 拆分：模块卡搭建／语料／渲染／重试（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
 extension BearyProfileViewController {
+    private func bookmarkMetaRow(label: UILabel, marker: BearyBookmarkMarkerView) -> UIView {
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [label, spacer, marker])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.sm
+        return row
+    }
+
+    func refreshReviewBookmarkMarkers(_ projection: BearyBookmarkProjection) {
+        bookmarkPresentationProjection = projection
+        if thisDayMainEntry == nil { thisDayBookmarkMarker.clearBinding() }
+        else { thisDayBookmarkMarker.refresh(projection) }
+        thisDayBookmarkMarker.updateAccessibilityValue(on: thisDayContentStack)
+        if currentWalkEntry == nil { randomBookmarkMarker.clearBinding() }
+        else { randomBookmarkMarker.refresh(projection) }
+        randomBookmarkMarker.updateAccessibilityValue(on: randomContentStack)
+    }
+
+    func bindReviewBookmarkMarker(_ marker: BearyBookmarkMarkerView, entryId: String?,
+                                  sourceOwner: BearyBookmarkProjection.Owner?, row: UIView) {
+        if let sourceOwner, let projection = bookmarkPresentationProjection,
+           projection.owner == sourceOwner,
+           sourceOwner == BearyBookmarkStore.currentOwner() {
+            marker.bind(entryId: entryId, projection: projection)
+        } else {
+            marker.clearBinding()
+        }
+        marker.updateAccessibilityValue(on: row)
+    }
+
 
 
     /// 头像加载（含失败回退）：起手先藏重试图标 + 藏首字母（与旧行为一致，
@@ -43,8 +75,13 @@ extension BearyProfileViewController {
         ])
         statsRow.axis = .horizontal
         statsRow.distribution = .fillEqually
+        statsRow.alignment = .bottom
         statsRow.spacing = BearySpace.md
+        statsGridRowTop = statsRow
+        statsCard.useQuietTitle()
+        updateStatsGridLayout()
         statsCard.contentStack.addArrangedSubview(statsRow)
+        statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: statsRow)
         heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
         // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
@@ -56,7 +93,7 @@ extension BearyProfileViewController {
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
-        thisDayContentStack.addArrangedSubview(thisDayMetaLabel)
+        thisDayContentStack.addArrangedSubview(bookmarkMetaRow(label: thisDayMetaLabel, marker: thisDayBookmarkMarker))
         thisDayContentStack.addArrangedSubview(thisDayTitleLabel)
         thisDayContentStack.addArrangedSubview(thisDayBodyLabel)
         // 整卡点按（含标题/内边距）：按钮与标签横滚区由 delegate 放行不触发。
@@ -91,7 +128,7 @@ extension BearyProfileViewController {
         ])
 
         // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
-        randomContentStack.addArrangedSubview(randomMetaLabel)
+        randomContentStack.addArrangedSubview(bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker))
         randomContentStack.addArrangedSubview(randomTitleLabel)
         randomContentStack.addArrangedSubview(randomBodyLabel)
         let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
@@ -123,30 +160,19 @@ extension BearyProfileViewController {
         randomCard.contentStack.addArrangedSubview(randomContentStack)
         randomCard.contentStack.addArrangedSubview(randomPhotosRow)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
-        randomCard.contentStack.addArrangedSubview(randomShuffleButton)
+        randomCard.setHeaderAction(randomShuffleButton)
         NSLayoutConstraint.activate([
             randomShuffleButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
+            randomShuffleButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
-        // —— 年度回顾入口：累计行 + 四张照片，
-        // 整区点按进年报（标题箭头即入口提示，不再单独放按钮行）。
+        // 年度回顾入口只展示篇数，不重复照片模块；详情页不变。
         yearCard.contentStack.addArrangedSubview(yearSummaryLabel)
-        let yearPhotosRow = UIStackView(arrangedSubviews: yearPhotoViews)
-        yearPhotosRow.axis = .horizontal
-        yearPhotosRow.distribution = .fill
-        yearPhotosRow.spacing = BearySpace.sm
-        // 每图恒四分之一宽：不足四张时不被 fillEqually 拉成大方块。
-        for photoView in yearPhotoViews {
-            photoView.widthAnchor.constraint(equalTo: yearPhotosRow.widthAnchor, multiplier: 0.25, constant: -6).bearyPriority998().isActive = true
-            photoView.heightAnchor.constraint(equalTo: photoView.widthAnchor).bearyPriority998().isActive = true
-        }
-        yearCard.contentStack.addArrangedSubview(yearPhotosRow)
         yearCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(yearReviewTapped)))
         yearCard.isAccessibilityElement = true
         yearCard.accessibilityTraits = .button
         yearCard.accessibilityActivateHandler = { [weak self] in
-            self?.yearReviewTapped()
-            return true
+            self?.openYearReview() ?? false
         }
 
         modulesStack.addArrangedSubview(statsCard)
@@ -208,14 +234,13 @@ extension BearyProfileViewController {
     /// 不参与单列切换。本函数只改两行 stack 的 axis / distribution。
     /// 字号档变化时由 traitCollectionDidChange 复核（见该函数内调用）。
     func updateStatsGridLayout() {
-        guard let top = statsGridRowTop, let bottom = statsGridRowBottom else { return }
-        let singleColumn = traitCollection.preferredContentSizeCategory >= .accessibilityMedium
-        for row in [top, bottom] {
-            row.axis = singleColumn ? .vertical : .horizontal
-            // 纵向时不用 fillEqually：各格按内容定高，字大换行不被等高裁掉。
-            row.distribution = singleColumn ? .fill : .fillEqually
-        }
-        // 单列时竖线无意义（格子上下排布），隐藏；横线仍隔开上下两组。
+        guard let top = statsGridRowTop else { return }
+        let singleColumn = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        top.axis = singleColumn ? .vertical : .horizontal
+        top.alignment = singleColumn ? .fill : .bottom
+        top.distribution = singleColumn ? .fill : .fillEqually
+        styleReviewMetrics()
+
     }
 
     /// r17-C7：北京时间日期串（yyyy-MM-dd）——快照存它，跨日失效凭它比对。
@@ -280,6 +305,7 @@ extension BearyProfileViewController {
     /// 非云路线不完整 → 只本地部分态，不打服务器；
     /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
     func loadLocalModulesCorpus(generation: Int, profileId: Int) {
+        let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
             let local = completeEntries
@@ -290,6 +316,11 @@ extension BearyProfileViewController {
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
                       profileId == strongSelf.modulesProfileId else { return }
+                // Bind only the accepted local read, not whichever identity happens to render it.
+                strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId
+                    && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
+                strongSelf.yearReviewLocalOwner = bookmarkSourceOwner.accountId == profileId
+                    && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
                 if strongSelf.isGuestProfile {
@@ -333,6 +364,8 @@ extension BearyProfileViewController {
                     strongSelf.renderModules()
                     return
                 }
+                // Mixed legacy server corpus has no single current local source proof.
+                strongSelf.reviewBookmarkCorpusOwner = nil
                 // 云路线本地不完整：旧口径服务端分页补齐；本地
                 // 先到先部分态画本地语料，服务端到齐后并集全量。
                 strongSelf.mergeModulesCorpus()
@@ -367,8 +400,12 @@ extension BearyProfileViewController {
         }
     }
 
-    func loadModulesPage(before: Int?, beforeId: String?, accumulated: [Entry], seenIds: Set<String>, generation: Int) {
+    func loadModulesPage(before: Int?, beforeId: String?, accumulated: [Entry], seenIds: Set<String>, generation: Int,
+                         sourceOwner: BearyBookmarkProjection.Owner? = nil, yearOwnerProofValid: Bool = true) {
         guard let profileId = modulesProfileId, generation == modulesGeneration else { return }
+        let requestOwner = sourceOwner ?? BearyBookmarkStore.currentOwner()
+        let ownerProofValid = yearOwnerProofValid && requestOwner == BearyBookmarkStore.currentOwner()
+            && requestOwner.accountId == profileId
         BearyAPI.shared.fetchEntries(scope: .author(profileId), limit: 50, before: before, beforeId: beforeId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self,
@@ -390,6 +427,8 @@ extension BearyProfileViewController {
                     if fresh.count < 50 {
                         // 末页（不足 50 即无更多）：语料到齐才渲染，半截不画。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
                         strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = true
@@ -401,13 +440,15 @@ extension BearyProfileViewController {
                         // r17-C7：确认到尾才覆盖快照（失败/部分语料分支不调）。
                         strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
                     } else if let last = fresh.last, let lastCreatedAt = last.createdAt, let lastId = last.id {
-                        strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation)
+                        strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation, sourceOwner: requestOwner, yearOwnerProofValid: ownerProofValid && requestOwner == BearyBookmarkStore.currentOwner())
                     } else {
                         // 新一轮 06：末页游标缺失——不再静默标“已完整”：已加载
                         // 的页只是“部分语料”，置部分态、渲染已有卡＋重试行明示
                         // 未完整（文案沿用 #923「只加载了部分日记，请重试」），
                         // 不冒充全量聚合；游标缺失本身仍是服务端异常形态。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
                         strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = false
@@ -428,6 +469,8 @@ extension BearyProfileViewController {
                     strongSelf.modulesCorpusPartial = false
                     if !accumulated.isEmpty {
                         strongSelf.modulesServerCorpus = accumulated
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(accumulated)
                     }
                     // 失败也并本地源：离线时本地语料照常画（重试行明示失败）。
@@ -487,9 +530,10 @@ extension BearyProfileViewController {
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
-                    for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+                    for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
+                    renderYearFromSnapshot()
                 }
             } else {
                 showingCachedStats = false
@@ -520,9 +564,10 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+            for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                 BearyMotion.setHidden(true, on: card)
             }
+            renderYearFromSnapshot()
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
             // 容器落终值不淡入，加载行淡入为唯一一层（防嵌套相乘）。

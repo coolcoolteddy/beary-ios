@@ -134,6 +134,9 @@ extension Notification.Name {
     /// 同步关或同步状态未变时手表／小组件也靠它刷新，不等同步广播。
     /// userInfo: ["accountId": Int]
     static let bearyLocalEntriesDidChange = Notification.Name("bearyLocalEntriesDidChange")
+    /// Privacy projections must be invalidated even when only the trash
+    /// bucket or delete/purge authority changes.
+    static let bearyPeoplePrivacySourcesDidChange = Notification.Name("bearyPeoplePrivacySourcesDidChange")
 }
 
 /// 日记／回收站之外的七条腿：各自在自己的单例／文件里跑数据面，

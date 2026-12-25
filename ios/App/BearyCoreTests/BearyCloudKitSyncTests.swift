@@ -49,6 +49,107 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - Construction + availability (no CloudKit calls)
 
+    func testStoppedTransportNeverRebuildsEngineAfterReenable() {
+        let old = BearyCloudKitSync(accountId: accountId)
+        old.stop()
+        BearyCloudKitSync.isEnabled = false
+        BearyCloudKitSync.isEnabled = true
+        XCTAssertFalse(old.isLifecycleActive)
+        XCTAssertTrue(BearyCloudKitSync(accountId: accountId).isLifecycleActive)
+        let done = expectation(description: "revoked engine rejected before CloudKit access")
+        old.syncTemplates([]) { result in
+            if case .success = result { XCTFail("revoked transport accepted") }
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testRealDraftCallbackDropsRevokedLifetimeAndNewEpochStillCommits() throws {
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let drafts = BearyDraftSync.shared
+        drafts.noteLoggedOut()
+        let old = StubICloudTransport(entries: [])
+        let fresh = StubICloudTransport(entries: [])
+        let oldId = UUID().uuidString
+        let freshId = UUID().uuidString
+        defer {
+            drafts.noteLoggedOut()
+            if let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) {
+                _ = BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [oldId, freshId],
+                    forAccount: accountId, expectedVersion: snapshot.version)
+            }
+        }
+        func record(_ id: String) throws -> BearyDraftSyncRecord {
+            let draft = BearyDraft(draftId: id, content: "fixture", images: [],
+                clientReq: UUID().uuidString, updatedAt: Date().timeIntervalSince1970,
+                quoteImages: [], quoteDeleted: false)
+            return try XCTUnwrap(BearyDraftSync.record(for: draft))
+        }
+        let staleRecord = try record(oldId)
+        let freshRecord = try record(freshId)
+        let first = expectation(description: "old real draft request captured")
+        var oldCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        old.draftExchange = { _, callback in
+            oldCallback = callback
+            first.fulfill()
+        }
+        let identity = BearyTransportCommitIdentity(accountId: accountId, transport: old)
+        XCTAssertTrue(identity.isCurrent(transport: old))
+        XCTAssertFalse(identity.isCurrent(transport: fresh))
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, old))
+        wait(for: [first], timeout: 5)
+        old.lifecycle?.revoke()
+        BearySyncRouter.invalidateICloudRuns()
+        try XCTUnwrap(oldCallback)(.success([staleRecord]))
+        // The synchronous peer negotiation drains the real draft queue.
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == oldId })
+        let second = expectation(description: "fresh real draft request captured")
+        var freshCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        fresh.draftExchange = { _, callback in
+            freshCallback = callback
+            second.fulfill()
+        }
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, fresh))
+        wait(for: [second], timeout: 5)
+        try XCTUnwrap(freshCallback)(.success([freshRecord]))
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertTrue(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
+
+        // A valid transport lifetime is not sufficient: deletion can commit
+        // while a request is in flight without changing the transport epoch.
+        let third = expectation(description: "same-epoch request captured before local delete")
+        let sameEpochIdentity = BearyTransportCommitIdentity(accountId: accountId, transport: fresh)
+        var lateCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
+        fresh.draftExchange = { _, callback in
+            lateCallback = callback
+            third.fulfill()
+        }
+        drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, fresh))
+        wait(for: [third], timeout: 5)
+        let snapshot = try XCTUnwrap(BearyDraftStore.syncSnapshot(forAccount: accountId))
+        XCTAssertTrue(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: [freshId],
+            forAccount: accountId, expectedVersion: snapshot.version))
+        XCTAssertTrue(sameEpochIdentity.isCurrent(transport: fresh))
+        try XCTUnwrap(lateCallback)(.success([freshRecord]))
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
+    }
+
+    func testCommitIdentityRejectsAccountPurgeAndRouteChangesIndependently() {
+        let identity = BearyTransportCommitIdentity(accountId: 1, kind: .lan, routeEpoch: 2, authEpoch: 3, purgeGeneration: 4)
+        func valid(account: Int = 1, route: Int = 2, auth: Int = 3, purge: Int = 4, active: Bool = true) -> Bool {
+            identity.matches(accountId: account, kind: .lan, routeEpoch: route,
+                             authEpoch: auth, purgeGeneration: purge, transportActive: active)
+        }
+        XCTAssertTrue(valid())
+        XCTAssertFalse(valid(account: 9))
+        XCTAssertFalse(valid(route: 9))
+        XCTAssertFalse(valid(auth: 9))
+        XCTAssertFalse(valid(purge: 9))
+        XCTAssertFalse(valid(active: false))
+    }
+
     func testConstructionDoesNotTouchCloudKit() {
         // 测试进程无 entitlement：构造 transport 绝不能调任何 CloudKit
         // API（调了即杀 host）。本测试能跑完即是断言；isAvailable 在
@@ -199,14 +300,14 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(plain))
 
         // 本地独有照常随对端同步（isSyncable 档），只挡只留本机；
-        // 与传播档 shouldPropagate 不同，混档即误删/外泄。
+        // 与回收站、附件和墓碑同一传播档。
         var localOrigin = BearySyncTestHelpers.makeEntry(id: "e-local-origin", createdAtMs: 1735689600000)
         localOrigin.localOrigin = true
         XCTAssertTrue(BearyCloudKitSync.shouldPushEntry(localOrigin))
     }
 
     func testSyncExclusionPredicateTiers() {
-        // 同步排除唯一入口三档（收口第5项）：Entry 与 TrashItem 同口径。
+        // 对端传播与本地保留是正交的判定；Entry 与 TrashItem 同口径。
         func entry(id: String = "e-tier", deviceOnly: Bool, localOrigin: Bool) -> Entry {
             var e = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
             e.deviceOnly = deviceOnly ? true : nil
@@ -218,20 +319,18 @@ final class BearyCloudKitSyncTests: XCTestCase {
                       deletedAt: nil, daysLeft: nil,
                       isDeviceOnly: deviceOnly, isLocalOrigin: localOrigin)
         }
-        for (deviceOnly, localOrigin, isLocalOnly, shouldPropagate, isSyncable) in [
-            (false, false, false, true, true),
-            (true, false, true, false, false),
-            (false, true, true, false, true),
-            (true, true, true, false, false),
+        for (deviceOnly, localOrigin, isLocalOnly, isSyncable) in [
+            (false, false, false, true),
+            (true, false, true, false),
+            (false, true, true, true),
+            (true, true, true, false),
         ] {
             let e = entry(deviceOnly: deviceOnly, localOrigin: localOrigin)
             XCTAssertEqual(e.isLocalOnly, isLocalOnly)
             XCTAssertEqual(e.isLocalOnlyEntry, isLocalOnly)
-            XCTAssertEqual(e.shouldPropagate, shouldPropagate)
             XCTAssertEqual(e.isSyncable, isSyncable)
             let t = trash(deviceOnly: deviceOnly, localOrigin: localOrigin)
             XCTAssertEqual(t.isLocalOnly, isLocalOnly)
-            XCTAssertEqual(t.shouldPropagate, shouldPropagate)
             XCTAssertEqual(t.isSyncable, isSyncable)
         }
         XCTAssertEqual(Entry.deviceOnlyIds(in: [
@@ -239,6 +338,188 @@ final class BearyCloudKitSyncTests: XCTestCase {
             entry(id: "e-local", deviceOnly: false, localOrigin: true),
             entry(id: "e-plain", deviceOnly: false, localOrigin: false),
         ]), ["e-device"])
+    }
+
+    func testPendingOriginKeepsPeerAttachmentsAndPurgeAuthority() throws {
+        BearyTombstoneStore.clearAll(accountId: accountId)
+        defer { BearyTombstoneStore.clearAll(accountId: accountId) }
+        let date = 1735689600000
+        let ordinary = BearySyncTestHelpers.makeEntry(id: "origin-plain", createdAtMs: date)
+        var pending = BearySyncTestHelpers.makeEntry(id: "origin-pending", createdAtMs: date)
+        var device = BearySyncTestHelpers.makeEntry(id: "origin-device-only", createdAtMs: date)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: accountId, grouped: [
+            "2025-01-01": [ordinary, pending, device]
+        ]))
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: []))
+        // These entries already existed in the synchronized archive before the offline edits.
+        pending.localOrigin = true
+        pending.updatedAt = date + 1
+        pending.archived = 1
+        pending.faceLocked = 1
+        device.localOrigin = true
+        device.deviceOnly = true
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: pending))
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: device))
+        for id in ["origin-plain", "origin-pending", "origin-device-only"] {
+            let dir = try XCTUnwrap(BearyDiaryAttachmentStore.entryDirectory(entryId: id, accountId: accountId))
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = UUID().uuidString + ".pdf"
+            let data = Data("fixture".utf8)
+            try data.write(to: dir.appendingPathComponent(file))
+            BearyDiaryAttachmentStore.saveEntryAttachments([
+                BearyDiaryAttachment(id: UUID().uuidString, fileName: "fixture.pdf",
+                                    storedName: file, size: data.count, mimeType: "application/pdf")
+            ], entryId: id, accountId: accountId)
+        }
+        defer {
+            for id in ["origin-plain", "origin-pending", "origin-device-only"] {
+                _ = BearyDiaryAttachmentStore.revokeEntryAttachmentReplica(entryId: id, accountId: accountId)
+            }
+        }
+        func assertAttachmentScope() throws {
+            let excluded = try XCTUnwrap(BearyEntrySync.attachmentExcludedEntryIds(accountId: accountId))
+            XCTAssertFalse(excluded.contains("origin-pending"))
+            XCTAssertFalse(excluded.contains("origin-plain"))
+            XCTAssertTrue(excluded.contains("origin-device-only"))
+            let records = BearyDiaryAttachmentStore.syncRecords(accountId: accountId, excludedEntryIds: excluded)
+            let owners = Set(records.filter { $0.deleted == 0 }.map { $0.entryId })
+            XCTAssertTrue(owners.contains("origin-pending"))
+            XCTAssertTrue(owners.contains("origin-plain"))
+            XCTAssertFalse(owners.contains("origin-device-only"))
+        }
+        try assertAttachmentScope()
+        for entry in [pending, device, ordinary] {
+            XCTAssertTrue(BearyTombstonePropagation.writeDeleteTombstone(
+                accountId: accountId, entry: entry, retentionDays: 30))
+        }
+        try assertAttachmentScope()
+        let trash = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId))
+        let pendingTrash = try XCTUnwrap(trash.first { $0.id == "origin-pending" })
+        let deviceTrash = try XCTUnwrap(trash.first { $0.id == "origin-device-only" })
+        let ordinaryTrash = try XCTUnwrap(trash.first { $0.id == "origin-plain" })
+        XCTAssertTrue(pendingTrash.isLocalOrigin)
+        XCTAssertTrue(pendingTrash.isSyncable)
+        XCTAssertTrue(pendingTrash.isVaulted)
+        XCTAssertTrue(pendingTrash.isFaceLocked)
+        XCTAssertNotNil(BearyCloudKitRecord.record(forTrash: pendingTrash))
+        XCTAssertNotNil(BearyCloudKitRecord.record(forTrash: ordinaryTrash))
+        XCTAssertNil(BearyCloudKitRecord.record(forTrash: deviceTrash))
+        // Restore and delete again: the local pending marker must not turn a syncable
+        // entry into private-only intent, including when hidden/locked.
+        let restored = try XCTUnwrap(pendingTrash.entrySnapshot)
+        XCTAssertTrue(restored.isSyncable)
+        XCTAssertTrue(BearyTombstonePropagation.writeRestore(accountId: accountId, entry: restored))
+        XCTAssertTrue(BearyTombstonePropagation.writeDeleteTombstone(
+            accountId: accountId, entry: restored, retentionDays: 30))
+        let afterRestore = try XCTUnwrap(BearyTrashSyncStore.loadAll(accountId: accountId))
+        for item in afterRestore {
+            XCTAssertTrue(BearyTombstonePropagation.writePurge(accountId: accountId, item: item))
+        }
+        // Ambiguous historical local-only purge records retain their confidentiality.
+        BearyTombstoneStore.record(.purge, entryId: "historical-local", accountId: accountId, localOnly: true)
+        XCTAssertEqual(BearyTombstoneStore.ids(.purge, accountId: accountId),
+                       ["origin-pending", "origin-plain", "origin-device-only", "historical-local"])
+        XCTAssertEqual(Set(BearyTombstoneStore.purgeRecords(accountId: accountId).map { $0.entryId }),
+                       ["origin-pending", "origin-plain"])
+        // Old peer's edit cannot resurrect a permanently deleted pending entry.
+        pending.updatedAt = date + 10
+        XCTAssertTrue(BearyEntrySyncStore.mergeDayPage(accountId: accountId, grouped: [
+            "2025-01-01": [pending]
+        ]))
+        XCTAssertFalse(BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: "2025-01-01")?
+            .contains { $0.id == "origin-pending" } ?? false)
+    }
+
+    func testReplicaMediaProofRejectsMissingAndCorruptedBytes() throws {
+        var entry = BearySyncTestHelpers.makeEntry(id: "replica-proof", createdAtMs: 1735689600000)
+        entry.deviceOnly = true
+        let bytes = Data("fixture image".utf8)
+        let key = BearyCrypto.sha256Hex(bytes)
+        let local = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: local) }
+        entry.images = [key]
+        func complete(_ attachments: [BearyDiaryAttachment]?) -> Bool {
+            BearyPrivateReplicaSafety.completeMedia(
+                entry: entry, accountId: accountId, mediaURL: { _ in local },
+                inlineAsset: { _, _ in false }, voiceURL: { _, _ in nil },
+                attachments: { attachments }, attachmentURL: { _ in local })
+        }
+        XCTAssertFalse(complete([]))
+        try bytes.write(to: local)
+        XCTAssertTrue(complete([]))
+        XCTAssertFalse(complete(nil))
+        let goodAttachment = BearyDiaryAttachment(
+            id: UUID().uuidString, fileName: "fixture.pdf", storedName: UUID().uuidString + ".pdf",
+            size: bytes.count, mimeType: "application/pdf", contentHash: key)
+        XCTAssertTrue(complete([goodAttachment]))
+        try Data(repeating: 1, count: bytes.count).write(to: local)
+        XCTAssertFalse(complete([]))
+        XCTAssertFalse(complete([goodAttachment]))
+        try bytes.write(to: local)
+        entry.voiceKey = String(repeating: "a", count: 64)
+        XCTAssertFalse(complete([]))
+    }
+
+    func testCommittedPrivateReplicaBlocksQueuedCleanupUntilMediaProofReturns() throws {
+        // Only synthetic local fixtures. No engine or network operations.
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let id = "replica-proof-" + UUID().uuidString
+        let bytes = Data(UUID().uuidString.utf8)
+        let key = BearyCrypto.sha256Hex(bytes)
+        let media = BearyCloudKitSync.mediaCacheDirectory().appendingPathComponent(key)
+        defer {
+            try? FileManager.default.removeItem(at: media)
+            BearyTombstoneStore.clearAll(accountId: accountId)
+            BearyDeviceOnlyRemotePurge.cancel(entryId: id, accountId: accountId)
+        }
+        let date = 1735689600000
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date)
+        entry.images = [key]
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: accountId, items: []))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: "2025-01-01", entries: [entry]))
+        let transport = BearyCloudKitSync(accountId: accountId)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .ordinary)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        entry.deviceOnly = true
+        entry.updatedAt = date + 1
+        XCTAssertTrue(BearyEntrySyncStore.commitPrivacyEntry(accountId: accountId, proposal: entry))
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        // A pending request with missing media must return pending, with no server
+        // call (the app-only route is blocked before reaching any transport).
+        let deferred = expectation(description: "missing local proof preserves pending")
+        BearyDeviceOnlyRemotePurge.purge(entryId: id, accountId: accountId, includeServer: true) { remaining in
+            XCTAssertTrue(remaining.contains(.server))
+            deferred.fulfill()
+        }
+        wait(for: [deferred], timeout: 3)
+        XCTAssertTrue(BearyDeviceOnlyRemotePurge.pendingRoads(entryId: id, accountId: accountId).contains(.server))
+        try bytes.write(to: media)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .ready)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: true))
+        // Actual equal-length corruption must deny both queued cleanup paths.
+        try Data(repeating: 0, count: bytes.count).write(to: media)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        try bytes.write(to: media)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        // Corrupt the main diary file even though its media is now correct.
+        let day = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: accountId, dayKey: "2025-01-01"))
+        let original = try Data(contentsOf: day)
+        try Data("invalid diary".utf8).write(to: day)
+        XCTAssertEqual(BearyPrivateReplicaSafety.localStatus(entryId: id, accountId: accountId), .incomplete)
+        XCTAssertFalse(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        try original.write(to: day)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: id, trashRecord: false))
+        // A genuine permanent deletion still has its independent tombstone
+        // authorization even without a local media copy.
+        let purged = "purged-proof-" + UUID().uuidString
+        BearyTombstoneStore.record(.purge, entryId: purged, accountId: accountId)
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: purged, trashRecord: false))
+        XCTAssertTrue(transport.maySendDiaryDeletion(entryId: purged, trashRecord: true))
     }
 
     // MARK: - Media cache (content-addressed)
@@ -586,6 +867,67 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - sendPending 串行化 + 剩余 save 处置（2026-12-19 假成功修复）
 
+    func testBatchDeletionProofIsFreshAfterSuspendingConstruction() async {
+        let requested: Set<String> = ["private", "ordinary-purge"]
+        var pending = requested
+        var privateReady = true
+        var rejected = Set<String>()
+        var proofReads = 0
+        func maySubmit(_ id: String) -> Bool {
+            proofReads += 1
+            return id == "ordinary-purge" || privateReady
+        }
+        XCTAssertTrue(BearyCloudBatchBoundary.rejected(
+            requested: requested, pending: pending, maySubmit: maySubmit).isEmpty)
+        // The fake SDK construction suspends, then the previously valid
+        // private media proof fails before its already-constructed batch returns.
+        let blocked: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            privateReady = false
+            return requested
+        }, validateAfterBuild: {
+            rejected = BearyCloudBatchBoundary.rejected(
+                requested: requested, pending: pending, maySubmit: maySubmit)
+            return rejected.isEmpty
+        })
+        XCTAssertNil(blocked)
+        XCTAssertEqual(rejected, ["private"])
+        XCTAssertEqual(pending, requested) // no loss of the original pending intent
+        XCTAssertGreaterThan(proofReads, 2) // validation really happened again
+        privateReady = true
+        // A newer save supersedes the delete during construction, even though
+        // the proof itself would have allowed the old request.
+        let superseded: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            pending.remove("private")
+            return requested
+        }, validateAfterBuild: {
+            rejected = BearyCloudBatchBoundary.rejected(
+                requested: requested, pending: pending, maySubmit: maySubmit)
+            return rejected.isEmpty
+        })
+        XCTAssertNil(superseded)
+        XCTAssertEqual(rejected, ["private"])
+        XCTAssertEqual(pending, ["ordinary-purge"])
+        // Retry only the legitimate ordinary purge; do not restore the old delete.
+        let retry: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            return pending
+        }, validateAfterBuild: {
+            BearyCloudBatchBoundary.rejected(
+                requested: pending, pending: pending, maySubmit: maySubmit).isEmpty
+        })
+        XCTAssertEqual(retry, ["ordinary-purge"])
+        // A stopped engine cannot yield even an otherwise valid batch.
+        var active = true
+        let stopped: Set<String>? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            active = false
+            return pending
+        }, validateAfterBuild: { active })
+        XCTAssertNil(stopped)
+    }
+
     func testAsyncSerialQueueRunsFIFOWithoutOverlap() async {
         let queue = BearyAsyncSerialQueue()
         let recorder = SerialRecorder()
@@ -873,6 +1215,12 @@ private actor SerialRecorder {
 // MARK: - Stub iCloud transport (in-memory entries, no CloudKit)
 
 private final class StubICloudTransport: BearySyncTransport {
+    private let lifetime = BearyTransportLifetime()
+    var lifecycle: BearyTransportLifetime? { lifetime }
+    var draftExchange: (([BearyDraftSyncRecord], @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) -> Void)?
+    func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        if let draftExchange { draftExchange(local, completion) } else { completion(.success(local)) }
+    }
     var transportKind: BearySyncTransportKind { .iCloud }
     var isAvailable: Bool { true }
     let entries: [Entry]

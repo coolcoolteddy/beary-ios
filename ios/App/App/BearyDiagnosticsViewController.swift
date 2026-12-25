@@ -7,6 +7,7 @@ import UIKit
 // 打开时重读最新；复制全部进剪贴板，清空需二次确认）。
 final class BearyDiagnosticsViewController: UIViewController {
     private let textView = UITextView()
+    private weak var recordingSwitch: UISwitch?
     // 审计-个人页设置：诊断页复制/清空钮改 BearyHit44Button——视觉（字号/
     // 颜色/间距）不动，仅热区扩到 44pt（旧约 20pt 高）。
     private let copyButton = BearyHit44Button(type: .system)
@@ -90,13 +91,18 @@ final class BearyDiagnosticsViewController: UIViewController {
         let textInset: CGFloat = 20
         textView.textContainerInset = UIEdgeInsets(top: BearySpace.md, left: textInset, bottom: BearySpace.md, right: textInset)
 
-        // 记录开关在本页内（2026-12-23 设置整合：设置主页「更多」
-        // 只留查看入口）；只存档，DiagFile 写入时实时读档。
-        let recordRow = BearySettingsUI.makeSwitchRow(
+        // 记录开关确认的是已提交的记录状态，不提前显示尚未落定的值。
+        let recording = BearyDiagnosticRecordingGate.shared.settingState
+        let record = BearySettingsUI.makeSwitchRow(
             title: NSLocalizedString("settings.diagnostics.record_title", comment: ""),
             detail: NSLocalizedString("settings.diagnostics.record_detail", comment: ""),
-            isOn: DiagFile.isEnabled,
-            target: self, action: #selector(recordSwitchChanged(_:))).row
+            isOn: recording.enabled, isEnabled: !recording.changing,
+            target: self, action: #selector(recordSwitchChanged(_:)))
+        let recordRow = record.row
+        recordingSwitch = record.toggle
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshRecordingSwitch),
+            name: BearyDiagnosticRecordingGate.settingDidChange, object: BearyDiagnosticRecordingGate.shared)
+        refreshRecordingSwitch()
         recordRow.translatesAutoresizingMaskIntoConstraints = false
 
         view.addSubview(topBar)
@@ -129,6 +135,7 @@ final class BearyDiagnosticsViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        refreshRecordingSwitch()
         subpageLayoutGuard.resetForAppearance()
     }
 
@@ -184,8 +191,27 @@ final class BearyDiagnosticsViewController: UIViewController {
         }
     }
 
+    @objc private func refreshRecordingSwitch() {
+        let state = BearyDiagnosticRecordingGate.shared.settingState
+        recordingSwitch?.setOn(state.enabled, animated: false)
+        recordingSwitch?.isEnabled = !state.changing
+    }
+
     @objc private func recordSwitchChanged(_ sender: UISwitch) {
-        UserDefaults.standard.set(sender.isOn, forKey: DiagFile.enabledDefaultsKey)
+        let gate = BearyDiagnosticRecordingGate.shared
+        let requested = sender.isOn
+        sender.setOn(gate.committedEnabled, animated: false)
+        sender.isEnabled = false
+        let accepted = gate.setEnabled(requested) { [weak self] actual in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.refreshRecordingSwitch()
+                if actual != requested, self.viewIfLoaded?.window != nil {
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                }
+            }
+        }
+        if !accepted { refreshRecordingSwitch() }
     }
 
     @objc private func closeTapped() {

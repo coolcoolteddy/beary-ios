@@ -8,6 +8,8 @@ extension BearySearchViewController {
     /// 故容器 showPage 在离页时显式调本钩子，只覆盖序号失效（收键盘已有
     /// showPage 的 view.endEditing，不重复）。
     func pageDidLeave() {
+        stateEmptyDecorPageActive = false
+        stopEmptyDecorAnimation()
         // T3：切 tab 离页时记下阅读位置（搜索词在 searchField 里、结果行
         // 在栈里原样保留，不重搜、不清词）；切回由 pageDidReturn 恢复。
         if showingResults {
@@ -15,10 +17,11 @@ extension BearySearchViewController {
         }
         searchDebouncer.cancel()
         searchSeq += 1
+        cancelOwnedSearchIndexLease()
         // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
         // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 同 viewWillDisappear：记一笔，回来时按原游标续跑。
-        loadMoreCancelledMidFlight = isLoadingMore
+        searchPaginationIntent.leave()
 
         isLoadingMore = false
         updateSearchFooter()
@@ -33,6 +36,7 @@ extension BearySearchViewController {
     /// 偏移漂移时才动，±1pt 内不动；无结果时不做任何事、不重搜。
     /// 容器 showPage 在切回搜索页时调（与个人页 pageDidReturn 同口径）。
     func pageDidReturn() {
+        stateEmptyDecorPageActive = true
         // 首次打开聚焦延到整页淡入（normal 档）之后：键盘升起不再与
         // 交叉淡入、栏动画同拍抢帧。只首次（与原 viewDidAppear 口径
         // 一致，再开不自动弹键盘）；延后期间已切走（页隐藏）则不聚焦、
@@ -52,24 +56,19 @@ extension BearySearchViewController {
         }
         // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
         // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
+        edgeSwipeGeneration += 1
+        edgeSwipeActive = false
         if view.transform != .identity {
-            view.transform = .identity
+            UIView.performWithoutAnimation { self.view.transform = .identity }
         }
         // 内联 GIF：回页时按视口重开（离页时已全部停播）。
         refreshVisibleEntryGIFs()
         // 切 tab 离页时正搜首轮：中断旗标由 stopSearchSpinnersForLeave 记下，
         // 切回时按 viewDidAppear 同口径重发（原先只 viewDidAppear 消费旗标，
         // 切 tab 回来不重搜、骨架摘掉后内容区空白）。
-        if searchInterruptedOnLeave {
-            searchInterruptedOnLeave = false
-            let query = searchField.text ?? ""
-            if query.trimmed.isEmpty {
-                showInitialState()
-            } else {
-                runSearch(query: query)
-            }
-            return
-        }
+        if resumeInterruptedSearchIfNeeded() { return }
+        resumeSearchPaginationIfNeeded()
+        startEmptyDecorAnimation()
         guard showingResults, let savedY = savedResultsOffsetY else { return }
         scrollView.layoutIfNeeded()
         let minY = -scrollView.contentInset.top

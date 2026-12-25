@@ -900,6 +900,7 @@ class BearyDiaryCardCell: UITableViewCell {
     }
 
     override func prepareForReuse() {
+        BearyBatchOperations.invalidateRowPresentation(self)
         super.prepareForReuse()
         resetImageStripPinch()
         imageCarousel.deactivate(scrollView: imagesScrollView)

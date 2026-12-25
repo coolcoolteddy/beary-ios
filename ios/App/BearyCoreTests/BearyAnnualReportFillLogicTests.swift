@@ -5,6 +5,78 @@ import XCTest
 /// 逻辑文件同时编入 App 与测试 target（无宿主 App），直接断言纯函数。
 final class BearyAnnualReportFillLogicTests: XCTestCase {
 
+    func testSeasonalEntranceUsesReviewCalendarAndExactReportYear() {
+        let formatter = ISO8601DateFormatter()
+        var east = Calendar(identifier: .gregorian)
+        east.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        var west = Calendar(identifier: .gregorian)
+        west.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let beforeDecember = formatter.date(from: "2026-11-30T15:00:00Z")!
+        let january = formatter.date(from: "2026-12-31T15:00:00Z")!
+        let february = formatter.date(from: "2027-01-31T15:00:00Z")!
+        let counts = [2025: 4, 2026: 2, 2027: 9]
+        func entrance(_ now: Date, _ calendar: Calendar?, own: Bool = true) -> AnnualReportFillLogic.Entrance? {
+            AnnualReportFillLogic.seasonalEntrance(now: now, calendar: calendar, isOwn: own) { counts[$0] ?? 0 }
+        }
+        XCTAssertEqual(entrance(beforeDecember, east), .init(year: 2026, count: 2))
+        XCTAssertNil(entrance(beforeDecember, west))
+        XCTAssertEqual(entrance(january, east), .init(year: 2026, count: 2))
+        XCTAssertEqual(entrance(january, west), .init(year: 2026, count: 2))
+        XCTAssertNil(entrance(february, east))
+        XCTAssertEqual(entrance(february, west), .init(year: 2026, count: 2))
+        XCTAssertNil(entrance(beforeDecember, nil))
+        XCTAssertNil(entrance(january, east, own: false))
+        XCTAssertNil(AnnualReportFillLogic.seasonalEntrance(now: january, calendar: east, isOwn: true) {
+            $0 == 2027 ? 9 : 0
+        })
+    }
+
+    func testNextEntranceBoundaryUsesReviewTimezoneAndSkipsSameReportJanuary() {
+        let formatter = ISO8601DateFormatter()
+        var east = Calendar(identifier: .gregorian)
+        east.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+        var west = Calendar(identifier: .gregorian)
+        west.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let november = formatter.date(from: "2026-11-30T14:59:59Z")!
+        let december = formatter.date(from: "2026-11-30T15:00:00Z")!
+        let january = formatter.date(from: "2026-12-31T15:00:00Z")!
+        let eastClose = formatter.date(from: "2027-01-31T15:00:00Z")!
+        XCTAssertEqual(AnnualReportFillLogic.nextEntranceBoundary(now: november, calendar: east), december)
+        XCTAssertEqual(AnnualReportFillLogic.nextEntranceBoundary(now: december, calendar: east), eastClose)
+        XCTAssertEqual(AnnualReportFillLogic.nextEntranceBoundary(now: january, calendar: east), eastClose)
+        XCTAssertEqual(AnnualReportFillLogic.nextEntranceBoundary(now: december, calendar: west),
+                       formatter.date(from: "2026-12-01T08:00:00Z"))
+        XCTAssertEqual(AnnualReportFillLogic.nextEntranceBoundary(now: eastClose, calendar: east),
+                       formatter.date(from: "2027-11-30T15:00:00Z"))
+        XCTAssertNotEqual(AnnualReportFillLogic.Entrance(year: 2026, count: 2), .init(year: 2026, count: 3))
+    }
+
+    func testCountCopySelectsSingularOnlyForOne() {
+        for key in AnnualReportCountCopy.Key.allCases {
+            XCTAssertEqual(key.localizationKey(count: 0), key.rawValue)
+            XCTAssertEqual(key.localizationKey(count: 1), key.rawValue + ".one")
+            XCTAssertEqual(key.localizationKey(count: 2), key.rawValue)
+            XCTAssertEqual(key.localizationKey(count: 1001), key.rawValue)
+        }
+    }
+
+    func testCountCopySelectsTwoIndependentCounts() {
+        for key in AnnualReportCountCopy.PairKey.allCases {
+            for first in [0, 1, 2, 1001] {
+                for second in [0, 1, 2, 1001] {
+                    let suffix: String
+                    switch (first == 1, second == 1) {
+                    case (true, true): suffix = ".one_both"
+                    case (true, false): suffix = ".one_first"
+                    case (false, true): suffix = ".one_second"
+                    case (false, false): suffix = ""
+                    }
+                    XCTAssertEqual(key.localizationKey(first: first, second: second), key.rawValue + suffix)
+                }
+            }
+        }
+    }
+
     // MARK: - 占比
 
     func testPercentRoundingAndZeroDivision() {

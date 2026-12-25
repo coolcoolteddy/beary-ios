@@ -24,17 +24,7 @@ enum BearyLocalizedDate {
     /// language：简体中文档→zh-Hans；English 档→en；跟随系统→系统首选语言属于 {zh, en} 时用它，否则用 en。
     /// region：简体中文档→CN；其余→系统地区。日期／数字／周起始日一律按 region 生成，不再用 Locale.current 混算。
     static var locale: Locale {
-        // 语言判定单源 BearyLanguageResolver（2026-12-21
-        // 第18项）：默认跟系统、中文取中文、其余兜底英文。
-        let language = BearyLanguageResolver.currentLanguageIdentifier
-        let region: String
-        switch BearyAppLanguage.mode {
-        case .mainland:
-            region = "CN"
-        default:
-            region = Locale.current.regionCode ?? "US"
-        }
-        return Locale(identifier: "\(language)_\(region)")
+        BearyLanguageResolver.currentSelection.locale
     }
 
     /// 部署目标仍为 iOS 15（升 16 的 #2054 未合），不用 iOS 16 才有的
@@ -120,10 +110,8 @@ enum BearyLocalizedDate {
         resetCacheIfNeeded()
         let key = template + "|" + zhFormat + "|" + (timeZone?.identifier ?? "device")
         if let f = cachedFormatters[key] { return f }
-        let f = DateFormatter()
-        f.locale = locale
-        if let timeZone = timeZone { f.timeZone = timeZone }
-        if isChinese { f.dateFormat = zhFormat } else { f.setLocalizedDateFormatFromTemplate(template) }
+        let f = BearyBeijingDay.localizedFormatter(locale: locale, template: template,
+            zhFormat: zhFormat, timeZone: timeZone)
         cachedFormatters[key] = f
         return f
     }

@@ -188,14 +188,15 @@ final class BearyStateView: UIView {
                     fadeOutInFlight = true
                     let generation = visibilityGeneration
                     UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: .curveEaseOut, animations: { self.alpha = 0 }, completion: { [weak self] _ in
-                        guard let self = self else { return }
+                        guard let self = self, self.visibilityGeneration == generation,
+                              self.targetHidden else { return }
                         self.fadeOutInFlight = false
-                        guard self.visibilityGeneration == generation else { return }
                         self.hideAfterFade()
                     })
                 } else {
                     visibilityGeneration += 1
                     fadeOutInFlight = false
+                    layer.removeAllAnimations()
                     super.isHidden = true
                     alpha = 1
                 }
@@ -351,7 +352,8 @@ final class BearyStateView: UIView {
         // 已在屏时换态（加载→空→错误）：内容交叉淡化＋高度让位；
         // 同态重复 configure 不重播，未进窗口/减动效直设。
         let newSignature = "\(kind)|\(title ?? "")|\(subtitle ?? "")|\(iconName ?? "")|\(actionTitle ?? "")|\(mood)"
-        let shouldCrossfade = window != nil && !isHidden && lastConfigureSignature != nil && lastConfigureSignature != newSignature
+        let allowsCrossfade = window != nil && !isHidden && BearyMotion.animated(true)
+        let shouldCrossfade = allowsCrossfade && lastConfigureSignature != nil && lastConfigureSignature != newSignature
         lastConfigureSignature = newSignature
         if shouldCrossfade {
             // 换态高度同钟：先落新态再动画 superview 布局，高度
@@ -368,6 +370,14 @@ final class BearyStateView: UIView {
                 self.superview?.layoutIfNeeded()
             })
             return
+        }
+        if !allowsCrossfade {
+            // 减动效或离屏直达终值，不让上一轮内容淡入继续占用位移。
+            stack.layer.removeAllAnimations()
+            UIView.performWithoutAnimation {
+                stack.alpha = 1
+                stack.transform = .identity
+            }
         }
         applyConfigure(kind: kind, title: title, subtitle: subtitle, iconName: iconName, actionTitle: actionTitle, actionStyle: actionStyle, actionIconName: actionIconName, mood: mood, onAction: onAction)
     }
@@ -546,6 +556,12 @@ final class BearyStateView: UIView {
         FloatingSpec(iconName: "icon_star_fill", size: 12, offsetX: 44, offsetY: 20,
                      alpha: 0.32, duration: 2.0, delay: 0.9, driftX: 1),
     ]
+
+    /// 自有空态图案（如搜索）保留自己的图标、尺寸和位置，仅复用现行漂浮参数。
+    static func emptyDecorMotion(at index: Int) -> (alpha: CGFloat, duration: TimeInterval, delay: TimeInterval, driftX: CGFloat) {
+        let spec = floatingSpecs[index]
+        return (spec.alpha, spec.duration, spec.delay, spec.driftX)
+    }
 
     private func buildFloatingObjects() {
         for spec in Self.floatingSpecs {

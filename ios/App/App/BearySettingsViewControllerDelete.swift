@@ -279,6 +279,10 @@ extension BearySettingsViewController {
     /// D22 指纹门「清空本地再拉」复用同一清除口径（SceneDelegate
     /// 调用），故不 private；清除范围与设置页入口完全一致。
     static func clearSingleBucketLocalData() -> Int {
+        // This existing clear path writes/removes primary and trash roots
+        // directly. Only revoke exposure here, do not change clear scope.
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         var failures = 0
         // iCloud 检查点镜像含日记记录副本、token 文件与之配对，
         // 文件名不在下面前缀表里（icloud-engine-*）：显式走
@@ -331,9 +335,8 @@ extension BearySettingsViewController {
             failures += 1
         }
         let defaults = UserDefaults.standard
+        if !BearyBookmarkSyncStore.clearLocalBookmarkTables() { failures += 1 }
         for key in [
-            "beary.v2.bookmarks.-1",
-            "beary.v2.bookmarks.removed.-1",
             "beary.v2.profileAssets.-1",
             "beary.lastUsedBookId.-1",
         ] {
@@ -359,8 +362,6 @@ extension BearySettingsViewController {
         // 在 beary_entry_attachments_-1 目录内，上面已整删。
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix("beary.v2.profileAssets.-1.")
-            || key.hasPrefix("beary.v2.bookmarks.-1.")
-            || key.hasPrefix("beary.v2.bookmarks.removed.-1.")
             || key.hasPrefix("beary.v2.profileAssets.migratedComments.")
             || key.hasPrefix("beary.v2.profileAssets.commentMigratedEntries.") {
             defaults.removeObject(forKey: key)

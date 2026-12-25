@@ -301,12 +301,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 作者行不再给 ⋯ 留位。套液态玻璃圆与左上返回钮同款
     /// （2026-12-14 Li 定：三点加上液态玻璃圆套着）。
     let moreButton = BearyGlassButton.navCircle(type: .custom)
-    /// 收藏标钮（2026-12-22 Li 定）：已收藏时回应行添加表情 +／已贴
-    /// chip 右侧实心书签（官方 icon_bookmark_fill＋bookmarkGold，
-    /// 与卡片同位），点按取消收藏；未收藏整钮隐藏不占位。
-    /// 挂进 emoteFlowView 流式排版，renderEmotes 重建后由
-    /// refreshBookmarkButton 重新挂回行末。
+    /// The fixed top-right marker uses the original cancellation action.
     let bookmarkButton = BearyHit44Button(type: .custom)
+    private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
+    let bookmarkEntryOwner: BearyBookmarkProjection.Owner
+
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
     let bodyLabel = BearyAnnotationBodyTextView()
@@ -626,6 +625,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     init(entry: Entry) {
         self.entry = entry
+        self.bookmarkEntryOwner = BearyBookmarkStore.currentOwner()
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)
@@ -661,6 +661,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         // 登录后原页刷新：登录成功后按补拉路径重拉本篇，
         // 拿回登录态的点赞／收藏／回应状态，原位替换操作栏、不丢阅读位置。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChangedNotification), name: .bearyUserDidChange, object: nil)
+        bookmarkProjectionObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshBookmarkButton(projection: projection)
+        }
         // 图片排版切档时重绘图片区（设置里改完当场生效，含老日记）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleImageLayoutChanged), name: BearyImageLayout.didChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -734,27 +737,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         }
     }
 
-    /// 收藏标显隐随当前收藏态（菜单里改过收藏回页也对得上）；
-    /// 已收藏且不在回应行里时挂到行末（+／chip 右侧）。
-    func refreshBookmarkButton() {
-        let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false
+    /// Keep the shared owner-bound projection, changing only visibility.
+    func refreshBookmarkButton(projection: BearyBookmarkProjection = BearyBookmarkStore.currentProjection()) {
+        let bookmarked = projection.owner == bookmarkEntryOwner && projection.contains(entry.id)
         bookmarkButton.isHidden = !bookmarked
-        if bookmarked && bookmarkButton.superview !== emoteFlowView {
-            emoteFlowView.addSubview(bookmarkButton)
-        }
-        if bookmarked {
-            settleEmoteFlowHeight()
-            view.setNeedsLayout()
-        }
     }
 
     @objc func bookmarkTapped() {
-        guard let entryId = entry.id, !entryId.isEmpty,
-              BearyBookmarkStore.isBookmarked(entryId: entryId) else { return }
-        _ = BearyBookmarkStore.toggle(entryId: entryId)
-        BearyHaptics.selection()
-        refreshBookmarkButton()
-        BearyToast.show(in: view, message: NSLocalizedString("timeline.foot.unbookmarked", comment: ""))
+        BearyBookmarkStore.perform(false, entry: entry, owner: bookmarkEntryOwner, in: self)
     }
 
     override func viewDidAppear(_ animated: Bool) {

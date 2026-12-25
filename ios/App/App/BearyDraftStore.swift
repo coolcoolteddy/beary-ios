@@ -34,12 +34,10 @@ enum BearyDraftStore {
     /// 收尾已对齐；旧“暂未改走本队列”备注作废）。
     static let ioQueue = DispatchQueue(label: "beary.draftStore.io", qos: .userInitiated)
 
-    /// G5：整库 read-modify-write 的互斥锁。ioQueue 已串行化队列内写，
-    /// 但 save/delete 也可能被队列外同步调用；锁保证“读库→改库→写库”
-    /// 全程不被另一路写插队。锁只包 save/delete 临界区，不包队列调度，
-    /// 故 ioQueue 内调 save/delete 不会死锁；loadAllResult 本身不加锁
-    /// （saveAll 是原子替换，读到旧整库或新整库，不会读到一半）。
-    static let writeLock = NSLock()
+    /// 整库事务锁：读路径也可能修复/迁移并写盘，必须与普通增删、导入、
+    /// 同步合并和损坏库清除使用同一把锁。内部 save/load 可重入（读路径
+    /// 迁移需调用 saveAll）；锁内不等待 ioQueue 或同步引擎队列。
+    static let writeLock = NSRecursiveLock()
 
     /// B5：最近一次已确认的整库快照——按「账号 + 成功提交版本」共享。
     /// 草稿箱每次打开、编辑器写后回读确认都要整库解码；版本未变时直接复用
@@ -48,7 +46,7 @@ enum BearyDraftStore {
     /// sweep/删图清掉后不会拿旧引用冒充在盘。首次打开缓存为空，仍读正式文件；
     /// 写盘失败不 bump 版本、不动缓存，lastLoadError 原样保留。
     /// cacheLock 只包版本计数与缓存本身的短临界区，不包任何磁盘 I/O，
-    /// 与 writeLock 不嵌套（两把锁从不同时持有）。
+    /// 固定锁序 writeLock → cacheLock，cacheLock 内不调用写路径。
     private static let cacheLock = NSLock()
     private static var committedVersion: UInt64 = 0
     private static var cachedDraftsAccountId: Int?
@@ -64,7 +62,7 @@ enum BearyDraftStore {
         committedVersion += 1
     }
 
-    private static func currentCommittedVersion() -> UInt64 {
+    static func currentCommittedVersion() -> UInt64 {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         return committedVersion
@@ -209,6 +207,8 @@ enum BearyDraftStore {
     /// 读路径 loadAll/loadAllResult() 保持现行语义（读当前账号），不受影响。
     /// 审计四轮 06：草稿箱 loadDrafts 用本函数传捕获账号，不再读执行时刻的当前账号。
     static func loadAllResult(forAccount accountId: Int?) -> Result<[BearyDraft], LoadError> {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         // 审计四轮 05：每次读取代次 +1，损坏诊断记当时代次，供清除时复核。
         loadGeneration += 1
         // A1：本次读取先清部分恢复记录，只在本次真的走部分恢复时再置位，
@@ -494,7 +494,7 @@ enum BearyDraftStore {
     }
 
     private static func normalized(_ draft: BearyDraft, forAccount accountId: Int?) -> BearyDraft {
-        var out = draft
+        var out = draft.quoteReferenceOnly
         var kept: [BearyDraftImageItem] = []
         for item in draft.images {
             if let name = item.localFile {
@@ -544,10 +544,12 @@ enum BearyDraftStore {
     }
 
     static func saveAll(_ drafts: [BearyDraft], forAccount accountId: Int?) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         // D23：高版本草稿文件只读不写；落盘带 schemaVersion 信封。
         guard let url = fileURL(for: accountId),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder()) else { return false }
+              let data = BearyStoreSchema.encodeArray(drafts.map(\.quoteReferenceOnly), encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.writeAtomically(to: tmp)
@@ -572,7 +574,7 @@ enum BearyDraftStore {
         var title: String?
         var weather: String?
         var temperature: Int?
-        /// 标签完整版（2026-11-18）：检查点里的标签列；老检查点缺本键时按 nil 解码，即无标签。
+        /// 标签完整版（2026-11-18）：检查点里的标签列；老检查点缺本键按 nil 解码，不覆盖原标签。
         var tags: [String]? = nil
         var locationName: String?
         var locationDistrict: String?
@@ -590,12 +592,22 @@ enum BearyDraftStore {
         /// 用户改选的日记日期（yyyy-MM-dd；nil＝未改日期。老检查点
         /// 缺本键时按 nil 解码）。
         var diaryDate: String? = nil
+        /// Independent video snapshot; missing fields on old checkpoints
+        /// preserve the original video. Explicit removal is recorded separately.
+        var video: BearyDraftVideoItem? = nil
+        var videoRemoved: Bool? = nil
+        var referencedVideoFiles: Set<String> {
+            Set([video?.localFile, video?.posterFile].compactMap { $0 })
+        }
         /// 语音改动（07 主要 5）：新录一段随检查点恢复；移除原录音
         /// 记 voiceRemoved。老检查点缺键按 nil／false 解码。
         var voice: BearyDraftVoiceItem? = nil
         var voiceRemoved: Bool = false
         /// 文件附件终态列；老检查点缺键为 nil（不覆盖原列）。
         var attachments: [BearyDiaryAttachment]? = nil
+        var attachmentOriginals: [BearyDiaryAttachment]? = nil
+        var bookSelectionChanged: Bool? = nil
+        var bookId: String? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、
@@ -604,7 +616,8 @@ enum BearyDraftStore {
         var isEmptyText: Bool {
             content.trimmed.isEmpty
                 && (title ?? "").trimmed.isEmpty
-                && images.isEmpty && voice == nil && !voiceRemoved
+                && images.isEmpty && video == nil && videoRemoved != true
+                && voice == nil && !voiceRemoved
                 && (attachments?.isEmpty ?? true) && diaryDate == nil
         }
     }

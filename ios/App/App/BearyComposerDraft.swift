@@ -9,14 +9,40 @@ import CoreText
 
 extension BearyComposerViewController {
 
+    /// The ordinary draft and edit checkpoint retain the same complete
+    /// video snapshot, including pending local files and upload state.
+    func makeDraftVideoSnapshot() -> BearyDraftVideoItem? {
+        guard let item = videoItem else {
+            // Editing an older video-only diary with incomplete poster/duration
+            // may not produce a row. Retain its original reference in a
+            // checkpoint so text/tag edits are not treated as empty.
+            if !editVideoRemoved, let entry = editingEntry,
+               let key = entry.videoKey, !key.isEmpty {
+                return BearyDraftVideoItem(serverKey: key, posterKey: entry.videoPosterKey,
+                    duration: entry.videoDuration, state: .uploaded)
+            }
+            return nil
+        }
+        let state: BearyDraftImageState
+        if item.serverKey != nil {
+            state = .uploaded
+        } else if item.failed {
+            state = .failed
+        } else {
+            state = .pending
+        }
+        return BearyDraftVideoItem(localFile: item.localFile, serverKey: item.serverKey,
+            posterKey: item.posterKey, posterFile: item.posterFile, duration: item.checkpointDurationKnown ? item.duration : nil,
+            width: item.width, height: item.height, state: state, isOriginal: item.isOriginal,
+            uploadId: item.uploadId, nextPartIndex: item.nextPartIndex, partSize: item.partSize,
+            totalParts: item.totalParts, partEtags: item.partEtags,
+            fileSize: item.fileSize > 0 ? item.fileSize : nil, mimeType: item.mimeType)
+    }
+
     // MARK: - 编辑模式回填（只读原值，不碰草稿）
 
 
-    /// C12／功能本地化补审 2：quote 体缺失（quote 为空但有 quoteId、
-    /// 或 quote 有 id 无正文）时本机先行——先查本机桶重建引用体，
-    /// 查不到保留 quoteId 占位（暂时看不到行），不禁保存、不强制
-    /// fetchEntry；只有 Beary 云路线才后台补拉单篇填体，失败仍留
-    /// 占位，保存时保留原 quoteId（见 commitEditSave）。
+    /// 编辑回填：引用只按当前本地源实时显示，缺失或不可见保留 ID 占位。
     func setupEditContent() {
         guard let entry = editingEntry else { return }
         // 面板现为通顶底 sheet，回填直接写编辑器（顶栏无标题，2026-12-14 删）。
@@ -67,38 +93,10 @@ extension BearyComposerViewController {
         refreshMetaRow()
         // 编辑无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
         autoFillWeatherIfNeeded()
-        let quoteBodyMissing: Bool
-        if let quote = entry.quote {
-            quoteBodyMissing = quote.id != nil && quote.content == nil
-        } else {
-            quoteBodyMissing = entry.quoteId != nil
-        }
-        // 本机先行（补审 2）：引用体缺失一律先查本机桶（游客／
-        // 只留本机／待同步／登录态同口径），命中即本地重建；
-        // 查不到保留 quoteId 占位（暂时看不到行＋移除入口），
-        // 不禁保存——占位 id 与原 quoteId 相同，未主动清时
-        // commitEditSave 原样保留。只有 Beary 云路线才后台
-        // 补拉填体（allowsBearyServerSync，非云路线服务器
-        // 无此 id 或不该直连，补拉只会误锁保存）。
-        if quoteBodyMissing, let quoteId = entry.quoteId ?? entry.quote?.id {
-            if let localQuote = localQuoteEntry(quoteId: quoteId),
-               let content = localQuote.content {
-                lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: localQuote.createdAt, authorName: localQuote.authorName, authorAvatar: localQuote.authorAvatar, authorId: localQuote.authorId, isMine: localQuote.isMine, authorHandle: localQuote.authorHandle, images: localQuote.images ?? [], isPublic: localQuote.isPublic == true, publishAt: localQuote.publishAt, imgDims: localQuote.imgDims, isDeleted: false, visibility: localQuote.visibility)
-            } else {
-                lockedQuote = SelectedQuote(entryId: quoteId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
-                if !editQuoteFetchAttempted, !entry.isDeviceOnly,
-                   let entryId = entry.id, !entryId.isEmpty,
-                   let accountId = composerOriginAccountId ?? SessionManager.shared.currentUser?.id,
-                   BearySyncRouter.allowsBearyServerSync(accountId: accountId) {
-                    editQuoteFetchAttempted = true
-                    fetchEditEntryForMissingQuote(entryId: entryId)
-                }
-            }
-        }
-        if let quote = entry.quote, let quoteId = quote.id, let content = quote.content {
-            // 内容为空的引用 = 已删（服务端 gone 只剩 id，网页版同款：已删引用不回填，保存时即丢弃）。
-            // 审计 2026-11-02 第十节：编辑锁定同样走公开态。
-            lockedQuote = SelectedQuote(entryId: quoteId, content: content, createdAt: quote.createdAt, authorName: quote.authorName, authorAvatar: quote.authorAvatar, authorId: quote.authorId, isMine: quote.isMine, authorHandle: quote.authorHandle, images: quote.images ?? [], isPublic: quote.isEffectivelyPublic, publishAt: nil, imgDims: nil, isDeleted: false, visibility: quote.visibility)
+        // A host entry can contain a legacy quote snapshot. It is never
+        // authorization to show the source: resolve the source itself now.
+        if let quoteId = entry.quoteId ?? entry.quote?.id {
+            lockedQuote = resolvedLocalQuote(quoteId: quoteId)
         }
         refreshQuoteSection()
         refreshToolStrip()
@@ -162,23 +160,22 @@ extension BearyComposerViewController {
         maybeOfferEditCheckpointRestore()
     }
 
-    /// 本机桶查被引篇（媒体迁移片4／补审 2）：引用体先查
-    /// 本机日文件，不走服务端；原账号桶与本地桶都查（单桶
-    /// 口径下被引篇可能落在任一桶），同 id 取 updatedAt
-    /// 较大者；坏日跳过不整查失败（loadReadableEntries）。
-    /// 查不到回 nil，调用方保留 quoteId 占位、保存不误清。
+    /// The daily archive is a single local bucket. Resolve exactly once;
+    /// display fallback and partial reads cannot authorize quoted content.
     func localQuoteEntry(quoteId: String) -> Entry? {
-        var accountIds: [Int] = []
-        if let origin = isGuestLocalEdit ? SessionManager.localAccountId : (composerOriginAccountId ?? BearyDraftStore.currentAccountId) {
-            accountIds.append(origin)
+        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId ?? SessionManager.localAccountId
+        return BearyEntrySyncStore.strictQuoteSource(accountId: accountId, entryId: quoteId)
+    }
+
+    /// The preview is transient; only the ID survives persistence. Resolve
+    /// the newest source before projecting it (do not fall back to an older,
+    /// visible duplicate when the newest copy is locked).
+    func resolvedLocalQuote(quoteId: String) -> SelectedQuote {
+        guard let entry = localQuoteEntry(quoteId: quoteId),
+              let quote = SelectedQuote(visibleSource: entry) else {
+            return SelectedQuote.reference(quoteId: quoteId)
         }
-        if !accountIds.contains(SessionManager.localAccountId) {
-            accountIds.append(SessionManager.localAccountId)
-        }
-        let hits = accountIds.compactMap {
-            BearyEntrySyncStore.loadReadableEntries(accountId: $0, byIds: [quoteId])?.first
-        }
-        return hits.max { ($0.updatedAt ?? 0) < ($1.updatedAt ?? 0) }
+        return quote
     }
 
     /// 编辑回填后台补拉单篇（仅 Beary 云路线，见 setupEditContent
@@ -313,6 +310,7 @@ extension BearyComposerViewController {
     /// 不重做保存链路）。后台执行时间不足时用后台任务兜底：保存完成（或系统
     /// 到期）即结束任务；版本未变说明冲刷后无新输入，不重复写盘。
     @objc func flushDraftBeforeBackground() {
+        cancelImageReorderPreview()
         // 审计四轮增量 09：编辑模式不写草稿，但冲刷检查点（防最后 400ms
         // 窗口内切后台/被杀丢修改；与新建态同款后台任务兜底）。
         if isEditMode {
@@ -676,20 +674,8 @@ extension BearyComposerViewController {
                                 transcriptState: transcriptRecord.state.rawValue,
                                 transcriptInserted: transcriptRecord.inserted)
         }
-        let draftVideo: BearyDraftVideoItem?
-        if let item = videoItem {
-            let videoState: BearyDraftImageState
-            if item.serverKey != nil {
-                videoState = .uploaded
-            } else if item.failed {
-                videoState = .failed
-            } else {
-                videoState = .pending
-            }
-            draftVideo = BearyDraftVideoItem(localFile: item.localFile, serverKey: item.serverKey, posterKey: item.posterKey, posterFile: item.posterFile, duration: item.duration, width: item.width, height: item.height, state: videoState, isOriginal: item.isOriginal, uploadId: item.uploadId, nextPartIndex: item.nextPartIndex, partSize: item.partSize, totalParts: item.totalParts, partEtags: item.partEtags, fileSize: item.fileSize > 0 ? item.fileSize : nil, mimeType: item.mimeType)
-        } else {
-            draftVideo = nil
-        }
+        let draftVideo = makeDraftVideoSnapshot()
+        let videoLease = videoItem?.draftMediaLease
         let draft = BearyDraft(
             draftId: draftIdValue,
             // P1-15：草稿快照只存已落字（拼音组词期的未落字拼音不进草稿），
@@ -718,13 +704,13 @@ extension BearyComposerViewController {
             recipientName: nil,
             recipientAvatar: nil,
             quoteId: selectedQuote?.entryId,
-            quoteAuthorName: selectedQuote?.authorName,
-            quoteAuthorAvatar: selectedQuote?.authorAvatar,
-            quoteCreatedAt: selectedQuote?.createdAt,
-            quoteContent: selectedQuote?.content,
-            quoteImages: selectedQuote?.images ?? [],
-            quoteIsPublic: selectedQuote?.isPublic,
-            quoteVisibility: selectedQuote?.visibility,
+            quoteAuthorName: nil,
+            quoteAuthorAvatar: nil,
+            quoteCreatedAt: nil,
+            quoteContent: nil,
+            quoteImages: [],
+            quoteIsPublic: nil,
+            quoteVisibility: nil,
             quoteDeleted: selectedQuote?.isDeleted ?? false,
             tzName: draftTimeZoneName,
             deviceOnly: composerDeviceOnly,
@@ -767,6 +753,8 @@ extension BearyComposerViewController {
         draftSavingShowWorkItem = showWork
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: showWork)
         BearyDraftStore.ioQueue.async { [weak self] in
+            // Item may be removed before this queued snapshot commits.
+            defer { withExtendedLifetime(videoLease) {} }
             let writeSucceeded = BearyDraftStore.save(draft, forAccount: saveAccountId)
             // 保存级别跟随图片状态：有失败/未上传的图 = 1（已保存，图片还没上传完），否则 2；
             // 落盘失败 = 0（失败红字）。saveAll 是原子写，失败时旧库原样保留，
@@ -875,7 +863,7 @@ extension BearyComposerViewController {
             // 回收无主文件（杀 App 后、首存前产生的孤文件）：多槽下必须保留全部草稿
             // 与全部编辑检查点的引用并集，只留本篇会误删其他篇与检查点的本地图片。
             // 检查点任一读失败时本轮跳过清理（宁留孤文件、不误删检查点图）。
-            if let referenced = BearyDraftStore.referencedLocalFiles(drafts: allDrafts, forAccount: restoreAccountId) {
+            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: restoreAccountId) { referenced in
                 BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
             }
             // 文件附件同款回收（草稿附件目录里的无主文件）：只留全部草稿记录
@@ -911,101 +899,18 @@ extension BearyComposerViewController {
 
 
 
-    /// v3 引用快照还原为选引用对象：quoteId 为空即无引用；已删标记照原样带回，
-    /// 快照正文在已删态下不展示（见 refreshQuoteSection 的已删行）。
-    /// 审计 26-2：非已删快照恢复即带 isPendingVerification 占位标记——
-    /// 两条恢复路径（restoreDraft / 草稿箱）共用此处，验权通过前只露占位行，
-    /// 不渲染旧正文与缩略图。
+    /// Restore the reference, not the old snapshot. The source may have been
+    /// locked, archived or removed since this draft was last edited.
     func restoredQuote(from draft: BearyDraft) -> SelectedQuote? {
-        guard let quoteEntryId = draft.quoteId else { return nil }
-        return SelectedQuote(entryId: quoteEntryId, content: draft.quoteContent ?? "", createdAt: draft.quoteCreatedAt, authorName: draft.quoteAuthorName, authorAvatar: draft.quoteAuthorAvatar, authorId: nil, isMine: nil, authorHandle: nil, images: draft.quoteImages, isPublic: draft.quoteIsPublic, publishAt: nil, imgDims: nil, isDeleted: draft.quoteDeleted, visibility: draft.quoteVisibility, isPendingVerification: draft.quoteDeleted == false)
+        guard let quoteId = draft.quoteId else { return nil }
+        return SelectedQuote.reference(quoteId: quoteId, deleted: draft.quoteDeleted)
     }
 
-    /// 恢复后校验引用是否还在（补审 2 本机先行）：先查本机
-    /// 桶，命中按本地版验权刷新；本机查不到时只有 Beary 云
-    /// 路线才走服务器验权（allowsBearyServerSync）——非云
-    /// 路线被引篇本就不在服务器上，404/403 会误清引用，故
-    /// 只保留 quoteId 占位（清旧快照正文/缩略图，ID 与移除
-    /// 入口保留，发布仍带 quoteId），不判已删、不清引用。
-    /// 云路线口径不变：仅 notFound 翻已删态并落盘，403 收起
-    /// 引用卡并清除旧快照，其他失败保留快照不误判。
-    /// 回包时若引用已被用户换掉或清除，不碰当前引用。
     func verifyRestoredQuote() {
-        guard let quote = selectedQuote, quote.isDeleted == false else { return }
-        let quoteEntryId = quote.entryId
-        if let localQuote = localQuoteEntry(quoteId: quoteEntryId),
-           localQuote.content != nil {
-            if localQuote.placeholder == true {
-                applyRestoredQuoteUnavailable(currentQuote: quote, fetched: localQuote)
-            } else {
-                applyRestoredQuoteVerified(currentQuote: quote, fetched: localQuote)
-            }
-            return
-        }
-        guard let accountId = SessionManager.shared.currentUser?.id,
-              BearySyncRouter.allowsBearyServerSync(accountId: accountId) else {
-            selectedQuote = SelectedQuote(entryId: quote.entryId, content: "", createdAt: quote.createdAt, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: false, isUnavailable: true)
-            refreshQuoteSection()
-            refreshToolStrip()
-            saveDraftNow()
-            return
-        }
-        let generation = draftDocumentIdentity.generation
-        BearyAPI.shared.fetchEntry(id: quoteEntryId) { [weak self] result in
-            DispatchQueue.main.async {
-                guard let self, self.draftDocumentIdentity.matches(generation) else { return }
-                guard let currentQuote = self.selectedQuote, currentQuote.entryId == quoteEntryId, currentQuote.isDeleted == false else { return }
-                switch result {
-                case .success(let fetched):
-                    // B6：回包占位或明确无权限时收起旧预览；可预览时按 #6 同步
-                    // 刷新正文/图片/createdAt（见 applyRestoredQuoteVerified）。
-                    let viewerId = SessionManager.shared.currentUser?.id
-                    let viewerIsAuthor = fetched.isMine == true || (fetched.authorId != nil && viewerId != nil && fetched.authorId == viewerId)
-                    if fetched.placeholder == true || (!viewerIsAuthor && fetched.isPublic != true) {
-                        self.applyRestoredQuoteUnavailable(currentQuote: currentQuote, fetched: fetched)
-                        return
-                    }
-                    self.applyRestoredQuoteVerified(currentQuote: currentQuote, fetched: fetched)
-                    return
-                case .failure(let fetchError):
-                    if case .notFound = fetchError {
-                        self.selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil, authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil, publishAt: nil, imgDims: nil, isDeleted: true)
-                        self.refreshQuoteSection()
-                        self.refreshToolStrip()
-                        self.saveDraftNow()
-                    } else if fetchError.isPermissionDenied {
-                        // 审计 26-2：403 与 404 同等处理为终态——来源已无权查看，
-                        // 收起引用卡并清除旧快照（selectedQuote 置空 + 落盘，
-                        // 草稿不再带旧引用 id/正文/缩略图）；不是删除，不挂已删行。
-                        self.selectedQuote = nil
-                        self.refreshQuoteSection()
-                        self.refreshToolStrip()
-                        self.saveDraftNow()
-                    }
-                }
-            }
-        }
-    }
-
-    /// 恢复校验：回包可预览时刷新可见性等字段，并按 #6（第十轮）同步刷新正文/
-    /// 图片/createdAt——引用是实时引用，草稿预览与发布后一致；来源后来改了正文
-    /// 或图片，草稿里不再留旧预览。占位回包缺省时 ?? 兜底留旧快照；图片尺寸随
-    /// 图片同刷（缺省留旧）。notFound→已删、离线→保留快照的口径不动。
-    /// 补缺 P3-41：恢复后以最新有效可见性刷新快照并重算角标（原直接 return，快照恒旧）；
-    /// 落盘使刷新跨杀 App 生效（已删分支同款 saveDraftNow）。
-    func applyRestoredQuoteVerified(currentQuote: SelectedQuote, fetched: Entry) {
-        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: fetched.content ?? currentQuote.content, createdAt: fetched.createdAt ?? currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: fetched.images ?? currentQuote.images, isPublic: fetched.isPublic == true, publishAt: currentQuote.publishAt, imgDims: fetched.imgDims ?? currentQuote.imgDims, isDeleted: false, visibility: fetched.visibility)
-        refreshQuoteSection()
-        saveDraftNow()
-    }
-
-    /// B6 恢复校验：回包占位或明确无权限时收起旧预览——清掉正文和缩略图，
-    /// 保留引用 ID 与移除入口（isDeleted 仍 false，下次恢复重新校验，可恢复）。
-    func applyRestoredQuoteUnavailable(currentQuote: SelectedQuote, fetched: Entry) {
-        selectedQuote = SelectedQuote(entryId: currentQuote.entryId, content: "", createdAt: currentQuote.createdAt, authorName: currentQuote.authorName, authorAvatar: currentQuote.authorAvatar, authorId: fetched.authorId, isMine: fetched.isMine, authorHandle: fetched.authorHandle, images: [], isPublic: fetched.isPublic == true, publishAt: currentQuote.publishAt, imgDims: nil, isDeleted: false, visibility: fetched.visibility, isUnavailable: true)
+        guard let quote = selectedQuote, !quote.isDeleted else { return }
+        selectedQuote = resolvedLocalQuote(quoteId: quote.entryId)
         refreshQuoteSection()
         refreshToolStrip()
-        saveDraftNow()
     }
 
     /// 发布成功 / 丢弃草稿时：只清本篇草稿 + 本篇全部本地图片文件 + 换掉 clientReq。
@@ -1019,8 +924,8 @@ extension BearyComposerViewController {
     func clearDraftAndFiles(notifyOnDeleteFailure: Bool = true) {
         // 本地文件名先快照：删库是异步的，回调时 imageItems 可能已被重置。
         let localNames = imageItems.compactMap { $0.localFile }
-        // 视频本地文件（mp4＋封面）随丢弃一起清：文件名是本篇专属 UUID，
-        // 不会被其他草稿引用；发布成功不走这里（PublishCenter.succeed 清）。
+        // 视频本地文件（mp4＋封面）随丢弃一起清，但仍需核共享桶
+        // 引用与在途租约；发布成功同样走引用核对。
         let discardVideoFile = videoItem?.localFile
         let discardVideoPosterFile = videoItem?.posterFile
         let discardVideoAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
@@ -1047,9 +952,8 @@ extension BearyComposerViewController {
                 if deleted {
                     // P2-11：记录已确认删除，删图走 ioQueue（删前再核对引用），不在主线程同步删。
                     BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
-                    BearyDraftStore.ioQueue.async {
-                        BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
-                    }
+                    BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
+                        [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
                 } else if notifyOnDeleteFailure {
                     self.showToast(message: NSLocalizedString("composer.draft.delete_failed", comment: ""))
                 }
@@ -1058,9 +962,8 @@ extension BearyComposerViewController {
         } else {
             // 无草稿记录：只有未落盘的本地图，同样走后台队列清掉。
             BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
-            BearyDraftStore.ioQueue.async {
-                BearyDraftImageStore.deleteDiaryVideo(videoFile: discardVideoFile, posterFile: discardVideoPosterFile, accountId: discardVideoAccountId)
-            }
+            BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
+                [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
             refreshDraftPillWidth()
         }
     }
@@ -1449,6 +1352,7 @@ extension BearyComposerViewController {
 
     /// 只拆视图不删文件（切草稿时旧篇文件仍归旧篇所有，删文件只在丢弃/发布成功时做）。
     func removeAllImageViews() {
+        cancelImageReorderPreview()
         // 切篇时在途的选图准备一并作废——旧批的项不再记入待定集
         //（其后台回调仍会走 stillThere 门，不再收尾旧批）。
         pendingChoiceAwaiting = []

@@ -340,6 +340,11 @@ class BearyFloatingBar: UIView {
             trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -trailing),
             bottom,
         ])
+        // Every installed floating bar must remain restackable, including
+        // publish pills that intentionally do not bind keyboard notifications.
+        self.bottomConstraint = bottom
+        floatingContainer = container
+        baseBottomConstant = bottomConstant
         return bottom
     }
 
@@ -664,7 +669,6 @@ enum BearyPublishPill {
             .reduce(CGFloat(0)) { $0 + $1.bounds.height + 8 }
         let pillConstant = BearyToast.bottomConstant(for: container) - occupied
         pill.installFloating(in: container, bottomConstant: pillConstant)
-        pill.baseBottomConstant = pillConstant
         UIAccessibility.post(notification: .announcement, argument: NSLocalizedString("publish.publishing", comment: ""))
         pill.alpha = 0
         pill.bearyFadeIn()

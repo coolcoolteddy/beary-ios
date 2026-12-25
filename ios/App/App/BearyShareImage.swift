@@ -861,7 +861,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 点「分享图片」：缺图先自动补下载（opt-A17），补不齐才提示再点
     /// 按缺图版分享；随后关开关页、后台离屏渲染，好了走系统分享。
     /// 补下载与渲染期间给进度 toast（polish-p2-24），不让用户干等猜测；
-    /// 渲染失败 toast（用现成图片保存失败文案）。
+    /// 渲染失败 toast 与系统相册保存失败分开，不误报保存动作。
     @objc private func shareTapped() {
         guard !isRendering else { return }
         let missingURLs = BearyShareImageRenderer.missingPhotoURLs(for: entry)
@@ -933,7 +933,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
                 DispatchQueue.main.async { [weak presenter] in
                     guard let presenter = presenter, presenter.view.window != nil else { return }
                     guard let image = image else {
-                        BearyToast.show(in: presenter.view, message: NSLocalizedString("timeline.toast.image_save_failed", comment: ""))
+                        BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generation_failed", comment: ""))
                         return
                     }
                     let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)

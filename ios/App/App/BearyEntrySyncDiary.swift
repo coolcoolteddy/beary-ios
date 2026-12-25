@@ -22,7 +22,7 @@ extension BearyEntrySync {
                 // 替换的任务是空操作，对仍在途的旧任务清标志并发状态。
                 guard self.diaryRuns[run.accountId] === run,
                       self.diarySyncIdentity[run.accountId] == run.identity,
-                      self.identityMatches(run.identity, kind: run.transportKind) else {
+                      self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "diary page reply discarded, stale run identity, abandoning sync")
                     self.abandonDiaryRun(run, failed: false)
                     return
@@ -134,7 +134,7 @@ extension BearyEntrySync {
                 return
             }
             // LAN piece 2：按本轮的路验 epoch（LAN 轮次验 lanEpoch）。
-            guard self.identityMatches(run.identity, kind: run.transportKind) else {
+            guard self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                 self.queue.async { self.abandonDiaryRun(run, failed: false) }
                 return
             }
@@ -143,7 +143,8 @@ extension BearyEntrySync {
                 // 是静默 return（同拉取回包守卫：否则在途标志不清、状
                 // 态卡在同步中）。
                 guard self.diaryRuns[run.accountId] === run,
-                      self.diarySyncIdentity[run.accountId] == run.identity else {
+                      self.diarySyncIdentity[run.accountId] == run.identity,
+                      self.identityMatches(run.identity, kind: run.transportKind, transport: run.transport) else {
                     BearyLog.debug(tag: "BearyEntrySync", message: "diary finish discarded, stale run identity, abandoning sync")
                     self.abandonDiaryRun(run, failed: false)
                     return

@@ -935,6 +935,268 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: "b_1", accountId: -1).count, 2)
     }
 
+    func testCardCountsReconcileLiveRowsWithoutExposingHiddenOrUnverifiedEntries() {
+        func record(_ uuid: String, _ entry: String, deleted: Bool = false) -> BearyCommentSyncRecord {
+            BearyCommentSyncRecord(uuid: uuid, entryId: entry, content: "synthetic", imageHash: nil,
+                                   createdAt: 1, deleted: deleted)
+        }
+        let assets = BearyProfileAssetsSet(avatar: .empty, comments: [
+            record("a", "visible"), record("b", "visible"), record("c", "visible", deleted: true),
+            record("d", "locked"), record("e", "vault"), record("f", "missing"),
+            record("g", "duplicate"), record("h", "offscreen"),
+            record("same-tombstone", "visible"), record("same-tombstone", "visible", deleted: true),
+            record("same-cross", "visible"), record("same-cross", "offscreen"),
+            record("a", "visible"), record("i", "placeholder"), record("j", "sample-1")
+        ])
+        let requested: Set<String> = ["visible", "locked", "vault", "missing", "duplicate", "placeholder", "sample-1"]
+        let visible = BearySyncTestHelpers.makeEntry(id: "visible", createdAtMs: 1735689600000)
+        var locked = BearySyncTestHelpers.makeEntry(id: "locked", createdAtMs: 1735689600000)
+        locked.faceLocked = 1
+        var vault = BearySyncTestHelpers.makeEntry(id: "vault", createdAtMs: 1735689600000)
+        vault.archived = 1
+        let duplicate = BearySyncTestHelpers.makeEntry(id: "duplicate", createdAtMs: 1735689600000)
+        var nextDayDuplicate = duplicate
+        nextDayDuplicate.createdAt = 1735776000000
+        nextDayDuplicate.faceLocked = 1
+        var placeholder = BearySyncTestHelpers.makeEntry(id: "placeholder", createdAtMs: 1735689600000)
+        placeholder.placeholder = true
+        let sample = BearySyncTestHelpers.makeEntry(id: "sample-1", createdAtMs: 1735689600000)
+        let checked = BearyProfileAssetsSet.verifiedCardCommentIDs(
+            requested: requested, liveEntries: [visible, locked, vault, duplicate, nextDayDuplicate, placeholder, sample])
+        XCTAssertEqual(checked, ["visible"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: checked), ["visible": 2])
+        XCTAssertTrue(BearyProfileAssetsSet.verifiedCardCommentIDs(requested: requested, liveEntries: nil).isEmpty)
+        var after = assets
+        after.comments[0].deleted = true
+        XCTAssertEqual(after.liveCommentCounts(visibleEntryIDs: checked), ["visible": 1])
+        after.comments[1].deleted = true
+        XCTAssertTrue(after.liveCommentCounts(visibleEntryIDs: checked).isEmpty)
+    }
+
+    func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "synthetic-card-count-" + UUID().uuidString
+        let uid = -1
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        XCTAssertEqual(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]), [id: 1])
+        let proof = BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id])
+        XCTAssertTrue(proof?.isCurrent() == true)
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let defaults = UserDefaults.standard
+        let damaged = Data([0xff, 0x00])
+        defaults.set(damaged, forKey: key)
+        XCTAssertFalse(proof?.isCurrent() == true)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]).isEmpty)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, damaged)
+        // Existing recovery evidence is not an authorized old count.
+        defaults.removeObject(forKey: key)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: uid, visibleEntryIDs: [id]).isEmpty)
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testCardCountsDenyAlreadyHealedPrimaryWithRecoveryEvidence() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let uid = -1
+        let id = "synthetic-healed-" + UUID().uuidString
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let original = try XCTUnwrap(defaults.object(forKey: backupKey) as? Data)
+        let oldProof = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let corrupt = Data([0xff, 0x11, 0x00])
+        defaults.set(corrupt, forKey: key)
+        // Existing ordinary display path heals. Its valid-looking primary
+        // and warmed cache do not prove that all later deletions survived.
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: uid).liveComments(entryId: id).count, 1)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, original)
+        let evidence = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(key + ".corrupt-") }
+        XCTAssertEqual(evidence.count, 1)
+        XCTAssertFalse(oldProof.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, original)
+        let evidenceKey = try XCTUnwrap(evidence.first)
+        XCTAssertEqual(defaults.object(forKey: evidenceKey) as? Data, corrupt)
+    }
+
+    func testCardCountsDenyConflictingBackupAndNewEvidenceEvenIfPrimaryUnchanged() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let uid = -1
+        let id = "synthetic-conflict-" + UUID().uuidString
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "synthetic", imageHash: nil, accountId: uid))
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: uid)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let primary = try XCTUnwrap(defaults.object(forKey: key) as? Data)
+        let proof = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let differentBackup = try XCTUnwrap(BearyStoreSchema.encodeObject(BearyProfileAssetsSet.empty, encoder: JSONEncoder()))
+        defaults.set(differentBackup, forKey: backupKey)
+        XCTAssertFalse(proof.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, primary)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? Data, differentBackup)
+
+        defaults.set(primary, forKey: backupKey)
+        let next = try XCTUnwrap(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        let backupEvidenceKey = backupKey + ".corrupt-fixture-" + UUID().uuidString
+        defaults.set(differentBackup, forKey: backupEvidenceKey)
+        XCTAssertFalse(next.isCurrent())
+        XCTAssertNil(BearyProfileAssetsStore.readOnlyCardCounts(accountId: uid, visibleEntryIDs: [id]))
+        XCTAssertEqual(defaults.object(forKey: backupEvidenceKey) as? Data, differentBackup)
+        XCTAssertEqual(defaults.object(forKey: key) as? Data, primary)
+        XCTAssertEqual(defaults.object(forKey: backupKey) as? Data, primary)
+    }
+
+    func testExplicitBookmarkActionPublishesCommittedProjectionOnlyOnce() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "bookmark-projection-" + UUID().uuidString
+        let account = -1
+        let owner = BearyBookmarkProjection.Owner(accountId: account, sessionGeneration: 0, authEpoch: 0)
+        var observed: [Bool] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: BearyBookmarkSyncStore.bookmarksChangedName, object: nil, queue: nil) { _ in
+                XCTAssertTrue(Thread.isMainThread)
+                let snapshot = BearyBookmarkProjection(
+                    owner: owner, live: BearyBookmarkSyncStore.bookmarks(accountId: account))
+                observed.append(snapshot.contains(id))
+            }
+        defer { NotificationCenter.default.removeObserver(token) }
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: account, bookmarked: true, mayCommit: { false }), .failed)
+        XCTAssertTrue(observed.isEmpty)
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: account, bookmarked: true), .changed(true))
+        let old = BearyBookmarkSyncStore.allRecords(accountId: account)
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: account, bookmarked: true), .unchanged(true))
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: account, bookmarked: false), .changed(false))
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: account, bookmarked: false), .unchanged(false))
+        XCTAssertFalse(BearyBookmarkSyncStore.applyRemote(old, accountId: account))
+        XCTAssertEqual(observed, [true, false])
+        XCTAssertFalse(BearyBookmarkProjection(owner: owner, live: BearyBookmarkSyncStore.bookmarks(accountId: account)).contains(id))
+        XCTAssertTrue(BearyBookmarkSyncStore.removedTable(accountId: account)[id] != nil)
+    }
+
+    func testBookmarkPublicationVerifiesBothPrimaryAndRecoveryKeysAndRollsBack() {
+        let desired: [(String, [String: Int])] = [
+            ("live", ["new": 42]), ("removed", ["prior": 43]),
+            ("live.backup", ["new": 42]), ("removed.backup", ["prior": 43]),
+        ]
+        let previous: [String: Any] = ["live": ["old": 1], "removed": ["a": 2],
+                                        "live.backup": "historical raw", "removed.backup": ["a": 2]]
+        for failedKey in ["removed", "removed.backup"] {
+            var storage = previous
+            var rejected = false
+            var newlyWritten: [String] = []
+            var rollbackUnverified = false
+            let ok = BearyBookmarkSyncStore.publishVerifiedTables(
+                desired: desired, read: { storage[$0] },
+                write: { key, value in
+                    if !rejected, key == failedKey {
+                        rejected = true
+                        return
+                    }
+                    if !rejected { newlyWritten.append(key) }
+                    storage[key] = value
+                }, onRollbackUnverified: { rollbackUnverified = true })
+            XCTAssertFalse(ok)
+            XCTAssertFalse(rollbackUnverified)
+            XCTAssertEqual(storage["live"] as? [String: Int], previous["live"] as? [String: Int])
+            XCTAssertEqual(storage["removed"] as? [String: Int], previous["removed"] as? [String: Int])
+            XCTAssertEqual(storage["live.backup"] as? String, "historical raw")
+            XCTAssertEqual(storage["removed.backup"] as? [String: Int], previous["removed.backup"] as? [String: Int])
+            if failedKey == "removed" { XCTAssertEqual(newlyWritten, ["live"]) }
+        }
+        var storage = previous
+        XCTAssertTrue(BearyBookmarkSyncStore.publishVerifiedTables(
+            desired: desired, read: { storage[$0] }, write: { storage[$0] = $1 }))
+        for (key, table) in desired { XCTAssertEqual(storage[key] as? [String: Int], table) }
+    }
+
+    func testConcurrentLocalAndRemoteBookmarkWritesShareOnePhysicalBucket() {
+        purgeProfileKeys()
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "beary.bookmark.synthetic.concurrent", attributes: .concurrent)
+        let prefix = UUID().uuidString
+        let localIDs = (0..<8).map { prefix + "-local-\($0)" }
+        let remoteIDs = (0..<8).map { prefix + "-remote-\($0)" }
+        for id in localIDs {
+            queue.async(group: group) {
+                _ = BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: 101, bookmarked: true)
+            }
+        }
+        for id in remoteIDs {
+            queue.async(group: group) {
+                _ = BearyBookmarkSyncStore.applyRemote([
+                    BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1, deleted: 0)
+                ], accountId: 102)
+            }
+        }
+        let drained = expectation(description: "all bookmark transactions completed")
+        group.notify(queue: .main) { drained.fulfill() }
+        guard XCTWaiter.wait(for: [drained], timeout: 30) == .completed else {
+            XCTFail("bookmark transactions did not complete")
+            return
+        }
+        defer { purgeProfileKeys() }
+        let expected = Set(localIDs + remoteIDs)
+        XCTAssertEqual(Set(BearyBookmarkSyncStore.bookmarks(accountId: -1).keys), expected)
+        XCTAssertEqual(Set(BearyBookmarkSyncStore.completeExportRecords(accountId: -1)?.filter { $0.deleted == 0 }.map { $0.entryId } ?? []), expected)
+        XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
+        XCTAssertTrue(BearyBookmarkSyncStore.bookmarks(accountId: -1).isEmpty)
+        XCTAssertTrue(BearyBookmarkSyncStore.removedTable(accountId: -1).isEmpty)
+        for key in [BearyBookmarkSyncStore.key(accountId: -1), BearyBookmarkSyncStore.removedKey(accountId: -1)] {
+            XCTAssertNil(UserDefaults.standard.object(forKey: key))
+            XCTAssertNil(UserDefaults.standard.object(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: key)))
+        }
+    }
+
+    func testFavoritesLoadGateCoalescesCancelAndRejectsLateIdentityResponse() throws {
+        let owner = BearyBookmarkProjection.Owner(accountId: 42, sessionGeneration: 1, authEpoch: 1)
+        let newOwner = BearyBookmarkProjection.Owner(accountId: 42, sessionGeneration: 1, authEpoch: 2)
+        let initial = BearyBookmarkProjection(owner: owner, live: ["a": 1, "b": 2])
+        let cancelled = BearyBookmarkProjection(owner: owner, live: ["b": 2])
+        XCTAssertEqual(initial.orderedEntryIds, ["b", "a"])
+        XCTAssertFalse(cancelled.contains("a"))
+        var gate = BearyBookmarkProjectionLoadGate()
+        let old = try XCTUnwrap(gate.request(initial))
+        XCTAssertNil(gate.request(cancelled))
+        XCTAssertNil(gate.request(cancelled))
+        let stale = try XCTUnwrap(gate.finish(old, current: cancelled))
+        XCTAssertFalse(stale.accepted)
+        let latest = try XCTUnwrap(stale.next)
+        XCTAssertEqual(latest.projection, cancelled)
+        XCTAssertNil(gate.finish(old, current: cancelled))
+        XCTAssertEqual(gate.active, latest)
+        let ownerChanged = BearyBookmarkProjection(owner: newOwner, live: cancelled.live)
+        let outdated = try XCTUnwrap(gate.finish(latest, current: ownerChanged))
+        XCTAssertFalse(outdated.accepted)
+        let fresh = try XCTUnwrap(outdated.next)
+        XCTAssertEqual(fresh.projection.owner, newOwner)
+        let confirmed = try XCTUnwrap(gate.finish(fresh, current: ownerChanged))
+        XCTAssertTrue(confirmed.accepted)
+        XCTAssertNil(confirmed.next)
+    }
+
+    func testFavoritesLoadGateNeverRestoresLastCancelledRowOrReplaysOldCompletion() throws {
+        let owner = BearyBookmarkProjection.Owner(accountId: -1, sessionGeneration: 0, authEpoch: 0)
+        let initial = BearyBookmarkProjection(owner: owner, live: ["fixture": 42])
+        let empty = BearyBookmarkProjection(owner: owner, live: [:])
+        var gate = BearyBookmarkProjectionLoadGate()
+        let old = try XCTUnwrap(gate.request(initial))
+        XCTAssertNil(gate.request(empty))
+        let result = try XCTUnwrap(gate.finish(old, current: empty))
+        XCTAssertFalse(result.accepted)
+        XCTAssertNil(result.next)
+        XCTAssertNil(gate.request(empty))
+        XCTAssertNil(gate.finish(old, current: empty))
+        let newest = try XCTUnwrap(gate.request(initial))
+        XCTAssertNotEqual(old.sequence, newest.sequence)
+        XCTAssertNil(gate.finish(old, current: initial))
+        XCTAssertEqual(gate.active, newest)
+    }
+
     func testCorruptBookmarkTableAbortsToggleAndQuarantines() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }
@@ -946,8 +1208,80 @@ extension BearyProfileAssetsSyncTests {
             .filter { $0.hasPrefix(key + ".corrupt-") }
         XCTAssertEqual(quarantined.count, 1)
         XCTAssertEqual(UserDefaults.standard.string(forKey: quarantined[0]), "not-a-table")
-        // 隔离后可重新收藏。
-        XCTAssertTrue(BearyBookmarkSyncStore.toggle(entryId: "b_1", accountId: -1))
+        // 隔离证据不是空库：后续读/写不能把丢失表当空表重建。
+        XCTAssertTrue(BearyBookmarkSyncStore.bookmarks(accountId: -1).isEmpty)
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: "b_1", accountId: -1, bookmarked: true), .failed)
+        XCTAssertNil(BearyBookmarkSyncStore.completeExportRecords(accountId: -1))
+        XCTAssertNil(BearyBookmarkSyncStore.syncRecordsIfReadable(accountId: -1))
+        XCTAssertNil(UserDefaults.standard.object(forKey: key))
+    }
+
+    func testBookmarkQuarantineNeverGrantsOverwriteWithoutVerifiedRawCopyAndRemoval() {
+        let original = Data([0xff, 0x00, 0x42])
+        for variant in ["rejectedCopy", "wrongCopy", "rejectedRemoval", "success"] {
+            var values: [String: Any] = ["primary": original]
+            let isolated = BearyBookmarkSyncStore.quarantineVerifiedValue(
+                key: "primary", read: { values[$0] },
+                write: { key, value in
+                    if key == "quarantine", variant == "rejectedCopy" { return }
+                    if key == "quarantine", variant == "wrongCopy" {
+                        values[key] = Data([0x01])
+                        return
+                    }
+                    if key == "primary", variant == "rejectedRemoval" { return }
+                    values[key] = value
+                }, makeDestination: { "quarantine" })
+            XCTAssertEqual(isolated, variant == "success")
+            if variant == "success" {
+                XCTAssertNil(values["primary"])
+                XCTAssertEqual(values["quarantine"] as? Data, original)
+            } else {
+                XCTAssertEqual(values["primary"] as? Data, original)
+            }
+        }
+    }
+
+    func testMissingBookmarkPrimaryRecoversVerifiedLastGoodTombstones() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let removedKey = BearyBookmarkSyncStore.removedKey(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: removedKey)
+        let id = UUID().uuidString
+        defaults.set([id: 100], forKey: backup)
+        XCTAssertEqual(BearyBookmarkSyncStore.removedTable(accountId: -1), [id: 100])
+        XCTAssertEqual(defaults.object(forKey: removedKey) as? [String: Int], [id: 100])
+        let admission = BearyBookmarkSyncStore.remoteAdmission()
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote(
+            [BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1, deleted: 0)],
+            accountId: -1, admission: admission), .unchanged)
+        XCTAssertFalse(BearyBookmarkSyncStore.bookmarks(accountId: -1).keys.contains(id))
+    }
+
+    func testOldBookmarkExchangeCannotPublishAcrossPhysicalBucketClear() {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = UUID().uuidString
+        let remote = [BearyBookmarkSyncRecord(entryId: id, bookmarkedAt: 1, deleted: 0)]
+        let admittedBeforeClear = BearyBookmarkSyncStore.remoteAdmission()
+        XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote(remote, accountId: 42, admission: admittedBeforeClear), .stale)
+        XCTAssertTrue(BearyBookmarkSyncStore.bookmarks(accountId: -1).isEmpty)
+
+        // Gate was granted at request time but the physical clear wins
+        // before merge reaches its state lock.
+        let admittedAtGate = BearyBookmarkSyncStore.remoteAdmission()
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote(remote, accountId: 42,
+            admission: admittedAtGate, commitIfAuthorized: { commit in
+                XCTAssertTrue(BearyBookmarkSyncStore.clearLocalBookmarkTables())
+                return commit()
+            }), .stale)
+        XCTAssertTrue(BearyBookmarkSyncStore.bookmarks(accountId: -1).isEmpty)
+        let fresh = BearyBookmarkSyncStore.remoteAdmission()
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote(remote, accountId: 42, admission: fresh,
+            commitIfAuthorized: { _ in nil }), .stale)
+        XCTAssertEqual(BearyBookmarkSyncStore.mergeRemote(remote, accountId: 42, admission: fresh), .changed)
+        XCTAssertEqual(BearyBookmarkSyncStore.bookmarks(accountId: -1)[id], 1)
     }
 
     func testCorruptTombstoneTableQuarantinedNotOverwritten() {

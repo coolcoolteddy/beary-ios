@@ -135,13 +135,15 @@ final class BearySettingsViewController: UIViewController {
     /// 输入实时匹配设置项，点结果直达子页或滚动到开关/危险行所在组。
     let settingsSearchField = UITextField()
     let settingsSearchResultsStack = UIStackView()
-    var settingsSearchMatchedActions: [Selector?] = []
-    var settingsSearchMatchedScrollTargets: [UIView?] = []
+    var settingsSearchMatchedTitleKeys: [String] = []
+    var settingsSearchAccountId: Int?
+    var settingsSearchAuthEpoch: Int?
+    var settingsSearchAvailableTitleKeys: [String] = []
     /// 最近改动一行（D9 增量）：搜索框下只显设置同步记账里最近
     /// 改的一项，点按直达；从未改过整行不显（见 Layout 刷新）。
     let settingsSearchRecentStack = UIStackView()
-    var settingsSearchRecentAction: Selector?
-    var settingsSearchRecentScrollTarget: UIView?
+    var settingsSearchRecentTitleKey: String?
+    weak var settingsSearchRecentButton: UIButton?
     /// 恢复默认就地刷新原行开关（D9 增量，build 时赋值）。
     var soundToggle: UISwitch?
     var hapticsToggle: UISwitch?
@@ -188,6 +190,7 @@ final class BearySettingsViewController: UIViewController {
     /// 视觉批：设置页渐进披露（规范 §3）——两组折叠的持有者，由
     /// makeDisclosureCard 建、toggle 方法翻转；默认收起。
     var helpMoreDisclosure: SettingsDisclosure?
+    weak var shareBearyRowWrapper: UIView?
     /// 2026-10-29 第 10 项：页底版本脚注（通用组版本行移至页底，Bundle 动态读）。
     let versionFooterWrap = UIView()
     /// UID 页底行（2026-12-17 Li 定：UID 挪设置页底部，只读）。
@@ -213,6 +216,7 @@ final class BearySettingsViewController: UIViewController {
     var imageLayoutDetailLabel: UILabel?
     /// 自定义图标各格按钮（回页重算 Plus 锁态，见 refreshAppIconLockStates）。
     var appIconButtons: [UIButton] = []
+    var renderedAppIconName: String?
 
     // 设备分组
     let deviceCountLabel = UILabel()
@@ -244,7 +248,6 @@ final class BearySettingsViewController: UIViewController {
     /// 从未加进任何行，进度写了也白写）。
     let importExportDetailLabel = UILabel()
     /// 存储空间行尾用量（后台测量后填，见 buildStorageDataSection）。
-    var storageDetailLabel: UILabel?
     /// 上传画质行尾文案（选择框选完当场刷新）。
     var uploadQualityDetailLabel: UILabel?
 
@@ -265,6 +268,8 @@ final class BearySettingsViewController: UIViewController {
         // 用户变化广播到达时补刷账号卡（登录／退出／/me 刷新改名改头像
         // 都走这里；直接刷新路径见 refreshAccountCard）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleSettingsIconReceipt(_:)),
+                                               name: BearySettingsIconChange.didFinishNotification, object: nil)
     }
 
     deinit {
@@ -279,6 +284,7 @@ final class BearySettingsViewController: UIViewController {
         refreshGeneralRowDetails()
         refreshPersonalizeRowDetails()
         refreshDeveloperModeRow()
+        refreshSettingsSearchAvailability()
         refreshSettingsSearchRecent()
         // 买完 Plus 返回即刷新（opt-B10）：先按统一门刷行尾，再按
         // TTL 拉 detail 补到期日——详情刚拉过且与统一门一致时不

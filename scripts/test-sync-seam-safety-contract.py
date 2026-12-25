@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Source contracts and synthetic delayed-callback lease cases; no real data/transport."""
+from dataclasses import dataclass, replace
+from pathlib import Path
+import unittest
+ROOT = Path(__file__).resolve().parents[1] / 'ios/App/App'
+source = (ROOT / 'BearyChromeTopBar.swift').read_text()
+kick = (ROOT / 'BearyEntrySyncKick.swift').read_text()
+runner = (ROOT / 'BearyEntrySyncHelpers.swift').read_text()
+timeline = (ROOT / 'BearyTimelineEntry.swift').read_text()
+def part(text, start, end): return text.split(start, 1)[1].split(end, 1)[0]
+
+@dataclass(frozen=True)
+class Context:
+    account: int = 1
+    auth_epoch: int = 1
+    road: str = 'lan'
+    route_epoch: int = 1
+    cloud: bool = True
+    lan: bool = True
+    network_blocked: bool = False
+    state: str = 'syncing'
+
+    def current(self, expected, generation, expected_generation):
+        return generation == expected_generation and (self.cloud or self.lan) and self.account is not None and self == expected
+
+class Safety(unittest.TestCase):
+    def test_no_renderer_manual_confirmation(self):
+        renderer = part(source, 'func refreshSyncSeam(', 'private func cancelSyncSeamDelay')
+        self.assertNotIn('syncNow(', renderer)
+        self.assertNotIn('kickAll(', renderer)
+        self.assertNotIn('markFirstSyncConfirmed', renderer)
+        # No tap/retry callback may call the general first-sync-confirming API:
+        # the failed snapshot has no exact route/epoch/peer proof.
+        self.assertNotIn('.syncNow(', source)
+        self.assertNotIn('onRetryTap', source)
+        self.assertNotIn('retryTapped', source)
+        self.assertIn('markFirstSyncConfirmed(peerDeviceId:', part(kick, 'func syncNow(', 'func attachManualBackgroundTask('))
+
+    def test_failure_guidance_is_not_an_implicit_route_confirmation(self):
+        # All of these route/peer scenarios are deliberately handled by the
+        # same production fail-closed branch. None may get a fake retry button.
+        # The deliberate pull remains a separate event that can start manual sync.
+        failure = part(source, 'case .failed:\n            cancelSyncSeamDelay()', 'case .usingLocal:')
+        interactivity = part(source, 'func updateSyncSeamInteractivity()', '/// 同步态广播')
+        for scenario in (
+            'iCloud failed, different unconfirmed LAN peer connected',
+            'LAN failed, original peer disconnected',
+            'LAN failed, different peer connected and confirmed',
+            'LAN and iCloud mixed failures, latest road differs',
+            'iCloud failed, same current route but no original epoch proof',
+        ):
+            with self.subTest(scenario=scenario):
+                self.assertIn('settings.data_status.sync_failed', failure)
+                self.assertIn('settings.sync_seam.pull', failure)
+                self.assertIn('kind: .failed', failure)
+                self.assertNotIn('syncNow(', failure)
+                self.assertIn('seam.isUserInteractionEnabled = false', interactivity)
+                self.assertNotIn('.button', interactivity)
+                self.assertNotIn('accessibilityActivate()', source)
+        manual = part(timeline, 'func beginCustomPullRefresh()', 'func endCustomPullRefresh()')
+        self.assertIn('beginPullSyncSeam(willSync: !throttled)', manual)
+        self.assertIn('BearyEntrySync.shared.syncNow()', manual)
+        self.assertLess(manual.index('if throttled'), manual.index('BearyEntrySync.shared.syncNow()'))
+        self.assertIn('extraLegRoadKinds[key] = nil', runner)
+
+    def test_local_and_throttled_completion_not_success(self):
+        begin = part(source, 'func beginPullSyncSeam(', 'func finishPullSyncSeam(')
+        finish = part(source, 'func finishPullSyncSeam(', '/// 离线横幅')
+        self.assertNotIn('kind: .synced', begin + finish)
+        self.assertNotIn('kind: .syncing', begin)
+        self.assertNotIn('BearyHaptics.selection', finish)
+        self.assertIn('guard willSync, !syncSeamOffline', begin)
+        self.assertIn('if !syncSeamShownSyncing { syncSeamManualPullHapticPending = false }', finish)
+        self.assertIn('beginPullSyncSeam(willSync: !throttled)', timeline)
+        self.assertLess(timeline.index('if throttled {\n            endCustomPullRefresh()'), timeline.index('BearyEntrySync.shared.syncNow()'))
+
+    def test_scope_current_snapshot_before_notification(self):
+        self.assertIn('sync.publishedSyncStates[$0]', source)
+        self.assertLess(runner.index('self.publishedSyncStates[accountId] = state'),runner.index('name: .bearySyncStateDidPublish'))
+        context = part(source, 'private func currentSyncSeamContext()', 'private func invalidateSyncSeamCallbacks()')
+        for needle in ('authEpoch:', 'routeEpoch:', 'iCloudEnabled:', 'lanEnabled:', 'networkBlocked:', 'syncSeamContext == context', 'syncSeamGeneration == generation'):
+            self.assertIn(needle, context)
+        self.assertGreaterEqual(source.count('self.syncSeamCallbackIsCurrent(generation)'), 6)
+        self.assertIn('self.syncSeamPendingRequest == request', source)
+        self.assertIn('syncSeamView?.cancelTextMorph()', source)
+
+    def test_synthetic_stale_callback_leases(self):
+        old = Context()
+        self.assertTrue(old.current(old, 1, 1))
+        for change in ({'account':2}, {'account':None}, {'auth_epoch':2}, {'road':'iCloud'}, {'route_epoch':2}, {'cloud':False}, {'lan':False}, {'cloud':False,'lan':False}, {'network_blocked':True}, {'state':'synced'}):
+            self.assertFalse(replace(old, **change).current(old, 1, 1), change)
+        # Returning to same phase after a new round must still reject old work.
+        self.assertFalse(old.current(old, 2, 1))
+        self.assertFalse(Context(cloud=False,lan=False).current(Context(cloud=False,lan=False),1,1))
+
+if __name__ == '__main__': unittest.main()

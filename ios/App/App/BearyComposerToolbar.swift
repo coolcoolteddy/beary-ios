@@ -414,13 +414,17 @@ extension BearyComposerViewController {
     /// （可挑旧标签、可新建）；确定后记进 selectedTags 并刷新元信息行。
     @objc func didTapTagTool() {
         BearyTagPicker.show(from: self, selected: selectedTags) { [weak self] tags in
-            guard let self = self else { return }
+            guard let self = self, tags != self.selectedTags else { return }
             // 选择器删掉的标签同步删正文 #token（点删一致，2026-12-15）。
             let removed = self.selectedTags.filter { old in
                 !tags.contains { $0.lowercased() == old.lowercased() }
             }
+            let editVersion = self.editorEditVersion
             self.removeHashTokens(forTags: removed)
             self.selectedTags = tags
+            // A selection-only edit has no text delegate callback.
+            if self.editorEditVersion == editVersion { self.editorEditVersion += 1 }
+            self.scheduleDraftSave()
             self.refreshTagsRow()
             self.updatePublishState()
         }
@@ -586,7 +590,8 @@ extension BearyComposerViewController {
         // 拉满 32 时字形在标签框内居中、图钉钉框顶，图钉中心比字形
         // 高约 4pt（2026-12-20 截图实测）；meta 容器行内居中承接。
         locationMetaButton.tintColor = BearyColors.gray
-        // 地址完整显示（2026-12-13 Li 定）：不省略号截断，长地址换行。
+        // 地址显示分档：AX 多行换行全文；非 AX 单行封顶、尾部
+        // 省略号截断（与同行日期/天气/标签同口径），完整地名点开面板看。
         // 图钉＋标签自钉进 UIControl 容器：容器无 intrinsic，尺寸由
         // meta 容器按标签实测（见 measureItem）；用 UIButton 时其
         // intrinsic 不算自钉子视图，宽塌陷、地址逐字竖排。
@@ -598,10 +603,10 @@ extension BearyComposerViewController {
         locationMetaLabel.font = BearyDynamicType.secondaryFont()
         locationMetaLabel.adjustsFontForContentSizeCategory = true
         locationMetaLabel.textColor = BearyColors.gray
-        // 非 AX 单行封顶截断（天气/标签钉右恒可见，完整地名点开
+        // 非 AX 单行封顶截尾（天气/标签钉右恒可见，完整地名点开
         // 面板看）；AX 在 refreshMetaRow 切回多行按字换行全文显示。
         locationMetaLabel.numberOfLines = 1
-        locationMetaLabel.lineBreakMode = .byClipping
+        locationMetaLabel.lineBreakMode = .byTruncatingTail
         locationMetaLabel.translatesAutoresizingMaskIntoConstraints = false
         locationMetaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         locationMetaLabel.setContentCompressionResistancePriority(.required, for: .vertical)
@@ -765,7 +770,7 @@ extension BearyComposerViewController {
         // 地点标签行数随字号档：AX 多行全文，非 AX 单行封顶截断。
         let metaIsAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         locationMetaLabel.numberOfLines = metaIsAX ? 0 : 1
-        locationMetaLabel.lineBreakMode = metaIsAX ? .byCharWrapping : .byClipping
+        locationMetaLabel.lineBreakMode = metaIsAX ? .byCharWrapping : .byTruncatingTail
         // 天气入口常驻：五态都直接落终值显隐/alpha，不走淡入
         // （淡入残留只会把入口藏掉；2026-12-16 Li 真机能点看不见）。
         let showWeatherChip = {
@@ -2079,7 +2084,7 @@ extension BearyComposerViewController {
             mutable.deleteCharacters(in: range)
             if cursor > range.location { cursor = max(range.location, cursor - range.length) }
         }
-        textView.attributedText = mutable
+        installFormattedBody(mutable, font: effectiveBodyFont)
         textView.selectedRange = NSRange(location: min(cursor, mutable.length), length: 0)
         hashTokenTagKeys.subtract(removedKeys)
         editorEditVersion += 1

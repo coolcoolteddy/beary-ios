@@ -1,4 +1,5 @@
 import UIKit
+import ObjectiveC
 
 // ===== 批量操作执行层（2026-12-13 批量多选）=====
 // 一批只执行一个操作；本地落盘整批成功或回滚，任一失败逆序
@@ -13,27 +14,143 @@ enum BearyBatchOperations {
     /// 复位再 reload（新行 alpha 正常，不闪回）；失败动画复位。
     /// 行视图强引用只活到 finish，复位即释放；执行中滚动复用的
     /// cell 可能短暂带 dim，finish 复位兜底。
+    /// An execution may outlive selection dismissal. Its receipt may still
+    /// commit, but it must not alter a replacement selection or its rows.
+    final class SelectionPresentation {
+        private(set) var generation = UUID()
+        private(set) var active = false
+        private(set) var owner: BearyBookmarkProjection.Owner?
+        var exit: BatchRowExit?
+        var onInvalidOwner: (() -> Void)?
+
+        /// A live selection cannot survive owner/epoch replacement. Only
+        /// this presentation may retire its own selection and exact row
+        /// leases. No old result is shown in the new session.
+        func requireCurrentOwner() -> Bool {
+            guard active else { return false }
+            guard owner == BearyBookmarkStore.currentOwner() else {
+                if let onInvalidOwner {
+                    onInvalidOwner()
+                } else {
+                    setActive(false)
+                }
+                return false
+            }
+            return true
+        }
+
+        func setActive(_ value: Bool) {
+            if value {
+                generation = UUID()
+                owner = BearyBookmarkStore.currentOwner()
+                active = true
+            } else {
+                // Synchronous cleanup while the selector still owns its
+                // interaction gate; never defer old row restoration.
+                exit?.restore(animated: false)
+                exit = nil
+                active = false
+            }
+        }
+    }
+
+    /// A dim lease is bound to the actual rendered row instance and
+    /// owner. Reuse/reconfigure retires it before the new binding is drawn,
+    /// including A -> B -> A with the same entry id.
+    private final class RowDimLease {
+        let owner: BearyBookmarkProjection.Owner
+        let entryId: String
+        let initialAlpha: CGFloat
+        init(owner: BearyBookmarkProjection.Owner, entryId: String, initialAlpha: CGFloat) {
+            self.owner = owner
+            self.entryId = entryId
+            self.initialAlpha = initialAlpha
+        }
+    }
+
+    private static var rowDimLeaseKey: UInt8 = 0
+
+    private static func dimLease(on view: UIView) -> RowDimLease? {
+        objc_getAssociatedObject(view, &rowDimLeaseKey) as? RowDimLease
+    }
+
+    /// Actual binding boundaries call this before reusing the row.
+    static func invalidateRowPresentation(_ view: UIView) {
+        guard let lease = dimLease(on: view) else { return }
+        releaseDimLease(lease, on: view)
+    }
+
+    private static func releaseDimLease(_ lease: RowDimLease, on view: UIView) {
+        guard dimLease(on: view) === lease else { return }
+        objc_setAssociatedObject(view, &rowDimLeaseKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        // Preserve a newer independent alpha animation that has already
+        // set a different final model value.
+        if view.alpha == lease.initialAlpha * 0.45 { view.alpha = lease.initialAlpha }
+    }
+
     final class BatchRowExit {
         private let entries: [Entry]
         private let visibleRows: () -> [(String, CGRect, UIView?)]
-        private var dimmed: [(view: UIView, alpha: CGFloat, interaction: Bool)] = []
+        private weak var presentation: SelectionPresentation?
+        private let generation: UUID
+        private let owner: BearyBookmarkProjection.Owner?
+        private var dimmed: [(view: UIView, lease: RowDimLease)] = []
 
-        init(entries: [Entry], visibleRows: @escaping () -> [(String, CGRect, UIView?)]) {
+        init(entries: [Entry], visibleRows: @escaping () -> [(String, CGRect, UIView?)],
+             presentation: SelectionPresentation) {
             self.entries = entries
             self.visibleRows = visibleRows
+            self.presentation = presentation
+            self.generation = presentation.generation
+            self.owner = presentation.owner
+        }
+
+        var isCurrent: Bool {
+            guard let presentation, presentation.active,
+                  presentation.generation == generation,
+                  presentation.exit === self else { return false }
+            // Check actual exit instance before owner invalidation: a late
+            // receipt from an earlier action cannot retire a newer action.
+            return presentation.requireCurrentOwner()
+        }
+
+        /// Dismiss or finish only this action. A second callback from a
+        /// completed or replaced exit has no presentation to mutate.
+        func retirePresentation() -> Bool {
+            guard isCurrent, let presentation else { return false }
+            restore(animated: false)
+            presentation.exit = nil
+            return true
+        }
+
+        /// A successful toast can be undone after its own selection exits,
+        /// but not while a new selection owns this page.
+        var permitsUndoPresentation: Bool {
+            presentation?.generation == generation &&
+                owner == BearyBookmarkStore.currentOwner()
         }
 
         func begin() {
-            guard dimmed.isEmpty else { return }
+            guard isCurrent, dimmed.isEmpty, let owner else { return }
             let ids = Set(entries.compactMap { $0.id })
             for (entryId, _, rowView) in visibleRows() where ids.contains(entryId) {
-                guard let rowView = rowView,
+                guard let rowView,
                       !dimmed.contains(where: { $0.view === rowView }) else { continue }
-                dimmed.append((rowView, rowView.alpha, rowView.isUserInteractionEnabled))
-                rowView.isUserInteractionEnabled = false
+                if let cell = rowView as? BearyTimelineCell, cell.displayedEntryId != entryId { continue }
+                if let cell = rowView as? BearyDiaryCardCell, cell.currentEntry?.id != entryId { continue }
+                BearyBatchOperations.invalidateRowPresentation(rowView)
+                let lease = RowDimLease(owner: owner, entryId: entryId, initialAlpha: rowView.alpha)
+                objc_setAssociatedObject(rowView, &BearyBatchOperations.rowDimLeaseKey,
+                                         lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+                dimmed.append((rowView, lease))
             }
+            // Row interaction is already owned by the selection controller;
+            // the dim lease must not overwrite its interaction restoration.
             guard !dimmed.isEmpty else { return }
-            let dim = { for item in self.dimmed { item.view.alpha = item.alpha * 0.45 } }
+            let dim = { for item in self.dimmed {
+                guard BearyBatchOperations.dimLease(on: item.view) === item.lease else { continue }
+                item.view.alpha = item.lease.initialAlpha * 0.45
+            } }
             if BearyMotion.animated(true) {
                 UIView.animate(withDuration: BearyMotion.micro, animations: dim)
             } else {
@@ -47,8 +164,8 @@ enum BearyBatchOperations {
             dimmed = []
             let reset = {
                 for item in items {
-                    item.view.alpha = item.alpha
-                    item.view.isUserInteractionEnabled = item.interaction
+                    guard item.lease.owner == self.owner else { continue }
+                    BearyBatchOperations.releaseDimLease(item.lease, on: item.view)
                 }
             }
             if animated, BearyMotion.animated(true) {
@@ -63,10 +180,10 @@ enum BearyBatchOperations {
         SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
     }
 
-    /// 是否登记墓碑传播：只留本机／本地独有篇从未出境不传播；
+    /// 是否登记墓碑传播：仅只留本机不传播；
     /// 其余（含游客局域网篇）传播到各条同步路。
     private static func needsPropagation(_ entry: Entry) -> Bool {
-        entry.shouldPropagate
+        entry.isSyncable
     }
 
     // 本地先行（批2 D）：同步路由永不选 Beary 服务器路，
@@ -94,31 +211,39 @@ enum BearyBatchOperations {
     /// 执行入口。done(true) 退出选择模式；done(false) 保留选择（如付费墙/取消确认）。
     static func perform(key: String, entries: [Entry], host: UIViewController,
                         contextTag: String? = nil,
+                        presentation: SelectionPresentation,
                         visibleRows: @escaping () -> [(String, CGRect, UIView?)] = { [] },
                         reload: @escaping () -> Void,
                         done: @escaping (Bool) -> Void) {
+        guard presentation.requireCurrentOwner() else { return }
         let own = entries.filter { BearyDiaryPin.isOwn($0) }
         guard !own.isEmpty else {
             BearyToast.show(in: host.view, message: NSLocalizedString("batch.none_own", comment: ""))
             done(false)
             return
         }
-        let exit = BatchRowExit(entries: own, visibleRows: visibleRows)
+        let exit = BatchRowExit(entries: own, visibleRows: visibleRows, presentation: presentation)
+        presentation.exit?.restore(animated: false)
+        presentation.exit = exit
+        let complete: (Bool) -> Void = { [weak exit] success in
+            guard exit?.retirePresentation() == true else { return }
+            done(success)
+        }
         switch key {
-        case "delete": confirmDelete(entries: own, host: host, reload: reload, done: done, exit: exit)
-        case "move": pickBook(entries: own, host: host, reload: reload, done: done, exit: exit)
-        case "tag": addTags(entries: own, host: host, reload: reload, done: done, exit: exit)
+        case "delete": confirmDelete(entries: own, host: host, reload: reload, done: complete, exit: exit)
+        case "move": pickBook(entries: own, host: host, reload: reload, done: complete, exit: exit)
+        case "tag": addTags(entries: own, host: host, reload: reload, done: complete, exit: exit)
         case "untag":
-            guard let contextTag = contextTag else { done(false); return }
-            applyTagChange(entries: own, host: host, reload: reload, done: done, exit: exit) { tags in
+            guard let contextTag = contextTag else { complete(false); return }
+            applyTagChange(entries: own, host: host, reload: reload, done: complete, exit: exit) { tags in
                 tags.filter { $0.lowercased() != contextTag.lowercased() }
             }
-        case "vault": confirmVault(entries: own, host: host, reload: reload, done: done, exit: exit)
-        case "unvault": setArchived(entries: own, archived: false, host: host, reload: reload, done: done, exit: exit)
-        case "bookmark": setBookmarked(entries: own, bookmarked: true, host: host, reload: reload, done: done, exit: exit)
-        case "unbookmark": setBookmarked(entries: own, bookmarked: false, host: host, reload: reload, done: done, exit: exit)
-        case "pin": pin(entries: own, host: host, reload: reload, done: done, exit: exit)
-        default: done(false)
+        case "vault": confirmVault(entries: own, host: host, reload: reload, done: complete, exit: exit)
+        case "unvault": setArchived(entries: own, archived: false, host: host, reload: reload, done: complete, exit: exit)
+        case "bookmark": setBookmarked(entries: own, bookmarked: true, host: host, reload: reload, done: complete, exit: exit)
+        case "unbookmark": setBookmarked(entries: own, bookmarked: false, host: host, reload: reload, done: complete, exit: exit)
+        case "pin": pin(entries: own, host: host, reload: reload, done: complete, exit: exit)
+        default: complete(false)
         }
     }
 
@@ -185,11 +310,15 @@ enum BearyBatchOperations {
                                done: @escaping (Bool) -> Void, exit: BatchRowExit,
                                successMessage: String, isDelete: Bool = false,
                                undo: ((@escaping (Bool) -> Void) -> Void)? = nil) {
+        // The widget is a projection of the committed store, not a row
+        // or overlay. A successful write must refresh it even if its
+        // originating selection has been dismissed.
+        if ok { BearyWidgetSnapshotWriter.refresh() }
+        guard exit.isCurrent else { return }
         if ok {
             exit.restore(animated: false)
             reload()
-            // 批量删除／改暗格／恢复后小组件快照同步（单篇路径已有触发，批量此前缺）。
-            BearyWidgetSnapshotWriter.refresh()
+            guard exit.isCurrent else { return }
             // 批量完成一处收口震动（2026-12-20 Li 批准）：成功 selection 最轻，
             // 批量删除确认落地改 light（不用 success），一动作一震不叠震；
             // 撤销是另一动作，不在此补震。
@@ -202,9 +331,12 @@ enum BearyBatchOperations {
                             actionTitle: undo == nil ? nil : NSLocalizedString("common.undo", comment: ""),
                             action: undo.map { action in
                                 {
+                                    guard exit.permitsUndoPresentation else { return }
                                     action { undoOk in
-                                        reload()
                                         BearyWidgetSnapshotWriter.refresh()
+                                        guard exit.permitsUndoPresentation else { return }
+                                        reload()
+                                        guard exit.permitsUndoPresentation else { return }
                                         if !undoOk {
                                             BearyToast.show(in: host.view,
                                                             message: BearyRepeatedCopy.operationFailedRetry)
@@ -230,9 +362,11 @@ enum BearyBatchOperations {
 
     private static func confirmDelete(entries: [Entry], host: UIViewController,
                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         // 上锁篇按单篇规则：先过 Face ID 一次。
         if let locked = entries.first(where: { $0.isFaceLocked }) {
             BearyDiaryLock.requestAccessIfLocked(entry: locked) { granted in
+                guard exit.isCurrent else { return }
                 guard granted else { done(false); return }
                 confirmDeleteVerified(entries: entries, host: host, reload: reload, done: done, exit: exit)
             }
@@ -243,6 +377,7 @@ enum BearyBatchOperations {
 
     private static func confirmDeleteVerified(entries: [Entry], host: UIViewController,
                                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         let days = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
         let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.delete_confirm_format", comment: "") as NSString,
                              entries.count, days) as String
@@ -289,6 +424,7 @@ enum BearyBatchOperations {
 
     private static func deleteEntries(entries: [Entry], host: UIViewController,
                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         exit.begin()
         runSequential(entries: entries, step: deleteOne, rollback: restoreOne) { ok in
             for entry in entries {
@@ -310,6 +446,7 @@ enum BearyBatchOperations {
 
     private static func pickBook(entries: [Entry], host: UIViewController,
                                  reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         let account = accountId
         let books = BearyDiaryBookStore.loadBooks(accountId: account)
         // 未分类单独一组、各日记本一组（2026-12-14 分组口径），顺序不变。
@@ -329,6 +466,7 @@ enum BearyBatchOperations {
 
     private static func assign(entries: [Entry], bookId: String?, host: UIViewController,
                                reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         let account = accountId
         let previous: [(String, String?)] = entries.compactMap { entry in
             guard let entryId = entry.id else { return nil }
@@ -359,7 +497,9 @@ enum BearyBatchOperations {
 
     private static func addTags(entries: [Entry], host: UIViewController,
                                 reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         BearyTagPicker.show(from: host, selected: []) { picked in
+            guard exit.isCurrent else { return }
             let newTags = picked.compactMap { BearyTagPicker.normalizeTag($0) }
             guard !newTags.isEmpty else { done(false); return }
             // 免费标签上限 10：新建标签触上限拦截弹 Plus，保留选择。
@@ -376,6 +516,7 @@ enum BearyBatchOperations {
                         }
                     }
                     DispatchQueue.main.async {
+                        guard exit.isCurrent else { return }
                         let creating = newTags.filter { !existing.contains($0.lowercased()) }
                         if existing.count + creating.count > 10 {
                             BearyPlusGate.presentPlusPage(from: host)
@@ -407,6 +548,7 @@ enum BearyBatchOperations {
     private static func applyTagChange(entries: [Entry], host: UIViewController,
                                        reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit,
                                        transform: @escaping ([String]) -> [String]) {
+        guard exit.isCurrent else { return }
         exit.begin()
         let step: Step = { entry, completion in
             var updated = entry
@@ -442,6 +584,7 @@ enum BearyBatchOperations {
 
     private static func confirmVault(entries: [Entry], host: UIViewController,
                                      reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         // 生物识别名随设备（面容 ID / 触控 ID / Optic ID），iPad 不写死面容。
         let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.vault_confirm_format", comment: "") as NSString,
                              entries.count, BearyAppLockSettings.biometryName) as String
@@ -449,7 +592,9 @@ enum BearyBatchOperations {
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("batch.vault", comment: ""),
                                      handler: {
+                                         guard exit.isCurrent else { return }
                                          BearyDiaryVaultGate.requestAccess { granted in
+                                             guard exit.isCurrent else { return }
                                              guard granted else { done(false); return }
                                              setArchived(entries: entries, archived: true, host: host, reload: reload, done: done, exit: exit)
                                          }
@@ -460,6 +605,7 @@ enum BearyBatchOperations {
 
     private static func setArchived(entries: [Entry], archived: Bool, host: UIViewController,
                                     reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         exit.begin()
         let step: Step = { entry, completion in
             guard let entryId = entry.id, !entryId.isEmpty else { completion(false); return }
@@ -499,6 +645,7 @@ enum BearyBatchOperations {
 
     private static func setBookmarked(entries: [Entry], bookmarked: Bool, host: UIViewController,
                                       reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         exit.begin()
         // MCP 止血：批量收藏同样强制先落本地——逐篇把显示版落成
         // 本地副本（落盘队列串行，与同步收尾互斥）后才记收藏，
@@ -542,6 +689,7 @@ enum BearyBatchOperations {
 
     private static func pin(entries: [Entry], host: UIViewController,
                             reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
+        guard exit.isCurrent else { return }
         let unpinned = entries.filter { !$0.isPinned }
         guard !unpinned.isEmpty else {
             BearyToast.show(in: host.view, message: NSLocalizedString("batch.already_pinned", comment: ""))
@@ -615,21 +763,28 @@ extension BearyBatchOperations {
                                visibleRows: @escaping () -> [(String, CGRect, UIView?)],
                                contextTag: String? = nil,
                                reload: @escaping () -> Void) -> BearyBatchSelectController {
-        BearyBatchSelectController(host: host, config: .init(
+        let presentation = SelectionPresentation()
+        let controller = BearyBatchSelectController(host: host, config: .init(
             actions: actions,
             allowsSelectAll: allowsSelectAll,
             allIds: { entries().compactMap { $0.id }.filter { !$0.isEmpty } },
             visibleRows: visibleRows,
             onAction: { [weak host] key, ids, done in
                 guard let host = host else { done(false); return }
+                guard presentation.requireCurrentOwner() else { return }
                 let byId = Dictionary(entries().compactMap { entry -> (String, Entry)? in
                     guard let entryId = entry.id else { return nil }
                     return (entryId, entry)
                 }, uniquingKeysWith: { first, _ in first })
                 let picked = ids.compactMap { byId[$0] }
                 perform(key: key, entries: picked, host: host,
-                        contextTag: contextTag, visibleRows: visibleRows, reload: reload, done: done)
-            }))
+                        contextTag: contextTag, presentation: presentation,
+                        visibleRows: visibleRows, reload: reload, done: done)
+            }, onActiveChanged: { active in presentation.setActive(active) }))
+        presentation.onInvalidOwner = { [weak controller] in
+            controller?.deactivate()
+        }
+        return controller
     }
 
     /// table 页可见行 frame（宿主 view 坐标系）。

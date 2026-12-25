@@ -1195,7 +1195,7 @@ extension BearyComposerViewController {
                 picked = quotePanelRowEntries[index]
             }
         }
-        guard let entry = picked, let entryId = entry.id, let content = entry.content else { return }
+        guard let entryId = picked?.id else { return }
         // 预览“再点取消”口径：点已选中的行即取消引用、留在面板里可另选；
         // 点未选中的行仍走现行唯一路径（应用 + 关面板）。不改行内动作（行内本无赞/收藏钮）。
         let currentSelectedQuoteId = isEditMode ? lockedQuote?.entryId : selectedQuote?.entryId
@@ -1217,7 +1217,8 @@ extension BearyComposerViewController {
             }
             return
         }
-        let quote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
+        let quote = resolvedLocalQuote(quoteId: entryId)
+        guard !quote.isUnavailable else { return }
         if isEditMode {
             lockedQuote = quote
             editQuoteClearedByUser = false
@@ -1241,8 +1242,10 @@ extension BearyComposerViewController {
     /// 调用方在 present 完成后调（见 SceneDelegate.presentComposer），此时视图已加载，
     /// refreshQuoteSection 可直接画卡；随后立即落盘，与选篇后同款。
     func presetQuote(from entry: Entry) {
-        guard !isEditMode, let entryId = entry.id, let content = entry.content else { return }
-        selectedQuote = SelectedQuote(entryId: entryId, content: content, createdAt: entry.createdAt, authorName: entry.authorName, authorAvatar: entry.authorAvatar, authorId: entry.authorId, isMine: entry.isMine, authorHandle: entry.authorHandle, images: entry.images ?? [], isPublic: entry.isPublic == true, publishAt: entry.publishAt, imgDims: entry.imgDims, isDeleted: false, visibility: entry.visibility)
+        guard !isEditMode, let entryId = entry.id else { return }
+        let quote = resolvedLocalQuote(quoteId: entryId)
+        guard !quote.isUnavailable else { return }
+        selectedQuote = quote
         saveDraftNow()
         refreshQuoteSection()
         updatePublishState()
@@ -1282,5 +1285,24 @@ extension BearyComposerViewController {
             return absolute
         }
         return BearyDiaryCardCell.feedTimeString(ms: ms, timeZone: timeZone)
+    }
+}
+
+
+extension BearyComposerViewController.SelectedQuote {
+    init?(visibleSource entry: Entry) {
+        guard let quote = Quote(localEntry: entry),
+              let id = quote.id, let content = quote.content else { return nil }
+        self.init(entryId: id, content: content, createdAt: quote.createdAt,
+                  authorName: quote.authorName, authorAvatar: quote.authorAvatar,
+                  authorId: quote.authorId, isMine: quote.isMine, authorHandle: quote.authorHandle,
+                  images: quote.images ?? [], isPublic: quote.isPublic, publishAt: entry.publishAt,
+                  imgDims: quote.imgDims, isDeleted: false, visibility: quote.visibility)
+    }
+
+    static func reference(quoteId: String, deleted: Bool = false) -> Self {
+        Self(entryId: quoteId, content: "", createdAt: nil, authorName: nil, authorAvatar: nil,
+             authorId: nil, isMine: nil, authorHandle: nil, images: [], isPublic: nil,
+             publishAt: nil, imgDims: nil, isDeleted: deleted, isUnavailable: !deleted)
     }
 }

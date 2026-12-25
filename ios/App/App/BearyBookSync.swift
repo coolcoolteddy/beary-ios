@@ -477,6 +477,7 @@ final class BearyBookSync {
             }
             return
         }
+        let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -497,7 +498,7 @@ final class BearyBookSync {
             BearyEntrySync.shared.reportLegStarted(.books, accountId: userId, runId: runId, roadKind: road.kind)
             // 路在 kick 时已定死，队列上不再选第二次。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, runId: runId, transport: transport)
+                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
                 self.run(accountId: userId, runId: runId)
             } else {
@@ -550,14 +551,25 @@ final class BearyBookSync {
 
     /// transport 交换一轮：本地全集交 transport 合并存回，
     /// 合并集落盘；失败静默，下次 kick 重试。
-    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport) {
+    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
+                              identity: BearyTransportCommitIdentity?) {
+        guard let identity, identity.isCurrent(transport: transport) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
         let local = localSnapshot(accountId: accountId)
+        guard identity.isCurrent(transport: transport) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
         transport.syncBooks(local) { [weak self] result in
             guard let self else { return }
             self.queue.async {
                 switch result {
                 case .success(let merged):
-                    let applied = self.applyExchangeResult(merged, accountId: accountId)
+                    let applied = identity.commit(transport: transport) {
+                        self.applyExchangeResult(merged, accountId: accountId)
+                    }
                     self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:
                     self.finishRun(accountId: accountId, runId: runId, synced: false)

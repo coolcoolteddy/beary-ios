@@ -121,20 +121,12 @@ enum BearyIconMotion {
     static let officialSpinDuration: TimeInterval = 0.9
     static let ringSpinDuration: TimeInterval = 0.8
 
-    /// 无限旋转（常驻动画统一门：减动效/低电量不转，见
-    /// BearyMotion.allowsPersistentAnimation；网页 prefers-reduced-motion
-    /// 下 .spin{animation:none} 同义）。
+    /// 无限旋转（减动效或低电量时停转，静态环仍保留）。
     /// duration 默认通用档 spinDuration（网页 `.spin` 1s）；发布钮与搜索框
     /// 传 officialSpinDuration（网页 `.official-spin` .9s）；图片加载环
     /// 传 ringSpinDuration（网页 `.imgbox::after` .8s）。
-    /// 中途门关（控制中心开减动效/低电量）由下方注册表统一停转，
-    /// 静态环保留作加载指示；门再开不自动续转（与 EmotePlayer
-    /// 减动效口径一致，等调用方下次 startSpin），也避免把已由
-    /// 调用方直接 removeAnimation 停掉的环（如 WebRingSpinner
-    /// stopSpinning 不走 stopSpin）误复活。
     static func startSpin(on view: UIView, duration: TimeInterval = spinDuration, key: String) {
-        registerSpin(view: view, key: key)
-        view.layer.removeAnimation(forKey: key)
+        stopSpin(on: view, key: key)
         guard BearyMotion.allowsPersistentAnimation else { return }
         let spin = CABasicAnimation(keyPath: "transform.rotation.z")
         spin.fromValue = 0
@@ -142,18 +134,16 @@ enum BearyIconMotion {
         spin.duration = duration
         spin.repeatCount = .infinity
         view.layer.add(spin, forKey: key)
+        registerSpin(view: view, key: key)
     }
 
     static func stopSpin(on view: UIView, key: String) {
-        unregisterSpin(view: view, key: key)
+        spinRegistrations.removeAll { $0.view == nil || ($0.view === view && $0.key == key) }
         view.layer.removeAnimation(forKey: key)
     }
 
-    // MARK: - 转圈注册表（常驻动画门控收编）
-    // 弱引用登记在转的 view+key，订阅 persistentAnimationGateNotifications
-    // （只装一次，照 EmotePlayer livePlayers 模式）；门关时统一
-    // removeAnimation 并清空登记。startSpin/stopSpin 调用方均为
-    // 主线程 UI 调用，通知回调走 .main 队列，注册表不另加锁。
+    // Main-thread UI registration. Never resume a stopped or detached spinner
+    // automatically when the gate opens; its owner must request a new spin.
     private struct SpinRegistration {
         weak var view: UIView?
         let key: String
@@ -162,20 +152,16 @@ enum BearyIconMotion {
     private static var spinGateObservers: [NSObjectProtocol] = []
 
     private static func registerSpin(view: UIView, key: String) {
-        installSpinGateObserversIfNeeded()
-        spinRegistrations.removeAll { $0.view == nil || ($0.view === view && $0.key == key) }
+        spinRegistrations.removeAll {
+            guard let registeredView = $0.view else { return true }
+            return registeredView.layer.animation(forKey: $0.key) == nil
+                || (registeredView === view && $0.key == key)
+        }
         spinRegistrations.append(SpinRegistration(view: view, key: key))
-    }
-
-    private static func unregisterSpin(view: UIView, key: String) {
-        spinRegistrations.removeAll { $0.view == nil || ($0.view === view && $0.key == key) }
-    }
-
-    private static func installSpinGateObserversIfNeeded() {
         guard spinGateObservers.isEmpty else { return }
         spinGateObservers = BearyMotion.persistentAnimationGateNotifications.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
-                guard BearyMotion.allowsPersistentAnimation == false else { return }
+                guard !BearyMotion.allowsPersistentAnimation else { return }
                 for registration in spinRegistrations {
                     registration.view?.layer.removeAnimation(forKey: registration.key)
                 }

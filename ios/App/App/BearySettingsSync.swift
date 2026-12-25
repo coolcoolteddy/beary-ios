@@ -252,6 +252,7 @@ final class BearySettingsSync {
             }
             return
         }
+        let identity = transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
         queue.async { [weak self] in
             guard let self = self else { return }
             guard !self.inFlight else {
@@ -264,11 +265,11 @@ final class BearySettingsSync {
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
             BearyEntrySync.shared.reportLegStarted(.settings, accountId: userId, runId: runId, roadKind: road.kind)
-            self.runSync(userId: userId, runId: runId, transport: transport)
+            self.runSync(userId: userId, runId: runId, transport: transport, identity: identity)
         }
     }
 
-    private func runSync(userId: Int, runId: Int, transport: BearySyncTransport?) {
+    private func runSync(userId: Int, runId: Int, transport: BearySyncTransport?, identity: BearyTransportCommitIdentity?) {
         // 桶归属与本轮账号对不上（切号竞态）：工作副本是别人的，
         // 不拿它快照上传；切桶后的 kick 会按新号再跑一轮。
         guard bucketOwner == nil || bucketOwner == userId else {
@@ -277,7 +278,11 @@ final class BearySettingsSync {
         }
         let local = Self.localSnapshot()
         if let transport = transport {
-            runTransportSync(userId: userId, runId: runId, local: local, transport: transport)
+            guard let identity, identity.isCurrent(transport: transport) else {
+                finishSync(accountId: userId, runId: runId, succeeded: nil)
+                return
+            }
+            runTransportSync(userId: userId, runId: runId, local: local, transport: transport, identity: identity)
             return
         }
         BearyAPI.shared.fetchSettings { [weak self] result in
@@ -301,7 +306,7 @@ final class BearySettingsSync {
     /// 推判定在 transport 内（shouldPushSetting：未打戳默认值不推、
     /// 相等不推）；这里只应用远端新值，不重复推。失败静默记日志，
     /// 下次 kick 重试，不挡本地设置。
-    private func runTransportSync(userId: Int, runId: Int, local: [BearySettingsSyncEntry], transport: BearySyncTransport) {
+    private func runTransportSync(userId: Int, runId: Int, local: [BearySettingsSyncEntry], transport: BearySyncTransport, identity: BearyTransportCommitIdentity) {
         transport.syncSettings(local) { [weak self] result in
             guard let self = self else { return }
             self.queue.async { [weak self] in
@@ -315,8 +320,9 @@ final class BearySettingsSync {
                     // D24：合并前钳未来时间戳（合并算法不动）。
                     let clampedRemote = remote.map { BearyClockClamp.setting($0) }
                     let plan = BearySettingsSyncMerge.plan(local: freshLocal, remote: clampedRemote)
-                    self.applyRemote(plan.toApply, userId: userId)
-                    self.finishSync(accountId: userId, runId: runId, succeeded: true)
+                    self.applyRemote(plan.toApply, userId: userId, authorization: (identity, transport)) { applied in
+                        self.finishSync(accountId: userId, runId: runId, succeeded: applied)
+                    }
                 }
             }
         }
@@ -371,6 +377,7 @@ final class BearySettingsSync {
     /// 回合并集供对端应用本机新值，一次往返双向收敛。桶归属与
     /// 对端账号对不上时回 nil（响亮失败，不拿别人的桶交换）。
     func serveExchange(remote: [BearySettingsSyncEntry], accountId: Int) -> [BearySettingsSyncEntry]? {
+        let peerIdentity = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
         guard bucketOwner == nil || bucketOwner == accountId else { return nil }
         let local = Self.localSnapshot()
         // D24：交换前钳未来时间戳，回合并集亦为钳后值。
@@ -378,7 +385,7 @@ final class BearySettingsSync {
         let merged = BearySettingsSyncMerge.mergedSet(local: local, remote: remote)
             .map { BearyClockClamp.setting($0) }
         let plan = BearySettingsSyncMerge.plan(local: local, remote: merged)
-        applyRemote(plan.toApply, userId: accountId)
+        applyRemote(plan.toApply, userId: accountId, peerAuthorization: peerIdentity)
         return merged
     }
 
@@ -413,7 +420,7 @@ final class BearySettingsSync {
                         self.currentRunId = self.runCounter
                         let nextRunId = self.currentRunId
                         BearyEntrySync.shared.reportLegStarted(.settings, accountId: currentId, runId: nextRunId, roadKind: road.kind)
-                        self.runSync(userId: currentId, runId: nextRunId, transport: transport)
+                        self.runSync(userId: currentId, runId: nextRunId, transport: transport, identity: transport.map { BearyTransportCommitIdentity(accountId: currentId, transport: $0) })
                         return
                     }
                     BearyEntrySync.shared.reportLegCleared(.settings, accountId: currentId)
@@ -447,16 +454,32 @@ final class BearySettingsSync {
 
     /// 远端值应用到本地：走各偏好的 setter（副作用如语言重建、提醒重排照常触发），
     /// 只在主线程跑；应用前复核账号，切号后旧号回包直接丢弃。
-    private func applyRemote(_ entries: [BearySettingsSyncEntry], userId: Int) {
-        guard !entries.isEmpty else { return }
+    private func applyRemote(_ entries: [BearySettingsSyncEntry], userId: Int,
+                             authorization: (BearyTransportCommitIdentity, BearySyncTransport)? = nil,
+                             peerAuthorization: BearyTransportCommitIdentity? = nil,
+                             completion: ((Bool) -> Void)? = nil) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            guard Self.currentAccountId() == userId,
-                  self.bucketOwner == nil || self.bucketOwner == userId else { return }
-            self.suppressLocalChangeNotes = true
-            defer { self.suppressLocalChangeNotes = false }
-            for entry in entries where Self.applyLocal(entry) {
-                self.stampMeta(key: entry.key, updatedAtMs: entry.updatedAtMs)
+            guard let self, Self.currentAccountId() == userId,
+                  self.bucketOwner == nil || self.bucketOwner == userId else {
+                completion?(false)
+                return
+            }
+            guard peerAuthorization?.isCurrentLANPeer() != false else {
+                completion?(false)
+                return
+            }
+            let apply = {
+                self.suppressLocalChangeNotes = true
+                defer { self.suppressLocalChangeNotes = false }
+                for entry in entries where Self.applyLocal(entry) {
+                    self.stampMeta(key: entry.key, updatedAtMs: entry.updatedAtMs)
+                }
+                return true
+            }
+            if let (identity, transport) = authorization {
+                completion?(identity.commit(transport: transport, apply))
+            } else {
+                completion?(apply())
             }
         }
     }
