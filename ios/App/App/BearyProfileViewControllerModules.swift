@@ -192,7 +192,6 @@ extension BearyProfileViewController {
         for card in [thisDayCard, randomCard, yearCard] {
             card.bearyAddCardPressFeedback()
         }
-        heatmapView.bearyAddCardPressFeedback()
         mapEntryRow.bearyAddCardPressFeedback()
     }
 
