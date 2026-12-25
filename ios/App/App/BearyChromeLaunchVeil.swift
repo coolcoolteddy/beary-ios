@@ -190,6 +190,9 @@ extension BearyChromeViewController {
     /// 减动效静帧：停留帧 53 的渲染（keep_v3_hold_light/dark.png），与 Lottie
     /// markers 的 `complete`（53 帧）同帧；末帧 89 是空白，绝不能作静帧。
     static func sloganHoldImage(dark: Bool) -> UIImage? {
+        if let cached = BearyFirstScreenImagePredecode.cachedHoldImage(dark: dark) {
+            return cached
+        }
         let name = dark ? "keep_v3_hold_dark" : "keep_v3_hold_light"
         guard let path = Bundle.main.path(forResource: name, ofType: "png") else { return nil }
         return UIImage(contentsOfFile: path)

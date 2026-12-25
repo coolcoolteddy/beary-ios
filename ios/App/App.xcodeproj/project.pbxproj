@@ -333,6 +333,10 @@
 		H12225040000000000000002 /* BearyHeatmapGridModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = H12225040000000000000001 /* BearyHeatmapGridModel.swift */; };
 		H12225040000000000000003 /* BearyHeatmapGridModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = H12225040000000000000001 /* BearyHeatmapGridModel.swift */; };
 		H12225040000000000000005 /* BearyHeatmapGridModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = H12225040000000000000004 /* BearyHeatmapGridModelTests.swift */; };
+		C12225050000000000000002 /* BearyColdStartLaunch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12225050000000000000001 /* BearyColdStartLaunch.swift */; };
+		C12225050000000000000004 /* BearyColdStartGates.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12225050000000000000003 /* BearyColdStartGates.swift */; };
+		C12225050000000000000005 /* BearyColdStartGates.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12225050000000000000003 /* BearyColdStartGates.swift */; };
+		C12225050000000000000007 /* BearyColdStartLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12225050000000000000006 /* BearyColdStartLaunchTests.swift */; };
 		8A6182908EE349708B741606 /* BearyYearReviewFancyViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */; };
 		FF62ADD087E24DADB3698DC1 /* BearyAnnualReportViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */; };
 		6AA9558235E6449490A40A0D /* BearyTemplateSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63119A3CF70D49629EF086C2 /* BearyTemplateSync.swift */; };
@@ -1596,6 +1600,9 @@
 		42F1499DF09E9A785DA963AE /* BearyHeatmapView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapView.swift; sourceTree = "<group>"; };
 		H12225040000000000000001 /* BearyHeatmapGridModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapGridModel.swift; sourceTree = "<group>"; };
 		H12225040000000000000004 /* BearyHeatmapGridModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapGridModelTests.swift; sourceTree = "<group>"; };
+		C12225050000000000000001 /* BearyColdStartLaunch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyColdStartLaunch.swift; sourceTree = "<group>"; };
+		C12225050000000000000003 /* BearyColdStartGates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyColdStartGates.swift; sourceTree = "<group>"; };
+		C12225050000000000000006 /* BearyColdStartLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyColdStartLaunchTests.swift; sourceTree = "<group>"; };
 		68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyYearReviewFancyViewController.swift; sourceTree = "<group>"; };
 		FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportViewController.swift; sourceTree = "<group>"; };
 		63119A3CF70D49629EF086C2 /* BearyTemplateSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTemplateSync.swift; sourceTree = "<group>"; };
@@ -2756,6 +2763,8 @@
 				F67680000000000000000001 /* BearyFeedbackExportAuthority.swift */,
 				42F1499DF09E9A785DA963AE /* BearyHeatmapView.swift */,
 				H12225040000000000000001 /* BearyHeatmapGridModel.swift */,
+				C12225050000000000000001 /* BearyColdStartLaunch.swift */,
+				C12225050000000000000003 /* BearyColdStartGates.swift */,
 				68089EA131614FF79E418A40 /* BearyYearReviewFancyViewController.swift */,
 				FB8538C32A2A4BFCA5A49FF6 /* BearyAnnualReportViewController.swift */,
 				63119A3CF70D49629EF086C2 /* BearyTemplateSync.swift */,
@@ -3590,6 +3599,7 @@
 				P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */,
 				T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */,
 				H12225040000000000000004 /* BearyHeatmapGridModelTests.swift */,
+				C12225050000000000000006 /* BearyColdStartLaunchTests.swift */,
 				C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */,
 				E86700000000000000000004 /* BearyImportSegmentSourceTests.swift */,
 				A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */,
@@ -4739,6 +4749,8 @@
 				F67680000000000000000002 /* BearyFeedbackExportAuthority.swift in Sources */,
 				3DAF60FE15F9E3BACC3B3888 /* BearyHeatmapView.swift in Sources */,
 				H12225040000000000000002 /* BearyHeatmapGridModel.swift in Sources */,
+				C12225050000000000000002 /* BearyColdStartLaunch.swift in Sources */,
+				C12225050000000000000004 /* BearyColdStartGates.swift in Sources */,
 				8A6182908EE349708B741606 /* BearyYearReviewFancyViewController.swift in Sources */,
 				FF62ADD087E24DADB3698DC1 /* BearyAnnualReportViewController.swift in Sources */,
 				6AA9558235E6449490A40A0D /* BearyTemplateSync.swift in Sources */,
@@ -5137,6 +5149,8 @@
 				T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */,
 				H12225040000000000000003 /* BearyHeatmapGridModel.swift in Sources */,
 				H12225040000000000000005 /* BearyHeatmapGridModelTests.swift in Sources */,
+				C12225050000000000000005 /* BearyColdStartGates.swift in Sources */,
+				C12225050000000000000007 /* BearyColdStartLaunchTests.swift in Sources */,
 				C12212220000000000000003 /* BearyChristmasActivityLogic.swift in Sources */,
 				C12212220000000000000005 /* BearyChristmasActivityLogicTests.swift in Sources */,
 				A12207030000000000000003 /* BearyEntryVisibilityLogic.swift in Sources */,
