@@ -53,6 +53,12 @@ runs:
       run: python3 scripts/check-usage-descriptions.py
       shell: bash
 
+    # 选歌直连 itunes.apple.com 须在 docs/local-first.md 登记触发、字段与降级。
+    - name: Check itunes.apple.com exception registry
+      run: python3 scripts/check-itunes-exception-registry.py
+      shell: bash
+
+
     - uses: actions/setup-node@v4
       with:
         node-version: 22

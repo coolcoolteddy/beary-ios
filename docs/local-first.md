@@ -28,3 +28,15 @@
 
 守卫 `REGISTERED_PREFIXES` 为整文件豁免的登记层（API 定义、
 同步 transport、例外功能），清单以脚本为准，增删同步本表说明。
+
+## 直连例外：itunes.apple.com
+
+机器校验读本节：`python3 scripts/check-itunes-exception-registry.py`。
+代码里出现 `itunes.apple.com` 而本节缺失，或下列字段任一为空，校验失败。
+
+- host: itunes.apple.com
+- trigger: 选歌页输入非空搜索词，防抖 350ms 且任务未取消后，调用 `searchCatalog`。按当前地区、中文再试 TW/HK、最后 US 的顺序请求；某一地区已有结果即停止。
+- send: `GET https://itunes.apple.com/search`，查询参数 `term`（用户输入的搜索词）、`media=music`、`entity=song`、`country`（上述地区码）、`limit=20`。走 `URLSession.shared`，不带日记正文、附件或账号资料。
+- receive: JSON `results` 中的 `trackId`、`trackName`、`artistName`、`artworkUrl100`、`previewUrl`、`trackViewUrl`。没有 `trackName` 的条目丢弃。封面图随后按返回的 `artworkUrl100` 另拉，该 URL 不是 `itunes.apple.com` 本登记的检索请求。
+- fallback: 非 200、解码失败或该地区空结果时继续下一地区。全部地区都失败则抛出最后一次错误，选歌页显示搜索失败并清空列表。全部地区成功但无结果则返回空列表，显示无结果。封面加载失败时保留占位图标。
+

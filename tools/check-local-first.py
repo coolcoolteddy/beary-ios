@@ -68,6 +68,7 @@ ALLOWED_HOSTS = {
     # open-meteo 已移除（16 一般8）：天气走自有 Worker，
     # 预授权直连域名只会给将来直连开绿灯。
     "apple.com", "www.apple.com", "apps.apple.com", "testflight.apple.com",
+    "itunes.apple.com",  # 选歌目录搜索，登记见 docs/local-first.md
     "icloud.com",
 }
 GATE_TOKENS = ("allowsBearyServerSync",
