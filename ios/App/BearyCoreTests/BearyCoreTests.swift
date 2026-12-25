@@ -1085,6 +1085,18 @@ final class BearySearchPresentationIntentTests: XCTestCase {
         XCTAssertEqual(state.finish(fresh, owner: owner, sequence: 3, indexGeneration: 13), .accepted)
     }
 
+    func testExplicitSearchClearRetiresPendingAndInterruptedInsteadOfReturningQuery() {
+        var state = BearySearchPresentationIntent()
+        let pending = state.begin(owner: owner, query: "fixture", sequence: 1, indexGeneration: 4)
+        state.reset() // explicit clear, not ordinary back preserving intent
+        state.leave()
+        XCTAssertEqual(state.finish(pending, owner: owner, sequence: 2, indexGeneration: 4), .obsolete)
+        XCTAssertEqual(state.resume(owner: owner, currentQuery: "", composing: false), .none)
+        let fresh = state.begin(owner: owner, query: "fresh", sequence: 3, indexGeneration: 5)
+        XCTAssertEqual(state.finish(pending, owner: owner, sequence: 3, indexGeneration: 5), .obsolete)
+        XCTAssertEqual(state.pending, fresh)
+    }
+
     func testLateCompletionCannotConsumeNewTicketOrRestoreAfterReset() {
         var state = BearySearchPresentationIntent()
         let old = state.begin(owner: owner, query: "a", sequence: 1)
@@ -1190,6 +1202,19 @@ final class BearySearchPaginationIntentTests: XCTestCase {
         XCTAssertEqual(state.finish(old, owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20), .obsolete)
         XCTAssertEqual(state.pending, resumed)
         XCTAssertEqual(state.finish(resumed, owner: owner, query: "one", sequence: 3, indexGeneration: 3, offset: 20), .accepted)
+    }
+
+    func testExplicitSearchClearDoesNotResumeOldPaginationOnReturn() throws {
+        var state = BearySearchPaginationIntent()
+        state.commitFirst(first(owner))
+        let page = try XCTUnwrap(state.begin(owner: owner, query: "one", sequence: 1, indexGeneration: 1, offset: 20))
+        state.reset()
+        state.leave()
+        state.renewAfterReturn(owner: owner, query: "") { XCTFail("cleared result must not renew"); return 3 }
+        XCTAssertNil(state.result)
+        XCTAssertNil(state.indexLease)
+        XCTAssertFalse(state.consumeInterrupted(owner: owner, query: "one"))
+        XCTAssertEqual(state.finish(page, owner: owner, query: "", sequence: 2, indexGeneration: 1, offset: 20), .obsolete)
     }
 
     func testPendingPageCannotConsumeNewFirstPageOrBadIndexGeneration() throws {

@@ -104,11 +104,16 @@ extension BearySearchViewController {
         // The owned ticket is already consumed. A different scene may
         // have advanced the shared index; never cancel that newer work.
         searchSeq += 1
+        resetDiscardedSearchDisplay()
+    }
+
+    /// Reset the accepted display/anchor independently of navigation and
+    /// search cancellation. showInitialState clears result rows once.
+    func resetDiscardedSearchDisplay() {
         resetSearchPagination()
         resetBoxSearchIcon()
         retainedSearchDisplayOwner = nil
         searchBookmarkDataOwner = nil
-        clearResultRows()
         lastRenderedData = nil
         lastRenderedQuery = nil
         lastResultQuery = nil

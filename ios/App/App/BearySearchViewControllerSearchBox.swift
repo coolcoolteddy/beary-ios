@@ -42,6 +42,10 @@ extension BearySearchViewController {
     }
 
     @objc func searchFieldChanged() {
+        // A keyboard/IME callback from a page that just left is not a new
+        // search intent. In particular, clearing via the explicit button
+        // ends editing and routes back through the container.
+        guard stateEmptyDecorPageActive, !view.isHidden else { return }
         clearRetainedSearchDisplayIfOwnerChanged()
         updateClearButtonVisibility()
         searchDebouncer.cancel()
@@ -85,11 +89,29 @@ extension BearySearchViewController {
     }
 
     @objc func clearTapped() {
-        searchField.text = ""
-        updateClearButtonVisibility()
+        // 流程册 §六：明确点清空才回时间线；键盘逐字删空仍留在搜索页。
+        guard stateEmptyDecorPageActive, !view.isHidden,
+              !(searchField.text ?? "").trimmed.isEmpty else { return }
+        // Settle IME first, then retire its final editingChanged/debounce
+        // along with first-page and pagination work owned by this page.
+        view.endEditing(true)
         searchDebouncer.cancel()
-        runSearch(query: "")
-        searchField.becomeFirstResponder()
+        searchSeq += 1
+        cancelOwnedSearchIndexLease()
+        searchPresentationIntent.reset()
+        searchPaginationIntent.reset()
+        // A delayed first-entry focus (or snapshot reload on return) must
+        // not restore the just-cleared search.
+        searchFieldFocusedOnce = true
+        // Same route as the back button; the container immediately hides
+        // search before starting timeline's fade. Clear the display behind
+        // that transition, rather than flashing initial state on exit.
+        backTapped()
+        UIView.performWithoutAnimation {
+            searchField.text = ""
+            updateClearButtonVisibility()
+            resetDiscardedSearchDisplay()
+        }
     }
 
     @objc func retryTapped() {
