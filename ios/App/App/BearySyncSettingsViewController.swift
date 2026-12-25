@@ -84,10 +84,13 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     /// 同步页内容签名：本页动态行（冲突、iCloud 开关），任一
     /// 变了才值得整页重建。局域网组自带签名、自刷自组。
-    private func syncPageSignature() -> String {
-        let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(
+    private func currentVisibleConflictCount() -> Int {
+        BearyConflictSnapshotsViewController.visibleConflicts(
             accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         ).snapshots.count
+    }
+
+    private func syncPageSignature(conflictCount: Int) -> String {
         return [
             String(BearyCloudKitSync.isEnabled),
             String(describing: iCloudAccountAvailable),
@@ -99,27 +102,31 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     /// 广播路径直设重刷：不走整页 crossfade；签名没变直接跳过。
     /// 本地开关操作仍走 render() 的原动效。
     private func renderSyncStateDirect() {
-        let signature = syncPageSignature()
+        // 签名和本次渲染使用同一次可见性读取；不跨刷新缓存冲突数。
+        let conflictCount = currentVisibleConflictCount()
+        let signature = syncPageSignature(conflictCount: conflictCount)
         guard signature != lastRenderedSignature else { return }
         lastRenderedSignature = signature
-        renderContent()
+        renderContent(conflictCount: conflictCount)
     }
 
     private func render() {
         // 本地操作（开关等）整段重刷交叉淡化；
         // 广播走 renderSyncStateDirect 直设，不闪整页。
-        lastRenderedSignature = syncPageSignature()
-        BearyMotion.crossfade(contentStack) { self.renderContent() }
+        BearyMotion.crossfade(contentStack) {
+            let conflictCount = self.currentVisibleConflictCount()
+            self.lastRenderedSignature = self.syncPageSignature(conflictCount: conflictCount)
+            self.renderContent(conflictCount: conflictCount)
+        }
     }
 
-    private func renderContent() {
+    private func renderContent(conflictCount: Int) {
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
         // 冲突副本动态组：只有有冲突时出现，平时整组消失。
         // 同步进度／失败重试不在本页（首页同步条管）。
-        let conflictCount = BearyConflictSnapshotsViewController.visibleConflicts(accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId).snapshots.count
         if conflictCount > 0 {
             let title = NSString.localizedStringWithFormat(
                 NSLocalizedString("settings.sync.conflicts_title", comment: "") as NSString,
