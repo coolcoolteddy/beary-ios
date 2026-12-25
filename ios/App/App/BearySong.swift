@@ -583,14 +583,14 @@ extension BearyComposerViewController {
             title: selectedSong?.title ?? "",
             message: selectedSong?.artist,
             actions: [
-                BearyConfirmSheet.Action(title: NSLocalizedString("song.change", comment: ""), style: .default) { [weak self] in
+                BearyConfirmSheet.Action(title: NSLocalizedString("song.change", comment: ""), style: .default, handler: { [weak self] in
                     guard let self, self.draftDocumentIdentity.matches(generation) else { return }
                     self.didTapSongTool()
-                },
-                BearyConfirmSheet.Action(title: NSLocalizedString("common.delete", comment: ""), style: .destructive) { [weak self] in
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.delete", comment: ""), style: .destructive, handler: { [weak self] in
                     guard let self, self.draftDocumentIdentity.matches(generation) else { return }
                     self.setSelectedSong(nil)
-                },
+                }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ]
         )
