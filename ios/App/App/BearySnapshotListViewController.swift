@@ -247,58 +247,51 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
         // 先画本地：缓存与 fetch 并发发起，但回填对账必须等缓存
         // （含待同步账）载入——fetch 先回先扣住，缓存回包载入账、
         // 画完缓存再消费扣住的结果；缓存先回则 fetch 回来直接回填。
-        if true {
-            BearySnapshotCache.load(accountId: capturedAccountId, entryId: entryId) { [weak self] record in
-                guard let self = self, self.loadSeq == seq,
-                      (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == capturedAccountId else { return }
-                self.cacheLoadedSeq = seq
-                if let record = record {
-                    self.hasCache = true
-                    self.pendingClear = record.pendingClear == true
-                    // 合并待同步账：磁盘账为底，本轮加载期间用户已
-                    // 动过的星标以内存现值为准（含已销账的缺席），
-                    // 缓存回包不把刚改的星标账盖回旧值。
-                    var mergedPending = Dictionary(uniqueKeysWithValues: (record.pendingStarred ?? [:]).compactMap { key, value in
-                        Int(key).map { ($0, value) }
-                    })
-                    for snapshotId in self.localStarredOverrides.keys {
-                        mergedPending[snapshotId] = self.pendingStarred[snapshotId]
-                    }
-                    self.pendingStarred = mergedPending
-                    var cached = BearySnapshotCache.pruned(
-                        record.snapshots, nowMs: Date.nowMs)
-                    // 待清空只藏服务端正 id：清空后新生成的本地快照
-                    // （负 id）不在清空范围内，保留显示且不被落盘抹掉。
-                    if self.pendingClear {
-                        cached = cached.filter { ($0.id ?? 0) < 0 }
-                    }
-                    for (snapshotId, starred) in self.localStarredOverrides {
-                        if let row = cached.firstIndex(where: { $0.id == snapshotId }) {
-                            cached[row].starred = starred ? 1 : 0
-                        }
-                    }
-                    self.snapshots = cached
-                    self.isLoading = false
-                    self.loadingIndicator.stopAnimating()
-                    self.loadFailed = false
-                    self.refreshEmptyState()
-                    self.updateTableHeight()
-                    BearyMotion.crossfade(self.tableView) { self.tableView.reloadData() }
+        BearySnapshotCache.load(accountId: capturedAccountId, entryId: entryId) { [weak self] record in
+            guard let self = self, self.loadSeq == seq,
+                  (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == capturedAccountId else { return }
+            self.cacheLoadedSeq = seq
+            if let record = record {
+                self.hasCache = true
+                self.pendingClear = record.pendingClear == true
+                // 合并待同步账：磁盘账为底，本轮加载期间用户已
+                // 动过的星标以内存现值为准（含已销账的缺席），
+                // 缓存回包不把刚改的星标账盖回旧值。
+                var mergedPending = Dictionary(uniqueKeysWithValues: (record.pendingStarred ?? [:]).compactMap { key, value in
+                    Int(key).map { ($0, value) }
+                })
+                for snapshotId in self.localStarredOverrides.keys {
+                    mergedPending[snapshotId] = self.pendingStarred[snapshotId]
                 }
-                if self.localOnlySeq == seq {
-                    // 本地真源收尾：待清空只藏正 id（服务器副本待云路
-                    // 恢复时重放 DELETE），负 id 本地新快照保留。
-                    if self.pendingClear {
-                        self.snapshots = self.snapshots.filter { ($0.id ?? 0) < 0 }
+                self.pendingStarred = mergedPending
+                var cached = BearySnapshotCache.pruned(
+                    record.snapshots, nowMs: Date.nowMs)
+                // 待清空只藏服务端正 id：清空后新生成的本地快照
+                // （负 id）不在清空范围内，保留显示且不被落盘抹掉。
+                if self.pendingClear {
+                    cached = cached.filter { ($0.id ?? 0) < 0 }
+                }
+                for (snapshotId, starred) in self.localStarredOverrides {
+                    if let row = cached.firstIndex(where: { $0.id == snapshotId }) {
+                        cached[row].starred = starred ? 1 : 0
                     }
-                    self.isLoading = false
-                    self.loadingIndicator.stopAnimating()
-                    self.loadFailed = false
-                    self.refreshEmptyState()
-                    self.updateTableHeight()
-                    self.tableView.reloadData()
-                    self.saveCache(entryId: entryId)
-                } else if let held = self.heldServerResult, held.seq == seq {
+                }
+                self.snapshots = cached
+            }
+            if self.localOnlySeq == seq {
+                // 本地真源收尾：待清空只藏正 id（服务器副本待云路
+                // 恢复时重放 DELETE），负 id 本地新快照保留。
+                if self.pendingClear {
+                    self.snapshots = self.snapshots.filter { ($0.id ?? 0) < 0 }
+                }
+                // 本地缓存回包与本地收尾是同一次展示提交。
+                // 先合账、过滤，再统一结束加载/量高/刷新；有缓存保留淡入。
+                self.presentLoadedSnapshots(crossfade: record != nil)
+                self.saveCache(entryId: entryId)
+            } else {
+                // 云路线仍先画已读缓存，再消费同代次扣住的服务端结果。
+                if record != nil { self.presentLoadedSnapshots(crossfade: true) }
+                if let held = self.heldServerResult, held.seq == seq {
                     self.heldServerResult = nil
                     self.handleServerResult(held.result, entryId: entryId, seq: seq, capturedAccountId: capturedAccountId)
                 }
@@ -316,12 +309,7 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                 if pendingClear {
                     snapshots = snapshots.filter { ($0.id ?? 0) < 0 }
                 }
-                isLoading = false
-                loadingIndicator.stopAnimating()
-                loadFailed = false
-                refreshEmptyState()
-                updateTableHeight()
-                tableView.reloadData()
+                presentLoadedSnapshots(crossfade: false)
             }
             return
         }
@@ -337,6 +325,21 @@ final class BearySnapshotListViewController: UIViewController, BearySystemSheetS
                 }
                 self.handleServerResult(result, entryId: entryId, seq: seq, capturedAccountId: capturedAccountId)
             }
+        }
+    }
+
+    /// 同一批已确定的列表只结束一次加载态并提交一次 UI。
+    /// 保持现有空态、实际表高和缓存淡入口径，不改变数据读写。
+    private func presentLoadedSnapshots(crossfade: Bool) {
+        isLoading = false
+        loadingIndicator.stopAnimating()
+        loadFailed = false
+        refreshEmptyState()
+        updateTableHeight()
+        if crossfade {
+            BearyMotion.crossfade(tableView) { self.tableView.reloadData() }
+        } else {
+            tableView.reloadData()
         }
     }
 
