@@ -40,18 +40,20 @@ extension BearyTrashViewController {
         // 摘掉、落盘未动，切回账号后重拉即恢复），其余一律丢弃，不动当前页、
         // 不清任何桶。
         let requestAccountId = SessionManager.shared.currentUser?.id
+        let requestAuthEpoch = BearyAPI.shared.authEpoch
         // 恢复统一本地先行（批1止血支3）：快照还原落盘＋清桶为
         // 唯一真相，传播随后走同步路，不发服务端恢复请求；
         // 游客／只留本机／已同步篇同一条路。
         restoreDeviceOnlyLocally(identifier: identifier, trashValue: trashValue,
                                  restoreIndex: restoreIndex, requestAccountId: requestAccountId,
+                                 requestAuthEpoch: requestAuthEpoch,
                                  markDeviceOnly: trashValue.isDeviceOnly)
     }
 
     /// 只留本机条目本地恢复：快照（删帖进桶时存的完整 Entry）还原
     /// 落盘后清桶；无快照的旧条目按 TrashItem 字段拼一篇（标签／
     /// 地点等 TrashItem 没有的字段无从还原）。落盘失败行插回＋toast。
-    func restoreDeviceOnlyLocally(identifier: String, trashValue: TrashItem, restoreIndex: Int, requestAccountId: Int?, markDeviceOnly: Bool = true) {
+    func restoreDeviceOnlyLocally(identifier: String, trashValue: TrashItem, restoreIndex: Int, requestAccountId: Int?, requestAuthEpoch: Int, markDeviceOnly: Bool = true) {
         let accountId = requestAccountId ?? SessionManager.localAccountId
         var entry = trashValue.entrySnapshot ?? Self.entryFromTrashItem(trashValue)
         // 游客本地恢复不打只留本机标记：登录后仍可随账号同步。
@@ -70,6 +72,11 @@ extension BearyTrashViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.trashBusyIdentifiers.remove(identifier)
+                // 切号后迟到的恢复结果：落盘仍属发起账号，但不回写当前页、
+                // 不弹成功或失败 toast，避免旧账号结果出现在新账号界面。
+                guard self.isStaleTrashRequest(requestAccountId: requestAccountId, requestAuthEpoch: requestAuthEpoch) == false else {
+                    return
+                }
                 guard ok else {
                     self.reinsertRestoredRow(trashValue: trashValue, at: restoreIndex)
                     self.showToast(message: NSLocalizedString("trash.restore.failed", comment: ""))
