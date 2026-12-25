@@ -1685,6 +1685,174 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: voiceFile.path))
     }
 
+    func testLocalUnknownVoicePreservesCurrentPrimaryAndBytes() throws {
+        let ms = 1735689600000
+        let id = "local-voice-refill"
+        var actual = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms + 1000)
+        actual.voiceKey = String(repeating: "b", count: 64)
+        actual.voiceDuration = 13
+        actual.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [actual]))
+        let directory = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_voice_-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(id + ".m4a")
+        let bytes = Data("synthetic replacement recording bytes".utf8)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var stale = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms + 60000)
+        stale.content = "synthetic changed body"
+        let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: stale))
+        XCTAssertEqual(result.content, stale.content)
+        XCTAssertEqual(result.voiceKey, actual.voiceKey)
+        XCTAssertEqual(result.voiceDuration, actual.voiceDuration)
+        XCTAssertEqual(result.voiceFileExtension, actual.voiceFileExtension)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testLocalUnknownVoiceKeepsLegacyAndOrdinaryEmptyMetadata() throws {
+        let ms = 1735689600000
+        let ids = ["local-voice-legacy", "local-voice-no-recording", "local-voice-partial"]
+        var legacy = BearySyncTestHelpers.makeEntry(id: ids[0], createdAtMs: ms, updatedAtMs: ms)
+        legacy.voiceKey = "legacy-recording-key"
+        legacy.voiceDuration = 7
+        legacy.voiceFileExtension = "wav"
+        let empty = BearySyncTestHelpers.makeEntry(id: ids[1], createdAtMs: ms, updatedAtMs: ms)
+        var partial = BearySyncTestHelpers.makeEntry(id: ids[2], createdAtMs: ms, updatedAtMs: ms)
+        partial.voiceDuration = 9
+        partial.voiceFileExtension = "mp3"
+        let originals = [legacy, empty, partial]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: originals))
+        for original in originals {
+            var edited = BearySyncTestHelpers.makeEntry(id: try XCTUnwrap(original.id), createdAtMs: ms, updatedAtMs: ms + 60000)
+            edited.content = "synthetic text"
+            let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+                accountId: testAccountId, proposal: edited))
+            XCTAssertEqual(result.content, edited.content)
+            XCTAssertEqual(result.voiceKey, original.voiceKey)
+            XCTAssertEqual(result.voiceDuration, original.voiceDuration)
+            XCTAssertEqual(result.voiceFileExtension, original.voiceFileExtension)
+        }
+    }
+
+    func testLocalUnknownVoiceRespectsUnrelatedExistingMediaOverlay() throws {
+        let ms = 1735689600000
+        let id = "local-voice-overlay"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.images = [String(repeating: "a", count: 64)]
+        original.voiceKey = String(repeating: "c", count: 64)
+        original.voiceDuration = 14
+        original.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var proposal = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        proposal.content = "synthetic same revision overlay"
+        let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: proposal))
+        XCTAssertEqual(result.content, proposal.content)
+        XCTAssertEqual(result.images, original.images)
+        XCTAssertEqual(result.voiceKey, original.voiceKey)
+    }
+
+    func testLocalUnknownVoiceRejectsUnreadablePrimaryWithoutFallbackWrite() throws {
+        let ms = 1735689600000
+        let id = "local-voice-unreadable"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.voiceKey = String(repeating: "d", count: 64)
+        original.voiceDuration = 10
+        original.voiceFileExtension = "mp3"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let invalid = Data("invalid synthetic primary".utf8)
+        try invalid.write(to: primary)
+        XCTAssertNil(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: original))
+        XCTAssertEqual(try Data(contentsOf: primary), invalid)
+    }
+
+    func testLocalUnknownVoiceKeepsExistingDateMoveBehavior() throws {
+        let ms = 1735689600000
+        let id = "local-voice-moved"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.voiceKey = String(repeating: "e", count: 64)
+        original.voiceDuration = 6
+        original.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var moved = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735776000000, updatedAtMs: ms + 60000)
+        moved.content = "synthetic moved body"
+        // The new same-day helper cannot authorize a date migration.
+        XCTAssertNil(BearyEntrySyncStore.commitLocalVoicePreservation(accountId: testAccountId, proposal: moved))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.voiceKey, original.voiceKey)
+        // Composer's date-moved branch still uses exactly the previous
+        // generic upsert. Its legacy recording semantics are not changed here.
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: moved, removeFromOtherDays: true))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.content, moved.content)
+        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.voiceKey)
+        XCTAssertFalse(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.contains { $0.id == id } ?? false)
+    }
+
+    func testLegacyRemovalRecoveryDoesNotTreatOldOriginalAsStagedRecording() throws {
+        let ms = 1735689600000
+        let id = "18B1602D-85C1-4E25-A61A-222222222222"
+        var old = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        old.voiceKey = String(repeating: "a", count: 64)
+        old.voiceDuration = 7
+        old.voiceFileExtension = "m4a"
+        var current = old
+        current.voiceKey = String(repeating: "b", count: 64)
+        current.voiceDuration = 12
+        current.updatedAt = ms + 1000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [current]))
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: id, accountId: testAccountId,
+            content: "synthetic old checkpoint text", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.voiceRemoved = true
+        // Same original stem, even written with different case, is not an
+        // independent staged replacement.
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: id.lowercased(), duration: 7, fileExtension: "m4a")
+        XCTAssertTrue(checkpoint.needsUnknownVoiceRefill)
+        XCTAssertNil(checkpoint.stagedVoiceAfterUnknownRefill)
+        let directory = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_voice_-1", isDirectory: true)
+        let file = directory.appendingPathComponent(id + ".m4a")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // No refill/item is promoted from A; saving the checkpoint text
+        // preserves the actual primary B even while B has no local file.
+        old.content = checkpoint.content
+        old.updatedAt = ms + 60000
+        let saved = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: old))
+        XCTAssertEqual(saved.voiceKey, current.voiceKey)
+        XCTAssertEqual(saved.voiceDuration, current.voiceDuration)
+        XCTAssertEqual(saved.content, checkpoint.content)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testUnknownVoiceRefillCheckpointRoundTripKeepsStagedIdentityAndUncertainty() throws {
+        let originalId = "18B1602D-85C1-4E25-A61A-333333333333"
+        let stagedId = "18B1602D-85C1-4E25-A61A-444444444444"
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: originalId, accountId: testAccountId,
+            content: "synthetic resumed text", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.voiceRemoved = true
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: stagedId, duration: 5, fileExtension: "m4a")
+        XCTAssertEqual(checkpoint.stagedVoiceAfterUnknownRefill?.voiceId, stagedId)
+        // Recovery downgrades the destructive flag, yet retains uncertainty
+        // through subsequent checkpoints (another process death).
+        checkpoint.voiceRemoved = false
+        checkpoint.voiceRefillUnknown = true
+        let restored = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertFalse(restored.voiceRemoved)
+        XCTAssertTrue(restored.needsUnknownVoiceRefill)
+        XCTAssertEqual(restored.stagedVoiceAfterUnknownRefill?.voiceId, stagedId)
+        // Cancelling the staged replacement leaves no new removal intent.
+        checkpoint.voice = nil
+        let cancelled = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertTrue(cancelled.needsUnknownVoiceRefill)
+        XCTAssertFalse(cancelled.voiceRemoved)
+        XCTAssertNil(cancelled.stagedVoiceAfterUnknownRefill)
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: "../unsafe", duration: 5, fileExtension: "m4a")
+        XCTAssertNil(checkpoint.stagedVoiceAfterUnknownRefill)
+    }
+
     func testEntryVoiceFieldsSnakeCaseRoundTrip() {
         let json = """
         {"id":"v3","created_at":1735689600000,"voice_key":"abc","voice_duration":9,"voice_file_extension":"mp3"}

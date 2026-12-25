@@ -886,14 +886,62 @@ enum BearyEntrySyncStore {
         return result
     }
 
+    /// Metadata read back for a local edit with no recording item or new
+    /// removal action. This is not a sync tombstone or a cleanup permission.
+    struct LocalVoicePreservation {
+        let entryId: String
+        let sourceDay: String
+        let key: String?
+        let duration: Int?
+        let fileExtension: String?
+
+        init?(entry: Entry) {
+            guard let id = entry.id, !id.isEmpty, let created = entry.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: created, tzName: entry.tzName) else { return nil }
+            entryId = id
+            sourceDay = day
+            key = entry.voiceKey
+            duration = entry.voiceDuration
+            fileExtension = entry.voiceFileExtension
+        }
+
+        func matches(_ entry: Entry) -> Bool {
+            entry.id == entryId && entry.voiceKey == key
+                && entry.voiceDuration == duration && entry.voiceFileExtension == fileExtension
+        }
+
+        func applying(to entry: Entry) -> Entry {
+            var result = entry
+            result.voiceKey = key
+            result.voiceDuration = duration
+            result.voiceFileExtension = fileExtension
+            return result
+        }
+    }
+
+    /// An unreadable primary or duplicate ID cannot supply a recording proof.
+    private static func primaryVoiceRows(accountId: Int, dayKey: String, entryId: String) -> [Entry]? {
+        guard let url = dayFileURL(accountId: accountId, dayKey: dayKey),
+              let bytes = primaryDayBytes(at: url),
+              let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                Entry.self, from: bytes, decoder: BearyJSON.decoder) else { return nil }
+        return rows.filter { $0.id == entryId }
+    }
+
     /// 写某日落盘（单日写透：时间线日拉取/预取成功、发布/编辑 upsert 均走这里）。
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
-    static func saveDay(accountId: Int, dayKey: String, entries: [Entry]) -> Bool {
+    static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
         guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
         let oldEntries = loadDay(accountId: accountId, dayKey: dayKey)
+        if let localVoicePreservation {
+            guard dayKey == localVoicePreservation.sourceDay,
+                  let matches = primaryVoiceRows(accountId: accountId, dayKey: dayKey,
+                    entryId: localVoicePreservation.entryId), matches.count == 1,
+                  localVoicePreservation.matches(matches[0]) else { return false }
+        }
         let oldCount = oldEntries?.count ?? 0
         // 只留本机是纯本地标记（服务端没有这列）：入盘版 deviceOnly 为 nil
         // 即“调用方没带这个标记”，沿用旧盘同篇的值；显式 true/false 才覆盖。
@@ -1009,6 +1057,10 @@ enum BearyEntrySyncStore {
             // 本地语音文件（写盘成功后删，见下方）。换了新
             // voiceKey 同样删旧 entryId 文件，播放按新哈希物化。
             for index in resolved.indices {
+                if let localVoicePreservation, resolved[index].id == localVoicePreservation.entryId {
+                    resolved[index] = localVoicePreservation.applying(to: resolved[index])
+                    continue
+                }
                 guard let id = resolved[index].id, let old = oldById[id],
                       old.voiceKey != nil else { continue }
                 let incomingMs = resolved[index].updatedAt ?? resolved[index].createdAt ?? 0
@@ -1021,6 +1073,10 @@ enum BearyEntrySyncStore {
                     voiceFilesToDelete.append(id)
                 }
             }
+        }
+        if let localVoicePreservation {
+            let matches = resolved.filter { $0.id == localVoicePreservation.entryId }
+            guard matches.count == 1, localVoicePreservation.matches(matches[0]) else { return false }
         }
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
@@ -2580,6 +2636,26 @@ enum BearyEntrySyncStore {
         return false
     }
 
+    /// Same-day unknown local recording refill only. Date migration has its
+    /// own existing writer/retry behavior; do not introduce a new cross-day
+    /// transaction or a duplicate-source admission requirement here.
+    static func commitLocalVoicePreservation(accountId: Int, proposal: Entry) -> Entry? {
+        guard let id = proposal.id, let created = proposal.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: proposal.tzName),
+              let before = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
+              before.count == 1, let preservation = LocalVoicePreservation(entry: before[0]),
+              preservation.sourceDay == day else { return nil }
+        let intended = preservation.applying(to: proposal)
+        let clamped = BearyClockClamp.entry(intended)
+        guard let committedMs = clamped.createdAt,
+              BearyBeijingDay.dayKey(ofMs: committedMs, tzName: clamped.tzName) == day,
+              upsertEntry(accountId: accountId, entry: intended, localVoicePreservation: preservation),
+              let rows = primaryVoiceRows(accountId: accountId, dayKey: day, entryId: id),
+              rows.count == 1, preservation.matches(rows[0]) else { return nil }
+        // The actual resolved primary includes other existing overlay policy.
+        return rows[0]
+    }
+
     /// 发布/编辑 upsert：按篇时区定日，日文件内同 id 替换、否则追加并按服务端序重排。
     /// 编辑可改日期（createdAt 挪日）：先写新日、成功后再摘其他
     /// 日文件的同 id 旧副本——顺序反过来时新日写盘失败会把篇
@@ -2587,10 +2663,13 @@ enum BearyEntrySyncStore {
     /// 保留检查点重试，期间读侧去重取 updatedAt 新者不显两份。
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
-    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false) -> Bool {
+    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false, localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
         // D24：单篇入库前钳未来时间戳，落钳后日期文件。
         let entry = BearyClockClamp.entry(entry)
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
+        if let localVoicePreservation {
+            guard !removeFromOtherDays, dayKey == localVoicePreservation.sourceDay else { return false }
+        }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
         // 会让第二份重复永远留在盘上。无 id/空 id 不按 id 匹配（nil==nil
@@ -2603,7 +2682,7 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries) else { return false }
+        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日
         // upsert 不付这个价。
