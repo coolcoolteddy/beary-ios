@@ -38,6 +38,9 @@
 		E12300000000000000000002 /* BearyDailyReminderProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12300000000000000000001 /* BearyDailyReminderProjection.swift */; };
 		E12300000000000000000003 /* BearyDailyReminderProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12300000000000000000001 /* BearyDailyReminderProjection.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
+		05061F0ED798B5140CDBC1AE /* BearyLegalNoticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */; };
+		0AE525783AE25521F9B8940C /* BearyLegalNoticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */; };
+		E654CF41C934031BAC0F2005 /* BearyLegalNoticeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB9FD75F442D3B12C7FD9683 /* BearyLegalNoticeStoreTests.swift */; };
 		A8B9A921FDEDE5E1F8D6013B /* BearyAnnualReportFillLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */; };
 		8C68447E7FD70C71721BB324 /* BearyAnnualReportFillLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */; };
 		EA77C32FC11B663852A65E77 /* BearyAnnualReportFillLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */; };
@@ -1405,6 +1408,7 @@
 		D3B34CCAE829BE72D994771D /* BearyI18nCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyI18nCatalogTests.swift; sourceTree = "<group>"; };
 		6CAC917595ACD9D6F173C821 /* BearyReviewPromptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyReviewPromptTests.swift; sourceTree = "<group>"; };
 		81C76240C1AC9972DAAAF039 /* BearyBroadcastTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBroadcastTests.swift; sourceTree = "<group>"; };
+		AB9FD75F442D3B12C7FD9683 /* BearyLegalNoticeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLegalNoticeStoreTests.swift; sourceTree = "<group>"; };
 		E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportFillLogicTests.swift; sourceTree = "<group>"; };
 		81C74BBD7F1C71273D230C4F /* BearyDiaryAttachmentsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryAttachmentsTests.swift; sourceTree = "<group>"; };
 		34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyCoreTestHelpers.swift; sourceTree = "<group>"; };
@@ -1450,6 +1454,7 @@
 		0BED0B6884DE5565F62073BE /* BearySpotlightIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySpotlightIndex.swift; sourceTree = "<group>"; };
 		E12300000000000000000001 /* BearyDailyReminderProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDailyReminderProjection.swift; sourceTree = "<group>"; };
 		1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBeijingDay.swift; sourceTree = "<group>"; };
+		24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLegalNoticeStore.swift; sourceTree = "<group>"; };
 		4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportFillLogic.swift; sourceTree = "<group>"; };
 		9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntrySyncStore.swift; sourceTree = "<group>"; };
 		79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRetryPolicy.swift; sourceTree = "<group>"; };
@@ -2618,6 +2623,7 @@
 				A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */,
 				E12300000000000000000001 /* BearyDailyReminderProjection.swift */,
 				1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */,
+				24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */,
 				4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */,
 				9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */,
 				79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */,
@@ -3581,6 +3587,7 @@
 				D3B34CCAE829BE72D994771D /* BearyI18nCatalogTests.swift */,
 				6CAC917595ACD9D6F173C821 /* BearyReviewPromptTests.swift */,
 				81C76240C1AC9972DAAAF039 /* BearyBroadcastTests.swift */,
+				AB9FD75F442D3B12C7FD9683 /* BearyLegalNoticeStoreTests.swift */,
 				E166D7430CD1F4DF58B5C1DA /* BearyAnnualReportFillLogicTests.swift */,
 				81C74BBD7F1C71273D230C4F /* BearyDiaryAttachmentsTests.swift */,
 				34930AFD7C1E2A5DDE9C7F10 /* BearyCoreTestHelpers.swift */,
@@ -4597,6 +4604,7 @@
 				AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */,
 				E12300000000000000000002 /* BearyDailyReminderProjection.swift in Sources */,
 				C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */,
+				05061F0ED798B5140CDBC1AE /* BearyLegalNoticeStore.swift in Sources */,
 				A8B9A921FDEDE5E1F8D6013B /* BearyAnnualReportFillLogic.swift in Sources */,
 				AAAF244BC0ADADEFB434B6DD /* BearyEntrySyncStore.swift in Sources */,
 				4A23F8EE24D7F6E2DE5D31B4 /* BearyRetryPolicy.swift in Sources */,
@@ -4961,6 +4969,7 @@
 				00E697F243B19A40C0587F22 /* BearySyncEncryptionTests.swift in Sources */,
 				E12300000000000000000003 /* BearyDailyReminderProjection.swift in Sources */,
 				49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */,
+				0AE525783AE25521F9B8940C /* BearyLegalNoticeStore.swift in Sources */,
 				8C68447E7FD70C71721BB324 /* BearyAnnualReportFillLogic.swift in Sources */,
 				B99668F3B4F38B28D660E8CA /* BearyDevPreviewState.swift in Sources */,
 				649D01DBF721A0947AC482C9 /* BearyEntrySyncStore.swift in Sources */,
@@ -5026,6 +5035,7 @@
 				BEC84FCD67849F4DBE3DBF33 /* BearyI18nCatalogTests.swift in Sources */,
 				9689147D3D8959A0E1FBA68B /* BearyReviewPromptTests.swift in Sources */,
 				3E4DEF86B6E3688CDB9C6569 /* BearyBroadcastTests.swift in Sources */,
+				E654CF41C934031BAC0F2005 /* BearyLegalNoticeStoreTests.swift in Sources */,
 				EA77C32FC11B663852A65E77 /* BearyAnnualReportFillLogicTests.swift in Sources */,
 				D99C0BBD0E6CC4F987463C74 /* BearyDiaryAttachmentsTests.swift in Sources */,
 				6478C2F11C1A6DE7BC97B3BA /* BearyCoreTestHelpers.swift in Sources */,

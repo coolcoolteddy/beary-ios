@@ -137,7 +137,7 @@ extension BearySettingsViewController {
 
     func presentLegalText(title: String, doc: BearyLegalServerText.Doc) {
         // 先显示缓存（或包内兜底），页面立刻打开不阻塞；后台刷新到最新版后只换文字与更新日期。
-        let vc = BearyLegalTextViewController(pageTitle: title, pageText: BearyLegalServerText.displayText(for: doc), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: doc))
+        let vc = BearyLegalTextViewController(pageTitle: title, document: doc)
         vc.modalPresentationStyle = .fullScreen
         // 审计 P2-16：全屏 modal 补 fadeRise。
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate

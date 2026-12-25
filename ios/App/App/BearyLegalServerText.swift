@@ -11,10 +11,8 @@ import UIKit
 /// 回包带 version / effective_at / change_summary / major，版本变化且为重大变更时
 /// 存一条待提示，法律页打开后弹一次（新版本号、生效日期、主要改了什么）。
 enum BearyLegalServerText {
-    enum Doc: String {
-        case privacy
-        case terms
-    }
+    typealias Doc = BearyLegalNoticeStore.Doc
+    private static let noticeStore = BearyLegalNoticeStore(defaults: .standard)
 
     /// App 语言口径与 BearyLocalizedDate 一致：中文取 zh，其余取 en。
     static var lang: String { BearyLocalizedDate.isChinese ? "zh" : "en" }
@@ -26,7 +24,6 @@ enum BearyLegalServerText {
     private static func updatedKey(for doc: Doc, language: String = lang) -> String { key("updated_at", for: doc, lang: language) }
     private static func versionKey(for doc: Doc, language: String = lang) -> String { key("version", for: doc, lang: language) }
     private static func effectiveKey(for doc: Doc, language: String = lang) -> String { key("effective_at", for: doc, lang: language) }
-    private static func noticeKey(for doc: Doc, language: String = lang) -> String { key("change_notice", for: doc, lang: language) }
 
     static func cachedText(for doc: Doc) -> String? {
         // N101：存量纯空白缓存不覆盖包内兜底。
@@ -58,26 +55,14 @@ enum BearyLegalServerText {
         return nil
     }
 
-    /// 取走待提示的重大变更说明（取后即清，只弹一次）；无则 nil。
-    /// 两种语言的键一并清（R2-C P1-19）：notice 按拉取时语言分桶
-    /// 存，期间切语言后旧语言键无人消费会永久残留；优先返回当前
-    /// 语言那条，只有旧语言那条时也返回它（重大变更仍须提示一次）。
-    static func consumeChangeNotice(for doc: Doc) -> String? {
-        let defaults = UserDefaults.standard
-        var notice: String?
-        for language in [lang, lang == "zh" ? "en" : "zh"] {
-            let key = noticeKey(for: doc, language: language)
-            if notice == nil {
-                notice = defaults.string(forKey: key)
-            }
-            defaults.removeObject(forKey: key)
-        }
-        return notice
+    /// 一次展示只取当前文档，不因缓存读取或打开别的法律全文而消费。
+    static func pendingChangeNotice(for doc: Doc, language: String) -> BearyLegalNoticeStore.Snapshot? {
+        noticeStore.pending(doc: doc, preferredLanguage: language)
     }
 
-    /// 任一文档的待提示（法律页不区分 doc 时用）。
-    static func consumeAnyChangeNotice() -> String? {
-        consumeChangeNotice(for: .privacy) ?? consumeChangeNotice(for: .terms)
+    static func acknowledgeDisplayedChangeNotice(_ notice: BearyLegalNoticeStore.Snapshot,
+                                                 evidence: BearyLegalNoticeStore.DisplayEvidence) {
+        noticeStore.acknowledgeDisplayed(notice, evidence: evidence)
     }
 
     static func refresh(doc: Doc, completion: @escaping (String?) -> Void) {
@@ -119,7 +104,7 @@ enum BearyLegalServerText {
                         let notice = String(
                             format: NSLocalizedString("settings.legal_change_notice_format", comment: ""),
                             version, effective, summary)
-                        defaults.set(notice, forKey: noticeKey(for: doc, language: requestLang))
+                        noticeStore.record(doc: doc, language: requestLang, version: version, message: notice)
                     }
                 }
                 DispatchQueue.main.async { completion(lang == requestLang ? text : nil) }
