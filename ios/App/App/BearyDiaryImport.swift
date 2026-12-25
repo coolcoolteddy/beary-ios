@@ -514,15 +514,36 @@ enum BearyDiaryImport {
             }
         }
         // 1. Day One：含 entries 数组且条目有 creationDate 的 *.json。
+        // 无 Markdown/HTML/CSV 竞争格式时，复用本文件解码结果先生成首个通用
+        // JSON 候选（包括拒绝态），但后续任一 Day One 仍优先。仅留一个最终
+        // ParseResult，不缓存整包 JSON 对象。混合包保留原延迟通用解析，避免
+        // 上位格式已命中时多构建一份大结果。
+        let reuseGenericJSONProbe = !textFiles.contains { file in
+            let lower = file.name.lowercased()
+            return lower.hasSuffix(".md") || lower.hasSuffix(".html")
+                || lower.hasSuffix(".htm") || lower.hasSuffix(".csv")
+        }
+        var provisionalGenericJSON: ParseResult?
         for entry in textFiles where entry.name.lowercased().hasSuffix(".json") {
-            guard let entryData = entry.loadData(),
-                  let object = try? JSONSerialization.jsonObject(with: entryData),
-                  let dict = object as? [String: Any],
-                  let rawEntries = dict["entries"] as? [[String: Any]],
-                  rawEntries.contains(where: { ($0["creationDate"] as? String) != nil }) else { continue }
-            guard BearyImportProtection.uniqueJSONKeys(entryData), BearyImportProtection.wrapperAllowsRows(dict)
-            else { return rejectedJSONProtection(object) }
-            return parseDayOne(rawEntries, mediaFiles: mediaFiles)
+            let needsGeneric = reuseGenericJSONProbe && provisionalGenericJSON == nil
+            let probe: (dayOne: ParseResult?, generic: ParseResult?) = autoreleasepool {
+                guard let entryData = entry.loadData(),
+                      let object = try? JSONSerialization.jsonObject(with: entryData) else {
+                    return (nil, nil)
+                }
+                if let dict = object as? [String: Any],
+                   let rawEntries = dict["entries"] as? [[String: Any]],
+                   rawEntries.contains(where: { ($0["creationDate"] as? String) != nil }) {
+                    guard BearyImportProtection.uniqueJSONKeys(entryData),
+                          BearyImportProtection.wrapperAllowsRows(dict) else {
+                        return (rejectedJSONProtection(object), nil)
+                    }
+                    return (parseDayOne(rawEntries, mediaFiles: mediaFiles), nil)
+                }
+                return (nil, needsGeneric ? genericZIPJSONResult(object, data: entryData) : nil)
+            }
+            if let dayOne = probe.dayOne { return dayOne }
+            if provisionalGenericJSON == nil { provisionalGenericJSON = probe.generic }
         }
         // 2. Markdown ZIP：任一 .md 文件（A front matter 或 B Beary 导出写法）。
         let mdFiles = textFiles.filter { $0.name.lowercased().hasSuffix(".md") }.sorted { $0.name < $1.name }
@@ -619,13 +640,16 @@ enum BearyDiaryImport {
             }
         }
         // 3b. 通用猜 JSON：含日期与正文字段的条目数组。
-        for file in textFiles where file.name.lowercased().hasSuffix(".json") {
-            if let fileData = file.loadData(),
-               let object = try? JSONSerialization.jsonObject(with: fileData) {
-                if structuralJSONRowCount(object) != nil, !BearyImportProtection.uniqueJSONKeys(fileData) {
-                    return rejectedJSONProtection(object)
+        if reuseGenericJSONProbe {
+            if let result = provisionalGenericJSON { return result }
+        } else {
+            for file in textFiles where file.name.lowercased().hasSuffix(".json") {
+                let result: ParseResult? = autoreleasepool {
+                    guard let fileData = file.loadData(),
+                          let object = try? JSONSerialization.jsonObject(with: fileData) else { return nil }
+                    return genericZIPJSONResult(object, data: fileData)
                 }
-                if let result = parseGenericJSON(object) { return result }
+                if let result = result { return result }
             }
         }
         // 4. 嵌套包：zip 里套着 .lld／.zip（榴莲导出包被再压一层是
@@ -1974,6 +1998,14 @@ enum BearyDiaryImport {
         let skipped = max(1, structuralJSONRowCount(object) ?? 1)
         return ParseResult(kind: .generic, entries: [], skippedEntries: skipped,
                            skippedMedia: 0, protectionRejectedEntries: skipped)
+    }
+
+    /// ZIP 探测与延迟通用解析使用同一原始字节保护检查。
+    private static func genericZIPJSONResult(_ object: Any, data: Data) -> ParseResult? {
+        if structuralJSONRowCount(object) != nil, !BearyImportProtection.uniqueJSONKeys(data) {
+            return rejectedJSONProtection(object)
+        }
+        return parseGenericJSON(object)
     }
 
     private static func parseGenericJSON(_ object: Any) -> ParseResult? {
