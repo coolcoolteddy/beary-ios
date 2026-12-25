@@ -950,7 +950,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 源文件哈希对不上（已损坏）或任一步失败都保留旧文件双读。
     /// 返回 true = 持久副本已就绪（旧文件已清或本就不存在）。
     @discardableResult
-    static func migrateLegacyMediaFile(at source: URL, to destination: URL? = nil) -> Bool {
+    static func migrateLegacyMediaFile(at source: URL, to destination: URL? = nil,
+                                       shouldContinue: () -> Bool = { true }) -> Bool {
+        guard shouldContinue() else { return false }
         let hash = source.lastPathComponent
         guard isContentHash(hash) else { return false }
         let dest = (destination ?? mediaCacheDirectory()).appendingPathComponent(hash)
@@ -962,12 +964,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         guard let sourceStamp = recoveryDestinationStamp(at: source),
               let destStamp = recoveryDestinationStamp(at: dest),
               verifyMediaFile(at: source, expectedHash: hash) else { return false }
-        guard let preparation = prepareMediaInstall(from: source, hash: hash, to: destination) else { return false }
+        guard shouldContinue(), let preparation = prepareMediaInstall(from: source, hash: hash, to: destination) else { return false }
         let rescueDir = destination?.appendingPathComponent("rescue", isDirectory: true) ?? mediaRescueDirectory()
         let rescue = rescueDir.appendingPathComponent(hash)
         // Use the recovery-preservation primitive for this older migration
         // path too; it may run before the CloudKit photo recovery scan.
         if case .temp = preparation {
+            guard shouldContinue() else {
+                if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
+                return false
+            }
             do { try FileManager.ensureDirectory(at: rescueDir) }
             catch {
                 if case .temp(let temp) = preparation { try? FileManager.default.removeItem(at: temp) }
@@ -975,14 +981,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             }
         }
         let migrated = mediaFileLock.withLock { () -> Bool in
-            guard generation == mediaPurgeGeneration,
+            guard shouldContinue(), generation == mediaPurgeGeneration,
                   recoveryDestinationStamp(at: dest) == destStamp else { return false }
             if case .temp = preparation,
                !preserveRecoveryDestination(at: dest, rescue: rescue) { return false }
-            guard commitMediaInstall(preparation, hash: hash, to: destination, generation: generation) else { return false }
+            guard shouldContinue(), commitMediaInstall(preparation, hash: hash, to: destination, generation: generation) else { return false }
             // Delete only the same old, hash-verified inode; if it changed
             // during staging, keep it even though the persistent image is good.
-            if recoveryDestinationStamp(at: source) == sourceStamp {
+            if shouldContinue(), recoveryDestinationStamp(at: source) == sourceStamp {
                 try? FileManager.default.removeItem(at: source)
             }
             return true
@@ -997,7 +1003,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 调用方须在后台队列调。返回 (迁好数, 保留旧文件数)。
     @discardableResult
     static func migrateLegacyMedia(
-        from sources: [URL]? = nil, to destination: URL? = nil
+        from sources: [URL]? = nil, to destination: URL? = nil,
+        shouldContinue: () -> Bool = { true }
     ) -> (migrated: Int, kept: Int) {
         let sourceDirs = sources ?? [
             legacyMediaCacheDirectory(), legacyLANMediaDirectory(), mediaRescueDirectory(),
@@ -1011,6 +1018,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             let cutoff = Date().addingTimeInterval(-24 * 3600)
             for name in FileManager.default.fileNames(in: mediaDir)
             where name.hasSuffix(".tmp") {
+                guard shouldContinue() else { return (migrated, kept) }
                 let temp = mediaDir.appendingPathComponent(name)
                 if let modified = FileManager.default.modificationDate(at: temp),
                    modified < cutoff {
@@ -1019,13 +1027,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             }
         }
         for dir in sourceDirs {
+            guard shouldContinue() else { return (migrated, kept) }
             let names = FileManager.default.fileNames(in: dir)
             for name in names where isContentHash(name) {
+                guard shouldContinue() else { return (migrated, kept) }
                 let source = dir.appendingPathComponent(name)
                 var isDirectory: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDirectory),
                       !isDirectory.boolValue else { continue }
-                let ok = migrateLegacyMediaFile(at: source, to: destination)
+                guard shouldContinue() else { return (migrated, kept) }
+                let ok = migrateLegacyMediaFile(at: source, to: destination, shouldContinue: shouldContinue)
                 if ok { migrated += 1 } else { kept += 1 }
             }
         }
