@@ -312,7 +312,7 @@ final class BearyMCPCommandSync {
 
     // MARK: - 触发与前台轮询
 
-    private static func hasActiveKey(userId: Int) -> Bool {
+    fileprivate static func hasActiveKey(userId: Int) -> Bool {
         (BearyMCPKeyMetadataCache.load(accountId: userId) ?? [])
             .contains { $0.revokedAt == nil }
     }
@@ -417,6 +417,7 @@ final class BearyMCPCommandSync {
             finish(userId: userId)
             return
         }
+        let favoriteScope = BearyMCPCommandExecutor.FavoriteCommandScope(accountId: userId)
         BearyAPI.shared.mcpCommandsClaim { [weak self] result in
             guard let self = self else { return }
             switch result {
@@ -430,7 +431,7 @@ final class BearyMCPCommandSync {
                     self.finish(userId: userId)
                     return
                 }
-                self.execute(commands, index: 0, userId: userId)
+                self.execute(commands, index: 0, userId: userId, favoriteScope: favoriteScope)
             }
         }
     }
@@ -462,7 +463,8 @@ final class BearyMCPCommandSync {
         }
     }
 
-    private func execute(_ commands: [Command], index: Int, userId: Int) {
+    private func execute(_ commands: [Command], index: Int, userId: Int,
+                         favoriteScope: BearyMCPCommandExecutor.FavoriteCommandScope) {
         guard index < commands.count else {
             // 一批执行完再 claim 下一批（队列可能还有），空批自然停。
             claimAndExecute(userId: userId)
@@ -476,33 +478,84 @@ final class BearyMCPCommandSync {
             return
         }
         let command = commands[index]
+        let isFavorite = BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type, payload: command.payload)
+        guard !isFavorite || favoriteScope.isCurrent() else { finish(userId: userId); return }
         if let stored = Self.executedResult(accountId: userId, commandId: command.id) {
-            post(command: command, result: stored, userId: userId) { [weak self] in
-                self?.execute(commands, index: index + 1, userId: userId)
+            // Rechecking actual primary and bookmark tables is disk work.
+            // A claim/result callback may arrive on main.
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.post(command: command, result: stored, userId: userId, favoriteScope: favoriteScope, includeContent: false) { [weak self] in
+                    self?.execute(commands, index: index + 1, userId: userId, favoriteScope: favoriteScope)
+                }
             }
             return
         }
         queue.async { [weak self] in
             guard let self = self else { return }
             BearyMCPCommandExecutor.execute(commandId: command.id, type: command.type,
-                                            payload: command.payload, accountId: userId) { result in
+                                            payload: command.payload, accountId: userId, favoriteScope: favoriteScope) { result in
                 // 执行期间最后一把 key 被吊销：结果不回传出口。
-                guard Self.hasActiveKey(userId: userId) else {
+                guard Self.hasActiveKey(userId: userId),
+                      !isFavorite || favoriteScope.isCurrent() else {
                     self.finish(userId: userId)
                     return
                 }
                 // 先记 executed 再回传：回传失败下轮只重发 result。
                 Self.recordExecuted(accountId: userId, commandId: command.id, result: result)
-                self.post(command: command, result: result, userId: userId) { [weak self] in
-                    self?.execute(commands, index: index + 1, userId: userId)
+                self.post(command: command, result: result, userId: userId, favoriteScope: favoriteScope, includeContent: true) { [weak self] in
+                    self?.execute(commands, index: index + 1, userId: userId, favoriteScope: favoriteScope)
                 }
             }
         }
     }
 
     private func post(command: Command, result: [String: Any], userId: Int,
+                      favoriteScope: BearyMCPCommandExecutor.FavoriteCommandScope, includeContent: Bool,
                       completion: @escaping () -> Void) {
+        var result = result
+        let committedBeforePost = result["committed_fields"] as? [String] ?? []
+        var favoriteProof: BearyBookmarkStore.CardPrivacyProof?
+        if BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type, payload: command.payload) {
+            guard favoriteScope.isCurrent(), Self.hasActiveKey(userId: userId) else {
+                finish(userId: userId)
+                return
+            }
+            // Old executed records may contain a speculative favorite bit.
+            // Replays never mutate again, and only return an actually verified
+            // current state. Cached success never resurrects now-private data.
+            if (result["ok"] as? Bool) == true {
+                let verified = BearyMCPCommandExecutor.verifiedFavoriteReply(payload: command.payload,
+                    accountId: userId, scope: favoriteScope, includeContent: includeContent)
+                result = verified.result
+                favoriteProof = verified.privacy
+            }
+            if !includeContent {
+                // Preserve legacy de-duplication's redaction of title/body/location.
+                result = Self.sanitizedForStorage(result) as? [String: Any] ?? ["ok": false, "error": "write_failed"]
+            }
+            guard favoriteScope.isCurrent(), Self.hasActiveKey(userId: userId) else {
+                finish(userId: userId)
+                return
+            }
+        }
+        // At the actual response boundary retain the exposure certificate,
+        // not only login identity. A newly hidden row must not leave here.
+        if BearyMCPCommandExecutor.isFavoriteUpdate(type: command.type, payload: command.payload) {
+            guard favoriteScope.isCurrent(), Self.hasActiveKey(userId: userId) else {
+                finish(userId: userId)
+                return
+            }
+            if (result["ok"] as? Bool) == true, favoriteProof?.isCurrent() != true {
+                result = ["ok": false, "error": "not_found", "message": "entry not found"]
+            }
+        }
         let ok = (result["ok"] as? Bool) ?? false
+        if !ok, !committedBeforePost.isEmpty, result["partial"] == nil {
+            result["partial"] = true
+            result["committed_fields"] = committedBeforePost
+            result["unconfirmed_fields"] = ["bookmark"]
+        }
         BearyAPI.shared.mcpCommandResult(id: command.id, status: ok ? "done" : "failed",
                                          result: result) { postResult in
             if case .failure(let error) = postResult {
@@ -576,8 +629,47 @@ enum BearyMCPCommandExecutor {
 
     typealias ResultDict = [String: Any]
 
+    /// MCP has no guest authority. Freeze the actual login and physical
+    /// clear admission before claiming a command, including same-ID relogin.
+    struct FavoriteCommandScope {
+        let accountId: Int
+        let owner: BearyBookmarkProjection.Owner
+        let admission: UUID
+        let clearEpoch: Int
+        let purgeGeneration: Int
+
+        init(accountId: Int) {
+            self.accountId = accountId
+            owner = BearyBookmarkStore.currentOwner()
+            admission = BearyBookmarkSyncStore.remoteAdmission()
+            clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+            purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        }
+
+        // Safe inside the bookmark lock: never call remoteAdmission there.
+        func ownerIsCurrent() -> Bool {
+            accountId > 0 && owner.accountId == accountId
+                && SessionManager.shared.currentUser?.id == accountId
+                && !SessionManager.shared.authUnknown
+                && BearyBookmarkStore.currentOwner() == owner
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+        }
+
+        func isCurrent() -> Bool {
+            ownerIsCurrent() && BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission)
+                && BearyMCPCommandSync.hasActiveKey(userId: accountId)
+        }
+    }
+
+    static func isFavoriteUpdate(type: String, payload: [String: Any]) -> Bool {
+        (type == "update" || type == "update_entry")
+            && bool((payload["patch"] as? [String: Any]) ?? payload, ["favorite", "favourite", "bookmarked"]) != nil
+    }
+
+
     static func execute(commandId: String, type: String, payload: [String: Any],
-                        accountId: Int, completion: @escaping (ResultDict) -> Void) {
+                        accountId: Int, favoriteScope: FavoriteCommandScope? = nil, completion: @escaping (ResultDict) -> Void) {
         switch type {
         case "search", "search_diary_entries":
             completion(search(payload: payload, accountId: accountId))
@@ -590,7 +682,7 @@ enum BearyMCPCommandExecutor {
         case "stats":
             completion(stats(accountId: accountId))
         case "update", "update_entry":
-            completion(update(payload: payload, accountId: accountId))
+            completion(update(payload: payload, accountId: accountId, favoriteScope: favoriteScope))
         case "delete", "delete_entry":
             completion(delete(payload: payload, accountId: accountId))
         case "restore", "restore_entry":
@@ -671,6 +763,45 @@ enum BearyMCPCommandExecutor {
         visibleEntries(accountId: accountId).first(where: { $0.id == id })
     }
 
+    /// Only actual current primary, unique live occurrence and authoritative
+    /// exposure proof can authorize a bookmark command or its response.
+    private static func favoriteEntry(id: String, accountId: Int,
+                                      scope: FavoriteCommandScope) -> (Entry, BearyBookmarkStore.CardPrivacyProof)? {
+        guard scope.accountId == accountId, scope.isCurrent(), !id.isEmpty,
+              let privacy = BearyBookmarkStore.CardPrivacyProof.current(accountId: accountId),
+              let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [id]),
+              rows.count == 1, let entry = rows.first, entry.id == id,
+              BearyMCPEntryVisibility.isVisible(entry, sampleEntryIds: Entry.sampleEntryIds),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                expectedSequence: privacy.trashSequence, expectedPublication: privacy.publication), !trash.contains(id),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId), !blocked.contains(id),
+              privacy.isCurrent(), scope.isCurrent() else { return nil }
+        return (entry, privacy)
+    }
+
+    /// Both new acknowledgements and cached replays use the same readback.
+    /// The requested bit is never copied into a successful response.
+    static func verifiedFavoriteReply(payload: [String: Any], accountId: Int, scope: FavoriteCommandScope,
+                                      includeContent: Bool) -> (result: ResultDict, privacy: BearyBookmarkStore.CardPrivacyProof?) {
+        let patch = (payload["patch"] as? [String: Any]) ?? payload
+        guard let id = string(payload, ["entry_id", "id"]) ?? string(patch, ["entry_id", "id"]),
+              let desired = bool(patch, ["favorite", "favourite", "bookmarked"]) else {
+            return (failure("invalid_argument", "entry_id required"), nil)
+        }
+        guard let (entry, privacy) = favoriteEntry(id: id, accountId: accountId, scope: scope) else { return (notFound, nil) }
+        guard let actual = BearyBookmarkSyncStore.confirmedBookmarkState(entryId: id, accountId: accountId,
+            admission: scope.admission, mayRead: { scope.ownerIsCurrent() }) else {
+            return (failure("write_failed", "local bookmark state unavailable"), nil)
+        }
+        guard actual == desired else { return (failure("conflict", "bookmark state changed"), nil) }
+        let result = entryDict(entry, accountId: accountId, includeContent: includeContent, confirmedFavorite: actual)
+        guard privacy.isCurrent(), scope.isCurrent() else { return (notFound, nil) }
+        guard BearyBookmarkSyncStore.confirmedBookmarkState(entryId: id, accountId: accountId,
+            admission: scope.admission, mayRead: { scope.ownerIsCurrent() }) == actual,
+            privacy.isCurrent(), scope.isCurrent() else { return (failure("conflict", "bookmark state changed"), nil) }
+        return (["ok": true, "entry": result], privacy)
+    }
+
     private static func version(of entry: Entry) -> Int {
         entry.updatedAt ?? entry.createdAt ?? 0
     }
@@ -694,7 +825,7 @@ enum BearyMCPCommandExecutor {
         return BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName)
     }
 
-    private static func entryDict(_ entry: Entry, accountId: Int, includeContent: Bool) -> ResultDict {
+    private static func entryDict(_ entry: Entry, accountId: Int, includeContent: Bool, confirmedFavorite: Bool? = nil) -> ResultDict {
         var dict: ResultDict = [
             "id": entry.id ?? "",
             "title": entry.title ?? "",
@@ -704,7 +835,7 @@ enum BearyMCPCommandExecutor {
             "version": version(of: entry),
             "base_version": version(of: entry),
             "pinned": entry.isPinned,
-            "favorite": entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0, accountId: accountId) } ?? false,
+            "favorite": confirmedFavorite ?? entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0, accountId: accountId) } ?? false,
             "image_count": entry.images?.count ?? 0,
         ]
         if let day = dayKey(of: entry) { dict["date"] = day }
@@ -883,13 +1014,22 @@ enum BearyMCPCommandExecutor {
 
     // MARK: 写类
 
-    private static func update(payload: [String: Any], accountId: Int) -> ResultDict {
+    private static func update(payload: [String: Any], accountId: Int, favoriteScope: FavoriteCommandScope?) -> ResultDict {
         let patch = (payload["patch"] as? [String: Any]) ?? payload
         guard let id = string(payload, ["entry_id", "id"]) ?? string(patch, ["entry_id", "id"]),
               !id.isEmpty else {
             return failure("invalid_argument", "entry_id required")
         }
-        guard let entry = visibleEntry(id: id, accountId: accountId) else { return notFound }
+        let requestedFavorite = bool(patch, ["favorite", "favourite", "bookmarked"])
+        let entry: Entry
+        if requestedFavorite != nil {
+            guard let scope = favoriteScope,
+                  let (strictEntry, _) = favoriteEntry(id: id, accountId: accountId, scope: scope) else { return notFound }
+            entry = strictEntry
+        } else {
+            guard let visible = visibleEntry(id: id, accountId: accountId) else { return notFound }
+            entry = visible
+        }
         if hasConflict(payload: payload, entry: entry) || hasConflict(payload: patch, entry: entry) {
             return failure("conflict", "entry changed since base_version")
         }
@@ -947,6 +1087,18 @@ enum BearyMCPCommandExecutor {
                 dateMoved = true
             }
         }
+        // A favorite is a side table. A favorite-only update must not
+        // overwrite the entire diary just to touch a bookmark. Mixed updates
+        // use the same actual serialized writer and a fresh entry proof.
+        let hasPrimaryPatch = string(patch, ["title"]) != nil || string(patch, ["content"]) != nil
+            || stringArray(patch, ["tags"]) != nil
+            || string(patch, ["location_name", "locationName", "location"]) != nil
+            || bool(patch, ["pinned"]) != nil || dateMoved
+        if let favorite = requestedFavorite, let scope = favoriteScope {
+            return commitFavoriteUpdate(favorite, original: entry, updated: updated,
+                hasPrimaryPatch: hasPrimaryPatch, dateMoved: dateMoved, bookTarget: bookTarget,
+                payload: payload, accountId: accountId, scope: scope)
+        }
         updated.updatedAt = Date.nowMs
         updated.localOrigin = true
         // 改日期跨日文件：先摘旧日副本再 upsert 新日，失败回滚旧版。
@@ -979,21 +1131,134 @@ enum BearyMCPCommandExecutor {
                 accountId: accountId, entryId: id,
                 title: entry.title, content: entry.content ?? "")
         }
-        var favoriteOverride: Bool?
-        if let favorite = bool(patch, ["favorite", "favourite", "bookmarked"]),
-           BearyBookmarkStore.isBookmarked(entryId: id, accountId: accountId) != favorite {
-            favoriteOverride = favorite
-            DispatchQueue.main.async {
-                if BearyBookmarkStore.isBookmarked(entryId: id, accountId: accountId) != favorite {
-                    _ = BearyBookmarkStore.toggle(entryId: id, accountId: accountId)
-                }
-            }
-        }
         kickSync(accountId: accountId)
         let saved = visibleEntry(id: id, accountId: accountId) ?? updated
-        var savedDict = entryDict(saved, accountId: accountId, includeContent: true)
-        if let favoriteOverride = favoriteOverride { savedDict["favorite"] = favoriteOverride }
-        return ["ok": true, "entry": savedDict]
+        return ["ok": true, "entry": entryDict(saved, accountId: accountId, includeContent: true)]
+    }
+
+    /// Compare the complete decoded row, not just the sync fingerprint
+    /// (which intentionally excludes local privacy/pin/other fields).
+    private static func exactEntryBaseline(_ lhs: Entry, _ rhs: Entry) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let left = try? encoder.encode(lhs), let right = try? encoder.encode(rhs) else { return false }
+        return left == right
+    }
+
+    /// One existing diary serialization lane for the complete local command.
+    /// This is not a cross-store transaction: already verified sub-commits
+    /// are reported on failure, never blindly rolled back over newer data.
+    private static func commitFavoriteUpdate(_ desired: Bool, original: Entry, updated: Entry,
+        hasPrimaryPatch: Bool, dateMoved: Bool, bookTarget: String??, payload: [String: Any],
+        accountId: Int, scope: FavoriteCommandScope) -> ResultDict {
+        guard let id = original.id else { return notFound }
+        if !hasPrimaryPatch, bookTarget == nil {
+            // Pure bookmark commands need no diary write sequence or disk
+            // publication. The shared bookmark lock and live privacy proof
+            // validate the same original row at the actual set boundary.
+            return commitFavorite(desired, id: id, payload: payload, accountId: accountId,
+                scope: scope, expectedEntry: original)
+        }
+        var result = failure("conflict", "entry changed since base_version")
+        var committedFields: [String] = []
+        var uncertainFields: [String] = []
+        let accepted = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+            // This proof is *inside* the real disk queue. No stale `updated`
+            // captured earlier may overwrite an intervening edit/lock/clear.
+            guard let (current, privacy) = favoriteEntry(id: id, accountId: accountId, scope: scope),
+                  exactEntryBaseline(current, original), privacy.isCurrent(), scope.isCurrent() else { return false }
+            var expected = current
+            if hasPrimaryPatch {
+                expected = updated
+                expected.updatedAt = Date.nowMs
+                expected.localOrigin = true
+                expected = BearyClockClamp.entry(expected)
+                guard privacy.isCurrent(), scope.isCurrent() else { return false }
+                // Existing shared edit writer stages the new day before
+                // removing the old date copy; never delete old then rollback.
+                uncertainFields = ["entry"]
+                guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: expected,
+                    removeFromOtherDays: dateMoved),
+                    let (saved, proof) = favoriteEntry(id: id, accountId: accountId, scope: scope),
+                    saved.createdAt == expected.createdAt, saved.updatedAt == expected.updatedAt,
+                    saved.tzName == expected.tzName, saved.pinned == expected.pinned, saved.pinnedAt == expected.pinnedAt,
+                    BearyEntrySyncStore.contentFingerprint(saved) == BearyEntrySyncStore.contentFingerprint(expected),
+                    proof.isCurrent(), scope.isCurrent() else {
+                    result = failure("write_failed", "local entry write incomplete; bookmark not changed")
+                    return false
+                }
+                committedFields.append("entry")
+                uncertainFields = []
+                expected = saved
+                if (original.title ?? "") != (saved.title ?? "") || (original.content ?? "") != (saved.content ?? "") {
+                    BearySnapshotCache.recordLocalSnapshot(accountId: accountId, entryId: id,
+                        title: original.title, content: original.content ?? "")
+                }
+            }
+            if let target = bookTarget {
+                guard let (beforeBook, proof) = favoriteEntry(id: id, accountId: accountId, scope: scope),
+                      exactEntryBaseline(beforeBook, expected), proof.isCurrent(), scope.isCurrent(),
+                      let books = BearyDiaryBookStore.completeExportState(accountId: accountId),
+                      target == nil || books.books.contains(where: { $0.id == target }) else {
+                    result = failure("conflict", "entry or book changed; bookmark not changed")
+                    return false
+                }
+                uncertainFields = ["book"]
+                guard BearyDiaryBookStore.assign(accountId: accountId, entryId: id, bookId: target),
+                      let saved = BearyDiaryBookStore.completeExportState(accountId: accountId),
+                      saved.assignments[id] == target, saved.assignmentUpdatedAt[id] != nil,
+                      proof.isCurrent(), scope.isCurrent() else {
+                    result = failure("write_failed", "local book write incomplete; bookmark not changed")
+                    return false
+                }
+                committedFields.append("book")
+                uncertainFields = []
+            }
+            // commitFavorite rechecks the exact current row and exposure at
+            // the actual bookmark boundary while still on this disk lane.
+            uncertainFields = ["bookmark"]
+            result = commitFavorite(desired, id: id, payload: payload, accountId: accountId,
+                scope: scope, expectedEntry: expected)
+            if (result["ok"] as? Bool) == true { uncertainFields = []; return true }
+            return false
+        }
+        if !committedFields.isEmpty || !uncertainFields.isEmpty { kickSync(accountId: accountId) }
+        if !accepted, !committedFields.isEmpty || !uncertainFields.isEmpty {
+            // Only non-sensitive step names, never diary data. A command
+            // terminal failure must not imply all earlier steps rolled back.
+            result["partial"] = true
+            result["committed_fields"] = committedFields
+            result["unconfirmed_fields"] = uncertainFields
+        } else if accepted, !committedFields.isEmpty {
+            // Internal receipt metadata is retained for the executed ledger
+            // and a later failed re-validation at the actual result send.
+            // Success wire response is reconstructed from current state.
+            result["committed_fields"] = committedFields
+        }
+        return result
+    }
+
+    private static func commitFavorite(_ desired: Bool, id: String, payload: [String: Any], accountId: Int,
+                                       scope: FavoriteCommandScope, expectedEntry: Entry) -> ResultDict {
+        guard let (current, privacy) = favoriteEntry(id: id, accountId: accountId, scope: scope),
+              exactEntryBaseline(current, expectedEntry), privacy.isCurrent(), scope.isCurrent() else { return notFound }
+        let mutation = BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: accountId,
+            bookmarked: desired, admission: scope.admission, mayCommit: {
+                // Only fast revision/fence getters inside the bookmark lock.
+                scope.ownerIsCurrent() && BearyPeoplePublicationFence.shared.current() == privacy.publication
+                    && BearyTrashSyncStore.currentWriteSequence() == privacy.trashSequence
+                    && BearyTombstoneStore.currentPeopleExposureRevision() == privacy.tombstoneRevision
+            })
+        switch mutation {
+        case .failed:
+            return failure("write_failed", "local bookmark write failed")
+        case .changed(let actual), .unchanged(let actual):
+            guard actual == desired, privacy.isCurrent(), scope.isCurrent() else {
+                return failure("conflict", "bookmark state changed")
+            }
+        }
+        if case .changed = mutation { kickSync(accountId: accountId) }
+        return verifiedFavoriteReply(payload: payload, accountId: accountId, scope: scope, includeContent: true).result
     }
 
     private static func delete(payload: [String: Any], accountId: Int) -> ResultDict {
