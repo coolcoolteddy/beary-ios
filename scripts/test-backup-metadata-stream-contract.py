@@ -85,7 +85,7 @@ assert "BearyBackupPackage.sha256(fileURL: staged.source)" in finish
 assert finish.index("BearyBackupPackage.nativeCapacity") < finish.index("hasDiskSpace(forBytes: requiredBytes)") < finish.index("BearyBackupPackage.writeZip")
 assert "NSFileWriteOutOfSpaceError" in finish and "ExportError.diskFull" in finish
 assert "decoder.decode(Payload.self, from: dataJSON)" in backup
-assert "static let formatVersion = 1" in pkg
+assert "static let formatVersion = 2" in pkg
 
 # Synthetic model only: large records and literal dictionary keys go into one
 # JSON object, one item at a time, and the actual persisted bytes are hashed.
