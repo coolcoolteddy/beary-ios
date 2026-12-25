@@ -90,6 +90,7 @@ extension BearyComposerViewController {
                                     fileExtension: $0.fileExtension)
             },
             voiceRemoved: editVoiceRemoved,
+            voiceRefillUnknown: editVoiceRefillUnknown ? true : nil,
             attachments: attachmentItems,
             attachmentOriginals: originalAttachments,
             bookSelectionChanged: bookSelectionChanged,
@@ -343,11 +344,21 @@ extension BearyComposerViewController {
             if let old = videoItem { cancelVideoUpload(for: old, abortServerSession: true) }
             setVideoItem(nil)
         }
-        if checkpoint.voiceRemoved {
-            editVoiceRemoved = true
+        if checkpoint.needsUnknownVoiceRefill {
+            // The original identity is unknown. A stale Entry could point
+            // to an old cached recording and materialize it under the current
+            // entry ID, so suppress subsequent original auto-refill as well.
+            // Only an independently staged recording can be restored here.
+            editVoiceRemoved = false
+            editVoiceRefillUnknown = true
             setVoiceItem(nil)
+            if let voice = checkpoint.stagedVoiceAfterUnknownRefill,
+               BearyVoiceStore.supportedExtensions.contains(voice.fileExtension.lowercased()) {
+                restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
+            }
         } else if let voice = checkpoint.voice {
             editVoiceRemoved = false
+            editVoiceRefillUnknown = false
             restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
         }
         if checkpoint.bookSelectionChanged == true {
@@ -1354,10 +1365,9 @@ extension BearyComposerViewController {
             failEditSave()
             return
         }
-        // 语音终态（本地化批4支16）：有语音项即音频字节进媒体
-        // 缓存、voiceKey 哈希引用随条目同步；无项（移除／本无）
-        // 清引用，对端拉到严格更新版后删本地语音文件。哈希失败
-        // 时保留旧引用不静默丢录音（文件还在语音库，下轮再试）。
+        // Missing refill differs from explicit removal. Preserve the
+        // actual primary for same-day edits only; date migration and explicit
+        // replacement/removal keep their existing writer behavior.
         if let voiceItem {
             let voiceAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             if let voiceURL = BearyVoiceStore.fileURL(
@@ -1375,7 +1385,7 @@ extension BearyComposerViewController {
                 failEditSave()
                 return
             }
-        } else {
+        } else if editVoiceRemoved || selectedDiaryDate != nil {
             updated.voiceKey = nil
             updated.voiceDuration = nil
             updated.voiceFileExtension = nil
@@ -1420,9 +1430,17 @@ extension BearyComposerViewController {
             BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension)
         }
         let removeVoice = editVoiceRemoved
+        let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
+            var savedEntry = updated
             let complete = BearyCommitCompletion.run(primary: {
-                BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+                if preserveUnknownVoice {
+                    guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
+                        accountId: bucketAccountId, proposal: updated) else { return false }
+                    savedEntry = actual
+                    return true
+                }
+                return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
             }, sidecars: [
                 { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
                 { BearyDiaryAttachmentStore.commitEditAttachments(current: currentAttachments, original: beforeAttachments, entryId: entryId, accountId: bucketAccountId).isEmpty },
@@ -1438,6 +1456,7 @@ extension BearyComposerViewController {
                         && BearyTranscriptStore.existingSidecarURL(forKey: entryId, accountId: bucketAccountId) == nil
                 }
             ])
+            let committedEntry = savedEntry
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard complete else {
@@ -1452,7 +1471,7 @@ extension BearyComposerViewController {
                 // 同版去重在 recordLocalSnapshot 内。Plus 门在
                 // 快照入口/星标处，本地已生成不因权益过期被扣。
                 if let old = self.editingEntry,
-                   (old.content ?? "") != trimmed || (old.title ?? "") != (updated.title ?? "") {
+                   (old.content ?? "") != trimmed || (old.title ?? "") != (committedEntry.title ?? "") {
                     BearySnapshotCache.recordLocalSnapshot(
                         accountId: bucketAccountId, entryId: entryId,
                         title: old.title, content: old.content ?? "")
@@ -1471,8 +1490,8 @@ extension BearyComposerViewController {
                         return true
                     }
                 }
-                self.editingEntry = updated
-                self.editBaselineUpdatedAt = updated.updatedAt
+                self.editingEntry = committedEntry
+                self.editBaselineUpdatedAt = committedEntry.updatedAt
                 // 日期改选已落盘：清改选值（原篇日期即新日期，
                 // 不再判脏）；提醒按新归档日重算（挪离今天要把
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll
@@ -1486,7 +1505,7 @@ extension BearyComposerViewController {
                     self.refreshEditOriginFreeze()
                     return
                 }
-                self.onUpdated?(updated)
+                self.onUpdated?(committedEntry)
                 // 非只留本机／非游客：kick 同步轮次推本次编辑
                 // （无路时轮次自拦，条目待同步保留）。
                 if BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: deviceOnly, guestLocalEdit: guestLocal) {
