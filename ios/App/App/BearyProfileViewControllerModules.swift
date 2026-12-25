@@ -89,6 +89,10 @@ extension BearyProfileViewController {
         heatmapView.onScopeChange = { [weak self] _ in
             self?.refreshModulesLayoutPreservingInputFocus()
         }
+        // 建模改到后台后，卡高在模型落地时才更新，脚部须按新高重算。
+        heatmapView.onPreparedModelApplied = { [weak self] in
+            self?.refreshModulesLayoutPreservingInputFocus()
+        }
         statsCard.contentStack.addArrangedSubview(heatmapView)
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，

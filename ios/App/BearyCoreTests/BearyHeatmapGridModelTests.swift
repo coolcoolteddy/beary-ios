@@ -1,0 +1,186 @@
+import XCTest
+
+/// Heatmap model equivalence, stale generation drops, and bitmap cache key hits.
+final class BearyHeatmapGridModelTests: XCTestCase {
+    func testDisplayMonthsAndGridMatchLegacyDayWalk() {
+        let counts = [
+            "2025-01-03": 1,
+            "2025-01-15": 2,
+            "2025-02-01": 1,
+            "2025-03-09": 4,
+            "2025-03-10": 1,
+            "2025-04-01": 0,
+        ]
+        let emotes = ["2025-03-09": "bear_happy"]
+        let model = BearyHeatmapGridModel.prepare(
+            dayCounts: counts, dayEmoteKeys: emotes,
+            todayYear: 2025, todayMonth: 3, todayDay: 9)
+
+        XCTAssertEqual(model.allMonths, [
+            BearyHeatmapMonth(year: 2025, month: 1),
+            BearyHeatmapMonth(year: 2025, month: 2),
+            BearyHeatmapMonth(year: 2025, month: 3),
+        ])
+        XCTAssertEqual(model.yearGrid.count, 3)
+        XCTAssertEqual(model.yearGrid[0].count, 31)
+        XCTAssertEqual(model.yearGrid[0][2].count, 1)
+        XCTAssertEqual(model.yearGrid[0][14].count, 2)
+        XCTAssertFalse(model.yearGrid[0][2].future)
+        XCTAssertEqual(model.yearGrid[2][8].count, 4)
+        XCTAssertEqual(model.yearGrid[2][8].emote, "bear_happy")
+        XCTAssertTrue(model.yearGrid[2][9].future)
+        XCTAssertEqual(model.yearGrid[2][9].count, 1)
+        XCTAssertEqual(model.monthGrid.count, 1)
+        XCTAssertEqual(model.monthGrid[0][8].emote, "bear_happy")
+        XCTAssertEqual(model.monthRangeTotal, 4)
+        XCTAssertEqual(model.yearRangeTotal, 1 + 2 + 1 + 4)
+        XCTAssertEqual(model.longestStreak, 1)
+    }
+
+    func testLongestStreakCrossesMonthAndIgnoresFutureDays() {
+        let counts = [
+            "2025-01-30": 1,
+            "2025-01-31": 1,
+            "2025-02-01": 1,
+            "2025-02-02": 1,
+            "2025-03-20": 1,
+        ]
+        let streak = BearyHeatmapGridModel.longestStreak(
+            dayCounts: counts, todayYear: 2025, todayMonth: 2, todayDay: 2)
+        XCTAssertEqual(streak, 4)
+    }
+
+    func testEmptyCountsStayRippleWindow() {
+        let model = BearyHeatmapGridModel.prepare(
+            dayCounts: [:], dayEmoteKeys: [:],
+            todayYear: 2026, todayMonth: 12, todayDay: 24)
+        XCTAssertTrue(model.allMonths.isEmpty)
+        XCTAssertTrue(model.monthGrid.isEmpty)
+        XCTAssertTrue(model.yearGrid.isEmpty)
+        XCTAssertEqual(model.yearRangeTotal, 0)
+        XCTAssertEqual(model.longestStreak, 0)
+    }
+
+    func testFutureFirstMonthCollapsesToTodayMonth() {
+        let months = BearyHeatmapGridModel.displayMonths(
+            dayCounts: ["2026-08-01": 1], todayYear: 2026, todayMonth: 3)
+        XCTAssertEqual(months, [BearyHeatmapMonth(year: 2026, month: 3)])
+    }
+
+    func testWindowKeepsLatestTwelveMonths() {
+        var counts: [String: Int] = [:]
+        for month in 1...12 {
+            counts[String(format: "2025-%02d-01", month)] = 1
+        }
+        counts["2024-12-01"] = 1
+        let months = BearyHeatmapGridModel.displayMonths(
+            dayCounts: counts, todayYear: 2025, todayMonth: 12)
+        XCTAssertEqual(months.count, 12)
+        XCTAssertEqual(months.first, BearyHeatmapMonth(year: 2025, month: 1))
+        XCTAssertEqual(months.last, BearyHeatmapMonth(year: 2025, month: 12))
+    }
+
+    func testStaleGenerationDoesNotReplaceCurrentModel() {
+        XCTAssertTrue(BearyHeatmapGridModel.accepts(resultGeneration: 4, currentGeneration: 4))
+        XCTAssertFalse(BearyHeatmapGridModel.accepts(resultGeneration: 3, currentGeneration: 4))
+        XCTAssertFalse(BearyHeatmapGridModel.accepts(resultGeneration: 5, currentGeneration: 4))
+    }
+
+    func testBitmapCacheHitsOnlyWhenDrawInputsMatch() {
+        let base = sampleKey()
+        XCTAssertTrue(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: base, lineProgress: 1))
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: nil, incoming: base, lineProgress: 1))
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: base, lineProgress: 0.4))
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.canStore(lineProgress: 0.99))
+
+        var size = base
+        size.width = 320
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: size, lineProgress: 1))
+
+        var scale = base
+        scale.scale = 2
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: scale, lineProgress: 1))
+
+        var theme = base
+        theme.userInterfaceStyle = 2
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: theme, lineProgress: 1))
+
+        var contrast = base
+        contrast.accessibilityContrast = 1
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: contrast, lineProgress: 1))
+
+        var typeSize = base
+        typeSize.contentSizeCategory = "UICTContentSizeCategoryAccessibilityL"
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: typeSize, lineProgress: 1))
+
+        var data = base
+        data.dayCounts["2025-03-09"] = 2
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: data, lineProgress: 1))
+
+        var emote = base
+        emote.dayEmoteKeys["2025-03-09"] = "bear_sad"
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: emote, lineProgress: 1))
+
+        var today = base
+        today.todayDay = 10
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: today, lineProgress: 1))
+
+        var scope = base
+        scope.scopeIsMonth = false
+        XCTAssertFalse(BearyHeatmapBitmapCacheKey.shouldReuse(cached: base, incoming: scope, lineProgress: 1))
+    }
+
+    func testConfigureAppliesModelOffMainAndDropsStaleResult() throws {
+        let source = try heatmapSource()
+        let configure = try section(source, from: "func configure(dayCounts:", to: "private func beginConfigure()")
+        XCTAssertTrue(configure.contains("heatmapModelQueue.async"))
+        XCTAssertTrue(configure.contains("BearyHeatmapGridModel.prepare"))
+        XCTAssertFalse(configure.contains("applyScopeState()"))
+        let apply = try section(source, from: "private func applyPreparedModel", to: "private static func displayMonths")
+        XCTAssertTrue(apply.contains("BearyHeatmapGridModel.accepts"))
+        XCTAssertTrue(apply.contains("applyScopeState()"))
+        XCTAssertTrue(apply.contains("onPreparedModelApplied"))
+        let entries = try section(source, from: "func configure(entries:", to: "func configure(dayCounts:")
+        XCTAssertTrue(entries.contains("heatmapModelQueue.async"))
+        XCTAssertTrue(entries.contains("BearyHeatmapProjection.make"))
+    }
+
+    func testDrawUsesBitmapCacheAndKeepsFrameLocalEmoteLookup() throws {
+        let source = try heatmapSource()
+        XCTAssertTrue(source.contains("BearyHeatmapBitmapCacheKey.shouldReuse"))
+        XCTAssertTrue(source.contains("cachedBitmap"))
+        let draw = try section(source, from: "private func drawGrid(", to: "// MARK: - 点按与读屏")
+        XCTAssertTrue(draw.contains("var drawImages: [String: CGImage]"))
+        XCTAssertTrue(draw.contains("gridDays[index][day - 1].emote"))
+    }
+
+    private func sampleKey() -> BearyHeatmapBitmapCacheKey {
+        BearyHeatmapBitmapCacheKey(
+            width: 358, height: 220, scale: 3,
+            userInterfaceStyle: 1, accessibilityContrast: 0,
+            contentSizeCategory: "UICTContentSizeCategoryL",
+            localeIdentifier: "zh-Hans",
+            scopeIsMonth: true, isFullscreen: false, isPaperEmbedded: true,
+            singleMonthRows: 3,
+            todayYear: 2025, todayMonth: 3, todayDay: 9,
+            months: [BearyHeatmapMonth(year: 2025, month: 3)],
+            dayCounts: ["2025-03-09": 1],
+            dayEmoteKeys: ["2025-03-09": "bear_happy"])
+    }
+
+    private func heatmapSource() throws -> String {
+        let url = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App/BearyHeatmapView.swift")
+        return try String(contentsOf: url, encoding: .utf8)
+    }
+
+    private func section(_ source: String, from: String, to: String) throws -> String {
+        guard let start = source.range(of: from),
+              let end = source.range(of: to, range: start.upperBound..<source.endIndex) else {
+            throw NSError(domain: "BearyHeatmapGridModelTests", code: 1)
+        }
+        return String(source[start.lowerBound..<end.lowerBound])
+    }
+}
