@@ -2075,25 +2075,66 @@ final class BearyLanguageResolverTests: XCTestCase {
 }
 
 final class BearyDiagnosticRecordingGateTests: XCTestCase {
+    // The suite runs on loaded hosted machines. Use the same bounded
+    // transaction budget as the local disk/sync fixtures, not the UI's
+    // short callback budget. Explicit queue fences separate scheduling
+    // delay from a missed production gate transition.
+    private let fixtureDeadline: TimeInterval = 30
+
+    private func awaitFixture(_ events: [XCTestExpectation],
+                              file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let result = XCTWaiter.wait(for: events, timeout: fixtureDeadline)
+        guard result == .completed else {
+            XCTFail("Diagnostic fixture did not complete: \(events.map(\.description)), \(result)", file: file, line: line)
+            return false
+        }
+        return true
+    }
+
+    private func fence(_ queues: [DispatchQueue],
+                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let events = queues.enumerated().map { index, queue -> XCTestExpectation in
+            let done = XCTestExpectation(description: "diagnostic fixture queue \(index) drained")
+            queue.async { done.fulfill() }
+            return done
+        }
+        return awaitFixture(events, file: file, line: line)
+    }
+
     func testPendingOffDrainsAdmittedWriteAndRejectsOldTicketsAfterReopen() throws {
+        let writerQueue = DispatchQueue(label: "beary.diag.fixture.writer", qos: .userInitiated)
+        let settingQueue = DispatchQueue(label: "beary.diag.fixture.setting", qos: .userInitiated)
+        guard fence([writerQueue, settingQueue]) else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let release = DispatchSemaphore(value: 0)
+        defer {
+            // If a wait fails, unblock the admitted writer and drain it
+            // before the setting queue. Never delete a fixture that may
+            // still be used by a late callback.
+            release.signal()
+            if fence([writerQueue]), fence([settingQueue]) {
+                try? FileManager.default.removeItem(at: root)
+            }
+        }
         let log = root.appendingPathComponent("synthetic.log")
-        let gate = BearyDiagnosticRecordingGate(enabled: true, persist: { requested in
+        let gate = BearyDiagnosticRecordingGate(enabled: true, settingQueue: settingQueue, persist: { requested in
             if !requested {
                 XCTAssertEqual(try? String(contentsOf: log, encoding: .utf8), "admitted before off")
             }
             return requested
         })
         let original = try XCTUnwrap(gate.capture())
-        let active = expectation(description: "writer admitted")
-        let writerFinished = expectation(description: "writer returned")
-        let release = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        let active = XCTestExpectation(description: "writer admitted")
+        let writerFinished = XCTestExpectation(description: "writer returned")
+        let writerBudget = fixtureDeadline
+        writerQueue.async {
             XCTAssertTrue(gate.withWrite(original) {
                 active.fulfill()
-                XCTAssertEqual(release.wait(timeout: .now() + 3), .success)
+                guard release.wait(timeout: .now() + writerBudget) == .success else {
+                    XCTFail("Admitted writer was not explicitly released")
+                    return
+                }
                 do {
                     try Data("admitted before off".utf8).write(to: log)
                 } catch {
@@ -2102,30 +2143,34 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
             })
             writerFinished.fulfill()
         }
-        wait(for: [active], timeout: 3)
-        let off = expectation(description: "committed off after original writer")
-        XCTAssertTrue(gate.setEnabled(false) { actual in
+        guard awaitFixture([active]) else { return }
+        let off = XCTestExpectation(description: "committed off after original writer")
+        let offAdmitted = gate.setEnabled(false) { actual in
             XCTAssertFalse(actual)
             off.fulfill()
-        })
+        }
+        XCTAssertTrue(offAdmitted)
+        guard offAdmitted else { return }
         XCTAssertTrue(gate.settingState.enabled, "pending is not yet a committed setting")
         XCTAssertTrue(gate.settingState.changing)
         XCTAssertNil(gate.capture())
         XCTAssertFalse(gate.setEnabled(true) { _ in XCTFail("duplicate transition admitted") })
         XCTAssertFalse(gate.withWrite(original) { XCTFail("stale queued event wrote") })
         release.signal()
-        wait(for: [writerFinished, off], timeout: 3)
+        guard awaitFixture([writerFinished, off]),
+              fence([writerQueue, settingQueue]) else { return }
         XCTAssertFalse(gate.committedEnabled)
         XCTAssertFalse(gate.settingState.changing)
         XCTAssertNil(gate.capture())
         XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "admitted before off")
 
-        let on = expectation(description: "reopened")
-        XCTAssertTrue(gate.setEnabled(true) { actual in
+        let on = XCTestExpectation(description: "reopened")
+        let onAdmitted = gate.setEnabled(true) { actual in
             XCTAssertTrue(actual)
             on.fulfill()
-        })
-        wait(for: [on], timeout: 3)
+        }
+        XCTAssertTrue(onAdmitted)
+        guard onAdmitted, awaitFixture([on]), fence([settingQueue]) else { return }
         let fresh = try XCTUnwrap(gate.capture())
         XCTAssertNotEqual(fresh, original)
         XCTAssertFalse(gate.withWrite(original) { XCTFail("off/on ABA admitted stale event") })
@@ -2140,7 +2185,9 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
     }
 
     func testFailedSettingRestoresActualValueButNeverRestoresOldEpoch() throws {
-        let gate = BearyDiagnosticRecordingGate(enabled: true, persist: { _ in true })
+        let settingQueue = DispatchQueue(label: "beary.diag.fixture.failed-setting", qos: .userInitiated)
+        guard fence([settingQueue]) else { return }
+        let gate = BearyDiagnosticRecordingGate(enabled: true, settingQueue: settingQueue, persist: { _ in true })
         let stale = try XCTUnwrap(gate.capture())
         // The admitted operation fails locally; the drain still must leave.
         XCTAssertTrue(gate.withWrite(stale) {
@@ -2150,12 +2197,13 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
                 // Synthetic write failure, not a swallowed real diagnostic.
             }
         })
-        let failed = expectation(description: "persister reports actual on instead of requested off")
-        XCTAssertTrue(gate.setEnabled(false) { actual in
+        let failed = XCTestExpectation(description: "persister reports actual on instead of requested off")
+        let admitted = gate.setEnabled(false) { actual in
             XCTAssertTrue(actual)
             failed.fulfill()
-        })
-        wait(for: [failed], timeout: 3)
+        }
+        XCTAssertTrue(admitted)
+        guard admitted, awaitFixture([failed]), fence([settingQueue]) else { return }
         XCTAssertTrue(gate.committedEnabled)
         XCTAssertFalse(gate.settingState.changing)
         let current = try XCTUnwrap(gate.capture())
