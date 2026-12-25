@@ -21,6 +21,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         BearyBackgroundRefresh.registerAndSchedule()
         // 服务端回包叠本地锁态：BearyAPIDiary 在测试 target 里不能直引
         // BearyDiaryLock，启动时注入钩子（见 BearyAPIDiary.localLockOverlay）。
+        BearyPrivateReplicaSafety.sharedInlineAsset = { key, entry in
+            !BearyCloudKitSync.isContentHash(key)
+                && BearyGIF.isInlineImageKey(key, content: entry.content ?? "", title: entry.title ?? "")
+        }
+        BearyPrivateReplicaSafety.legacyVoiceURL = { BearyVoiceStore.audioURL(forEntryId: $0, accountId: $1) }
         BearyAPI.localLockOverlay = { BearyDiaryLock.overlayLocalLockState($0) }
         BearyAPI.localLockOverlayEntries = { BearyDiaryLock.overlayLocalLockState($0) }
         // LAN piece 2：注册手动 LAN 同步的 BGContinuedProcessingTask

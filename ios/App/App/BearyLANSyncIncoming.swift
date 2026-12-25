@@ -13,6 +13,7 @@ extension BearyLANSync {
     // MARK: Incoming messages (server side)
 
     func handleIncomingMessage(_ message: BearyLANMessage, from connection: BearyLANConnection) {
+        guard isLifecycleActive else { connection.close(); return }
         if message.kind == BearyLANMessage.Kind.request, message.op == Self.opHello {
             // peerAccountId is not validated (single bucket; absent reads
             // as 0); isPairingValid checks the pairing + PSK only. Our
@@ -68,6 +69,7 @@ extension BearyLANSync {
             return
         }
         guard message.kind == BearyLANMessage.Kind.request, let op = message.op else { return }
+        guard liveConnection() === connection else { connection.close(); return }
         let payload = message.payload ?? [:]
         switch op {
         case Self.opFetchEntries:
@@ -165,7 +167,21 @@ extension BearyLANSync {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            peerServer.servePurgeTrash(id: id) { [weak self] result in
+            peerServer.servePurgeTrash(id: id, commitIfAuthorized: { [weak self, weak connection] commit in
+                guard let self, let connection else { return nil }
+                // Life -> connection -> disk publication. Do not call
+                // liveConnection() from inside the connection lock.
+                return self.transportLifetime.performIfActive {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    guard self.currentConnection === connection,
+                          let peerId = self.currentPeer?.peerDeviceId,
+                          self.pairingManager.pairedDevices(accountId: self.accountId)
+                            .contains(where: { $0.peerDeviceId == peerId })
+                    else { return .failure(.network(URLError(.cancelled))) }
+                    return commit()
+                }
+            }) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success:
@@ -203,12 +219,32 @@ extension BearyLANSync {
                 }
             }
         case Self.opSyncBookmarks:
+            // Capture request admission before decoding or waiting for a commit.
+            let admission = BearyBookmarkSyncStore.remoteAdmission()
+            let ownerId = SessionManager.shared.currentUser?.id
+            let ownerGeneration = SessionManager.shared.currentSessionGeneration
+            let ownerEpoch = BearyAPI.shared.authEpoch // local-first: allow read-only local auth epoch; no request
             guard let dicts = payload["bookmarks"] as? [[String: Any]],
                   let list = BearyLANJSON.decode(BearyBookmarkSyncList.self, from: ["bookmarks": dicts]) else {
                 reply(to: message, payload: nil, errorCode: "failed", on: connection)
                 return
             }
-            peerServer.serveSyncBookmarks(list.bookmarks) { [weak self] result in
+            peerServer.serveSyncBookmarks(list.bookmarks, admission: admission, commitIfAuthorized: { [weak self, weak connection] commit in
+                guard let self, let connection else { return nil }
+                return self.transportLifetime.performIfActive {
+                    self.lock.lock()
+                    defer { self.lock.unlock() }
+                    guard self.currentConnection === connection,
+                          let peerId = self.currentPeer?.peerDeviceId,
+                          self.pairingManager.pairedDevices(accountId: self.accountId)
+                            .contains(where: { $0.peerDeviceId == peerId }),
+                          SessionManager.shared.currentUser?.id == ownerId,
+                          SessionManager.shared.currentSessionGeneration == ownerGeneration,
+                          BearyAPI.shared.authEpoch == ownerEpoch // local-first: allow read-only local auth epoch; no request
+                    else { return .stale }
+                    return commit()
+                }
+            }) { [weak self] result in
                 guard let self else { return }
                 switch result {
                 case .success(let merged):
@@ -556,7 +592,7 @@ extension BearyLANSync {
     }
 
     func handleIncomingMediaPart(header: BearyLANMediaPartHeader, bytes: Data, on connection: BearyLANConnection) {
-        guard let mediaStore else { return }
+        guard isLifecycleActive, liveConnection() === connection, let mediaStore else { return }
         if let sha = mediaStore.handlePart(header: header, bytes: bytes) {
             metrics.noteChunk(uploadId: header.uploadId, offset: header.offset, bytes: bytes.count, hashOK: true)
             let ack = BearyLANMessage(
@@ -577,11 +613,17 @@ extension BearyLANSync {
     }
 
     func reply(to request: BearyLANMessage, payload: [String: Any]?, errorCode: String?, on connection: BearyLANConnection) {
+        guard isLifecycleActive,
+              request.op == Self.opHello || liveConnection() === connection else { connection.close(); return }
         let response = BearyLANMessage(
             id: request.id, kind: BearyLANMessage.Kind.response,
             op: nil, payload: payload, errorCode: errorCode
         )
-        connection.sendMessage(response)
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive,
+                  request.op == Self.opHello || liveConnection() === connection else { return }
+            connection.sendMessage(response)
+        }
     }
 
     func scopeFromRaw(_ raw: String?) -> BearyAPI.Scope {
@@ -598,9 +640,13 @@ extension BearyLANSync {
     // MARK: BearySyncTransport
 
     func liveConnection() -> BearyLANConnection? {
+        guard isLifecycleActive else { return nil }
         lock.lock()
-        defer { lock.unlock() }
-        return currentConnection
+        let connection = currentConnection
+        let peerId = currentPeer?.peerDeviceId
+        lock.unlock()
+        guard let peerId, pairingManager.pairedDevices(accountId: accountId).contains(where: { $0.peerDeviceId == peerId }) else { return nil }
+        return connection
     }
 
     func sendRequest(
@@ -614,6 +660,17 @@ extension BearyLANSync {
         let message = BearyLANMessage(
             id: UUID().uuidString, kind: BearyLANMessage.Kind.request, op: op, payload: payload
         )
-        connection.request(message, completion: completion)
+        let submitted = transportLifetime.performIfActive {
+            guard isLifecycleActive, liveConnection() === connection else { return false }
+            connection.request(message) { [weak self] result in
+                guard let self, self.isLifecycleActive, self.liveConnection() === connection else {
+                    completion(.failure(.network(URLError(.cancelled))))
+                    return
+                }
+                completion(result)
+            }
+            return true
+        } ?? false
+        if !submitted { completion(.failure(.network(URLError(.cancelled)))) }
     }
 }

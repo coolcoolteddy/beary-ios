@@ -26,7 +26,9 @@ final class BearyFavoritesViewController: UIViewController {
 
     private var favoriteEntries: [Entry] = []
     private var batchSelect: BearyBatchSelectController?
-    private var favoritesLoading = false
+    private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
+    private var favoriteLoadGate = BearyBookmarkProjectionLoadGate()
+    private var renderedBookmarkOwner: BearyBookmarkProjection.Owner?
     /// 本地读盘失败（收藏 id 在、文件却读不出来）：显失败态＋重试，不冒充真空。
     private var favoritesLoadFailed = false
     private var rowViewsByIdentifier: [String: UIView] = [:]
@@ -56,16 +58,9 @@ final class BearyFavoritesViewController: UIViewController {
         buildViews()
         buildConstraints()
         installBatchSelect()
-        NotificationCenter.default.addObserver(self, selector: #selector(handleBookmarksChanged), name: .bearyBookmarksChanged, object: nil)
-    }
-
-    deinit {
-        NotificationCenter.default.removeObserver(self, name: .bearyBookmarksChanged, object: nil)
-    }
-
-    /// 收藏变更（任一页 ⋯ 菜单切了收藏态）即重读，取消收藏的篇即时从列表消失。
-    @objc private func handleBookmarksChanged() {
-        loadFavorites()
+        bookmarkProjectionObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.loadFavorites(projection: projection)
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -221,77 +216,103 @@ final class BearyFavoritesViewController: UIViewController {
     // MARK: - 加载
 
     /// 读本地收藏（同步读盘，放后台队列；游客用 -1 桶，删篇后 id 取不到即略过）。
-    private func loadFavorites() {
-        guard !favoritesLoading else { return }
-        let accountId = BearyBookmarkStore.accountId
-        let orderedIds = BearyBookmarkStore.bookmarkedEntryIds(accountId: accountId)
-        guard !orderedIds.isEmpty else {
-            favoriteEntries = []
-            favoritesLoadFailed = false
-            renderList()
-            return
+    private func loadFavorites(projection: BearyBookmarkProjection = BearyBookmarkStore.currentProjection()) {
+        applyBookmarkMembership(projection)
+        if let request = favoriteLoadGate.request(projection) {
+            startFavoriteRead(request)
         }
-        favoritesLoading = true
+    }
+
+    /// Drop removed bookmarks synchronously using only already displayed
+    /// rows; an added bookmark needs the existing background entry read.
+    private func applyBookmarkMembership(_ projection: BearyBookmarkProjection) {
+        let sameOwner = renderedBookmarkOwner == projection.owner
+        var existing: [String: Entry] = [:]
+        if sameOwner {
+            for entry in favoriteEntries {
+                if let id = entry.id, entry.isContentVisible { existing[id] = entry }
+            }
+        }
+        let retained = projection.orderedEntryIds.compactMap { existing[$0] }
+        let changed = !sameOwner || retained.compactMap { $0.id } != favoriteEntries.compactMap { $0.id }
+        renderedBookmarkOwner = projection.owner
+        let clearsFailure = favoritesLoadFailed && (projection.live.isEmpty || !sameOwner)
+        if clearsFailure { favoritesLoadFailed = false }
+        guard changed || clearsFailure else { return }
+        favoriteEntries = retained
+        renderList()
+    }
+
+    private func startFavoriteRead(_ request: BearyBookmarkProjectionLoadGate.Request) {
+        let orderedIds = request.projection.orderedEntryIds
+        let accountId = request.projection.owner.accountId
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let idSet = Set(orderedIds)
             let loaded = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: idSet)
                 ?? BearyEntrySyncStore.loadReadableEntries(accountId: accountId, byIds: idSet)
                 ?? []
-            // loadEntries 不保证顺序：按收藏时间倒序（bookmarkedEntryIds 的顺序）重排。
             var byId: [String: Entry] = [:]
             for entry in loaded {
                 if let entryId = entry.id { byId[entryId] = entry }
             }
             let ordered = orderedIds.compactMap { byId[$0] }.filter { $0.isContentVisible }
-            // 收藏 id 在却一篇都取不到、且盘上有文件读不出来：是读盘失败，
-            // 不是真空（删篇后 id 取不到且盘可读时仍走空态）。已有可读篇
-            // 时先列出，不拿失败态盖掉。
             let loadFailed = byId.isEmpty
                 && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId)
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                self.favoritesLoading = false
-                self.favoriteEntries = ordered
-                self.favoritesLoadFailed = loadFailed
-                self.renderList()
+                guard let self else { return }
+                let current = BearyBookmarkStore.currentProjection()
+                guard let completion = self.favoriteLoadGate.finish(request, current: current) else { return }
+                if completion.accepted {
+                    self.renderedBookmarkOwner = current.owner
+                    self.favoriteEntries = ordered
+                    self.favoritesLoadFailed = loadFailed
+                    self.renderList()
+                } else {
+                    // A local deletion or owner change beat this response.
+                    self.applyBookmarkMembership(current)
+                }
+                if let next = completion.next {
+                    self.startFavoriteRead(next)
+                }
             }
         }
     }
 
     private func renderList() {
-        // 行复用：签名未变的行原样保留，只新建/错峰新行；重复
-        // render 不再整列重播错峰（旧写法每次全行 alpha 0 起）。
-        let oldRows = rowViewsByIdentifier
-        let oldOverlays = rowGIFOverlays
-        var oldSignatures: [String: String] = [:]
+        // Same-signature rows stay attached. Removing a bookmark only removes
+        // its row, rather than taking down the entire list and rebuilding it.
+        var desiredSignatures: [String: String] = [:]
         for entry in favoriteEntries {
-            if let entryId = entry.id { oldSignatures[entryId] = rowSignature(entry) }
+            if let entryId = entry.id { desiredSignatures[entryId] = rowSignature(entry) }
         }
-        // 上一轮行签名存于 rowSignatures（与行同生命周期）。
-        let previousSignatures = rowSignatures
-        for rowView in listStack.arrangedSubviews {
+        let obsoleteIDs = rowViewsByIdentifier.keys.filter { id in
+            desiredSignatures[id] == nil || rowSignatures[id] != desiredSignatures[id]
+        }
+        for id in obsoleteIDs {
+            guard let rowView = rowViewsByIdentifier.removeValue(forKey: id) else { continue }
+            rowGIFOverlays.removeValue(forKey: ObjectIdentifier(rowView))
             listStack.removeArrangedSubview(rowView)
             rowView.removeFromSuperview()
         }
-        rowViewsByIdentifier.removeAll()
-        rowGIFOverlays.removeAll()
-        rowSignatures = oldSignatures
         var newRows: [UIView] = []
+        var targetIndex = 0
         for entry in favoriteEntries {
             guard let entryId = entry.id, !entryId.isEmpty else { continue }
-            if let reused = oldRows[entryId], previousSignatures[entryId] == oldSignatures[entryId] {
-                reused.alpha = 1
-                rowViewsByIdentifier[entryId] = reused
-                if let overlay = oldOverlays[ObjectIdentifier(reused)] {
-                    rowGIFOverlays[ObjectIdentifier(reused)] = overlay
+            if let reused = rowViewsByIdentifier[entryId] {
+                BearyBatchOperations.invalidateRowPresentation(reused)
+                if let previousIndex = listStack.arrangedSubviews.firstIndex(where: { $0 === reused }),
+                   previousIndex != targetIndex {
+                    listStack.removeArrangedSubview(reused)
+                    listStack.insertArrangedSubview(reused, at: targetIndex)
                 }
-                listStack.addArrangedSubview(reused)
-                continue
+            } else {
+                guard let rowView = makeRowView(entry: entry) else { continue }
+                newRows.append(rowView)
+                listStack.insertArrangedSubview(rowView, at: targetIndex)
             }
-            guard let rowView = makeRowView(entry: entry) else { continue }
-            newRows.append(rowView)
-            listStack.addArrangedSubview(rowView)
+            targetIndex += 1
         }
+        rowSignatures = desiredSignatures
         let hasItems = !favoriteEntries.isEmpty
         let emptyToggled = listStack.isHidden == hasItems
         // 整页转场期新行只落终值，逐行淡入错峰不与右滑入叠播。
@@ -382,9 +403,7 @@ final class BearyFavoritesViewController: UIViewController {
         rowView.accessibilityLabel = favoritesSummary(entry) + ", " + favoritesMetaLine(entry: entry)
         rowView.accessibilityHint = NSLocalizedString("year_review.fancy.open_entry", comment: "")
         rowView.onActivate = { [weak self] in
-            guard let self = self, self.batchSelect?.isActive != true else { return false }
-            self.onOpenEntry?(entry)
-            return true
+            self?.activateFavorite(entryId: entryId) ?? false
         }
         return rowView
     }
@@ -413,11 +432,18 @@ final class BearyFavoritesViewController: UIViewController {
     }
 
     @objc private func rowTapped(_ gesture: UITapGestureRecognizer) {
-        if batchSelect?.isActive == true { return }
         guard let rowView = gesture.view,
-              let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key,
-              let entry = favoriteEntries.first(where: { $0.id == entryId }) else { return }
+              let entryId = rowViewsByIdentifier.first(where: { $0.value === rowView })?.key else { return }
+        _ = activateFavorite(entryId: entryId)
+    }
+
+    private func activateFavorite(entryId: String) -> Bool {
+        guard batchSelect?.isActive != true else { return false }
+        let current = BearyBookmarkStore.currentProjection()
+        guard current.owner == renderedBookmarkOwner, current.contains(entryId),
+              let entry = favoriteEntries.first(where: { $0.id == entryId }), entry.isContentVisible else { return false }
         onOpenEntry?(entry)
+        return true
     }
 
     /// 行摘要（暗格页 archivedSummary 同款：标题优先 → 正文 → 图片数 → 无文字）。

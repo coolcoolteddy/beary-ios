@@ -13,11 +13,12 @@ extension BearyLANSync {
     // MARK: Browser
 
     func startBrowser() {
+        guard isLifecycleActive else { return }
         let parameters = NWParameters()
         parameters.includePeerToPeer = true
         let browser = NWBrowser(for: .bonjour(type: BearyLANConstants.serviceType, domain: nil), using: parameters)
         browser.browseResultsChangedHandler = { [weak self] results, _ in
-            guard let self else { return }
+            guard let self, self.isLifecycleActive else { return }
             for result in results {
                 self.lock.lock()
                 let connected = self.currentConnection != nil

@@ -286,6 +286,21 @@ enum BearyFormatters {
         ISO8601DateFormatter().string(from: date)
     }
 
+    /// 已知 Entry/Quote 毫秒字段的 JSON 导出格式（P19-17）。
+    /// 保留 UTC 及三位小数秒；2001 年前的有效毫秒也不猜秒单位。
+    private static let diaryISOFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+        return formatter
+    }()
+
+    static func diaryISO8601String(milliseconds: Int?) -> String? {
+        guard let value = milliseconds, value > 0 else { return nil }
+        return diaryISOFormatter.string(from: Date(millisecondsSince1970: value))
+    }
+
     /// 千分位整数（decimal、locale 默认）：个人页字数与回顾字数共用。
     /// 回 Optional，失败回退文案仍由调用方决定。
     static func decimalString(_ value: Int) -> String? {

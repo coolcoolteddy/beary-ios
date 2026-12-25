@@ -49,10 +49,99 @@ final class BearyI18nCatalogTests: XCTestCase {
         return try XCTUnwrap(json)
     }
 
+    /// All existing People count keys already contain the approved plural
+    /// variants. Check the source and catalog together; rendering compiled
+    /// localization resources remains a native app check.
+    func testPeopleCountLabelsUseExistingPluralVariants() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        let expected: [String: (argument: String, one: String, other: String, zh: String)] = [
+            "people.mentions_format": ("mentions.count", "Mentioned 1 time", "Mentioned 2 times", "提到 %d 次"),
+            "people.unnamed.photos_format": ("group.photos.count", "1 photo", "2 photos", "%d 张照片"),
+            "people.detail.photos_format": ("photoRefs.count", "1 photo", "2 photos", "%d 张照片"),
+        ]
+        let peoplePluralKeys = strings.compactMap { key, raw -> String? in
+            guard key.hasPrefix("people."), let entry = raw as? [String: Any],
+                  let localizations = entry["localizations"] as? [String: Any],
+                  localizations.values.contains(where: {
+                      guard let localization = $0 as? [String: Any],
+                            let variations = localization["variations"] as? [String: Any] else { return false }
+                      return variations["plural"] != nil
+                  }) else { return nil }
+            return key
+        }
+        XCTAssertEqual(Set(peoplePluralKeys), Set(expected.keys))
+        let peopleSource = try String(contentsOf: catalogURL().deletingLastPathComponent()
+            .appendingPathComponent("BearyPeople.swift"), encoding: .utf8)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        for (key, fixture) in expected {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let en = try XCTUnwrap(localizations["en"] as? [String: Any])
+            let zh = try XCTUnwrap(localizations["zh-Hans"] as? [String: Any])
+            let zhUnit = try XCTUnwrap(zh["stringUnit"] as? [String: Any])
+            XCTAssertEqual(zhUnit["value"] as? String, fixture.zh)
+            let variations = try XCTUnwrap(en["variations"] as? [String: Any])
+            let plural = try XCTUnwrap(variations["plural"] as? [String: Any])
+            func value(_ kind: String) throws -> String {
+                try XCTUnwrap(((plural[kind] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String)
+            }
+            XCTAssertEqual(String(format: try value("one"), 1), fixture.one)
+            XCTAssertEqual(String(format: try value("other"), 2), fixture.other)
+            XCTAssertTrue(peopleSource.contains("NSString.localizedStringWithFormat(NSLocalizedString(\"\(key)\",comment:\"\")asNSString,\(fixture.argument))asString"))
+            XCTAssertFalse(peopleSource.contains("String(format:NSLocalizedString(\"\(key)\""))
+        }
+        XCTAssertTrue(peopleSource.contains("mentions.isEmpty?NSLocalizedString(\"people.no_mentions\",comment:\"\")"))
+        XCTAssertTrue(peopleSource.contains("ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString(\"people.detail.no_photos\",comment:\"\")"))
+    }
+
+    /// Two integer counts cannot share a plural variation in a string catalog.
+    /// Keep the approved count-first label style for past-year summaries and
+    /// verify the actual formatted lines for a one-entry year and a busy day.
+    func testPastAnnualReportCountLabelsDoNotUseInvalidPlurals() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        func format(_ key: String, _ language: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let localized = try XCTUnwrap(localizations[language] as? [String: Any])
+            XCTAssertNil(localized["variations"], "Multiple numeric arguments must not use a single plural variation")
+            return try XCTUnwrap((localized["stringUnit"] as? [String: Any])?["value"] as? String)
+        }
+        let most = try format("annual_report.trivia_most_day_past", "en")
+        let share = try format("annual_report.share_fallback_past", "en")
+        XCTAssertEqual(String(format: most, 1, 2025), "Entries that day: 1, the most in 2025")
+        XCTAssertEqual(String(format: most, 2, 2025), "Entries that day: 2, the most in 2025")
+        XCTAssertEqual(String(format: share, 2025, 1, 1), "My 2025 annual report: entries 1, days written 1.")
+        XCTAssertEqual(String(format: share, 2025, 2, 1), "My 2025 annual report: entries 2, days written 1.")
+        XCTAssertEqual(String(format: share, 2025, 0, 0), "My 2025 annual report: entries 0, days written 0.")
+        XCTAssertEqual(share, try format("annual_report.share_fallback", "en"))
+        XCTAssertEqual(try format("annual_report.trivia_most_day_past", "zh-Hans"), "那天写了 %d 篇，是%d年最多产的一天")
+        XCTAssertEqual(try format("annual_report.share_fallback_past", "zh-Hans"), "我的 %d 年度报告：这一年写了 %d 篇日记，写了 %d 天。")
+    }
+
     func testCatalogSourceLanguageIsChinese() throws {
         let json = try catalogJSON()
         XCTAssertEqual(json["sourceLanguage"] as? String, "zh-Hans")
         XCTAssertEqual(json["version"] as? String, "1.0")
+    }
+
+    func testShareRenderFailureDoesNotDescribePhotoSaving() throws {
+        let strings = try XCTUnwrap(try catalogJSON()["strings"] as? [String: Any])
+        func value(_ key: String, language: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any])
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any])
+            let localization = try XCTUnwrap(localizations[language] as? [String: Any])
+            let unit = try XCTUnwrap(localization["stringUnit"] as? [String: Any])
+            return try XCTUnwrap(unit["value"] as? String)
+        }
+        let renderKey = "share_image.generation_failed"
+        let saveKey = "timeline.toast.image_save_failed"
+        XCTAssertEqual(try value(renderKey, language: "zh-Hans"), "图片生成失败，请重试")
+        XCTAssertEqual(try value(renderKey, language: "en"), "Couldn't generate the image. Try again.")
+        for language in ["zh-Hans", "en"] {
+            XCTAssertNotEqual(try value(renderKey, language: language), try value(saveKey, language: language))
+        }
     }
 
     func testSampleKeysHaveChineseAndEnglish() throws {
@@ -321,5 +410,137 @@ final class BearyI18nCatalogTests: XCTestCase {
         ]
         let revived = removed.filter { strings[$0] != nil }
         XCTAssertTrue(revived.isEmpty, "死文案键复活：\(revived.joined(separator: ", "))")
+    }
+}
+
+// ===== 设置搜索索引防漂移（2026-12-24 专家审计问题 1）=====
+// 索引是手写清单、真实行在各设置文件里，两边曾双向漂移：幻影
+// 「同步日志」搜得到、首行缩进/智能算法/系统搜索/JSON 真实行
+// 搜不到、游客能搜进被藏的登录专属行。测试 target 无宿主 App、
+// 引不了设置 VC，故照本文件既有口径读仓库源码对账：
+//  - 索引每条 titleKey 必须在 App 源码里有真实行引用
+//    （NSLocalizedString("key")，索引自身的 titleKey: 不算）；
+//  - 设置各文件里 title: NSLocalizedString("key") 的行标题必须
+//    在索引里，或在下面显式豁免名单里（组名/副标题/弹层动作/
+//    空态等不是可搜设置行）；新加设置行不补索引即红；
+//  - 登录专属行必须标 availability，游客过滤不许被删。
+// 豁免名单过期（不再是行标题或已进索引）同样红，防名单烂掉。
+
+final class BearySettingsSearchIndexTests: XCTestCase {
+
+    /// 不是可搜设置行的 title: 字面量（组名、副标题、弹层/确认
+    /// 动作、空态、选项行）；新行若确属此类，加到这里并写明类别。
+    private static let rowTitleExemptions: Set<String> = [
+        // 组名/页名（索引 groupKey 已覆盖，不单独成条）
+        "settings.data_sync_group", "settings.account_privacy_group",
+        "settings.personalize.title", "settings.general_group",
+        "settings.help_feedback.title", "settings.privacy.peek_group",
+        "settings.privacy.collect_group", "drawer.settings",
+        // 副标题（随主行一起搜，关键词已带）
+        "settings.backup.subtitle", "settings.markdown_export.subtitle",
+        "settings.json_export.subtitle", "settings.import.subtitle",
+        "settings.upload_quality.original_subtitle",
+        "settings.upload_quality.compressed_subtitle",
+        // 选项/动作/空态（点主行进去才出现，不是设置行本身）
+        "settings.upload_quality.original", "settings.upload_quality.compressed",
+        "settings.image_layout.row", "settings.image_layout.grid",
+        "settings.image_layout.carousel", "settings.restore_defaults.action",
+        "settings.devices.empty", "settings.devices.logout_action",
+        "settings.devices.logout_others", "settings.repair.confirm_action",
+        "settings.security.passkey_add", "settings.security.passkey_delete",
+        "settings.security.passkey_delete_confirm_title",
+        "settings.privacy.location_permission_title",
+        "settings.privacy.open_system_settings",
+        "local_notifications.permission_off_title",
+        "common.cancel", "common.clear", "common.load_failed",
+        "common.login_action",
+    ]
+
+    /// 游客藏行、索引须标 availability 的登录专属行。
+    private static let loginOnlyTitleKeys: Set<String> = [
+        "settings.security.mcp_title", "settings.privacy.transcript_title",
+        "settings.devices.title", "settings.security.passkey_title",
+        "editprofile.title", "settings.account.delete_account",
+    ]
+
+    private func appDir() -> URL {
+        URL(fileURLWithPath: #file)
+            .deletingLastPathComponent() // BearyI18nCatalogTests.swift
+            .deletingLastPathComponent() // BearyCoreTests/ -> ios/App/
+            .appendingPathComponent("App")
+    }
+
+    private func source(_ name: String) throws -> String {
+        try String(contentsOf: appDir().appendingPathComponent(name), encoding: .utf8)
+    }
+
+    private func captures(_ pattern: String, in text: String) throws -> [String] {
+        let regex = try NSRegularExpression(pattern: pattern)
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap {
+            Range($0.range(at: 1), in: text).map { String(text[$0]) }
+        }
+    }
+
+    func testSearchIndexMatchesRealSettingsRows() throws {
+        let layout = try source("BearySettingsViewControllerLayout.swift")
+        let indexKeys = try captures(#"titleKey: "([^"]+)""#, in: layout)
+        XCTAssertGreaterThan(indexKeys.count, 50, "索引条目太少，解析可能失效")
+        XCTAssertEqual(Set(indexKeys).count, indexKeys.count, "索引有重复 titleKey")
+        let indexSet = Set(indexKeys)
+        XCTAssertFalse(indexSet.contains("settings.sync_prefs.log_title"),
+                       "幻影「同步日志」不许回索引")
+
+        // 索引 → 真实行：每条 titleKey 须有真实行引用。
+        let files = try FileManager.default.contentsOfDirectory(
+            at: appDir(), includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        XCTAssertGreaterThan(files.count, 100, "扫到的 Swift 文件太少，路径可能失效")
+        var allSource = ""
+        for file in files {
+            allSource += (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        }
+        for key in indexSet {
+            XCTAssertTrue(allSource.contains("NSLocalizedString(\"\(key)\""),
+                          "索引条目无真实行引用（幻影条目）：\(key)")
+        }
+
+        // 真实行 → 索引：设置各文件的行标题须在索引或豁免名单。
+        let rowFiles = [
+            "BearySettingsViewControllerLayout.swift",
+            "BearySettingsViewControllerGeneral.swift",
+            "BearySettingsViewControllerFeedback.swift",
+            "BearySettingsViewControllerAccount.swift",
+            "BearySettingsSubpages.swift",
+            "BearySettingsSubpages2.swift",
+            "BearySyncSettingsViewController.swift",
+        ]
+        var rowKeys = Set<String>()
+        for name in rowFiles {
+            rowKeys.formUnion(try captures(
+                #"title:\s*NSLocalizedString\("([^"]+)""#, in: source(name)))
+        }
+        XCTAssertGreaterThan(rowKeys.count, 50, "行标题太少，解析可能失效")
+        let unindexed = rowKeys.subtracting(indexSet)
+            .subtracting(Self.rowTitleExemptions).sorted()
+        XCTAssertTrue(unindexed.isEmpty,
+                      "真实设置行未进搜索索引（补索引或写明豁免）：\(unindexed)")
+        let staleExemptions = Self.rowTitleExemptions
+            .intersection(indexSet).union(
+                Self.rowTitleExemptions.subtracting(rowKeys)).sorted()
+        XCTAssertTrue(staleExemptions.isEmpty,
+                      "豁免名单过期（已进索引或已不是行标题）：\(staleExemptions)")
+
+        // 登录专属行须标 availability，且游客过滤还在。
+        for key in Self.loginOnlyTitleKeys {
+            XCTAssertTrue(indexSet.contains(key), "登录专属行不在索引：\(key)")
+            let line = layout.components(separatedBy: "\n")
+                .first { $0.contains("titleKey: \"\(key)\"") } ?? ""
+            XCTAssertTrue(line.hasSuffix(", availability: .account),") && !line.contains("#selector(openMCPSettingsPage, availability:"),
+                          "登录专属行未标 availability：\(key)")
+        }
+        XCTAssertFalse(layout.range(of: #"#selector\([^)]*,\s*availability:"#, options: .regularExpression) != nil, "availability belongs to the index entry, not a selector")
+        XCTAssertTrue(layout.contains("case .account: return SessionManager.shared.currentUser?.id != nil"),
+                      "游客过滤被删，登录专属行会漏给游客搜")
     }
 }

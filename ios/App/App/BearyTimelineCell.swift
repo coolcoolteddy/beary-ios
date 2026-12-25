@@ -300,24 +300,15 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
-    /// 收藏标（2026-12-22 Li 定）：已收藏篇足行小熊回应添加表情 +／
-    /// 已贴 chip 右侧实心书签，官方 icon_bookmark_fill＋bookmarkGold
-    /// （收藏选中金既定色），13pt；未收藏不进栈不占位。暗格/上锁
-    /// 同样显示在遮罩外，只露收藏态不露内容。收藏是书签，星只快照。
-    private let bookmarkIconView: UIImageView = {
-        let v = BearyIconImageView.make(
-            image: BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: 13),
-            tintColor: BearyColors.bookmarkGold,
-            isHidden: true)
-        v.accessibilityLabel = NSLocalizedString("timeline.foot.bookmarked", comment: "")
-        return v
-    }()
+    /// 收藏标在已有更多按钮左侧；保留固定槽位，仅图标显隐。
+    private let bookmarkIconView = BearyBookmarkMarkerView(frame: .zero)
 
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
     /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
     private let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
+
     /// 评论条数（2026-12-22 Li 定）：足行右端官方 icon_comment＋「n 条评论」，
     /// 只露条数不露内容；无评论／暗格／上锁不进栈。点按整卡进详情看内容，
     /// 本组不单独接手势、不加说明文字。
@@ -412,6 +403,9 @@ final class BearyTimelineCell: UITableViewCell {
     // 自绘卡（标题 11.5 不缩放、正文限 2 行、每 configure 新建缩略图视图）已删。
     private let quoteCard = BearyQuoteCardView()
     private var currentEntry: Entry?
+    private(set) var footerRenderedOwner: BearyBookmarkProjection.Owner?
+    var footerProjectionEntry: Entry? { currentEntry }
+    var onFooterNeedsProjection: (() -> Void)?
     /// 当前展示篇 id（定位高亮消费前核对，防复用错行）。
     var displayedEntryId: String? { currentEntry?.id }
     /// 本地回填到的引用体（quoteTapped 导航判定用，不写回 entry 防快照落盘）。
@@ -819,6 +813,7 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     override func prepareForReuse() {
+        BearyBatchOperations.invalidateRowPresentation(self)
         super.prepareForReuse()
         // 审计-时间线：复用前清全部行回调，防旧回调串到下一行（间接持有链未证实，清回调本身是安全小修）；
         // VC 侧新回调在 cellForRowAt 重设，闭包本身已是 [weak self]（见 cellForRowAt 与日历卡接线）。
@@ -851,6 +846,9 @@ final class BearyTimelineCell: UITableViewCell {
         dividerView.transform = .identity
         setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
         currentEntry = nil
+        footerRenderedOwner = nil
+        onFooterNeedsProjection = nil
+        applyCommentCount(0)
         titleLabel.text = nil
         titleLabel.isHidden = true
         // 批 E 补漏：位置行复用复位，防上一行位置串到下一行无定位日记（#252 口径保留）。
@@ -895,7 +893,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
-        bookmarkIconView.isHidden = true
+        bookmarkIconView.setMarked(false)
         titleLabel.accessibilityElementsHidden = false
         contentLabel.accessibilityElementsHidden = false
         titleLabel.accessibilityLabel = nil
@@ -1029,22 +1027,30 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
         // 日记上锁泡沫盖着时不捏合（图在泡沫下变形漏轮廓）。
-        guard !imageCarousel.isActive, !isLockFoamActive else { return }
+        guard !imageCarousel.isActive, !isLockFoamActive else {
+            stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive)
+            return
+        }
         stripPinch.handle(gesture, slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, visibleCount: thumbImageViews.count, settleDuration: BearyMotion.normal)
     }
 
     private func resetImageStripPinch() {
-        stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView)
+        imageCarousel.setInteractionBlocked(isLockFoamActive)
+        imageCarousel.cancelInteractionForReset()
+        stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, scrollEnabled: !isLockFoamActive && !imageCarousel.isActive)
     }
 
     /// C4：时间线引用占位/来源行已并入公共 BearyQuoteCardView（showGone /
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry, showsPinnedDate: Bool = false) {
+    func configure(entry: Entry, showsPinnedDate: Bool = false,
+                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
         currentEntry = entry
+        footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图根本不渲染，泡泡纯替代（2026-12-17 Li 定）。
         let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         pinRow.isHidden = !entry.isPinned
@@ -1142,6 +1148,7 @@ final class BearyTimelineCell: UITableViewCell {
         metaStack.addArrangedSubview(metaSpacer)
         // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
         // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
+        metaStack.addArrangedSubview(bookmarkIconView)
         metaStack.addArrangedSubview(moreButton)
         // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
@@ -1402,14 +1409,14 @@ final class BearyTimelineCell: UITableViewCell {
             responseChipView = add
         }
         if !locked, let song = BearySongStore.song(entryId: entry.id) {
-            let songButton = UIButton(type: .system)
+            let songButton = BearySongPlaybackButton(type: .system)
             songButton.setTitle(song.title, for: .normal)
             songButton.setTitleColor(BearyColors.gray, for: .normal)
             songButton.titleLabel?.font = BearyDynamicType.captionFont()
             songButton.titleLabel?.lineBreakMode = .byTruncatingTail
-            songButton.accessibilityLabel = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+            songButton.bind(song: song, entryID: entry.id, showsTransportIcon: false)
             songButton.tag = 0
-            songButton.addTarget(self, action: #selector(songTapped), for: .touchUpInside)
+            songButton.addTarget(self, action: #selector(songTapped(_:)), for: .touchUpInside)
             songButton.bearyAddPressFeedback()
             footStack.addArrangedSubview(songButton)
             if let raw = song.artworkURL, let url = URL(string: raw) {
@@ -1428,34 +1435,60 @@ final class BearyTimelineCell: UITableViewCell {
         }
         // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
         // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
-        let bookmarked = entry.id.map { BearyBookmarkStore.isBookmarked(entryId: $0) } ?? false
-        bookmarkIconView.isHidden = !bookmarked
-        if bookmarked {
-            footStack.addArrangedSubview(bookmarkIconView)
-        }
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
-        // 评论条数：只认本地活评论计数（详情同源）；暗格／上锁连条数不露，
-        // 无评论不进栈不占位。足行右端与回应 chip 分居两端。
-        let commentCount = (entry.isContentVisible && !locked)
-            ? BearyProfileAssetsStore.liveCommentCount(
-                entryId: entry.id ?? "", accountId: BearyCommentLocal.accountId)
-            : 0
-        if commentCount > 0 {
-            let text = String(
-                format: NSLocalizedString("timeline.comments.count", comment: ""),
-                commentCount)
-            commentCountLabel.text = text
-            commentCountStack.accessibilityLabel = text
-            footStack.addArrangedSubview(commentCountStack)
-        } else {
-            commentCountLabel.text = nil
-            commentCountStack.accessibilityLabel = nil
-        }
+        refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        // The visible-card coordinator applies the shared, authorized
+        // comment projection. Never carry a reused row's count into this row.
+        applyCommentCount(0)
         // 日记上锁（2026-12-11）：遮罩＋VoiceOver 同步锁态（放最后：标题／正文／
         // 引用卡都已配好，遮罩盖在它们之上）。
         applyLockAppearance(entry: entry)
+        onFooterNeedsProjection?()
+    }
+
+    /// In-place numeric reconciliation; preserve the right-end stack,
+    /// layout tokens and accessibility text. Zero has no reserved space.
+    func applyCommentCount(_ count: Int) {
+        let attached = commentCountStack.superview === footStack
+        if count > 0 {
+            let text = String(format: NSLocalizedString("timeline.comments.count", comment: ""), count)
+            if commentCountLabel.text != text {
+                commentCountLabel.text = text
+                commentCountStack.accessibilityLabel = text
+            }
+            if !attached { footStack.addArrangedSubview(commentCountStack) }
+        } else {
+            commentCountLabel.text = nil
+            commentCountStack.accessibilityLabel = nil
+            if attached {
+                footStack.removeArrangedSubview(commentCountStack)
+                commentCountStack.removeFromSuperview()
+            }
+        }
+    }
+
+    func bindFooterSourceIfUnproved(_ provenOwner: BearyBookmarkProjection.Owner?) {
+        // May fill an initially unproved row only from the accepted corpus.
+        // Never relabel a previously bound old-account row.
+        if footerRenderedOwner == nil { footerRenderedOwner = provenOwner }
+    }
+
+    func refreshCardCommentProjection(_ projection: BearyBookmarkStore.CardCommentProjection,
+                                      currentDays: Set<String>) {
+        guard let entry = currentEntry, footerRenderedOwner == projection.owner,
+              let id = entry.id, let day = projection.entryDays[id],
+              currentDays.contains(day) else {
+            applyCommentCount(0)
+            return
+        }
+        applyCommentCount(projection.count(for: entry, renderedOwner: footerRenderedOwner))
+    }
+
+    /// Update only the existing fixed marker slot, never the row geometry.
+    func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
+        bookmarkIconView.setMarked(projection.contains(currentEntry?.id))
     }
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
@@ -1520,7 +1553,9 @@ final class BearyTimelineCell: UITableViewCell {
             setNeedsLayout()
         }
         // 泡沫盖着时图片条不横滑（图在泡沫下移动漏轮廓），揭示后恢复。
-        thumbsScrollView.isScrollEnabled = !locked
+        if locked { stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive) }
+        imageCarousel.setInteractionBlocked(locked)
+        if !imageCarousel.isActive { thumbsScrollView.isScrollEnabled = !locked && !stripPinch.isTracking }
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
         // VoiceOver 合并：时间＋天气＋标题＋正文合成一个停靠，逐段滑读
@@ -1898,7 +1933,7 @@ final class BearyTimelineCell: UITableViewCell {
             return
         }
         if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
-            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
+            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
             quoteCard.isHidden = false
             return
         }
@@ -1935,7 +1970,7 @@ final class BearyTimelineCell: UITableViewCell {
             quoteCard.isHidden = false
         case .lockedPlaceholder(let locked):
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-            quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
+            quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteCard.isHidden = false
         case .full:
             // 正常态：缩略图门控与旧自绘卡 F2 一致——仅当前有效公开引用或 viewer

@@ -180,7 +180,7 @@ enum BearyAppLanguage {
         case english = "en"
     }
 
-    private static let key = "beary_app_language"
+    private static let key = BearyLanguageResolver.defaultsKey
     static let didChangeNotification = Notification.Name("bearyAppLanguageDidChange")
 
     static var mode: Mode {
@@ -189,27 +189,13 @@ enum BearyAppLanguage {
         return value
     }
 
-    /// 强制语言对应的 bundle（跟随系统时为 nil，走系统默认）。
-    static var forcedBundle: Bundle? {
-        switch mode {
-        case .system:
-            return nil
-        case .mainland:
-            guard let path = Bundle.main.path(forResource: "zh-Hans", ofType: "lproj") else { return nil }
-            return Bundle(path: path)
-        case .english:
-            guard let path = Bundle.main.path(forResource: "en", ofType: "lproj") else { return nil }
-            return Bundle(path: path)
-        }
-    }
-
     /// 切语言：写档 → 换 Bundle.main 的类（只换一次）→ 发广播重建根界面。
     /// Bundle.main 的类只在首次调用时换（object_setClass 重复调用无害，
-    /// 但只换一次更稳）；已换过类时只更新 forcedBundle 的读取（读 mode 实时算）。
+    /// 但只换一次更稳）；已换过类时仍实时读取统一语言选择。
     /// 小组件进程读不到主 App 的 UserDefaults，语言档同步写一份到
     /// App Group，小组件按同一档强制语言（05 主要 5）。
     static func syncModeToWidget() {
-        UserDefaults(suiteName: "group.com.teddyhn.beary")?.set(mode.rawValue, forKey: key)
+        UserDefaults(suiteName: BearyLanguageResolver.appGroupID)?.set(mode.rawValue, forKey: key)
     }
 
     static func setMode(_ newMode: Mode) {
@@ -232,14 +218,12 @@ enum BearyAppLanguage {
     }
 }
 
-/// Bundle.main 的语言覆盖子类：强制简体中文时走 zh-Hans.lproj，
-/// 强制英文时走 en.lproj，否则走系统默认。只覆盖 localizedString 一个入口。
+/// Bundle.main 统一显式选择 zh-Hans/en 资源，包括跟随系统档。
+/// 异常回落也由共享入口完成，不回到系统二次择语。
 final class BearyLanguageBundle: Bundle {
     override func localizedString(forKey key: String, value: String?, table tableName: String?) -> String {
-        if let forced = BearyAppLanguage.forcedBundle {
-            return forced.localizedString(forKey: key, value: value, table: tableName)
-        }
-        return super.localizedString(forKey: key, value: value, table: tableName)
+        BearyLanguageResolver.mainCatalogs.localizedString(
+            forKey: key, value: value, table: tableName, selection: BearyLanguageResolver.currentSelection)
     }
 }
 
@@ -286,37 +270,11 @@ enum BearyEditorPrefs {
     static var smartCalc: Bool { UserDefaults.standard.bool(forKey: smartCalcKey) }
     static func setSmartCalc(_ on: Bool) { UserDefaults.standard.set(on, forKey: smartCalcKey) }
 
-    /// 例外段不缩：引用/列表/标题/金额记账行/空行。
-    static func indentExempt(_ line: String) -> Bool {
-        let s = line.trimmingCharacters(in: .whitespaces)
-        if s.isEmpty { return true }
-        if s.hasPrefix(">") || s.hasPrefix("#") || s.hasPrefix("- ") || s.hasPrefix("* ")
-            || s.hasPrefix("•") || s.hasPrefix("【") { return true }
-        if s.range(of: #"^\d+[.、)]\s"#, options: .regularExpression) != nil { return true }
-        if s.range(of: #"^[+\-]?[¥$€£]\s*[\d,.]+$"#, options: .regularExpression) != nil { return true }
-        return false
+    /// Display-only indentation; nil editedRange is the safe full-pass path.
+    static func applyFirstLineIndent(_ attr: NSMutableAttributedString, font: UIFont,
+                                     editedRange: NSRange? = nil) {
+        BearyEditorIndentation.apply(to: attr, fontSize: font.pointSize,
+            enabled: firstLineIndent, editedRange: editedRange)
     }
 
-    /// 逐段落 firstLineHeadIndent=2em（显示样式，不插空格）；
-    /// 保留原段落样式其余属性。关时清掉缩进。
-    static func applyFirstLineIndent(_ attr: NSMutableAttributedString, font: UIFont) {
-        let ns = attr.string as NSString
-        var start = 0
-        // 严格小于：文末无换行时 lineRange(文末) 返回最后一行整段，
-        // <= 会多跑一轮且 start 不推进、无限循环（154 编辑器设置卡死根因）。
-        while start < ns.length {
-            let range = ns.lineRange(for: NSRange(location: start, length: 0))
-            if range.length > 0 {
-                let line = ns.substring(with: range)
-                let base = (attr.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle)
-                    ?? NSParagraphStyle.default
-                let style = base.mutableCopy() as! NSMutableParagraphStyle
-                style.firstLineHeadIndent = (firstLineIndent && !indentExempt(line)) ? font.pointSize * 2 : 0
-                attr.addAttribute(.paragraphStyle, value: style, range: range)
-            }
-            let next = range.location + range.length
-            guard next > start else { break }
-            start = next
-        }
-    }
 }

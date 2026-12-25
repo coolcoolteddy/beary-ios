@@ -39,6 +39,26 @@ enum BearyChromeMetrics {
     static let topIconButtonSize: CGFloat = 40
 }
 
+/// UI snapshot identity; does not resolve a transport, start sync or change permissions.
+struct BearySyncSeamContext: Equatable {
+    let accountId: Int?
+    let authEpoch: Int
+    let route: BearySyncTransportKind
+    let routeEpoch: Int
+    let iCloudEnabled: Bool
+    let lanEnabled: Bool
+    let networkBlocked: Bool
+    let state: BearySyncState
+
+    var enabled: Bool { iCloudEnabled || lanEnabled }
+
+    func sameIdentity(as other: Self) -> Bool {
+        accountId == other.accountId && authEpoch == other.authEpoch
+            && route == other.route && routeEpoch == other.routeEpoch
+            && iCloudEnabled == other.iCloudEnabled && lanEnabled == other.lanEnabled
+    }
+}
+
 /// 同步条时长单一来源（Li 2026-12-21 连贯优化）：此前十几处
 /// 字面量散在状态机与缝线视图里，调手感要满文件找；收成一表，
 /// 数值除已同步停留（0.9→0.6）外与现行一致。
@@ -530,18 +550,9 @@ extension BearyChromeViewController {
         seam.isHidden = true
         seam.alpha = 0
         seam.isUserInteractionEnabled = false
-        // 失败小字点按重试（Li 2026-12-21 定）：平时同步条不点按
-        // 不变，只有失败收成小字后这一态可点；触摸开关统一走
-        // updateSyncSeamInteractivity 按当前态现算，不散写。
-        seam.onRetryTap = { [weak self] in
-            guard let self, let seam = self.syncSeamView,
-                  seam.currentKind == .failed, seam.isCompact else { return }
-            // 点按即先关触摸防连点叠发；手动重试是新一轮尝试，
-            // 自动重试预算重置与下拉同口径。
-            seam.isUserInteractionEnabled = false
-            self.syncSeamFailedAutoRetried = false
-            BearyEntrySync.shared.syncNow()
-        }
+        // Failure guidance remains noninteractive. The engine does not yet
+        // publish the failed round's exact route/epoch/peer; a generic manual
+        // retry could confirm a new LAN peer or change the sync route.
         // 高度只认 intrinsic（随字号长）：槽位／裁剪容器的等高
         // 约束都从它派生，不许反过来把缝线拉长或压扁。
         seam.setContentHuggingPriority(.required, for: .vertical)
@@ -682,29 +693,14 @@ extension BearyChromeViewController {
         seam.accessibilityElementsHidden = !seamUsable
     }
 
-    /// 同步条触摸单一收口（Li 2026-12-21）：平时不点按，只有
-    /// 失败收成小字、且在内容顶端、顶栏未收起、非下拉中时可点
-    /// 重试；其余态恒关。所有改显隐／形态／滚动／顶栏进度的
-    /// 路径都调这里现算，不再各处写死 false 互相覆盖。
+    /// The seam never retries on tap without proven failed-round authority.
+    /// Keep the underlying deliberate pull-to-sync gesture accessible.
     func updateSyncSeamInteractivity() {
         guard let seam = syncSeamView else { return }
-        let tappable = syncSeamWantsVisible && !syncSeamPullActive
-            && seam.currentKind == .failed && seam.isCompact
-            && chromeTopHideProgress < 0.5
-            && seam.contentScrollDelta < syncSeamCurrentHeight
-            && !seam.isHidden
-        seam.isUserInteractionEnabled = tappable
-        if tappable {
-            seam.accessibilityTraits = .button
-            seam.accessibilityHint = NSLocalizedString(
-                "diary.image.accessibility_hint_retry", comment: "")
-        } else {
-            // 不可点一律清重试 hint（防失败态残留到同步中／已同步）；
-            // traits 只收失败态，其余态归 show 的 switch 现算。
-            seam.accessibilityHint = nil
-            if seam.currentKind == .failed {
-                seam.accessibilityTraits = .staticText
-            }
+        seam.isUserInteractionEnabled = false
+        seam.accessibilityHint = nil
+        if seam.currentKind == .failed {
+            seam.accessibilityTraits = .staticText
         }
     }
 
@@ -722,10 +718,6 @@ extension BearyChromeViewController {
     /// 那些态优先，本字只在已同步静默或待同步无篇数时露。
     /// 同步条总门（Li 2026-12-21）：iCloud 与局域网都没开启时
     /// 整个模块隐藏，下拉也不显示；任一开启才走状态机。
-    private var syncSeamEnabled: Bool {
-        BearyCloudKitSync.isEnabled || BearyLANSyncEnabled.isEnabled
-    }
-
     private func staleSyncSeamText() -> String? {
         guard BearyEntrySync.shared.currentRoadKind != .local
                 || BearyDevPreviewState.staleSyncPreview else { return nil }
@@ -756,6 +748,62 @@ extension BearyChromeViewController {
                      text: NSLocalizedString("settings.sync_seam.offline", comment: ""))
     }
 
+    private func currentSyncSeamContext() -> BearySyncSeamContext {
+        let sync = BearyEntrySync.shared
+        let accountId = sync.displayAccountId
+        let route = sync.currentRoadKind
+        // publishedSyncStates is assigned before the notification is sent;
+        // currentSyncState for logged-in users is assigned only afterwards.
+        let state: BearySyncState
+        if BearyDevPreviewState.syncFailedPreview || BearyDevPreviewState.staleSyncPreview {
+            state = sync.displaySyncState
+        } else {
+            state = accountId.flatMap { sync.publishedSyncStates[$0] } ?? .usingLocal
+        }
+        return BearySyncSeamContext(accountId: accountId, authEpoch: BearyAPI.shared.authEpoch, // local-first: allow read-only identity epoch
+                                    route: route, routeEpoch: BearySyncRouter.epoch(for: route),
+                                    iCloudEnabled: BearyCloudKitSync.isEnabled,
+                                    lanEnabled: BearyLANSyncEnabled.isEnabled,
+                                    networkBlocked: !BearyReachability.shared.isOnline
+                                        && route != .local && route != .lan, state: state)
+    }
+
+    /// Every delayed presentation callback must match the still-current identity and phase.
+    private func syncSeamCallbackIsCurrent(_ generation: Int) -> Bool {
+        let context = currentSyncSeamContext()
+        return syncSeamGeneration == generation && context.enabled && context.accountId != nil
+            && syncSeamContext == context
+    }
+
+    private func invalidateSyncSeamCallbacks() {
+        syncSeamGeneration &+= 1
+        syncSeamPendingRequest &+= 1
+        cancelSyncSeamDelay()
+        cancelSyncSeamLinger()
+        cancelSyncSeamCollapse()
+        syncSeamView?.cancelTextMorph()
+    }
+
+    @discardableResult
+    private func updateSyncSeamContext() -> BearySyncSeamContext {
+        let context = currentSyncSeamContext()
+        guard syncSeamContext != context else { return context }
+        let identityChanged = syncSeamContext.map { !$0.sameIdentity(as: context) } ?? true
+        invalidateSyncSeamCallbacks()
+        if identityChanged {
+            syncSeamShownSyncing = false
+            syncSeamManualPullHapticPending = false
+            syncSeamPendingCount = 0
+            syncSeamSyncingVisibleSince = nil
+            syncSeamCooldownUntil = nil
+            syncSeamPullActive = false
+            syncSeamPullHapticStage = 0
+            syncSeamOverpullSoundPlayed = false
+        }
+        syncSeamContext = context
+        return context
+    }
+
     /// 缝线显隐状态机（Gemini 规格）：已同步／纯本地不显示
     /// （游客同口径：仅纯本地路且无失败／待同步时藏）；同步中先
     /// 等 2.5 秒，慢同步才浮现「同步中…」（局域网轮次除外，
@@ -766,15 +814,17 @@ extension BearyChromeViewController {
     /// 待同步（已定真实同步路却还没同步成功）只橙点＋文字、
     /// 失败砖红实线，显一阵收成小字（Li 2026-12-21），占位不收回；
     /// 虚线只在下拉手势时出现（Li 2026-12-22 纠正）；
-    /// 失败先自动重试一次，再败才显失败。无网络时代替待同步／
+    /// 失败直接呈现，引导用户下拉主动同步，不冒充原路重试。无网络时代替待同步／
     /// 久未同步只留灰字「当前无网络」（Li 2026-12-19），联网
     /// 恢复自动退回。不点按（Li 2026-12-21）；冲突副本入口仍
     /// 只在同步页（设置里进）。
     func refreshSyncSeam(morphText: Bool = true) {
         // 下拉进行中缝线归手势（「下拉同步／松手同步」），状态机
         // 广播不抢字；松手清 pullActive 后再刷，状态如实接管。
-        guard !syncSeamPullActive, let seam = syncSeamView else { return }
-        guard syncSeamEnabled else {
+        guard let seam = syncSeamView else { return }
+        let context = updateSyncSeamContext()
+        guard !syncSeamPullActive else { return }
+        guard context.enabled else {
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
@@ -789,11 +839,10 @@ extension BearyChromeViewController {
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
             syncSeamManualPullHapticPending = false
-            syncSeamFailedAutoRetried = false
             hideSyncSeam(seam)
             return
         }
-        switch sync.displaySyncState {
+        switch context.state {
         case .syncing:
             if syncSeamOffline {
                 // 无网络时同步轮次跑不动（下拉触发的 syncNow
@@ -809,6 +858,7 @@ extension BearyChromeViewController {
             }
             // 待同步本就显示时网络恢复开同步：原地切同步中，
             // 不先藏等 2.5 秒（Gemini 状态机边界 3）。
+            if syncSeamManualPullHapticPending { syncSeamShownSyncing = true }
             if syncSeamWantsVisible, seam.currentKind == .pending || seam.currentKind == .stale
                 || seam.currentKind == .offline {
                 syncSeamShownSyncing = true
@@ -832,17 +882,18 @@ extension BearyChromeViewController {
                 ? String(format: NSLocalizedString(
                     "settings.sync_seam.syncing_processed_count", comment: ""),
                     work?.processedCount ?? 0)
-                : sync.displaySyncState.displayText
+                : context.state.displayText
             if syncSeamShownSyncing {
                 showSyncSeam(seam, kind: .syncing, text: syncingText)
             } else if syncSeamDelayWork == nil {
+                let generation = syncSeamGeneration
                 let work = DispatchWorkItem { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.syncSeamCallbackIsCurrent(generation) else { return }
                     self.syncSeamDelayWork = nil
                     // 下拉中旧回调不抢字（Li 2026-12-21）：松手后
                     // begin/finish 会按当时状态接管，不靠本回调。
                     guard !self.syncSeamPullActive,
-                          BearyEntrySync.shared.displaySyncState == .syncing,
+                          self.currentSyncSeamContext().state == .syncing,
                           let seam = self.syncSeamView else { return }
                     self.syncSeamShownSyncing = true
                     self.showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
@@ -858,7 +909,6 @@ extension BearyChromeViewController {
             }
         case .synced:
             cancelSyncSeamDelay()
-            syncSeamFailedAutoRetried = false
             if syncSeamShownSyncing {
                 syncSeamShownSyncing = false
                 // 主动下拉真同步完成 selection 一次（标记消费即清，自动同步
@@ -874,19 +924,22 @@ extension BearyChromeViewController {
                 // 旧回调不抢字，松手收尾按当时状态接管。
                 let shownFor = syncSeamSyncingVisibleSince.map { Date().timeIntervalSince($0) } ?? 1
                 let minShowWait = max(0, BearySyncSeamTiming.minSyncingShow - shownFor)
+                let generation = syncSeamGeneration
                 DispatchQueue.main.asyncAfter(deadline: .now() + minShowWait) { [weak self] in
-                    guard let self, !self.syncSeamPullActive, let seam = self.syncSeamView,
-                          BearyEntrySync.shared.displaySyncState == .synced else { return }
+                    guard let self, self.syncSeamCallbackIsCurrent(generation),
+                          !self.syncSeamPullActive, let seam = self.syncSeamView,
+                          self.currentSyncSeamContext().state == .synced else { return }
                     seam.finishInkAnimation { [weak self] in
-                    guard let self, !self.syncSeamPullActive, let seam = self.syncSeamView,
-                          BearyEntrySync.shared.displaySyncState == .synced else { return }
+                    guard let self, self.syncSeamCallbackIsCurrent(generation),
+                          !self.syncSeamPullActive, let seam = self.syncSeamView,
+                          self.currentSyncSeamContext().state == .synced else { return }
                     self.showSyncSeam(seam, kind: .synced,
                                       text: BearySyncState.synced.displayText)
                     let linger = DispatchWorkItem { [weak self] in
-                        guard let self, let seam = self.syncSeamView else { return }
+                        guard let self, self.syncSeamCallbackIsCurrent(generation),
+                              !self.syncSeamPullActive,
+                              self.currentSyncSeamContext().state == .synced else { return }
                         self.syncSeamLingerWork = nil
-                        guard !self.syncSeamPullActive,
-                              BearyEntrySync.shared.displaySyncState == .synced else { return }
                         self.refreshSyncSeam()
                     }
                     self.syncSeamLingerWork = linger
@@ -921,22 +974,13 @@ extension BearyChromeViewController {
         case .failed:
             cancelSyncSeamDelay()
             syncSeamManualPullHapticPending = false
-            // 失败自动重试一次（Li 2026-12-21）：首败不显失败，
-            // 原地切同步中重跑一轮；再败才显失败全线、收小字。
-            // 纯本地／无网络／开发者预览不自动重试，如实显失败。
-            if !syncSeamFailedAutoRetried, sync.currentRoadKind != .local,
-               !syncSeamOffline, !BearyDevPreviewState.syncFailedPreview {
-                syncSeamFailedAutoRetried = true
-                syncSeamShownSyncing = true
-                seam.setSyncProgress(0)
-                showSyncSeam(seam, kind: .syncing,
-                             text: BearySyncState.syncing.displayText)
-                sync.syncNow()
-                return
-            }
+            // The failed round's route/epoch/peer proof is unavailable.
+            // A tappable retry would falsely imply exact-route authorization.
+            // Keep failure visible and guide the existing deliberate manual pull.
             syncSeamShownSyncing = false
-            showSyncSeam(seam, kind: .failed,
-                         text: NSLocalizedString("settings.data_status.sync_failed", comment: ""))
+            let failure = NSLocalizedString("settings.data_status.sync_failed", comment: "")
+            let pull = NSLocalizedString("settings.sync_seam.pull", comment: "")
+            showSyncSeam(seam, kind: .failed, text: "\(failure) · \(pull)")
         case .usingLocal:
             cancelSyncSeamDelay()
             syncSeamShownSyncing = false
@@ -974,12 +1018,18 @@ extension BearyChromeViewController {
     /// 待同步篇数后台数（outbox 待推 save），变了才重刷缝线字，
     /// 免得每次广播都触发一轮重绘。
     private func refreshSyncSeamPendingCount() {
-        let accountId = SessionManager.shared.currentUser?.id ?? BearyGuestLANIdentity.accountId
+        guard let accountId = currentSyncSeamContext().accountId else { return }
+        let generation = syncSeamGeneration
+        syncSeamPendingRequest &+= 1
+        let request = syncSeamPendingRequest
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let count = BearySyncOutbox.load(accountId: accountId)
                 .filter { $0.op == .save }.count
             DispatchQueue.main.async {
-                guard let self, self.syncSeamPendingCount != count else { return }
+                guard let self, self.syncSeamCallbackIsCurrent(generation),
+                      self.syncSeamPendingRequest == request,
+                      self.currentSyncSeamContext().accountId == accountId,
+                      self.syncSeamPendingCount != count else { return }
                 let hadCount = self.syncSeamPendingCount > 0
                 self.syncSeamPendingCount = count
                 // 计数涨落只弹不 morph：同一 label 文案 morph 与弹跳
@@ -1011,8 +1061,9 @@ extension BearyChromeViewController {
     private func scheduleSyncSeamCollapse(kind: BearySyncSeamView.Kind,
                                           text: String, showsDot: Bool) {
         syncSeamCollapseWork?.cancel()
+        let generation = syncSeamGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let seam = self.syncSeamView else { return }
+            guard let self, self.syncSeamCallbackIsCurrent(generation), let seam = self.syncSeamView else { return }
             self.syncSeamCollapseWork = nil
             guard !self.syncSeamPullActive, self.syncSeamWantsVisible,
                   seam.currentKind == kind, !seam.isCompact,
@@ -1094,9 +1145,7 @@ extension BearyChromeViewController {
             seam.accessibilityLabel = NSLocalizedString("settings.sync.synced", comment: "")
             seam.accessibilityTraits = .staticText
         case .failed:
-            seam.accessibilityLabel = NSLocalizedString("settings.data_status.sync_failed", comment: "")
-            // 小字态可点重试，traits 由 updateSyncSeamInteractivity
-            // 在 configure 落定后按 compact 现算；此处先落静态。
+            seam.accessibilityLabel = text
             seam.accessibilityTraits = .staticText
         }
         // 状态跃迁播报：同步中→已同步、进入失败各播一次，同态重复不播。
@@ -1104,8 +1153,7 @@ extension BearyChromeViewController {
             UIAccessibility.post(notification: .announcement,
                                  argument: NSLocalizedString("settings.sync.synced", comment: ""))
         } else if kind == .failed, !wasFailed {
-            UIAccessibility.post(notification: .announcement,
-                                 argument: NSLocalizedString("settings.data_status.sync_failed", comment: ""))
+            UIAccessibility.post(notification: .announcement, argument: text)
         }
         seam.isHidden = false
         // 已随内容滑出顶端时只落目标态，不开屏外热区／读屏。
@@ -1201,20 +1249,21 @@ extension BearyChromeViewController {
     /// 起伏变大／衬底延展，整条轻放大 3%＋新音效响一次（Li
     /// 2026-12-21，覆盖 12-18 不整体缩放口径），松手形变弹簧
     /// 收回（缝线侧 displayLink，与滚动位移互不打架）。
-    /// nil＝未过阈值松手回弹，恢复状态机。用户主动下拉要给
-    /// 反馈：置 syncSeamShownSyncing，完成时显「已同步」淡出，
-    /// 不套快同步静默。同步中下拉只显「正在同步」、不重复显
+    /// nil＝未过阈值松手回弹，恢复状态机。同步成功反馈只认实际状态发布，
+    /// 不能靠手势本身设置成功标记。同步中下拉只显「正在同步」、不重复显
     /// 下拉进度（Li 2026-12-21），不震不响。
     func updatePullSyncSeam(progress: CGFloat?) {
         guard let seam = syncSeamView else { return }
-        if progress != nil, !syncSeamEnabled { return }
+        let context = updateSyncSeamContext()
+        if progress != nil, !context.enabled { return }
+        if progress != nil, !syncSeamPullActive { invalidateSyncSeamCallbacks() }
         guard let progress else {
             guard syncSeamPullActive else { return }
             syncSeamPullActive = false
             syncSeamPullHapticStage = 0
             syncSeamOverpullSoundPlayed = false
             seam.springBackPullMorph()
-            if BearyEntrySync.shared.displaySyncState == .syncing {
+            if context.state == .syncing {
                 syncSeamShownSyncing = true
                 refreshSyncSeam()
             } else {
@@ -1225,7 +1274,7 @@ extension BearyChromeViewController {
         }
         // 同步中下拉不重复进度：只显正在同步（橙色真实填色），手势
         // 仍占缝线防状态机抢字，松手走 nil／begin 收尾。
-        if BearyEntrySync.shared.displaySyncState == .syncing {
+        if context.state == .syncing {
             syncSeamPullActive = true
             syncSeamShownSyncing = true
             cancelSyncSeamDelay()
@@ -1235,7 +1284,7 @@ extension BearyChromeViewController {
             return
         }
         syncSeamPullActive = true
-        syncSeamShownSyncing = true
+        syncSeamShownSyncing = false
         cancelSyncSeamDelay()
         let stage = progress >= 1 ? 3 : progress >= 0.8 ? 2 : progress >= 0.6 ? 1 : 0
         if stage > syncSeamPullHapticStage {
@@ -1268,76 +1317,44 @@ extension BearyChromeViewController {
     /// willSync 为 false 是时间线节流假完成（未真发 syncNow），完成不震。
     func beginPullSyncSeam(willSync: Bool = true) {
         guard let seam = syncSeamView else { return }
-        guard syncSeamEnabled else { hideSyncSeam(seam); return }
+        let context = updateSyncSeamContext()
+        invalidateSyncSeamCallbacks()
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         syncSeamOverpullSoundPlayed = false
-        // 主动下拉是新一轮尝试，失败自动重试预算重置。
-        if willSync { syncSeamFailedAutoRetried = false }
         seam.springBackPullMorph()
-        // 真发起同步才置待完成震标记；无网络不冒充同步中、也不置标记。
-        syncSeamManualPullHapticPending = willSync && !syncSeamOffline
-        if syncSeamOffline {
-            // 无网络下拉松手回「当前无网络」（Li 2026-12-19），
-            // 不冒充同步中。
-            syncSeamShownSyncing = false
+        syncSeamManualPullHapticPending = false
+        syncSeamShownSyncing = false
+        guard context.enabled, context.accountId != nil else { hideSyncSeam(seam); return }
+        guard willSync, !syncSeamOffline else {
             refreshSyncSeam()
             return
         }
-        syncSeamShownSyncing = true
-        cancelSyncSeamDelay()
-        seam.setSyncProgress(0)
-        showSyncSeam(seam, kind: .syncing, text: BearySyncState.syncing.displayText)
+        // The local timeline reload may finish before the real sync starts.
+        // Wait for an actual .syncing publication instead of manufacturing an active/success state.
+        syncSeamManualPullHapticPending = true
+        hideSyncSeam(seam)
     }
 
-    /// 下拉触发的刷新收尾：同步还在跑交状态机；失败/待同步如实
-    /// 恢复；已结束/纯本地填满显「已同步」停留淡出，主动下拉必有反馈。
+    /// Local list reload completion is not proof of remote sync completion.
     func finishPullSyncSeam() {
         guard let seam = syncSeamView else { return }
-        guard syncSeamEnabled else { hideSyncSeam(seam); return }
+        let context = updateSyncSeamContext()
         syncSeamPullActive = false
         syncSeamPullHapticStage = 0
         syncSeamOverpullSoundPlayed = false
         seam.springBackPullMorph()
-        let state = BearyEntrySync.shared.displaySyncState
-        if state == .syncing {
-            syncSeamShownSyncing = true
+        guard context.enabled, context.accountId != nil else { hideSyncSeam(seam); return }
+        if context.state == .syncing {
             refreshSyncSeam()
-            return
+        } else {
+            // No active state from this pull was observed. Never carry a manual
+            // completion haptic into a later unrelated automatic round.
+            if !syncSeamShownSyncing { syncSeamManualPullHapticPending = false }
+            if context.state != .synced || syncSeamShownSyncing { refreshSyncSeam() }
         }
-        if syncSeamOffline, state != .failed {
-            // 无网络收尾回「当前无网络」，不画已同步停留，也不震完成。
-            syncSeamShownSyncing = false
-            syncSeamManualPullHapticPending = false
-            refreshSyncSeam()
-            return
-        }
-        if state == .failed
-            || (state == .usingLocal && BearyEntrySync.shared.currentRoadKind != .local) {
-            syncSeamShownSyncing = false
-            syncSeamManualPullHapticPending = false
-            refreshSyncSeam()
-            return
-        }
-        syncSeamShownSyncing = false
-        // 已同步/纯本地终态：主动下拉真完成 selection 一次（同步还在跑时
-        // 上面已交状态机，标记留到 refreshSyncSeam 已同步支消费，不叠震）。
-        if syncSeamManualPullHapticPending {
-            syncSeamManualPullHapticPending = false
-            BearyHaptics.selection()
-        }
-        showSyncSeam(seam, kind: .synced, text: BearySyncState.synced.displayText)
-        cancelSyncSeamLinger()
-        let linger = DispatchWorkItem { [weak self] in
-            guard let self, let seam = self.syncSeamView else { return }
-            self.syncSeamLingerWork = nil
-            // 下拉中旧回调不抢字：松手收尾按当时状态接管。
-            guard !self.syncSeamPullActive else { return }
-            self.hideSyncSeam(seam)
-        }
-        syncSeamLingerWork = linger
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + BearySyncSeamTiming.syncedLinger, execute: linger)
+        // A previously published .synced state is not this pull's success.
+        // New terminal publications, not local / throttled refresh, own success feedback.
     }
 
     /// 离线横幅（P0-3）：最小 36pt 全宽轻条，文案“当前离线，显示缓存”，无按钮
@@ -1670,8 +1687,7 @@ extension BearyChromeViewController {
                 seam.alpha = 1 - topProgress
                 let usable = topProgress < 0.5
                     && seam.contentScrollDelta < self.syncSeamCurrentHeight
-                // 平时不点按；失败小字在顶栏展开时可点重试，
-                // 收起进度过半即关（收口函数现算）。
+                // 同步缝线始终只展示，手动下拉入口不受影响。
                 self.updateSyncSeamInteractivity()
                 seam.accessibilityElementsHidden = !usable
             }
@@ -1865,13 +1881,12 @@ extension BearyChromeViewController {
     /// 配对等页的未保存进度不被深链静默丢弃（03 主要 1；编辑器原
     /// 已同款排队，现统一到全部 modal）。FIFO 排队上限 5 条。
     private func enqueuePendingDeepLink(_ route: BearyRoute) {
-        guard pendingDeepLinkRoutes.count < 5 else { return }
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: BearyLocalNotifications.currentReminderRouteOwner())
         pendingDeepLinkRoutes.append(route)
     }
 
-    private func openRouteWhenReady(_ route: BearyRoute) {
-        // 冷启动锁与暖重锁都排队等解锁（此前只认冷启动锁，暖重锁时
-        // 深链会把页面开在锁屏覆盖层下面，解锁即见已开页面）。
+    private func openRouteWhenReady(_ route: BearyRoute, fromQueue: Bool = false) {
+        // 冷启动锁与暖重锁都排队等解锁，不开在锁屏覆盖层下面。
         if BearyAppLockManager.shared.isLocked {
             enqueuePendingDeepLink(route)
             return
@@ -1881,45 +1896,56 @@ extension BearyChromeViewController {
             schedulePendingDeepLinkRetry()
             return
         }
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: BearyLocalNotifications.currentReminderRouteOwner())
+        // A reserved reminder retains its arrival position while the small
+        // disk read is running. Do not let a later ready route overtake it.
+        if !fromQueue, !pendingDeepLinkRoutes.isEmpty {
+            enqueuePendingDeepLink(route)
+            flushPendingDeepLink()
+            return
+        }
         navigator.open(route)
     }
 
-    /// 解锁后／modal 关闭后逐个执行排队的深链落点；本条打开 modal
-    /// 后其余继续排队等关闭（重试轮询接续）。
+    /// 解锁后／modal 关闭后逐个执行排队的深链落点。尚未证明的每日
+    /// 提醒占原FIFO槽，等后台完成触发续接，不循环轮询尚未完成的证明。
     func flushPendingDeepLink() {
-        guard !pendingDeepLinkRoutes.isEmpty else { return }
-        let route = pendingDeepLinkRoutes.removeFirst()
-        openRouteWhenReady(route)
-        if !pendingDeepLinkRoutes.isEmpty {
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: owner)
+        guard !pendingDeepLinkRoutes.isEmpty, !pendingDeepLinkRoutes.firstIsPending,
+              !BearyAppLockManager.shared.isLocked else { return }
+        guard presentedViewController == nil else {
             schedulePendingDeepLinkRetry()
+            return
         }
+        let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
+        guard let route = pendingDeepLinkRoutes.popReady(owner: owner, today: today) else { return }
+        openRouteWhenReady(route, fromQueue: true)
+        if !pendingDeepLinkRoutes.isEmpty { schedulePendingDeepLinkRetry() }
     }
 
     private func schedulePendingDeepLinkRetry() {
+        guard !pendingDeepLinkRoutes.isEmpty, !pendingDeepLinkRoutes.firstIsPending,
+              !pendingDeepLinkRetryScheduled, !BearyAppLockManager.shared.isLocked else { return }
+        pendingDeepLinkRetryScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            guard let self = self, !self.pendingDeepLinkRoutes.isEmpty else { return }
-            if self.presentedViewController == nil {
-                self.flushPendingDeepLink()
-            } else {
-                self.schedulePendingDeepLinkRetry()
-            }
+            guard let self else { return }
+            self.pendingDeepLinkRetryScheduled = false
+            self.flushPendingDeepLink()
         }
     }
 
     /// 第 25 轮 60：本地通知点按落点（BearyLocalNotifications 的 delegate 回调）。
     /// 账号已在 delegate 侧校验；单篇仍走 gotoEntry 的拉取＋可见性门。
-    func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget) {
+    func openLocalNotificationTarget(_ target: BearyLocalNotifications.NotificationTarget,
+                                     expectedReminderOwner: BearyReminderRouteQueue<BearyRoute>.Owner? = nil) {
         switch target {
         case .write:
             openRouteWhenReady(.editor)
         case .dailyReminder:
             // 今天已写就落时间线今日，不再无条件进空白编辑器
             // （排程后在别处写了／锁屏迟点都覆盖）。
-            if hasWrittenToday() {
-                openRouteWhenReady(.timeline)
-            } else {
-                openRouteWhenReady(.editor)
-            }
+            openDailyReminder(expectedOwner: expectedReminderOwner)
         case .entry(let entryId):
             openRouteWhenReady(.entry(entryId))
         case .pastDay(let dayKey):
@@ -1928,8 +1954,10 @@ extension BearyChromeViewController {
             // 回收站通知与深链同口径：暖重锁也排队，不开在覆盖层下。
             if BearyAppLockManager.shared.isLocked {
                 enqueuePendingDeepLink(.trash)
-            } else if presentedViewController == nil {
+            } else if presentedViewController == nil, pendingDeepLinkRoutes.isEmpty {
                 presentTrash()
+            } else if presentedViewController == nil {
+                openRouteWhenReady(.trash)
             } else {
                 enqueuePendingDeepLink(.trash)
                 schedulePendingDeepLinkRetry()
@@ -1937,15 +1965,50 @@ extension BearyChromeViewController {
         }
     }
 
-    /// 今天是否已写：读今天的日文件（登录桶／游客 -1 桶同口径，
-    /// 暗格／上锁篇也算写过——提醒的目的是写没写，不是露不露）。
-    private func hasWrittenToday() -> Bool {
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        let calendar = BearyBeijingDay.deviceCalendar
-        let parts = calendar.dateComponents([.year, .month, .day], from: Date())
-        guard let year = parts.year, let month = parts.month, let day = parts.day else { return false }
-        let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-        return !(BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) ?? []).isEmpty
+    /// Reserve the FIFO slot before the read. All file I/O and decoding run
+    /// off-main, with no current identity read on the worker queue.
+    private func openDailyReminder(expectedOwner: BearyReminderRouteQueue<BearyRoute>.Owner?) {
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        guard expectedOwner == nil || expectedOwner == owner,
+              let ticket = pendingDeepLinkRoutes.reserve(owner: owner) else { return }
+        // Reservation can prune an older stale head; honor an already-ready
+        // predecessor rather than make it wait for this new proof.
+        if !pendingDeepLinkRoutes.firstIsPending { flushPendingDeepLink() }
+        let now = Date()
+        let calendar = Calendar.current
+        let capturedDay = BearyDailyReminderProjection.DayScope(now: now, calendar: calendar)
+        // One maximum wait per ticket. Timeout consumes the same pending slot
+        // with the conservative writing route; late disk receipts do nothing.
+        DispatchQueue.main.asyncAfter(deadline: .now() + BearyDailyReminderProjection.routeProofTimeout) { [weak self] in
+            self?.finishDailyReminder(ticket, written: false, capturedDay: capturedDay)
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let written = BearyDailyReminderProjection.hasWrittenToday(now: now, calendar: calendar) { key in
+                BearyDailyReminderProjection.readPrimaryDay(at:
+                    BearyEntrySyncStore.dayFileURL(accountId: owner.accountId, dayKey: key))
+            }
+            DispatchQueue.main.async { [weak self] in
+                self?.finishDailyReminder(ticket, written: written, capturedDay: capturedDay)
+            }
+        }
+    }
+
+    private func finishDailyReminder(_ ticket: BearyReminderRouteQueue<BearyRoute>.Ticket,
+                                     written: Bool, capturedDay: BearyDailyReminderProjection.DayScope) {
+        guard UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows })
+            .contains(where: { $0.rootViewController === self }) else { return }
+        let owner = BearyLocalNotifications.currentReminderRouteOwner()
+        let today = BearyDailyReminderProjection.DayScope(now: Date(), calendar: .current)
+        let positive = written && capturedDay.dayKey != nil && capturedDay == today
+        let route: BearyRoute = positive ? .timeline : .editor
+        let proof: BearyReminderRouteQueue<BearyRoute>.DayProof? = positive
+            ? .init(scope: capturedDay, fallback: .editor) : nil
+        let resolution = pendingDeepLinkRoutes.resolve(ticket, owner: owner, route: route, dayProof: proof)
+        // Removing a stale head may release the next valid ordinary route.
+        // A proof's duplicate/late receipt never resolves or drains a slot.
+        guard resolution != .ignored else { return }
+        flushPendingDeepLink()
     }
 
     /// 那年今日通知落点：带 dayKey 直达往年同日最近一年首篇详情；
@@ -2042,9 +2105,6 @@ final class BearySyncSeamView: UIView {
     /// 收小字形态（Li 2026-12-21）：待同步／失败显一阵后
     /// 去线去衬底只留小字，占位不变。
     private(set) var isCompact = false
-    /// 失败小字点按重试回调（宿主接线；其余态触摸恒关，
-    /// 本回调不会被触发）。
-    var onRetryTap: (() -> Void)?
     private let label = UILabel()
     /// 衬底渐变：占位区内衬底，字线不叠
     /// 在图片／卡片上（Li 2026-12-16 深色截图：橙线压图、
@@ -2146,34 +2206,16 @@ final class BearySyncSeamView: UIView {
         setNeedsLayout()
     }
 
-    @objc private func retryTapped() {
-        guard currentKind == .failed, isCompact,
-              isUserInteractionEnabled else { return }
-        onRetryTap?()
-    }
-
-    /// 读屏激活与点按同门：只有失败小字可重试。
-    override func accessibilityActivate() -> Bool {
-        guard currentKind == .failed, isCompact,
-              isUserInteractionEnabled else { return false }
-        onRetryTap?()
-        return true
-    }
-
-    /// 失败小字命中区扩到 44pt 高（视觉不变），其余态不扩、
-    /// 触摸本就恒关。
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        guard currentKind == .failed, isCompact else {
-            return super.point(inside: point, with: event)
-        }
-        let expanded = bounds.insetBy(
-            dx: 0, dy: -max(0, (44 - bounds.height) / 2))
-        return expanded.contains(point)
-    }
-
     /// 同一组件换字（Li 2026-12-18）：字淡下、原地换字、
     /// 淡回，线色/线型随 configure 同帧切；不生成快照视图。
     /// 连换字只认最后一代，旧 completion 不回滚文案。
+    func cancelTextMorph() {
+        textMorphGeneration &+= 1
+        label.layer.removeAllAnimations()
+        label.alpha = 1
+        label.transform = .identity
+    }
+
     func morphConfigure(kind: Kind, text: String, showsDot: Bool = false,
                         compact: Bool = false) {
         textMorphGeneration += 1
@@ -2218,10 +2260,6 @@ final class BearySyncSeamView: UIView {
         layer.addSublayer(backdrop)
         isAccessibilityElement = true
         accessibilityTraits = .staticText
-        let retryTap = UITapGestureRecognizer(
-            target: self, action: #selector(retryTapped))
-        retryTap.cancelsTouchesInView = false
-        addGestureRecognizer(retryTap)
         // 11pt semibold scaled 跟系统字号（批3 1F）、字距 .02em、单行。
         label.font = BearyDynamicType.syncSeamFont()
         label.adjustsFontForContentSizeCategory = true

@@ -58,15 +58,19 @@ extension BearySettingsViewController {
         let devRow = makeSettingsTappableRow(content: devContent, button: devButton)
         devRow.isHidden = !BearyDeveloperMode.shared.isEnabled
         developerModeRow = devRow
+        let shareRow = makeSettingsTappableRow(content: shareContent, button: shareButton)
         let moreRows: [UIView] = [
             makeSettingsTappableRow(content: diagContent, button: diagButton),
-            makeSettingsTappableRow(content: shareContent, button: shareButton),
+            shareRow,
             devRow,
         ]
         let moreDisclosure = makeDisclosureCard(title: NSLocalizedString("settings.help.more_title", comment: ""), rows: moreRows)
         moreDisclosure.headerButton.addTarget(self, action: #selector(helpMoreDisclosureTapped), for: .touchUpInside)
         helpMoreDisclosure = moreDisclosure
         dataFeedbackWrap.addArrangedSubview(moreDisclosure.card)
+        if let shareIndex = moreRows.firstIndex(where: { $0 === shareRow }) {
+            shareBearyRowWrapper = moreDisclosure.bodyWrappers[shareIndex]
+        }
         if let devIndex = moreRows.firstIndex(where: { $0 === devRow }) {
             developerModeWrapper = moreDisclosure.bodyWrappers[devIndex]
             developerModeWrapper?.isHidden = devRow.isHidden
@@ -133,7 +137,7 @@ extension BearySettingsViewController {
 
     func presentLegalText(title: String, doc: BearyLegalServerText.Doc) {
         // 先显示缓存（或包内兜底），页面立刻打开不阻塞；后台刷新到最新版后只换文字与更新日期。
-        let vc = BearyLegalTextViewController(pageTitle: title, pageText: BearyLegalServerText.displayText(for: doc), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: doc))
+        let vc = BearyLegalTextViewController(pageTitle: title, document: doc)
         vc.modalPresentationStyle = .fullScreen
         // 审计 P2-16：全屏 modal 补 fadeRise。
         vc.transitioningDelegate = SceneDelegate.chrome?.fadeRiseTransitionDelegate

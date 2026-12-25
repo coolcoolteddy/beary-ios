@@ -46,6 +46,7 @@ enum BearyDiaryMoreMenu {
         var onSaveAsImage: (() -> Void)?
         /// 删除回调。
         var onDelete: (() -> Void)?
+        var bookmarkOwner: BearyBookmarkProjection.Owner? = nil
     }
 
     /// 按 Config 拼出 ••• 菜单分组（2026-12-14 Li 定 5 组语义版）：
@@ -61,7 +62,7 @@ enum BearyDiaryMoreMenu {
         if let onPinToggle = config.onPinToggle {
             stateGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString(entry.isPinned ? "diary.unpin" : "diary.pin", comment: ""), style: .default, handler: onPinToggle, iconName: "icon_pin", iconTintColor: entry.isPinned ? BearyColors.deepOrangeText : nil))
         }
-        stateGroup.append(BearyBookmarkStore.menuAction(for: entry, in: viewController))
+        stateGroup.append(BearyBookmarkStore.menuAction(for: entry, in: viewController, expectedOwner: config.bookmarkOwner))
         var exportGroup: [BearyConfirmSheet.Action] = []
         if let onSaveAsImage = config.onSaveAsImage {
             exportGroup.append(BearyConfirmSheet.Action(title: NSLocalizedString("diary.save_image", comment: ""), style: .default, handler: onSaveAsImage, iconName: "icon_image"))

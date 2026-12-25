@@ -218,3 +218,209 @@ enum BearySearchSnippet {
         return text.endIndex
     }
 }
+
+
+/// Process-wide FTS generation authority. A stale scene may cancel only the
+/// lease it actually owns, never a replacement begun by another scene.
+final class BearySearchIndexGeneration {
+    private let lock = NSLock()
+    private var generation = 0
+
+    func advance() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        generation += 1
+        return generation
+    }
+
+    @discardableResult
+    func compareAndCancel(expectedGeneration: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard generation == expectedGeneration else { return false }
+        generation += 1
+        return true
+    }
+
+    func current() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return generation
+    }
+}
+
+/// Search presentation intent is independent of a busy icon or skeleton.
+/// The UI supplies the current owner and query generation on its main queue.
+struct BearySearchPresentationIntent {
+    struct Owner: Equatable {
+        let accountId: Int?
+        let sessionGeneration: Int
+        let authEpoch: Int
+    }
+
+    struct Ticket: Equatable {
+        let owner: Owner
+        let query: String
+        let sequence: Int
+        let indexGeneration: Int?
+
+        init(owner: Owner, query: String, sequence: Int, indexGeneration: Int? = nil) {
+            self.owner = owner
+            self.query = query
+            self.sequence = sequence
+            self.indexGeneration = indexGeneration
+        }
+    }
+
+    enum Resume: Equatable {
+        case none
+        case discarded
+        case query(String)
+    }
+
+    enum Completion: Equatable {
+        case accepted
+        case discarded
+        case invalidated
+        case obsolete
+    }
+
+    private(set) var pending: Ticket?
+    private var interrupted: Ticket?
+
+    mutating func begin(owner: Owner, query: String, sequence: Int, indexGeneration: Int? = nil) -> Ticket {
+        let ticket = Ticket(owner: owner, query: query, sequence: sequence, indexGeneration: indexGeneration)
+        pending = ticket
+        interrupted = nil
+        return ticket
+    }
+
+    /// Only the still-owned ticket can be discarded on an identity change.
+    /// A previously superseded or hidden request cannot touch new UI state.
+    private mutating func validate(_ ticket: Ticket, owner: Owner, sequence: Int) -> Completion {
+        guard pending == ticket, ticket.sequence == sequence else { return .obsolete }
+        guard ticket.owner == owner else {
+            pending = nil
+            return .discarded
+        }
+        return .accepted
+    }
+
+    mutating func finish(_ ticket: Ticket, owner: Owner, sequence: Int,
+                         indexGeneration: Int? = nil) -> Completion {
+        let result = validate(ticket, owner: owner, sequence: sequence)
+        guard result == .accepted else { return result }
+        pending = nil
+        // A globally invalidated index returns an empty payload, not a
+        // successful empty search. Only the matching owned ticket expires.
+        return ticket.indexGeneration == indexGeneration ? .accepted : .invalidated
+    }
+
+    mutating func validateDebounce(_ ticket: Ticket, owner: Owner, sequence: Int,
+                                   currentQuery: String, composing: Bool) -> Completion {
+        let result = validate(ticket, owner: owner, sequence: sequence)
+        guard result == .accepted else { return result }
+        guard !composing, ticket.query == currentQuery else { return .obsolete }
+        return .accepted
+    }
+
+    mutating func leave() {
+        // Both a container hide and a view disappearance may be delivered.
+        // A second leave cannot erase a previously interrupted intent.
+        if let pending { interrupted = pending }
+        pending = nil
+    }
+
+    mutating func resume(owner: Owner, currentQuery: String, composing: Bool) -> Resume {
+        guard let ticket = interrupted else { return .none }
+        interrupted = nil
+        guard ticket.owner == owner, ticket.query == currentQuery, !composing else { return .discarded }
+        return .query(ticket.query)
+    }
+
+    mutating func reset() {
+        pending = nil
+        interrupted = nil
+    }
+}
+
+
+/// Pagination belongs to an accepted first-page result, not to whichever
+/// owner or search text happens to be current when the footer fires.
+struct BearySearchPaginationIntent {
+    typealias Owner = BearySearchPresentationIntent.Owner
+    typealias ResultTicket = BearySearchPresentationIntent.Ticket
+
+    struct Ticket: Equatable {
+        let result: ResultTicket
+        let sequence: Int
+        let indexGeneration: Int
+        let offset: Int
+    }
+
+    enum Completion: Equatable { case accepted, obsolete, ownerChanged, invalidated }
+
+    private(set) var result: ResultTicket?
+    private(set) var pending: Ticket?
+    private(set) var interrupted = false
+    private(set) var indexLease: Int?
+    private var needsReturnLease = false
+
+    mutating func commitFirst(_ ticket: ResultTicket) {
+        result = ticket
+        pending = nil
+        interrupted = false
+        indexLease = ticket.indexGeneration
+        needsReturnLease = false
+    }
+
+    mutating func begin(owner: Owner, query: String, sequence: Int,
+                        indexGeneration: Int, offset: Int) -> Ticket? {
+        guard let result, result.owner == owner, result.query == query,
+              pending == nil, indexLease == indexGeneration else { return nil }
+        let ticket = Ticket(result: result, sequence: sequence, indexGeneration: indexGeneration, offset: offset)
+        pending = ticket
+        interrupted = false
+        return ticket
+    }
+
+    mutating func finish(_ ticket: Ticket, owner: Owner, query: String,
+                         sequence: Int, indexGeneration: Int, offset: Int) -> Completion {
+        guard pending == ticket, result == ticket.result, ticket.sequence == sequence else { return .obsolete }
+        pending = nil
+        guard ticket.result.owner == owner else { reset(); return .ownerChanged }
+        guard ticket.result.query == query, ticket.indexGeneration == indexGeneration,
+              indexLease == indexGeneration, ticket.offset == offset else { return .invalidated }
+        return .accepted
+    }
+
+    mutating func leave() {
+        if pending != nil { interrupted = true }
+        pending = nil
+        indexLease = nil
+        needsReturnLease = result != nil
+    }
+
+    /// Returning to the same accepted result deliberately opens a fresh
+    /// query lease. A random global generation is never borrowed by paging.
+    mutating func renewAfterReturn(owner: Owner, query: String, begin: () -> Int) {
+        guard needsReturnLease, let result, result.owner == owner,
+              result.query == query, pending == nil else { return }
+        needsReturnLease = false
+        indexLease = begin()
+    }
+
+    mutating func consumeInterrupted(owner: Owner, query: String) -> Bool {
+        guard interrupted else { return false }
+        interrupted = false
+        return result?.owner == owner && result?.query == query
+    }
+
+    mutating func reset() {
+        result = nil
+        pending = nil
+        interrupted = false
+        indexLease = nil
+        needsReturnLease = false
+    }
+}

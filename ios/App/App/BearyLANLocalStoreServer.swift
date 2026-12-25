@@ -252,114 +252,77 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        guard let entry = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first,
-              let createdAt = entry.createdAt,
-              let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
-              var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else {
-            completion(.failure(.notFound))
-            return
-        }
-        guard dayEntries.contains(where: { $0.id == id }) else {
-            completion(.failure(.notFound))
-            return
-        }
-        // 只留本机篇不接受对端删除：对端本就不该知道它存在，按不存在回。
-        // （只留本机转换时删的是对端那份普通副本，走的是对方的 serve，
-        // 不受此守卫影响。）
-        guard entry.isSyncable else {
-            completion(.failure(.notFound))
-            return
-        }
-        // 回收站桶读不出时先失败闭口、不删篇：loadAll 回 nil 且主备
-        // 文件任一存在 = 桶损坏，此时按空桶整桶覆盖会抹掉可恢复的
-        // 回收站记录；主备都不存在才是桶从未建，空桶起步合理。
-        var trash: [TrashItem]
-        if let loaded = BearyTrashSyncStore.loadAll(accountId: accountId) {
-            trash = loaded
-        } else {
-            let trashFileExists = [BearyTrashSyncStore.fileURL(accountId: accountId),
-                                   BearyTrashSyncStore.backupFileURL(accountId: accountId)]
-                .contains { url in
-                    guard let url else { return false }
-                    return FileManager.default.fileExists(atPath: url.path)
-                }
-            guard !trashFileExists else {
-                completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
-                return
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: { [self] () -> Result<Void, APIError> in
+            guard let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [id]) else {
+                return .failure(.network(URLError(.cannotOpenFile)))
             }
-            trash = []
-        }
-        dayEntries.removeAll { $0.id == id }
-        guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else {
-            completion(.failure(.network(URLError(.cannotWriteToFile))))
-            return
-        }
-        trash.removeAll { $0.id == id }
-        trash.append(TrashItem(
-            id: id, content: entry.content, createdAt: entry.createdAt,
-            publishAt: entry.publishAt,
-            deletedAt: Date.nowMs,
-            daysLeft: trashRetentionDays,
-            published: entry.isPublic == true ? 1 : 0,
-            visibility: entry.visibility, title: entry.title,
-            imageKeys: entry.images, tzName: entry.tzName,
-            isVaulted: entry.isArchived, isFaceLocked: entry.isFaceLocked,
-            entrySnapshot: entry
-        ))
-        guard BearyTrashSyncStore.saveAll(accountId: accountId, items: trash) else {
-            completion(.failure(.network(URLError(.cannotWriteToFile))))
-            return
-        }
-        completion(.success(()))
+            guard let entry = entries.first(where: { $0.id == id }) else {
+                // A committed previous delete is idempotent; unknown state is not success.
+                guard let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId) else {
+                    return .failure(.network(URLError(.cannotOpenFile)))
+                }
+                if let item = trash.first(where: { $0.id == id }), item.isSyncable { return .success(()) }
+                return .failure(.notFound)
+            }
+            guard entry.isSyncable else { return .failure(.notFound) }
+            guard BearyTombstonePropagation.writeDeleteTombstone(
+                accountId: accountId, entry: entry, retentionDays: trashRetentionDays) else {
+                return .failure(.network(URLError(.cannotWriteToFile)))
+            }
+            return .success(())
+        }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
 
-    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        guard !id.isEmpty else {
+    func servePurgeTrash(id: String, commitIfAuthorized: @escaping BearyLANPurgeCommitGate,
+                         completion: @escaping (Result<Void, APIError>) -> Void) {
+        guard BearyDiaryAttachmentStore.isValidSyncId(id) else {
             completion(.failure(.notFound))
             return
         }
-        let items = BearyTrashSyncStore.loadAll(accountId: accountId)
-        let target = items?.first(where: { $0.id == id })
-        // 只留本机条目／只留本机活篇不接受对端彻底删除
-        // （同 serveDeleteEntry 口径），守卫在记墓碑之前：
-        // 对端本就不该知道它存在，按不存在回、不记墓碑。
-        if let target, !target.isSyncable {
-            completion(.failure(.notFound))
-            return
-        }
-        if target == nil,
-           let live = BearyEntrySyncStore.loadEntries(
-               accountId: accountId, byIds: Set([id]))?.first,
-           !live.isSyncable {
-            completion(.failure(.notFound))
-            return
-        }
-        // 先记墓碑再删（恒胜优先）：篇不在回收站（已删净／
-        // 只剩活篇／桶读不出）或清桶写盘失败时墓碑都已在
-        // 册，离线副本日后推不回来；残留副本靠下轮墓碑
-        // 交换的合并集删除清掉。附件目录随篇一并删。
-        BearyTombstoneStore.record(.purge, entryId: id, accountId: accountId)
-        BearyDiaryAttachmentStore.deleteEntryAttachments(
-            entryId: id, accountId: accountId)
-        guard var items else {
-            // 桶读不出：墓碑已记，但清桶没做成，回失败让
-            // 调用方下轮重试（墓碑幂等，重试不重复记）。
-            completion(.failure(.network(NSError(domain: "BearyLANSync", code: 3, userInfo: [NSLocalizedDescriptionKey: "local trash archive is unreadable"]))))
-            return
-        }
-        guard target != nil else {
-            // 篇本就不在回收站：目标态已达成，回 success
-            // （调用方对 success／notFound 同为确认，墓碑
-            // 已记才是关键）。
-            completion(.success(()))
-            return
-        }
-        items.removeAll { $0.id == id }
-        guard BearyTrashSyncStore.saveAll(accountId: accountId, items: items) else {
-            completion(.failure(.network(URLError(.cannotWriteToFile))))
-            return
-        }
-        completion(.success(()))
+        // The incoming transport has already checked its live authenticated
+        // connection. Keep its auth/route generation when entering the disk
+        // queue; a revoked peer must not leave a queued destructive write.
+        let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: { [self] () -> Result<Void, APIError> in
+            guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+            // Check live ownership even when the target also exists in trash;
+            // a partially moved private replica must never be deleted by a peer.
+            guard let live = BearyDiaryBookStore.completeExportEntries(accountId: accountId) else {
+                return .failure(.network(URLError(.cannotOpenFile)))
+            }
+            if live.contains(where: { $0.id == id }) {
+                // Inspect all matching live copies when the full archive says
+                // this ID exists. An ambiguous private duplicate is protected.
+                guard let matches = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [id]),
+                      !matches.isEmpty else { return .failure(.network(URLError(.cannotOpenFile))) }
+                guard matches.allSatisfy({ $0.isSyncable }) else { return .failure(.notFound) }
+            }
+            let owner = commitIfAuthorized {
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                switch BearyTrashSyncStore.purgePeerItem(accountId: accountId, entryId: id) {
+                case .protected:
+                    return .failure(.notFound)
+                case .failed:
+                    return .failure(.network(URLError(.cannotWriteToFile)))
+                case .committed:
+                    return .success(())
+                }
+            }
+            guard let owner else { return .failure(.network(URLError(.cancelled))) }
+            if case .failure = owner { return owner }
+            // Only after a verified owner tombstone + trash commitment may
+            // the attachment bytes be removed. Reacquire the live lease;
+            // an absent owner is retryable after a partial commitment.
+            return commitIfAuthorized {
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                guard BearyDiaryAttachmentStore.deleteEntryAttachmentsForVerifiedPurge(
+                    entryId: id, accountId: accountId, mayRemove: { authority.isCurrentLANPeer() }) else {
+                    return .failure(.network(URLError(.cannotWriteToFile)))
+                }
+                guard authority.isCurrentLANPeer() else { return .failure(.network(URLError(.cancelled))) }
+                return .success(())
+            } ?? .failure(.network(URLError(.cancelled)))
+        }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
 
     /// Only withdraw local replicas; do not create diary or attachment
@@ -394,35 +357,29 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
     }
 
     func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void) {
-        let trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
-        let item = trash.first(where: { $0.id == id })
-        // 只留本机条目不接受对端恢复（同 serveDeleteEntry 口径）。
-        if let item, !item.isSyncable {
-            completion(.failure(.notFound))
-            return
-        }
-        if BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: Set([id]))?.first != nil {
-            // 活篇已在：目标态达成，清掉残留回收站条目即可。
-            if item != nil {
-                _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id)
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: accountId, work: { [self] () -> Result<Void, APIError> in
+            guard let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+                  let entries = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [id])
+            else { return .failure(.network(URLError(.cannotOpenFile))) }
+            let item = trash.first(where: { $0.id == id })
+            if let item, !item.isSyncable { return .failure(.notFound) }
+            if let live = entries.first(where: { $0.id == id }) {
+                guard live.isSyncable else { return .failure(.notFound) }
+                guard item == nil || BearyTombstonePropagation.writeRestore(accountId: accountId, entry: live)
+                else { return .failure(.network(URLError(.cannotWriteToFile))) }
+                return .success(())
             }
-            completion(.success(()))
-            return
-        }
-        guard let item else {
-            completion(.failure(.notFound))
-            return
-        }
-        var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
-        if item.isVaulted { entry.archived = 1 }
-        if item.isFaceLocked { entry.faceLocked = 1 }
-        entry.updatedAt = Date.nowMs
-        guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else {
-            completion(.failure(.network(URLError(.cannotWriteToFile))))
-            return
-        }
-        _ = BearyTrashSyncStore.removeItem(accountId: accountId, entryId: id)
-        completion(.success(()))
+            guard let item else { return .failure(.notFound) }
+            var entry = item.entrySnapshot ?? Self.entryFromTrashItem(item)
+            if item.isVaulted { entry.archived = 1 }
+            if item.isFaceLocked { entry.faceLocked = 1 }
+            if item.isLocalOrigin { entry.localOrigin = true }
+            entry.updatedAt = Date.nowMs
+            guard BearyTombstonePropagation.writeRestore(accountId: accountId, entry: entry) else {
+                return .failure(.network(URLError(.cannotWriteToFile)))
+            }
+            return .success(())
+        }, completion: { completion($0 ?? .failure(.network(URLError(.cancelled)))) })
     }
 
     /// 无快照回收站条目拼 Entry（字段以 TrashItem 为限）。
@@ -444,11 +401,32 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         return fallback
     }
 
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         // 对端发来的已由对端过滤（只留本机不发出），本机照单合并；
         // 回去的是本机全集（syncRecords 自带只留本机过滤）。
-        _ = BearyBookmarkSyncStore.applyRemote(records, accountId: accountId)
-        completion(.success(BearyBookmarkSyncStore.syncRecords(accountId: accountId)))
+        let outcome = BearyBookmarkSyncStore.mergeRemote(
+            records, accountId: accountId, admission: admission, commitIfAuthorized: { commit in
+                commitIfAuthorized {
+                    guard (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == self.accountId
+                    else { return .stale }
+                    return commit()
+                }
+            })
+        guard outcome == .changed || outcome == .unchanged else {
+            completion(.failure(.network(URLError(outcome == .stale ? .cancelled : .cannotWriteToFile))))
+            return
+        }
+        guard let merged = BearyBookmarkSyncStore.syncRecordsIfReadable(accountId: accountId) else {
+            completion(.failure(.network(URLError(.cannotDecodeContentData))))
+            return
+        }
+        guard BearyBookmarkSyncStore.remoteAdmissionIsCurrent(admission) else {
+            completion(.failure(.network(URLError(.cancelled))))
+            return
+        }
+        completion(.success(merged))
     }
 
     func serveSyncSettings(_ entries: [BearySettingsSyncEntry], completion: @escaping (Result<[BearySettingsSyncEntry], APIError>) -> Void) {

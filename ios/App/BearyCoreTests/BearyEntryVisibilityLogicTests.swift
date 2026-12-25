@@ -19,6 +19,26 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         return e
     }
 
+    func testPeopleMergeEligibilityUsesWholeGroupsNotClippedDisplay() {
+        let a = BearyFacePhotoRef(entryId: "a", imageKey: "a-image")
+        let b = BearyFacePhotoRef(entryId: "b", imageKey: "b-image")
+        let hidden = BearyFacePhotoRef(entryId: "hidden", imageKey: "hidden-image")
+        func group(_ id: String, _ photos: [BearyFacePhotoRef], person: String = "p", ignored: Bool = false) -> BearyFaceGroup {
+            BearyFaceGroup(id: id, personId: person, photos: photos, featureData: nil, ignored: ignored)
+        }
+        let raw = [group("one", [a]), group("partial", [b, hidden]), group("other", [b], person: "q"),
+                   group("ignored", [b], ignored: true), group("empty", [])]
+        let allowed: Set<BearyFacePhotoRef> = [a, b]
+        let displayed = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: allowed)
+            .filter { $0.personId == "p" && !$0.ignored }
+        XCTAssertEqual(displayed.map(\.id), ["one", "partial"])
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: allowed).map(\.id), ["one"])
+        XCTAssertTrue(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: []).isEmpty)
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups([raw[0]], personId: "p", allowed: allowed).count, 1)
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw + [group("two", [b])], personId: "p", allowed: allowed).map(\.id), ["one", "two"])
+        XCTAssertEqual(BearyPeopleExposurePolicy.mergeableGroups(raw, personId: "p", allowed: [a, b, hidden]).map(\.id), ["one", "partial"])
+    }
+
     func testMCPVisibleEntriesFilterSecretsAndSort() {
         let entries = [
             entry(id: "open-old", content: "open old", createdAt: 100),
@@ -64,6 +84,24 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         XCTAssertEqual(Quote(localEntry: other)?.isMine, false)
     }
 
+    func testQuoteSourceProjectionTracksCurrentLockAndAllowsLocalOnly() {
+        var source = entry(id: "source", content: "private body", createdAt: 1, deviceOnly: true)
+        source.images = ["private-image"]
+        XCTAssertTrue(BearyQuoteSearchLogic.canPreview(source))
+        XCTAssertEqual(Quote(localEntry: source)?.content, "private body")
+        source.faceLocked = 1
+        XCTAssertFalse(BearyQuoteSearchLogic.canPreview(source))
+        XCTAssertNil(Quote(localEntry: source))
+        source.faceLocked = 0
+        source.archived = 1
+        XCTAssertNil(Quote(localEntry: source))
+        source.archived = 0
+        source.placeholder = true
+        XCTAssertNil(Quote(localEntry: source))
+        source.placeholder = false
+        XCTAssertEqual(Quote(localEntry: source)?.images, ["private-image"])
+    }
+
     func testQuoteSearchFiltersVaultLockedAndSelf() {
         let entries = [
             entry(id: "self", content: "needle self", createdAt: 5),
@@ -89,4 +127,213 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
             ["new", "old"])
     }
 
+    // P11-01：测试热力绘制实际消费的投影，而不是另造一份 UI 判定。
+    private func heatmapEntry(_ id: String, ms: Int = 1_700_000_000_000,
+                              response: String? = nil, locked: Bool = false,
+                              tz: String = "UTC") -> Entry {
+        var e = entry(id: id, content: "synthetic", createdAt: ms, faceLocked: locked ? 1 : nil)
+        e.tzName = tz
+        e.emotes = response.map { [EmoteCount(emote: $0, count: 1, mine: true)] }
+        return e
+    }
+
+    private func heatmapResponse(_ entry: Entry) -> String? {
+        XCTAssertTrue(entry.isContentExposable, "Locked or excluded source must not be inspected")
+        return entry.emotes?.first(where: { $0.mine == true })?.emote
+    }
+
+    func testHeatmapLockedAndResponseLessLatestAreDots() throws {
+        let first = heatmapEntry("a", response: "happy")
+        let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: first.tzName))
+        let locked = heatmapEntry("b", ms: 1_700_000_000_000 + 1, response: "cry", locked: true)
+        let empty = heatmapEntry("c", ms: 1_700_000_000_000 + 2)
+        let visible = BearyHeatmapProjection.make(from: [first], responseKey: heatmapResponse)
+        XCTAssertEqual(visible.dayCounts, [day: 1])
+        XCTAssertEqual(visible.dayEmoteKeys, [day: "happy"])
+        for (entries, count) in [([locked], 1), ([first, locked], 2), ([first, empty], 2)] {
+            let projection = BearyHeatmapProjection.make(from: entries, responseKey: heatmapResponse)
+            XCTAssertEqual(projection.dayCounts, [day: count])
+            XCTAssertTrue(projection.dayEmoteKeys.isEmpty)
+        }
+    }
+
+    func testHeatmapEqualTimestampAndCountOnlyProjection() throws {
+        let first = heatmapEntry("a", response: "happy")
+        let later = heatmapEntry("z")
+        let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: first.tzName))
+        for entries in [[first, later], [later, first]] {
+            let dots = BearyHeatmapProjection.make(from: entries, responseKey: heatmapResponse)
+            XCTAssertEqual(dots.dayCounts, [day: 2])
+            XCTAssertTrue(dots.dayEmoteKeys.isEmpty)
+        }
+        let countOnly = BearyHeatmapProjection.make(from: [first])
+        XCTAssertEqual(countOnly.dayCounts, [day: 1])
+        XCTAssertTrue(countOnly.dayEmoteKeys.isEmpty)
+    }
+
+    func testHeatmapDiaryTimeZoneAndEligibility() throws {
+        var local = heatmapEntry("local", response: "happy", tz: "Pacific/Kiritimati")
+        local.deviceOnly = true
+        let west = heatmapEntry("west", response: "love", tz: "Pacific/Honolulu")
+        var archived = heatmapEntry("vault", response: "cry")
+        archived.archived = 1
+        var placeholder = heatmapEntry("hidden", response: "cry")
+        placeholder.placeholder = true
+        let sample = heatmapEntry("sample-1", response: "cry")
+        let missingID = heatmapEntry("", response: "cry")
+        let all = [local, west, archived, placeholder, sample, missingID]
+        let dayLocal = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: local.tzName))
+        let dayWest = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: west.tzName))
+        XCTAssertNotEqual(dayLocal, dayWest)
+        let projection = BearyHeatmapProjection.make(from: all, responseKey: heatmapResponse)
+        XCTAssertEqual(projection.dayCounts, [dayLocal: 1, dayWest: 1])
+        XCTAssertEqual(projection.dayEmoteKeys, [dayLocal: "happy", dayWest: "love"])
+    }
+
+}
+
+extension BearyEntryVisibilityLogicTests {
+    func testStructuralImportProtectionPreservesFlagsAcrossFormats() {
+        let expected = BearyImportProtection(faceLocked: true, archived: true, deviceOnly: true)
+        XCTAssertEqual(BearyImportProtection.csv(
+            columns: ["date", "text", "face_locked", "isArchived", "device-only"],
+            row: ["2026-01-01", "synthetic", "1", "true", "yes"]), expected)
+        XCTAssertEqual(BearyImportProtection.json([
+            "faceLocked": true, "archived": 1, "device_only": "true",
+            "face_locked_at": "2026-01-01T00:00:00Z",
+            "visibility": "private",
+        ]), expected)
+        XCTAssertEqual(BearyImportProtection.csv(columns: ["date", "text"],
+                                                 row: ["2026-01-01", "synthetic"]),
+                       BearyImportProtection())
+        XCTAssertEqual(BearyImportProtection.json(["face_locked": 0, "deviceOnly": false,
+                                                    "archived": "no"]), BearyImportProtection())
+        var protected = Entry()
+        protected.id = "synthetic"
+        protected.content = "fixture"
+        protected.faceLocked = expected.faceLocked ? 1 : 0
+        protected.archived = expected.archived ? 1 : 0
+        protected.deviceOnly = expected.deviceOnly
+        XCTAssertFalse(BearyMCPEntryVisibility.isVisible(protected, sampleEntryIds: []))
+        XCTAssertFalse(BearyQuoteSearchLogic.canPreview(protected))
+        XCTAssertTrue(expected.permitsMerge(into: protected))
+        protected.archived = 0
+        XCTAssertFalse(expected.permitsMerge(into: protected))
+        protected.archived = 1
+        protected.deviceOnly = false
+        XCTAssertFalse(expected.permitsMerge(into: protected))
+        protected.deviceOnly = true
+        protected.faceLocked = 0
+        XCTAssertFalse(expected.permitsMerge(into: protected))
+        XCTAssertTrue(BearyImportProtection().permitsMerge(into: protected))
+    }
+
+    func testContainerProtectionCannotBeLostWhenUnwrappingRows() {
+        let rows = [["date": "2026-01-01", "text": "fixture"]]
+        for key in BearyImportProtection.rowKeys {
+            XCTAssertTrue(BearyImportProtection.wrapperAllowsRows([key: rows, "metadata": ["schema": "v1"]]))
+            XCTAssertFalse(BearyImportProtection.wrapperAllowsRows([key: rows, "faceLocked": true]))
+            XCTAssertFalse(BearyImportProtection.wrapperAllowsRows([key: rows, "archived": false]))
+            XCTAssertFalse(BearyImportProtection.wrapperAllowsRows([key: rows, "metadata": ["passwordProtected": true]]))
+        }
+        XCTAssertFalse(BearyImportProtection.wrapperAllowsRows(["entries": rows, "items": rows]))
+        XCTAssertTrue(BearyImportProtection.wrapperAllowsRows(["entries": [["face_locked": true]]]))
+    }
+
+    func testRawJSONDuplicateKeysRejectBeforeFoundationDropsOne() {
+        let rejected = [
+            #"{"entries":[{"face_locked":true,"face_locked":false}]}"#,
+            #"{"entries":[{"face_locked":true,"face\u005flocked":false}]}"#,
+            #"{"entries":[],"entries":[]}"#,
+            #"{"entries":[{"meta":{"archived":true,"archived":false}}]}"#,
+        ]
+        for source in rejected {
+            XCTAssertFalse(BearyImportProtection.uniqueJSONKeys(Data(source.utf8)))
+        }
+        let accepted = #"{"entries":[{"face_locked":true,"text":"a \" quoted , } key"},{"face_locked":false}],"meta":{"nested":["a",{"key":"value"}]}}"#
+        XCTAssertTrue(BearyImportProtection.uniqueJSONKeys(Data(accepted.utf8)))
+        XCTAssertTrue(BearyImportProtection.uniqueJSONKeys(Data([0xEF, 0xBB, 0xBF]) + Data(accepted.utf8)))
+        XCTAssertTrue(BearyImportProtection.uniqueJSONKeys(accepted.data(using: .utf16)!))
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback(#"{"date":"2026-01-01","face_locked":true}"#))
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback(#"{"entries":[{"archived":true}]}"#))
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback(rejected[0]))
+        XCTAssertTrue(BearyImportProtection.jsonLineAllowsTextFallback(#"{"date":"2026-01-01","text":"fixture"}"#))
+        let protectedLine = #"{"date":"2026-01-01","deviceOnly":true}"#
+        let ordinary = #"{"date":"2026-01-01","text":"fixture"}"#
+        let zipText = ordinary + "\n \u{FEFF} " + protectedLine + "\n" + ordinary
+        XCTAssertEqual(BearyImportProtection.rejectedJSONLineCount(zipText), 1)
+        XCTAssertEqual(BearyImportProtection.rejectedJSONLineCount(ordinary), 0)
+    }
+
+    func testUnknownProtectionFamiliesAreNotOrdinaryRows() {
+        let ambiguous = ["lock", "isEncrypted", "isPasswordProtected", "isVaultLocked",
+                         "isDeviceOnlyMode", "lockMode", "privateMode", "syncPolicy",
+                         "faceIdRequired", "\u{662f}\u{5426}\u{4e0a}\u{9501}", "\u{5bc6}\u{7801}\u{4fdd}\u{62a4}", "\u{4ec5}\u{672c}\u{5730}", "\u{9690}\u{79c1}"]
+        for marker in ambiguous {
+            XCTAssertNil(BearyImportProtection.csv(columns: ["date", marker],
+                                                     row: ["2026-01-01", "1"]), marker)
+            XCTAssertNil(BearyImportProtection.json([marker: true]), marker)
+            XCTAssertNil(BearyImportProtection.json(["metadata": [marker: false]]), marker)
+            XCTAssertFalse(BearyImportProtection.wrapperAllowsRows([
+                "entries": [["date": "2026-01-01", "text": "fixture"]], marker: false]), marker)
+        }
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback(#"{"isEncrypted":false,"text":"fixture"}"#))
+        XCTAssertEqual(BearyImportProtection.json(["island": "fixture", "notes": "ordinary", "color": "blue"]),
+                       BearyImportProtection())
+        XCTAssertEqual(BearyImportProtection.json(["isFaceLocked": true, "isArchived": false]),
+                       BearyImportProtection(faceLocked: true))
+    }
+
+    func testUnknownSecurityPrefixesAndNestedSharingStayClosed() {
+        for marker in ["lock_enabled", "isLockedEntry", "requiresFaceID", "security_settings",
+                       "authentication_required", "requiresPasscode"] {
+            XCTAssertNil(BearyImportProtection.csv(columns: ["unmapped-date", marker], row: ["2026-01-01", "true"]))
+            XCTAssertNil(BearyImportProtection.json([marker: true]))
+        }
+        XCTAssertNil(BearyImportProtection.json(["metadata": ["visibility": "private"]]))
+        XCTAssertNil(BearyImportProtection.json(["metadata": ["quote": ["visibility": "private"]]]))
+        XCTAssertFalse(BearyImportProtection.wrapperAllowsRows(["entries": [["text": "fixture"]], "quote": ["visibility": "private"]]))
+        XCTAssertEqual(BearyImportProtection.json(["quote": ["visibility": "private"], "location": "fixture", "island": "fixture"]), BearyImportProtection())
+        XCTAssertEqual(BearyImportProtection.json(["visibility": "private"]), BearyImportProtection())
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback("2026-01-01: malformed"))
+        XCTAssertFalse(BearyImportProtection.jsonLineAllowsTextFallback("faceLocked: true"))
+        XCTAssertEqual(BearyImportProtection.rejectedJSONLineCount("2026-01-01: malformed\n{\"text\":\"fixture\"}\n"), 1)
+    }
+
+    func testUnknownFieldMappingDoesNotSendProtectedStructuralSamples() {
+        let columns = ["unmapped-date", "unmapped-body", "faceLocked"]
+        let ordinary = ["2026-01-01", "1234", "false"]
+        let protected = ["2026-01-02", "9876", "true"]
+        XCTAssertTrue(BearyImportProtection.allowsCloudAnalysis(columns: columns, rows: [ordinary]))
+        XCTAssertFalse(BearyImportProtection.allowsCloudAnalysis(columns: columns, rows: [ordinary, protected]))
+        XCTAssertFalse(BearyImportProtection.allowsCloudAnalysis(columns: ["unmapped-date", "security_settings"], rows: [["2026-01-01", "unknown"]]))
+        XCTAssertFalse(BearyImportProtection.allowsCloudAnalysis(items: [["unmapped-date": "2026-01-01", "unmapped-body": 9876, "archived": true]]))
+        XCTAssertFalse(BearyImportProtection.allowsCloudAnalysis(items: [["unmapped-body": "fixture", "metadata": ["visibility": "private"]]]))
+        XCTAssertEqual(BearyImportProtection.csv(columns: columns, row: protected), BearyImportProtection(faceLocked: true))
+    }
+
+    func testUnknownOrContradictoryProtectionCannotBecomeOrdinaryEntry() {
+        let cases: [[String: Any]] = [
+            ["face_locked": true, "faceLocked": false],
+            ["device_only": 2],
+            ["archived": NSNull()],
+            ["archived_at": "2026-01-01"],
+            ["archived": false, "archived_at": "2026-01-01"],
+            ["lockStatus": "unknown"],
+            ["localOnly": true],
+            ["visibility": "encrypted"],
+            ["metadata": ["privacy": "unknown"]],
+            ["attachments": [["passwordProtected": true]]],
+        ]
+        for item in cases {
+            XCTAssertNil(BearyImportProtection.json(item))
+        }
+        XCTAssertNil(BearyImportProtection.csv(columns: ["face_locked", "faceLocked"],
+                                               row: ["true", "false"]))
+        XCTAssertNil(BearyImportProtection.csv(columns: ["date", "device_only"],
+                                               row: ["2026-01-01"]))
+        XCTAssertNil(BearyImportProtection.csv(columns: ["archived"], row: ["maybe"]))
+        XCTAssertEqual(BearyImportProtection.json(["quote": ["visibility": "private"]]),
+                       BearyImportProtection())
+    }
 }

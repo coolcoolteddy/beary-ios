@@ -42,6 +42,186 @@ final class BearyBackupPackageTests: XCTestCase {
             files: files)
     }
 
+    func testExportStagingCleanupNeverDeletesSamePrefixOriginals() throws {
+        let originalVoice = writeFile("originals/backup-video-test.m4a", "original voice")
+        let originalDraft = writeFile("drafts/backup-video-draft.m4a", "original draft")
+        let staged = writeFile("export-staging/backup-video-test.m4a", "owned download")
+        let late = writeFile("export-staging/backup-video-late", "late download")
+        let directory = staged.deletingLastPathComponent()
+        BearyBackupPackage.discardLateExportVideo(at: originalVoice, within: directory)
+        BearyBackupPackage.discardLateExportVideo(at: late, within: directory)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: late.path))
+        BearyBackupPackage.cleanupExportStagingDirectory(at: directory)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
+        XCTAssertEqual(try Data(contentsOf: originalVoice), Data("original voice".utf8))
+        XCTAssertEqual(try Data(contentsOf: originalDraft), Data("original draft".utf8))
+    }
+
+    private final class MediaOwner {}
+
+    func testMediaReceiptDeliversExactlyOneResultAndReleasesOwner() {
+        var owner: MediaOwner? = MediaOwner()
+        weak var weakOwner = owner
+        var values: [String?] = []
+        let receipt = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 60) { [heldOwner = owner!] value in
+            withExtendedLifetime(heldOwner) { values.append(value) }
+        }
+        owner = nil
+        XCTAssertNotNil(weakOwner)
+        XCTAssertEqual(receipt.resolve("source"), .accepted)
+        XCTAssertEqual(receipt.resolve("source"), .lateAfterValue)
+        XCTAssertEqual(receipt.resolve(nil), .lateAfterValue)
+        XCTAssertEqual(values, ["source"])
+        XCTAssertNil(weakOwner)
+    }
+
+    func testMediaReceiptFailureRejectsLateValue() {
+        var results: [String?] = []
+        let receipt = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 60) { results.append($0) }
+        XCTAssertEqual(receipt.resolve(nil), .accepted)
+        XCTAssertEqual(receipt.resolve("late"), .lateAfterMissing)
+        XCTAssertEqual(results, [nil])
+    }
+
+    func testMediaReceiptTimeoutUnblocksGroupEvenIfProviderDropsCallback() {
+        let done = expectation(description: "timed out media group completes")
+        let group = DispatchGroup()
+        group.enter()
+        let queue = DispatchQueue(label: "backup-tests.media.timeout")
+        let gate = DispatchSemaphore(value: 0)
+        queue.async { gate.wait() }
+        var owner: MediaOwner? = MediaOwner()
+        weak var weakOwner = owner
+        // No provider retains this callback or receipt after initiation.
+        _ = BearyBackupPackage.MediaFetchCompletion<String>(timeout: 0.01) { value in
+            XCTAssertNil(value)
+            group.leave()
+        }
+        // Mirror the production terminal group owning the temporary builder.
+        group.notify(queue: queue) { [heldOwner = owner!] in
+            withExtendedLifetime(heldOwner) { done.fulfill() }
+        }
+        owner = nil
+        XCTAssertNotNil(weakOwner)
+        gate.signal()
+        wait(for: [done], timeout: 2)
+        queue.sync {}
+        XCTAssertNil(weakOwner)
+    }
+
+    func testVoiceExportStagesOnlyExactCurrentReference() throws {
+        let stale = writeFile("old.m4a", "old")
+        let cached = writeFile("hash", "current")
+        let expected = BearyBackupPackage.sha256(data: Data("current".utf8))
+        let dest = tempDir.appendingPathComponent("staged.m4a")
+        XCTAssertNil(BearyBackupPackage.verifiedExportMediaSize(at: stale, expectedHash: expected))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: stale, destination: dest, expectedHash: expected))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(
+            source: cached, destination: dest, expectedHash: expected))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("current".utf8))
+        XCTAssertEqual(try Data(contentsOf: stale), Data("old".utf8))
+        XCTAssertEqual(try Data(contentsOf: cached), Data("current".utf8))
+    }
+
+    func testVoiceExportMissingAndLegacyWithoutHash() throws {
+        let missing = tempDir.appendingPathComponent("missing")
+        let empty = writeFile("empty", "")
+        let legacy = writeFile("legacy.wav", "legacy")
+        let dest = tempDir.appendingPathComponent("staged.wav")
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: missing, destination: dest, expectedHash: nil))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: empty, destination: dest, expectedHash: nil))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertTrue(BearyBackupPackage.stageExportMedia(
+            source: legacy, destination: dest, expectedHash: nil))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("legacy".utf8))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: empty, destination: dest, expectedHash: nil))
+        XCTAssertEqual(try Data(contentsOf: dest), Data("legacy".utf8))
+    }
+
+    func testRemovedVoiceMetadataDoesNotAuthorizeOrphan() {
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: nil))
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: "", duration: 0, declaredExtension: nil))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: 2, declaredExtension: nil))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "m4a"))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: "declared", duration: nil, declaredExtension: nil))
+    }
+
+    func testLegacyStagingRejectsChangedOrPartialBytes() throws {
+        let source = writeFile("legacy-race.wav", "original")
+        let dest = tempDir.appendingPathComponent("staged-race.wav")
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: source, destination: dest, expectedHash: nil,
+            copy: { _, target in try Data("changed!".utf8).write(to: target) }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertFalse(BearyBackupPackage.stageExportMedia(
+            source: source, destination: dest, expectedHash: nil,
+            copy: { _, target in
+                try Data("part".utf8).write(to: target)
+                throw CocoaError(.fileWriteUnknown)
+            }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        XCTAssertEqual(try Data(contentsOf: source), Data("original".utf8))
+    }
+
+    func testLegacyVoiceExactDeclaredExtensionAndUnambiguousFallback() {
+        let m4a = writeFile("entry.m4a", "old")
+        let wav = writeFile("entry.wav", "declared")
+        _ = writeFile("entry.extra.wav", "not exact identity")
+        _ = writeFile("entry.txt", "unsupported")
+        let supported: Set<String> = ["m4a", "wav"]
+        let found = BearyBackupPackage.exactVoiceCandidates(
+            directory: tempDir, stem: "entry", supported: supported)
+        XCTAssertEqual(Set(found), Set([m4a, wav]))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: found, declaredExtension: "WAV", supported: supported), wav)
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: found, declaredExtension: nil, supported: supported))
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [m4a], declaredExtension: "wav", supported: supported))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: nil, supported: supported), wav)
+    }
+
+    func testUnsupportedDeclaredVoiceExtensionNeverGuessesExistingAudio() {
+        let wav = writeFile("unsupported-voice.wav", "old recording")
+        let supported: Set<String> = ["m4a", "wav"]
+        XCTAssertNil(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: "unsupported", supported: supported))
+        XCTAssertEqual(BearyBackupPackage.exactLegacyVoiceCandidate(
+            candidates: [wav], declaredExtension: "  ", supported: supported), wav)
+    }
+
+    func testUnsupportedVoiceExtensionStillCountsDeclaredAttachment() {
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "unsupported"))
+        XCTAssertTrue(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: 9, declaredExtension: "unsupported"))
+        XCTAssertFalse(BearyBackupPackage.expectsExportVoice(
+            key: nil, duration: nil, declaredExtension: "  "))
+    }
+
+    func testLegacyVoiceReadDoesNotCreateDirectoryOrAcceptDottedPrefix() {
+        let absent = tempDir.appendingPathComponent("absent", isDirectory: true)
+        XCTAssertTrue(BearyBackupPackage.exactVoiceCandidates(
+            directory: absent, stem: "entry", supported: ["wav"]).isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: absent.path))
+        _ = writeFile("entry.extra.wav", "not exact")
+        _ = writeFile("entry.wav", "")
+        XCTAssertTrue(BearyBackupPackage.exactVoiceCandidates(
+            directory: tempDir, stem: "entry", supported: ["wav"]).isEmpty)
+    }
+
     func testManifestRoundTrip() {
         let original = manifest(files: [
             BearyBackupPackage.FileRecord(path: "data.json", bytes: 3, sha256: "abc"),
@@ -142,6 +322,114 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertTrue(data.starts(with: [0x50, 0x4B, 0x03, 0x04]))
         XCTAssertNotNil(data.range(of: Data("manifest.json".utf8)))
         XCTAssertNotNil(data.range(of: Data("media-bytes".utf8)))
+    }
+
+    func testClassicZipTotalLengthMayExceedUInt32SectionLimits() {
+        let maximum = UInt64(UInt32.max)
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: 0, centralBytes: 0), 22)
+        // Each classic field fits even though the full archive does not fit a
+        // single UInt32. No multi-gigabyte fixture is needed.
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum, centralBytes: 1), maximum + 23)
+        XCTAssertEqual(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum, centralBytes: maximum), maximum * 2 + 22)
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: maximum + 1, centralBytes: 0))
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: 0, centralBytes: maximum + 1))
+        XCTAssertNil(BearyBackupPackage.classicStoredZipArchiveBytes(localBytes: UInt64.max, centralBytes: UInt64.max))
+    }
+
+    func testZipOutputWriteSyncAndCloseFailuresNeverPublishOrChangeSource() throws {
+        let source = writeFile("zip-source", "synthetic original")
+        let original = try Data(contentsOf: source)
+        let destination = tempDir.appendingPathComponent("failed.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("media/one", .file(source))]
+        let faults: [BearyBackupPackage.ZipIO] = [
+            .init(write: { _, _ in throw CocoaError(.fileWriteOutOfSpace) }),
+            .init(syncOutput: { _ in throw CocoaError(.fileWriteOutOfSpace) }),
+            .init(closeOutput: { handle in try handle.close(); throw CocoaError(.fileWriteUnknown) }),
+            .init(write: { _, _ in }),
+        ]
+        for io in faults {
+            XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: io))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+            XCTAssertEqual(try Data(contentsOf: source), original)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+        }
+    }
+
+    func testZipRejectsSameLengthCorruptOutputAndFailedReadbackClose() throws {
+        let destination = tempDir.appendingPathComponent("wrong.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("synthetic", .data(Data([1, 2, 3])))]
+        var didCorrupt = false
+        let wrong = BearyBackupPackage.ZipIO(write: { handle, bytes in
+            var output = bytes
+            if !didCorrupt, !output.isEmpty {
+                output[output.startIndex] ^= 1
+                didCorrupt = true
+            }
+            try handle.write(contentsOf: output)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: wrong))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        let close = BearyBackupPackage.ZipIO(closeInput: { handle in
+            try handle.close()
+            throw CocoaError(.fileReadUnknown)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: close))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: tempDir.path).isEmpty)
+    }
+
+    func testZipSourceReadFailureOrSameLengthChangeCannotReportSuccess() throws {
+        let source = writeFile("zip-source", "original")
+        let destination = tempDir.appendingPathComponent("changed.zip")
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("media/one", .file(source))]
+        let original = try Data(contentsOf: source)
+        let readError = BearyBackupPackage.ZipIO(read: { _, _ in throw CocoaError(.fileReadNoPermission) })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: readError))
+        let shortRead = BearyBackupPackage.ZipIO(read: { _, _ in nil })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: shortRead))
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        let changed = Data("modified".utf8)
+        XCTAssertEqual(changed.count, original.count)
+        var inputsClosed = 0
+        let mutation = BearyBackupPackage.ZipIO(closeInput: { handle in
+            try handle.close()
+            inputsClosed += 1
+            if inputsClosed == 1 { try changed.writeAtomically(to: source) }
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: destination, io: mutation))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+        XCTAssertEqual(try Data(contentsOf: source), changed)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: tempDir.path), [source.lastPathComponent])
+    }
+
+    func testZipOutputCannotOverwriteExistingFileOrSymlink() throws {
+        let existing = writeFile("existing.zip", "old valid export")
+        let before = try Data(contentsOf: existing)
+        let files: [(name: String, source: BearyBackupPackage.ZipSource)] = [("synthetic", .data(Data([1, 2])))]
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: existing))
+        XCTAssertEqual(try Data(contentsOf: existing), before)
+        let link = tempDir.appendingPathComponent("linked.zip")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: existing)
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: files, to: link))
+        XCTAssertEqual(try Data(contentsOf: existing), before)
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: link.path)[.type] as? FileAttributeType, .typeSymbolicLink)
+    }
+
+    func testZipLateDestinationRacePreservesBothExistingOutputAndSource() throws {
+        let source = writeFile("zip-source", "synthetic source")
+        let before = try Data(contentsOf: source)
+        let destination = tempDir.appendingPathComponent("raced.zip")
+        let competing = Data("competing valid output".utf8)
+        let io = BearyBackupPackage.ZipIO(closeOutput: { handle in
+            try handle.close()
+            try competing.write(to: destination, options: .withoutOverwriting)
+        })
+        XCTAssertFalse(BearyBackupPackage.writeZip(files: [("media/one", .file(source))],
+            to: destination, io: io))
+        XCTAssertEqual(try Data(contentsOf: destination), competing)
+        XCTAssertEqual(try Data(contentsOf: source), before)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: tempDir.path)),
+                       Set([source.lastPathComponent, destination.lastPathComponent]))
     }
 
     /// 包级往返（专家14 S-14-01）：data.json（含上锁/置顶/转录

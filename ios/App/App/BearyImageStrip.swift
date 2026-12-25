@@ -69,6 +69,54 @@ enum BearyImageStrip {
 final class BearyImageStripPinch {
     private var startProgress: CGFloat = 0
     private var joined = false
+    private var activeGesture: ObjectIdentifier?
+    private var priorScrollEnabled = true
+    private var settleAnimator: UIViewPropertyAnimator?
+    private var presentationGeneration = UUID()
+
+    var isTracking: Bool { activeGesture != nil }
+
+    /// Only this strip's animator is cancelled; do not remove unrelated
+    /// image/scroll animations. A blocked presentation owns scrolling policy.
+    private func retirePresentation() {
+        activeGesture = nil
+        presentationGeneration = UUID()
+        stopSettle()
+    }
+
+    func cancelForBlockedPresentation<S: UIView>(slots: [S], stack: UIStackView,
+                                                  normalizeRow: Bool) {
+        let needsSettlement = isTracking || settleAnimator != nil
+        retirePresentation()
+        // Locking during a gesture must not leave a half-joined row on reveal.
+        // A carousel owns its own spacing/corners and must not be changed here.
+        if needsSettlement, normalizeRow {
+            applyCommittedRow(slots: slots, stack: stack)
+        }
+    }
+
+    private func applyCommittedRow<S: UIView>(slots: [S], stack: UIStackView) {
+        UIView.performWithoutAnimation {
+            stack.spacing = joined ? 0 : BearySpace.sm
+            applyCornerRadius(slots, progress: joined ? 1 : 0)
+        }
+    }
+
+    private func normalizeSingle<S: UIView>(slots: [S], stack: UIStackView) {
+        joined = false
+        applyCommittedRow(slots: slots, stack: stack)
+    }
+
+    private func stopSettle() {
+        if let animator = settleAnimator, animator.state == .active {
+            animator.stopAnimation(true)
+        }
+        settleAnimator = nil
+    }
+
+    private func clampProgress(_ value: CGFloat) -> CGFloat {
+        max(0, min(1, value))
+    }
 
     func install(target: Any?, action: Selector?, delegate: UIGestureRecognizerDelegate?, on scrollView: UIScrollView) {
         let pinch = UIPinchGestureRecognizer(target: target, action: action)
@@ -84,56 +132,91 @@ final class BearyImageStripPinch {
     }
 
     func handle<S: UIView>(_ gesture: UIPinchGestureRecognizer, slots: [S], stack: UIStackView, scrollView: UIScrollView, visibleCount: Int, settleDuration: TimeInterval) {
-        // 单图时无间距可收，不接管手势（也不禁滚动）。
-        guard visibleCount >= 2 else { return }
+        let identity = ObjectIdentifier(gesture)
         switch gesture.state {
         case .began:
-            // 以当前实际间距起算，防上一轮贴合动画中途被新一轮捏合打断时跳变。
-            startProgress = max(0, min(1, 1 - stack.spacing / 8))
+            // 单图不接管手势。新一轮从实际呈现的圆角计算同一进度；
+            // layout animation 已把 model spacing 写到终值，不能拿它冒充中间值。
+            guard visibleCount >= 2, activeGesture == nil else { return }
+            let renderedRadius = settleAnimator?.state == .active
+                ? slots.first(where: { !$0.isHidden })?.layer.presentation()?.cornerRadius
+                : nil
+            startProgress = renderedRadius.map { clampProgress(1 - $0 / 12) }
+                ?? clampProgress(1 - stack.spacing / BearySpace.sm)
+            stopSettle()
+            presentationGeneration = UUID()
+            priorScrollEnabled = scrollView.isScrollEnabled
+            activeGesture = identity
+            let generation = presentationGeneration
+            UIView.performWithoutAnimation {
+                stack.spacing = BearySpace.sm - BearySpace.sm * startProgress
+                applyCornerRadius(slots, progress: startProgress)
+                scrollView.layoutIfNeeded()
+            }
+            guard activeGesture == identity, presentationGeneration == generation else { return }
             scrollView.isScrollEnabled = false
         case .changed:
-            // scale < 1 为捏合（progress 增大、间距收小），scale > 1 为张开（反向）；
-            // 从贴合态起手张开同样走这条式子，不会出现“贴合后张开无效”。
-            let progress = max(0, min(1, startProgress + (1 - gesture.scale)))
+            guard activeGesture == identity else { return }
+            guard visibleCount >= 2 else {
+                activeGesture = nil
+                scrollView.isScrollEnabled = priorScrollEnabled
+                normalizeSingle(slots: slots, stack: stack)
+                return
+            }
+            // scale < 1 为捏合，scale > 1 为张开。跟手不逐帧强制布局。
+            let progress = clampProgress(startProgress + (1 - gesture.scale))
             stack.spacing = BearySpace.sm - BearySpace.sm * progress
             applyCornerRadius(slots, progress: progress)
-            // 跟手过程只改值 + setNeedsLayout，不逐帧强制 layout；
-            // 下一 runloop 布局即下一帧见效，跟手感不变；松手后的落点动画
-            // （.ended 的 UIView.animate 内）仍用 layoutIfNeeded 做结算。
             scrollView.setNeedsLayout()
         case .ended, .cancelled, .failed:
-            scrollView.isScrollEnabled = true
-            let progress = max(0, min(1, startProgress + (1 - gesture.scale)))
+            // reset/reuse、被锁、未开始的失败手势都没有权限结算新卡片。
+            guard activeGesture == identity else { return }
+            activeGesture = nil
+            scrollView.isScrollEnabled = priorScrollEnabled
+            guard visibleCount >= 2 else {
+                normalizeSingle(slots: slots, stack: stack)
+                return
+            }
+            let progress = clampProgress(startProgress + (1 - gesture.scale))
             let wasJoined = joined
-            joined = progress >= 0.5
-            // 拼合/张开落点到位时各轻震一次：只在 .ended 且落点状态真的变化时震，
-            // 跟手过程、取消/失败、原地未变都不震；震动走 BearyHaptics 口径，
-            // 不拿减动效门控（两者不是一回事，见 BearyHaptics 头注释）。
+            if gesture.state == .ended { joined = progress >= 0.5 }
             if gesture.state == .ended && wasJoined != joined {
                 BearyHaptics.press()
             }
-            // 落点先快后慢（Li 2026-12-13）；减动效直接落终值。
-            if UIAccessibility.isReduceMotionEnabled {
-                stack.spacing = joined ? 0 : BearySpace.sm
-                applyCornerRadius(slots, progress: joined ? 1 : 0)
+            stopSettle()
+            let target: CGFloat = joined ? 1 : 0
+            let generation = presentationGeneration
+            let settle = { [weak self] in
+                guard let self, self.presentationGeneration == generation else { return }
+                stack.spacing = BearySpace.sm - BearySpace.sm * target
+                self.applyCornerRadius(slots, progress: target)
                 scrollView.layoutIfNeeded()
+            }
+            // 保持定版落点、时长与 easeOut；减动效直接落终值。
+            if UIAccessibility.isReduceMotionEnabled || settleDuration <= 0 {
+                UIView.performWithoutAnimation(settle)
             } else {
-                UIView.animate(withDuration: settleDuration, delay: 0, options: [.curveEaseOut], animations: {
-                    stack.spacing = self.joined ? 0 : BearySpace.sm
-                    self.applyCornerRadius(slots, progress: self.joined ? 1 : 0)
-                    scrollView.layoutIfNeeded()
-                })
+                // Block captures only stable target and current strip views,
+                // not mutable joined state. Retire this animator on reset.
+                let animator = UIViewPropertyAnimator(duration: settleDuration, curve: .easeOut, animations: settle)
+                settleAnimator = animator
+                animator.addCompletion { [weak self, weak animator] _ in
+                    guard let self, let animator, self.settleAnimator === animator else { return }
+                    self.settleAnimator = nil
+                }
+                animator.startAnimation()
             }
         default:
             break
         }
     }
 
-    func reset<S: UIView>(slots: [S], stack: UIStackView, scrollView: UIScrollView) {
-        joined = false
-        stack.spacing = BearySpace.sm
-        applyCornerRadius(slots, progress: 0)
-        scrollView.isScrollEnabled = true
+    func reset<S: UIView>(slots: [S], stack: UIStackView, scrollView: UIScrollView,
+                          scrollEnabled: Bool = true) {
+        retirePresentation()
+        startProgress = 0
+        normalizeSingle(slots: slots, stack: stack)
+        scrollView.isScrollEnabled = scrollEnabled
     }
 }
 
@@ -279,6 +362,28 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     private var lastPageWidth: CGFloat = 0
     private var applyPageWidth: ((CGFloat) -> Void)?
     private var reduceMotionPan: UIPanGestureRecognizer?
+    private var interactionBlocked = false
+    private var reduceMotionPanActive = false
+
+    /// Current presentation owner supplies lock state independently of
+    /// layout. Refreshing motion/accessibility cannot reopen a blocked strip.
+    func setInteractionBlocked(_ blocked: Bool) {
+        let changed = interactionBlocked != blocked
+        interactionBlocked = blocked
+        if blocked { reduceMotionPanActive = false }
+        refreshMotionMode()
+        if changed, blocked, let scrollView, isActive, scrollView.bounds.width > 0 {
+            // Stop any in-flight paging at the current page behind the lock.
+            scrollView.setContentOffset(CGPoint(x: scrollView.bounds.width * CGFloat(currentPage), y: 0), animated: false)
+        }
+    }
+
+    /// Rendering/reuse retires a discrete pan even if the next row uses
+    /// the same scroll view and page count. Only the current mode may reopen.
+    func cancelInteractionForReset() {
+        reduceMotionPanActive = false
+        if reduceMotionPan?.isEnabled == true { reduceMotionPan?.isEnabled = false }
+    }
 
     /// 开启轮播：条改整页滚动、圆点显；同条同页数时保持当前页，其余置 0。
     /// initialPage 非空时以它定页（时间线当前页传进详情，共享转场源／目标
@@ -312,7 +417,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     /// 外部定页（详情当前页同步回时间线卡）：页码、圆点、偏移同帧落位；
     /// 条宽未落位时只记页码，syncLayout 宽落位后按页定偏移。
     func setPage(_ page: Int) {
-        guard isActive, pageCount > 0 else { return }
+        guard isActive, !interactionBlocked, pageCount > 0 else { return }
         currentPage = max(0, min(pageCount - 1, page))
         dotsView?.configure(count: pageCount, current: currentPage)
         if let scrollView = scrollView, scrollView.bounds.width > 0 {
@@ -327,7 +432,8 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
         currentPage = 0
         lastPageWidth = 0
         scrollView.isPagingEnabled = false
-        scrollView.isScrollEnabled = true
+        reduceMotionPanActive = false
+        scrollView.isScrollEnabled = !interactionBlocked
         reduceMotionPan?.isEnabled = false
         dotsView?.isHidden = true
         self.scrollView = nil
@@ -350,7 +456,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
 
     /// 滚动回调：按偏移更新当前页与圆点（调用方须把图片条的 delegate 指过来）。
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        guard isActive, scrollView === self.scrollView, scrollView.bounds.width > 0 else { return }
+        guard isActive, !interactionBlocked, scrollView === self.scrollView, scrollView.bounds.width > 0 else { return }
         let page = max(0, min(pageCount - 1, Int(round(scrollView.contentOffset.x / scrollView.bounds.width))))
         guard page != currentPage else { return }
         currentPage = page
@@ -360,8 +466,11 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     private func refreshMotionMode() {
         guard let scrollView = scrollView else { return }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        scrollView.isScrollEnabled = !reduceMotion
-        reduceMotionPan?.isEnabled = reduceMotion
+        let allowsPan = isActive && !interactionBlocked && reduceMotion
+        let allowsScroll = isActive && !interactionBlocked && !reduceMotion
+        if !allowsPan { reduceMotionPanActive = false }
+        if scrollView.isScrollEnabled != allowsScroll { scrollView.isScrollEnabled = allowsScroll }
+        if reduceMotionPan?.isEnabled != allowsPan { reduceMotionPan?.isEnabled = allowsPan }
     }
 
     private func installReduceMotionPan(on scrollView: UIScrollView) {
@@ -375,17 +484,25 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func reduceMotionPanChanged(_ pan: UIPanGestureRecognizer) {
-        guard isActive, let scrollView = scrollView, scrollView.bounds.width > 0 else { return }
+        guard isActive, !interactionBlocked, UIAccessibility.isReduceMotionEnabled,
+              pan === reduceMotionPan, let scrollView = scrollView, scrollView.bounds.width > 0 else { return }
         switch pan.state {
         case .began:
+            reduceMotionPanActive = true
             panStartPage = currentPage
-        case .ended, .cancelled:
+        case .ended:
+            guard reduceMotionPanActive else { return }
+            reduceMotionPanActive = false
             let width = scrollView.bounds.width
             let delta = pan.translation(in: scrollView).x
             var target = panStartPage
             if delta <= -width / 2, panStartPage < pageCount - 1 { target = panStartPage + 1 }
             else if delta >= width / 2, panStartPage > 0 { target = panStartPage - 1 }
             goToPage(target, in: scrollView)
+        case .cancelled, .failed:
+            guard reduceMotionPanActive else { return }
+            reduceMotionPanActive = false
+            goToPage(panStartPage, in: scrollView)
         default:
             break
         }
@@ -399,6 +516,7 @@ final class BearyImageCarousel: NSObject, UIGestureRecognizerDelegate {
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === reduceMotionPan, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        guard isActive, !interactionBlocked, UIAccessibility.isReduceMotionEnabled else { return false }
         let velocity = pan.velocity(in: pan.view)
         return abs(velocity.x) > abs(velocity.y)
     }

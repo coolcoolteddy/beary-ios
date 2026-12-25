@@ -48,40 +48,140 @@ enum BearySongStore {
 /// 不写「试听」字样（Li 2026-12-23 定），播/停只换图标。
 final class BearySongPlayer {
     static let shared = BearySongPlayer()
+    static let changedName = Notification.Name("bearySongPlaybackChanged")
     private var player: AVPlayer?
-    private(set) var playingId: String?
-    var onChange: (() -> Void)?
+    private var state = BearySongPlaybackState()
+    private var terminalObservers: [NSObjectProtocol] = []
+    private var itemStatusObservation: NSKeyValueObservation?
+    private var playerStatusObservation: NSKeyValueObservation?
+
+    func action(for song: BearySong) -> BearySongPlaybackState.Action {
+        state.action(for: song)
+    }
 
     func toggle(_ song: BearySong) {
-        if playingId == song.id {
-            stop()
+        switch action(for: song) {
+        case .pause:
+            if let active = state.active { finish(active) }
             return
-        }
-        guard let raw = song.previewURL, let url = URL(string: raw) else {
+        case .openExternal:
             if let raw = song.appleMusicURL, let url = URL(string: raw) {
                 UIApplication.shared.open(url)
             }
             return
+        case .unavailable:
+            return
+        case .play:
+            break
         }
+        guard let raw = song.previewURL, let url = URL(string: raw) else { return }
+        releasePlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
-        player = AVPlayer(url: url)
-        playingId = song.id
-        NotificationCenter.default.addObserver(self, selector: #selector(didEnd),
-                                               name: .AVPlayerItemDidPlayToEndTime,
-                                               object: player?.currentItem)
-        player?.play()
-        onChange?()
+        let item = AVPlayerItem(url: url)
+        let request = state.begin(songID: song.id)
+        let nextPlayer = AVPlayer(playerItem: item)
+        player = nextPlayer
+        let center = NotificationCenter.default
+        for name in [Notification.Name.AVPlayerItemDidPlayToEndTime, .AVPlayerItemFailedToPlayToEndTime] {
+            terminalObservers.append(center.addObserver(forName: name, object: item, queue: .main) { [weak self] _ in
+                self?.finish(request)
+            })
+        }
+        itemStatusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            DispatchQueue.main.async { self?.finish(request) }
+        }
+        playerStatusObservation = nextPlayer.observe(\.status, options: [.initial, .new]) { [weak self] player, _ in
+            guard player.status == .failed else { return }
+            DispatchQueue.main.async { self?.finish(request) }
+        }
+        nextPlayer.play()
+        publishChange()
     }
 
-    func stop() {
+    private func finish(_ request: BearySongPlaybackState.Request) {
+        guard state.finish(request) else { return }
+        releasePlayer()
+        publishChange()
+    }
+
+    private func releasePlayer() {
+        itemStatusObservation?.invalidate()
+        itemStatusObservation = nil
+        playerStatusObservation?.invalidate()
+        playerStatusObservation = nil
+        for observer in terminalObservers { NotificationCenter.default.removeObserver(observer) }
+        terminalObservers.removeAll()
         player?.pause()
         player = nil
-        playingId = nil
-        onChange?()
     }
 
-    @objc private func didEnd() { stop() }
+    private func publishChange() {
+        // Multicast: neither a search sheet nor a reusable diary row owns the player's callback.
+        BearyBroadcast.post(name: Self.changedName)
+    }
+}
+
+/// Shared action semantics for the existing picker badge and diary artwork button.
+/// The diary keeps its approved artwork; only the existing picker pause/play icon changes.
+final class BearySongPlaybackButton: UIButton {
+    private(set) var boundSong: BearySong?
+    private(set) var boundEntryID: String?
+    private var showsTransportIcon = false
+
+    func bind(song: BearySong?, entryID: String? = nil, showsTransportIcon: Bool) {
+        boundSong = song
+        boundEntryID = entryID
+        self.showsTransportIcon = showsTransportIcon
+        updatePlaybackObservation()
+        refreshPlaybackAction()
+    }
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updatePlaybackObservation()
+        if window != nil { refreshPlaybackAction() }
+    }
+
+    private func updatePlaybackObservation() {
+        let center = NotificationCenter.default
+        center.removeObserver(self, name: BearySongPlayer.changedName, object: nil)
+        if window != nil, boundSong != nil {
+            center.addObserver(self, selector: #selector(playbackDidChange(_:)),
+                               name: BearySongPlayer.changedName, object: nil)
+        }
+    }
+
+    @objc private func playbackDidChange(_ notification: Notification) {
+        guard window != nil else { return }
+        refreshPlaybackAction()
+    }
+
+    private func refreshPlaybackAction() {
+        guard let song = boundSong else {
+            accessibilityLabel = nil
+            isEnabled = false
+            if showsTransportIcon { setImage(nil, for: .normal) }
+            return
+        }
+        let action = BearySongPlayer.shared.action(for: song)
+        let name: String
+        switch action {
+        case .play: name = NSLocalizedString("composer.voice.play", comment: "")
+        case .pause: name = NSLocalizedString("composer.voice.pause", comment: "")
+        case .openExternal: name = NSLocalizedString("song.open_apple_music", comment: "")
+        case .unavailable: name = NSLocalizedString("song.playback_unavailable", comment: "")
+        }
+        let title = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+        accessibilityLabel = String(format: NSLocalizedString("song.playback_action_format", comment: ""), name, title)
+        isEnabled = action != .unavailable
+        if showsTransportIcon {
+            setImage(BearyIconImages.image(named: action == .pause ? "icon_pause" : "icon_play", pointSize: 12), for: .normal)
+        }
+    }
 }
 
 extension UIImageView {
@@ -102,7 +202,7 @@ final class BearySongCell: UITableViewCell {
     let artworkView = UIImageView()
     let titleLabel = UILabel()
     let artistLabel = UILabel()
-    let playButton = UIButton(type: .system)
+    let playButton = BearySongPlaybackButton(type: .system)
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -147,6 +247,11 @@ final class BearySongCell: UITableViewCell {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        playButton.bind(song: nil, showsTransportIcon: true)
+    }
 }
 
 /// 选歌页：搜歌列表（封面＋歌名＋播放钮，点播、点行选歌）＋
@@ -426,17 +531,17 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         cell.titleLabel.text = song.title
         cell.artistLabel.text = song.artist
         cell.artworkView.bearyLoadSongArtwork(song.artworkURL)
-        let playing = BearySongPlayer.shared.playingId == song.id
-        cell.playButton.setImage(BearyIconImages.image(named: playing ? "icon_pause" : "icon_play", pointSize: 12), for: .normal)
+        cell.playButton.bind(song: song, showsTransportIcon: true)
         cell.playButton.tag = indexPath.row
         cell.playButton.removeTarget(nil, action: nil, for: .allEvents)
         cell.playButton.addTarget(self, action: #selector(playTapped(_:)), for: .touchUpInside)
         return cell
     }
 
-    @objc private func playTapped(_ sender: UIButton) {
-        guard songs.indices.contains(sender.tag) else { return }
-        BearySongPlayer.shared.toggle(songs[sender.tag])
+    @objc private func playTapped(_ sender: BearySongPlaybackButton) {
+        guard sender.window != nil, songs.indices.contains(sender.tag), let song = sender.boundSong,
+              songs[sender.tag] == song else { return }
+        BearySongPlayer.shared.toggle(song)
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -516,8 +621,11 @@ extension BearyComposerViewController {
 }
 
 extension BearyTimelineCell {
-    @objc func songTapped() {
-        guard let song = BearySongStore.song(entryId: displayedEntryId) else { return }
+    @objc func songTapped(_ sender: BearySongPlaybackButton) {
+        guard sender.window != nil, sender.isDescendant(of: self),
+              let entryID = displayedEntryId, entryID == sender.boundEntryID,
+              !isLockFoamActive, let song = sender.boundSong,
+              BearySongStore.song(entryId: entryID) == song else { return }
         BearySongPlayer.shared.toggle(song)
     }
 }

@@ -7,6 +7,7 @@ extension BearyDiaryCardCell {
     // MARK: - configure（首页模式）
 
     func configure(with entry: Entry) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         // 换篇时回应提交器硬复位（旧篇在途回包凭代次丢弃）；同篇重配时只在
         // 空闲时同步确认态，在途意图不动。
@@ -149,6 +150,7 @@ extension BearyDiaryCardCell {
     // MARK: - configure（个人主页模式）
 
     func configure(entry: Entry, isExpanded: Bool, interactionDisabled: Bool) {
+        BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         // 回应提交器：换篇硬复位（旧篇在途回包凭代次丢弃），同篇重配只在空闲时同步确认态。
         let previousEntryId = cellEntryId
@@ -312,7 +314,9 @@ extension BearyDiaryCardCell {
         }
         // 泡沫盖着时图片条不横滑、视频不点播、展开钮不展开
         // （内容在泡沫下动／展开漏轮廓），揭示后恢复。
-        imagesScrollView.isScrollEnabled = !locked
+        if locked { stripPinch.cancelForBlockedPresentation(slots: imageSlots, stack: imagesStack, normalizeRow: !imageCarousel.isActive) }
+        imageCarousel.setInteractionBlocked(locked)
+        if !imageCarousel.isActive { imagesScrollView.isScrollEnabled = !locked && !stripPinch.isTracking }
         videoPlayerView.isUserInteractionEnabled = !locked
         voicePlayerView.isUserInteractionEnabled = !locked
         foldButton.isUserInteractionEnabled = !locked

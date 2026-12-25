@@ -111,23 +111,27 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         // 上三分之一，下拉回弹同拍；不再覆盖层居中贴屏。
         emptyContainer.backgroundColor = BearyColors.bg
         emptyContainer.addSubview(emptyStateView)
+        // 与标签页同走 BearyDesktop 断点：required 内边界是范围而非满宽等式，
+        // 999 全宽只在未限宽时胜出；封面与列表共享一条内容列。
         let colWidth = tableView.widthAnchor.constraint(equalTo: view.widthAnchor)
-        colWidth.priority = .defaultHigh
+        colWidth.priority = UILayoutPriority(999)
         let colCap = tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth)
         colCapConstraint = colCap
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerView.bottomAnchor),
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor),
+            tableView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor),
             tableView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            colCap,
             colWidth,
+            headerView.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
+            headerView.widthAnchor.constraint(equalTo: tableView.widthAnchor),
             emptyStateView.centerXAnchor.constraint(equalTo: emptyContainer.centerXAnchor),
             BearyStateView.upperThirdCenterYConstraint(for: emptyStateView, in: emptyContainer),
             emptyStateView.leadingAnchor.constraint(greaterThanOrEqualTo: emptyContainer.leadingAnchor, constant: BearySpace.lg),
             emptyStateView.trailingAnchor.constraint(lessThanOrEqualTo: emptyContainer.trailingAnchor, constant: -BearySpace.lg),
         ])
+        colCap.isActive = BearyDesktop.isWide(view.bounds.width)
         reload()
         installBatchSelect()
     }
@@ -224,8 +228,6 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         coverBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
             headerView.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
-            headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             headerCoverView.topAnchor.constraint(equalTo: headerView.topAnchor, constant: BearySpace.sm),
             headerCoverView.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: BearySpace.lg),
             headerCoverView.widthAnchor.constraint(equalToConstant: BearyDiaryBookEntriesMetrics.coverWidth),

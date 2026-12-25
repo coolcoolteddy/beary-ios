@@ -28,6 +28,87 @@ struct BearyDraftSyncRecord: Codable, Equatable {
     var deleted: Int
 }
 
+/// Same-version media recovery has no authority to replace a draft.
+enum BearyDraftAssetPushPlan: Equatable {
+    case skip
+    case replace
+    case repairAssets([String])
+
+    static func decide(local: BearyDraftSyncRecord, remote: BearyDraftSyncRecord,
+                       localHashes: [String], remoteHashes: [String],
+                       mirrorHashes: [String]) -> Self {
+        guard local.draftId == remote.draftId else { return .skip }
+        if local.updatedAt > remote.updatedAt
+            || (local.updatedAt == remote.updatedAt && local.deleted != 0 && remote.deleted == 0) {
+            return .replace
+        }
+        guard local.updatedAt == remote.updatedAt, local.deleted == 0, remote.deleted == 0 else {
+            return .skip
+        }
+        let missing = Set(localHashes).intersection(remoteHashes).subtracting(mirrorHashes).sorted()
+        return missing.isEmpty ? .skip : .repairAssets(missing)
+    }
+}
+
+/// Build an append-only asset array without depending on archived CKAsset
+/// URLs. Every retained hash must have verified local bytes before sending.
+enum BearyDraftAssetReattachment {
+    static func build(existing: [String], requested: [String], remoteOwned: Set<String>,
+                      verifiedURL: (String) -> URL?) -> [(String, URL)]? {
+        guard Set(existing).count == existing.count,
+              existing.allSatisfy({ remoteOwned.contains($0) }) else { return nil }
+        var result: [(String, URL)] = []
+        for hash in existing {
+            guard let url = verifiedURL(hash) else { return nil }
+            result.append((hash, url))
+        }
+        var seen = Set(existing)
+        for hash in requested where remoteOwned.contains(hash) && seen.insert(hash).inserted {
+            guard let url = verifiedURL(hash) else { continue }
+            result.append((hash, url))
+        }
+        return result.count > existing.count ? result : nil
+    }
+}
+
+/// Identity, rather than equal content or timestamps, owns the provider
+/// lease. The optional mirror baseline may legitimately be absent.
+enum BearyDraftSendOwnership {
+    static func sameIdentity<T: AnyObject>(current: T?, sent: T?) -> Bool {
+        switch (current, sent) {
+        case (.none, .none): return true
+        case (.some(let current), .some(let sent)): return current === sent
+        default: return false
+        }
+    }
+}
+
+/// One SDK engine's serial send lifecycle. If a second will-send arrives
+/// before the first did-send, fail closed for draft leases until both end.
+struct BearyDraftSendCycle {
+    let engineID: ObjectIdentifier
+    let token = UUID()
+    private(set) var depth = 1
+    private(set) var ambiguous = false
+
+    init(engine: AnyObject) { engineID = ObjectIdentifier(engine) }
+
+    func permits(engine: AnyObject, token: UUID) -> Bool {
+        engineID == ObjectIdentifier(engine) && self.token == token && !ambiguous
+    }
+
+    mutating func overlap() {
+        depth += 1
+        ambiguous = true
+    }
+
+    mutating func finish(engine: AnyObject) -> Bool {
+        guard engineID == ObjectIdentifier(engine), depth > 0 else { return false }
+        depth -= 1
+        return depth == 0
+    }
+}
+
 /// 草稿全集交换线形（WebDAV drafts.json 与 LAN opSyncDrafts 共用）。
 struct BearyDraftSyncList: Codable {
     var drafts: [BearyDraftSyncRecord]
@@ -108,7 +189,7 @@ struct BearyDraftSyncPayload: Codable {
     var attachments: [BearyDiaryAttachment]? = nil
     var diaryDate: String? = nil
     /// 媒体字节清单（摆设审计第 4 条）：本草稿引用的全部内容
-    /// 哈希（图/实况/视频/海报/引用图/附件/语音），字节腿按
+    /// 哈希（图/实况/视频/海报/附件/语音），字节腿按
     /// 此清单搬运；老 payload 缺键按 nil 解码（字节腿无清单
     /// 可搬，元数据照常合并，下轮出集补齐）。
     var mediaHashes: [String]? = nil
@@ -228,7 +309,6 @@ final class BearyDraftSync {
         }
         add(draft.video?.serverKey)
         add(draft.video?.posterKey)
-        for key in draft.quoteImages { add(key) }
         for attachment in draft.attachments ?? [] {
             add(attachment.contentHash)
         }
@@ -238,17 +318,77 @@ final class BearyDraftSync {
 
     /// payload JSON 里的媒体清单（iCloud 映射/LAN 协商用；
     /// 解不出回空，不拦元数据腿）。
-    static func mediaHashes(inPayload payload: String) -> [String] {
+    static func mediaHashes(inPayload payload: String, cloudLegacyReferences: Bool = false) -> [String] {
         guard let data = payload.data(using: .utf8),
               let decoded = try? BearyJSON.decoder.decode(
                 BearyDraftSyncPayload.self, from: data) else { return [] }
+        var owned = Set(decoded.images.flatMap { [$0.serverKey, $0.liveVideoKey].compactMap { $0 } })
+        if let key = decoded.video?.serverKey { owned.insert(key) }
+        if let key = decoded.video?.posterKey { owned.insert(key) }
+        if let key = decoded.voiceHash { owned.insert(key) }
+        owned.formUnion((decoded.attachments ?? []).compactMap { $0.contentHash })
+        // CloudKit older payloads may genuinely predate the explicit
+        // directory. Their actual image/video/attachment keys are still
+        // authorities for byte recovery. Do not broaden an explicit empty,
+        // null, or malformed manifest, and do not include quote snapshots.
+        if cloudLegacyReferences, decoded.mediaHashes == nil,
+           let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           object["media_hashes"] == nil, object["mediaHashes"] == nil {
+            if decoded.voice == nil, let voiceHash = decoded.voiceHash {
+                var nonVoice = Set(decoded.images.flatMap { [$0.serverKey, $0.liveVideoKey].compactMap { $0 } })
+                if let key = decoded.video?.serverKey { nonVoice.insert(key) }
+                if let key = decoded.video?.posterKey { nonVoice.insert(key) }
+                nonVoice.formUnion((decoded.attachments ?? []).compactMap { $0.contentHash })
+                if !nonVoice.contains(voiceHash) { owned.remove(voiceHash) }
+            }
+            return owned.filter { BearyCloudKitSync.isContentHash($0) }.sorted()
+        }
         return (decoded.mediaHashes ?? []).filter {
-            BearyCloudKitSync.isContentHash($0)
+            owned.contains($0) && BearyCloudKitSync.isContentHash($0)
         }
     }
 
+    /// Strip legacy reference snapshots before comparing/relaying a peer's
+    /// payload, preserving unknown metadata and user-authored fields.
+    static func referenceOnlyRecord(_ record: BearyDraftSyncRecord) -> BearyDraftSyncRecord {
+        guard record.deleted == 0,
+              let data = record.payload.data(using: .utf8),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return record
+        }
+        var changed = false
+        for key in ["quote_author_name", "quote_author_avatar", "quote_created_at",
+                    "quote_content", "quote_is_public", "quote_visibility",
+                    "quoteAuthorName", "quoteAuthorAvatar", "quoteCreatedAt",
+                    "quoteContent", "quoteIsPublic", "quoteVisibility"] {
+            if object.removeValue(forKey: key) != nil { changed = true }
+        }
+        for key in ["quote_images", "quoteImages"] {
+            if let images = object[key] as? [String], !images.isEmpty {
+                object[key] = [String]()
+                changed = true
+            }
+        }
+        for key in ["media_hashes", "mediaHashes"] {
+            if let hashes = object[key] as? [String] {
+                let owned = mediaHashes(inPayload: record.payload)
+                if hashes != owned {
+                    object[key] = owned
+                    changed = true
+                }
+            }
+        }
+        guard changed,
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
+              let payload = String(data: data, encoding: .utf8) else { return record }
+        var out = record
+        out.payload = payload
+        return out
+    }
+
     /// 草稿 → payload JSON（本机文件名字段不进 payload）。
-    static func payloadJSON(for draft: BearyDraft, voiceHash: String? = nil) -> String? {
+    static func payloadJSON(for source: BearyDraft, voiceHash: String? = nil) -> String? {
+        let draft = source.quoteReferenceOnly
         let payload = BearyDraftSyncPayload(
             images: draft.images.map { item in
                 BearyDraftSyncImage(
@@ -376,7 +516,7 @@ final class BearyDraftSync {
             videoItem.isOriginal = video.isOriginal
             draft.video = videoItem
         }
-        return draft
+        return draft.quoteReferenceOnly
     }
 
     /// 远端赢时的合并：远端全文为准；同 serverKey 的本地图项/视频保留本机文件
@@ -443,7 +583,8 @@ final class BearyDraftSync {
             }
         out.attachments = mergedAttachments.nilIfEmpty
         out.deviceOnly = local.deviceOnly
-        return out
+        out.committedReceipt = remote.clientReq == local.clientReq ? local.committedReceipt : nil
+        return out.quoteReferenceOnly
     }
 
     /// 草稿记录内容键（tie-break 用）：标题／正文／payload 逐字段比。
@@ -451,7 +592,7 @@ final class BearyDraftSync {
     /// 同一版 payload 两次编码键序可不同、远端存的又是另一台设备
     /// 编的——不规范化同版键也不同，会无谓 upsert／forcePush 互推。
     static func tieKey(of record: BearyDraftSyncRecord) -> [String] {
-        [record.title ?? "", record.content, canonicalPayload(record.payload)]
+        [record.title ?? "", record.content, canonicalPayload(referenceOnlyRecord(record).payload)]
     }
 
     /// 本地草稿内容键：payload 现编后同样规范化，与远端记录同口径比。
@@ -544,8 +685,8 @@ final class BearyDraftSync {
     static func mergedSet(local: [BearyDraftSyncRecord],
                           remote: [BearyDraftSyncRecord]) -> [BearyDraftSyncRecord] {
         var byId: [String: BearyDraftSyncRecord] = [:]
-        for record in remote { byId[record.draftId] = record }
-        for record in local {
+        for record in remote.map({ referenceOnlyRecord($0) }) { byId[record.draftId] = record }
+        for record in local.map({ referenceOnlyRecord($0) }) {
             guard let existing = byId[record.draftId] else {
                 byId[record.draftId] = record
                 continue
@@ -706,9 +847,12 @@ final class BearyDraftSync {
     /// 本地全集快照：全部草稿记录 + 待删墓碑（同 id 墓碑替代
     /// 活记录，不双状态进腿）。本地库读不出回 nil，整轮不跑。
     func localSnapshot(accountId: Int) -> [BearyDraftSyncRecord]? {
-        guard case .success(let drafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return nil
-        }
+        return versionedLocalSnapshot(accountId: accountId)?.records
+    }
+
+    private func versionedLocalSnapshot(accountId: Int) -> (records: [BearyDraftSyncRecord], version: UInt64)? {
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
+        let drafts = snapshot.drafts
         let state = loadState(accountId: accountId)
         // 单桶后删除墓碑可能记在本地桶 state（登出时删）或真号
         // state（登录时删），快照两边都带，防远端活记录复活已删草稿。
@@ -730,7 +874,8 @@ final class BearyDraftSync {
                 draftId: draftId, title: nil, content: "", payload: "{}",
                 updatedAt: ms, deleted: 1))
         }
-        return records
+        guard BearyDraftStore.currentCommittedVersion() == snapshot.version else { return nil }
+        return (records, snapshot.version)
     }
 
     /// LAN negotiate（摆设审计第 4 条）：只算合并预览与字节
@@ -770,12 +915,12 @@ final class BearyDraftSync {
     func serveExchange(remote: [BearyDraftSyncRecord], accountId: Int) -> [BearyDraftSyncRecord]? {
         // 与本机同步轮次同队列串行，状态文件/草稿库不并发写。
         queue.sync {
-            guard let local = localSnapshot(accountId: accountId) else { return nil }
+            guard let snapshot = versionedLocalSnapshot(accountId: accountId) else { return nil }
             // D24：交换前钳未来时间戳，水位不被推到未来。
             let remote = remote.map { BearyClockClamp.draftRecord($0) }
-            let merged = Self.mergedSet(local: local, remote: remote)
+            let merged = Self.mergedSet(local: snapshot.records, remote: remote)
                 .map { BearyClockClamp.draftRecord($0) }
-            guard applyExchangeResult(merged, accountId: accountId) else { return nil }
+            guard applyExchangeResult(merged, accountId: accountId, expectedVersion: snapshot.version) else { return nil }
             return merged
         }
     }
@@ -785,12 +930,12 @@ final class BearyDraftSync {
     /// 确认的待删（墓碑在集内、或被更新的活记录取代复活），
     /// 水位推到集内最大毫秒。须在同步队列或 peer 服务队列调。
     @discardableResult
-    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int) -> Bool {
+    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int, expectedVersion: UInt64) -> Bool {
         // D24：落盘前钳未来时间戳（合并算法不动）。
         let records = records.map { BearyClockClamp.draftRecord($0) }
-        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return false
-        }
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId),
+              snapshot.version == expectedVersion else { return false }
+        let localDrafts = snapshot.drafts
         // 墓碑 payload 是占位 "{}"，merge() 先 draft(from:) 解
         // payload，解不出会跳过墓碑——墓碑单独分流，不进 merge。
         let tombstones = records.filter { $0.deleted != 0 }
@@ -806,7 +951,8 @@ final class BearyDraftSync {
             }
         }
         guard BearyDraftStore.applySyncedDrafts(
-            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId) else {
+            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId,
+            expectedVersion: snapshot.version) else {
             return false
         }
         // 字节落位：语音/附件从媒体缓存装回各自目录（图/视频
@@ -871,6 +1017,7 @@ final class BearyDraftSync {
             }
             return
         }
+        let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -892,7 +1039,7 @@ final class BearyDraftSync {
             // 路在 kick 时已定死（整轮入口传入或本腿选一次），
             // 队列上不再选第二次，整轮走到底。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, runId: runId, transport: transport)
+                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
                 self.run(accountId: userId, runId: runId)
             } else {
@@ -1007,17 +1154,29 @@ final class BearyDraftSync {
 
     /// transport 交换一轮：本地全集交 transport 合并存回，回来
     /// 的合并集落盘；失败静默，下次 kick 重试（待删不清、水位不动）。
-    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport) {
-        guard let local = localSnapshot(accountId: accountId) else {
+    private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
+                              identity: BearyTransportCommitIdentity?) {
+        guard let identity, identity.isCurrent(transport: transport) else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        transport.syncDrafts(local) { [weak self] result in
+        guard let snapshot = versionedLocalSnapshot(accountId: accountId) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
+        guard identity.isCurrent(transport: transport) else {
+            finishRun(accountId: accountId, runId: runId, synced: false)
+            return
+        }
+        transport.syncDrafts(snapshot.records) { [weak self] result in
             guard let self else { return }
             self.queue.async {
                 switch result {
                 case .success(let merged):
-                    let applied = self.applyExchangeResult(merged, accountId: accountId)
+                    let applied = identity.commit(transport: transport) {
+                        self.applyExchangeResult(merged, accountId: accountId,
+                                                 expectedVersion: snapshot.version)
+                    }
                     self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:
                     self.finishRun(accountId: accountId, runId: runId, synced: false)
@@ -1161,11 +1320,11 @@ final class BearyDraftSync {
     private func applyPulledRecords(_ records: [BearyDraftSyncRecord], accountId: Int) -> BearyDraftSyncMergeOutcome? {
         // D24：落盘前钳未来时间戳，水位不被推到未来。
         let records = records.map { BearyClockClamp.draftRecord($0) }
-        guard case .success(let localDrafts) = BearyDraftStore.loadAllResult(forAccount: accountId) else {
-            return nil
-        }
-        let outcome = BearyDraftSync.merge(records: records, localDrafts: localDrafts)
-        let applied = BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: outcome.deletedIds, forAccount: accountId)
+        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
+        let outcome = BearyDraftSync.merge(records: records, localDrafts: snapshot.drafts)
+        let applied = BearyDraftStore.applySyncedDrafts(
+            upserts: outcome.upserts, deletedIds: outcome.deletedIds,
+            forAccount: accountId, expectedVersion: snapshot.version)
         guard applied else { return nil }
         var state = loadState(accountId: accountId)
         let maxMs = records.map { $0.updatedAt }.max() ?? state.lastPullMs

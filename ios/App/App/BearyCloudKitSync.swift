@@ -433,9 +433,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             return UserDefaults.standard.bool(forKey: enabledDefaultsKey)
         }
         set {
-            BearySyncRouter.withICloudEnabledMutation {
+            let changed = BearySyncRouter.withICloudEnabledMutation {
+                let previous = isEnabled
                 UserDefaults.standard.set(newValue, forKey: enabledDefaultsKey)
+                return previous != newValue
             }
+            if changed, !newValue { BearySyncRouter.dropAllICloudTransports() }
         }
     }
 
@@ -505,6 +508,22 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     let accountId: Int
 
     var transportKind: BearySyncTransportKind { .iCloud }
+    private let transportLifetime = BearyTransportLifetime()
+    var lifecycle: BearyTransportLifetime? { transportLifetime }
+    var isLifecycleActive: Bool {
+        transportLifetime.isActive && Self.isEnabled && !Self.isDeletingCloudData
+            && !BearyICloudAccountGate.isPending
+    }
+
+    private func requireLifecycle() throws {
+        guard isLifecycleActive else { throw Self.accountGateError() }
+    }
+
+    private func requireEngine(_ expected: CKSyncEngine) throws {
+        try requireLifecycle()
+        guard stateLock.withLock({ engine === expected }) else { throw Self.accountGateError() }
+    }
+
 
     /// 路由层挂的回调：探针由不可用变可用时触发一次 kick。
     var onAvailabilityChanged: ((Bool) -> Void)?
@@ -515,7 +534,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     var isAvailable: Bool {
         // 指纹门待确认时整路不可用：选路走 LAN／本地，不推不拉。
-        Self.isEnabled && accountUsable && !BearyICloudAccountGate.isPending
+        isLifecycleActive && accountUsable && !BearyICloudAccountGate.isPending
             && !Self.isDeletingCloudData
     }
 
@@ -547,7 +566,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// kick 经路由层重探（节流内跳过）。
     func refreshAvailability() {
         // 删区进行中不探：探到 zone 缺失会误记删区待确认弹窗。
-        guard !Self.isDeletingCloudData else { return }
+        guard isLifecycleActive else { return }
         guard FileManager.default.ubiquityIdentityToken != nil else {
             accountUsable = false
             return
@@ -564,12 +583,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         Task { [weak self] in
             guard let self else { return }
             let usable = await self.probeAccountGate()
+            guard self.isLifecycleActive else { return }
             let was = self.accountUsable
             self.stateLock.withLock { self.probeInFlight = false }
             self.accountUsable = usable
             if usable && !was {
                 DispatchQueue.main.async { [weak self] in
-                    self?.onAvailabilityChanged?(true)
+                    guard let self, self.isLifecycleActive else { return }
+                    self.onAvailabilityChanged?(true)
                 }
             }
         }
@@ -579,12 +600,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 无日记可直接建区）才算本路可用。检出换账号／删区时记
     /// 待确认并回 false——弹窗由 notePending 钩子触发。
     private func probeAccountGate() async -> Bool {
-        guard !Self.isDeletingCloudData else { return false }
+        guard isLifecycleActive else { return false }
         let container = CKContainer(identifier: Self.containerIdentifier)
         guard (try? await container.accountStatus()) == .available,
               let userRecordID = try? await container.userRecordID() else {
             return false
         }
+        guard isLifecycleActive else { return false }
         let current = BearyICloudAccountGate.fingerprint(
             userRecordName: userRecordID.recordName)
         switch BearyICloudAccountGate.decision(
@@ -609,10 +631,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         do {
             _ = try await container.privateCloudDatabase.recordZone(
                 for: BearyCloudKitRecord.zoneID())
+            guard isLifecycleActive else { return false }
             BearyICloudAccountGate.noteZoneReady()
             return true
         } catch {
-            guard Self.isZoneMissingOnFetch(error) else { return false }
+            guard isLifecycleActive, Self.isZoneMissingOnFetch(error) else { return false }
             if BearyICloudAccountGate.zoneMissingNeedsGate(
                 localHasEntries: localHasEntries()) {
                 BearyICloudAccountGate.notePending(
@@ -657,8 +680,18 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 停掉引擎、清空镜像与待发集。Apple ID 变更与路由层丢弃时调用；
     /// beary 登出不调（iCloud 轮次不依赖 beary 登录，见路由层）。
     func stop() {
-        let engine = stateLock.withLock { () -> CKSyncEngine? in
+        // Permanent revocation is synchronous, before clearing the current
+        // engine. All holders of this transport lose authorization.
+        transportLifetime.revoke()
+        resetEngine()
+    }
+
+    /// Same authorized transport may rebuild an expired change token.
+    /// Unlike stop(), this is not a permission change.
+    private func resetEngine() {
+        let stopped = stateLock.withLock { () -> (CKSyncEngine?, Task<Void, Error>?) in
             let engine = self.engine
+            let pull = self.pullTask
             self.engine = nil
             self.engineZoneReady = false
             self.mirror = [:]
@@ -674,6 +707,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
+            self.pendingDraftAssetRepairs = [:]
+            self.providedDraftSaves = [:]
+            self.draftSendCycle = nil
             self.lastSendErrors = [:]
             self.outboxRestoredForEngine = false
             self.didPullOnce = false
@@ -694,9 +730,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.committedMirrorGeneration = nil
             self.pullTask = nil
             self.pullGeneration += 1
-            return engine
+            return (engine, pull)
         }
-        if let engine {
+        if !transportLifetime.isActive { stopped.1?.cancel() }
+        if let engine = stopped.0 {
             // stop() 会在 CKSyncEngine delegate 回调里被调（账号变更／
             // 删区事件）；普通 Task 继承回调的串行执行器，
             // cancelOperations 仍算递归、触发 CloudKit 断言闪退
@@ -1085,8 +1122,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// Candidate order is not a readiness proof. An old encrypted or
     /// damaged persistent file must not hide a good legacy/rescue copy.
-    private static func localMediaCandidates(forKey key: String) -> [URL] {
+    static func localMediaCandidates(forKey key: String, createDirectories: Bool = true) -> [URL] {
         guard isContentHash(key) else { return [] }
+        if !createDirectories {
+            let support = BearyPaths.appSupport ?? BearyPaths.temporary
+            return [support.appendingPathComponent(mediaCacheFolder, isDirectory: true),
+                    legacyMediaCacheDirectory(), legacyLANMediaDirectory(),
+                    support.appendingPathComponent("media-rescue", isDirectory: true),
+                    support.appendingPathComponent("profile-assets", isDirectory: true)]
+                .map { $0.appendingPathComponent(key) }
+        }
         var urls = [mediaCacheDirectory(), legacyMediaCacheDirectory(),
                     legacyLANMediaDirectory(), mediaRescueDirectory()]
             .map { $0.appendingPathComponent(key) }
@@ -1448,6 +1493,26 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
+
+    // Draft provider leases are immutable record identities, not timestamps.
+    // A later save for the same recordID must not be settled by an older ACK.
+    private struct DraftAssetRepairExpectation {
+        let outgoing: CKRecord
+        let original: CKRecord
+        let mediaGeneration: Int
+    }
+    private struct DraftSendLease {
+        let outgoing: CKRecord
+        let baseline: CKRecord?
+        let draftId: String
+        let repair: DraftAssetRepairExpectation?
+        let engineID: ObjectIdentifier
+        let cycle: UUID
+        let batch: UUID
+    }
+    private var draftSendCycle: BearyDraftSendCycle?
+    private var pendingDraftAssetRepairs: [CKRecord.ID: DraftAssetRepairExpectation] = [:]
+    private var providedDraftSaves: [CKRecord.ID: DraftSendLease] = [:]
     /// 本引擎是否已按 outbox 恢复过待发集（引擎新建后只恢复
     /// 一次；stop 后复位，下个引擎重新恢复）。stateLock 保护。
     private var outboxRestoredForEngine = false
@@ -1703,6 +1768,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 拉取后、加密对账与检查点提交前发删除；失败只记日志，
     /// 待删名保留，下轮拉取重试。
     private func purgeLegacyRecordsIfNeeded() async {
+        guard isLifecycleActive else { return }
         let names = UserDefaults.standard.stringArray(
             forKey: Self.legacyPurgeNamesKey) ?? []
         guard !names.isEmpty else { return }
@@ -1740,6 +1806,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 不建引擎、不重建 zone——直达调用（远端副本删除等）同样
     /// 绕不过。zone 只在指纹门放行后建（新装／用户已确认）。
     private func ensureEngine() async throws {
+        try requireLifecycle()
         // 删区进行中直达调用也挡下（暂停口径），不重建 zone。
         if Self.isDeletingCloudData {
             throw Self.accountGateError()
@@ -1758,6 +1825,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
         let container = CKContainer(identifier: Self.containerIdentifier)
         let fingerprint = try await verifyAccountGate(container: container)
+        try requireLifecycle()
         let database = container.privateCloudDatabase
         // 检查点恢复：指纹＋zone 对得上、镜像归档全解得开才
         // 恢复 token 与镜像一起建引擎（增量拉取）；任一环坏
@@ -1790,10 +1858,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 }
                 restoredGeneration = checkpoint.mirror.generation
             } else {
+                try requireLifecycle()
                 BearyCloudKitCheckpointStore.clear()
                 BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint undecodable, full resync")
             }
         }
+        try requireLifecycle()
         let created = CKSyncEngine(CKSyncEngine.Configuration(database: database, stateSerialization: restoredState, delegate: self))
         // 序列化残留的 pending 清掉：待发集靠 outbox 与各腿
         // 现场重算重派生（与无落盘时同口径），不让引擎拿着
@@ -1803,36 +1873,49 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         if !restoredPending.isEmpty {
             created.state.remove(pendingRecordZoneChanges: restoredPending)
         }
-        stateLock.withLock {
-            engine = created
-            engineZoneReady = true
-            checkpointFingerprint = fingerprint
-            checkpointClearEpoch =
-                BearyCloudKitCheckpointStore.currentClearEpoch
-            if let restoredMirrors {
-                mirror = restoredMirrors["entry"] ?? [:]
-                bookmarkMirror = restoredMirrors["bookmark"] ?? [:]
-                settingMirror = restoredMirrors["setting"] ?? [:]
-                draftMirror = restoredMirrors["draft"] ?? [:]
-                bookMirror = restoredMirrors["book"] ?? [:]
-                assignmentMirror = restoredMirrors["assignment"] ?? [:]
-                trashMirror = restoredMirrors["trash"] ?? [:]
-                purgeMirror = restoredMirrors["purge"] ?? [:]
-                attachmentMirror = restoredMirrors["attachment"] ?? [:]
-                templateMirror = restoredMirrors["template"] ?? [:]
-                profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
-                checkpointMirrorData = restoredMirrorData
-                if restoredMirrorDataDirty { checkpointMirrorDirty = true }
-                committedMirrorGeneration = restoredGeneration
-                lastCommittedStateData = restoredStateData
-                mirrorComplete = true
-                // 检查点推进前资产已落稳（secureMirrorAssets
-                // 把关），恢复的镜像同口径算已落稳；增量拉到
-                // 新修改时 delegate 会重新置假。
-                assetsSecured = true
+        let installed = transportLifetime.performIfActive {
+            guard isLifecycleActive else { return false }
+            return stateLock.withLock { () -> Bool in
+                guard engine == nil else { return false }
+                engine = created
+                engineZoneReady = true
+                checkpointFingerprint = fingerprint
+                checkpointClearEpoch =
+                    BearyCloudKitCheckpointStore.currentClearEpoch
+                if let restoredMirrors {
+                    mirror = restoredMirrors["entry"] ?? [:]
+                    bookmarkMirror = restoredMirrors["bookmark"] ?? [:]
+                    settingMirror = restoredMirrors["setting"] ?? [:]
+                    draftMirror = restoredMirrors["draft"] ?? [:]
+                    bookMirror = restoredMirrors["book"] ?? [:]
+                    assignmentMirror = restoredMirrors["assignment"] ?? [:]
+                    trashMirror = restoredMirrors["trash"] ?? [:]
+                    purgeMirror = restoredMirrors["purge"] ?? [:]
+                    attachmentMirror = restoredMirrors["attachment"] ?? [:]
+                    templateMirror = restoredMirrors["template"] ?? [:]
+                    profileAssetsMirror = restoredMirrors["profileAssets"]?.values.first
+                    checkpointMirrorData = restoredMirrorData
+                    if restoredMirrorDataDirty { checkpointMirrorDirty = true }
+                    committedMirrorGeneration = restoredGeneration
+                    lastCommittedStateData = restoredStateData
+                    mirrorComplete = true
+                    // 检查点推进前资产已落稳（secureMirrorAssets
+                    // 把关），恢复的镜像同口径算已落稳；增量拉到
+                    // 新修改时 delegate 会重新置假。
+                    assetsSecured = true
+                }
+                reannouncePendingLocked()
+                return true
             }
-            reannouncePendingLocked()
+        } ?? false
+        if !installed {
+            await created.cancelOperations()
+            try requireLifecycle()
+            guard stateLock.withLock({ engine != nil }) else { throw Self.accountGateError() }
+            return
         }
+        try requireLifecycle()
+
         restorePendingFromOutbox()
     }
 
@@ -1842,10 +1925,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 自动重建推回，旧日记不无确认进新账号。探针已检出的
     /// 待确认在这里同样挡下（不重复弹）。
     private func verifyAccountGate(container: CKContainer) async throws -> String {
+        try requireLifecycle()
         if BearyICloudAccountGate.isPending {
             throw Self.accountGateError()
         }
         let userRecordID = try await container.userRecordID()
+        try requireLifecycle()
         let current = BearyICloudAccountGate.fingerprint(
             userRecordName: userRecordID.recordName)
         switch BearyICloudAccountGate.decision(
@@ -1867,8 +1952,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let database = container.privateCloudDatabase
         do {
             _ = try await database.recordZone(for: BearyCloudKitRecord.zoneID())
+            try requireLifecycle()
             BearyICloudAccountGate.noteZoneReady()
         } catch {
+            try requireLifecycle()
             guard Self.isZoneMissingOnFetch(error) else { throw error }
             guard !BearyICloudAccountGate.zoneMissingNeedsGate(
                 localHasEntries: localHasEntries()) else {
@@ -1879,7 +1966,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 新建区：旧检查点的 token 指向已不存在的区，
             // 先清再建，全量重建不续拉旧区。
             BearyCloudKitCheckpointStore.clear()
+            try requireLifecycle()
             _ = try await database.save(CKRecordZone(zoneName: Self.zoneName))
+            try requireLifecycle()
             BearyICloudAccountGate.noteZoneReady()
         }
         return current
@@ -1895,9 +1984,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         // 那是换账号不是删区，文案与后续确认不能记错。取不到
         // 当前指纹时按删区记（accept 存的是旧指纹，随后探针
         // 对不上会再按换账号弹一次，安全不漏）。
+        let gateEpoch = BearySyncRouter.iCloudEpoch
         Task {
+            guard Self.isEnabled, gateEpoch == BearySyncRouter.iCloudEpoch else { return }
             let container = CKContainer(identifier: Self.containerIdentifier)
             if let userRecordID = try? await container.userRecordID() {
+                guard Self.isEnabled, gateEpoch == BearySyncRouter.iCloudEpoch else { return }
                 let current = BearyICloudAccountGate.fingerprint(
                     userRecordName: userRecordID.recordName)
                 if BearyICloudAccountGate.decision(
@@ -1910,6 +2002,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 BearyICloudAccountGate.notePending(
                     reason: .zoneDeleted, currentFingerprint: current)
             } else {
+                guard Self.isEnabled, gateEpoch == BearySyncRouter.iCloudEpoch else { return }
                 BearyICloudAccountGate.notePending(
                     reason: .zoneDeleted,
                     currentFingerprint: BearyICloudAccountGate.storedFingerprint)
@@ -1924,6 +2017,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 每引擎只跑一次；恢复走 enqueueSave／enqueueDelete 同路，
     /// 登记的 attempts／退避时刻不被恢复动作清掉。
     private func restorePendingFromOutbox() {
+        guard isLifecycleActive else { return }
         let shouldRestore = stateLock.withLock { () -> Bool in
             if outboxRestoredForEngine { return false }
             outboxRestoredForEngine = true
@@ -1944,16 +2038,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         let trash = BearyTrashSyncStore.loadAll(accountId: accountId)
         let trashIds = Set((trash ?? []).map { $0.id })
         for item in items {
+            guard isLifecycleActive else { return }
             switch item.op {
             case .delete:
-                enqueueDelete(entryId: item.entryId)
+                if maySendDiaryDeletion(entryId: item.entryId, trashRecord: false) {
+                    enqueueDelete(entryId: item.entryId)
+                }
             case .save:
                 if let entry = localById[item.entryId], let record = recordForPublish(entry: entry) {
                     enqueueSave(record)
                 } else if localById[item.entryId] != nil || trashIds.contains(item.entryId) {
                     // 已转只留本机（recordForPublish 拦推）或已进
                     // 回收站：意图已变删除，对端副本待删。
-                    enqueueDelete(entryId: item.entryId)
+                    if maySendDiaryDeletion(entryId: item.entryId, trashRecord: false) {
+                        enqueueDelete(entryId: item.entryId)
+                    }
                 } else if readable != nil, trash != nil {
                     _ = BearySyncOutbox.clear(accountId: accountId, entryIds: [item.entryId], op: .save)
                 }
@@ -2108,6 +2207,13 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 无变化轻探两脏标志皆假、零写盘。写失败保留脏标志，
     /// 下一轮 pull／send 重试，不抛错拖垮本轮同步。
     private func commitCheckpointIfReady() {
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive else { return }
+            commitAuthorizedCheckpoint()
+        }
+    }
+
+    private func commitAuthorizedCheckpoint() {
         checkpointCommitLock.lock()
         defer { checkpointCommitLock.unlock() }
         let clearEpoch = stateLock.withLock { checkpointClearEpoch }
@@ -2251,8 +2357,9 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 全量拉取重建镜像。待发集随 stop 清掉，靠 outbox 与
     /// 各腿现场重算重派生（与冷启动同口径）。
     private func discardCheckpointAndResetEngine() {
+        guard isLifecycleActive else { return }
         BearyCloudKitCheckpointStore.clear()
-        stop()
+        resetEngine()
         BearyLog.debug(tag: "BearyCloudKitSync", message: "checkpoint discarded, full resync")
     }
 
@@ -2297,31 +2404,38 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private func enqueueSave(_ record: CKRecord) {
-        stateLock.withLock {
-            // 与 enqueueDelete 对称：先删后恢复重存时摘掉待删，
-            // 同一 id 不让保存与删除同时待发。
-            pendingDeletes.remove(record.recordID)
-            pendingSaves[record.recordID] = record
-            engine?.state.add(pendingRecordZoneChanges: [.saveRecord(record.recordID)])
-        }
-        // outbox 登记（本地化批2支5）：只登记日记条目，收藏／
-        // profile-assets 记录不进脏表（各自腿整批重算）。登记在
-        // stateLock 外做，锁序不与 outbox 锁嵌套。
-        if let entryId = entryId(from: record.recordID) {
-            BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .save,
-                                   nowMs: Date.nowMs)
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive else { return }
+            stateLock.withLock {
+                // 与 enqueueDelete 对称：先删后恢复重存时摘掉待删，
+                // 同一 id 不让保存与删除同时待发。
+                pendingDeletes.remove(record.recordID)
+                pendingDraftAssetRepairs.removeValue(forKey: record.recordID)
+                pendingSaves[record.recordID] = record
+                engine?.state.add(pendingRecordZoneChanges: [.saveRecord(record.recordID)])
+            }
+            // outbox 登记（本地化批2支5）：只登记日记条目，收藏／
+            // profile-assets 记录不进脏表（各自腿整批重算）。登记在
+            // stateLock 外做，锁序不与 outbox 锁嵌套。
+            if let entryId = entryId(from: record.recordID) {
+                BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .save,
+                                       nowMs: Date.nowMs)
+            }
         }
     }
 
     private func enqueueDelete(entryId: String) {
-        let id = recordID(for: entryId)
-        stateLock.withLock {
-            pendingSaves.removeValue(forKey: id)
-            pendingDeletes.insert(id)
-            engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive else { return }
+            let id = recordID(for: entryId)
+            stateLock.withLock {
+                pendingSaves.removeValue(forKey: id)
+                pendingDeletes.insert(id)
+                engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
+            }
+            BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .delete,
+                                   nowMs: Date.nowMs)
         }
-        BearySyncOutbox.upsert(accountId: accountId, entryId: entryId, op: .delete,
-                               nowMs: Date.nowMs)
     }
 
     private func hasPendingChanges() -> Bool {
@@ -2355,11 +2469,59 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 一轮一轮发，后到者在轮到自己时重查 hasPendingChanges，
     /// 待发已被前一轮带走即直接返回、还有（含前一轮期间新入队
     /// 的）再发一轮。lastSendErrors 只在实际发送内清。
+    /// Re-check stored queued deletes on explicit sync, and at engine send.
+    /// This also recognizes old outbox/checkpoint records that predate the gate.
+    private func maySubmitExistingDelete(_ recordID: CKRecord.ID, purged: Set<String>,
+                                         privateProofs: inout [String: Bool]) -> Bool {
+        let name = recordID.recordName
+        if Self.isLegacyPurgeRecordName(name) { return true }
+        if let entryId = entryId(from: recordID) {
+            return maySendDiaryDeletion(entryId: entryId, trashRecord: false)
+        }
+        if name.hasPrefix("trash-") {
+            return maySendDiaryDeletion(entryId: String(name.dropFirst("trash-".count)), trashRecord: true)
+        }
+        if name.hasPrefix("attach-") {
+            let attachmentId = String(name.dropFirst("attach-".count))
+            guard let record = stateLock.withLock({ attachmentMirror[attachmentId] }),
+                  let item = BearyCloudKitRecord.attachment(from: record) else { return false }
+            let verified: Bool
+            if let cached = privateProofs[item.entryId] { verified = cached }
+            else {
+                verified = BearyEntrySync.accountMatchesCurrentUser(accountId)
+                    && BearyPrivateReplicaSafety.localStatus(entryId: item.entryId, accountId: accountId) == .ready
+                privateProofs[item.entryId] = verified
+            }
+            return mayRemoveAttachmentReplica(item, purged: purged, verifiedPrivate: verified)
+        }
+        return true
+    }
+
     private func sendPending() async throws {
         try await sendQueue.run { [self] in
             try await ensureEngine()
-            guard let engine = stateLock.withLock({ engine }) else { return }
+            guard let engine = stateLock.withLock({ engine }) else { throw Self.accountGateError() }
+            try requireEngine(engine)
             guard hasPendingChanges() else { return }
+            let queued = stateLock.withLock { Array(pendingDeletes) }
+            let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+            var privateProofs: [String: Bool] = [:]
+            let ready = queued.filter { maySubmitExistingDelete($0, purged: purged, privateProofs: &privateProofs) }
+            let blocked = Set(queued).subtracting(ready)
+            if !blocked.isEmpty {
+                engine.state.remove(pendingRecordZoneChanges: blocked.map { .deleteRecord($0) })
+            }
+            if !ready.isEmpty {
+                // Explicit sync reannounces a deferred request once proof is ready.
+                engine.state.add(pendingRecordZoneChanges: ready.map { .deleteRecord($0) })
+            }
+            guard !ready.isEmpty || stateLock.withLock({ !pendingSaves.isEmpty }) else { return }
+            let pendingDrafts = stateLock.withLock {
+                pendingSaves.keys.filter { draftId(from: $0) != nil && !pendingDeletes.contains($0) }
+            }
+            if !pendingDrafts.isEmpty {
+                engine.state.add(pendingRecordZoneChanges: pendingDrafts.map { .saveRecord($0) })
+            }
             // 有待发即真有变化：同步条照常显正在同步。
             BearyICloudSyncActivity.noteChanges(accountId: accountId)
             // 真实进度分母：发送前枚举待发记录集合登记；
@@ -2375,8 +2537,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 本轮失败集先清：delegate 在 sendChanges 期间写入，返回后只读本轮的。
             stateLock.withLock { lastSendErrors = [:] }
             do {
+                try requireEngine(engine)
                 try await engine.sendChanges()
+                try requireEngine(engine)
             } catch {
+                try requireEngine(engine)
                 if Self.isZoneMissing(error) {
                     noteZoneDeletedWhileRunning()
                 } else if Self.isChangeTokenExpired(error) {
@@ -2453,37 +2618,40 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     private func withPhotoRecoveryCommit(record: CKRecord, scope: PhotoRecoveryCommitScope,
                                          commit: () -> Bool) -> Bool {
-        BearySyncRouter.withPhotoRecoveryEpoch(scope.iCloudEpoch) {
-            guard Self.isEnabled, stateLock.try() else { return false }
-            defer { stateLock.unlock() }
-            guard self.engine === scope.engine, _accountUsable,
-                  !pendingDeletes.contains(record.recordID), pendingSaves[record.recordID] == nil,
-                  let (kind, id) = mirrorKind(for: record.recordID) else { return false }
-            switch kind {
-            case "entry": guard mirror[id] === record else { return false }
-            case "draft": guard draftMirror[id] === record else { return false }
-            default: return false
-            }
-            return BearyICloudAccountGate.withConfirmedAccountPhotoCommit {
-                guard Self.deletingLock.try() else { return false }
-                defer { Self.deletingLock.unlock() }
-                guard !Self.deletingCloudData else { return false }
-                // authStateQueue is held exclusively for its tiny state
-                // getters/setters; they do not acquire media/state/epoch locks.
-                // No auth getter can be called recursively inside commit.
-                return BearyAPI.shared.authStateQueue.sync {
-                    guard BearyAPI.shared._authEpoch == scope.authEpoch,
-                          BearyAPI.shared._authAccountId == scope.authAccount else { return false }
-                    return commit()
+        transportLifetime.tryPerformIfActive {
+            BearySyncRouter.withPhotoRecoveryEpoch(scope.iCloudEpoch) {
+                guard Self.isEnabled, stateLock.try() else { return false }
+                defer { stateLock.unlock() }
+                guard self.engine === scope.engine, _accountUsable,
+                      !pendingDeletes.contains(record.recordID), pendingSaves[record.recordID] == nil,
+                      let (kind, id) = mirrorKind(for: record.recordID) else { return false }
+                switch kind {
+                case "entry": guard mirror[id] === record else { return false }
+                case "draft": guard draftMirror[id] === record else { return false }
+                default: return false
+                }
+                return BearyICloudAccountGate.withConfirmedAccountPhotoCommit {
+                    guard Self.deletingLock.try() else { return false }
+                    defer { Self.deletingLock.unlock() }
+                    guard !Self.deletingCloudData else { return false }
+                    // authStateQueue is held exclusively for its tiny state
+                    // getters/setters; they do not acquire media/state/epoch locks.
+                    // No auth getter can be called recursively inside commit.
+                    return BearyAPI.shared.authStateQueue.sync {
+                        guard BearyAPI.shared._authEpoch == scope.authEpoch,
+                              BearyAPI.shared._authAccountId == scope.authAccount else { return false }
+                        return commit()
+                    }
                 }
             }
-        }
+        } ?? false
     }
 
     /// 拉一次（增量；首次为全量），镜像随 delegate 的
     /// .fetchedRecordZoneChanges 事件重建；返回时镜像即完整。
     /// 拉完把新到的 asset 文件拷进内容缓存（已存在即跳过）。
     private func pullLatest() async throws {
+        try requireLifecycle()
         // 原子登记：并发调用只建一个任务，其余合流等同一结果；
         // 任务完成前自清登记，后续顺序调用照常发新拉取，
         // 不会合流到已完成任务拿到旧镜像。
@@ -2509,21 +2677,25 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             return created
         }
         try await task.value
+        try requireLifecycle()
     }
 
     private func pullLatestOnce(retriedAfterTokenExpiry: Bool = false) async throws {
         let interval = BearyPerf.begin("sync.pull")
         defer { BearyPerf.end(interval) }
         try await ensureEngine()
-        guard let engine = stateLock.withLock({ engine }) else { return }
+        guard let engine = stateLock.withLock({ engine }) else { throw Self.accountGateError() }
         let recoveryGeneration = Self.currentMediaPurgeGeneration()
         let (recoveryAuthEpoch, recoveryAuthAccount) = BearyAPI.shared.authStateQueue.sync {
             (BearyAPI.shared._authEpoch, BearyAPI.shared._authAccountId)
         }
         let recoveryICloudEpoch = BearySyncRouter.iCloudEpoch
         do {
+            try requireEngine(engine)
             try await engine.fetchChanges()
+            try requireEngine(engine)
         } catch {
+            try requireEngine(engine)
             if Self.isZoneMissing(error) {
                 noteZoneDeletedWhileRunning()
                 throw error
@@ -2542,11 +2714,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             didPullOnce = true
             mirrorComplete = true
         }
+        try requireEngine(engine)
         await purgeLegacyRecordsIfNeeded()
+        try requireEngine(engine)
         // 旧密文迁移：镜像建好后先把云端旧密文解密重写为
         // 明文、删启用标记，再让各腿推拉；对账失败不拖垮本轮
         // 拉取（下轮重试）。
         await reconcileLegacyEncryptionAfterPull()
+        try requireEngine(engine)
         // 资产落稳才推进检查点：日记／profile 字节进内容
         // 缓存，附件／封面字节进暂存区；任一没落稳本轮不推
         // token，下轮 pull 重试（镜像在内存照常可用）。
@@ -2560,8 +2735,15 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                                                    authEpoch: recoveryAuthEpoch, authAccount: recoveryAuthAccount)
         guard recoveryAuthorized() else { throw CancellationError() }
         var recoveries: [PhotoRecoveryRequest] = []
-        var secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
-                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
+        func secureAuthorizedAssets() -> Bool {
+            transportLifetime.performIfActive {
+                guard recoveryAuthorized() else { return false }
+                return secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
+                                          authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
+            } ?? false
+        }
+        var secured = secureAuthorizedAssets()
+        try requireEngine(engine)
         if !secured, recoveryAuthorized(), !recoveries.isEmpty,
            await recoverExpiredPhotoAssets(recoveries, generation: recoveryGeneration,
                                              authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
@@ -2569,9 +2751,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // Re-evaluate the original snapshot with verified local bytes;
             // no metadata or engine/token replacement by a targeted fetch.
             recoveries.removeAll()
-            secured = secureMirrorAssets(generation: recoveryGeneration, authEpoch: recoveryAuthEpoch, iCloudEpoch: recoveryICloudEpoch,
-                                         authorized: recoveryAuthorized, commitScope: commitScope, photoRecoveries: &recoveries)
+            try requireEngine(engine)
+            secured = secureAuthorizedAssets()
         }
+        try requireEngine(engine)
         if secured, recoveryAuthorized() {
             stateLock.withLock { assetsSecured = true }
             commitCheckpointIfReady()
@@ -2688,8 +2871,16 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             if stateLock.withLock({ securedAssetTags[record.recordID.recordName] }) == tag {
                 continue
             }
+            guard let source = BearyCloudKitRecord.draftRecord(from: record) else {
+                complete = false
+                continue
+            }
+            guard source.deleted == 0 else { continue }
+            let ownedHashes = Set(BearyDraftSync.mediaHashes(inPayload: source.payload,
+                                                            cloudLegacyReferences: true))
             var recordComplete = true
             for (hash, asset) in zip(hashes, assets) {
+                guard ownedHashes.contains(hash) else { continue }
                 guard Self.isContentHash(hash) else {
                     recordComplete = false
                     continue
@@ -2845,6 +3036,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 不覆盖，等有密钥的设备迁；新写入恒明文，不受影响。
     /// 全部迁完（或本机从没开启且云端无密文）后清旧记账键。
     private func reconcileLegacyEncryptionAfterPull() async {
+        guard isLifecycleActive else { return }
         let marker = stateLock.withLock {
             settingMirror[BearyCloudKitRecord.encryptionMarkerKey]
         }
@@ -3584,9 +3776,9 @@ extension BearyCloudKitSync {
         applyAndEnqueuePurges()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         let localIds = Set(localTrash.map { $0.id })
-        // 本地回收站推上云（只留本机/本地独有不推：前者永不进
-        // 同步腿，后者 finalize 本地保留、推了会与保留集重复）。
-        for rawItem in localTrash where rawItem.shouldPropagate {
+        // 本地回收站推上云：仅只留本机不推；待同步篇同样可能
+        // 已有远端副本，必须发回收站记录，与日记删除对账。
+        for rawItem in localTrash where rawItem.isSyncable {
             // D24：本机存量未来条目推云前钳，不把未来值写回云端。
             let item = BearyClockClamp.trashItem(rawItem)
             if let existing = stateLock.withLock({ trashMirror[item.id] }) {
@@ -3611,7 +3803,8 @@ extension BearyCloudKitSync {
             .compactMap { $0.id })
         let mirrorIds = stateLock.withLock { Array(trashMirror.keys) }
         for entryId in mirrorIds where !localIds.contains(entryId) {
-            if purgeIds.contains(entryId) || localEntryIds.contains(entryId) {
+            if (purgeIds.contains(entryId) || localEntryIds.contains(entryId))
+                && maySendDiaryDeletion(entryId: entryId, trashRecord: true) {
                 enqueueDeleteTrash(entryId: entryId)
             }
         }
@@ -3631,7 +3824,7 @@ extension BearyCloudKitSync {
         // 本地刚推的若镜像还没回（发送成功 delegate 已更新
         // 镜像，正常在内），缺失时以本地版补齐，不回缺集。
         let returnedIds = Set(items.map { $0.id })
-        for item in localTrash where item.shouldPropagate
+        for item in localTrash where item.isSyncable
         && !returnedIds.contains(item.id) && !purgeIds.contains(item.id) {
             items.append(item)
         }
@@ -3639,6 +3832,7 @@ extension BearyCloudKitSync {
     }
 
     private func enqueueDeleteTrash(entryId: String) {
+        guard isLifecycleActive else { return }
         let id = CKRecord.ID(recordName: BearyCloudKitRecord.trashRecordName(entryId: entryId),
                              zoneID: BearyCloudKitRecord.zoneID())
         stateLock.withLock {
@@ -3654,13 +3848,61 @@ extension BearyCloudKitSync {
     /// 里确实存在的记录（从未上传的只留本机篇不发删除请求、
     /// 不泄露存在），待发保存一并摘掉。只入队不发送，发送
     /// 归调用方 sendPending。
+    /// Existing whole-diary delete/restore intent and explicit purge stay
+    /// separate from privacy revocation. An upload exclusion alone is never
+    /// authority to remove an existing replica.
+    // Internal so CoreTests can verify the real authorization decision without
+    // creating an engine or making CloudKit calls.
+    func maySendDiaryDeletion(entryId: String, trashRecord: Bool) -> Bool {
+        if BearyTombstoneStore.ids(.purge, accountId: accountId).contains(entryId) { return true }
+        guard let live = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId]),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId) else { return false }
+        if let candidate = live.first(where: { $0.id == entryId }) {
+            guard let committed = BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: candidate)
+            else { return false }
+            if committed.isDeviceOnly {
+                return BearyEntrySync.accountMatchesCurrentUser(accountId)
+                    && BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+            }
+            // Ordinary live diary is not a deletion target; its stale trash
+            // record may be removed only when the active copy exists.
+            return committed.isSample || (trashRecord && !trash.contains { $0.id == entryId })
+        }
+        guard let item = trash.first(where: { $0.id == entryId }) else { return false }
+        if item.isDeviceOnly {
+            return BearyEntrySync.accountMatchesCurrentUser(accountId)
+                && BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId) == .ready
+        }
+        // Moving a normal diary to trash preserves its snapshot and removes
+        // only the live remote record; the trash record itself stays.
+        return !trashRecord
+    }
+
+    private func mayRemoveAttachmentReplica(_ record: BearyAttachmentSyncRecord,
+                                            purged: Set<String>, verifiedPrivate: Bool) -> Bool {
+        if purged.contains(record.entryId) { return true }
+        guard verifiedPrivate else { return false }
+        if record.deleted != 0 { return true }
+        // Unknown/newer peer attachment bytes are not proven by diary metadata.
+        let local = BearyDiaryAttachmentStore.presentByteURL(record, accountId: accountId)
+        return BearyPrivateReplicaSafety.verifiedFile(local, expectedHash: record.contentHash)
+    }
+
     private func enqueueDeleteAttachments(entryIds: Set<String>) {
+        guard isLifecycleActive else { return }
         guard !entryIds.isEmpty else { return }
+        let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        let verified = Set(entryIds.filter {
+            !purged.contains($0) && BearyEntrySync.accountMatchesCurrentUser(accountId)
+                && BearyPrivateReplicaSafety.localStatus(entryId: $0, accountId: accountId) == .ready
+        })
         let records = stateLock.withLock { Array(attachmentMirror.values) }
         var ids: [CKRecord.ID] = []
         for record in records {
             guard let decoded = BearyCloudKitRecord.attachment(from: record),
-                  entryIds.contains(decoded.entryId) else { continue }
+                  entryIds.contains(decoded.entryId),
+                  mayRemoveAttachmentReplica(decoded, purged: purged,
+                                             verifiedPrivate: verified.contains(decoded.entryId)) else { continue }
             ids.append(record.recordID)
         }
         guard !ids.isEmpty else { return }
@@ -3990,6 +4232,7 @@ extension BearyCloudKitSync {
         }
         let trash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
         for item in trash where mirrorRecord(for: item.id) != nil {
+            guard maySendDiaryDeletion(entryId: item.id, trashRecord: false) else { continue }
             enqueueDelete(entryId: item.id)
         }
         // 彻底删除墓碑：回收站条目已删，靠 purge 记录继续删 zone
@@ -4002,7 +4245,8 @@ extension BearyCloudKitSync {
         // 轮次在这里兜底删。recordForPublish 只拦不推，旧记录不删就
         // 一直留在 iCloud、其他设备照常可见。
         for entry in local where entry.isDeviceOnly {
-            if let entryId = entry.id, mirrorRecord(for: entryId) != nil {
+            if let entryId = entry.id, mirrorRecord(for: entryId) != nil,
+               maySendDiaryDeletion(entryId: entryId, trashRecord: false) {
                 enqueueDelete(entryId: entryId)
             }
         }
@@ -4146,32 +4390,47 @@ extension BearyCloudKitSync {
     private func pushThenPullDrafts(_ local: [BearyDraftSyncRecord]) async throws {
         try await ensureEngine()
         try await pullLatest()
+        guard let expectedEngine = stateLock.withLock({ engine }) else { throw APIError.cancelled }
         for draft in local {
             let existing = stateLock.withLock { draftMirror[draft.draftId] }
             let remote = existing.flatMap { BearyCloudKitRecord.draftRecord(from: $0) }
             if existing != nil && remote == nil { continue }
-            // 媒体字节补挂（摆设审计第 4 条）：记录已对齐但
-            // 镜像 mediaHashes 缺本机有字节的哈希时也要推一轮
-            // （首推设备当时没字节/旧版没挂，靠有字节设备收尾，
-            // 同评论图口径）。
             let localHashes = draft.deleted != 0 ? []
                 : BearyDraftSync.mediaHashes(inPayload: draft.payload)
-            let mirrorHashes = existing.flatMap {
-                BearyCloudKitRecord.stringArray($0, "mediaHashes")
-            } ?? []
-            let needsMediaAssets = localHashes.contains { hash in
-                !mirrorHashes.contains(hash)
-                    && Self.localMediaFileURL(forKey: hash) != nil
-            }
             if let remote {
-                let localWins = draft.updatedAt > remote.updatedAt
-                    || (draft.updatedAt == remote.updatedAt
-                        && draft.deleted != 0 && remote.deleted == 0)
-                guard localWins || (needsMediaAssets && draft.updatedAt == remote.updatedAt) else { continue }
+                guard remote.draftId == draft.draftId else { continue }
+                let remoteHashes = remote.deleted != 0 ? []
+                    : BearyDraftSync.mediaHashes(inPayload: remote.payload, cloudLegacyReferences: true)
+                let mirrorHashes = existing.flatMap {
+                    BearyCloudKitRecord.stringArray($0, "mediaHashes")
+                } ?? []
+                switch BearyDraftAssetPushPlan.decide(local: draft, remote: remote,
+                    localHashes: localHashes, remoteHashes: remoteHashes, mirrorHashes: mirrorHashes) {
+                case .skip:
+                    continue
+                case .repairAssets(let missing):
+                    // Preserve the remote document, version, tombstone, and
+                    // existing assets; a missing byte is not a new draft.
+                    let mediaGeneration = Self.currentMediaPurgeGeneration()
+                    guard let existing, existing.recordChangeTag != nil,
+                          let copy = existing.copy() as? CKRecord,
+                          appendMissingDraftMediaAssets(to: copy, hashes: missing,
+                                                        remoteOwned: Set(remoteHashes)),
+                          mediaGeneration == Self.currentMediaPurgeGeneration() else { continue }
+                    enqueueDraftAssetRepair(copy, matching: existing, draftId: draft.draftId,
+                                            mediaGeneration: mediaGeneration)
+                    continue
+                case .replace:
+                    break
+                }
             }
             if let existing {
                 guard let copy = existing.copy() as? CKRecord else { continue }
+                let previousHashes = copy["mediaHashes"]
                 BearyCloudKitRecord.update(copy, withDraftRecord: draft)
+                if draft.deleted == 0 {
+                    copy["mediaHashes"] = previousHashes
+                }
                 attachDraftMediaAssets(to: copy, hashes: localHashes)
                 enqueueSave(copy)
             } else {
@@ -4181,11 +4440,88 @@ extension BearyCloudKitSync {
             }
         }
         try await sendPending()
+        // No synthetic success if an ambiguous/cancelled SDK lifecycle held
+        // a draft save back. The caller must not settle durable tombstones
+        // from the returned live mirror when this send has not completed.
+        let requested = Set(local.map { $0.draftId })
+        let unresolved = stateLock.withLock {
+            guard engine === expectedEngine else { return true }
+            return pendingSaves.keys.contains { id in
+                guard let draftId = draftId(from: id) else { return false }
+                return requested.contains(draftId)
+            }
+        }
+        guard !unresolved else { throw APIError.cancelled }
         try await pullLatest()
+        try requireEngine(expectedEngine)
     }
 }
 
 extension BearyCloudKitSync {
+
+    /// A downloaded CKAsset URL may expire while its checkpoint tag
+    /// remains current. Reattach every old hash from verified local bytes,
+    /// never from an archived URL; if any old hash is not readable, preserve
+    /// the complete remote array and defer this optional repair.
+    private func appendMissingDraftMediaAssets(to record: CKRecord, hashes: [String],
+                                               remoteOwned: Set<String>) -> Bool {
+        let rawHashes = record["mediaHashes"]
+        let rawAssets = record["mediaAssets"]
+        let existingHashes = BearyCloudKitRecord.stringArray(record, "mediaHashes") ?? []
+        let existingAssets = rawAssets as? [CKAsset] ?? []
+        guard (rawHashes == nil || BearyCloudKitRecord.stringArray(record, "mediaHashes") != nil),
+              (rawAssets == nil || rawAssets is [CKAsset]),
+              existingHashes.count == existingAssets.count,
+              let pairs = BearyDraftAssetReattachment.build(
+                existing: existingHashes, requested: hashes, remoteOwned: remoteOwned,
+                verifiedURL: { hash in
+                    Self.verifiedCanonicalDraftRepairURL(hash: hash)
+                }) else { return false }
+        record["mediaHashes"] = pairs.map { $0.0 } as CKRecordValue
+        record["mediaAssets"] = pairs.map { CKAsset(fileURL: $0.1) } as CKRecordValue
+        return true
+    }
+
+    /// Lease only the canonical Application Support path, never a legacy
+    /// migration source or the temporary fallback. Explicit media deletion
+    /// invalidates the generation and must not be defeated by a copied lease.
+    private static func canonicalDraftRepairURL(hash: String) -> URL? {
+        guard isContentHash(hash), let base = BearyPaths.appSupport else { return nil }
+        return base.appendingPathComponent(mediaCacheFolder, isDirectory: true)
+            .appendingPathComponent(hash)
+    }
+
+    private static func verifiedCanonicalDraftRepairURL(hash: String) -> URL? {
+        guard let url = canonicalDraftRepairURL(hash: hash),
+              isVerifiedDraftRepairFile(url, hash: hash) else { return nil }
+        return url
+    }
+
+    static func isVerifiedDraftRepairFile(_ url: URL, hash: String) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let bytes = values.fileSize, bytes > 0 else { return false }
+        return verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(bytes))
+    }
+
+    /// A newer mirror or pending operation invalidates an asset-only repair.
+    /// CKRecord.copy retains its server change tag for conflict detection.
+    private func enqueueDraftAssetRepair(_ copy: CKRecord, matching original: CKRecord,
+                                         draftId: String, mediaGeneration: Int) {
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive else { return }
+            stateLock.withLock {
+                guard draftMirror[draftId] === original,
+                      copy.recordChangeTag == original.recordChangeTag,
+                      !pendingDeletes.contains(copy.recordID),
+                      pendingSaves[copy.recordID] == nil else { return }
+                pendingSaves[copy.recordID] = copy
+                pendingDraftAssetRepairs[copy.recordID] = DraftAssetRepairExpectation(
+                    outgoing: copy, original: original, mediaGeneration: mediaGeneration)
+                engine?.state.add(pendingRecordZoneChanges: [.saveRecord(copy.recordID)])
+            }
+        }
+    }
 
     /// 挂草稿媒体 asset 平行列表：本机有字节才挂新份；本机
     /// 没有字节的哈希保留镜像已有 asset 对（不因本机未同步
@@ -4749,10 +5085,23 @@ extension BearyCloudKitSync {
         Task {
             do {
                 try await ensureEngine()
+                guard maySendDiaryDeletion(entryId: id, trashRecord: true) else {
+                    completion(.failure(.network(URLError(.cannotWriteToFile))))
+                    return
+                }
                 enqueueDeleteTrash(entryId: id)
-                try? await sendPending()
+                try await sendPending()
+                let trashID = CKRecord.ID(recordName: BearyCloudKitRecord.trashRecordName(entryId: id),
+                                          zoneID: BearyCloudKitRecord.zoneID())
+                guard !stateLock.withLock({ pendingDeletes.contains(trashID) }) else {
+                    completion(.failure(.network(URLError(.cannotWriteToFile))))
+                    return
+                }
             } catch {
-                // 墓碑兜底重试，不在此报错。
+                guard Self.isUnknownItem(error) else {
+                    completion(.failure(Self.apiError(from: error)))
+                    return
+                }
             }
             deleteEntry(id: id, completion: completion)
         }
@@ -4765,12 +5114,18 @@ extension BearyCloudKitSync {
             try await pullLatest()
             if mirrorRecord(for: entryId) == nil { return }
         }
+        guard maySendDiaryDeletion(entryId: entryId, trashRecord: false) else {
+            throw URLError(.cannotWriteToFile)
+        }
         enqueueDelete(entryId: entryId)
         do {
             try await sendPending()
         } catch {
             if Self.isUnknownItem(error) { return }
             throw error
+        }
+        guard !stateLock.withLock({ pendingDeletes.contains(recordID(for: entryId)) }) else {
+            throw URLError(.cannotWriteToFile)
         }
     }
 }
@@ -5096,6 +5451,13 @@ extension BearyCloudKitSync {
 extension BearyCloudKitSync: CKSyncEngineDelegate {
 
     func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async {
+        _ = transportLifetime.performIfActive {
+            guard isLifecycleActive, stateLock.withLock({ engine === syncEngine }) else { return }
+            handleAuthorizedEvent(event, syncEngine: syncEngine)
+        }
+    }
+
+    private func handleAuthorizedEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) {
         switch event {
         case .fetchedRecordZoneChanges(let changes):
             // 真实进度计数：本批已落镜像的记录数（下载总数
@@ -5109,6 +5471,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 }
             }
             stateLock.withLock {
+                guard engine === syncEngine else { return }
                 for modification in changes.modifications {
                     if Self.isLegacyPurgeRecordName(
                         modification.record.recordID.recordName) {
@@ -5151,17 +5514,22 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             var settledDeleteIds = Set<String>()
             var failedByEntryId: [String: Error] = [:]
             var assetMissingRecords: [CKRecord] = []
-            stateLock.withLock {
+            let accepted = stateLock.withLock { () -> Bool in
+                guard engine === syncEngine else { return false }
                 for record in sent.savedRecords {
                     if Self.isLegacyPurgeRecordName(
                         record.recordID.recordName) {
                         Self.noteLegacyPurgeRecordNames(
                             [record.recordID.recordName])
+                    } else if draftId(from: record.recordID) != nil {
+                        settleDraftSave(record, succeeded: true, syncEngine: syncEngine)
                     } else if let (kind, id) = mirrorKind(for: record.recordID) {
                         setMirrorRecordLocked(kind: kind, id: id, record: record)
                         noteCheckpointRecordLocked(record)
                     }
-                    pendingSaves.removeValue(forKey: record.recordID)
+                    if draftId(from: record.recordID) == nil {
+                        pendingSaves.removeValue(forKey: record.recordID)
+                    }
                     if let entryId = entryId(from: record.recordID) { settledSaveIds.insert(entryId) }
                 }
                 for recordID in sent.deletedRecordIDs {
@@ -5176,7 +5544,11 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                     if let entryId = entryId(from: recordID) { settledDeleteIds.insert(entryId) }
                 }
                 for failed in sent.failedRecordSaves {
-                    pendingSaves.removeValue(forKey: failed.record.recordID)
+                    if draftId(from: failed.record.recordID) != nil {
+                        settleDraftSave(failed.record, succeeded: false, syncEngine: syncEngine)
+                    } else {
+                        pendingSaves.removeValue(forKey: failed.record.recordID)
+                    }
                     lastSendErrors[failed.record.recordID] = failed.error
                     if let entryId = entryId(from: failed.record.recordID),
                        failedByEntryId[entryId] == nil {
@@ -5201,7 +5573,9 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         failedByEntryId[entryId] = error
                     }
                 }
+                return true
             }
+            guard accepted else { return }
             // 发送成功摘表、失败记 attempts＋退避（重启后按表
             // 恢复待发集并继续退避，不再只靠内存 pending）。
             // 真实进度分子：服务端已确认 saved／deleted 的记录；
@@ -5305,16 +5679,210 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
             // token 一起推进（commitCheckpointIfReady）。
             // 与已落盘的相同则不记脏，无变化轻探零写盘。
             stateLock.withLock {
+                guard engine === syncEngine else { return }
                 pendingStateSerialization = update.stateSerialization
                 checkpointStateDirty =
                     (try? JSONEncoder().encode(update.stateSerialization))
                         != lastCommittedStateData
             }
+        case .willSendChanges:
+            stateLock.withLock {
+                guard engine === syncEngine else { return }
+                if var active = draftSendCycle {
+                    guard active.engineID == ObjectIdentifier(syncEngine) else { return }
+                    active.overlap()
+                    draftSendCycle = active
+                } else {
+                    draftSendCycle = BearyDraftSendCycle(engine: syncEngine)
+                }
+            }
+        case .didSendChanges:
+            stateLock.withLock {
+                guard engine === syncEngine, var active = draftSendCycle,
+                      active.engineID == ObjectIdentifier(syncEngine) else { return }
+                if active.finish(engine: syncEngine) {
+                    // Release only this engine/cycle's unfinished leases, never
+                    // the pending records. Overlapping unidentified cycles
+                    // do not settle; explicit sync can retry.
+                    let unfinished = providedDraftSaves.filter {
+                        $0.value.engineID == active.engineID && $0.value.cycle == active.token
+                    }
+                    for (id, lease) in unfinished {
+                        providedDraftSaves.removeValue(forKey: id)
+                        if pendingSaves[id] != nil && pendingSaves[id] !== lease.outgoing
+                            && !pendingDeletes.contains(id) {
+                            syncEngine.state.add(pendingRecordZoneChanges: [.saveRecord(id)])
+                        }
+                    }
+                    draftSendCycle = nil
+                } else {
+                    draftSendCycle = active
+                }
+            }
         case .sentDatabaseChanges,
-             .willFetchChanges, .didFetchChanges, .willSendChanges, .didSendChanges,
+             .willFetchChanges, .didFetchChanges,
              .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
             // 单 zone，其余数据库级变化无要处理。
             break
+        }
+    }
+
+    /// A delete has no record-provider callback; re-read current local proof and
+    /// pending ownership after building the async batch, before SDK submission.
+    private func revalidateBatchDeletionProof(_ requested: Set<CKRecord.ID>,
+                                              syncEngine: CKSyncEngine) -> Bool {
+        guard isLifecycleActive, stateLock.withLock({ engine === syncEngine }) else { return false }
+        let pending = stateLock.withLock { pendingDeletes }
+        let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        // The initial batch-selection memo cannot authorize this later boundary.
+        var freshProofs: [String: Bool] = [:]
+        let rejected = BearyCloudBatchBoundary.rejected(
+            requested: requested, pending: pending,
+            maySubmit: { maySubmitExistingDelete($0, purged: purged, privateProofs: &freshProofs) })
+        let samePurgeSet = BearyTombstoneStore.ids(.purge, accountId: accountId) == purged
+        return transportLifetime.performIfActive {
+            guard isLifecycleActive else { return false }
+            return stateLock.withLock {
+                guard engine === syncEngine else { return false }
+                // A save/restoration may have superseded a pending delete while
+                // the batch or the byte proof suspended/ran. Never recreate it.
+                let noLongerPending = requested.filter {
+                    !pendingDeletes.contains($0) || pendingSaves[$0] != nil
+                }
+                let invalid = rejected.union(noLongerPending)
+                if !invalid.isEmpty {
+                    syncEngine.state.remove(pendingRecordZoneChanges: invalid.map { .deleteRecord($0) })
+                }
+                // Own pending and durable outbox are deliberately untouched.
+                // The next explicit sync may reannounce still-authorized work.
+                return invalid.isEmpty && samePurgeSet
+            }
+        } ?? false
+    }
+
+    /// Supply only one immutable draft per recordID until its send event
+    /// settles. In particular do not hand a stale asset repair to the SDK
+    /// after replacement of its original mirror or local byte generation.
+    private func provideDraftSave(_ recordID: CKRecord.ID, draftId: String,
+                                  syncEngine: CKSyncEngine, cycle: UUID, batch: UUID) -> CKRecord? {
+        guard let snapshot = stateLock.withLock({ () -> (CKRecord, DraftAssetRepairExpectation?)? in
+            guard engine === syncEngine, draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
+                  !pendingDeletes.contains(recordID), providedDraftSaves[recordID] == nil,
+                  let outgoing = pendingSaves[recordID] else { return nil }
+            return (outgoing, pendingDraftAssetRepairs[recordID])
+        }) else { return nil }
+        let (outgoing, repair) = snapshot
+        var bytesStillValid = true
+        if let repair {
+            if let hashes = BearyCloudKitRecord.stringArray(outgoing, "mediaHashes"),
+               let assets = outgoing["mediaAssets"] as? [CKAsset], hashes.count == assets.count {
+                bytesStillValid = zip(hashes, assets).allSatisfy { hash, asset in
+                    guard let url = asset.fileURL,
+                          let canonical = Self.canonicalDraftRepairURL(hash: hash),
+                          url.standardizedFileURL == canonical.standardizedFileURL else { return false }
+                    return Self.isVerifiedDraftRepairFile(url, hash: hash)
+                } && repair.mediaGeneration == Self.currentMediaPurgeGeneration()
+            } else {
+                bytesStillValid = false
+            }
+        }
+        return transportLifetime.performIfActive { () -> CKRecord? in
+            guard isLifecycleActive else { return nil }
+            return stateLock.withLock { () -> CKRecord? in
+                guard engine === syncEngine,
+                      draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
+                      providedDraftSaves[recordID] == nil,
+                      !pendingDeletes.contains(recordID),
+                      pendingSaves[recordID] === outgoing else { return nil }
+                if let repair {
+                    guard bytesStillValid, repair.outgoing === outgoing,
+                          pendingDraftAssetRepairs[recordID]?.outgoing === outgoing,
+                          draftMirror[draftId] === repair.original,
+                          outgoing.recordChangeTag == repair.original.recordChangeTag else {
+                        // This exact optional repair is obsolete; never discard
+                        // a replacement save/tombstone that arrived meanwhile.
+                        pendingSaves.removeValue(forKey: recordID)
+                        pendingDraftAssetRepairs.removeValue(forKey: recordID)
+                        syncEngine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)])
+                        return nil
+                    }
+                }
+                providedDraftSaves[recordID] = DraftSendLease(
+                    outgoing: outgoing, baseline: draftMirror[draftId], draftId: draftId, repair: repair,
+                    engineID: ObjectIdentifier(syncEngine), cycle: cycle, batch: batch)
+                return outgoing
+            }
+        } ?? nil
+    }
+
+    /// The SDK batch construction is asynchronous even after its provider
+    /// has returned a record. Recheck an optional repair at this last
+    /// local submission boundary, without touching a newer pending save.
+    private func revalidateDraftRepairBatch(_ requested: Set<CKRecord.ID>,
+                                            syncEngine: CKSyncEngine, cycle: UUID?, batch: UUID) -> Bool {
+        let generation = Self.currentMediaPurgeGeneration()
+        return transportLifetime.performIfActive {
+            guard isLifecycleActive else { return false }
+            return stateLock.withLock {
+                guard engine === syncEngine else { return false }
+                if !requested.isEmpty {
+                    guard let cycle, draftSendCycle?.permits(engine: syncEngine, token: cycle) == true else { return false }
+                }
+                for id in requested {
+                    guard let lease = providedDraftSaves[id], lease.batch == batch,
+                          lease.engineID == ObjectIdentifier(syncEngine), lease.cycle == cycle,
+                          let repair = lease.repair else { continue }
+                    guard pendingSaves[id] === lease.outgoing,
+                          !pendingDeletes.contains(id),
+                          draftMirror[lease.draftId] === repair.original,
+                          lease.outgoing.recordChangeTag == repair.original.recordChangeTag,
+                          generation == repair.mediaGeneration else { return false }
+                }
+                return true
+            }
+        } ?? false
+    }
+
+    private func releaseRejectedDraftBatch(syncEngine: CKSyncEngine, cycle: UUID?, batch: UUID) {
+        stateLock.withLock {
+            guard engine === syncEngine, let cycle,
+                  draftSendCycle?.token == cycle else { return }
+            for (id, lease) in providedDraftSaves.filter({
+                $0.value.engineID == ObjectIdentifier(syncEngine) && $0.value.cycle == cycle && $0.value.batch == batch
+            }) {
+                // This batch never left the process; pending records remain.
+                if providedDraftSaves[id]?.outgoing === lease.outgoing {
+                    providedDraftSaves.removeValue(forKey: id)
+                }
+            }
+        }
+    }
+
+    /// Only the provider's lease may settle a draft save. Called under
+    /// stateLock, after a real SDK save/failure event for the same recordID.
+    /// A subsequent local pending save remains scheduled; a subsequent
+    /// mirror fetch must not be rolled back by an older acknowledgement.
+    private func settleDraftSave(_ record: CKRecord, succeeded: Bool, syncEngine: CKSyncEngine) {
+        let id = record.recordID
+        guard engine === syncEngine, let active = draftSendCycle,
+              active.permits(engine: syncEngine, token: active.token),
+              let lease = providedDraftSaves[id],
+              lease.engineID == ObjectIdentifier(syncEngine), lease.cycle == active.token,
+              let expected = BearyCloudKitRecord.draftRecord(from: lease.outgoing),
+              let actual = BearyCloudKitRecord.draftRecord(from: record), actual == expected,
+              BearyCloudKitRecord.stringArray(record, "mediaHashes") ==
+                BearyCloudKitRecord.stringArray(lease.outgoing, "mediaHashes") else { return }
+        providedDraftSaves.removeValue(forKey: id)
+        if succeeded,
+           BearyDraftSendOwnership.sameIdentity(current: draftMirror[lease.draftId], sent: lease.baseline) {
+            setMirrorRecordLocked(kind: "draft", id: lease.draftId, record: record)
+            noteCheckpointRecordLocked(record)
+        }
+        if BearyDraftSendOwnership.sameIdentity(current: pendingSaves[id], sent: lease.outgoing) {
+            pendingSaves.removeValue(forKey: id)
+            pendingDraftAssetRepairs.removeValue(forKey: id)
+        } else if pendingSaves[id] != nil, !pendingDeletes.contains(id) {
+            engine?.state.add(pendingRecordZoneChanges: [.saveRecord(id)])
         }
     }
 
@@ -5327,19 +5895,86 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // zoneIDs 在当前 SDK 上不在 SendChangesOptions 上，在 scope 上。
         // D22：指纹门待确认时待发集一律不交出（引擎自动同步也
         // 不许把旧日记推进新账号／重建被删的区）。
-        if BearyICloudAccountGate.isPending { return nil }
-        let pending: [CKSyncEngine.PendingRecordZoneChange] = stateLock.withLock {
+        guard isLifecycleActive, stateLock.withLock({ engine === syncEngine }),
+              !BearyICloudAccountGate.isPending else { return nil }
+        let snapshot = stateLock.withLock { () -> ([CKSyncEngine.PendingRecordZoneChange], UUID?)? in
+            guard engine === syncEngine else { return nil }
+            let cycle = draftSendCycle.flatMap {
+                $0.permits(engine: syncEngine, token: $0.token) ? $0.token : nil
+            }
             var list: [CKSyncEngine.PendingRecordZoneChange] = []
-            for id in pendingSaves.keys { list.append(.saveRecord(id)) }
+            for id in pendingSaves.keys where draftId(from: id) == nil || cycle != nil {
+                list.append(.saveRecord(id))
+            }
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
-            return list
+            return (list, cycle)
         }
-        let inScope = pending.filter { context.options.scope.contains($0) }
+        guard let (pending, cycle) = snapshot else { return nil }
+        let batch = UUID()
+        let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
+        var privateProofs: [String: Bool] = [:]
+        var blocked: [CKSyncEngine.PendingRecordZoneChange] = []
+        let inScope = pending.filter { change in
+            guard context.options.scope.contains(change) else { return false }
+            guard case .deleteRecord(let recordID) = change else { return true }
+            guard maySubmitExistingDelete(recordID, purged: purged, privateProofs: &privateProofs) else {
+                blocked.append(change)
+                return false
+            }
+            return true
+        }
+        // Leave durable outbox and own pending set intact, but withdraw the
+        // automatic engine delegate's ineligible requests to avoid hot retries.
+        if !blocked.isEmpty {
+            syncEngine.state.remove(pendingRecordZoneChanges: blocked)
+        }
         guard !inScope.isEmpty else { return nil }
-        return await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: inScope) { [weak self] recordID in
-            guard let self else { return nil }
-            return stateLock.withLock { self.pendingSaves[recordID] }
+        let deletionIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
+            guard case .deleteRecord(let recordID) = change else { return nil }
+            return recordID
+        })
+        let draftSaveIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
+            guard case .saveRecord(let recordID) = change, draftId(from: recordID) != nil else { return nil }
+            return recordID
+        })
+        // SDK callback and this nonisolated async boundary run off the UI actor.
+        // Nothing validated before construction is assumed still valid after await.
+        let result = await BearyCloudBatchBoundary.build(
+            make: {
+                await CKSyncEngine.RecordZoneChangeBatch(pendingChanges: inScope) { [weak self] recordID in
+                    guard let self, self.isLifecycleActive,
+                          self.stateLock.withLock({ self.engine === syncEngine }) else { return nil }
+                    if let draftId = self.draftId(from: recordID) {
+                        guard let cycle else { return nil }
+                        return self.provideDraftSave(recordID, draftId: draftId, syncEngine: syncEngine,
+                                                     cycle: cycle, batch: batch)
+                    }
+                    return self.stateLock.withLock { self.pendingSaves[recordID] }
+                }
+            },
+            validateAfterBuild: {
+                self.revalidateBatchDeletionProof(deletionIDs, syncEngine: syncEngine)
+                    && self.revalidateDraftRepairBatch(draftSaveIDs, syncEngine: syncEngine,
+                                                       cycle: cycle, batch: batch)
+            })
+        if result == nil {
+            releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
         }
+        return result
+    }
+}
+
+/// A small SDK-independent seam for testing the actual suspension boundary.
+enum BearyCloudBatchBoundary {
+    static func rejected<ID: Hashable>(requested: Set<ID>, pending: Set<ID>,
+                                      maySubmit: (ID) -> Bool) -> Set<ID> {
+        Set(requested.filter { !pending.contains($0) || !maySubmit($0) })
+    }
+
+    static func build<Batch>(make: () async -> Batch?,
+                             validateAfterBuild: () -> Bool) async -> Batch? {
+        guard let batch = await make(), validateAfterBuild() else { return nil }
+        return batch
     }
 }
 

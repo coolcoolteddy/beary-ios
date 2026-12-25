@@ -19,6 +19,7 @@ extension BearyLANSync {
     }
 
     func startListenerIfPaired() {
+        guard isLifecycleActive else { return }
         let paired = pairingManager.pairedDevices(accountId: accountId)
         let psks: [(psk: Data, identity: Data)] = paired.compactMap { record in
             guard let psk = record.pskData else { return nil }
@@ -43,6 +44,7 @@ extension BearyLANSync {
     }
 
     func handleIncoming(_ nwConnection: NWConnection) {
+        guard isLifecycleActive else { nwConnection.cancel(); return }
         let connection = BearyLANConnection(nwConnection: nwConnection, isServer: true)
         lock.lock()
         pendingConnections[ObjectIdentifier(connection)] = connection

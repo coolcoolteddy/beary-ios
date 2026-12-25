@@ -168,9 +168,10 @@ extension BearySearchViewController {
         let emptyDecorSpecs: [(String, CGFloat, CGFloat, CGFloat)] = [
             ("icon_edit", 0, 8, -0.5), ("icon_tag", 78, 5, 0.25), ("icon_calendar", 76, 64, 0.08),
         ]
-        for spec in emptyDecorSpecs {
+        for (index, spec) in emptyDecorSpecs.enumerated() {
             let decor = UIImageView(image: BearyIconImages.image(named: spec.0, pointSize: 18))
-            decor.tintColor = BearyColors.alpha(BearyColors.gray, 0.45)
+            decor.tintColor = BearyColors.gray
+            decor.alpha = BearyStateView.emptyDecorMotion(at: index).alpha
             decor.contentMode = .scaleAspectFit
             decor.frame = CGRect(x: spec.1, y: spec.2, width: 18, height: 18)
             decor.transform = CGAffineTransform(rotationAngle: spec.3)

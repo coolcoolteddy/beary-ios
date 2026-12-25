@@ -16,6 +16,7 @@ extension BearyProfileViewController {
               let entryId = entry.id, !entryId.isEmpty,
               entry.placeholder != true else {
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             return
         }
         let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
@@ -24,6 +25,7 @@ extension BearyProfileViewController {
             // 就地按现行口径重抽，池空则藏卡并明示，不静默无反应。
             if let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: lastWalkId) ?? pool.first {
                 currentWalkEntry = next
+                randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
                 lastWalkId = next.id
                 renderRandom(visible: pool)
                 // 随机卡内容换了高度：只重算表头脚部高度钉住旧值（与
@@ -31,6 +33,7 @@ extension BearyProfileViewController {
                 refreshModulesLayoutPreservingInputFocus()
             } else {
                 currentWalkEntry = nil
+                randomBookmarkEntrySourceOwner = nil
                 BearyMotion.setHidden(true, on: randomCard)
                 refreshModulesLayoutPreservingInputFocus()
                 BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
@@ -38,6 +41,7 @@ extension BearyProfileViewController {
             return
         }
         currentWalkEntry = fresh
+        randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         onOpenEntry?(fresh)
     }
 
@@ -58,6 +62,7 @@ extension BearyProfileViewController {
         }
         guard let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
         currentWalkEntry = next
+        randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         lastWalkId = next.id
         animateRandomSwap(to: next)
         if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
@@ -143,6 +148,7 @@ extension BearyProfileViewController {
     func applyRandomEntryContent(_ entry: Entry) {
         var meta = personalDateString(timestampMs: entry.createdAt)
         randomMetaLabel.text = meta
+        bindReviewBookmarkMarker(randomBookmarkMarker, entryId: entry.id, sourceOwner: randomBookmarkEntrySourceOwner, row: randomContentStack)
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
         let randomTitle = (entry.title ?? "").trimmed
         // 标题行距 pitch = 行高 ×1.36（与本页 personalExcerptAttributed 同款 lineHeightMultiple 机制，2026-12-10 Li 定）。
@@ -156,12 +162,17 @@ extension BearyProfileViewController {
             randomTitleGIFOverlay.attach(to: randomTitleLabel, gifKeys: entry.images ?? [])
         }
         let body = personalExcerptAttributed(entry: entry, limit: 120, font: randomBodyLabel.font)
-        randomBodyLabel.attributedText = body
-        // 读屏整组名称：卡名＋日期＋标题＋正文摘要（同那年今日口径）。
+        // 仅完整原文与标题相同才略去重复摘要，不能因截断或渲染记号而误藏正文。
+        let duplicateBody = !randomTitle.isEmpty && (entry.content ?? "").trimmed == randomTitle
+        randomBodyLabel.attributedText = duplicateBody ? nil : body
         randomContentStack.accessibilityTraits = .button
-        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
-        randomBodyLabel.isHidden = body.length == 0
-        randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, duplicateBody ? "" : body.string].filter { !$0.isEmpty }.joined(separator: "，"))
+        randomBodyLabel.isHidden = duplicateBody || body.length == 0
+        if randomBodyLabel.isHidden {
+            randomBodyGIFOverlay.clear()
+        } else {
+            randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
+        }
         // 无卡片改版：正文下双图并排，取前两图；无图整行隐藏不占位。
         let photoKeys = Array((entry.images ?? []).filter { !$0.isEmpty }.prefix(2))
         for (index, thumbView) in [randomThumbView, randomThumbView2].enumerated() {
@@ -187,6 +198,7 @@ extension BearyProfileViewController {
             // 卡片隐藏时必须同步清空当前条目：旧代码只藏卡不清空，
             // 隐藏后的旧篇仍留在 currentWalkEntry 里，可被点按传进详情。
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
@@ -195,10 +207,12 @@ extension BearyProfileViewController {
             // 语料刷新后当前卡仍在池内：保留，不在用户眼皮底下换卡。
         } else if let next = BearyProfilePersonalLogic.memoryEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
             currentWalkEntry = next
+            randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
             lastWalkId = next.id
         } else {
             // 同上：隐藏分支必须清空当前条目，防旧篇残留后被点按。
             currentWalkEntry = nil
+            randomBookmarkEntrySourceOwner = nil
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
@@ -220,38 +234,54 @@ extension BearyProfileViewController {
         openYearReview()
     }
 
-    func renderYear(visible: [Entry]) {
-        // 只本人可见；今年 0 篇时整卡隐藏（年报入口对着空年没有意义）。
-        guard isOwnProfile else {
-            BearyMotion.setHidden(true, on: yearCard)
+    /// The owner belongs to the accepted sources, never to the renderer alone.
+    func yearReviewCurrentSourceOwner() -> BearyBookmarkProjection.Owner? {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let profileId = viewerUserIdValue, profileId == modulesProfileId,
+              profileId == owner.accountId, yearReviewLocalOwner == owner,
+              modulesServerCorpus.isEmpty || yearReviewServerOwner == owner else { return nil }
+        if isGuestProfile, !SessionManager.shared.isConfirmedLocalGuest { return nil }
+        return owner
+    }
+
+    func renderYear(visible: [Entry], now: Date = Date(), animated: Bool = true) {
+        let owner = yearReviewCurrentSourceOwner()
+        let entrance = owner.flatMap { _ in
+            BearyProfilePersonalLogic.yearReviewEntrance(countable: visible, isOwn: isOwnProfile, now: now)
+        }
+        applyYearEntrance(entrance, owner: owner, animated: animated)
+        scheduleYearReviewBoundary(now: now, calendar: owner == nil || visible.isEmpty
+            ? nil : BearyProfilePersonalLogic.reviewCalendar(entries: visible))
+    }
+
+    func applyYearEntrance(_ entrance: AnnualReportFillLogic.Entrance?, owner: BearyBookmarkProjection.Owner?, animated: Bool) {
+        renderedYearEntrance = entrance
+        renderedYearEntranceOwner = entrance == nil ? nil : owner
+        BearyMotion.setHidden(entrance == nil, on: yearCard, animated: animated)
+        guard let entrance else {
+            yearSummaryLabel.text = nil
+            yearCard.accessibilityLabel = nil
             return
         }
-        let year = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
-        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: visible, year: year, calendar: BearyBeijingDay.deviceCalendar)
-        guard !yearEntries.isEmpty else {
-            BearyMotion.setHidden(true, on: yearCard)
-            return
+        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, entrance.count) as String
+        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year), yearSummaryLabel.text ?? ""].joined(separator: "，")
+    }
+
+    func cancelYearReviewBoundary() {
+        yearReviewBoundaryTimer?.invalidate()
+        yearReviewBoundaryTimer = nil
+    }
+
+    func scheduleYearReviewBoundary(now: Date, calendar: Calendar?) {
+        cancelYearReviewBoundary()
+        guard yearReviewPageActive, let calendar,
+              let boundary = AnnualReportFillLogic.nextEntranceBoundary(now: now, calendar: calendar) else { return }
+        let timer = Timer(fire: boundary, interval: 0, repeats: false) { [weak self] timer in
+            guard let self, self.yearReviewPageActive, self.yearReviewBoundaryTimer === timer else { return }
+            self.yearReviewBoundaryTimer = nil
+            self.refreshYearEntranceForCurrentDate()
         }
-        BearyMotion.setHidden(false, on: yearCard)
-        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, yearEntries.count) as String
-        // 四张照片露出来：只取可露篇（暗格上锁不进），按篇序取前四图。
-        let yearPhotoKeys = Array(yearEntries.filter { $0.isContentExposable }
-            .flatMap { ($0.images ?? []).filter { !$0.isEmpty } }.prefix(4))
-        for (index, photoView) in yearPhotoViews.enumerated() {
-            guard index < yearPhotoKeys.count else {
-                photoView.isHidden = true
-                photoView.bearySetImage(url: nil)
-                continue
-            }
-            photoView.isHidden = false
-            let key = yearPhotoKeys[index]
-            if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
-                photoView.bearySetImage(url: nil)
-                photoView.image = localImage
-            } else {
-                photoView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 120 * UIScreen.main.scale)
-            }
-        }
-        yearCard.accessibilityLabel = String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year)
+        yearReviewBoundaryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 }

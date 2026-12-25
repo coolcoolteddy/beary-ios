@@ -1,6 +1,50 @@
 import CryptoKit
 import Foundation
 
+/// In-process exposure fence independent of persistent revision.marker and
+/// sync CAS counters. A privacy projection cannot observe a primary/trash
+/// publication in progress, even if its marker write subsequently fails.
+final class BearyPeoplePublicationFence {
+    private let lock = NSLock()
+    private var generation = 0
+    private var writers = 0
+    private let onChange: () -> Void
+
+    init(onChange: @escaping () -> Void = {}) { self.onChange = onChange }
+
+    static let shared = BearyPeoplePublicationFence {
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: .bearyPeoplePrivacySourcesDidChange)
+        }
+    }
+
+    func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
+
+    func begin() {
+        let first = lock.withLock {
+            generation &+= 1
+            writers += 1
+            return writers == 1
+        }
+        if first { onChange() }
+    }
+
+    func end() {
+        let last = lock.withLock {
+            generation &+= 1
+            writers -= 1
+            return writers == 0
+        }
+        if last { onChange() }
+    }
+
+    func withPublication<T>(_ work: () throws -> T) rethrows -> T {
+        begin()
+        defer { end() }
+        return try work()
+    }
+}
+
 // ===== 登录后全量同步落盘：纯存储核 =====
 //
 // 第四轮审计 17：BearyEntrySyncStore / BearyTrashSyncStore 从
@@ -11,8 +55,8 @@ import Foundation
 //
 // 第四轮审计 02：写盘一律报告成败——
 //   - saveDay / saveAll 返回 Bool，编码、建目录、原子写任一步失败即 false；
-//   - 写完回读校验：解码后 id 序列与写入一致才算成功（原子写失败时旧文件
-//     完整保留，回读到的是旧内容，id 序列对不上即判失败，不谎报成功）；
+//   - 写完直接回读主文件的完整字节；缓存、备份和仅匹配 ID 的旧内容
+//     都不能充当写入回执。
 //   - commitFullSync 只有全部日期写盘成功才清理旧日文件、才返回 true，
 //     任一日失败时保旧盘（写失败的那几天仍在新集合里，不会被清掉，
 //     其余已写好的日期照常保留），下次 kick 重跑即可对齐。
@@ -445,6 +489,45 @@ enum BearyEntrySyncStore {
         return WelcomeBackArchive(latestVisible: latestVisible)
     }
 
+    /// Quote resolution requires the live, complete archive. Never let a
+    /// recoverable display copy authorize another entry's private content.
+    static func strictQuoteSource(accountId: Int, entryId: String) -> Entry? {
+        guard !entryId.isEmpty, let markerURL = completionMarkerURL(accountId: accountId),
+              let markerBytes = try? Data(contentsOf: markerURL),
+              !BearyStoreSchema.isNewerThanSupported(markerBytes),
+              let marker = decodePlain(EntrySyncCompletion.self, from: markerBytes),
+              let dir = accountDir(accountId: accountId),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return nil }
+        var ids = Set<String>()
+        var latest: Entry?
+        var ambiguous = false
+        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let entries = BearyStoreSchema.decodeArrayForCompleteExport(
+                    Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+            for entry in entries {
+                guard let id = entry.id, !id.isEmpty else { return nil }
+                ids.insert(id)
+                guard id == entryId else { continue }
+                if let current = latest {
+                    let stamp = entry.updatedAt ?? 0
+                    let currentStamp = current.updatedAt ?? 0
+                    if stamp < currentStamp { continue }
+                    if stamp == currentStamp {
+                        ambiguous = true
+                        continue
+                    }
+                }
+                latest = entry
+                ambiguous = false
+            }
+        }
+        guard ids.count == marker.entryCount, !ambiguous, var entry = latest,
+              BearyQuoteSearchLogic.canPreview(entry) else { return nil }
+        entry.isMine = true
+        return entry
+    }
+
     /// 本地是否完整（loadAllEntries 非 nil 的轻量版）：只数去重后
     /// 条数与标记比对，不合并排序、不保留全部 Entry；任一日损坏
     /// 或总数对不上回 false。同步读盘，调用方须在后台队列调。
@@ -489,6 +572,57 @@ enum BearyEntrySyncStore {
             }
         }
         return found
+    }
+
+    /// Receipt completion must not act on a display-only or backup copy.
+    static func strictReceiptEntries(accountId: Int, matching ids: Set<String>) -> [Entry]? {
+        guard let dir = accountDir(accountId: accountId) else { return nil }
+        return strictReceiptEntries(in: dir, matching: ids, allowMissing: false)
+    }
+
+    /// People exposure uses only raw primary rows, preserving privacy and
+    /// placeholder fields and duplicate evidence. Never fall back to a backup
+    /// or the display-normalized archive. An unreadable day denies projection.
+    static func strictPeopleProjectionEntries(accountId: Int, expectedPublication: Int) -> [Entry]? {
+        guard BearyPeoplePublicationFence.shared.current() == expectedPublication,
+              let dir = accountDir(accountId: accountId),
+              let rows = strictReceiptEntries(in: dir, matching: nil, allowMissing: true),
+              BearyPeoplePublicationFence.shared.current() == expectedPublication else { return nil }
+        return rows
+    }
+
+    /// The deterministic id must not exist in either primary or backup. A
+    /// missing directory is empty only on a conclusive no-such-file error;
+    /// an unreadable day/directory is not proof of absence.
+    static func localPublicationIdIsUnused(accountId: Int, entryId: String) -> Bool {
+        guard !entryId.isEmpty,
+              let dir = accountDir(accountId: accountId),
+              let backup = backupDir(accountId: accountId),
+              let current = strictReceiptEntries(in: dir, matching: [entryId], allowMissing: true),
+              let previous = strictReceiptEntries(in: backup, matching: [entryId], allowMissing: true)
+        else { return false }
+        return current.isEmpty && previous.isEmpty
+    }
+
+    private static func strictReceiptEntries(in dir: URL, matching ids: Set<String>?, allowMissing: Bool) -> [Entry]? {
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        } catch let error as NSError where allowMissing && error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        } catch { return nil }
+        var matches: [Entry] = []
+        for name in names where name.hasSuffix(".json") && isDayKey(name.droppingJSONSuffix) {
+            guard let data = try? Data(contentsOf: dir.appendingPathComponent(name)),
+                  let entries = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+            if let ids {
+                matches.append(contentsOf: entries.filter { $0.id.map { ids.contains($0) } == true })
+            } else {
+                matches.append(contentsOf: entries)
+            }
+        }
+        return matches
     }
 
     /// 部分归档快照（离线搜索部分态）：逐日解码，只取可读日——活盘损坏时
@@ -837,10 +971,12 @@ enum BearyEntrySyncStore {
                 }
             }
         }
-        guard saveDayToDirectory(dayKey: dayKey, entries: resolved, directory: accountDir(accountId: accountId)) else { return false }
-        // 回读校验：id 序列与写入一致才算成功。
-        guard let roundTripped = loadDay(accountId: accountId, dayKey: dayKey),
-              roundTripped.map({ $0.id }) == resolved.map({ $0.id }) else { return false }
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
+        // The receipt proves the exact resolved primary bytes, not a cached
+        // or backup projection with the same IDs. Side effects only follow it.
+        guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
+                                 directory: accountDir(accountId: accountId)) != nil else { return false }
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
         // 例外：游客/本地桶没有同步轮次来写标记，无标记时读侧
         // （loadAllEntries/loadReadableEntries）恒 nil，本地日记在合集/
@@ -884,31 +1020,63 @@ enum BearyEntrySyncStore {
         }
     }
 
-    /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记——
-    /// 标记只在发布成功后由 commitFullSync / finishDiaryRun 统一写）。
-    private static func saveDayToDirectory(dayKey: String, entries: [Entry], directory: URL?) -> Bool {
-        guard let dir = directory else { return false }
-        // 日文件写盘总收口（saveDay 活盘与 commitFullSync staging
-        // 都走这里）：placeholder 是服务端 viewer 相对旗，本地桶
-        // 只装自己的日记、永不落盘——入盘带旗（同步合并／编辑
-        // 回写）在此剥掉，存量脏旗靠 loadDay 读出归一自愈。
-        var entries = entries
-        for index in entries.indices { entries[index].placeholder = nil }
-        guard let data = BearyStoreSchema.encodeArray(entries, encoder: BearyJSON.encoder) else { return false }
-        let url = dir.appendingPathComponent("\(dayKey).json")
-        do {
-            try FileManager.ensureDirectory(at: dir)
-            try data.writeAtomically(to: url)
-            return true
-        } catch {
-            return false
-        }
+    /// The receipt is specific to one physical destination and its precise
+    /// encoded bytes. It is not an account lease or an entry-version CAS.
+    struct DayWriteReceipt {
+        fileprivate let path: String
+        fileprivate let byteCount: Int
+        fileprivate let digest: Data
     }
 
-    /// 写盘校验：回读解码并比对篇数（发布完整索引前的最后一道关）。
-    private static func verifyDayFile(dayKey: String, expectedCount: Int, directory: URL?) -> Bool {
-        guard let entries = loadDayFile(dayKey: dayKey, directory: directory) else { return false }
-        return entries.count == expectedCount
+    private static func primaryDayBytes(at url: URL) -> Data? {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Single-file publication receipt, also used by the staging writer.
+    /// The injected writer is restricted to synthetic tests; production
+    /// uses the original atomic file replacement.
+    static func writeVerifiedDayFile(entries: [Entry], to url: URL,
+                                     write: (Data, URL) throws -> Void = { try $0.writeAtomically(to: $1) }) -> DayWriteReceipt? {
+        // A viewer-specific placeholder is never persisted in a diary day.
+        var persisted = entries
+        for index in persisted.indices { persisted[index].placeholder = nil }
+        guard let intended = BearyStoreSchema.encodeArray(persisted, encoder: BearyJSON.encoder) else { return nil }
+        do {
+            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            try write(intended, url)
+        } catch { return nil }
+        guard let actual = primaryDayBytes(at: url), actual == intended,
+              BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: actual,
+                                                           decoder: BearyJSON.decoder) != nil else { return nil }
+        return DayWriteReceipt(path: url.standardizedFileURL.path, byteCount: actual.count,
+                               digest: Data(SHA256.hash(data: actual)))
+    }
+
+    /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记）。
+    private static func saveDayToDirectory(dayKey: String, entries: [Entry],
+                                           directory: URL?) -> DayWriteReceipt? {
+        guard isDayKey(dayKey), let dir = directory else { return nil }
+        return writeVerifiedDayFile(entries: entries, to: dir.appendingPathComponent("\(dayKey).json"))
+    }
+
+    /// Verify the exact set and individual receipts immediately before a
+    /// staged archive is published. Keep only a hash and length per day,
+    /// rather than retaining all encoded diary bytes in memory.
+    static func verifyStagedDayReceipts(directory: URL, receipts: [String: DayWriteReceipt]) -> Bool {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: directory.path),
+              attributes[.type] as? FileAttributeType == .typeDirectory,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
+              receipts.keys.allSatisfy(isDayKey),
+              Set(names) == Set(receipts.keys.map { $0 + ".json" }) else { return false }
+        for (day, receipt) in receipts {
+            let url = directory.appendingPathComponent(day + ".json")
+            guard url.standardizedFileURL.path == receipt.path,
+                  let actual = primaryDayBytes(at: url), actual.count == receipt.byteCount,
+                  Data(SHA256.hash(data: actual)) == receipt.digest else { return false }
+        }
+        return true
     }
 
     /// 崩溃恢复：活盘缺失且 .bak 存在时把上一份完整版本搬回活盘。
@@ -918,7 +1086,9 @@ enum BearyEntrySyncStore {
               let backup = backupDir(accountId: accountId) else { return }
         guard !FileManager.default.fileExists(atPath: liveDir.path),
               FileManager.default.fileExists(atPath: backup.path) else { return }
-        try? FileManager.default.moveItem(at: backup, to: liveDir)
+        BearyPeoplePublicationFence.shared.withPublication {
+            try? FileManager.default.moveItem(at: backup, to: liveDir)
+        }
     }
 
     /// 仍有可读数据（任一日文件能解码）——中断时状态记 partial 的前提；
@@ -986,6 +1156,22 @@ enum BearyEntrySyncStore {
         guard let url = completionMarkerURL(accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
         return decodePlain(EntrySyncCompletion.self, from: data)
+    }
+
+    /// Exposure proof for the single physical diary archive. A logical
+    /// signed-in account never changes the marker's physical bucket ID.
+    /// An unsupported schema cannot authorize content exposure.
+    static func strictLocalCompletionMarker(from data: Data) -> EntrySyncCompletion? {
+        guard !BearyStoreSchema.isNewerThanSupported(data),
+              let marker = decodePlain(EntrySyncCompletion.self, from: data),
+              marker.accountId == localBucketAccountId, marker.entryCount >= 0 else { return nil }
+        return marker
+    }
+
+    static func loadStrictLocalCompletionMarker(accountId: Int) -> EntrySyncCompletion? {
+        guard let url = completionMarkerURL(accountId: accountId),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        return strictLocalCompletionMarker(from: bytes)
     }
 
     /// 存档是否可确认为完整：标记存在且账号相符（篇数核对在 loadAllEntries 里做）。
@@ -1244,36 +1430,32 @@ enum BearyEntrySyncStore {
                 }
             }
         }
+        var receipts: [String: DayWriteReceipt] = [:]
         for (dayKey, entries) in grouped {
-            guard saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
+            guard let receipt = saveDayToDirectory(dayKey: dayKey, entries: entries, directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
                 removeCompletion(accountId: accountId)
                 return false
             }
+            receipts[dayKey] = receipt
         }
         for dayKey in oldKeys where grouped[dayKey] == nil {
-            guard saveDayToDirectory(dayKey: dayKey, entries: [], directory: staging) else {
+            guard let receipt = saveDayToDirectory(dayKey: dayKey, entries: [], directory: staging) else {
                 try? FileManager.default.removeItem(at: staging)
                 removeCompletion(accountId: accountId)
                 return false
             }
+            receipts[dayKey] = receipt
         }
-        // 逐文件回读校验（解码成功且篇数一致）——写盘校验成功才发布。
-        for (dayKey, entries) in grouped {
-            guard verifyDayFile(dayKey: dayKey, expectedCount: entries.count, directory: staging) else {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
-        }
-        for dayKey in oldKeys where grouped[dayKey] == nil {
-            guard verifyDayFile(dayKey: dayKey, expectedCount: 0, directory: staging) else {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
+        // No count-only proof or tolerant fallback may publish staging.
+        guard verifyStagedDayReceipts(directory: staging, receipts: receipts) else {
+            try? FileManager.default.removeItem(at: staging)
+            removeCompletion(accountId: accountId)
+            return false
         }
         // 换盘：活盘 → .bak（保留上一份完整版本），staging → 活盘。
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         try? FileManager.default.removeItem(at: backup)
         let liveExists = FileManager.default.fileExists(atPath: liveDir.path)
         if liveExists {
@@ -1654,6 +1836,8 @@ enum BearyEntrySyncStore {
             // D23：高版本日文件不删。
             guard BearyStoreSchema.mayWrite(to: url) else { return false }
             if FileManager.default.fileExists(atPath: url.path) {
+                BearyPeoplePublicationFence.shared.begin()
+                defer { BearyPeoplePublicationFence.shared.end() }
                 do { try FileManager.default.removeItem(at: url) } catch { return false }
                 // 空日文件删了：活盘内容变了，记一次修订号。
                 bumpRevision(accountId: accountId)
@@ -1689,6 +1873,8 @@ enum BearyEntrySyncStore {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { return true }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return false }
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         var ok = true
         var removedAny = false
         for name in names {
@@ -2245,6 +2431,8 @@ enum BearyEntrySyncStore {
     /// 审计 P2-22：退出/注销时清该账号全部日记落盘（活盘 + staging + .bak +
     /// 状态文件全清；草稿桶不在此列，见 signOutLocally）。
     static func purgeAccount(accountId: Int) {
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         if let dir = accountDir(accountId: accountId) {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -2282,6 +2470,40 @@ enum BearyEntrySyncStore {
             if !saveDay(accountId: accountId, dayKey: dayKey, entries: entries) { ok = false }
         }
         return ok
+    }
+
+    /// Verify the actual source bytes of a privacy write. A successful storage
+    /// call may still preserve an older privacy state; do not treat that as
+    /// confirmation of the caller's proposal.
+    static func verifyPrivacyCommit(_ proposal: Entry, write: (Entry) -> Bool,
+                                    read: () -> Entry?) -> Bool {
+        guard write(proposal), let saved = read(), saved.id == proposal.id,
+              saved.isDeviceOnly == proposal.isDeviceOnly,
+              saved.isArchived == proposal.isArchived,
+              saved.isFaceLocked == proposal.isFaceLocked,
+              saved.createdAt == proposal.createdAt,
+              saved.updatedAt == proposal.updatedAt,
+              saved.voiceKey == proposal.voiceKey,
+              contentFingerprint(saved) == contentFingerprint(proposal)
+        else { return false }
+        return true
+    }
+
+    static func commitPrivacyEntry(accountId: Int, proposal: Entry) -> Bool {
+        verifyPrivacyCommit(proposal, write: { upsertEntry(accountId: accountId, entry: $0) }, read: {
+            readCommittedEntry(accountId: accountId, candidate: proposal)
+        })
+    }
+
+    /// Read actual live bytes, not the cached or previous backup projection.
+    static func readCommittedEntry(accountId: Int, candidate: Entry) -> Entry? {
+        guard let id = candidate.id, let created = candidate.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: candidate.tzName),
+              let url = dayFileURL(accountId: accountId, dayKey: day),
+              let data = try? Data(contentsOf: url),
+              let entries = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder)
+        else { return nil }
+        return entries.first { $0.id == id }
     }
 
     /// 置顶字段补丁落盘：按 id 在日文件里只改 pinned/pinnedAt，
@@ -2582,6 +2804,8 @@ enum BearyEntrySyncStore {
             clearLocalVoiceSidecars(entryIds: mergedEntryIds)
             BearyDiaryAttachmentStore.clearLocalBucketSource()
         } else {
+            BearyPeoplePublicationFence.shared.begin()
+            defer { BearyPeoplePublicationFence.shared.end() }
             for dayKey in successfulSourceDays {
                 if let url = dayFileURL(accountId: localBucketAccountId, dayKey: dayKey) {
                     try? FileManager.default.removeItem(at: url)
@@ -3645,7 +3869,18 @@ enum BearyTrashSyncStore {
             if let items = try read(url) { return items }
             // Old backup without primary is recoverable, but not proof of a complete current bucket.
             guard try read(backup) == nil else { return nil }
-            return []
+            do {
+                let names = try FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path)
+                let recoveryEvidence = names.contains {
+                    $0.hasPrefix("trash.json.bad-") || $0.hasPrefix("trash.json.corrupt-")
+                        || $0.hasPrefix("trash.json.bak.") || $0.hasPrefix("trash.json.tmp.")
+                }
+                return recoveryEvidence ? nil : []
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            }
         } catch { return nil }
     }
 
@@ -3695,6 +3930,9 @@ enum BearyTrashSyncStore {
         writeSequenceLock.lock()
         writeSequence += 1
         writeSequenceLock.unlock()
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: .bearyPeoplePrivacySourcesDidChange)
+        }
     }
     static func currentWriteSequence() -> Int {
         writeSequenceLock.lock()
@@ -3712,6 +3950,20 @@ enum BearyTrashSyncStore {
     /// 嵌套（读-改-写直接调 writeTrashFile，不经 saveAll）。
     private static let trashFileLock = NSLock()
 
+    /// The strict trash read runs inside its write lock; a sequence sampled
+    /// while a writer is in progress must not authorize the previous file.
+    static func strictPeopleTrashIds(accountId: Int, expectedSequence: Int, expectedPublication: Int) -> Set<String>? {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard currentWriteSequence() == expectedSequence,
+              BearyPeoplePublicationFence.shared.current() == expectedPublication,
+              let items = completeExportItems(accountId: accountId),
+              BearyPeoplePublicationFence.shared.current() == expectedPublication,
+              items.allSatisfy({ !$0.id.isEmpty && ($0.entrySnapshot?.id == nil || $0.entrySnapshot?.id == $0.id) })
+        else { return nil }
+        return Set(items.map { $0.id })
+    }
+
     /// 同步提交写盘结果：done 已写盘；stale 拉取开始后有本地回收站
     /// 写盘，本次提交跳过（调用方按过期放弃、不记失败态）；failed
     /// 写盘失败（回读校验不一致等）。
@@ -3726,6 +3978,8 @@ enum BearyTrashSyncStore {
     /// 否则收尾的提交守卫会被自己的写触发（第四轮增量 01）。
     /// 调用方须已持 trashFileLock（见上）；本函数自身不加锁。
     private static func writeTrashFile(accountId: Int, items: [TrashItem], noteWrite: Bool) -> Bool {
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         if noteWrite { noteTrashWrite() }
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
@@ -3748,6 +4002,8 @@ enum BearyTrashSyncStore {
     /// 审计新一轮 #4：与直接写盘的 writeTrashFile 分开——分批合并的
     /// 中间写仍走直接写盘；提交/进桶/清桶走这里（与原来 saveAll 同款）。
     private static func publishTrashFileAtomically(accountId: Int, items: [TrashItem]) -> Bool {
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeArray(items, encoder: BearyJSON.encoder) else { return false }
@@ -4092,6 +4348,8 @@ enum BearyTrashSyncStore {
     static func purgeAccount(accountId: Int) {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         if let dir = accountDir(accountId: accountId) {
             try? FileManager.default.removeItem(at: dir)
         }
@@ -4106,12 +4364,71 @@ enum BearyTrashSyncStore {
     static func removeItem(accountId: Int, entryId: String) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
-        guard var items = loadAll(accountId: accountId) else { return true }
+        // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
+        guard var items = completeExportItems(accountId: accountId) else { return false }
         let beforeCount = items.count
         items.removeAll { $0.id == entryId }
         guard items.count != beforeCount else { return true }
         noteTrashWrite()
         return publishTrashFileAtomically(accountId: accountId, items: items)
+    }
+
+    /// Verify the current target before registering a purge. Keep the same
+    /// lock order as refresh and merge (trash file -> tombstone table).
+    static func purgeItem(accountId: Int, expected: TrashItem) -> Bool {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard !expected.id.isEmpty, let items = completeExportItems(accountId: accountId),
+              let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return false }
+        let matched = items.filter { $0.id == expected.id }
+        guard matched.count == 1, let current = matched.first,
+              current.deletedAt == expected.deletedAt,
+              current.isSyncable == expected.isSyncable else { return false }
+        return commitVerifiedPurge(accountId: accountId, entryId: current.id,
+                                   localOnly: !current.isSyncable, items: items)
+    }
+
+    enum PeerTrashPurgeOutcome { case committed, protected, failed }
+
+    /// An authenticated peer may purge an existing syncable item or an
+    /// authoritatively absent ID. Absence must not be inferred from damaged
+    /// data, and an old device-local tombstone may not be promoted.
+    static func purgePeerItem(accountId: Int, entryId: String) -> PeerTrashPurgeOutcome {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard !entryId.isEmpty, let items = completeExportItems(accountId: accountId),
+              let url = fileURL(accountId: accountId), BearyStoreSchema.mayWrite(to: url) else { return .failed }
+        let matched = items.filter { $0.id == entryId }
+        guard matched.count <= 1 else { return .failed }
+        if let item = matched.first, !item.isSyncable || item.entrySnapshot?.isDeviceOnly == true {
+            return .protected
+        }
+        return commitVerifiedPurge(accountId: accountId, entryId: entryId, localOnly: false,
+                                   items: items, allowLocalOnlyUpgrade: false) ? .committed : .failed
+    }
+
+    /// Caller holds trashFileLock; this also covers absent peer IDs without
+    /// creating a needless empty trash file.
+    private static func commitVerifiedPurge(accountId: Int, entryId: String,
+                                            localOnly: Bool, items: [TrashItem],
+                                            allowLocalOnlyUpgrade: Bool = true) -> Bool {
+        let kept = items.filter { $0.id != entryId }
+        return BearyTombstoneStore.withVerifiedPurge(
+            accountId: accountId, entryId: entryId, localOnly: localOnly,
+            allowLocalOnlyUpgrade: allowLocalOnlyUpgrade) {
+            guard kept.count != items.count else { return .removed }
+            noteTrashWrite()
+            if publishTrashFileAtomically(accountId: accountId, items: kept),
+               completeExportItems(accountId: accountId)?.map({ $0.id }) == kept.map({ $0.id }) {
+                return .removed
+            }
+            // Roll back only when the original strictly readable bucket
+            // still exists. An ambiguous write must not reopen resurrection.
+            if completeExportItems(accountId: accountId)?.map({ $0.id }) == items.map({ $0.id }) {
+                return .unchanged
+            }
+            return .uncertain
+        }
     }
 
     /// 本地过期清理（Plus 阶段3对表第7项）：回收站保留期免费 30 天、
@@ -4134,7 +4451,9 @@ enum BearyTrashSyncStore {
                                    deviceOnlyOnly: Bool, nowMs: Int,
                                    protectedIds: Set<String> = []) -> Bool {
         if protectedIds.contains(item.id) { return false }
-        if deviceOnlyOnly && item.shouldPropagate { return false }
+        // Eligibility for local expiry follows the local retention tier;
+        // whether the resulting purge propagates is separately isSyncable.
+        if deviceOnlyOnly && !item.isLocalOnly { return false }
         guard let deletedAt = item.deletedAt else { return false }
         // D24：保留期对未来删除时间按现在计。
         let start = BearyClockClamp.retentionStartMs(
@@ -4179,6 +4498,21 @@ enum BearyTrashSyncStore {
         return publishTrashFileAtomically(accountId: accountId, items: kept) ? kept : items
     }
 
+    static func hasStoredTrashFiles(accountId: Int) -> Bool {
+        guard let primary = fileURL(accountId: accountId),
+              let backup = backupFileURL(accountId: accountId) else { return true }
+        return [primary, backup].contains { url in
+            do {
+                _ = try FileManager.default.attributesOfItem(atPath: url.path)
+                return true
+            } catch let error as NSError
+                where error.domain == NSCocoaErrorDomain
+                    && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return false
+            } catch { return true }
+        }
+    }
+
     /// 删帖进桶：新删的 deletedAt 最大，按服务端序插到头部。
     /// 桶不存在时不建半截桶（进回收站页走网络首拉，登录同步会建整桶）；下次静默刷新用服务端值纠正残差。
     /// 返回值：true = 桶状态已正确（无桶可写时同样 true，不是失败）；false = 应写未写成。
@@ -4198,7 +4532,9 @@ enum BearyTrashSyncStore {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         guard let entryId = entry.id else { return true }
-        guard var items = loadAll(accountId: accountId) ?? (createBucketIfMissing ? [] : nil) else { return true }
+        // 进桶也是写前完整性证明，不能以旧备份/部分坏条作新主桶的依据。
+        guard var items = completeExportItems(accountId: accountId) else { return false }
+        if !hasStoredTrashFiles(accountId: accountId), !createBucketIfMissing { return true }
         items.removeAll { $0.id == entryId }
         let nowMs = Date.nowMs
         // R16-3：原 Entry 的标题/图片 keys/可见性一并进桶——此前 memberwise init

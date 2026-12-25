@@ -18,7 +18,7 @@ class ReviewContracts(unittest.TestCase):
                            ("private func scopeChangedFromFullscreen()", "private func applyScopeState()")):
             self.assertIn("applyScopeState()", section(source, begin, end))
         shared = section(source, "private func applyScopeState()", "@objc private func canvasTapped")
-        for field in ("singleMonthRows", "summaryLabel.text", "rotorIndex = nil", "updateCanvasAccessibilityLabel()", "canvasHeightConstraint"):
+        for field in ("singleMonthRows", "summaryLabel.text", "rebuildCanvasAccessibility()", "canvasHeightConstraint"):
             self.assertIn(field, shared)
         self.assertIn("timeZone: configuredTimeZone", source)
 

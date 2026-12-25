@@ -41,6 +41,19 @@ enum BearySheetSizing {
         return max(height, minimumHeight)
     }
 
+    /// Minimum height for one or more actual text lines, preserving the component's
+    /// existing spacing and vertical insets. Use the same measured height for the
+    /// visible row and the enclosing sheet instead of calculating separate estimates.
+    static func adaptiveRowHeight(
+        lineHeights: [CGFloat],
+        spacing: CGFloat,
+        verticalInset: CGFloat,
+        minimumHeight: CGFloat
+    ) -> CGFloat {
+        let interline = CGFloat(max(0, lineHeights.count - 1)) * spacing
+        return max(minimumHeight, ceil(lineHeights.reduce(0, +) + interline + 2 * verticalInset))
+    }
+
     /// 整 view fitting 去双计：整 view 的底锚已把「底边距＋当前
     /// 安全区」含进 fitting 高，再加一份 padding+safe 即双计
     /// （选择日期实测多约 55 的一源）。只补差额：目标安全区

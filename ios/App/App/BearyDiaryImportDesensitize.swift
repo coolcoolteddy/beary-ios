@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 /// 日记导入脱敏（脱敏 AI 客户端侧）：把未知格式的纯文本导出（以一叶
@@ -98,13 +99,7 @@ enum BearyDiaryImportDesensitize {
         case .dateLine:
             // 只留日期 token 本身：日期行尾巴可能带正文
             // （如「2026/12/9 看海」），整行原样发会把正文带出本机。
-            return truncatedToToken(line, patterns: [
-                "\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?",
-                "\\d{4}\\.\\d{1,2}\\.\\d{1,2}",
-                "\\d{4}\\d{2}\\d{2}(?![0-9])",
-                "\\d{1,2}\u{6708}\\d{1,2}\u{65E5}",
-                "\\d{1,2}/\\d{1,2}",
-            ])
+            return maskedDateLine(line)
         case .timeLine:
             // 只留紧跟可选时间前缀的时间 token：前缀后先出现
             // 正文再出现时间（如「time: 秘密 9:30」）时，前缀与
@@ -129,15 +124,31 @@ enum BearyDiaryImportDesensitize {
         }
     }
 
-    /// 截到第一个结构 token 的末尾（含行首标记前缀）：token 后
-    /// 的正文一律丢弃；找不到 token 回占位，绝不整行原样发。
-    private static func truncatedToToken(_ line: String, patterns: [String]) -> String {
+    private static func maskedDateLine(_ line: String) -> String {
+        guard extractDateComponents(line) != nil else { return bodyPlaceholder }
+        var rest = stripHeadingMarkers(line)
+        var prefix = ""
+        for candidate in ["date", "created_at", "created", "datetime",
+                          "\u{65e5}\u{671f}", "\u{65f6}\u{95f4}"] {
+            guard rest.lowercased().hasPrefix(candidate) else { continue }
+            let remainder = String(rest.dropFirst(candidate.count)).trimmedWhitespace
+            guard let colon = remainder.first, colon == ":" || colon == "\u{FF1A}" else { continue }
+            prefix = candidate + String(colon) + " "
+            rest = String(remainder.dropFirst()).trimmedWhitespace
+            break
+        }
+        // Never scan past the validated leading token. In particular a later
+        // hyphen date cannot make private text after a dotted date visible.
+        let patterns = [
+            "^\\d{4}[\u{5E74}/\\-]\\d{1,2}[\u{6708}/\\-]\\d{1,2}\u{65E5}?",
+            "^\\d{4}\\.\\d{1,2}\\.\\d{1,2}",
+            "^\\d{8}(?![0-9])",
+        ]
         for pattern in patterns {
             guard let regex = BearyRegexCache.regex(pattern: pattern),
-                  let match = regex.firstMatch(
-                    in: line, range: NSRange(line.startIndex..., in: line)),
-                  let range = Range(match.range, in: line) else { continue }
-            return String(line[..<range.upperBound])
+                  let match = regex.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)),
+                  let range = Range(match.range, in: rest) else { continue }
+            return prefix + String(rest[range])
         }
         return bodyPlaceholder
     }
@@ -333,52 +344,118 @@ enum BearyDiaryImportDesensitize {
     static let maxPayloadSamples = 3
     static let maxPayloadSampleLength = 200
 
-    /// CSV／JSON 结构描述：只含字段名，字段过多只发前 100 个。
-    static func fieldStructure(key: String, names: [String]) -> [String: Any] {
-        [key: Array(names.prefix(100))]
-    }
-
-    /// CSV 样本：跳过表头行，至多 3 行，逐格脱敏后截到 200 字。
-    static func csvSamples(columns: [String], rows: [[String]]) -> [String] {
-        rows.dropFirst().prefix(maxPayloadSamples).map { row in
-            let cells = row.enumerated().map { index, value in
-                let name = index < columns.count ? columns[index] : "col\(index)"
-                return "\(name)=\(sampleValue(value))"
-            }
-            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+    /// Field names can be private values (headerless CSV, JSON object keys).
+    /// Only synthetic aliases leave the device; original names remain in the
+    /// local plan and are used solely to validate and translate a mapping.
+    static func selectedFieldsAreUnique(_ selected: [String], among fields: [String]) -> Bool {
+        guard Set(selected).count == selected.count else { return false }
+        return selected.allSatisfy { field in
+            !field.isEmpty && fields.filter { $0 == field }.count == 1
         }
     }
 
-    /// JSON 样本：至多 3 条，键名排序逐项脱敏后截到 200 字。
-    static func jsonSamples(items: [[String: Any]]) -> [String] {
-        items.prefix(maxPayloadSamples).map { item in
-            let cells = item.keys.sorted().map { key in
-                "\(key)=\(sampleValue(item[key]))"
+    struct FieldAliasPlan {
+        let names: [String]
+        let aliases: [String]
+
+        init?(names: [String]) {
+            guard !names.isEmpty, names.allSatisfy({ !$0.trimmed.isEmpty }),
+                  Set(names).count == names.count else { return nil }
+            self.names = Array(names.prefix(100))
+            self.aliases = self.names.enumerated().map { index, name in
+                let role = BearyDiaryImportDesensitize.fieldRole(name)
+                return "field_\(index + 1)" + (role.map { "_\($0)" } ?? "")
             }
-            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+        }
+
+        func originalField(for alias: String?) -> String? {
+            guard let alias, let index = aliases.firstIndex(of: alias) else { return nil }
+            return names[index]
+        }
+
+        /// Decode the exact request aliases; malformed optional values must
+        /// not silently turn into nil or overlap another selected column.
+        func decodeMapping(_ raw: [String: Any]) -> [String: String]? {
+            let roles = ["dateField", "bodyField", "titleField", "tagsField", "locationField"]
+            var result: [String: String] = [:]
+            for role in roles {
+                guard let value = raw[role], !(value is NSNull) else { continue }
+                guard let alias = value as? String else { return nil }
+                if alias.isEmpty { continue }
+                guard let field = originalField(for: alias), !result.values.contains(field) else { return nil }
+                result[role] = field
+            }
+            guard result["dateField"] != nil, result["bodyField"] != nil else { return nil }
+            return result
         }
     }
 
-    /// AI 样本单值脱敏：日期／时间戳／数字／布尔是结构特征原样留
-    /// （截断 32 字），其余文本只报字数占位（标题与正文靠字数
-    /// 区分），数组／对象只报规模（对象只报键名，不报值）。
+    struct MappingSample {
+        let plan: FieldAliasPlan
+        let structure: [String: Any]
+        let samples: [String]
+    }
+
+    /// A closed local vocabulary, not a substring or a forwarded header.
+    /// Unknown names are represented by a plain synthetic ordinal.
+    private static func fieldRole(_ raw: String) -> String? {
+        let name = raw.trimmed.lowercased().filter { $0 != "_" && $0 != "-" && $0 != " " }
+        switch name {
+        case "date", "day", "when", "created", "createdat", "timestamp", "time", "\u{65E5}\u{671F}", "\u{65F6}\u{95F4}": return "date"
+        case "body", "content", "text", "diary", "entry", "journal", "note", "message", "\u{6B63}\u{6587}", "\u{5185}\u{5BB9}", "\u{65E5}\u{8BB0}": return "body"
+        case "title", "heading", "subject", "\u{6807}\u{9898}": return "title"
+        case "tag", "tags", "labels", "\u{6807}\u{7B7E}": return "tags"
+        case "location", "placename", "place", "\u{5730}\u{70B9}", "\u{4F4D}\u{7F6E}": return "location"
+        default: return nil
+        }
+    }
+
+    /// Without a recognizable date/body header, the first row might be a
+    /// diary, not a schema. Don't send any request; keep the manual entry.
+    static func csvMappingSample(columns: [String], rows: [[String]]) -> MappingSample? {
+        guard let plan = FieldAliasPlan(names: columns),
+              let first = rows.first, first.count == columns.count,
+              first.map({ $0.trimmed }) == columns.map({ $0.trimmed }),
+              plan.names.contains(where: { fieldRole($0) == "date" }),
+              plan.names.contains(where: { fieldRole($0) == "body" }) else { return nil }
+        let samples = rows.dropFirst().prefix(maxPayloadSamples).map { row in
+            let cells = plan.aliases.enumerated().map { index, alias in
+                "\(alias)=\(sampleValue(index < row.count ? row[index] : nil))"
+            }
+            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+        }
+        return MappingSample(plan: plan, structure: ["columns": plan.aliases], samples: samples)
+    }
+
+    static func jsonMappingSample(keys: [String], items: [[String: Any]]) -> MappingSample? {
+        guard let plan = FieldAliasPlan(names: keys) else { return nil }
+        let samples = items.prefix(maxPayloadSamples).map { item in
+            let cells = zip(plan.names, plan.aliases).map { name, alias in
+                "\(alias)=\(sampleValue(item[name]))"
+            }
+            return String(cells.joined(separator: " | ").prefix(maxPayloadSampleLength))
+        }
+        return MappingSample(plan: plan, structure: ["keys": plan.aliases], samples: samples)
+    }
+
+    /// Unknown structured values are never sent verbatim, including numbers
+    /// that look like timestamps, phone numbers, identity documents, account
+    /// IDs, and nested keys. Only their broad shape is needed for mapping.
     static func sampleValue(_ value: Any?) -> String {
         switch value {
         case let number as NSNumber:
-            // JSON 布尔也是 NSNumber（objCType c），与数字分开报。
-            if String(cString: number.objCType) == "c" { return number.boolValue ? "true" : "false" }
-            return String(number.stringValue.prefix(32))
+            return CFGetTypeID(number) == CFBooleanGetTypeID() ? "[boolean]" : "[number]"
         case let text as String:
             let trimmed = text.trimmed
             if trimmed.isEmpty { return "[empty]" }
-            if Double(trimmed) != nil || parseImportDate(trimmed, timeZone: .current) != nil {
-                return String(trimmed.prefix(32))
-            }
+            if ["true", "false"].contains(trimmed.lowercased()) { return "[boolean]" }
+            if Double(trimmed) != nil { return "[number]" }
+            if parseImportDate(trimmed, timeZone: .current) != nil { return "[date]" }
             return "[text \(trimmed.count) chars]"
         case let list as [Any]:
             return "[list \(list.count)]"
         case let dict as [String: Any]:
-            return "[object \(dict.keys.sorted().joined(separator: ","))]"
+            return "[object \(dict.count)]"
         default:
             return "[empty]"
         }

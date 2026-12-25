@@ -379,6 +379,15 @@ enum BearyProfilePersonalLogic {
 
     // MARK: - 年度回顾
 
+    /// Shared live entrance projection. The latest countable diary selects the review
+    /// calendar, while each diary retains its own calendar for year membership.
+    static func yearReviewEntrance(countable: [Entry], isOwn: Bool, now: Date = Date()) -> AnnualReportFillLogic.Entrance? {
+        let calendar = reviewCalendar(entries: countable)
+        return AnnualReportFillLogic.seasonalEntrance(now: now, calendar: calendar, isOwn: isOwn) { year in
+            yearEntries(entries: countable, year: year, calendar: calendar).count
+        }
+    }
+
     /// 当年条目（按各篇自身时区算年，2026-11-21 v20 §二），createdAt 降序。
     /// 当年条目是年度回顾总篇数、最长连续与词汇指纹的共同源头。
     static func yearEntries(entries: [Entry], year: Int, calendar: Calendar) -> [Entry] {
@@ -1528,44 +1537,67 @@ final class BearyProfilePersonalModulesCard: UIView {
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
-        stack.spacing = 10
+        stack.spacing = BearySpace.md
         return stack
     }()
 
-    /// 微明度卡片（2026-12-23 Li 定改回）：surface1 底、12 圆角、
-    /// 内边距上下 12／左右 cardInset。showsChevron 只给整卡点按的
-    /// 入口卡（年度回顾）留标题右箭头作入口提示，其余卡不带。
+    private let titleLabel = UILabel()
+    private let headerStack = UIStackView()
+    private var headerAction: UIView?
+
+    /// 回顾书页：所有模块共用页面底色，无卡片轮廓和分隔线。
+    /// 统一标题与右端入口，模块之间由外层栈的留白形成层次。
     init(title: String, showsChevron: Bool = false) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        backgroundColor = BearyColors.surface1
-        layer.borderWidth = 0
-        layer.cornerRadius = BearyCorners.single
-        clipsToBounds = true
-        let titleLabel = UILabel()
+        backgroundColor = .clear
+        clipsToBounds = false
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        titleLabel.font = BearyDynamicType.sectionTitleFont()
+        titleLabel.font = BearyDynamicType.titleBoldFont()
         titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.numberOfLines = 0
         titleLabel.textColor = BearyColors.ink
         titleLabel.text = title
+        titleLabel.accessibilityTraits.insert(.header)
+        headerStack.axis = .horizontal
+        headerStack.alignment = .center
+        headerStack.spacing = BearySpace.sm
+        headerStack.addArrangedSubview(titleLabel)
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        headerStack.addArrangedSubview(spacer)
         if showsChevron {
-            let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 14))
+            let chevron = BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
             chevron.tintColor = BearyColors.gray
-            let titleRow = UIStackView(arrangedSubviews: [titleLabel, chevron])
-            titleRow.axis = .horizontal
-            titleRow.alignment = .center
-            titleRow.spacing = BearySpace.sm
-            contentStack.addArrangedSubview(titleRow)
-        } else {
-            contentStack.addArrangedSubview(titleLabel)
+            chevron.isAccessibilityElement = false
+            NSLayoutConstraint.activate([
+                chevron.widthAnchor.constraint(equalToConstant: 16),
+                chevron.heightAnchor.constraint(equalToConstant: 16),
+            ])
+            headerStack.addArrangedSubview(chevron)
         }
+        contentStack.addArrangedSubview(headerStack)
         addSubview(contentStack)
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.cardInset),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.cardInset),
-            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            contentStack.topAnchor.constraint(equalTo: topAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+    }
+
+    func useQuietTitle() {
+        titleLabel.font = BearyDynamicType.secondaryFont()
+        titleLabel.textColor = BearyColors.gray
+    }
+
+    func setHeaderAction(_ action: UIView) {
+        guard headerAction == nil else { return }
+        headerAction = action
+        action.setContentHuggingPriority(.required, for: .horizontal)
+        action.setContentCompressionResistancePriority(.required, for: .horizontal)
+        headerStack.addArrangedSubview(action)
     }
 
     required init?(coder: NSCoder) {

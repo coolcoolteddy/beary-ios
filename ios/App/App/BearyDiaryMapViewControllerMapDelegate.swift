@@ -30,9 +30,11 @@ extension BearyDiaryMapViewController {
             marker.markerTintColor = BearyColors.orange
             marker.glyphTintColor = BearyColors.onBrand
             let total = cluster.memberAnnotations.reduce(0) { sum, member in
-                sum + (group(for: member)?.count ?? 1)
+                sum + DiaryMapPinGlyph.representedCount(aggregateCount: (member as? DiaryMapAnnotation)?.totalCount) {
+                    group(for: member)?.count
+                }
             }
-            marker.glyphText = "\(total)"
+            marker.glyphText = DiaryMapPinGlyph.text(count: total)
             marker.accessibilityLabel = NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, total) as String
             return marker
         }
@@ -61,11 +63,8 @@ extension BearyDiaryMapViewController {
         marker.glyphTintColor = BearyColors.onBrand
         // 逐级聚合：字形＝该区域实际总篇数（超 99 显 99+），标题＝
         // 该层地名（浙江省／宁波市／鄞州区／具体地点）。
-        if let pin = annotation as? DiaryMapAnnotation, pin.totalCount > 0 {
-            marker.glyphText = pin.totalCount > 99 ? "99+" : "\(pin.totalCount)"
-            // 展示审计 G12-L11：篇数只画在针体字形里，读屏只读地点名——label 拼入篇数。
-            let placeName = (annotation.title ?? nil) ?? ""
-            marker.accessibilityLabel = String(format: NSLocalizedString("map.pin_a11y_format", comment: ""), placeName, pin.totalCount)
+        if let pin = annotation as? DiaryMapAnnotation {
+            configurePinDisplay(marker, annotation: pin, count: pin.totalCount)
         } else {
             marker.glyphText = nil
             marker.accessibilityLabel = nil

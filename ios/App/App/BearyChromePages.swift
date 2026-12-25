@@ -585,9 +585,9 @@ extension BearyChromeViewController {
         guard let entryId = entry.id else { return }
         // 审计 P2-23：删除是作者动作——非作者不弹确认（服务端同样校验作者，客户端先拦）。
         // 游客本地篇同为本人（置顶 isOwn 同口径）：走本地回收站，不发服务端。
-        // 传播口径：只留本机／本地独有篇从未出境不传播；其余
+        // 传播口径：仅只留本机不传播；待同步篇可能已有远端副本，其余
         // （含游客局域网篇）删后登记墓碑传播到各条同步路。
-        let propagateDelete = entry.shouldPropagate
+        let propagateDelete = entry.isSyncable
         // 删除统一本地先行（批1止血支3）：确认即乐观摘行＋写本地
         // 墓碑（回收站桶＋日文件摘篇，唯一真相），传播随后走同步
         // 路；离线／在线／已同步／本地篇同一条路，不发服务端

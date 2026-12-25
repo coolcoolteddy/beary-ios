@@ -1890,7 +1890,7 @@ final class BearyPlusPageViewController: UIViewController {
 
     /// 隐私政策：设置页同款原生法律页（服务器＋缓存＋包内兜底，不开网页）。
     @objc private func legalPrivacyTapped() {
-        let vc = BearyLegalTextViewController(pageTitle: NSLocalizedString("plus.legal_privacy", comment: ""), pageText: BearyLegalServerText.displayText(for: .privacy), pageVersion: BearyLegalServerText.cachedUpdatedAt(for: .privacy))
+        let vc = BearyLegalTextViewController(pageTitle: NSLocalizedString("plus.legal_privacy", comment: ""), document: .privacy)
         vc.modalPresentationStyle = .fullScreen
         // 全页视差过渡：此前是 fadeRise、无左边缘右滑；改走 EdgeDismiss
         // （欢迎页法律文字页同款）。

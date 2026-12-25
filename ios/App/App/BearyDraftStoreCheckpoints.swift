@@ -23,15 +23,22 @@ extension BearyDraftStore {
 
     /// 同步写检查点（原子替换，调用方在 ioQueue 上调；false = 编码/写盘失败）。
     static func saveEditCheckpoint(_ checkpoint: BearyEditCheckpoint, forAccount accountId: Int?) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         guard let url = editCheckpointFileURL(entryId: checkpoint.entryId, forAccount: accountId),
-              BearyStoreSchema.mayWrite(to: url),
+              writeEditCheckpoint(checkpoint, to: url) else { return false }
+        if lastEditCheckpointError?.entryId == checkpoint.entryId { lastEditCheckpointError = nil }
+        return true
+    }
+
+    /// The exact atomic write used by production and isolated disk fixtures.
+    static func writeEditCheckpoint(_ checkpoint: BearyEditCheckpoint, to url: URL) -> Bool {
+        guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(checkpoint, encoder: JSONEncoder()) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.writeAtomically(to: tmp)
             try FileManager.replaceItemOrMove(at: tmp, to: url)
-            // 健康检查点已落盘，旧的损坏诊断不再有效。
-            if lastEditCheckpointError?.entryId == checkpoint.entryId { lastEditCheckpointError = nil }
             return true
         } catch {
             try? FileManager.default.removeItem(at: tmp)
@@ -64,6 +71,8 @@ extension BearyDraftStore {
     /// 同步清检查点（文件不存在也算成功）。清掉的同时清掉该篇的损坏诊断。
     @discardableResult
     static func clearEditCheckpoint(entryId: String, forAccount accountId: Int?) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         guard let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId) else { return false }
         // D23：高版本检查点不删（本版读不懂其未知字段，保留等升级）。
         guard BearyStoreSchema.mayWrite(to: url) else { return false }

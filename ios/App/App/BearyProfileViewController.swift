@@ -152,6 +152,12 @@ class BearyProfileViewController: UIViewController {
     /// 那年今日锚点走查看设备时区：上次渲染「那年今天」的设备时区日期
     /// （yyyy-MM-dd，.current），与 lastBeijingDateRendered 同口径并行比对。
     var lastDeviceDateRendered: String?
+    var renderedYearEntrance: AnnualReportFillLogic.Entrance?
+    var renderedYearEntranceOwner: BearyBookmarkProjection.Owner?
+    var yearReviewLocalOwner: BearyBookmarkProjection.Owner?
+    var yearReviewServerOwner: BearyBookmarkProjection.Owner?
+    var yearReviewPageActive = false
+    var yearReviewBoundaryTimer: Timer?
     /// 113 模块分页失败态：失败不再静默全灭——本轮已拉到的页（或旧全量语料）
     /// 照常渲染，另加重试行明示失败；从未拉到页时只显重试行。
     var modulesLoadFailed = false
@@ -326,7 +332,7 @@ class BearyProfileViewController: UIViewController {
         let stackValue = UIStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
         stackValue.axis = .vertical
-        stackValue.spacing = BearySpace.lg
+        stackValue.spacing = BearySpace.xxxl
         stackValue.alignment = .fill
         return stackValue
     }()
@@ -351,14 +357,23 @@ class BearyProfileViewController: UIViewController {
     let statsCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.writing_stats_title", comment: ""))
     /// 写作热力图模块：GitHub 式 27 周 × 7 天格子，放写作统计卡上方（预览 v5 定版）。
     let heatmapView = BearyHeatmapView()
-    let statsTotalValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
+    let statsTotalValueLabel: UILabel = {
+        let label = BearyProfilePersonalModulesCard.statValueLabel()
+        label.font = BearyDynamicType.reviewMetricFont(primary: true)
+        label.numberOfLines = 0
+        return label
+    }()
     let statsCharsValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
     let statsMonthValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
-    let statsStreakValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
+    let statsStreakValueLabel: UILabel = {
+        let label = BearyProfilePersonalModulesCard.statValueLabel()
+        label.font = BearyDynamicType.reviewMetricFont(primary: false)
+        label.numberOfLines = 0
+        return label
+    }()
     let statsRhythmValueLabel = BearyProfilePersonalModulesCard.statValueLabel()
-    /// 写作统计 2×2 网格的两行：超大字号时改单列（见 updateStatsGridLayout）。
+    /// 书页统计：辅助功能字号改为单列（见 updateStatsGridLayout）。
     var statsGridRowTop: UIStackView?
-    var statsGridRowBottom: UIStackView?
     /// 写作统计在途代次：renderStats 每调一次即 +1；过期回调（旧语料 /
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
@@ -366,6 +381,7 @@ class BearyProfileViewController: UIViewController {
     /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
+    let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
     /// 那年今日右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
@@ -457,7 +473,16 @@ class BearyProfileViewController: UIViewController {
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
     let randomCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.random_walk_title", comment: ""))
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
-    let randomTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
+    let randomBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
+    var bookmarkPresentationProjection: BearyBookmarkProjection?
+    var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
+    var reviewBookmarkCorpusOwner: BearyBookmarkProjection.Owner?
+    var randomBookmarkEntrySourceOwner: BearyBookmarkProjection.Owner?
+    let randomTitleLabel: UILabel = {
+        let label = BearyProfilePersonalModulesCard.entryTitleLabel()
+        label.font = BearyDynamicType.reviewExcerptTitleFont()
+        return label
+    }()
     let randomBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
     /// 记忆回访右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
     let randomThumbView: UIImageView = {
@@ -520,22 +545,12 @@ class BearyProfileViewController: UIViewController {
         randomTagsScrollView.heightAnchor.constraint(equalToConstant: 44).bearyPriority998()
     }()
     lazy var randomShuffleButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
+        let buttonValue = BearyHit44Button(type: .system)
         buttonValue.translatesAutoresizingMaskIntoConstraints = false
         buttonValue.setTitle(NSLocalizedString("profile.random_walk_another", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
+        buttonValue.setTitleColor(BearyColors.gray, for: .normal)
+        buttonValue.titleLabel?.font = BearyDynamicType.secondaryFont()
         buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.setImage(BearyIconImages.image(named: "icon_shuffle", pointSize: 14), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.iconTextGap, bottom: 0, right: 0)
-        // 展示审计 G2-08：次要操作改幽灵钮（透明底＋墨字＋细描边），
-        // 不再用实心墨底抢随机日记本身的视觉重心。
-        buttonValue.backgroundColor = .clear
-        buttonValue.layer.borderWidth = 1
-        buttonValue.layer.bearyDynamicBorderColor = BearyColors.line
-        buttonValue.layer.cornerRadius = BearyCorners.single
-        buttonValue.clipsToBounds = true
         buttonValue.addTarget(self, action: #selector(randomShuffleTapped), for: .touchUpInside)
         buttonValue.bearyAddPressFeedback()
         return buttonValue
@@ -584,43 +599,15 @@ class BearyProfileViewController: UIViewController {
         ])
         return rowValue
     }()
-    /// 年度回顾四张照片（只取可露篇，暗格上锁不进）。
-    let yearPhotoViews: [UIImageView] = (0..<4).map { _ in
-        let imageView = UIImageView()
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFill
-        imageView.clipsToBounds = true
-        imageView.backgroundColor = BearyColors.surface2
-        imageView.layer.cornerRadius = BearyCorners.single
-        imageView.isHidden = true
-        imageView.isAccessibilityElement = false
-        return imageView
-    }
     let yearSummaryLabel: UILabel = {
         let labelValue = UILabel()
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.font = BearyDynamicType.secondaryFont()
         labelValue.adjustsFontForContentSizeCategory = true
-        labelValue.textColor = BearyColors.ink
+        labelValue.textColor = BearyColors.gray
+        labelValue.numberOfLines = 0
         return labelValue
     }()
-    lazy var yearOpenButton: UIButton = {
-        let buttonValue = UIButton(type: .system)
-        buttonValue.translatesAutoresizingMaskIntoConstraints = false
-        buttonValue.setTitle(NSLocalizedString("profile.year_review.view_button", comment: ""), for: .normal)
-        buttonValue.setTitleColor(BearyColors.ink, for: .normal)
-        buttonValue.titleLabel?.font = BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: 14, weight: .bold)) // beary-lint: allow
-        buttonValue.titleLabel?.adjustsFontForContentSizeCategory = true
-        buttonValue.setImage(BearyIconImages.image(named: "icon_chevron_right", pointSize: 14), for: .normal)
-        buttonValue.tintColor = BearyColors.ink
-        buttonValue.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 6)
-        buttonValue.contentHorizontalAlignment = .leading
-        buttonValue.addTarget(self, action: #selector(yearReviewTapped), for: .touchUpInside)
-        buttonValue.bearyAddPressFeedback()
-        return buttonValue
-    }()
-
-
     /// 批 E 日记地图入口行（挪位后）：不再进 header，改由 refreshFooter 放进
     /// tableFooterView、排在批 C 照片区下方（与 tab 切换无关，不是 tab 内容行；
     /// tab 按钮/下划线/边线一律不动，header 底锚在 tab 区挪位后改为模块容器底）。
@@ -630,10 +617,10 @@ class BearyProfileViewController: UIViewController {
     let mapEntryRow: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
-        viewValue.backgroundColor = BearyColors.surface1
-        viewValue.layer.cornerRadius = BearyCorners.single
+        viewValue.backgroundColor = .clear
+        viewValue.layer.cornerRadius = 0
         viewValue.layer.borderWidth = 0
-        viewValue.clipsToBounds = true
+        viewValue.clipsToBounds = false
         return viewValue
     }()
 
@@ -650,22 +637,19 @@ class BearyProfileViewController: UIViewController {
         return mapView
     }()
 
-    let mapEntryIconView: UIImageView = BearyIconImageView.make(
-        image: BearyLocationIcon.image(pointSize: 20),
-        tintColor: BearyColors.ink)
-
     let mapEntryLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
-        lb.font = BearyDynamicType.secondaryFont()
+        lb.font = BearyDynamicType.titleBoldFont()
         lb.adjustsFontForContentSizeCategory = true
         lb.textColor = BearyColors.ink
+        lb.numberOfLines = 0
         lb.text = NSLocalizedString("map.title", comment: "")
         return lb
     }()
 
     let mapEntryChevronView: UIImageView =
-        BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
+        BearyIconImageView.make(image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16), tintColor: BearyColors.gray)
 
     lazy var mapEntryButton: UIButton = {
         let button = UIButton(type: .custom)
@@ -698,10 +682,13 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
+        yearReviewBoundaryTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
     }
 
@@ -710,12 +697,20 @@ class BearyProfileViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
+        refreshReviewBookmarkMarkers(BearyBookmarkStore.currentProjection())
+        bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshReviewBookmarkMarkers(projection)
+        }
         // r17-C7：跨 0 点停留本页时「那年今天」按北京时间换日——系统跨日
         // 通知与回前台时都复核一次（见 checkBeijingDayRollover）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.significantTimeChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleBeijingDayRollover), name: UIApplication.willEnterForegroundNotification, object: nil)
         // R23-#2：账号切换时清旧页面模型、在途快照失效（见 handleProfileUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
+            name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
+            name: .bearyPeopleGroupsDidChange, object: nil)
         // 清除本机数据：语料两源清掉并重拉，回顾立即空态。
         NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
         // 图片排版切档时重刷照片墙与模块（设置里改完当场生效，含老日记）。
@@ -740,7 +735,7 @@ class BearyProfileViewController: UIViewController {
         do {
             let footerWidth = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
             if footerWidth > 0, mapEntryRow.superview != nil,
-               abs(mapEntryRow.frame.width - max(footerWidth - 40, 0)) > 0.5 {
+               abs(mapEntryRow.frame.width - max(footerWidth - 2 * reviewSectionInset, 0)) > 0.5 {
                 refreshFooter()
             }
         }
@@ -761,6 +756,11 @@ class BearyProfileViewController: UIViewController {
         randomBodyGIFOverlay.update()
     }
 
+    @objc private func handlePeopleExposureChanged() {
+        guard isViewLoaded, cachedPeopleModuleView != nil else { return }
+        refreshFooter()
+    }
+
     @objc private func handleLocalDataDidClear() {
         clearStatsForSourceChange()
         modulesGeneration += 1
@@ -778,6 +778,7 @@ class BearyProfileViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        yearReviewPageActive = true
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
         playModulesEntranceIfNeeded()
@@ -788,10 +789,20 @@ class BearyProfileViewController: UIViewController {
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        yearReviewPageActive = false
+        cancelYearReviewBoundary()
+    }
+
     /// 列宽：modal 态且仅 iPad 宽 ≥821 时内容列 600 居中（D-1）；容器页态 view 本身
     /// 已被容器锁 600（宽 <821），不加第二层收窄。
     var isDesktopColumn: Bool {
         BearyDesktop.isWide(view.bounds.width)
+    }
+
+    var reviewSectionInset: CGFloat {
+        isDesktopColumn ? 0 : BearySpace.lg + BearySpace.xs
     }
 
     var headerWidthValue: CGFloat {

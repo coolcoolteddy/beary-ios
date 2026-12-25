@@ -38,6 +38,18 @@ final class BearyCaptureQueueTests: XCTestCase {
         XCTAssertEqual(BearyCaptureQueue.pendingCount(), 0)
     }
 
+    func testOverLimitTextIsRejectedWithoutPartialQueueItem() {
+        let limit = BearyCaptureQueue.maxTextCount
+        let existing = BearyCaptureQueue.enqueueText("existing", source: "test")
+        let atLimit = String(repeating: "\u{754C}", count: limit)
+        XCTAssertNil(BearyCaptureQueue.enqueueText(atLimit + "\u{5C3E}", source: "share"))
+        XCTAssertNil(BearyCaptureQueue.enqueueText(atLimit + "\u{5C3E}", source: "intent"))
+        XCTAssertEqual(BearyCaptureQueue.pendingItems(), [existing].compactMap { $0 })
+        let accepted = BearyCaptureQueue.enqueueText(atLimit, source: "share")
+        XCTAssertEqual(accepted?.text, atLimit)
+        XCTAssertEqual(BearyCaptureQueue.pendingCount(), 2)
+    }
+
     func testURLSchemeGuard() {
         XCTAssertNil(BearyCaptureQueue.enqueueURL(
             URL(string: "file:///etc/passwd")!, title: nil, source: "test"))

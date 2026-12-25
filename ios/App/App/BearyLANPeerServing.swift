@@ -11,6 +11,9 @@ import UIKit
 /// Server half of the LAN protocol: answers a peer's requests from local
 /// data. The transport never merges anything itself; it only serves what the
 /// local store already holds, in the same JSON shapes the cloud serves.
+/// The transport lends its live permission only during a synchronous commit.
+typealias BearyLANPurgeCommitGate = (() -> Result<Void, APIError>) -> Result<Void, APIError>?
+
 protocol BearyLANPeerServing: AnyObject {
     func serveFetchEntries(
         scope: BearyAPI.Scope, limit: Int, before: Int?, beforeId: String?,
@@ -24,14 +27,17 @@ protocol BearyLANPeerServing: AnyObject {
     func servePublishEntry(body: [String: Any], completion: @escaping (Result<BearyPublishResult, APIError>) -> Void)
     func serveUpdateEntry(id: String, body: [String: Any], completion: @escaping (Result<Void, APIError>) -> Void)
     func serveDeleteEntry(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
-    func servePurgeTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
+    func servePurgeTrash(id: String, commitIfAuthorized: @escaping BearyLANPurgeCommitGate,
+                         completion: @escaping (Result<Void, APIError>) -> Void)
     func serveRevokeReplica(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
     func serveRestoreTrash(id: String, completion: @escaping (Result<Void, APIError>) -> Void)
 
     /// One bookmark exchange: merge the caller's full set into this peer's
     /// store and return this peer's merged full set. Both sides converge
     /// in one round trip.
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void)
 
     /// One profile-assets exchange: merge the caller's full set into
     /// this peer's store and return this peer's merged full set.
@@ -90,7 +96,9 @@ extension BearyLANPeerServing {
 
     /// Default for peers that do not sync bookmarks (test fakes that only
     /// serve entries): fail loudly instead of silently dropping the set.
-    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
+    func serveSyncBookmarks(_ records: [BearyBookmarkSyncRecord], admission: UUID,
+                            commitIfAuthorized: @escaping BearyBookmarkSyncStore.RemoteCommitGate,
+                            completion: @escaping (Result<[BearyBookmarkSyncRecord], APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "bookmark sync is not supported by this peer"]))))
     }
 

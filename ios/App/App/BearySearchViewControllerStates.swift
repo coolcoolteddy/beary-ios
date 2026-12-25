@@ -12,8 +12,10 @@ extension BearySearchViewController {
         errorStateWrap.isHidden = true
         errorStateWrap.alpha = 1
         showingResults = false
+        retainedSearchDisplayOwner = nil
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         stateRingView.isHidden = true
         BearyIconMotion.stopSpin(on: stateRingView, key: "bearyStateSpin")
         setSearchFooter(failed: false)
@@ -161,12 +163,14 @@ extension BearySearchViewController {
         // 有旧结果的失败仍走结果区尾行重试（showFailedStateKeepingResults），不动。
         let wasErrorHidden = errorStateWrap.isHidden
         showingResults = false
+        retainedSearchDisplayOwner = nil
         resultsStack.isHidden = true
         setSearchFooter(failed: false)
         recentWrap.isHidden = true
         clearResultRows()
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         errorStateWrap.isHidden = false
         // 新规矩 (b) 同口径：错误态首次出现淡入（同态内不重播；减动效直显）。
         if wasErrorHidden && !UIAccessibility.isReduceMotionEnabled {
@@ -190,6 +194,7 @@ extension BearySearchViewController {
         showingResults = true
         setNoneStateCentered(false)
         stateWrap.isHidden = true
+        stopEmptyDecorAnimation()
         // 8-6 不变量：错误 wrap 只在 showFailedState 可见，其余路径一律藏起。
         errorStateWrap.isHidden = true
         // 结果出现时最近搜索区隐藏（只属于初始态）。
@@ -340,7 +345,7 @@ extension BearySearchViewController {
     /// 新一轮搜索 / 清空时复位翻页态（本地 FTS 偏移与 hasMore 只属于当批关键词）。
     func resetSearchPagination() {
         isLoadingMore = false
-        loadMoreCancelledMidFlight = false
+        searchPaginationIntent.reset()
         loadMoreFailed = false
         searchFooterRetryIsLoadMore = false
         searchLocalMineEntries = []

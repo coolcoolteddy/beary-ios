@@ -586,6 +586,7 @@ extension BearyComposerViewController {
         textView.accessibilityLabel = NSLocalizedString("settings.import.manual_role_body", comment: "")
         textView.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_body", comment: "")]
         textView.delegate = self
+        textView.textStorage.delegate = self
         textView.font = bodyFont
         textView.textColor = BearyColors.ink
         // 无框正文：透明底。正式修法（2026-10-26，微信输入法×编辑器隔离结论）：
@@ -713,7 +714,10 @@ extension BearyComposerViewController {
     /// 已填入的正文套统一行高（字号×1.41）（只换呈现属性，不改文字与光标语义；空文本只留 typingAttributes）。
     func applyBodyLineHeight() {
         let current = textView.attributedText ?? NSAttributedString()
-        guard current.length > 0 else { return }
+        guard current.length > 0 else {
+            indentationEdits.reset()
+            return
+        }
         let savedRange = textView.selectedRange
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineHeightMultiple = BearyDynamicType.bodyLineHeightMultiple
@@ -733,7 +737,7 @@ extension BearyComposerViewController {
                 styled.append(NSAttributedString(string: fullString.substring(with: range), attributes: newAttrs))
             }
         }
-        textView.attributedText = styled
+        installFormattedBody(styled, font: effectiveBodyFont)
         let maxLocation = styled.length
         let location = min(savedRange.location, maxLocation)
         let length = min(savedRange.length, maxLocation - location)

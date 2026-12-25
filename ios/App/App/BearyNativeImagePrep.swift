@@ -506,3 +506,67 @@ final class CustomPullRefreshController {
         }
     }
 }
+
+
+/// A reserved, non-interactive bookmark marker for entry rows. The image (not
+/// its outer slot) disappears when unselected; adjacent text never reflows.
+final class BearyBookmarkMarkerView: UIView {
+    private static let size: CGFloat = 13
+    private let icon = BearyIconImageView.make(
+        image: BearyFeedIconCache.image(named: "icon_bookmark_fill", pointSize: BearyBookmarkMarkerView.size),
+        tintColor: BearyColors.bookmarkGold, isHidden: true)
+    private var entryId: String?
+    private var owner: BearyBookmarkProjection.Owner?
+    private(set) var marked = false
+
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(origin: frame.origin, size: CGSize(width: Self.size, height: Self.size)))
+        translatesAutoresizingMaskIntoConstraints = false
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        icon.isAccessibilityElement = false
+        addSubview(icon)
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: Self.size),
+            heightAnchor.constraint(equalToConstant: Self.size),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor),
+            icon.trailingAnchor.constraint(equalTo: trailingAnchor),
+            icon.topAnchor.constraint(equalTo: topAnchor),
+            icon.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func bind(entryId: String?, projection: BearyBookmarkProjection) {
+        self.entryId = entryId
+        owner = projection.owner
+        refresh(projection)
+    }
+
+    func refresh(_ projection: BearyBookmarkProjection) {
+        setMarked(owner == projection.owner && projection.contains(entryId))
+    }
+
+    func clearBinding() {
+        entryId = nil
+        owner = nil
+        setMarked(false)
+    }
+
+    func setMarked(_ marked: Bool) {
+        self.marked = marked
+        icon.isHidden = !marked
+        isAccessibilityElement = marked
+        accessibilityLabel = marked ? NSLocalizedString("timeline.foot.bookmarked", comment: "") : nil
+    }
+
+    /// Rows that already expose one accessible button use its value, rather
+    /// than an extra focus stop for a non-interactive image.
+    func updateAccessibilityValue(on row: UIView) {
+        isAccessibilityElement = false
+        row.accessibilityValue = marked ? accessibilityLabel : nil
+    }
+}

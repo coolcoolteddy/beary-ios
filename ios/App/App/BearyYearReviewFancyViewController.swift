@@ -1066,14 +1066,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     /// 统计列：大数字＋单位小字一行，下面一行灰色说明。
-    private func statColumn(number: String, unitKey: String, label: String) -> UIView {
+    private func statColumn(number: String, unit: String, label: String) -> UIView {
         let numberLabel = UILabel()
         numberLabel.translatesAutoresizingMaskIntoConstraints = false
         numberLabel.font = BearyDynamicType.annualCappedYearReviewStatFont()
         numberLabel.adjustsFontForContentSizeCategory = true
         numberLabel.textColor = BearyColors.ink
         let text = NSMutableAttributedString(string: number, attributes: [.font: BearyDynamicType.annualCappedYearReviewStatFont()])
-        text.append(NSAttributedString(string: " " + NSLocalizedString(unitKey, comment: ""), attributes: [.font: BearyDynamicType.annualCappedSmallSemiboldFont()]))
+        text.append(NSAttributedString(string: " " + unit, attributes: [.font: BearyDynamicType.annualCappedSmallSemiboldFont()]))
         numberLabel.attributedText = text
 
         let labelLabel = UILabel()
@@ -1168,7 +1168,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         sub.textColor = BearyColors.gray
         sub.textAlignment = .center
         sub.text = String(
-            format: NSLocalizedString("year_review.fancy.cover_subtitle", comment: ""),
+            format: AnnualReportCountCopy.text(.fancyCover, count: data.total),
             "\(data.total)", "\(selectedYear)"
         )
 
@@ -1320,7 +1320,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             peakLabel.adjustsFontForContentSizeCategory = true
             peakLabel.textColor = FancyV12.orangeText
             peakLabel.textAlignment = .center
-            peakLabel.text = String(peakCount) + " " + NSLocalizedString("year_review.fancy.unit_entries", comment: "")
+            peakLabel.text = String(peakCount) + " " + AnnualReportCountCopy.text(.entries, count: peakCount)
             chart.addSubview(peakLabel)
             chartConstraints.append(peakLabel.centerXAnchor.constraint(equalTo: axisColumns[bestHour].centerXAnchor))
             chartConstraints.append(peakLabel.bottomAnchor.constraint(equalTo: bars.topAnchor, constant: -2))
@@ -1338,9 +1338,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func buildYearSection(data: FancyYearData) -> UIView {
         let title = sectionTitle("year_review.fancy.year_title")
         let row = statsRow(columns: [
-            statColumn(number: "\(data.total)", unitKey: "year_review.fancy.unit_entries", label: NSLocalizedString("year_review.fancy.stat_entries_label", comment: "")),
-            statColumn(number: "\(data.writtenDays.count)", unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.stat_days_label", comment: "")),
-            statColumn(number: "\(data.longestStreak)", unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.stat_streak_label", comment: "")),
+            statColumn(number: "\(data.total)", unit: AnnualReportCountCopy.text(.entries, count: data.total), label: NSLocalizedString("year_review.fancy.stat_entries_label", comment: "")),
+            statColumn(number: "\(data.writtenDays.count)", unit: AnnualReportCountCopy.text(.days, count: data.writtenDays.count), label: NSLocalizedString("year_review.fancy.stat_days_label", comment: "")),
+            statColumn(number: "\(data.longestStreak)", unit: AnnualReportCountCopy.text(.days, count: data.longestStreak), label: NSLocalizedString("year_review.fancy.stat_streak_label", comment: "")),
         ])
 
         // v12：差值数字标橙加粗（“比 2025 多写了 9 篇”里的 9）。
@@ -1410,8 +1410,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func buildRhythmSection(data: FancyYearData) -> UIView {
         let title = sectionTitle("year_review.fancy.rhythm_title")
         // 留灯：只留平均节奏一栏，最久空缺（断了几天）不再显示。
+        // 一位小数恒显示小数位；英文 1.0 days 仍属于复数。
         let row = statsRow(columns: [
-            statColumn(number: oneDecimalString(data.averageDaysPerEntry), unitKey: "year_review.fancy.unit_days", label: NSLocalizedString("year_review.fancy.rhythm_avg_label", comment: "")),
+            statColumn(number: oneDecimalString(data.averageDaysPerEntry), unit: NSLocalizedString("year_review.fancy.unit_days", comment: ""), label: NSLocalizedString("year_review.fancy.rhythm_avg_label", comment: "")),
         ])
         let stack = UIStackView(arrangedSubviews: [title, row])
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -1419,7 +1420,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         stack.setCustomSpacing(28, after: title)
         if let mostDay = data.mostWrittenDay {
             let line = captionLabel(String(
-                format: NSLocalizedString("year_review.fancy.rhythm_most_day", comment: ""),
+                format: AnnualReportCountCopy.text(.fancyMostDay, count: mostDay.count),
                 monthDayString(from: mostDay.date, timeZone: reviewCalendar.timeZone),
                 "\(mostDay.count)"
             ))
@@ -1457,9 +1458,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
         timeRow.spacing = 10 // beary-lint: allow
         let lateNightDate = monthDayString(from: lateNight.date, timeZone: lateNight.entry.diaryTimeZone)
         let caption = captionLabel(isPastYear
-            ? String(format: NSLocalizedString("year_review.fancy.late_night_caption_past", comment: ""),
+            ? String(format: AnnualReportCountCopy.text(.fancyNightPast, count: lateNight.lateDays),
                      lateNightDate, selectedYear, "\(lateNight.lateDays)")
-            : String(format: NSLocalizedString("year_review.fancy.late_night_caption", comment: ""),
+            : String(format: AnnualReportCountCopy.text(.fancyNightCurrent, count: lateNight.lateDays),
                      lateNightDate, "\(lateNight.lateDays)"))
 
         let stack = UIStackView(arrangedSubviews: [title, timeRow, caption])
@@ -1502,8 +1503,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
     private func buildCharsSection(data: FancyYearData) -> UIView {
         let title = sectionTitleView(text: fancyText("year_review.fancy.chars_section_title", pastKey: "year_review.fancy.chars_section_title_past"))
         let row = statsRow(columns: [
-            statColumn(number: decimalString(data.totalChars), unitKey: "year_review.fancy.unit_chars", label: String(
-                format: NSLocalizedString("year_review.fancy.chars_avg_label", comment: ""),
+            statColumn(number: decimalString(data.totalChars), unit: AnnualReportCountCopy.text(.fancyChars, count: data.totalChars), label: String(
+                format: AnnualReportCountCopy.text(.fancyShortest, count: data.shortestChars),
                 decimalString(data.averageCharsPerEntry), decimalString(data.shortestChars)
             )),
         ])
@@ -1518,7 +1519,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             line.adjustsFontForContentSizeCategory = true
             line.textColor = BearyColors.gray
             line.text = String(
-                format: NSLocalizedString("year_review.fancy.chars_longest", comment: ""),
+                format: AnnualReportCountCopy.text(.fancyLongest, count: longest.chars),
                 decimalString(longest.chars),
                 monthDayString(from: longest.date, timeZone: longest.entry.diaryTimeZone)
             )
@@ -1629,7 +1630,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             countLabel.numberOfLines = 1
             countLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
             countLabel.textColor = BearyColors.gray
-            countLabel.text = String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(tag.count)")
+            countLabel.text = String(format: AnnualReportCountCopy.text(.fancyWordDocs, count: tag.count), "\(tag.count)")
             countLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
 
             // v12：淡色轨道＋橙色渐变填充（浅橙→主橙），按占比宽，最小 4pt 可见。
@@ -1683,7 +1684,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         cityNumberLabel.textColor = BearyColors.ink
         let cityText = NSMutableAttributedString(string: topCity.name, attributes: [.font: BearyDynamicType.annualCappedYearReviewStatFont()])
         cityText.append(NSAttributedString(
-            string: " · " + String(format: NSLocalizedString("year_review.fancy.word_doc_count", comment: ""), "\(topCity.count)"),
+            string: " · " + String(format: AnnualReportCountCopy.text(.fancyWordDocs, count: topCity.count), "\(topCity.count)"),
             attributes: [.font: BearyDynamicType.annualCappedSmallSemiboldFont()]
         ))
         // 长城市名换行不缩字号（与年报城市同口径）。
@@ -1740,7 +1741,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             )
         }
         let row = statsRow(columns: [
-            statColumn(number: "\(data.totalPhotos)", unitKey: "year_review.fancy.unit_photos", label: labelText),
+            statColumn(number: "\(data.totalPhotos)", unit: AnnualReportCountCopy.text(.fancyPhotos, count: data.totalPhotos), label: labelText),
         ])
 
         let grid = UIStackView()

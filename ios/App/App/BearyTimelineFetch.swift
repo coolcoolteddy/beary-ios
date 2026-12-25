@@ -715,6 +715,7 @@ extension BearyTimelineViewController {
     private func loadTimelineLocalFirstPage(seq: Int, userId: Int, authEpoch: Int,
                                             completeSnapshot: [Entry]? = nil, snapshotRevision: Int? = nil,
                                             oldSections: [DaySection], hadOldRows: Bool, completion: (() -> Void)?) {
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         dayDiskReadQueue.async { [weak self] in
             let local: [Entry]
             let reusedRevision: Int?
@@ -763,6 +764,9 @@ extension BearyTimelineViewController {
                     return
                 }
                 strongSelf.timelineEntries = Array(local.prefix(strongSelf.firstPageLimit))
+                if sourceOwner.accountId == userId, sourceOwner.authEpoch == authEpoch {
+                    strongSelf.registerFooterCorpus(entries: strongSelf.timelineEntries, owner: sourceOwner, replacing: true)
+                }
                 strongSelf.dayEntries = strongSelf.patchedEntries(strongSelf.dayEntries, withFresh: strongSelf.timelineEntries)
                 strongSelf.timelineHasMore = local.count > strongSelf.firstPageLimit
                 strongSelf.timelineState = .loaded
@@ -800,6 +804,7 @@ extension BearyTimelineViewController {
         }
         let knownIds = Set(timelineEntries.compactMap { $0.id })
         let nextPageSeq = timelineFirstPageSeq
+        let sourceOwner = BearyBookmarkStore.currentOwner()
         // 首页卡修（2026-12-22）：本地分页落表走插行 diff（与服务器页
         // applyTimelineNextPage 同口径），不再整表 reloadData——可见行
         // 全部重配/重测高/图片 Lottie 重建正是滚动中一顿的来源。
@@ -821,7 +826,11 @@ extension BearyTimelineViewController {
                       (SessionManager.shared.currentUser?.id == userId
                         || (SessionManager.shared.currentUser == nil
                             && userId == SessionManager.localAccountId)) else { return }
-                strongSelf.timelineEntries.append(contentsOf: older.prefix(strongSelf.pageLimit))
+                let nextRows = Array(older.prefix(strongSelf.pageLimit))
+                strongSelf.timelineEntries.append(contentsOf: nextRows)
+                if sourceOwner.accountId == userId {
+                    strongSelf.registerFooterCorpus(entries: nextRows, owner: sourceOwner)
+                }
                 strongSelf.timelineHasMore = older.count > strongSelf.pageLimit
                 strongSelf.timelinePageFailed = false
                 strongSelf.timelinePageFailureCount = 0

@@ -74,9 +74,27 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var contentStackWidthCap: NSLayoutConstraint?
     var contentStackFullWidth: NSLayoutConstraint?
     var searchSeq: Int = 0
-    /// 审计 26-21：离页时若正处加载态／框忙态，记下被中断的那一轮，返回时由
-    /// viewDidAppear 用框内文本重发一次查询；非加载态离页不记、不重发。
-    var searchInterruptedOnLeave = false
+    /// Search intent is not derived from spinner visibility.
+    var searchPresentationIntent = BearySearchPresentationIntent()
+    var searchPaginationIntent = BearySearchPaginationIntent()
+    // Accepted source of rows still displayed while IME/debounce resets
+    // pagination; independent of both pending search and bookmark proof.
+    var retainedSearchDisplayOwner: BearySearchPresentationIntent.Owner?
+
+    /// A debounce ticket has no actual index lease. Only the current
+    /// first-page request or accepted pagination generation may be revoked.
+    func cancelOwnedSearchIndexLease() {
+        guard let generation = searchPresentationIntent.pending?.indexGeneration
+                ?? searchPaginationIntent.indexLease else { return }
+        BearyMineSearchIndex.shared.compareAndCancel(expectedGeneration: generation)
+    }
+
+    func currentSearchPresentationOwner() -> BearySearchPresentationIntent.Owner {
+        BearySearchPresentationIntent.Owner(
+            accountId: SessionManager.shared.currentUser?.id,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            authEpoch: BearyAPI.shared.authEpoch) // local-first: allow read-only local auth epoch; no request
+    }
     /// S10：在途搜索请求（新搜索先取消上一路；searchSeq 保留作第二道防线）。
     var lastQuery: String = ""
     var showingResults: Bool = false
@@ -98,10 +116,6 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let searchFooterRow = UIView()
     let searchLoadMoreFooterView = BearyLoadMoreFooterView()
     var isLoadingMore = false
-    /// 翻页在途离页被取消：viewWillDisappear / pageDidLeave 取消在途翻页时记一笔，
-    /// 回来（viewDidAppear）按原游标续跑同一页——游标未动、去重仍以
-    /// 在屏 id 为基准，不会重行；新搜索/切号由 resetSearchPagination 清掉。
-    var loadMoreCancelledMidFlight = false
     var loadMoreFailed = false
     /// 尾行重试当前是翻页重试（true）还是整搜重试（false，见 showFailedStateKeepingResults）。
     var searchFooterRetryIsLoadMore = false
@@ -153,6 +167,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var rowEntryIds: [String] = []
     /// 5-20：行身份 -> 视图映射（同批动画按 key 查表，不按下标配对）。
     var entryRowById: [String: UIButton] = [:]
+    var bookmarkPresentationProjection: BearyBookmarkProjection?
+    var searchBookmarkDataOwner: BearyBookmarkProjection.Owner?
+    var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
     /// 搜索行内联 GIF 覆盖层登记（卡片同款，标题＋正文各一）：建行时登记，
     /// 行摘掉时剪掉（见 clearResultRows／pruneDetachedEntryGIFRows）；
     /// 可见性由 updateVisibleEntryGIFs 按滚动视口驱动（见该函数）。
@@ -225,15 +242,15 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     let stateSubLabel = UILabel()
     let retryButton = BearyButton.retryPage()
     /// 无结果空态（Li 2026-12-16 定版 v8）：72 浅暖圆底＋中心放大镜，
-    /// 圆外铅笔/标签/日历三个灰淡小物件呼吸漂浮；文案与 CTA 不变。
+    /// 圆外铅笔/标签/日历三个灰淡小物件漂浮；文案与 CTA 不变。
     /// 其余三态（初始／加载／失败）不动，仍走 stateCircle。
     let stateEmptyIconWrap = UIView()
     let stateEmptyCircleView = UIView()
     var stateEmptyDecorViews: [UIImageView] = []
     var stateEmptyDecorBaseTransforms: [CGAffineTransform] = []
-    /// 空态呼吸是否已在跑：showState 重复调用不打回起点，离页停后
-    /// viewDidAppear 凭此重启（见 start/stopEmptyDecorAnimation）。
+    /// 同态不重播；真实 appearance 与容器切页都更新装饰生命周期。
     var stateEmptyDecorAnimating = false
+    var stateEmptyDecorPageActive = false
     let emptyActionButton = BearyButton(style: .secondaryOutline(.regular))
     var emptyActionHandler: (() -> Void)?
     /// 8-6：搜索错误重试态改走统一 BearyStateView（标题“搜索失败”+ 副文案 +
@@ -254,6 +271,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         view.backgroundColor = BearyColors.bg
         buildViews()
         buildConstraints()
+        refreshSearchBookmarkMarkers(BearyBookmarkStore.currentProjection())
+        bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
+            self?.refreshSearchBookmarkMarkers(projection)
+        }
         installBatchSelect()
         showInitialState()
         setupEdgeSwipeBack()
@@ -268,10 +289,10 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
-        // 空态呼吸：进后台系统可能移除 layer 动画且不走 viewWillDisappear，
-        // 回前台凭通知重启（见 handleEmptyDecorForeground），否则旗还在、动画已死。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
-        // 常驻动画门翻转（减动效／低电量）同样停／续空态呼吸（UI133 N14）。
+        // 退后台停漂浮，进入 active 后才按实际页面可见性续播。
+        NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorSuspended), name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: UIApplication.didBecomeActiveNotification, object: nil)
+        // 常驻动画门翻转（减动效／低电量）同样停／续空态漂浮（UI133 N14）。
         for name in BearyMotion.persistentAnimationGateNotifications {
             NotificationCenter.default.addObserver(self, selector: #selector(handleEmptyDecorForeground), name: name, object: nil)
         }
@@ -316,33 +337,21 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     /// 视图走，原生返回手势同款是键盘随页收起）；行点按是点按不是滑动，
     /// 与本手势不冲突；滚动区竖滑不受影响（边缘手势只认从左边缘起的手势）。
     var edgeSwipeActive = false
+    var edgeSwipeGeneration = 0
 
     /// U4：仅首次出现聚焦输入框；从详情返回时不再重弹键盘。
     var searchFieldFocusedOnce = false
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        stateEmptyDecorPageActive = true
         // 首次聚焦改由容器进搜索页时 pageDidReturn 延后触发（见该处）：
         // 预热建页也会走 viewDidAppear，在此聚焦会抢键盘；
         // 且键盘升起与整页淡入同拍是打开卡的一环。
         // 审计 26-21：离页中断的那轮搜索返回后重发——框内有文本按当前文本重查，
         // 无文本退回初始态；非中断返回（看详情回来等）不重发。
-        if searchInterruptedOnLeave {
-            searchInterruptedOnLeave = false
-            let query = searchField.text ?? ""
-            if query.trimmed.isEmpty {
-                showInitialState()
-            } else {
-                runSearch(query: query)
-            }
-        }
-        // 详情往返：离页时取消的在途翻页回来续跑（同一游标、同一批），
-        // 正翻到一半回来不再丢那一页；无取消在途时本旗为 false，不动。
-        if loadMoreCancelledMidFlight {
-            loadMoreCancelledMidFlight = false
-            if showingResults {
-                loadMore()
-            }
+        if !resumeInterruptedSearchIfNeeded() {
+            resumeSearchPaginationIfNeeded()
         }
         // 内联 GIF：详情返回时按视口重开（盖住时已全部停播）。
         refreshVisibleEntryGIFs()
@@ -356,6 +365,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        stateEmptyDecorPageActive = false
         if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // T3：详情全屏盖住本页时本回调触发，先记下阅读位置再收键盘。
         if showingResults {
@@ -368,11 +378,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         searchDebouncer.cancel()
         searchSeq += 1
         // 索引侧旧轮一并作废，离页后不再占串行队列跑重活。
-        BearyMineSearchIndex.shared.cancelSearches()
+        cancelOwnedSearchIndexLease()
         // 翻页在途离页：复位加载态——旧回包凭序号丢弃；若不复位，回来后
         // 尾行转圈卡死、自动翻页再也触发不了；新搜索另有 resetSearchPagination 兜底。
         // 离页时在途翻页被取消：记一笔，回来时按原游标续跑（见 viewDidAppear）。
-        loadMoreCancelledMidFlight = isLoadingMore
+        searchPaginationIntent.leave()
 
         isLoadingMore = false
         updateSearchFooter()
@@ -388,7 +398,11 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+        for name in BearyMotion.persistentAnimationGateNotifications {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

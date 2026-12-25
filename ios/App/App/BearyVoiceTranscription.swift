@@ -174,6 +174,26 @@ enum BearyTranscriptStore {
         try? FileManager.default.moveItem(at: source, to: dest)
     }
 
+    static func permitsPublicationRetry(voiceId: String, toEntryId entryId: String, accountId: Int?) -> Bool {
+        guard let destination = existingSidecarURL(forKey: entryId, accountId: accountId) else { return true }
+        guard let source = existingSidecarURL(forKey: voiceId, accountId: accountId) else { return false }
+        if source == destination { return true }
+        guard let before = load(forKey: voiceId, accountId: accountId),
+              let current = load(forKey: entryId, accountId: accountId) else { return false }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let expected = try? encoder.encode(before), let actual = try? encoder.encode(current) else { return false }
+        return expected == actual
+    }
+
+    static func copyForCommit(voiceId: String, toEntryId entryId: String, accountId: Int?) -> Bool {
+        guard let source = fileURL(forKey: voiceId, accountId: accountId),
+              let dest = fileURL(forKey: entryId, accountId: accountId) else { return false }
+        if source == dest || !FileManager.default.fileExists(atPath: source.path) { return true }
+        guard let record = load(forKey: voiceId, accountId: accountId) else { return false }
+        return write(record, forKey: entryId, accountId: accountId)
+    }
+
     /// 搜索索引取转录文本（Entry.transcriptText 缺失时的兜底）。
     static func text(forKey key: String, accountId: Int?) -> String? {
         let text = load(forKey: key, accountId: accountId)?.transcriptText?

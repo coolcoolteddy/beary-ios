@@ -1098,7 +1098,15 @@ extension BearyDetailViewController {
         BearyMotion.setHidden(!canSend, on: commentSendButton,
                               baseAlpha: commentSending ? 0.4 : 1)
         BearyMotion.setHidden(hasText, on: commentPlaceholderLabel)
-        if sendVisibilityChanged, BearyMotion.animated(true), view.window != nil {
+        // 减动效/离屏时不能沿用上次隐藏的 0.8 模型值；配置只复位缩放，
+        // alpha 和显隐仍由上面的 BearyMotion.setHidden 独占。
+        if !BearyMotion.animated(true) || view.window == nil {
+            UIView.performWithoutAnimation {
+                commentSendButton.transform = .identity
+            }
+            return
+        }
+        if sendVisibilityChanged {
             if canSend {
                 commentSendButton.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
                 BearyMotion.springAnimate(duration: BearyMotion.micro, options: [.beginFromCurrentState, .allowUserInteraction], animations: {

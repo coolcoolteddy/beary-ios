@@ -1,5 +1,81 @@
 import Foundation
 
+/// Visual image drag preview is not a draft mutation. Only an ended gesture
+/// with the same ordered identities and document/owner authority can commit.
+struct BearyImageReorderScope: Equatable {
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+}
+
+enum BearyImageReorderAdmission {
+    static func allows(isClosing: Bool, isPublishing: Bool, isDraftExitSaving: Bool,
+                       editOriginFrozen: Bool, originMismatch: Bool) -> Bool {
+        !isClosing && !isPublishing && !isDraftExitSaving && !editOriginFrozen && !originMismatch
+    }
+
+    /// A physical local bucket is not proof of a guest identity. The new
+    /// accessible action only accepts the established confirmed guest
+    /// predicate or a resolved, current account.
+    static func accessibleOwner(currentUserId: Int?, confirmedLocalGuest: Bool,
+                                identityResolved: Bool, authUnknown: Bool,
+                                cloudSessionExpired: Bool, localAccountId: Int) -> Int? {
+        guard !authUnknown, !cloudSessionExpired else { return nil }
+        if confirmedLocalGuest {
+            return currentUserId == nil ? localAccountId : nil
+        }
+        guard identityResolved, let currentUserId, currentUserId > 0 else { return nil }
+        return currentUserId
+    }
+}
+
+enum BearyImageReorderDirection: CaseIterable, Equatable {
+    case earlier, later
+
+    func target(from index: Int, count: Int) -> Int? {
+        guard count > 0, (0..<count).contains(index) else { return nil }
+        let target = self == .earlier ? index - 1 : index + 1
+        return (0..<count).contains(target) ? target : nil
+    }
+}
+
+struct BearyImageReorderTransaction<ID: Hashable> {
+    let original: [ID]
+    let scope: BearyImageReorderScope
+    private(set) var preview: [ID]
+
+    init(original: [ID], scope: BearyImageReorderScope) {
+        self.original = original
+        self.scope = scope
+        preview = original
+    }
+
+    func matches(current: [ID], scope: BearyImageReorderScope) -> Bool {
+        current == original && self.scope == scope
+    }
+
+    mutating func move(_ id: ID, to target: Int) -> Bool {
+        guard preview.indices.contains(target), let current = preview.firstIndex(of: id),
+              current != target else { return false }
+        preview.remove(at: current)
+        preview.insert(id, at: target)
+        return true
+    }
+
+    mutating func moveAdjacent(_ id: ID, direction: BearyImageReorderDirection) -> Bool {
+        guard let index = preview.firstIndex(of: id),
+              let target = direction.target(from: index, count: preview.count) else { return false }
+        return move(id, to: target)
+    }
+
+    func committedOrder(current: [ID], scope: BearyImageReorderScope, ended: Bool) -> [ID]? {
+        guard ended, matches(current: current, scope: scope), preview != original,
+              Set(original).count == original.count else { return nil }
+        return preview
+    }
+}
+
 /// Each replacement of the editor document (even reopening the same draft)
 /// invalidates the callbacks that belonged to the previous in-memory document.
 struct BearyDraftDocumentIdentity {
@@ -22,6 +98,39 @@ struct BearySong: Codable, Equatable {
     var artworkURL: String?
     var previewURL: String?
     var appleMusicURL: String?
+}
+
+/// In-memory control intent only. A pending preview may be stopped; this does
+/// not claim that audio has started. Old end/failure events cannot clear a newer request.
+struct BearySongPlaybackState {
+    enum Action: Equatable { case play, pause, openExternal, unavailable }
+
+    struct Request: Equatable {
+        let songID: String
+        let id: UUID
+    }
+
+    private(set) var active: Request?
+
+    func action(for song: BearySong) -> Action {
+        if active?.songID == song.id { return .pause }
+        if let raw = song.previewURL, URL(string: raw) != nil { return .play }
+        if let raw = song.appleMusicURL, URL(string: raw) != nil { return .openExternal }
+        return .unavailable
+    }
+
+    mutating func begin(songID: String) -> Request {
+        let request = Request(songID: songID, id: UUID())
+        active = request
+        return request
+    }
+
+    @discardableResult
+    mutating func finish(_ request: Request) -> Bool {
+        guard active == request else { return false }
+        active = nil
+        return true
+    }
 }
 
 /// 本机草稿歌曲 sidecar：按草稿身份存，不进草稿的跨端 payload。
@@ -133,6 +242,14 @@ struct BearyDraftVideoItem: Codable {
     var mimeType: String? = nil
 }
 
+/// The live editor and durable checkpoint agree on tag changes. A missing
+/// legacy field is not an explicit request to remove tags.
+enum BearyEditCheckpointTagIdentity {
+    static func differs(_ tags: [String]?, original: [String]) -> Bool {
+        tags.map { $0 != original } ?? false
+    }
+}
+
 /// 语音日记草稿项：voiceId = 录音文件在语音库里的 id（录音时新取的
 /// UUID；发布成功后改名 entryId，见 BearyVoiceStore.adopt）；
 /// duration 秒数；fileExtension 录音文件扩展名（录音固定 m4a，
@@ -155,7 +272,84 @@ struct BearyDraftVoiceItem: Codable {
     var transcriptInserted: Bool = false
 }
 
+/// Local proof of a proposed or acknowledged primary transaction. For a
+/// local publish this receipt is durable before the primary write. A retry
+/// may only finish sidecars of this exact draft, account and primary version;
+/// absent primary is ambiguous and never authorizes replay.
+struct BearyPublishReceipt: Codable, Equatable {
+    let entryId: String
+    let clientReq: String
+    let accountId: Int
+    let draftFingerprint: String?
+    let primaryFingerprint: String?
+    let createdAt: Int?
+    let updatedAt: Int?
+    let deviceOnly: Bool
+    let voiceKey: String?
+
+    init(entryId: String, clientReq: String, accountId: Int,
+         draftFingerprint: String?, expectedEntry: Entry?) {
+        self.entryId = entryId
+        self.clientReq = clientReq
+        self.accountId = accountId
+        self.draftFingerprint = draftFingerprint
+        primaryFingerprint = expectedEntry.map { BearyEntrySyncStore.contentFingerprint($0) }
+        createdAt = expectedEntry?.createdAt
+        updatedAt = expectedEntry?.updatedAt ?? expectedEntry?.createdAt
+        deviceOnly = expectedEntry?.isDeviceOnly ?? false
+        voiceKey = expectedEntry?.voiceKey
+    }
+
+    func permitsInitialLocalWrite(accountId: Int, clientReq: String, draftFingerprint: String?,
+                                  entry: Entry, existingRemainderIsClear: Bool) -> Bool {
+        guard entryId == clientReq, entry.id == entryId, existingRemainderIsClear else { return false }
+        return permitsSidecarRetry(accountId: accountId, clientReq: clientReq,
+            draftFingerprint: draftFingerprint, current: entry, resolvedId: entryId,
+            trashed: false, purged: false)
+    }
+
+    func permitsSidecarRetry(accountId: Int, clientReq: String, draftFingerprint: String?,
+                             current: Entry?, resolvedId: String, trashed: Bool, purged: Bool) -> Bool {
+        guard self.accountId == accountId, self.clientReq == clientReq,
+              let originalDraft = self.draftFingerprint, originalDraft == draftFingerprint,
+              let expected = primaryFingerprint, let createdAt, let updatedAt,
+              let current, current.id == resolvedId, current.isContentVisible,
+              !current.isPlaceholder, !trashed, !purged,
+              current.createdAt == createdAt,
+              (current.updatedAt ?? current.createdAt) == updatedAt,
+              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey else { return false }
+        return BearyEntrySyncStore.contentFingerprint(current) == expected
+    }
+}
+
 extension BearyDraft {
+    var publicationFingerprint: String? {
+        var copy = quoteReferenceOnly
+        copy.updatedAt = 0
+        copy.lastPublishFailure = nil
+        copy.sourcePublished = false
+        copy.committedReceipt = nil
+        copy.syncBaseUpdatedAt = nil
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let bytes = try? encoder.encode(copy) else { return nil }
+        return BearyCrypto.sha256Hex(bytes)
+    }
+
+    /// Quoted entries are live references, never owned draft media or text.
+    /// Keep the legacy Codable fields for reading old stores and wire payloads.
+    var quoteReferenceOnly: BearyDraft {
+        var copy = self
+        copy.quoteAuthorName = nil
+        copy.quoteAuthorAvatar = nil
+        copy.quoteCreatedAt = nil
+        copy.quoteContent = nil
+        copy.quoteImages = []
+        copy.quoteIsPublic = nil
+        copy.quoteVisibility = nil
+        return copy
+    }
+
     /// 清单 19：草稿卡字数 = 编辑器圆环口径（committedTextCount），两处口径
     /// 以编辑器为准：拼音组词串（marked text）不计、首尾空白照计（不 trim；
     /// trim 只用于发布 2000 上限判定 trimmedContent，不用于圆环）。
@@ -223,6 +417,7 @@ struct BearyDraft: Codable {
     /// 最近一次失败时原日记是否已公开（部分成功态）：只重试新篇的依据；
     /// 与 lastPublishFailure 同写同清，老草稿缺省 false。
     var sourcePublished: Bool = false
+    var committedReceipt: BearyPublishReceipt? = nil
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识
     /// （草稿创建时取一次，之后编辑/发布都不改；老草稿缺本键时按 nil 解码，
     /// 发布时取设备时区作回落）。
@@ -276,5 +471,118 @@ struct BearyDraft: Codable {
             return true
         }
         return !images.isEmpty
+    }
+}
+
+/// The original video's identity is independent of refill availability.
+enum BearyDraftVideoRecovery {
+    enum Intent: Equatable {
+        case none
+        case localPair(video: String, poster: String, duration: Int)
+        case uploadedReference(key: String, posterKey: String, duration: Int)
+        case unresolved
+    }
+
+    /// Local identifiers are an explicit replacement intent. Never collapse
+    /// one missing half into a key-only or no-video publication.
+    static func intent(_ video: BearyDraftVideoItem?,
+                       hasLocalVideo: Bool, hasLocalPoster: Bool) -> Intent {
+        guard let video else { return .none }
+        guard let duration = video.duration, duration >= 0 else { return .unresolved }
+        if video.localFile != nil || video.posterFile != nil {
+            guard let file = video.localFile?.nonBlank, let poster = video.posterFile?.nonBlank,
+                  hasLocalVideo, hasLocalPoster else { return .unresolved }
+            return .localPair(video: file, poster: poster, duration: duration)
+        }
+        guard let key = video.serverKey?.nonBlank,
+              let posterKey = video.posterKey?.nonBlank else { return .unresolved }
+        return .uploadedReference(key: key, posterKey: posterKey, duration: duration)
+    }
+
+    static func needsFailedRow(_ video: BearyDraftVideoItem, hasLocalVideo: Bool,
+                               hasLocalPoster: Bool) -> Bool {
+        intent(video, hasLocalVideo: hasLocalVideo, hasLocalPoster: hasLocalPoster) == .unresolved
+    }
+}
+
+enum BearyEditVideoIntent {
+    case unchanged, removed, replacement, unresolved
+
+    static func classify(_ video: BearyDraftVideoItem?, removed: Bool?,
+                         originalKey: String?) -> Self {
+        guard let video else {
+            return removed == true && originalKey?.nonBlank != nil ? .removed : .unchanged
+        }
+        if let key = video.serverKey?.nonBlank, key == originalKey { return .unchanged }
+        guard video.duration != nil else { return .unresolved }
+        if video.serverKey?.nonBlank != nil {
+            return video.posterKey?.nonBlank != nil ? .replacement : .unresolved
+        }
+        guard video.localFile?.nonBlank != nil,
+              video.posterFile?.nonBlank != nil || video.posterKey?.nonBlank != nil else {
+            return .unresolved
+        }
+        return .replacement
+    }
+}
+
+enum BearyVideoReplacementGate {
+    static func canInstall(expectedGeneration: Int, currentGeneration: Int,
+                           expectedItem: ObjectIdentifier?, currentItem: ObjectIdentifier?,
+                           hasDurableVideo: Bool, hasPoster: Bool) -> Bool {
+        expectedGeneration == currentGeneration && expectedItem == currentItem
+            && hasDurableVideo && hasPoster
+    }
+}
+
+struct BearyVideoPickScope: Equatable {
+    let generation: Int
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+    var expectedVideoItem: ObjectIdentifier? = nil
+}
+
+/// Picker presentation identity is deliberately independent of an active
+/// video operation. Opening a photo-only picker or canceling cannot cancel
+/// an earlier accepted video which is still preparing.
+struct BearyVideoPickerPresentation: Equatable {
+    let documentGeneration: Int
+    let ownerAccountId: Int?
+    let currentAccountId: Int?
+    let authEpoch: Int
+    var replacementItem: ObjectIdentifier? = nil
+
+    func operation(generation: Int) -> BearyVideoPickScope {
+        BearyVideoPickScope(generation: generation, documentGeneration: documentGeneration,
+            ownerAccountId: ownerAccountId, currentAccountId: currentAccountId, authEpoch: authEpoch,
+            expectedVideoItem: replacementItem)
+    }
+
+    func acceptVideo(current: Self, activeGeneration: inout Int) -> BearyVideoPickScope? {
+        guard self == current else { return nil }
+        activeGeneration &+= 1
+        return operation(generation: activeGeneration)
+    }
+}
+
+/// Single-use identity bound when a picker controller is presented, not when
+/// its delegate later returns data. Unrelated controllers cannot consume it.
+struct BearyVideoPickerBinding {
+    private var controller: ObjectIdentifier?
+    private var scope: BearyVideoPickerPresentation?
+
+    mutating func bind(controller: ObjectIdentifier, scope: BearyVideoPickerPresentation) {
+        self.controller = controller
+        self.scope = scope
+    }
+
+    mutating func take(controller: ObjectIdentifier) -> BearyVideoPickerPresentation? {
+        guard self.controller == controller else { return nil }
+        let result = scope
+        self.controller = nil
+        self.scope = nil
+        return result
     }
 }
