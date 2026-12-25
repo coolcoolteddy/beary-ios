@@ -1050,6 +1050,21 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(defaults.object(forKey: backupKey) as? Data, primary)
     }
 
+    func testBookmarkCommandProofRejectsUnknownConflictingAndOldAdmission() {
+        let id = "synthetic-bookmark"
+        XCTAssertEqual(BearyBookmarkSyncStore.confirmedLiveState(entryId: id, live: [id: 2], removed: [:]), true)
+        XCTAssertEqual(BearyBookmarkSyncStore.confirmedLiveState(entryId: id, live: [:], removed: [id: 2]), false)
+        XCTAssertNil(BearyBookmarkSyncStore.confirmedLiveState(entryId: id, live: nil, removed: [:]))
+        XCTAssertNil(BearyBookmarkSyncStore.confirmedLiveState(entryId: id, live: [:], removed: nil))
+        XCTAssertNil(BearyBookmarkSyncStore.confirmedLiveState(entryId: id, live: [id: 1], removed: [id: 2]))
+        // No data access or mutation: stale admission is checked before table reads.
+        let stale = UUID()
+        XCTAssertNil(BearyBookmarkSyncStore.confirmedBookmarkState(entryId: id, accountId: -1,
+            admission: stale, mayRead: { XCTFail("stale admission must not read"); return true }))
+        XCTAssertEqual(BearyBookmarkSyncStore.setBookmarked(entryId: id, accountId: -1, bookmarked: true,
+            admission: stale, mayCommit: { XCTFail("stale admission must not mutate"); return true }), .failed)
+    }
+
     func testExplicitBookmarkActionPublishesCommittedProjectionOnlyOnce() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }
