@@ -531,6 +531,10 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         "local_notifications.permission_off_title",
         "common.cancel", "common.clear", "common.load_failed",
         "common.login_action",
+        // 导入/导出二级选择：三个格式已收口到同一个可搜索导出入口；
+        // 本组弹层动作由下方 testTransferMenuSearchRoutes 单独对账。
+        "settings.backup.title", "settings.markdown_export.title",
+        "settings.json_export.title", "settings.import.confirm", "topbar.back",
     ]
 
     /// 游客藏行、索引须标 availability 的登录专属行。
@@ -557,6 +561,43 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         return regex.matches(in: text, range: range).compactMap {
             Range($0.range(at: 1), in: text).map { String(text[$0]) }
         }
+    }
+
+    func testTransferMenuSearchRoutes() throws {
+        let layout = try source("BearySettingsViewControllerLayout.swift")
+        let lines = layout.components(separatedBy: "\n")
+        let exportRows = lines.filter { $0.contains("titleKey: \"settings.import_export.export\"") }
+        XCTAssertEqual(exportRows.count, 1, "保留唯一统一导出搜索入口")
+        let exportRow = try XCTUnwrap(exportRows.first)
+        XCTAssertTrue(exportRow.contains("action: #selector(openExportFormats)"),
+                      "搜索格式应打开选择器，不直接导出")
+
+        let formatKeys = ["settings.backup.title", "settings.markdown_export.title",
+                          "settings.json_export.title"]
+        let keywordList = try XCTUnwrap(captures(#"keywordKeys: \[([^\]]*)\]"#, in: exportRow).first)
+        let aliases = Set(try captures(#""([^"]+)""#, in: keywordList))
+        for key in formatKeys {
+            XCTAssertTrue(aliases.contains(key), "统一导出入口漏格式搜索别名：\(key)")
+        }
+        let indexKeys = Set(try captures(#"titleKey: "([^"]+)""#, in: layout))
+        for key in formatKeys + ["settings.import.confirm", "topbar.back"] {
+            XCTAssertFalse(indexKeys.contains(key), "弹层选项不应变成独立搜索入口：\(key)")
+        }
+        let importRows = lines.filter { $0.contains("titleKey: \"settings.import.title\"") }
+        XCTAssertEqual(importRows.count, 1)
+        XCTAssertTrue(try XCTUnwrap(importRows.first).contains("action: #selector(openImportPickerFromSearch)"))
+        for selector in ["backupButtonTapped", "exportMarkdownButtonTapped", "exportButtonTapped"] {
+            XCTAssertFalse(lines.contains { $0.contains("titleKey:") && $0.contains("#selector(\(selector))") },
+                           "设置搜索不能直接执行导出：\(selector)")
+        }
+        let menu = try XCTUnwrap(layout.range(of: "private func showImportExportChoices("))
+        let formats = try XCTUnwrap(layout.range(of: "private func showExportFormats("))
+        let end = try XCTUnwrap(layout.range(of: "@objc func openStorageSettingsPage()"))
+        let actionPattern = #"BearyConfirmSheet.Action\(title: NSLocalizedString\("([^"]+)""#
+        XCTAssertEqual(try captures(actionPattern, in: String(layout[menu.lowerBound..<formats.lowerBound])),
+                       ["settings.import.confirm", "settings.import_export.export"])
+        XCTAssertEqual(try captures(actionPattern, in: String(layout[formats.lowerBound..<end.lowerBound])),
+                       formatKeys + ["topbar.back"])
     }
 
     func testSearchIndexMatchesRealSettingsRows() throws {
