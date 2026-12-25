@@ -559,6 +559,80 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         }
     }
 
+    /// 已删功能的词不许留在用户可见文案里（2026-12-25 专家 C 组：
+    /// E2E 去掉后 FAQ 仍叫用户别粘贴恢复码）。devmode.* 是旧密文迁移
+    /// 诊断的内部面，豁免；其余键中英值（含复数变体）都查。
+    func testRemovedFeatureWordsStayOutOfUserCopy() throws {
+        let banned = ["恢复码", "端到端", "e2e", "recovery code"]
+        for (key, language, value) in try catalogValues() where !key.hasPrefix("devmode.") {
+            let lowered = value.lowercased()
+            for word in banned {
+                XCTAssertFalse(lowered.contains(word),
+                               "用户文案残留已删功能词「\(word)」：\(key) [\(language)]")
+            }
+        }
+    }
+
+    /// 中文值不许出现「汉字 空格 汉字」的英文式词间空格（2026-12-25
+    /// 专家 C 组：MCP 设置 8 键中招）。搜索关键词键靠空格分隔，豁免。
+    func testChineseValuesHaveNoSpuriousSpaces() throws {
+        let pattern = try NSRegularExpression(pattern: "[\\u4E00-\\u9FFF] [\\u4E00-\\u9FFF]")
+        for (key, language, value) in try catalogValues()
+        where language == "zh-Hans" && !key.hasPrefix("settings.search.keywords.") {
+            let range = NSRange(value.startIndex..., in: value)
+            XCTAssertNil(pattern.firstMatch(in: value, range: range),
+                         "中文值有多余空格：\(key) = \(value)")
+        }
+    }
+
+    /// 备份/导出当前不含暗格（excludes 含 vault），分享与验证文案就
+    /// 不许说「全部日记/完整恢复」，且须明说不含暗格（2026-12-25
+    /// 专家 C 组）。导出定版改为完整包含暗格落地时，本测试与文案
+    /// 须同步翻面。删除数据等其他「全部日记」不在此列，故只查这四键。
+    func testBackupExportCopyDoesNotClaimAllDiaries() throws {
+        let keys = [
+            "settings.backup.unencrypted_notice",
+            "settings.backup.verify_reason",
+            "settings.export.verify_reason",
+            "settings.markdown_export.scope_note",
+        ]
+        let values = try catalogValues()
+        for key in keys {
+            let zh = try XCTUnwrap(values.first { $0.key == key && $0.language == "zh-Hans" }?.value, key)
+            let en = try XCTUnwrap(values.first { $0.key == key && $0.language == "en" }?.value, key)
+            XCTAssertFalse(zh.contains("全部日记"), "备份/导出文案不许说全部日记：\(key)")
+            XCTAssertFalse(zh.contains("完整恢复"), "备份/导出文案不许说完整恢复：\(key)")
+            XCTAssertTrue(zh.contains("不含暗格"), "备份/导出文案须明说不含暗格：\(key)")
+            let lowered = en.lowercased()
+            XCTAssertFalse(lowered.contains("all diaries"), "backup/export copy must not claim all diaries: \(key)")
+            XCTAssertFalse(lowered.contains("restore everything"), "backup/export copy must not claim full restore: \(key)")
+        }
+    }
+
+    /// 目录全部 (key, 语言, 值)，含复数变体，供词表/排版契约测试共用。
+    private func catalogValues() throws -> [(key: String, language: String, value: String)] {
+        let strings = try XCTUnwrap(try catalogJSON()["strings"] as? [String: Any])
+        var result: [(key: String, language: String, value: String)] = []
+        for (key, entry) in strings {
+            guard let localizations = (entry as? [String: Any])?["localizations"] as? [String: Any] else { continue }
+            for (language, localization) in localizations {
+                guard let localization = localization as? [String: Any] else { continue }
+                if let value = (localization["stringUnit"] as? [String: Any])?["value"] as? String {
+                    result.append((key, language, value))
+                }
+                if let plural = (localization["variations"] as? [String: Any])?["plural"] as? [String: Any] {
+                    for form in plural.values {
+                        if let value = ((form as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String {
+                            result.append((key, language, value))
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(result.count, 4000, "目录值太少，解析可能失效")
+        return result
+    }
+
     func testSearchIndexMatchesRealSettingsRows() throws {
         let layout = try source("BearySettingsViewControllerLayout.swift")
         let indexKeys = try captures(#"titleKey: "([^"]+)""#, in: layout)
