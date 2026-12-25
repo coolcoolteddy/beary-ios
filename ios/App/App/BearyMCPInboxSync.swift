@@ -39,8 +39,13 @@ private enum BearyMCPExecutionGate {
     }
 
     static func canRun(accountId: Int) -> Bool {
-        entitlementIsCurrent(accountId: accountId)
-            && (BearyMCPKeyMetadataCache.load(accountId: accountId) ?? []).contains { $0.revokedAt == nil }
+        guard entitlementIsCurrent(accountId: accountId) else { return false }
+        let session = SessionManager.shared
+        let owner = BearyMCPKeyMetadataCache.Owner(accountId: accountId,
+            session: session.currentSessionGeneration, epoch: session.currentAuthEpoch)
+        if Thread.isMainThread, BearyMCPKeyRequestScope.capture(owner: owner) == nil { return false }
+        guard let digest = session.currentMCPCredentialDigest() else { return false }
+        return BearyMCPKeyMetadataCache.confirmedHasActive(owner: owner, credentialDigest: digest) == true
     }
 }
 
@@ -60,11 +65,11 @@ final class BearyMCPInboxSync {
         plusObservers = [.bearyPlusStatusChanged, BearyRevenueCat.mcpEntitlementDidChangeNotification].map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let self, let accountId = SessionManager.shared.currentUser?.id else { return }
-                if !Self.hasActiveKey(userId: accountId) {
+                if UIApplication.shared.applicationState == .active {
+                    self.kick(userId: accountId)
+                } else if !Self.hasActiveKey(userId: accountId) {
                     BearyMCPCommandSync.shared.stopPolling(userId: accountId)
                     self.queue.async { [weak self] in self?.pendingKick = false }
-                } else if UIApplication.shared.applicationState == .active {
-                    self.kick(userId: accountId)
                 }
             }
         }
@@ -93,14 +98,19 @@ final class BearyMCPInboxSync {
     // MARK: - 触发
 
     func kick(userId: Int) {
-        // 专家48第三批5（Li 2026-12-20 定）：无未吊销 key 一律停——
-        // 不拉收件箱队列、不启指令轮询、不跑存量扫入，并清掉排队
-        // 中的待拉；重新加 key 后下一次 kick 自动恢复（设置页刷新
-        // key 列表后会 kick）。key 元数据以本机缓存为准，在其他
-        // 设备新建／吊销时进 MCP 设置页刷新缓存后生效。
-        guard Self.hasActiveKey(userId: userId) else {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.kick(userId: userId) }
+            return
+        }
+        // A persisted row is only a hint that this owner may need an actual
+        // list confirmation. On cold start, failed cache deletion, or reauth,
+        // it cannot start an inbox request or command claim by itself.
+        guard let owner = BearyMCPKeyMetadataCache.Owner.capture(), owner.accountId == userId,
+              BearyMCPKeyRequestScope.capture(owner: owner) != nil,
+              Self.hasActiveKey(userId: userId) else {
             BearyMCPCommandSync.shared.stopPolling(userId: userId)
             queue.async { [weak self] in self?.pendingKick = false }
+            confirmKeyListIfNeeded(userId: userId)
             return
         }
         BearyMCPCommandSync.shared.kick(userId: userId)
@@ -112,6 +122,26 @@ final class BearyMCPInboxSync {
             }
             self.inFlight = true
             self.drainInbox(userId: userId, landedAny: false)
+        }
+    }
+
+    /// One read on a natural kick, only with a prior key hint. No timer,
+    /// no extra claim/write, and no automatic retry on failure or an empty list.
+    private func confirmKeyListIfNeeded(userId: Int) {
+        guard UIApplication.shared.applicationState == .active,
+              BearyMCPExecutionGate.entitlementIsCurrent(accountId: userId),
+              let owner = BearyMCPKeyMetadataCache.Owner.capture(), owner.accountId == userId,
+              let scope = BearyMCPKeyRequestScope.capture(owner: owner),
+              BearyMCPKeyMetadataCache.shouldConfirm(owner: owner, credentialDigest: scope.credentialDigest),
+              let ticket = BearyMCPKeyMetadataCache.beginList(owner: owner, credentialDigest: scope.credentialDigest, replace: false) else { return }
+        BearyAPI.shared.mcpKeyList(token: scope.token) { [weak self] result in
+            DispatchQueue.main.async {
+                defer { BearyMCPKeyMetadataCache.abort(ticket) }
+                guard let self, scope.isCurrent(), BearyMCPExecutionGate.entitlementIsCurrent(accountId: userId),
+                      case .success(let response) = result, let rows = response.keys,
+                      BearyMCPKeyMetadataCache.publishList(rows, ticket: ticket, mayCommit: { scope.isCurrent() }), Self.hasActiveKey(userId: userId) else { return }
+                self.kick(userId: userId)
+            }
         }
     }
 

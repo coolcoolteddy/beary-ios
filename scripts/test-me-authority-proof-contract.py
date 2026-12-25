@@ -30,7 +30,9 @@ class MeAuthorityProofContract(unittest.TestCase):
         self.assertIn("handleMeResponse", me)
         isolated = API.split("func performIsolated", 1)[1].split("/// 显式凭据通用请求", 1)[0]
         self.assertIn('req.setValue("teddy_session=\\(token)", forHTTPHeaderField: "Cookie")', isolated)
-        self.assertIn("Self.isolatedSession.dataTask", isolated)
+        self.assertIn("retirementProof ? BearyRetirementProofHTTP.session : Self.isolatedSession", isolated)
+        self.assertIn("retirementProof: Bool = false", isolated)
+        self.assertIn("session.dataTask(with: req)", isolated)
 
     def test_scope_observation_revokes_and_waiters_do_not_cross(self):
         observe = SESSION.split("private func observeMeCredential", 1)[1].split("private var usesMeScreenshotSeed", 1)[0]

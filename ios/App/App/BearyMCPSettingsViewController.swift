@@ -1,5 +1,37 @@
 import UIKit
 
+extension BearyMCPKeyMetadataCache.Owner {
+    static func capture() -> Self? {
+        let manager = SessionManager.shared
+        guard Thread.isMainThread, manager.identityResolved,
+              let id = manager.currentUser?.id, id > 0,
+              BearyAPI.shared.authAccountId == id else { return nil }
+        return Self(accountId: id, session: manager.currentSessionGeneration, epoch: manager.currentAuthEpoch)
+    }
+    func isCurrent() -> Bool { Self.capture() == self }
+}
+
+/// The management credential is request-local and never put into cache DTOs.
+struct BearyMCPKeyRequestScope {
+    let owner: BearyMCPKeyMetadataCache.Owner
+    let token: String
+    let credentialDigest: Data
+    static func capture(owner: BearyMCPKeyMetadataCache.Owner) -> Self? {
+        guard owner.isCurrent(), !SessionManager.shared.authUnknown,
+              SessionManager.shared.hasCurrentConfirmedMeCredential(accountId: owner.accountId, epoch: owner.epoch),
+              let token = SessionManager.shared.currentSessionToken(),
+              let digest = SessionManager.shared.currentMCPCredentialDigest(),
+              digest == BearyMCPKeyMetadataCache.digestCredential(token) else { return nil }
+        return Self(owner: owner, token: token, credentialDigest: digest)
+    }
+    func isCurrent() -> Bool {
+        owner.isCurrent() && !SessionManager.shared.authUnknown
+            && SessionManager.shared.hasCurrentConfirmedMeCredential(accountId: owner.accountId, epoch: owner.epoch)
+            && SessionManager.shared.currentSessionToken() == token
+            && SessionManager.shared.currentMCPCredentialDigest() == credentialDigest
+    }
+}
+
 /// 设置页「MCP」：管理给豆包等 MCP 客户端用的密钥（2026-12-09 Li 定，服务端已上线）。
 /// 接入地址＋密钥列表＋新建／删除；完整密钥只在建好那一刻当页显示一次，
 /// 离开本页即不再显示，不写盘、不记日志。
@@ -13,6 +45,14 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     private var callsGeneration = 0
     /// 刚建好的完整 key（只留内存，离开本页即丢弃）。
     private var freshKey: String?
+    private var freshScope: RequestScope?
+    private var pageOwner: Owner?
+    private var pageID = UUID()
+    private var visible = false
+    private var mutationTicket: BearyMCPKeyMetadataCache.Ticket?
+
+    private typealias Owner = BearyMCPKeyMetadataCache.Owner
+    private typealias RequestScope = BearyMCPKeyRequestScope
     /// 新建在途（防重复点按）。
     private var isCreatingKey = false
     /// 调用记录（nil = 还没拉到；只元数据 time/tool/status）。
@@ -28,69 +68,137 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // 本地化批4支21：先画本账号上次的 key 元数据缓存，后台刷新
-        // 回填（viewWillAppear 的 refreshKeys）；完整 key 不在缓存里。
-        if keys == nil {
-            keys = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId)
-        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(ownerChanged), name: BearyAPI.authEpochDidChange, object: nil)
+        center.addObserver(self, selector: #selector(ownerChanged), name: .bearyUserDidChange, object: nil)
+        center.addObserver(self, selector: #selector(ownerChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(retireForBackground), name: UIApplication.willResignActiveNotification, object: nil)
         render()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 离开本页再回来：刚建好的 key 不再显示（只出现一次）。
+        visible = true
+        clearFreshKey()
+        bindCurrentPage()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        clearFreshKey()
+        // The create/confirm sheet is still part of this page. Only actual
+        // departure retires the presentation that authorized that action.
+        if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true {
+            visible = false
+            retirePage()
+        } else { render() }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if view.window == nil { visible = false; retirePage() }
+    }
+
+    private func clearFreshKey() {
         freshKey = nil
+        freshScope = nil
+    }
+
+    private func retirePage() {
+        pageID = UUID()
+        pageOwner = nil
+        keysGeneration += 1
+        callsGeneration += 1
+        keyListTask?.cancel()
+        keyListTask = nil
+        // Remote mutation completion releases its own admission even if this
+        // presentation is gone; do not retire another instance's newer ticket.
+        mutationTicket = nil
+        isCreatingKey = false
+        keys = nil
+        calls = nil
+        keysFailed = false
+        callsFailed = false
+        sendFlashSuccess = nil
+        sendFlashToken += 1
+        clearFreshKey()
+        if isViewLoaded { render() }
+    }
+
+    @objc private func retireForBackground() { retirePage() }
+
+    @objc private func ownerChanged() {
+        if pageOwner?.isCurrent() != true || freshScope.map({ !$0.isCurrent() }) == true {
+            retirePage()
+            if visible && UIApplication.shared.applicationState == .active { bindCurrentPage() }
+        }
+    }
+
+    private func bindCurrentPage() {
+        guard visible, UIApplication.shared.applicationState == .active, let owner = Owner.capture() else { retirePage(); return }
+        if pageOwner != owner {
+            retirePage()
+            pageOwner = owner
+            keys = BearyMCPKeyMetadataCache.load(accountId: owner.accountId)
+        }
         refreshKeys()
         refreshCalls()
         render()
     }
 
-    /// 拉 key 列表（进页与返回时都刷新；失败只记态、不弹 toast，新建行照常可用）。
+    private func request() -> RequestScope? {
+        guard visible, let owner = pageOwner else { return nil }
+        return RequestScope.capture(owner: owner)
+    }
+
+    private func permitsPresentation(_ scope: RequestScope, page: UUID) -> Bool {
+        visible && pageID == page && pageOwner == scope.owner && scope.isCurrent()
+    }
+
+    /// Network completion may never select an account from current state.
     private func refreshKeys() {
+        guard let scope = request(), let ticket = BearyMCPKeyMetadataCache.beginList(owner: scope.owner, credentialDigest: scope.credentialDigest) else { return }
         keysGeneration += 1
         let generation = keysGeneration
+        let page = pageID
         keyListTask?.cancel()
-        keyListTask = BearyAPI.shared.mcpKeyList { [weak self] result in
+        keyListTask = BearyAPI.shared.mcpKeyList(token: scope.token) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.keysGeneration else { return }
+                defer { BearyMCPKeyMetadataCache.abort(ticket) }
+                guard let self, generation == self.keysGeneration,
+                      self.permitsPresentation(scope, page: page) else { return }
                 self.keyListTask = nil
                 switch result {
                 case .success(let resp):
-                    self.keys = (resp.keys ?? []).filter { $0.revokedAt == nil }
-                    self.keysFailed = false
-                    // 本机刚确认 key 态：统一 kick——有未吊销 key
-                    // 补拉收件箱／恢复轮询（其他设备新建 key 时
-                    // 本机缓存为空，靠进页刷新后 kick）；已确认无
-                    // 未吊销 key（别端吊销最后一把等）停拉队列、
-                    // 停轮询、清待拉（专家48第三批5）。
-                    if let uid = SessionManager.shared.currentUser?.id {
-                        BearyMCPInboxSync.shared.kick(userId: uid)
-                    }
-                case .failure:
-                    // 本地刚确认无 key（吊销最后一把）时不被刷新
-                    // 失败盖掉，未连接明示保留。
-                    if self.keys?.isEmpty != true {
+                    guard let rows = resp.keys, let items = BearyMCPKeyMetadataCache.validatedKeys(rows) else { self.keysFailed = true; self.render(); return }
+                    guard BearyMCPKeyMetadataCache.publishList(rows, ticket: ticket, mayCommit: { scope.isCurrent() }) else {
+                        self.keys = BearyMCPKeyMetadataCache.load(accountId: scope.owner.accountId)
                         self.keysFailed = true
+                        self.render()
+                        return
                     }
+                    self.keys = items
+                    self.keysFailed = false
+                    BearyMCPInboxSync.shared.kick(userId: scope.owner.accountId)
+                case .failure:
+                    if self.keys?.isEmpty != true { self.keysFailed = true }
                 }
                 self.render()
             }
         }
     }
 
-    /// 拉调用记录（失败只记态、不弹 toast，key 区照常可用）。
     private func refreshCalls() {
+        guard let scope = request() else { return }
         callsGeneration += 1
         let generation = callsGeneration
-        BearyAPI.shared.mcpCallList { [weak self] result in
+        let page = pageID
+        BearyAPI.shared.mcpCallList(token: scope.token) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self, generation == self.callsGeneration else { return }
+                guard let self, generation == self.callsGeneration, self.permitsPresentation(scope, page: page) else { return }
                 switch result {
-                case .success(let items):
-                    self.calls = items
-                    self.callsFailed = false
-                case .failure:
-                    self.callsFailed = true
+                case .success(let items): self.calls = items; self.callsFailed = false
+                case .failure: self.callsFailed = true
                 }
                 self.render()
             }
@@ -98,6 +206,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     }
 
     private func render() {
+        if pageOwner?.isCurrent() != true { keys = nil; calls = nil; clearFreshKey() }
+        if freshScope?.isCurrent() != true { clearFreshKey() }
         for view in contentStack.arrangedSubviews {
             contentStack.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -331,6 +441,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func sendToAgentTapped(_ sender: UIButton) {
+        guard visible, pageOwner?.isCurrent() == true else { return }
+        if freshKey != nil && freshScope?.isCurrent() != true { clearFreshKey(); render(); return }
         guard hasUsableKey else {
             createTapped()
             return
@@ -369,7 +481,8 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     }
 
     @objc private func freshKeyCopyTapped(_ sender: UIButton) {
-        guard let freshKey = freshKey else { return }
+        guard visible, pageOwner?.isCurrent() == true, freshScope?.isCurrent() == true,
+              let freshKey = freshKey else { clearFreshKey(); render(); return }
         BearyClipboard.copyLocalOnly(freshKey)
         BearyCopyFlash.flashCopied(on: sender, originalTitle: NSLocalizedString("common.copy", comment: ""), announce: NSLocalizedString("common.copied", comment: ""))
     }
@@ -379,137 +492,181 @@ final class BearyMCPSettingsViewController: BearySettingsSubpageViewController {
     /// 新建 key：站内底 sheet 输入名字（默认“豆包”，留空也按默认建）
     /// ＋选只读（默认）／读写，建好后当页展示只出现一次的完整 key。
     @objc private func createTapped() {
-        guard !isCreatingKey else { return }
-        // MCP 建 key 是 Plus 权益：免费撞门直跳 Plus 页；存量 key
-        // 列表/作废照常（调用侧权益校验在服务端）。
+        guard !isCreatingKey, mutationTicket == nil, let scope = request() else { return }
         guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else {
             BearyPlusGate.presentPlusPage(from: self)
             return
         }
-        let sheet = BearyMCPCreateKeySheetViewController { [weak self] name, scope in
-            self?.createKey(name: name, scope: scope)
+        let page = pageID
+        let sheet = BearyMCPCreateKeySheetViewController { [weak self] name, permission in
+            guard let self, self.permitsPresentation(scope, page: page),
+                  let ticket = BearyMCPKeyMetadataCache.beginMutation(owner: scope.owner, credentialDigest: scope.credentialDigest) else { return }
+            self.mutationTicket = ticket
+            self.keysGeneration += 1
+            self.keyListTask?.cancel()
+            self.keyListTask = nil
+            self.isCreatingKey = true
+            let name = name?.nonBlank ?? NSLocalizedString("settings.security.mcp_default_name", comment: "")
+            self.createKey(name: name, permission: permission, scope: scope, ticket: ticket, page: page, retry: false)
         }
         BearySystemSheet.present(sheet, from: self)
     }
 
-    private func createKey(name: String?, scope: String, didRetryAfter403: Bool = false) {
-        guard !isCreatingKey else { return }
-        // 名称只占位不预填；留空按默认名建（与占位一致）。
-        let name = (name?.nonBlank) ?? NSLocalizedString("settings.security.mcp_default_name", comment: "")
-        isCreatingKey = true
-        BearyAPI.shared.mcpKeyCreate(name: name, scope: scope) { [weak self] result in
+    private func finishMutationUI(_ ticket: BearyMCPKeyMetadataCache.Ticket) {
+        if mutationTicket == ticket { mutationTicket = nil; isCreatingKey = false }
+    }
+
+    private func createKey(name: String, permission: String, scope: RequestScope,
+                           ticket: BearyMCPKeyMetadataCache.Ticket, page: UUID, retry: Bool) {
+        guard permitsPresentation(scope, page: page), BearyMCPKeyMetadataCache.mutationIsCurrent(ticket) else {
+            BearyMCPKeyMetadataCache.abort(ticket); finishMutationUI(ticket); return
+        }
+        BearyAPI.shared.mcpKeyCreate(name: name, scope: permission, token: scope.token) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                // 刚买 Plus 的时序窗：客户端认 RevenueCat 已放行，服务端
-                // 只认 plus_until 靠 webhook 落库，未到时回 403 not_plus。
-                // 先 refreshMe 对齐权益再重试一次（只一次，不循环）；
-                // isCreatingKey 全程不放开，防重试期间连点重复建 key。
-                if case .failure(let error) = result, error.isPermissionDenied,
-                   !didRetryAfter403 {
-                    SessionManager.shared.refreshMe { [weak self] _ in
-                        guard let self = self else { return }
-                        self.isCreatingKey = false
-                        self.createKey(name: name, scope: scope, didRetryAfter403: true)
+                guard scope.isCurrent(), BearyMCPKeyMetadataCache.mutationIsCurrent(ticket) else {
+                    BearyMCPKeyMetadataCache.retireMutation(ticket); self?.finishMutationUI(ticket); return
+                }
+                // A webhook-lag retry is allowed only for the same original
+                // credential and presentation, never after account changes.
+                if case .failure(let error) = result, Self.isHTTP403(error), !retry,
+                   let self, self.permitsPresentation(scope, page: page) {
+                    SessionManager.shared.refreshMe { [weak self] result in
+                        DispatchQueue.main.async {
+                            guard case .success(let verified) = result, verified?.id == scope.owner.accountId,
+                                  !SessionManager.shared.authUnknown,
+                                  let self, self.permitsPresentation(scope, page: page),
+                                  BearyMCPKeyMetadataCache.mutationIsCurrent(ticket) else {
+                                BearyMCPKeyMetadataCache.abort(ticket); self?.finishMutationUI(ticket); return
+                            }
+                            self.createKey(name: name, permission: permission, scope: scope, ticket: ticket, page: page, retry: true)
+                        }
                     }
                     return
                 }
-                self.isCreatingKey = false
+                defer { BearyMCPKeyMetadataCache.abort(ticket); self?.finishMutationUI(ticket) }
                 switch result {
                 case .success(let resp):
-                    if resp.ok == true, let key = resp.key, !key.isEmpty {
-                        // 完整 key 只在内存里留着、当页展示，不写盘、不记日志。
-                        // 元数据直接并入本机缓存并 kick：重新加 key
-                        // 立即恢复拉队列/轮询，不等列表刷新成功。
-                        var cached = BearyMCPKeyMetadataCache.load(accountId: BearyAPI.shared.authAccountId) ?? []
-                        cached.removeAll { $0.id == resp.id }
-                        cached.append(MCPKeyItem(id: resp.id, keyPrefix: resp.keyPrefix,
-                                                 name: resp.name, createdAt: resp.createdAt,
-                                                 lastUsedAt: nil, callCount: 0,
-                                                 revokedAt: nil, scope: resp.scope))
-                        BearyMCPKeyMetadataCache.save(items: cached, accountId: BearyAPI.shared.authAccountId)
-                        self.freshKey = key
-                        self.render()
-                        if let uid = SessionManager.shared.currentUser?.id {
-                            BearyMCPInboxSync.shared.kick(userId: uid)
-                        }
-                        self.refreshKeys()
-                    } else {
-                        BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
+                    guard resp.ok == true, let id = resp.id, id > 0, let key = resp.key, !key.isEmpty else {
+                        if let self, self.permitsPresentation(scope, page: page) { self.showMutationError(nil, creating: true) }
+                        return
                     }
-                case .failure(.cancelled):
-                    break
-                case .failure(.server(let message, _)):
-                    BearyToast.show(in: self.view, message: message)
-                case .failure(.network):
-                    BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
-                case .failure:
-                    BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_create_failed", comment: ""))
+                    let item = MCPKeyItem(id: id, keyPrefix: resp.keyPrefix, name: resp.name, createdAt: resp.createdAt,
+                                          lastUsedAt: nil, callCount: 0, revokedAt: nil, scope: resp.scope)
+                    _ = BearyMCPKeyMetadataCache.finishMutation(ticket, mayCommit: { scope.isCurrent() }) { items in
+                        var rows = items ?? []
+                        rows.removeAll { $0.id == id }
+                        rows.append(item)
+                        return rows
+                    }
+                    guard let self, self.permitsPresentation(scope, page: page) else {
+                        BearyMCPInboxSync.shared.kick(userId: scope.owner.accountId)
+                        return
+                    }
+                    self.freshKey = key
+                    self.freshScope = scope
+                    self.finishMutationUI(ticket)
+                    self.render()
+                    self.refreshKeys()
+                    BearyMCPInboxSync.shared.kick(userId: scope.owner.accountId)
+                case .failure(let error):
+                    _ = BearyMCPKeyMetadataCache.finishMutation(ticket, mayCommit: { scope.isCurrent() }) { _ in nil }
+                    BearyMCPCommandSync.shared.stopPolling(userId: scope.owner.accountId)
+                    if let self, self.permitsPresentation(scope, page: page) {
+                        self.keys = nil
+                        self.keysFailed = true
+                        self.finishMutationUI(ticket)
+                        self.showMutationError(error, creating: true)
+                        self.render()
+                    }
                 }
             }
         }
     }
 
-    /// 删除 key：先确认（删后这个 key 立即失效，可重新建一个），再调接口刷新列表。
     @objc private func deleteTapped(_ sender: UIButton) {
-        guard let idString = sender.accessibilityIdentifier, let id = Int(idString) else { return }
+        guard mutationTicket == nil, let idString = sender.accessibilityIdentifier, let id = Int(idString),
+              let scope = request(), keys?.contains(where: { $0.id == id }) == true else { return }
+        let page = pageID
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.security.mcp_delete_confirm_title", comment: ""), message: NSLocalizedString("settings.security.mcp_delete_confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.security.mcp_delete", comment: ""), style: .default) { [weak self] in
-                guard let self = self else { return }
-                BearyAPI.shared.mcpKeyRevoke(id: id) { [weak self] result in
+                guard let self, self.permitsPresentation(scope, page: page),
+                      self.keys?.contains(where: { $0.id == id }) == true,
+                      let ticket = BearyMCPKeyMetadataCache.beginMutation(owner: scope.owner, credentialDigest: scope.credentialDigest) else { return }
+                self.mutationTicket = ticket
+                self.keysGeneration += 1
+                self.keyListTask?.cancel()
+                self.keyListTask = nil
+                BearyAPI.shared.mcpKeyRevoke(id: id, token: scope.token) { [weak self] result in
                     DispatchQueue.main.async {
-                        guard let self = self else { return }
+                        defer { BearyMCPKeyMetadataCache.abort(ticket); self?.finishMutationUI(ticket) }
+                        guard scope.isCurrent(), BearyMCPKeyMetadataCache.mutationIsCurrent(ticket) else {
+                            BearyMCPKeyMetadataCache.retireMutation(ticket)
+                            return
+                        }
                         switch result {
                         case .success(let resp):
-                            if resp.ok == true {
-                                // 本机缓存直接写成剩余未吊销 key：
-                                // 非最后一把时不留缓存空窗误停在途
-                                // 链；最后一把时缓存为空，立即 kick
-                                // 停拉队列／停轮询／清待拉，不等刷
-                                // 新列表回来才停。
-                                let remaining = (self.keys ?? [])
-                                    .filter { $0.revokedAt == nil && $0.id != id }
-                                if self.keys != nil {
-                                    BearyMCPKeyMetadataCache.save(items: remaining, accountId: BearyAPI.shared.authAccountId)
-                                } else {
-                                    BearyMCPKeyMetadataCache.invalidate(accountId: BearyAPI.shared.authAccountId)
-                                }
-                                // 本地列表同步落地：刷新失败也明示
-                                // 未连接；最后一把连刚建 key 的当页
-                                // 展示一并清掉。
-                                if self.keys != nil {
-                                    self.keys = remaining
-                                    self.keysFailed = false
-                                }
-                                // 刚建 key 当页展示与本次吊销无关
-                                // 与否无从分辨（不存 id），吊销成功
-                                // 一律清，避免已失效 key 继续展示。
-                                self.freshKey = nil
-                                if self.keys != nil, remaining.isEmpty {
-                                    if let uid = SessionManager.shared.currentUser?.id {
-                                        BearyMCPInboxSync.shared.kick(userId: uid)
-                                    }
-                                }
-                                self.render()
-                                BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
-                                self.refreshKeys()
-                            } else {
-                                BearyToast.showError(in: self.view, message: resp.message, error: resp.error, fallback: NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
+                            guard resp.ok == true else {
+                                if let self, self.permitsPresentation(scope, page: page) { self.showMutationError(nil, creating: false) }
+                                return
                             }
-                        case .failure(.cancelled):
-                            break
-                        case .failure(.server(let message, _)):
-                            BearyToast.show(in: self.view, message: message)
-                        case .failure(.network):
-                            BearyToast.show(in: self.view, message: NSLocalizedString("common.network_unstable", comment: ""))
-                        case .failure:
-                            BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
+                            _ = BearyMCPKeyMetadataCache.finishMutation(ticket, mayCommit: { scope.isCurrent() }) { items in
+                                items?.filter { $0.revokedAt == nil && $0.id != id }
+                            }
+                            // Unknown/failed disk evidence denies the old
+                            // cache in memory and stops the stale key gate.
+                            guard let self, self.permitsPresentation(scope, page: page) else {
+                                BearyMCPInboxSync.shared.kick(userId: scope.owner.accountId)
+                                return
+                            }
+                            self.keys = BearyMCPKeyMetadataCache.load(accountId: scope.owner.accountId)
+                            self.keysFailed = self.keys == nil
+                            self.clearFreshKey()
+                            self.finishMutationUI(ticket)
+                            self.render()
+                            BearyToast.show(in: self.view, message: NSLocalizedString("settings.security.mcp_deleted", comment: ""))
+                            self.refreshKeys()
+                            BearyMCPInboxSync.shared.kick(userId: scope.owner.accountId)
+                        case .failure(let error):
+                            _ = BearyMCPKeyMetadataCache.finishMutation(ticket, mayCommit: { scope.isCurrent() }) { _ in nil }
+                            BearyMCPCommandSync.shared.stopPolling(userId: scope.owner.accountId)
+                            if let self, self.permitsPresentation(scope, page: page) {
+                                self.clearFreshKey()
+                                self.keys = nil
+                                self.keysFailed = true
+                                self.finishMutationUI(ticket)
+                                self.showMutationError(error, creating: false)
+                                self.render()
+                            }
                         }
                     }
                 }
             },
         ])
     }
+
+    private static func isHTTP403(_ error: APIError) -> Bool {
+        switch error {
+        case .http(let status, _): return status == 403
+        case .server(_, let status): return status == 403
+        default: return false
+        }
+    }
+
+    private func showMutationError(_ error: APIError?, creating: Bool) {
+        if let error {
+            switch error {
+            case .cancelled: return
+            case .server(let message, _): BearyToast.show(in: view, message: message); return
+            case .network: BearyToast.show(in: view, message: NSLocalizedString("common.network_unstable", comment: "")); return
+            default: break
+            }
+        }
+        BearyToast.show(in: view, message: creating
+            ? NSLocalizedString("settings.security.mcp_create_failed", comment: "")
+            : NSLocalizedString("settings.security.mcp_delete_failed", comment: ""))
+    }
+
 }
 
 // ===== 新建 key 底 sheet（UI 审查第二轮 17：系统 alert 带输入框迁移）=====

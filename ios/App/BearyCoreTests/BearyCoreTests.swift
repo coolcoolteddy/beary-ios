@@ -3489,3 +3489,18 @@ final class BearyRetirementProofHTTPTests: XCTestCase {
         XCTAssertFalse(configuration.httpShouldSetCookies)
     }
 }
+
+final class BearyMCPUniqueCredentialDigestTests: XCTestCase {
+    func testOnlyOneValidCandidateCanAuthorize() {
+        let now = Date(timeIntervalSince1970: 100)
+        let expected = BearyMCPKeyMetadataCache.digestCredential("synthetic-current")
+        XCTAssertEqual(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("synthetic-current", nil)], now: now), expected)
+        XCTAssertEqual(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("synthetic-current", now.addingTimeInterval(1))], now: now), expected)
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([], now: now))
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("synthetic-current", nil), ("synthetic-current", nil)], now: now))
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("synthetic-current", nil), ("synthetic-expired", now)], now: now))
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("synthetic-expired", now)], now: now))
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("", nil)], now: now))
+        XCTAssertNil(BearyMCPKeyMetadataCache.uniqueCredentialDigest([("  ", nil)], now: now))
+    }
+}

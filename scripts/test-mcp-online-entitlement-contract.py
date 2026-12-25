@@ -24,7 +24,7 @@ class Contract(unittest.TestCase):
         self.assertNotIn('withinOfflineGrace',pure)
     def test_both_lanes_share_actual_entitlement_authority(self):
         gate=MCP.split('private enum BearyMCPExecutionGate',1)[1].split('final class BearyMCPInboxSync',1)[0]
-        for x in ['!session.authUnknown','!session.cloudSessionExpired','session.identityResolved','user.id == accountId','authAccountId == accountId','hasCurrentMCPEntitlement','revokedAt == nil']:
+        for x in ['!session.authUnknown','!session.cloudSessionExpired','session.identityResolved','user.id == accountId','authAccountId == accountId','hasCurrentMCPEntitlement','confirmedHasActive(owner: owner, credentialDigest: digest) == true']:
             self.assertIn(x,gate)
         self.assertNotIn('canUsePlusFeature',gate)
         self.assertEqual(MCP.count('BearyMCPExecutionGate.canRun(accountId: userId)'),2)
