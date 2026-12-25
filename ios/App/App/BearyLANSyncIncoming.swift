@@ -60,7 +60,7 @@ extension BearyLANSync {
             currentPeer = peer
             lock.unlock()
             stopBrowser()
-            metrics.noteSessionStarted(
+            connection.noteAdoptedSession(
                 direction: "incoming", peerID: peerDeviceId, peerName: peerDeviceName,
                 interfaceDescription: peer.interfaceDescription
             )
