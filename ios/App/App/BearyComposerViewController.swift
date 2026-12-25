@@ -759,8 +759,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
-    var isClosing = false
-    var isPublishing = false
+    var isClosing = false {
+        didSet { if isClosing && !oldValue { retireCheckpointPrompt() } }
+    }
+    var isPublishing = false {
+        didSet { if isPublishing && !oldValue { retireCheckpointPrompt() } }
+    }
     /// P1-4：本篇已发布成功标记——成功回包后待执行的自动保存计时器
     /// 若触发，saveDraftNow 不得把内存里已发布的内容当新草稿落盘。
     /// 只在切篇/重置为空白时清掉（新篇重新计）；用户输入不经过它清，
@@ -774,13 +778,23 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 结束（成功／失败任一终态）即恢复。只由退出保存路径置位，日常防抖
     /// 保存不动它；setDraftExitSaving(false) 只走终态分支，不走 #1002 式
     /// 版本复核的重存中途（重存期间冻结保持，见 saveDraftVersionedForExit）。
-    var isDraftExitSaving = false
+    var isDraftExitSaving = false {
+        didSet { if isDraftExitSaving && !oldValue { retireCheckpointPrompt() } }
+    }
     /// 审计四轮增量 09：编辑检查点恢复提示状态（每编辑器实例只弹一次）。
     /// pending 由回填末尾的检查点查到后挂起，viewDidAppear 后才弹
     /// （存量引用提示同款 composerDidAppear 守卫）；弹层挡住时 1 秒
     /// 重试、最多 3 次，仍被挡时留盘、下次进编辑器再问。
     var editCheckpointPromptShown = false
-    var pendingEditCheckpoint: BearyDraftStore.BearyEditCheckpoint?
+    struct EditCheckpointPresentationScope {
+        let editorVersion: Int
+        let authEpoch: Int
+        let documentGeneration: Int
+        let presentationGeneration: Int
+    }
+    var checkpointPresentationGeneration = 0
+    var pendingEditCheckpoint: (snapshot: BearyDraftStore.EditCheckpointReadSnapshot,
+                                scope: EditCheckpointPresentationScope)?
     var editCheckpointPromptRetries = 0
     /// 一并公开引用发布流程代次（quote-freeze）：每次点发布（新建态）即 +1，
     /// 交接给发布中心的回调只认创建时的代次；过期回调直接
@@ -1695,6 +1709,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherIntroVisible = false
         stopWeatherIntro()
         cancelImageReorderPreview()
+        if isBeingDismissed || isMovingFromParent || parent?.isBeingDismissed == true
+            || navigationController?.isBeingDismissed == true {
+            retireCheckpointPrompt()
+        }
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {

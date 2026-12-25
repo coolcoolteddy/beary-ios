@@ -143,44 +143,69 @@ extension BearyComposerViewController {
     /// 一致时不提示、直接清掉；不一致才挂起提示（viewDidAppear 后弹）。
     /// 回包时若用户已开始改（editorEditVersion 已变），不再提示——新改动
     /// 已由防抖检查点接管，旧检查点已被覆盖，提示只会问用户自己的新输入。
+    func retireCheckpointPrompt() {
+        // 关闭/发布/退出保存已经启动，即使之后失败或取消留页，也不再复用旧提示。
+        checkpointPresentationGeneration &+= 1
+        pendingEditCheckpoint = nil
+    }
+
     func maybeOfferEditCheckpointRestore() {
         guard isEditMode, !editCheckpointPromptShown, pendingEditCheckpoint == nil,
+              !isClosing, !isPublishing, !isDraftExitSaving,
               let entryId = editingEntry?.id, !entryId.isEmpty else { return }
-        // 第三轮审计第 5 项：恢复读盘认打开时绑定的原账号，不随重登改读新号桶。
         let accountId = editCheckpointAccountId()
-        let baselineVersion = editorEditVersion
+        let scope = EditCheckpointPresentationScope(editorVersion: editorEditVersion,
+            authEpoch: SessionManager.shared.currentAuthEpoch, documentGeneration: draftDocumentIdentity.generation,
+            presentationGeneration: checkpointPresentationGeneration)
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
         BearyDraftStore.ioQueue.async { [weak self] in
-            let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId)
-            let checkpointError = BearyDraftStore.lastEditCheckpointError
+            let outcome = BearyDraftStore.readEditCheckpointResult(entryId: entryId, forAccount: accountId,
+                                                                   admission: admission)
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                guard let checkpoint = checkpoint else {
-                    // 审计三轮 03：检查点已损坏——原始文件与备份都保留，告诉用户，
-                    // 只有明确放弃才清掉，不自动删、不静默丢。
-                    if let error = checkpointError, error.entryId == entryId {
-                        self.editCheckpointPromptRetries = 0
-                        self.maybePresentCorruptCheckpointPrompt(error: error, entryId: entryId)
+                guard let self = self, self.checkpointScopeIsCurrent(entryId: entryId, scope: scope,
+                    admission: admission, requireVisible: false), self.pendingEditCheckpoint == nil else { return }
+                switch outcome {
+                case .superseded, .unavailable:
+                    return
+                case .damaged(let error, let receipt):
+                    self.editCheckpointPromptRetries = 0
+                    self.maybePresentCorruptCheckpointPrompt(error: error, receipt: receipt, scope: scope)
+                case .loaded(let snapshot):
+                    if snapshot.checkpoint.isEmptyText || !self.editCheckpointDiffersFromOriginal(snapshot.checkpoint) {
+                        BearyDraftStore.discardReadCheckpointAsync(snapshot.receipt)
+                        return
                     }
-                    return
+                    self.editCheckpointPromptRetries = 0
+                    self.pendingEditCheckpoint = (snapshot, scope)
+                    self.maybePresentEditCheckpointPrompt()
                 }
-                guard self.isEditMode, self.editingEntry?.id == entryId,
-                      self.editorEditVersion == baselineVersion,
-                      self.pendingEditCheckpoint == nil else { return }
-                // 空检查点（标题正文双空）直接丢弃、不弹恢复框：它是更早一次
-                // 删光正文后防抖存下的快照，恢复只会把原文盖空；正文空本就发不出去。
-                if checkpoint.isEmptyText {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: accountId)
-                    return
-                }
-                guard self.editCheckpointDiffersFromOriginal(checkpoint) else {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: accountId)
-                    return
-                }
-                self.editCheckpointPromptRetries = 0
-                self.pendingEditCheckpoint = checkpoint
-                self.maybePresentEditCheckpointPrompt()
             }
         }
+    }
+
+    private func checkpointScopeIsCurrent(entryId: String, scope: EditCheckpointPresentationScope,
+                                          admission: UInt64, requireVisible: Bool) -> Bool {
+        guard isEditMode, editingEntry?.id == entryId,
+              editorEditVersion == scope.editorVersion, !isEditOriginMismatch(),
+              SessionManager.shared.currentAuthEpoch == scope.authEpoch,
+              draftDocumentIdentity.matches(scope.documentGeneration),
+              checkpointPresentationGeneration == scope.presentationGeneration,
+              !isClosing, !isPublishing, !isDraftExitSaving,
+              !isBeingDismissed, !isMovingFromParent, parent?.isBeingDismissed != true,
+              navigationController?.isBeingDismissed != true,
+              BearyDraftStore.isCheckpointClearAdmissionCurrent(admission) else { return false }
+        if requireVisible {
+            return composerDidAppear && viewIfLoaded?.window != nil && presentedViewController == nil
+                && UIApplication.shared.applicationState == .active
+        }
+        // 初次查盘可早于 viewDidAppear；仅挂起提示，真实操作另核可见状态。
+        return true
+    }
+
+    private func checkpointPromptIsCurrent(_ receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                           scope: EditCheckpointPresentationScope, requireVisible: Bool) -> Bool {
+        checkpointScopeIsCurrent(entryId: receipt.entryId, scope: scope,
+                                 admission: receipt.clearAdmission, requireVisible: requireVisible)
     }
 
     /// 检查点与当前服务端原文是否不一致（与 isEditDirtyVsOriginal 同口径，
@@ -221,47 +246,54 @@ extension BearyComposerViewController {
     /// 弹恢复提示（viewDidAppear 后；存量引用提示在上时等 1 秒重试、最多 3 次，
     /// 仍被挡时放弃本次提示、检查点留盘，下次进编辑器再问）。
     func maybePresentEditCheckpointPrompt() {
-        guard isEditMode, !editCheckpointPromptShown, let checkpoint = pendingEditCheckpoint else { return }
-        guard composerDidAppear else { return }
+        guard isEditMode, !editCheckpointPromptShown, let pending = pendingEditCheckpoint else { return }
+        let snapshot = pending.snapshot
+        guard checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: false) else {
+            pendingEditCheckpoint = nil
+            return
+        }
+        guard composerDidAppear, viewIfLoaded?.window != nil,
+              UIApplication.shared.applicationState == .active else { return }
         guard presentedViewController == nil else {
             guard editCheckpointPromptRetries < 3 else { return }
             editCheckpointPromptRetries += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self = self else { return }
-                self.maybePresentEditCheckpointPrompt()
+                self?.maybePresentEditCheckpointPrompt()
             }
             return
         }
         editCheckpointPromptShown = true
         pendingEditCheckpoint = nil
         let message = NSLocalizedString("composer.edit_checkpoint.restore_message", comment: "")
-        // 底部弹窗口径（#932）：新弹窗一律走通用确认底 sheet，不再新写居中 Alert。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.action", comment: ""), style: .default, handler: { [weak self] in
-                guard let self = self else { return }
-                self.applyEditCheckpoint(checkpoint)
+                guard let self = self, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                // 回执复核在后台，不让主线程读盘；回包再核关闭/切篇/清除代次。
+                BearyDraftStore.validateReadCheckpointAsync(snapshot.receipt) { [weak self] valid in
+                    guard let self = self, valid, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                    self.applyEditCheckpoint(snapshot.checkpoint)
+                }
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
-                guard let self = self else { return }
-                if let entryId = self.editingEntry?.id, !entryId.isEmpty {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: self.editCheckpointAccountId())
-                }
+                guard let self = self, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                BearyDraftStore.discardReadCheckpointAsync(snapshot.receipt)
             }),
         ])
     }
 
-    /// 损坏检查点提示（审计三轮 03）：解码失败或身份不符时弹一次——原始文件与
-    /// 损坏备份都保留在盘上，用户明确点“放弃并清除”才清掉；点“暂不处理”则留盘，
-    /// 下次进编辑器再问。弹层被挡时与恢复提示同款 1 秒重试、最多 3 次。
-    func maybePresentCorruptCheckpointPrompt(error: BearyDraftStore.EditCheckpointLoadError, entryId: String) {
-        guard isEditMode, !editCheckpointPromptShown else { return }
-        guard composerDidAppear else { return }
+    /// 损坏提示只消费一次读取自己的诊断/字节回执，旧提示不能清掉新版本。
+    func maybePresentCorruptCheckpointPrompt(error: BearyDraftStore.EditCheckpointLoadError,
+                                             receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                             scope: EditCheckpointPresentationScope) {
+        guard !editCheckpointPromptShown,
+              checkpointPromptIsCurrent(receipt, scope: scope, requireVisible: false) else { return }
+        guard composerDidAppear, viewIfLoaded?.window != nil,
+              UIApplication.shared.applicationState == .active else { return }
         guard presentedViewController == nil else {
             guard editCheckpointPromptRetries < 3 else { return }
             editCheckpointPromptRetries += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self = self else { return }
-                self.maybePresentCorruptCheckpointPrompt(error: error, entryId: entryId)
+                self?.maybePresentCorruptCheckpointPrompt(error: error, receipt: receipt, scope: scope)
             }
             return
         }
@@ -275,8 +307,8 @@ extension BearyComposerViewController {
         }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.failed_title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard_and_clear", comment: ""), style: .destructive, handler: { [weak self] in
-                guard let self = self else { return }
-                BearyDraftStore.clearEditCheckpointAsync(entryId: entryId)
+                guard let self = self, self.checkpointPromptIsCurrent(receipt, scope: scope, requireVisible: true) else { return }
+                BearyDraftStore.discardReadCheckpointAsync(receipt)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.not_now", comment: ""), style: .cancel, handler: nil),
         ])

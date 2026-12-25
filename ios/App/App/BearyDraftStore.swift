@@ -49,6 +49,8 @@ enum BearyDraftStore {
     /// 固定锁序 writeLock → cacheLock，cacheLock 内不调用写路径。
     private static let cacheLock = NSLock()
     private static var committedVersion: UInt64 = 0
+    // 清除限定的入场代次，独立于普通草稿写盘版本；与 cacheLock 同一短临界区。
+    private static var checkpointClearAdmission: UInt64 = 0
     private static var cachedDraftsAccountId: Int?
     private static var cachedDraftsVersion: UInt64 = 0
     private static var cachedDraftsRaw: [BearyDraft]?
@@ -66,6 +68,16 @@ enum BearyDraftStore {
         cacheLock.lock()
         defer { cacheLock.unlock() }
         return committedVersion
+    }
+
+    static func currentCheckpointClearAdmission() -> UInt64 {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return checkpointClearAdmission
+    }
+
+    static func isCheckpointClearAdmissionCurrent(_ admission: UInt64) -> Bool {
+        currentCheckpointClearAdmission() == admission
     }
 
     /// 命中则返回已确认的原始草稿（未归一化，调用方仍走 sortedNormalized）；
@@ -114,8 +126,14 @@ enum BearyDraftStore {
     /// 所有整库清除路径使用同一写锁下的清除失效口径。仅缓存/诊断失效，
     /// 不提供对长时间在途草稿快照或其他 store 写入的全局授权。
     static func invalidateDraftClearStateUnderWriteLock() {
-        noteCommittedWrite()
-        clearCachedDrafts()
+        // 清除先令缓存版本和检查点入场身份同时失效，再脱离 cacheLock 做后续 I/O。
+        cacheLock.lock()
+        committedVersion += 1
+        checkpointClearAdmission += 1
+        cachedDraftsRaw = nil
+        cachedDraftsAccountId = nil
+        cachedDraftsVersion = 0
+        cacheLock.unlock()
         loadGeneration += 1
         lastLoadError = nil
         lastPartialRecovery = nil
