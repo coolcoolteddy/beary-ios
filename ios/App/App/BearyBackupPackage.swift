@@ -806,10 +806,20 @@ enum BearyBackupPackage {
         let protection = FileProtectionType.completeUntilFirstUserAuthentication
         try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: destination.path)
         let stored = try FileManager.default.attributesOfItem(atPath: destination.path)[.protectionKey]
-        guard (stored as? FileProtectionType)?.rawValue == protection.rawValue
-                || (stored as? String) == protection.rawValue else {
+        let protectionMatches = (stored as? FileProtectionType)?.rawValue == protection.rawValue
+            || (stored as? String) == protection.rawValue
+        // Simulator accepts setAttributes but never records NSFileProtectionKey,
+        // so a missing class is not a failed write there. A reported class still
+        // has to match. Device read-back stays strict.
+        #if targetEnvironment(simulator)
+        guard protectionMatches || stored == nil else {
             throw MetadataStreamError.verificationFailed
         }
+        #else
+        guard protectionMatches else {
+            throw MetadataStreamError.verificationFailed
+        }
+        #endif
         #endif
         guard isOwnPath() else { throw MetadataStreamError.verificationFailed }
         let readerFD = Darwin.openat(directoryFD, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
