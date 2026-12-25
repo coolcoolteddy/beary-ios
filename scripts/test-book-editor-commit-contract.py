@@ -17,8 +17,9 @@ class Contract(unittest.TestCase):
         self.assertLess(body.index("publish(baseline, state)"), body.index("didCommit(book)"))
         self.assertIn("load() == state", body)
         self.assertIn("original != nil || lastAttempt == nil || current != nil", body)
-        self.assertIn("BearyCrypto.sha256Hex(bookId)", body)
-        self.assertIn("BearyCrypto.sha256Hex(data)", body)
+        naming = STORE.split("static func versionedCoverFileName", 1)[1].split("private static func loadVerifiedImmutableCover", 1)[0]
+        self.assertIn("BearyCrypto.sha256Hex(bookId)", naming)
+        self.assertIn("versionedCoverFileName(bookId: bookId, hash: BearyCrypto.sha256Hex(data))", body)
         self.assertIn("current == original || (lastAttempt != nil && current == lastAttempt)", body)
 
     def test_ui_has_one_real_receipt_and_no_early_save_or_upload(self):
@@ -47,7 +48,10 @@ class Contract(unittest.TestCase):
         self.assertNotIn("loadStateStrict", body)
         self.assertNotIn("deleteCoverImage", body)
         self.assertIn("ownerIsCurrent()", body)
-        self.assertIn("guard isCurrent(), let dir", body)
+        stage = STORE.split("private static func stageImmutableCover", 1)[1].split("enum EditorCover", 1)[0]
+        self.assertIn("guard isCurrent(), !data.isEmpty", stage)
+        self.assertIn("FileManager.default.linkItem", stage)
+        self.assertIn("stageImmutableCover(accountId:", body)
         self.assertIn("if isCurrent() { BearyBookSync.shared.noteLocalChange", body)
 
     def test_cover_intent_persists_across_nested_sheet(self):
