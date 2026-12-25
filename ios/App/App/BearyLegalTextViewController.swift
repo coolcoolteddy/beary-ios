@@ -9,6 +9,9 @@ import UIKit
 final class BearyLegalTextViewController: UIViewController {
     private let pageTitle: String
     private let pageText: String
+    private let legalDoc: BearyLegalServerText.Doc?
+    private let legalLanguage: String?
+    private weak var showingChangeNotice: UIViewController?
     /// 已存的服务器更新日期（BearyLegalServerText.cachedUpdatedAt）；无值时该行不占高度。
     private var currentVersionText: String?
     private let textView = UITextView()
@@ -25,10 +28,25 @@ final class BearyLegalTextViewController: UIViewController {
     private let subpageLayoutGuard = BearySubpageLayoutGuard()
     private var topBarView: UIView?
 
-    init(pageTitle: String, pageText: String, pageVersion: String? = nil) {
+    /// Open-source license text is not a legal-policy/terms document.
+    convenience init(pageTitle: String, pageText: String) {
+        self.init(pageTitle: pageTitle, pageText: pageText, pageVersion: nil, legalDoc: nil)
+    }
+
+    /// All official legal links construct the page from its typed document.
+    convenience init(pageTitle: String, document: BearyLegalServerText.Doc) {
+        self.init(pageTitle: pageTitle,
+                  pageText: BearyLegalServerText.displayText(for: document),
+                  pageVersion: BearyLegalServerText.cachedUpdatedAt(for: document),
+                  legalDoc: document)
+    }
+
+    private init(pageTitle: String, pageText: String, pageVersion: String?, legalDoc: BearyLegalServerText.Doc?) {
         self.pageTitle = pageTitle
         self.pageText = pageText
         self.currentVersionText = pageVersion
+        self.legalDoc = legalDoc
+        self.legalLanguage = legalDoc == nil ? nil : BearyLegalServerText.lang
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -106,13 +124,34 @@ final class BearyLegalTextViewController: UIViewController {
 
     /// 重大变更提示（D14）：服务器版本变化时存下的说明，法律页弹一次。
     private func presentChangeNoticeIfNeeded() {
-        guard isViewLoaded, view.window != nil, presentedViewController == nil else { return }
-        guard let notice = BearyLegalServerText.consumeAnyChangeNotice() else { return }
-        BearyConfirmSheet.show(
-            from: self,
+        guard let doc = legalDoc, let language = legalLanguage,
+              language == BearyLegalServerText.lang,
+              isViewLoaded, view.window != nil, !isBeingDismissed, !isBeingPresented,
+              presentedViewController == nil, showingChangeNotice == nil,
+              let notice = BearyLegalServerText.pendingChangeNotice(for: doc, language: language)
+        else { return }
+        // 仍走原确认 sheet；只有它真正呈现在这份全文之上才记为展示。
+        // 这不是“用户已读/同意条款”的回执。
+        let sheet = BearyConfirmSheetViewController(
             title: NSLocalizedString("settings.legal_change_title", comment: ""),
-            message: notice,
+            message: notice.message,
             actions: [BearyConfirmSheet.Action(title: NSLocalizedString("common.got_it", comment: ""), style: .cancel)])
+        showingChangeNotice = sheet
+        let started = BearySystemSheet.present(sheet, from: self) { [weak self, weak sheet] in
+            guard let self = self, let sheet = sheet else { return }
+            let evidence = BearyLegalNoticeStore.DisplayEvidence(
+                completed: true,
+                exactPresenterAndSheet: self.showingChangeNotice === sheet
+                    && self.presentedViewController === sheet && sheet.presentingViewController === self,
+                pageAndSheetVisible: self.viewIfLoaded?.window != nil && sheet.viewIfLoaded?.window != nil,
+                sameDocumentAndLanguage: self.legalDoc == doc && self.legalLanguage == language
+                    && BearyLegalServerText.lang == language,
+                leavingPage: self.isBeingDismissed || sheet.isBeingDismissed)
+            BearyLegalServerText.acknowledgeDisplayedChangeNotice(notice, evidence: evidence)
+        }
+        if !started, showingChangeNotice === sheet {
+            showingChangeNotice = nil
+        }
     }
 
     private func applyVersionText(_ version: String?) {
