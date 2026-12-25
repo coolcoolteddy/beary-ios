@@ -967,6 +967,23 @@ final class BearyEntrySyncStoreTests: XCTestCase {
                        ["removed-legacy": 400])
     }
 
+    func testMCPSnapshotReceiptDecoderRejectsUnownedAndPreservesClearRetention() throws {
+        let id = "fixture-entry"
+        let now = 4_000_000_000
+        let pending = BearyEntrySnapshot(id: 7, entryId: id, content: "old fixture", createdAt: now, starred: 0)
+        let local = BearyEntrySnapshot(id: -8, entryId: id, content: "new fixture", createdAt: now, starred: 0)
+        let stale = BearyEntrySnapshot(id: -9, entryId: id, content: "expired fixture", createdAt: 1, starred: 0)
+        var record = BearySnapshotCache.Record(savedAt: 1, snapshots: [pending, local, stale], pendingClear: true)
+        let encoder = JSONEncoder()
+        XCTAssertEqual(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now), [local])
+        record.snapshots[0].entryId = "foreign-entry"
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now))
+        record.snapshots[0].entryId = nil
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now))
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: "alias/entry", nowMs: now))
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(Data("bad fixture".utf8), entryId: id, nowMs: now))
+    }
+
     func testConflictSnapshotsLoadAllAndDeleteSingle() {
         // 可见箱读全部（P0-4）：多篇合并倒序、单删只删首条、删空删文件。
         purgeLocalBucketAndSidecars()

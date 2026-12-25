@@ -3531,9 +3531,41 @@ enum BearySyncConflictSnapshotStore {
         queue.sync { saveConflictSnapshotLocked(accountId: accountId, entryId: entryId, content: content, title: title) }
     }
 
-    private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
+    /// Restore must not sacrifice the current version after a salvage-only
+    /// read, an unverified write, or an owner/privacy change. Keep the
+    /// established conflict writer and its exact queue for this receipt.
+    static func saveVerifiedConflictSnapshot(accountId: Int, entryId: String, content: String,
+                                             title: String?, mayCommit: () -> Bool) -> Bool {
+        queue.sync {
+            guard mayCommit(), let url = fileURL(accountId: accountId, entryId: entryId),
+                  let before = strictConflictSnapshots(at: url, entryId: entryId), mayCommit(),
+                  saveConflictSnapshotLocked(accountId: accountId, entryId: entryId,
+                      content: content, title: title, verifiedExisting: before, mayCommit: mayCommit),
+                  let after = strictConflictSnapshots(at: url, entryId: entryId), mayCommit() else { return false }
+            return after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+        }
+    }
+
+    private static func strictConflictSnapshots(at url: URL, entryId: String) -> [BearyEntrySnapshot]? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+            let data = try Data(contentsOf: url)
+            guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(BearyEntrySnapshot.self,
+                from: data, decoder: BearyJSON.decoder), rows.allSatisfy({ $0.entryId == entryId }) else { return nil }
+            return rows.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        } catch { return nil }
+    }
+
+    private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?,
+                                                    verifiedExisting: [BearyEntrySnapshot]? = nil,
+                                                    mayCommit: (() -> Bool)? = nil) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
-        var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
+        var snapshots = verifiedExisting ?? loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
+        guard mayCommit?() ?? true else { return false }
         // 指纹去重（MCP 止血）：与任一已有快照正文＋标题相同即
         // 不重复存——双改冲突每轮合并都会再判一次，只比最新一条
         // 时两版轮流存会互相顶掉、把上限挤满。
@@ -3548,6 +3580,7 @@ enum BearySyncConflictSnapshotStore {
               let data = BearyStoreSchema.encodeArray(snapshots, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            guard mayCommit?() ?? true else { return false }
             try data.writeAtomically(to: url)
             return true
         } catch {
