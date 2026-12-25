@@ -113,6 +113,22 @@
         }
       }
     },
+    "NSAppleMusicUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary needs access to Apple Music to pick a song for that day's diary."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beary 需要访问 Apple Music，以便为日记选一首这一天的歌。"
+          }
+        }
+      }
+    },
     "ZIP archive": {
       "localizations": {
         "en": {

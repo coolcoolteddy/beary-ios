@@ -120,6 +120,49 @@ final class BearyI18nCatalogTests: XCTestCase {
         XCTAssertEqual(try format("annual_report.share_fallback_past", "zh-Hans"), "我的 %d 年度报告：这一年写了 %d 篇日记，写了 %d 天。")
     }
 
+    func testUsageDescriptionKeysHaveChineseAndEnglish() throws {
+        let appDir = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App")
+        let plistURL = appDir.appendingPathComponent("Info.plist")
+        let catalogURL = appDir.appendingPathComponent("InfoPlist.xcstrings")
+        let plistData = try Data(contentsOf: plistURL)
+        let plist = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)
+                as? [String: Any]
+        )
+        let usageKeys = plist.keys.filter { $0.hasSuffix("UsageDescription") }.sorted()
+        XCTAssertEqual(usageKeys.count, 8, "Info.plist UsageDescription 键数量变化：\(usageKeys)")
+        let catalog = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any]
+        )
+        let strings = try XCTUnwrap(catalog["strings"] as? [String: Any])
+        for key in usageKeys {
+            let plistValue = try XCTUnwrap(plist[key] as? String, "Info.plist 缺文案：\(key)")
+            XCTAssertFalse(plistValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, key)
+            let entry = try XCTUnwrap(strings[key] as? [String: Any], "InfoPlist.xcstrings 缺键：\(key)")
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], key)
+            for language in ["zh-Hans", "en"] {
+                let localization = try XCTUnwrap(
+                    localizations[language] as? [String: Any], "\(key) 缺 \(language)"
+                )
+                let unit = try XCTUnwrap(localization["stringUnit"] as? [String: Any], "\(key) \(language)")
+                let value = try XCTUnwrap(unit["value"] as? String, "\(key) \(language)")
+                XCTAssertFalse(
+                    value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                    "\(key) 的 \(language) 为空"
+                )
+            }
+        }
+        let appleMusic = try XCTUnwrap(strings["NSAppleMusicUsageDescription"] as? [String: Any])
+        let appleLocalizations = try XCTUnwrap(appleMusic["localizations"] as? [String: Any])
+        let english = try XCTUnwrap(
+            ((appleLocalizations["en"] as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String
+        )
+        XCTAssertTrue(english.localizedCaseInsensitiveContains("Apple Music"))
+    }
+
     func testCatalogSourceLanguageIsChinese() throws {
         let json = try catalogJSON()
         XCTAssertEqual(json["sourceLanguage"] as? String, "zh-Hans")

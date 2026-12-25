@@ -48,6 +48,11 @@ runs:
       run: python3 scripts/check-beary-assets.py
       shell: bash
 
+    # 权限说明：Info.plist 的 *UsageDescription 须在中/英本地化中齐全且非空。
+    - name: Check UsageDescription localizations are complete
+      run: python3 scripts/check-usage-descriptions.py
+      shell: bash
+
     - uses: actions/setup-node@v4
       with:
         node-version: 22
