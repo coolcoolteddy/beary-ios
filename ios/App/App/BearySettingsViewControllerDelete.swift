@@ -272,6 +272,16 @@ extension BearySettingsViewController {
     static func performClearLocalDataShared(intent: BearyLocalClearIntent,
                                            acknowledgedUnresolved: Bool,
                                            completion: @escaping (Int) -> Void) {
+        // This is the single main-thread clear intent boundary. Broadcast
+        // observers must complete their synchronous retirement before sweep.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                performClearLocalDataShared(intent: intent,
+                                            acknowledgedUnresolved: acknowledgedUnresolved,
+                                            completion: completion)
+            }
+            return
+        }
         guard isCurrentLocalClearIntent(intent),
               !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
             completion(1)
@@ -281,7 +291,9 @@ extension BearySettingsViewController {
         BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
         BearyLocalClearDurableState.markUnresolved()
+        BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)
         DispatchQueue.global(qos: .userInitiated).async {
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false
