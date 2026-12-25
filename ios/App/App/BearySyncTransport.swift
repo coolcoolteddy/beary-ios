@@ -1679,6 +1679,7 @@ protocol BearySyncTransport: AnyObject {
     /// All four roads implement it; the dormant server road
     /// inherits the loud-failure default.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void)
 
     // MARK: - Diary books
 
@@ -1724,7 +1725,7 @@ protocol BearySyncTransport: AnyObject {
     /// last-write-wins, tombstone wins an exact tie. iCloud and
     /// LAN implement it; the dormant server road inherits the
     /// loud-failure default.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void)
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void)
 
     // MARK: - Media
 
@@ -1816,6 +1817,11 @@ extension BearySyncTransport {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
     }
 
+    /// The legacy merged reply is only a projection, not a durable remote ACK.
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void) {
+        syncDrafts(local) { result in completion(result.map { BearyDraftExchangeReceipt.unproven($0) }) }
+    }
+
     /// Default no-op for roads that do not sync diary books
     /// (server road): fail loudly instead of dropping the set.
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
@@ -1838,7 +1844,7 @@ extension BearySyncTransport {
     /// Default no-op for roads that do not sync templates
     /// (server road): fail loudly instead of silently dropping
     /// the set, so the leg retries on a road that has it.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "template sync is not supported by this transport"]))))
     }
 

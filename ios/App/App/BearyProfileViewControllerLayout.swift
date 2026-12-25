@@ -206,7 +206,7 @@ extension BearyProfileViewController {
         let peopleGroups = BearyPeopleStore.visibleGroups(in: peopleExposure)
         let peopleEntries = peopleExposure?.entries ?? []
         let scope = peopleExposure?.scope
-        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
+        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
         let peopleView: UIView?
         if cachedPeopleModuleSignature == peopleSignature {
             peopleView = cachedPeopleModuleView
