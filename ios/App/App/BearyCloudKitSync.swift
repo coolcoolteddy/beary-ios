@@ -3475,9 +3475,24 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
 
     /// 草稿镜像逐条校验：同收藏腿口径（坏记录前 3 轮整腿失败、
     /// 第 4 轮隔离保留本机记录，不静默丢弃——丢墓碑会复活已删草稿）。
+    /// Shared mirror admission for push arbitration and remote confirmation.
+    /// A malformed flag/payload or untagged record must stay quarantined,
+    /// never be treated as a replaceable remote winner.
+    static func verifiedDraftMirrorRecord(_ record: CKRecord, expectedId: String) -> BearyDraftSyncRecord? {
+        guard !expectedId.isEmpty,
+              record.recordID.recordName == BearyCloudKitRecord.draftRecordName(draftId: expectedId),
+              let tag = record.recordChangeTag, !tag.isEmpty,
+              let flag = record["deleted"] as? NSNumber,
+              flag.doubleValue == 0 || flag.doubleValue == 1,
+              let draft = BearyCloudKitRecord.draftRecord(from: record),
+              draft.draftId == expectedId, draft.deleted == flag.intValue,
+              draft.deleted == 1 || (draft.deleted == 0 && BearyDraftSync.draft(from: draft) != nil) else { return nil }
+        return draft
+    }
+
     static func validatedDrafts(records: [CKRecord],
                                 localById: [String: BearyDraftSyncRecord],
-                                accountId: Int) throws -> [BearyDraftSyncRecord] {
+                                accountId: Int) throws -> BearyDraftExchangeReceipt {
         let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
         func expectedId(of record: CKRecord) -> String {
             let name = record.recordID.recordName
@@ -3486,10 +3501,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "draft",
                                         liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
         var drafts: [BearyDraftSyncRecord] = []
+        var confirmedRemote: [BearyDraftSyncRecord] = []
         for record in sortedRecords {
             let id = expectedId(of: record)
-            guard let draft = BearyCloudKitRecord.draftRecord(from: record),
-                  draft.draftId == id else {
+            guard let draft = verifiedDraftMirrorRecord(record, expectedId: id) else {
                 let quarantined = BearySyncDecodeQuarantine.recordFailure(
                     accountId: accountId, road: "icloud", leg: "draft",
                     id: id, fingerprint: record.recordChangeTag ?? "")
@@ -3506,8 +3521,11 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
                                             leg: "draft", id: id)
             drafts.append(draft)
+            // Only the fetched/saved SDK record (or its checkpoint mirror)
+            // may confirm; a quarantine's local echo above may never do so.
+            confirmedRemote.append(draft)
         }
-        return drafts
+        return BearyDraftExchangeReceipt(records: drafts, confirmedRemoteRecords: confirmedRemote)
     }
 
     /// 模板镜像逐条校验：同草稿腿隔离口径（坏记录前 3 轮
@@ -4368,6 +4386,10 @@ extension BearyCloudKitSync {
 extension BearyCloudKitSync {
 
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void) {
+        syncDraftsWithReceipt(local) { result in completion(result.map { $0.records }) }
+    }
+
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void) {
         Task {
             do {
                 try await pushThenPullDrafts(local)
@@ -4393,7 +4415,7 @@ extension BearyCloudKitSync {
         guard let expectedEngine = stateLock.withLock({ engine }) else { throw APIError.cancelled }
         for draft in local {
             let existing = stateLock.withLock { draftMirror[draft.draftId] }
-            let remote = existing.flatMap { BearyCloudKitRecord.draftRecord(from: $0) }
+            let remote = existing.flatMap { Self.verifiedDraftMirrorRecord($0, expectedId: draft.draftId) }
             if existing != nil && remote == nil { continue }
             let localHashes = draft.deleted != 0 ? []
                 : BearyDraftSync.mediaHashes(inPayload: draft.payload)
