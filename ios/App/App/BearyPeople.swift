@@ -521,9 +521,16 @@ enum BearyFaceScanner {
 // MARK: - 回顾页人物模块（无卡片：标题+箭头，内容露出来）
 
 enum BearyPeopleModule {
-    static func make(entries: [Entry], groups: [BearyFaceGroup], width: CGFloat, onTap: @escaping () -> Void) -> UIView {
+    /// 空态：没有人物、也没有未命名照片组时整块不展示。
+    static func isVisible(people: [BearyPerson], groups: [BearyFaceGroup]) -> Bool {
+        if !people.isEmpty { return true }
+        return groups.contains { $0.personId == nil && !$0.ignored }
+    }
+
+    static func make(entries: [Entry], groups: [BearyFaceGroup], width: CGFloat, onTap: @escaping () -> Void) -> UIView? {
         let people = BearyPeopleStore.people()
         let unnamed = groups.filter { $0.personId == nil && !$0.ignored }
+        guard isVisible(people: people, groups: groups) else { return nil }
         let container = UIView()
         container.frame = CGRect(x: 0, y: 0, width: width, height: 96)
         let title = UILabel()
@@ -556,9 +563,7 @@ enum BearyPeopleModule {
             empty.font = BearyDynamicType.secondaryFont()
             empty.adjustsFontForContentSizeCategory = true
             empty.textColor = BearyColors.gray
-            empty.text = unnamed.isEmpty
-                ? NSLocalizedString("people.module.empty", comment: "")
-                : String(format: NSLocalizedString("people.module.unnamed_format", comment: ""), unnamed.count)
+            empty.text = String(format: NSLocalizedString("people.module.unnamed_format", comment: ""), unnamed.count)
             empty.frame = CGRect(x: 20, y: 40, width: width - 40, height: 24)
             container.addSubview(empty)
         } else if !unnamed.isEmpty {

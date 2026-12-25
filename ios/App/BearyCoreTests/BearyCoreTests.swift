@@ -2485,6 +2485,48 @@ final class BearyPeopleTombstoneAndFeatureProofTests: XCTestCase {
     }
 }
 
+final class BearyPeopleModuleVisibilityTests: XCTestCase {
+    func testEmptyPeopleModuleHidesAndNonEmptyStaysVisible() throws {
+        let appDir = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App")
+        let peopleSource = try String(
+            contentsOf: appDir.appendingPathComponent("BearyPeople.swift"), encoding: .utf8)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        let layoutSource = try String(
+            contentsOf: appDir.appendingPathComponent("BearyProfileViewControllerLayout.swift"),
+            encoding: .utf8)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        let profileSource = try String(
+            contentsOf: appDir.appendingPathComponent("BearyProfileViewController.swift"),
+            encoding: .utf8)
+            .replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+
+        XCTAssertTrue(peopleSource.contains(
+            "staticfuncisVisible(people:[BearyPerson],groups:[BearyFaceGroup])->Bool"))
+        XCTAssertTrue(peopleSource.contains("if!people.isEmpty{returntrue}"))
+        XCTAssertTrue(peopleSource.contains(
+            "returngroups.contains{$0.personId==nil&&!$0.ignored}"))
+        XCTAssertTrue(peopleSource.contains(
+            "guardisVisible(people:people,groups:groups)else{returnnil}"))
+        XCTAssertTrue(peopleSource.contains(")->UIView?"))
+        XCTAssertFalse(peopleSource.contains("people.module.empty"))
+        XCTAssertTrue(peopleSource.contains("people.module.unnamed_format"))
+        XCTAssertTrue(peopleSource.contains("people.title"))
+
+        XCTAssertTrue(layoutSource.contains("letpeopleView:UIView?"))
+        XCTAssertTrue(layoutSource.contains("ifletpeopleView{"))
+        XCTAssertTrue(layoutSource.contains("totalHeight+=16+peopleView.frame.height"))
+        XCTAssertFalse(layoutSource.contains("letpeopleView:UIView="))
+        XCTAssertTrue(layoutSource.contains("ifletpeopleView{peopleView.frame="))
+
+        XCTAssertTrue(profileSource.contains(
+            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()}"))
+        XCTAssertFalse(profileSource.contains("cachedPeopleModuleView!=nil"))
+    }
+}
+
 final class BearyPeoplePublicationFenceTests: XCTestCase {
     func testInflightAndFailedMarkerPublicationRevokeOldProof() {
         let fence = BearyPeoplePublicationFence()
