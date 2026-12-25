@@ -6,6 +6,63 @@ import Foundation
 // webURL 是纯值地址构造：分享拼链的生产调用点与测试断言共用。
 // 例外：.editor 的 webURL 为 nil——网页无 /beary/editor 路由（见 webURL 分支注释）。
 
+/// Handoff carries only a draft ID, never diary contents or account
+/// metadata. Its route is not publicly constructible from a URL.
+struct BearyHandoffDraftTarget: Equatable {
+    static let activityType = "com.teddyhn.beary.write"
+    let draftId: String
+    let accountId: Int
+    let sessionGeneration: Int
+    let authEpoch: Int
+    let purgeGeneration: Int
+    let clearEpoch: Int
+
+    static func draftId(activityType: String, userInfo: [AnyHashable: Any]?) -> String? {
+        guard activityType == Self.activityType, let id = userInfo?["draftId"] as? String,
+              !id.isEmpty, id.utf8.count <= 128,
+              id.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0)
+                  || (97...122).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        return id
+    }
+
+    static func current(draftId: String) -> Self? {
+        let session = SessionManager.shared
+        guard let accountId = session.handoffLocalOwner() else { return nil }
+        return Self(draftId: draftId, accountId: accountId, sessionGeneration: session.currentSessionGeneration,
+            authEpoch: session.currentAuthEpoch,
+            purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+            clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch)
+    }
+
+    var isRevisionCurrent: Bool {
+        SessionManager.shared.currentSessionGeneration == sessionGeneration
+            && SessionManager.shared.currentAuthEpoch == authEpoch
+            && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+            && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+    }
+    var isCurrent: Bool { isRevisionCurrent && Self.current(draftId: draftId) == self }
+    var routeOwner: BearyReminderRouteQueue<BearyRoute>.Owner {
+        .init(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+    }
+}
+
+/// Ephemeral owner resolution scope: only the originally installed credential's
+/// first /me establishment may advance both generations. Never serialized.
+struct BearyHandoffOwnerResolution {
+    let token: String?
+    let authEpoch: Int
+    let generation: Int
+    let clearEpoch: Int
+
+    func admits(currentToken: String?, auth: Int, session: Int, clear: Int,
+                confirmedFirstOwner: Bool) -> Bool {
+        guard token == currentToken, clear == clearEpoch else { return false }
+        if auth == authEpoch, session == generation { return true }
+        return token != nil && auth == authEpoch + 1 && session == generation + 1
+            && confirmedFirstOwner
+    }
+}
+
 enum BearyRoute: Equatable {
     case home
     case timeline
@@ -14,6 +71,7 @@ enum BearyRoute: Equatable {
     case search
     case trash
     case editor
+    case handoffDraft(BearyHandoffDraftTarget)
     case plus
     /// 直达编辑器（小组件／锁屏／控制中心／快捷指令点按）：
     /// mode 为 text（键盘）／voice（录音态）／photo（选图态）／
@@ -86,7 +144,7 @@ enum BearyRoute: Equatable {
         // #editorModal 弹窗，不是路由）。误指的 URL 比无值更有害，
         // 故按任务条件删值而非改指 /beary/editor；测试只断言
         // entry 一支的 webURL，本支改 nil 不影响测试。
-        case .editor: return nil
+        case .editor, .handoffDraft: return nil
         case .plus: return nil
         case .capture: return nil
         // 可见性已删：/beary/d/<id> 分享链已死（自 2026-12-05 起 301 到 /app 宣传页），

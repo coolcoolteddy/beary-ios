@@ -790,6 +790,7 @@ extension BearyComposerViewController {
                    self.currentDraftId == draftIdValue,
                    BearyDraftStore.currentAccountId == saveAccountId,
                    self.editorEditVersion == saveBaselineVersion {
+                    if savedCurrentDraft { self.proveHandoffDraft(draft, accountId: saveAccountId) }
                     if savedCurrentDraft == false {
                         self.draftStatusLevel = 0
                         self.updateDraftStatusLabel(animated: true)
@@ -1136,6 +1137,7 @@ extension BearyComposerViewController {
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {
+        invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
         editorEditVersion += 1
         draftTimer?.invalidate()
@@ -1270,6 +1272,7 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
         // 此时新文档全部字段都明确落地，再允许后台任务写入。
         verifyRestoredQuote()
+        if let draft { proveHandoffDraft(draft, accountId: accountId) }
         autoFillWeatherIfNeeded()
     }
 

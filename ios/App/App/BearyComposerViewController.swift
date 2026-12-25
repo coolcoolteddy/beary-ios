@@ -4,6 +4,7 @@ import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
+import CryptoKit
 
 // ===== beary 原生编辑器（第二阶段 + 主线闭环第一块 + 网页对齐批）=====
 // 只负责写日记：正文 + 心情 + 天气 + @ + 引用 + 图片（上限 9 张）。
@@ -689,7 +690,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         defer { uploadStateLock.unlock() }
         item.uploadTask = nil
     }
-    var draftClientReq: String?
+    var draftClientReq: String? {
+        didSet { if oldValue != draftClientReq { invalidateHandoffDonation(clearProof: true) } }
+    }
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识，
     /// 草稿创建时取一次、之后全程复用（与 clientReq/draftId 同款“创建时生成”口径）；
     /// 从箱内/恢复打开时取草稿存下的值，无记录的旧草稿为 nil、发布时取设备时区回落。
@@ -709,7 +712,24 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
     /// 当前正在写的草稿篇 id（v3 多槽键）：恢复/从箱打开时取该篇 draftId，
     /// 首次保存时生成；发布成功与丢弃只删这一篇，不碰其他篇。
-    var currentDraftId: String?
+    var currentDraftId: String? {
+        didSet {
+            if oldValue != currentDraftId { invalidateHandoffDonation(clearProof: true) }
+        }
+    }
+    var initialHandoffDraft: (draft: BearyDraft, target: BearyHandoffDraftTarget, version: UInt64)?
+    private var initialHandoffRejected = false
+    private struct HandoffProof {
+        let target: BearyHandoffDraftTarget
+        let document: Int
+        let version: UInt64
+        let clientReq: String
+        let updatedAt: TimeInterval
+        let fingerprint: Data
+    }
+    private var confirmedHandoffProof: HandoffProof?
+    private var handoffProofGeneration = 0
+    private var handoffVisible = false
     /// 审计 P1-9：箱内删“正在写”草稿时被清掉的 draftId（onDeleteCurrentDraft 处记下），
     /// 供箱内撤销恢复时比对——只绑回正是这一篇的恢复，防串篇；新篇接管/重开/发布重置时清掉。
     var clearedCurrentDraftId: String?
@@ -759,13 +779,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
-    var isClosing = false
-    var isPublishing = false
+    var isClosing = false {
+        didSet { if isClosing { invalidateHandoffDonation(clearProof: false) } }
+    }
+    var isPublishing = false {
+        didSet { if isPublishing { invalidateHandoffDonation(clearProof: false) } }
+    }
     /// P1-4：本篇已发布成功标记——成功回包后待执行的自动保存计时器
     /// 若触发，saveDraftNow 不得把内存里已发布的内容当新草稿落盘。
     /// 只在切篇/重置为空白时清掉（新篇重新计）；用户输入不经过它清，
     /// 发布成功后编辑器即退场，残留输入本就不应再落盘。
-    var publishedCurrentDraft = false
+    var publishedCurrentDraft = false {
+        didSet { if publishedCurrentDraft { invalidateHandoffDonation(clearProof: true) } }
+    }
     /// R14 P1-6：退出保存进行态（关闭／保留并新建两路共用）。写盘期间编辑器
     /// 未冻结时用户继续输入会使首拍快照过期（#1002 只修了关闭路径的版本
     /// 复核，未修冻结）；置位期间 refreshPublishingInputFreeze 把正文／标题
@@ -805,7 +831,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 入口挪到卡片 ••• 隐私流程，移入暗格时选同步范围）。本状态只承接
     /// 存量：编辑已是只留本机的篇、恢复旧草稿（BearyDraft.deviceOnly）
     /// 时仍为 true，照片/视频/原图不预上传服务端，发布只存本地。
-    var composerDeviceOnly: Bool = false
+    var composerDeviceOnly: Bool = false {
+        didSet {
+            if composerDeviceOnly && !oldValue { invalidateHandoffDonation(clearProof: true) }
+        }
+    }
     /// 游客本地篇编辑（authorId == -1 且未登录）：保存只落本地 -1 桶，
     /// 与只留本机同走本地路，但不置 deviceOnly 标记——游客篇将来登录
     /// 合并时不应被当成只留在这台手机。
@@ -874,6 +904,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 账号变化通知处理（.bearyUserDidChange）：编辑态失配冻结、切回解冻。
     /// 同时重绑已有图片的 AX 动作，首次身份确认或同号重登也不沿用旧动作。
     @objc func handleEditOriginAccountChanged() {
+        invalidateHandoffDonation(clearProof: true)
         if isEditMode { refreshEditOriginFreeze() }
         refreshAttachmentAccessibilityLabels()
     }
@@ -1540,6 +1571,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         composerOriginAccountId = currentAccountIdForPublish()
         if isEditMode {
             setupEditContent()
+        } else if let handed = initialHandoffDraft {
+            initialHandoffDraft = nil
+            if handed.target.isCurrent, handed.draft.draftId == handed.target.draftId,
+               handed.version == BearyDraftStore.currentCommittedVersion(),
+               !handed.draft.deviceOnly, handed.draft.committedReceipt == nil, !handed.draft.sourcePublished,
+               !BearyPublishCenter.shared.isPublishing(draftId: handed.draft.draftId) {
+                // Apply before presentation, never run automatic latest-draft restore.
+                loadDraftFromBox(handed.draft)
+            } else {
+                initialHandoffRejected = true
+            }
         } else {
             restoreDraft()
         }
@@ -1566,6 +1608,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleHandoffClear), name: .bearyLocalDataDidClear, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleHandoffCommittedWrite),
+            name: BearyDraftStore.committedWriteNotification, object: nil)
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-exit")
     }
 
@@ -1692,6 +1737,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        handoffVisible = false
+        invalidateHandoffDonation(clearProof: false)
         weatherIntroVisible = false
         stopWeatherIntro()
         cancelImageReorderPreview()
@@ -1804,21 +1851,126 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         banner.isHidden = false
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        composerDidAppear = true
-        weatherIntroVisible = true
-        playWeatherIntroIfReady()
-        // Handoff 捐赠：正在写时让另一台设备接力进编辑器；活动只带
-        // 草稿 id、不带正文，草稿本身经 iCloud／局域网同步到达。
-        let activity = NSUserActivity(activityType: "com.teddyhn.beary.write")
-        activity.title = "Beary"
-        if let currentDraftId {
-            activity.userInfo = ["draftId": currentDraftId]
+    @objc private func handleHandoffClear() { invalidateHandoffDonation(clearProof: true) }
+
+    func invalidateHandoffDonation(clearProof: Bool) {
+        userActivity?.invalidate()
+        userActivity = nil
+        if clearProof {
+            confirmedHandoffProof = nil
+            handoffProofGeneration &+= 1
         }
+    }
+
+    private func refreshHandoffDonation() {
+        guard handoffVisible, !isEditMode, !composerDeviceOnly, !isPublishing, !isClosing,
+              !publishedCurrentDraft, let proof = confirmedHandoffProof, proof.target.isCurrent,
+              draftDocumentIdentity.matches(proof.document),
+              proof.version == BearyDraftStore.currentCommittedVersion(),
+              currentDraftId == proof.target.draftId, draftClientReq == proof.clientReq else {
+            invalidateHandoffDonation(clearProof: false)
+            return
+        }
+        if let activity = userActivity, activity.userInfo?["draftId"] as? String == proof.target.draftId {
+            activity.becomeCurrent()
+            return
+        }
+        invalidateHandoffDonation(clearProof: false)
+        let activity = NSUserActivity(activityType: BearyHandoffDraftTarget.activityType)
+        activity.title = "Beary"
+        activity.userInfo = ["draftId": proof.target.draftId]
         activity.isEligibleForHandoff = true
         userActivity = activity
         activity.becomeCurrent()
+    }
+
+    @objc private func handleHandoffCommittedWrite() {
+        guard let previous = confirmedHandoffProof,
+              previous.version != BearyDraftStore.currentCommittedVersion() else { return }
+        invalidateHandoffDonation(clearProof: true)
+        // External store changes revoke the old certificate. Re-issue only
+        // if the exact previously proven record remains unchanged.
+        requestHandoffProof(target: previous.target, document: previous.document,
+            clientReq: previous.clientReq, updatedAt: previous.updatedAt,
+            requiredFingerprint: previous.fingerprint, expectedDraft: nil)
+    }
+
+    /// Prove the actual committed row in the current document generation.
+    /// No disk read per keystroke: only successful saves, document restore
+    /// or a committed store revision invalidating the previous certificate.
+    func proveHandoffDraft(_ draft: BearyDraft, accountId: Int?) {
+        guard !isEditMode, !draft.deviceOnly, draft.hasContent, !draft.sourcePublished,
+              draft.committedReceipt == nil, currentDraftId == draft.draftId,
+              let target = BearyHandoffDraftTarget.current(draftId: draft.draftId),
+              target.accountId == (accountId ?? SessionManager.localAccountId) else { return }
+        let document = draftDocumentIdentity.generation
+        if let proof = confirmedHandoffProof, proof.target == target,
+           proof.document == document, proof.clientReq == draft.clientReq,
+           proof.updatedAt == draft.updatedAt,
+           proof.version == BearyDraftStore.currentCommittedVersion() { return }
+        invalidateHandoffDonation(clearProof: true)
+        requestHandoffProof(target: target, document: document, clientReq: draft.clientReq,
+                            updatedAt: draft.updatedAt, requiredFingerprint: nil, expectedDraft: draft)
+    }
+
+    private func requestHandoffProof(target: BearyHandoffDraftTarget, document: Int,
+                                     clientReq: String, updatedAt: TimeInterval,
+                                     requiredFingerprint: Data?, expectedDraft: BearyDraft?) {
+        guard target.isCurrent, draftDocumentIdentity.matches(document),
+              currentDraftId == target.draftId, draftClientReq == clientReq,
+              !composerDeviceOnly, !publishedCurrentDraft else { return }
+        handoffProofGeneration &+= 1
+        let generation = handoffProofGeneration
+        BearyDraftStore.ioQueue.async { [weak self] in
+            guard target.isRevisionCurrent else { return }
+            let before = BearyDraftStore.currentCommittedVersion()
+            let rows = BearyDraftStore.completeExportDrafts(forAccount: target.accountId, requireOwnedFile: true)
+            let matches = rows?.filter { $0.draftId == target.draftId }
+            let version = BearyDraftStore.currentCommittedVersion()
+            guard before == version, matches?.count == 1, let exact = matches?.first,
+                  exact.clientReq == clientReq, exact.updatedAt == updatedAt,
+                  exact.hasContent, !exact.deviceOnly, exact.committedReceipt == nil,
+                  !exact.sourcePublished else { return }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let bytes = try? encoder.encode(exact) else { return }
+            let fingerprint = Data(SHA256.hash(data: bytes))
+            if let expectedDraft {
+                // saveAll canonicalizes quote references. Compare the exact
+                // expected durable record, not just an ID/timestamp pair.
+                guard let expected = try? encoder.encode(expectedDraft.quoteReferenceOnly),
+                      Data(SHA256.hash(data: expected)) == fingerprint else { return }
+            }
+            guard requiredFingerprint == nil || requiredFingerprint == fingerprint else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == self.handoffProofGeneration, target.isCurrent,
+                      version == BearyDraftStore.currentCommittedVersion(),
+                      self.draftDocumentIdentity.matches(document), self.currentDraftId == target.draftId,
+                      self.draftClientReq == clientReq, !self.composerDeviceOnly,
+                      !self.publishedCurrentDraft else { return }
+                self.confirmedHandoffProof = HandoffProof(target: target, document: document,
+                    version: version, clientReq: clientReq, updatedAt: updatedAt, fingerprint: fingerprint)
+                self.refreshHandoffDonation()
+            }
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if initialHandoffRejected {
+            // A changed store between lookup and presentation cannot show
+            // a generic blank/latest draft. No content was loaded or saved.
+            let window = view.window
+            performDismiss(animated: false) {
+                if let window { BearyToast.show(in: window, message: NSLocalizedString("draftbox.load_failed_title", comment: "")) }
+            }
+            return
+        }
+        composerDidAppear = true
+        weatherIntroVisible = true
+        playWeatherIntroIfReady()
+        handoffVisible = true
+        refreshHandoffDonation()
         maybePresentEditCheckpointPrompt()
         startRealtimeEditorIfEligible()
         BearyLog.debug(tag: "Diag", message: "composer-viewDidAppear")

@@ -654,8 +654,14 @@ extension BearyChromeViewController {
     /// 远程开关（2026-11-19）：publish 关掉时写新入口不进编辑器，点按只 toast、
     /// 不跳转；编辑旧日记（presentComposerForEdit）与草稿箱不受影响。silent
     /// 只给首启自动开编辑器那一处用（无用户点按，关掉时静默跳过、不弹 toast）。
-    func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false, captureAction: String? = nil) {
+    func presentComposer(openingDraft: BearyDraft? = nil, presetQuoteEntry: Entry? = nil, silentDisabled: Bool = false, captureAction: String? = nil,
+                         handoffTarget: BearyHandoffDraftTarget? = nil, handoffVersion: UInt64? = nil) {
         if isComposerPresented() { return }
+        if let handoffTarget {
+            guard handoffTarget.isCurrent, openingDraft?.draftId == handoffTarget.draftId,
+                  handoffVersion == BearyDraftStore.currentCommittedVersion(),
+                  !BearyAppLockManager.shared.isLocked, presentedViewController == nil else { return }
+        }
         // 写日记入口不被远程开关锁（2026-12-17 纯本地定版）。
         // 闪退诊断打点（容器侧，只记日志不改行为）：本文件此前无日志，循仓内
         // BearyLog.debug(tag:message:) 惯例（BearyEmotePlayer 等同款），每调用一次记一行。
@@ -668,7 +674,7 @@ extension BearyChromeViewController {
         // P1-1：启动期首个 /me 未回包且本地有有效会话 cookie 时，currentUser
         // 仍为 nil 不能断定是未登录——等一次 refreshMe 回包再判，避免把已登录
         // 用户误当未登录；无 cookie 时按未登录直走编辑器，不多等。
-        if !SessionManager.shared.isLoggedIn {
+        if handoffTarget == nil && !SessionManager.shared.isLoggedIn {
             // 已在等回包时再点写入口：不叠等，但给即时反馈，
             // 不让点按石沉大海（冷启动等 /me 最长数秒）。
             if composerMeWaitPending {
@@ -689,6 +695,9 @@ extension BearyChromeViewController {
         // 临时诊断（86 包，定根因后删除）：登录守卫已过。
         DiagFile.mark("presentComposer-authed")
         let c = BearyComposerViewController()
+        if let handoffTarget, let openingDraft, let handoffVersion {
+            c.initialHandoffDraft = (openingDraft, handoffTarget, handoffVersion)
+        }
         let publishToken = UUID()
         latestPublishToken = publishToken
         c.publishToken = publishToken
@@ -769,7 +778,7 @@ extension BearyChromeViewController {
             c.onCloseRequest = { [weak self] in self?.closeSplitComposer() }
             splitComposerVC = c
             embedInSplitPane(c)
-            if let draft = openingDraft {
+            if handoffTarget == nil, let draft = openingDraft {
                 c.openDraftFromBox(draft)
             }
             if let quoteEntry = presetQuoteEntry {
@@ -783,7 +792,7 @@ extension BearyChromeViewController {
         }
         topmostViewController().present(c, animated: BearyMotion.animated(true)) { [weak c] in
             // 第 25 轮 18 项：容器侧草稿箱选篇后载入该篇。
-            if let draft = openingDraft {
+            if handoffTarget == nil, let draft = openingDraft {
                 c?.openDraftFromBox(draft)
             }
             // 时间线卡片右滑「引用」：新编辑器预挂该日记为引用卡（见 presetQuote）；

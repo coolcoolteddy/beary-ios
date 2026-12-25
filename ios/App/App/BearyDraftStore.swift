@@ -56,10 +56,17 @@ enum BearyDraftStore {
     /// 成功提交一次写盘即 bump 版本——旧快照随即失效，下次读重新解码。
     /// 所有 v3 文件变更点都要经过这里（saveAll 成功、删空清文件、
     /// clear、清损坏库、setAccount 旧全局迁移落盘）。
+    static let committedWriteNotification = Notification.Name("bearyDraftCommittedWrite")
+
     static func noteCommittedWrite() {
         cacheLock.lock()
-        defer { cacheLock.unlock() }
         committedVersion += 1
+        cacheLock.unlock()
+        // Delivery after releasing both cache and caller write locks; no
+        // observer performs I/O synchronously in the committing transaction.
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: committedWriteNotification)
+        }
     }
 
     static func currentCommittedVersion() -> UInt64 {
@@ -327,7 +334,7 @@ enum BearyDraftStore {
     }
 
     /// Full backup reads the actual v3 bytes, never the cache or a salvaged subset.
-    static func completeExportDrafts(forAccount accountId: Int) -> [BearyDraft]? {
+    static func completeExportDrafts(forAccount accountId: Int, requireOwnedFile: Bool = false) -> [BearyDraft]? {
         // Ordinary global-file migration holds this lock. Export must not
         // read a source just as that migration moves it to its destination.
         writeLock.lock()
@@ -351,6 +358,7 @@ enum BearyDraftStore {
         for url in [current, legacy] {
             do {
                 let data = try Data(contentsOf: url)
+                if requireOwnedFile && url != current { return nil }
                 // Two v3 sources are ambiguous; the ordinary merge preserves
                 // conflicting versions, so a backup must wait for that merge.
                 guard found == nil,

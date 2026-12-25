@@ -206,11 +206,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             }
             if !coldHandled {
                 for activity in connectionOptions.userActivities {
-                    // 系统搜索点按（D11）：searchable item id 转深链，
-                    // 与网页 userActivity 同一条 handleDeepLink 链路。
-                    if let url = BearySpotlightIndex.deepLinkURL(from: activity),
-                       chrome.handleDeepLink(url: url) { break }
-                    if let url = activity.webpageURL, chrome.handleDeepLink(url: url) { break }
+                    if handleUserActivity(activity, chrome: chrome) { break }
                 }
             }
             // 长按图标「写一笔」冷启动：与深链同一落点（锁未解先排队）。
@@ -415,26 +411,27 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         }
     }
 
+    private func handleUserActivity(_ activity: NSUserActivity, chrome: BearyChromeViewController) -> Bool {
+        if activity.activityType == BearyHandoffDraftTarget.activityType {
+            // Recognize malformed/legacy activities too, but never convert a
+            // missing draft ID into an unrelated generic editor restore.
+            if let id = BearyHandoffDraftTarget.draftId(activityType: activity.activityType, userInfo: activity.userInfo) {
+                chrome.handleDraftHandoff(draftId: id)
+            } else if !BearyAppLockManager.shared.isLocked {
+                chrome.showToast(message: NSLocalizedString("draftbox.load_failed_title", comment: ""))
+            }
+            return true
+        }
+        if let url = BearySpotlightIndex.deepLinkURL(from: activity), chrome.handleDeepLink(url: url) {
+            return true
+        }
+        if let url = activity.webpageURL, chrome.handleDeepLink(url: url) { return true }
+        return false
+    }
+
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
-        // Handoff：另一台设备正在写日记时接力进编辑器（草稿经同步到达，
-        // 活动只带草稿 id、不带正文；落点同 beary://editor，锁后排队）。
-        if userActivity.activityType == "com.teddyhn.beary.write",
-           let chrome = window?.rootViewController as? BearyChromeViewController,
-           let url = URL(string: "beary://editor") {
-            _ = chrome.handleDeepLink(url: url)
-            return
-        }
-        // 系统搜索点按（D11）：先认 searchable item，再走网页深链。
-        if let url = BearySpotlightIndex.deepLinkURL(from: userActivity),
-           let chrome = window?.rootViewController as? BearyChromeViewController,
-           chrome.handleDeepLink(url: url) {
-            return
-        }
-        if let url = userActivity.webpageURL,
-           let chrome = window?.rootViewController as? BearyChromeViewController,
-           chrome.handleDeepLink(url: url) {
-            return
-        }
+        guard let chrome = window?.rootViewController as? BearyChromeViewController else { return }
+        _ = handleUserActivity(userActivity, chrome: chrome)
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
@@ -1024,6 +1021,10 @@ final class BearyChromeViewController: UIViewController {
     /// 上限 5 条，连点多条通知不互相顶掉（R3-03-P2-01）；解锁后或
     /// modal 关闭后由 flushPendingDeepLink 逐个执行。
     var pendingDeepLinkRoutes = BearyReminderRouteQueue<BearyRoute>()
+    // Cold locked startup can defer the first authoritative local owner.
+    // No draft data is read until this request resumes after unlock.
+    var pendingUnresolvedHandoff: (id: String, scope: BearyHandoffOwnerResolution)?
+
     var pendingDeepLinkRetryScheduled = false
     /// 外部打开文件排队（D12 第一刀：锁未解、modal／编辑器
     /// 在栈或已有导入在途时）：按到达顺序排队逐个导入，多选
@@ -1058,6 +1059,7 @@ final class BearyChromeViewController: UIViewController {
         case .profile: self.showPage(.me)
         case .search: self.showPage(.search)
         case .editor: self.presentComposer()
+        case .handoffDraft(let target): self.openHandoffDraft(target)
         case .entry(let entryId): self.gotoEntry(entryId: entryId)
         case .trash: self.presentTrash()
         case .plus: self.presentPlusPage()

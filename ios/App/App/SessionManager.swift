@@ -266,6 +266,19 @@ final class SessionManager {
         return credential.matches(accountId: accountId, token: currentSessionToken())
     }
 
+    /// Handoff may use a locally restored profile only when the installed
+    /// credential still matches its recorded owner. Never use an unbound
+    /// cached user during a replacement credential's first /me.
+    func handoffLocalOwner() -> Int? {
+        guard Thread.isMainThread else { return nil }
+        if isConfirmedLocalGuest { return Self.localAccountId }
+        guard let id = currentUser?.id, let token = currentSessionToken() else { return nil }
+        if confirmedMeCredential?.matches(accountId: id, token: token) == true { return id }
+        if restoredLocalProfileBinding?.accountId == id,
+           restoredLocalProfileBinding?.token == token { return id }
+        return nil
+    }
+
     private func expireCloudSession(token: String?, authorityAlreadyInvalidated: Bool, resolveExpiry: Bool) {
         let wasExpired = cloudSessionExpired
         cloudSessionExpired = true

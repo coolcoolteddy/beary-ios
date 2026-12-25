@@ -46,6 +46,40 @@ final class BearyRouteTests: XCTestCase {
         XCTAssertNil(BearyRoute.parse(url: URL(string: "http://teddyhn.com/beary/trash")!))
         XCTAssertNil(BearyRoute.parse(url: URL(string: "ftp://teddyhn.com/beary/d/b_abc123")!))
     }
+    func testHandoffActivityRequiresExactIdentifierAndIsNotPublicURL() {
+        let type = BearyHandoffDraftTarget.activityType
+        XCTAssertEqual(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": "draft-a_1"]), "draft-a_1")
+        for bad in ["", "../secret", "x/y", "x?key", "正文", String(repeating: "x", count: 129)] {
+            XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": bad]))
+        }
+        XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": 4]))
+        XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: "other", userInfo: ["draftId": "draft-a"]))
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "beary://handoffDraft/draft-a")!))
+        let target = BearyHandoffDraftTarget(draftId: "draft-a", accountId: 1,
+            sessionGeneration: 2, authEpoch: 3, purgeGeneration: 4, clearEpoch: 5)
+        XCTAssertNil(BearyRoute.handoffDraft(target).webURL)
+    }
+
+    func testHandoffFirstCredentialResolutionIsExactlyOnePairedTransition() {
+        let scope = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 3, confirmedFirstOwner: false))
+        XCTAssertFalse(scope.admits(currentToken: "replacement", auth: 2, session: 3, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 3, session: 4, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 4, confirmedFirstOwner: true))
+    }
+
+    func testQueuedHandoffIsDiscardedOnOwnerChange() {
+        let target = BearyHandoffDraftTarget(draftId: "draft-a", accountId: 1,
+            sessionGeneration: 2, authEpoch: 3, purgeGeneration: 4, clearEpoch: 5)
+        var queue = BearyReminderRouteQueue<BearyRoute>()
+        XCTAssertTrue(queue.append(.handoffDraft(target), owner: target.routeOwner))
+        XCTAssertEqual(queue.firstReadyRoute, .handoffDraft(target))
+        let changed = BearyReminderRouteQueue<BearyRoute>.Owner(accountId: 1, sessionGeneration: 3, authEpoch: 3)
+        XCTAssertNil(queue.popReady(owner: changed))
+        XCTAssertTrue(queue.isEmpty)
+    }
+
 }
 
 final class BearyDecodingTests: XCTestCase {
