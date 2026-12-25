@@ -45,6 +45,26 @@ final class BearyMineSearchIndex {
     private var db: OpaquePointer?
     private var openAccountId: Int?
     private var connectionGeneration = 0
+    private var openInode: DatabaseInode?
+    private var requiresCleanSidecars = false
+
+    private struct DatabaseInode: Equatable {
+        let device: Int64
+        let inode: UInt64
+    }
+
+    private enum DatabasePathState: Equatable {
+        case missing, regular(DatabaseInode), invalid
+
+        static func read(_ url: URL) -> Self {
+            var st = stat()
+            if url.path.withCString({ Darwin.lstat($0, &st) }) != 0 {
+                return errno == ENOENT ? .missing : .invalid
+            }
+            guard st.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else { return .invalid }
+            return .regular(DatabaseInode(device: Int64(st.st_dev), inode: UInt64(st.st_ino)))
+        }
+    }
 
     // A cursor is an optimization for one exact query session, never an
     // authority for the index's publication. It retains identities only.
@@ -263,13 +283,17 @@ final class BearyMineSearchIndex {
             let result = searchMineLocked(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
                                           authEpoch: authEpoch, offset: max(0, offset), generation: generation, source: source,
                                           onCatchUp: onCatchUp)
-            guard result.outcome != .unavailable, source.isCurrentOnIndexQueue(),
+            let physicalCurrent = query.trimmed.isEmpty || validateOpenConnection(accountId: accountId)
+            guard result.outcome != .unavailable, source.isCurrentOnIndexQueue(), physicalCurrent,
                   isGenerationCurrent(generation),
                   ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else {
                 if cursorReceipt?.key.searchGeneration == generation { cursorReceipt = nil }
-                if isGenerationCurrent(generation), source.isCurrentOnIndexQueue(),
+                // The failure may have quarantined a still-retained handle.
+                // Never inspect its metadata (including a blank-query failure).
+                if physicalCurrent, !query.trimmed.isEmpty,
+                   isGenerationCurrent(generation), source.isCurrentOnIndexQueue(),
                    ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
-                   storedRevision() == source.revision {
+                   connectionMatchesPath(accountId: accountId), storedRevision() == source.revision {
                     retryRebuildAccountId = accountId
                 }
                 return .unavailable
@@ -294,14 +318,19 @@ final class BearyMineSearchIndex {
     func rebuildIndexForRepair(accountId: Int, sessionGeneration: Int, authEpoch: Int,
                                shouldContinue: @escaping () -> Bool) -> Bool {
         queue.sync {
+            guard shouldContinue(),
+                  ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
+                  let source = PageSourceStamp.capture(accountId: accountId) else { return false }
             func current() -> Bool {
-                shouldContinue() && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration,
-                                                   authEpoch: authEpoch)
+                shouldContinue() && source.isCurrentForPresentation()
+                    && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration,
+                                      authEpoch: authEpoch)
             }
             guard current() else { return false }
             cursorReceipt = nil
-            guard openIfNeeded(accountId: accountId), current() else { return false }
-            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+            guard openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
+                  current() else { return false }
+            let revision = source.revision
             // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
             // 不再写标记，标记一旦没了旧口径连修复都救不回来。无标记只
             // 索引可读日并记部分态，不写标记、不把半截盘认完整。
@@ -321,15 +350,17 @@ final class BearyMineSearchIndex {
             guard let loaded = loaded, current(),
                   BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision else { return false }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            // The merged atomic index writer already guards BEGIN/COMMIT
-            // and stores metadata inside that transaction. Preserve that
-            // writer; use the real maintenance admission for cancellation.
+            // Preserve the atomic writer, maintenance admission and source stamp.
             guard rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
                                   forceRebuild: true, isCancelled: { !current() }) else { return false }
-            // A partial index is useful for search, but is not proof that
-            // the explicit whole-storage repair completed successfully.
-            return !partial && current() && BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision
-                && storedRevision() == revision && storedPartialArchive() == partial
+            // Metadata must come from the same verified physical connection.
+            guard validateOpenConnection(accountId: accountId), source.isCurrentOnIndexQueue(),
+                  current(), storedRevision() == revision, storedPartialArchive() == partial else { return false }
+            if retryRebuildAccountId == accountId { retryRebuildAccountId = nil }
+            // A partial index can serve search, but is not a whole-storage receipt.
+            return !partial && current() && source.isCurrentOnIndexQueue()
+                && validateOpenConnection(accountId: accountId)
+
         }
     }
 
@@ -466,7 +497,7 @@ final class BearyMineSearchIndex {
         // 下面改走 LIKE 子串兜底，正文里真有该标点串时照样搜得到。
         let phrase = ftsPhraseQuery(query)
         guard !query.trimmed.isEmpty else { return .available([], partialArchive: false, source: source) }
-        guard openIfNeeded(accountId: accountId) else { return .unavailable }
+        guard openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else { return .unavailable }
         // 修订号快查：修订号与上次见到的不一致时才读全量、算指纹重建，
         // 否则跳过全量读盘与全量指纹，只查 FTS + 按 id 取命中。
         // 标记不再作硬门（2026-12-14 搜索恒空）：搜索已无服务端兜底，
@@ -807,13 +838,14 @@ final class BearyMineSearchIndex {
             guard self.isGenerationCurrent(generation),
                   self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
             else { return }
-            guard self.openIfNeeded(accountId: accountId) else { return }
-            guard let source = PageSourceStamp.capture(accountId: accountId) else { return }
+            guard let source = PageSourceStamp.capture(accountId: accountId),
+                  self.openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else { return }
             let revision = source.revision
-            if self.storedRevision() == revision {
+            if self.storedRevision() == revision, self.retryRebuildAccountId != accountId {
                 if self.storedSchemaVersion() == self.currentSchemaVersion,
                    !self.indexedCountMismatch(), self.storedPartialArchive() != nil,
-                   self.storedFingerprint() != nil, source.isCurrentOnIndexQueue() {
+                   self.storedFingerprint() != nil, source.isCurrentOnIndexQueue(),
+                   self.validateOpenConnection(accountId: accountId) {
                     successfulSource = source
                 }
                 return
@@ -833,13 +865,15 @@ final class BearyMineSearchIndex {
             }
             guard let loaded = loaded, source.isCurrentOnIndexQueue() else { return }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            let rebuilt = self.rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial, isCancelled: {
+            let rebuilt = self.rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial,
+                                                forceRebuild: self.retryRebuildAccountId == accountId, isCancelled: {
                 !self.isGenerationCurrent(generation)
                     || !source.isCurrentForPresentation()
                     || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
             })
-            if rebuilt, source.isCurrentOnIndexQueue(), self.isGenerationCurrent(generation),
+            if rebuilt, self.validateOpenConnection(accountId: accountId), source.isCurrentOnIndexQueue(), self.isGenerationCurrent(generation),
                self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) {
+                if self.retryRebuildAccountId == accountId { self.retryRebuildAccountId = nil }
                 successfulSource = source
             }
         }
@@ -850,26 +884,41 @@ final class BearyMineSearchIndex {
     /// 命中继续递出），再删库文件与 WAL/SHM/journal 边车。走内部
     /// 串行队列同步执行，与搜索互斥；清完才返回，注销标记清除前
     /// 索引已不在盘上。
-    func purge(accountId: Int) {
-        // 先作废在途/排队搜索，再清索引：排队中的旧轮排到即回空，
-        // 不会在清完后重开库把命中递出。
+    @discardableResult
+    func purge(accountId: Int) -> Bool {
+        // 作废在途/排队轮次。所有逻辑账号现在共用同一物理索引桶。
         cancelSearches()
-        queue.sync {
+        return queue.sync {
             cursorReceipt = nil
             connectionGeneration &+= 1
             zeroHitHealQuery = nil
             zeroHitHealSource = nil
             pendingCatchUp = nil
             if retryRebuildAccountId == accountId { retryRebuildAccountId = nil }
-            if openAccountId == accountId, let db = db {
-                sqlite3_close(db)
-                self.db = nil
-                openAccountId = nil
+            // The handle may have lost its logical owner during quarantine,
+            // but still exists. Do not remove its sidecars underneath it.
+            if db != nil {
+                if let existingOwner = openAccountId, !connectionMatchesPath(accountId: existingOwner) {
+                    requiresCleanSidecars = true
+                }
+                guard closeConnection() else { return false }
             }
-            guard let url = dbURL(accountId: accountId) else { return }
+            guard let url = physicalDBURL(accountId: accountId) else { return false }
+            var fullyRetired = true
             for suffix in ["", "-wal", "-shm", "-journal"] {
-                try? FileManager.default.removeItem(atPath: url.path + suffix)
+                let fileURL = URL(fileURLWithPath: url.path + suffix)
+                switch DatabasePathState.read(fileURL) {
+                case .missing: continue
+                case .regular:
+                    do { try FileManager.default.removeItem(at: fileURL) }
+                    catch { fullyRetired = false }
+                case .invalid:
+                    fullyRetired = false
+                }
+                if DatabasePathState.read(fileURL) != .missing { fullyRetired = false }
             }
+            if fullyRetired { requiresCleanSidecars = false }
+            return fullyRetired
         }
     }
 
@@ -888,35 +937,126 @@ final class BearyMineSearchIndex {
             .appendingPathComponent("beary_mine_search_-1.sqlite3")
     }
 
-    private func openIfNeeded(accountId: Int) -> Bool {
-        if openAccountId == accountId, db != nil { return true }
+    // Resolve only the parent: the database itself must never be a symlink.
+    private func physicalDBURL(accountId: Int) -> URL? {
+        guard let url = dbURL(accountId: accountId) else { return nil }
+        return url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(url.lastPathComponent)
+    }
+
+    private func sidecarsAreSafe(_ url: URL, requireMissing: Bool) -> Bool {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            switch DatabasePathState.read(URL(fileURLWithPath: url.path + suffix)) {
+            case .missing: continue
+            case .regular where !requireMissing: continue
+            default: return false
+            }
+        }
+        return true
+    }
+
+    private func sqliteHandleMatchesPath(_ handle: OpaquePointer, url: URL, inode: DatabaseInode) -> Bool {
+        guard DatabasePathState.read(url) == .regular(inode) else { return false }
+        var moved: Int32 = 1
+        guard sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &moved) == SQLITE_OK,
+              moved == 0 else { return false }
+        return DatabasePathState.read(url) == .regular(inode)
+    }
+
+    private func connectionMatchesPath(accountId: Int) -> Bool {
+        guard openAccountId == accountId, let db, let openInode,
+              let url = physicalDBURL(accountId: accountId) else { return false }
+        return sqliteHandleMatchesPath(db, url: url, inode: openInode)
+            && sidecarsAreSafe(url, requireMissing: false)
+    }
+
+    @discardableResult
+    private func closeConnection() -> Bool {
         cursorReceipt = nil
         connectionGeneration &+= 1
-        if let db = db {
-            sqlite3_close(db)
+        zeroHitHealQuery = nil
+        zeroHitHealSource = nil
+        openAccountId = nil
+        openInode = nil
+        if let db {
+            // Closing a moved WAL connection can itself touch sidecar names.
+            // Quarantine the handle (no statements, no owner) until no
+            // ambiguous sidecar exists; do not delete anything to unblock it.
+            if requiresCleanSidecars {
+                guard let url = physicalDBURL(accountId: SessionManager.localAccountId),
+                      sidecarsAreSafe(url, requireMissing: true) else { return false }
+            }
+            guard sqlite3_close(db) == SQLITE_OK else { return false }
             self.db = nil
-            openAccountId = nil
         }
-        guard let url = dbURL(accountId: accountId) else { return false }
+        return true
+    }
+
+    private func validateOpenConnection(accountId: Int) -> Bool {
+        guard db != nil, openAccountId == accountId else { return false }
+        guard connectionMatchesPath(accountId: accountId) else {
+            requiresCleanSidecars = true
+            closeConnection()
+            return false
+        }
+        return true
+    }
+
+    private func openIfNeeded(accountId: Int, source: PageSourceStamp, sessionGeneration: Int, authEpoch: Int) -> Bool {
+        func sourceIsCurrent() -> Bool {
+            source.accountId == accountId && source.isCurrentOnIndexQueue()
+                && ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+        }
+        guard sourceIsCurrent(), let url = physicalDBURL(accountId: accountId) else { return false }
+        if let existingOwner = openAccountId, db != nil {
+            if connectionMatchesPath(accountId: existingOwner) {
+                if existingOwner == accountId { return true }
+            } else {
+                // A moved database may have sidecars belonging to the old file.
+                // Never attach detached journals to a replacement, or delete them.
+                requiresCleanSidecars = true
+            }
+        }
+        guard closeConnection(), sourceIsCurrent() else { return false }
+        let before = DatabasePathState.read(url)
+        // This guard covers movement observed in this process and never
+        // creates over a missing base with sidecars. A regular legacy cold
+        // database still uses SQLite's existing hot journal recovery.
+        // Cross-launch orphan attribution needs shared writer authority.
+        guard before != .invalid,
+              sidecarsAreSafe(url, requireMissing: requiresCleanSidecars || before == .missing) else { return false }
         var handle: OpaquePointer?
-        guard sqlite3_open(url.path, &handle) == SQLITE_OK, let handle = handle else {
-            if let handle = handle { sqlite3_close(handle) }
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        guard sqlite3_open_v2(url.path, &handle, flags, nil) == SQLITE_OK, let handle = handle else {
+            if let handle { sqlite3_close(handle) }
             return false
         }
         db = handle
+        guard case .regular(let inode) = DatabasePathState.read(url),
+              (before == .missing || before == .regular(inode)),
+              sqliteHandleMatchesPath(handle, url: url, inode: inode),
+              sourceIsCurrent() else {
+            requiresCleanSidecars = true
+            closeConnection()
+            return false
+        }
+        openInode = inode
         openAccountId = accountId
+        // Revalidate derived rows and metadata against the actual source,
+        // even when a replacement file advertises the old revision.
+        if requiresCleanSidecars { retryRebuildAccountId = accountId }
         let schema = """
             CREATE VIRTUAL TABLE IF NOT EXISTS mine_fts \
             USING fts5(entry_id UNINDEXED, title, tags, body, created_at UNINDEXED, tokenize='trigram');
             CREATE TABLE IF NOT EXISTS mine_meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS mine_entry_fp(entry_id TEXT PRIMARY KEY, fp TEXT);
             """
-        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
-            sqlite3_close(handle)
-            db = nil
-            openAccountId = nil
+        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK,
+              validateOpenConnection(accountId: accountId),
+              sourceIsCurrent() else {
+            closeConnection()
             return false
         }
+        requiresCleanSidecars = false
         // 索引可由本地归档重建，不进备份（10 轻微 13）：库文件与
         // WAL/SHM 边车一并排除，免备份里存一份正文索引。
         for suffix in ["", "-wal", "-shm"] {
@@ -1116,6 +1256,7 @@ final class BearyMineSearchIndex {
         }
         let fingerprint = combinedFingerprint(orderedIds.compactMap { newFingerprints[$0] })
         guard !isCancelled(), let accountId = openAccountId,
+              connectionMatchesPath(accountId: accountId),
               BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
               sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
         var committed = false
@@ -1197,9 +1338,11 @@ final class BearyMineSearchIndex {
               storedRevision() == revision,
               storedPartialArchive() == partialArchive,
               !isCancelled(),
+              connectionMatchesPath(accountId: accountId),
               BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
               sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { return false }
         committed = true
+        guard connectionMatchesPath(accountId: accountId) else { return false }
         excludeIndexFromBackup(accountId: accountId)
         return true
     }

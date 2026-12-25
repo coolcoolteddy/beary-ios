@@ -195,7 +195,13 @@ class Contract(unittest.TestCase):
     def test_durable_clear_gate_reused_and_checked_at_publication(self):
         source = (APP / "BearySettingsViewControllerDelete.swift").read_text()
         self.assertIn("static var hasUnresolvedLocalClear: Bool", source)
-        self.assertIn("UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey)", source)
+        # #4497 moved the same durable marker into a shared authority.
+        self.assertIn("BearyLocalClearDurableState.hasUnresolved", source.split("static var hasUnresolvedLocalClear: Bool", 1)[1].split("static func", 1)[0])
+        durable = (APP / "BearyDraftStore.swift").read_text().split("enum BearyLocalClearDurableState {", 1)[1].split("// =====", 1)[0]
+        self.assertIn('static let inflightKey = "beary_clear_local_data_inflight"', durable)
+        self.assertIn("UserDefaults.standard.bool(forKey: inflightKey)", durable.split("static var hasUnresolved: Bool", 1)[1].split("static func", 1)[0])
+        self.assertIn("UserDefaults.standard.set(true, forKey: inflightKey)", durable)
+        self.assertIn("UserDefaults.standard.removeObject(forKey: inflightKey)", durable)
         self.assertIn("!BearySettingsViewController.hasUnresolvedLocalClear", STORAGE)
         self.assertIn("scope.isCurrent()", STORAGE)
         self.assertNotIn("beary_clear_local_data_inflight", STORAGE)
