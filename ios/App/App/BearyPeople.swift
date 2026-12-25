@@ -365,10 +365,19 @@ enum BearyPeopleStore {
             if day > 1 { comps.day = day - 1 }
             let content = UNMutableNotificationContent()
             content.title = person.name
-            content.body = NSLocalizedString("people.birthday.reminder_body", comment: "")
+            content.body = Self.birthdayReminderBody(name: person.name, birthdayDay: day)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
             center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
         }
+    }
+
+    /// 提前一天提醒用「明天是%@的生日」；月初无法提前时仍用当天文案。
+    /// `%@` 一律由调用方传入的实际姓名填充。
+    static func birthdayReminderBody(name: String, birthdayDay: Int) -> String {
+        let key = birthdayDay > 1
+            ? "people.birthday.reminder_tomorrow"
+            : "people.birthday.reminder_body"
+        return String(format: NSLocalizedString(key, comment: ""), name)
     }
 
     /// 提及派生：正文含 @名字（编辑器插入）或姓名命中，均算提及；

@@ -52,6 +52,40 @@ final class BearyI18nCatalogTests: XCTestCase {
     /// All existing People count keys already contain the approved plural
     /// variants. Check the source and catalog together; rendering compiled
     /// localization resources remains a native app check.
+    func testBirthdayReminderCopyIncludesNamePlaceholder() throws {
+        let json = try catalogJSON()
+        let strings = try XCTUnwrap(json["strings"] as? [String: Any])
+        func value(_ key: String, _ language: String) throws -> String {
+            let entry = try XCTUnwrap(strings[key] as? [String: Any], key)
+            let localizations = try XCTUnwrap(entry["localizations"] as? [String: Any], key)
+            let localized = try XCTUnwrap(localizations[language] as? [String: Any], "\(key) \(language)")
+            return try XCTUnwrap((localized["stringUnit"] as? [String: Any])?["value"] as? String)
+        }
+        XCTAssertEqual(try value("people.birthday.reminder_tomorrow", "zh-Hans"), "明天是%@的生日")
+        XCTAssertEqual(try value("people.birthday.reminder_tomorrow", "en"), "Tomorrow is %@'s birthday")
+        XCTAssertEqual(try value("people.birthday.reminder_body", "zh-Hans"), "今天是%@的生日")
+        XCTAssertEqual(
+            String(format: try value("people.birthday.reminder_tomorrow", "zh-Hans"), "阿茶"),
+            "明天是阿茶的生日"
+        )
+        XCTAssertEqual(
+            String(format: try value("people.birthday.reminder_tomorrow", "en"), "Acha"),
+            "Tomorrow is Acha's birthday"
+        )
+        let peopleSource = try String(
+            contentsOf: catalogURL().deletingLastPathComponent().appendingPathComponent("BearyPeople.swift"),
+            encoding: .utf8
+        ).replacingOccurrences(of: "\\s+", with: "", options: .regularExpression)
+        XCTAssertTrue(peopleSource.contains(
+            "content.body=Self.birthdayReminderBody(name:person.name,birthdayDay:day)"))
+        XCTAssertTrue(peopleSource.contains(
+            "birthdayDay>1?\"people.birthday.reminder_tomorrow\":\"people.birthday.reminder_body\""))
+        XCTAssertTrue(peopleSource.contains(
+            "String(format:NSLocalizedString(key,comment:\"\"),name)"))
+        XCTAssertFalse(peopleSource.contains(
+            "content.body=NSLocalizedString(\"people.birthday.reminder_body\",comment:\"\")"))
+    }
+
     func testPeopleCountLabelsUseExistingPluralVariants() throws {
         let json = try catalogJSON()
         let strings = try XCTUnwrap(json["strings"] as? [String: Any])
