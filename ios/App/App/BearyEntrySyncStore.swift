@@ -1158,6 +1158,22 @@ enum BearyEntrySyncStore {
         return decodePlain(EntrySyncCompletion.self, from: data)
     }
 
+    /// Exposure proof for the single physical diary archive. A logical
+    /// signed-in account never changes the marker's physical bucket ID.
+    /// An unsupported schema cannot authorize content exposure.
+    static func strictLocalCompletionMarker(from data: Data) -> EntrySyncCompletion? {
+        guard !BearyStoreSchema.isNewerThanSupported(data),
+              let marker = decodePlain(EntrySyncCompletion.self, from: data),
+              marker.accountId == localBucketAccountId, marker.entryCount >= 0 else { return nil }
+        return marker
+    }
+
+    static func loadStrictLocalCompletionMarker(accountId: Int) -> EntrySyncCompletion? {
+        guard let url = completionMarkerURL(accountId: accountId),
+              let bytes = try? Data(contentsOf: url) else { return nil }
+        return strictLocalCompletionMarker(from: bytes)
+    }
+
     /// 存档是否可确认为完整：标记存在且账号相符（篇数核对在 loadAllEntries 里做）。
     static func isArchiveComplete(accountId: Int) -> Bool {
         loadCompletion(accountId: accountId) != nil

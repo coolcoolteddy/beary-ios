@@ -79,6 +79,44 @@ final class BearyWatchSnapshotPrivacyTests: XCTestCase {
             lastAckDraftId: "ack", lastDeletedDraftId: "deleted")
     }
 
+    func testWatchOwnerDistinguishesUnresolvedGuestFromOfflineLocalProfile() throws {
+        func owner(_ userId: Int?, confirmedGuest: Bool = false, generation: Int = 8, epoch: Int = 9)
+            -> BearyWatchSnapshotOwner? {
+            BearyWatchSnapshotOwner.resolve(userId: userId, isConfirmedLocalGuest: confirmedGuest,
+                localAccountId: -1, sessionGeneration: generation, authEpoch: epoch)
+        }
+        let offline = try XCTUnwrap(owner(123456))
+        XCTAssertEqual(offline.accountId, 123456)
+        XCTAssertNil(owner(nil), "unknown identity must not authorize exposure")
+        XCTAssertNil(owner(-5), "unknown logical ID cannot act as a guest")
+        XCTAssertEqual(owner(nil, confirmedGuest: true)?.accountId, -1)
+        XCTAssertNotEqual(owner(654321), offline)
+        XCTAssertNotEqual(owner(123456, generation: 10), offline)
+        XCTAssertNotEqual(owner(123456, epoch: 10), offline)
+        XCTAssertEqual(owner(123456), offline, "same local owner and epoch remain valid without network")
+    }
+
+    func testWatchCompletionMarkerUsesPhysicalBucketAndRejectsUnsupportedSchema() throws {
+        let logicalOwner = 123456
+        let physicalBucket = BearyEntrySyncStore.localBucketAccountId
+        XCTAssertEqual(BearyEntrySyncStore.completionMarkerURL(accountId: logicalOwner),
+                       BearyEntrySyncStore.completionMarkerURL(accountId: physicalBucket))
+        let marker = BearyEntrySyncStore.EntrySyncCompletion(accountId: physicalBucket,
+            entryCount: 3, syncedAtMs: 1000)
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeObject(marker, encoder: JSONEncoder()))
+        XCTAssertEqual(BearyEntrySyncStore.strictLocalCompletionMarker(from: bytes)?.accountId, physicalBucket)
+        XCTAssertEqual(BearyEntrySyncStore.strictLocalCompletionMarker(from: bytes)?.entryCount, 3)
+        XCTAssertNotEqual(logicalOwner, physicalBucket)
+        var future = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        future["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        XCTAssertNil(BearyEntrySyncStore.strictLocalCompletionMarker(
+            from: try JSONSerialization.data(withJSONObject: future)))
+        future["schemaVersion"] = BearyStoreSchema.currentVersion
+        future["accountId"] = logicalOwner
+        XCTAssertNil(BearyEntrySyncStore.strictLocalCompletionMarker(
+            from: try JSONSerialization.data(withJSONObject: future)))
+    }
+
     func testWatchProjectionUntilDeadlineAndOnLaterResume() throws {
         let sent = snapshot(privacy: .redactAtMs(2000))
         let decoded = try JSONDecoder().decode(BearyWatchSnapshot.self, from: JSONEncoder().encode(sent))
@@ -184,12 +222,15 @@ final class BearyWatchDateProjectionTests: XCTestCase {
 
 final class BearyWatchWeekPrivacyTests: XCTestCase {
     private func fixture(_ id: String, ms: Int?, locked: Int? = nil,
-                         archived: Int? = nil, placeholder: Bool? = nil) throws -> Entry {
+                         archived: Int? = nil, placeholder: Bool? = nil,
+                         deviceOnly: Bool? = nil, localOrigin: Bool? = nil) throws -> Entry {
         var fields: [String: Any] = ["id": id, "tz_name": "Asia/Shanghai"]
         if let ms { fields["created_at"] = ms }
         if let locked { fields["face_locked"] = locked }
         if let archived { fields["archived"] = archived }
         if let placeholder { fields["placeholder"] = placeholder }
+        if let deviceOnly { fields["device_only"] = deviceOnly }
+        if let localOrigin { fields["local_origin"] = localOrigin }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Entry.self, from: JSONSerialization.data(withJSONObject: fields))
@@ -225,5 +266,40 @@ final class BearyWatchWeekPrivacyTests: XCTestCase {
         XCTAssertEqual(Entry.watchWeekCount(in: entries, dayKeys: keys), 1)
         XCTAssertEqual(Entry.watchWeekCount(in: entries.filter(\.isContentExposable), dayKeys: keys), 1)
         XCTAssertEqual(Entry.watchWeekCount(in: [locked, vaulted, sample, placeholder], dayKeys: keys), 0)
+    }
+
+    func testWatchDeviceOnlyAllDerivedViewsAndDuplicateDeniedWithoutChangingPhone() throws {
+        let ms = 1_798_067_600_000
+        let normal = try fixture("normal", ms: ms)
+        let explicitlyAllowed = try fixture("allowed", ms: ms, deviceOnly: false)
+        let localOrigin = try fixture("local-origin", ms: ms, localOrigin: true)
+        let deviceOnly = try fixture("device-only", ms: ms, deviceOnly: true)
+        let both = try fixture("both", ms: ms, deviceOnly: true, localOrigin: true)
+        let locked = try fixture("locked", ms: ms, locked: 1)
+        let vault = try fixture("vault", ms: ms, archived: 1, deviceOnly: true)
+        let placeholder = try fixture("placeholder", ms: ms, placeholder: true)
+        let sampleID = try XCTUnwrap(Entry.sampleEntryIds.first)
+        let sample = try fixture(sampleID, ms: ms)
+        let deleted = try fixture("deleted", ms: ms)
+        let duplicatePublic = try fixture("duplicate", ms: ms)
+        let duplicatePrivate = try fixture("duplicate", ms: ms, deviceOnly: true)
+        let raw = [normal, explicitlyAllowed, localOrigin, deviceOnly, both, locked, vault, placeholder, sample,
+                   deleted, duplicatePublic, duplicatePrivate]
+
+        let visible = Entry.watchSummaryEntries(in: raw, blockedIds: ["deleted"])
+        XCTAssertEqual(visible.compactMap(\.id), ["normal", "local-origin", "allowed"])
+        let key = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: ms, tzName: "Asia/Shanghai"))
+        XCTAssertEqual(Entry.watchWeekCount(in: visible, dayKeys: [key]), 3)
+        XCTAssertEqual(Entry.watchWeekCount(in: [deviceOnly, both, locked, vault, placeholder, sample], dayKeys: [key]), 0)
+        XCTAssertTrue(deviceOnly.isContentExposable, "on-device ordinary content remains visible")
+        XCTAssertTrue(deviceOnly.isCountable, "phone aggregate policy remains unchanged")
+        XCTAssertTrue(localOrigin.isWatchSummaryEligible, "sync confirmation is not a privacy label")
+
+        // A changed privacy label withdraws a previously eligible row.
+        let before = Entry.watchSummaryEntries(in: [duplicatePublic], blockedIds: [])
+        let after = Entry.watchSummaryEntries(in: [duplicatePrivate], blockedIds: [])
+        XCTAssertEqual(before.count, 1)
+        XCTAssertTrue(after.isEmpty)
+        XCTAssertEqual(Entry.watchWeekCount(in: after, dayKeys: [key]), 0)
     }
 }

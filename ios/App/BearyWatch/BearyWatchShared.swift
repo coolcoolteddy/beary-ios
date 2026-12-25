@@ -1,5 +1,22 @@
 import Foundation
 
+/// Local projection authority only; never encoded into a Watch snapshot.
+/// An unresolved identity is not the same as a confirmed local guest.
+struct BearyWatchSnapshotOwner: Equatable {
+    let accountId: Int
+    let sessionGeneration: Int
+    let authEpoch: Int
+
+    static func resolve(userId: Int?, isConfirmedLocalGuest: Bool, localAccountId: Int,
+                        sessionGeneration: Int, authEpoch: Int) -> Self? {
+        if let userId, userId > 0 {
+            return Self(accountId: userId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+        }
+        guard userId == nil, isConfirmedLocalGuest else { return nil }
+        return Self(accountId: localAccountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+    }
+}
+
 /// 手机已知的 App 锁遮蔽策略（v2）。无计划截止并不代表知道手机未来的锁态。
 enum BearyWatchSnapshotPrivacy: Codable, Equatable {
     case noScheduledRedaction
@@ -21,7 +38,7 @@ enum BearyWatchSnapshotPrivacy: Codable, Equatable {
 }
 
 /// 手表快照 DTO（手机与手表双 target 编译，只传这一份纯数据）。
-/// 隐私口径：暗格／上锁／示例／占位在手机端构建快照时整篇剔除，
+/// 隐私口径：暗格／上锁／示例／占位／只留本机在手机端构建快照时整篇剔除，
 /// DTO 里没有它们的任何字段；App 锁挂上时手机发遮蔽快照，手表清缓存。
 struct BearyWatchSnapshot: Codable, Equatable {
     var version: Int
