@@ -113,6 +113,8 @@ extension BearyDiaryCardCell {
     /// - 正文非空但 viewer 非作者且未公开：占位（绝不凭“正文非空”推断作者身份，fail-closed）。
     /// 缩略图门控：仅被引公开或 viewer 为作者时出。
     func presentQuoteCard(authorName: String, authorAvatar: String?, content: String, images: [String], dims: [String: [Int]]?, createdAt: Int?, isPublic: Bool?, gone: Bool?, locked: Bool?, quoteId: String?, hostId: String?, quoteAuthorId: Int?, quoteIsMine: Bool?, hostIsPublic: Bool, quotePublishedAt: Int? = nil, authorHandle: String? = nil, quoteVisibility: String? = nil, quoteTimeZone: TimeZone? = nil) {
+        // 同篇退后台重新上锁后，不让旧回包重新挂上引用原文和照片。
+        guard !isLockFoamActive else { return }
         // 112：落卡即不再等待，回包补刷不再重复命中本卡。
         quoteAwaitingId = nil
         // A2：本卡的视图外展开键（宿主 + 引用）；终态占位分支凭它忘掉展开态。
@@ -480,7 +482,7 @@ extension BearyDiaryCardCell {
                 quoteView.isHidden = false
                 let hostId = entry.id
                 BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
-                    guard let self = self, self.cellEntryId == hostId,
+                    guard let self = self, !self.isLockFoamActive, self.cellEntryId == hostId,
                           self.currentEntry?.quoteId == quoteId else { return }
                     if case .found(let local) = result, let filled = Quote(localEntry: local) {
                         var copy = entry

@@ -1,6 +1,7 @@
 import UIKit
 import ObjectiveC
 import ImageIO
+import CoreImage
 
 // O-2 拆分：标签 chip／图片地址／图片加载器（自 BearyNativeCommon.swift 纯搬移，零行为变化）
 
@@ -586,6 +587,65 @@ enum BearyOwnMediaStore {
 }
 
 final class BearyImageLoader {
+    // 锁图只读本地字节。与普通图的 UIImage 解码、下载、内存缓存完全分开。
+    private static let lockPreviewQueue = DispatchQueue(label: "com.beary.lock-preview", qos: .utility)
+    private static let lockPreviewContext = CIContext(options: [.useSoftwareRenderer: true])
+
+    func lockedPreview(for key: String, completion: @escaping (CGImage) -> Void) {
+        let account = currentAccountId
+        let stamp = generation(for: account)
+        let epoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
+        Self.lockPreviewQueue.async { [self] in
+            guard currentAccountId == account, generation(for: account) == stamp,
+                  let preview = autoreleasepool(invoking: { () -> CGImage? in
+                      guard let data = lockedPreviewData(key: key, account: account) else { return nil }
+                      return Self.makeLockedPreview(data)
+                  }) else { return }
+            DispatchQueue.main.async { [self] in
+                guard currentAccountId == account, generation(for: account) == stamp,
+                      BearyAPI.shared.authEpoch == epoch else { return } // local-first: allow local auth epoch getter only, no network
+                completion(preview)
+            }
+        }
+    }
+
+    private func lockedPreviewData(key: String, account: Int?) -> Data? {
+        if key == BearySampleDiaries.bundleImageKey,
+           let url = Bundle.main.url(forResource: "sample-diary-photo", withExtension: "jpg") {
+            return try? Data(contentsOf: url)
+        }
+        for thumb in [true, false] {
+            guard let url = BearyImageURLs.imageURL(key: key, thumb: thumb) else { continue }
+            if thumb, BearyCloudKitSync.contentHashKey(forImageURL: url) != nil { continue }
+            if let local = BearyCloudKitSync.verifiedLocalMediaData(forImageURL: url) { return local }
+            if let data = BearyOwnMediaStore.data(forImageURL: url, accountId: account)
+                ?? diskData(for: url, bucket: account)?.data,
+               Self.matchesContentHash(data, for: url) { return data }
+        }
+        return nil
+    }
+
+    // 先限制最长边，再在小图上做强模糊。只交付重新栅格化的像素，失败时保留泡泡。
+    private static func makeLockedPreview(_ data: Data) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 16,
+            kCGImageSourceShouldCache: false
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let tiny = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              max(tiny.width, tiny.height) <= 16 else { return nil }
+        let image = CIImage(cgImage: tiny)
+        let blurred = image.clampedToExtent()
+            .applyingGaussianBlur(sigma: 2.4)
+            .cropped(to: image.extent)
+            .applyingFilter("CIColorControls", parameters: [
+                kCIInputSaturationKey: 0.65, kCIInputContrastKey: 0.85
+            ])
+        return lockPreviewContext.createCGImage(blurred, from: image.extent)
+    }
+
     static let shared = BearyImageLoader()
 
     /// 审计 22/23 项：内存条目（不只存图）。expiresAt 与 diskCacheMaxAge
