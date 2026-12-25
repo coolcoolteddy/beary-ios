@@ -62,6 +62,7 @@ extension BearyProfileViewController {
     /// 切走时若封面正处下拉拉伸态，回页时强制回自然态，不留拉伸残影。
     func pageDidReturn() {
         yearReviewPageActive = true
+        startPeopleRecognitionIfNeeded()
         refreshYearEntranceForCurrentDate()
         // 左滑返回收尾兜底：完成分支在切页后复位 transform；若快速反向切回
         // 时复位尚未跑到，进页即复位（此时淡入刚起、视图仍不可见，不闪）。
@@ -77,6 +78,7 @@ extension BearyProfileViewController {
     /// 0.26s 交叉淡入完成回调（或减动效直接显隐分支）里调。离页停卡片 GIF 播放。
     func pageDidLeave() {
         yearReviewPageActive = false
+        resetPeopleRecognitionVisit()
         cancelYearReviewBoundary()
         setCardGIFOverlaysVisible(false)
     }

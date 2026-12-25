@@ -129,6 +129,14 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     var searchLocalMineEntries: [Entry] = []
     var searchMineLocalOffset: Int = 0
     var searchMineLocalHasMore: Bool = false
+    // The accepted result owns its source, independently of query and account tickets.
+    var retainedMineSearchSource: BearyMineSearchIndex.PageSourceStamp?
+    var needsMineSourceRefresh = false
+    var mineSourceRefreshLease: Int?
+    var awaitingMineIndexSequence: Int?
+    var awaitingMineIndexGeneration: Int?
+    var mineIndexCatchUpCompletion: (sequence: Int, indexGeneration: Int, owner: BearySearchPresentationIntent.Owner,
+                                    success: Bool, source: BearyMineSearchIndex.PageSourceStamp?)?
     var searchMineLocalOnly: Bool = false
     var ftsMineEntryIds: Set<String> = []
     /// Q9 最近搜索：只存本机 UserDefaults，不走服务端；最多 8 条，新在前、去重。
@@ -284,6 +292,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         // 审计：监听账号切换，切号时清空搜索结果与私密行（见 handleUserChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleMinePrivacySourceChanged), name: .bearyPeoplePrivacySourcesDidChange, object: nil)
         // 扫荡组 A：键盘弹起时给滚动区补底部留白（见 keyboardWillShow /
         // keyboardWillChangeFrame；DM 聊天页同口径三通知全注册）。
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
@@ -366,6 +375,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stateEmptyDecorPageActive = false
+        retireMineCatchUpForLeave()
         if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // T3：详情全屏盖住本页时本回调触发，先记下阅读位置再收键盘。
         if showingResults {
@@ -395,6 +405,7 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     deinit {
         searchDebouncer.cancel()
+        NotificationCenter.default.removeObserver(self, name: .bearyPeoplePrivacySourcesDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)

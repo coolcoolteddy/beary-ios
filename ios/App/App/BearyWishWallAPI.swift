@@ -327,12 +327,6 @@ enum BearyWishWallAPI {
     }
 
     private static func perform(_ request: URLRequest, completion: @escaping (Data?, Int, Error?) -> Void) {
-        // 远程关停收口：开关关时停发（入口已拦，这里兜未来新入口
-        // 漏查与表单打开后才关停）；已发出的在途请求不追回。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            completion(nil, 0, BearyWishWallError.disabled)
-            return
-        }
         let task = anonymousSession.dataTask(with: request) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             completion(data, status, error)

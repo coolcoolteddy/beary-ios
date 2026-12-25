@@ -122,7 +122,8 @@ extension BearyProfileViewController {
         thisDayRowGIFOverlays = [:]
         thisDayExpandStack.isHidden = true
         BearyMotion.setHidden(true, on: thisDayExpandButton)
-        guard let history = history, let main = history.entries.first else {
+        guard let history = history, let main = history.entries.first,
+              let createdAt = main.createdAt else {
             thisDayMainEntry = nil
             // 往年今天无日记整卡隐藏（Li 2026-12-17 定版）。
             BearyMotion.setHidden(true, on: thisDayCard)
@@ -135,9 +136,11 @@ extension BearyProfileViewController {
         thisDayBodyLabel.isHidden = false
         thisDayBodyLabel.textAlignment = .left
         thisDayBodyLabel.textColor = BearyColors.ink
-        // 2026-11-21 日期完全本地化：走共享 helper（中文 M月d日，与卡片同口径）。
-        let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
-        var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
+        // 查询「今天」只用于匹配；展示始终以实际选中的日记日期为准。
+        // 非闰年 2/28 回访历史 2/29 时，不把原篇日期改成 2/28。
+        // 与分组共用这篇日记的日历，跨时区的原始日界也不被设备时区改写。
+        let metaDate = Date(millisecondsSince1970: createdAt)
+        let meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: main.diaryCalendar.timeZone)
         thisDayMetaLabel.text = meta
         bindReviewBookmarkMarker(thisDayBookmarkMarker, entryId: main.id, sourceOwner: bookmarkSourceOwner, row: thisDayContentStack)
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
