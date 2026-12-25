@@ -174,7 +174,11 @@ extension BearyProfileViewController {
             randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
         }
         // 无卡片改版：正文下双图并排，取前两图；无图整行隐藏不占位。
+        // 换篇先拆掉上一篇的高度约束，再按占位高重装，避免旧高度叠在新图上。
         let photoKeys = Array((entry.images ?? []).filter { !$0.isEmpty }.prefix(2))
+        randomPhotoKeys = photoKeys
+        resetMemoryPhotoHeight(randomThumbView, slot: 0)
+        resetMemoryPhotoHeight(randomThumbView2, slot: 1)
         for (index, thumbView) in [randomThumbView, randomThumbView2].enumerated() {
             guard index < photoKeys.count else {
                 thumbView.isHidden = true
@@ -186,8 +190,19 @@ extension BearyProfileViewController {
             if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
                 thumbView.bearySetImage(url: nil)
                 thumbView.image = localImage
+                applyMemoryPhotoHeight(thumbView, image: localImage, slot: index, key: key, attempt: 0)
             } else {
-                thumbView.bearySetImage(url: BearyImageURLs.imageURL(key: key, thumb: true), placeholder: nil, downsampleToWidth: 200 * UIScreen.main.scale)
+                thumbView.bearySetImage(
+                    url: BearyImageURLs.imageURL(key: key, thumb: true),
+                    placeholder: nil,
+                    downsampleToWidth: 200 * UIScreen.main.scale,
+                    onSuccess: { [weak self] image in
+                        self?.applyMemoryPhotoHeight(thumbView, image: image, slot: index, key: key, attempt: 0)
+                    })
+                // 同 URL 重配会直接返回、不再回调；已显示或缓存命中的图当场定高。
+                if let shown = thumbView.image {
+                    applyMemoryPhotoHeight(thumbView, image: shown, slot: index, key: key, attempt: 0)
+                }
             }
         }
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
@@ -283,5 +298,48 @@ extension BearyProfileViewController {
         }
         yearReviewBoundaryTimer = timer
         RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func resetMemoryPhotoHeight(_ thumb: UIImageView, slot: Int) {
+        let existing = slot == 0 ? randomThumbHeightConstraint : randomThumb2HeightConstraint
+        let constraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
+            on: thumb, existing: existing, height: BearyMemoryPhotoLayout.placeholderHeight)
+        if slot == 0 {
+            randomThumbHeightConstraint = constraint
+        } else {
+            randomThumb2HeightConstraint = constraint
+        }
+    }
+
+    func applyMemoryPhotoHeight(_ thumb: UIImageView, image: UIImage, slot: Int, key: String, attempt: Int) {
+        guard slot < randomPhotoKeys.count, randomPhotoKeys[slot] == key else { return }
+        view.layoutIfNeeded()
+        let width = memoryPhotoDisplayWidth(thumb)
+        if width <= 1 {
+            guard attempt < 3 else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.applyMemoryPhotoHeight(thumb, image: image, slot: slot, key: key, attempt: attempt + 1)
+            }
+            return
+        }
+        let height = BearyMemoryPhotoLayout.displayHeight(imageSize: image.size, displayWidth: width)
+        let existing = slot == 0 ? randomThumbHeightConstraint : randomThumb2HeightConstraint
+        if let existing, existing.isActive, abs(existing.constant - height) < 0.5 {
+            return
+        }
+        let constraint = BearyMemoryPhotoLayout.replaceHeightConstraint(on: thumb, existing: existing, height: height)
+        if slot == 0 {
+            randomThumbHeightConstraint = constraint
+        } else {
+            randomThumb2HeightConstraint = constraint
+        }
+        refreshModulesLayoutPreservingInputFocus()
+    }
+
+    func memoryPhotoDisplayWidth(_ thumb: UIImageView) -> CGFloat {
+        if thumb.bounds.width > 1 { return thumb.bounds.width }
+        let rowWidth = thumb.superview?.bounds.width ?? 0
+        if rowWidth > 1 { return max((rowWidth - BearySpace.sm) / 2, 1) }
+        return 0
     }
 }
