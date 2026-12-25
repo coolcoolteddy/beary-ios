@@ -172,8 +172,7 @@ extension BearyProfileViewController {
         yearCard.isAccessibilityElement = true
         yearCard.accessibilityTraits = .button
         yearCard.accessibilityActivateHandler = { [weak self] in
-            self?.yearReviewTapped()
-            return true
+            self?.openYearReview() ?? false
         }
 
         modulesStack.addArrangedSubview(statsCard)
@@ -320,6 +319,8 @@ extension BearyProfileViewController {
                 // Bind only the accepted local read, not whichever identity happens to render it.
                 strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId
                     && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
+                strongSelf.yearReviewLocalOwner = bookmarkSourceOwner.accountId == profileId
+                    && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
                 if strongSelf.isGuestProfile {
@@ -399,8 +400,12 @@ extension BearyProfileViewController {
         }
     }
 
-    func loadModulesPage(before: Int?, beforeId: String?, accumulated: [Entry], seenIds: Set<String>, generation: Int) {
+    func loadModulesPage(before: Int?, beforeId: String?, accumulated: [Entry], seenIds: Set<String>, generation: Int,
+                         sourceOwner: BearyBookmarkProjection.Owner? = nil, yearOwnerProofValid: Bool = true) {
         guard let profileId = modulesProfileId, generation == modulesGeneration else { return }
+        let requestOwner = sourceOwner ?? BearyBookmarkStore.currentOwner()
+        let ownerProofValid = yearOwnerProofValid && requestOwner == BearyBookmarkStore.currentOwner()
+            && requestOwner.accountId == profileId
         BearyAPI.shared.fetchEntries(scope: .author(profileId), limit: 50, before: before, beforeId: beforeId) { [weak self] result in
             DispatchQueue.main.async {
                 guard let strongSelf = self,
@@ -422,6 +427,8 @@ extension BearyProfileViewController {
                     if fresh.count < 50 {
                         // 末页（不足 50 即无更多）：语料到齐才渲染，半截不画。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
                         strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = true
@@ -433,13 +440,15 @@ extension BearyProfileViewController {
                         // r17-C7：确认到尾才覆盖快照（失败/部分语料分支不调）。
                         strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
                     } else if let last = fresh.last, let lastCreatedAt = last.createdAt, let lastId = last.id {
-                        strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation)
+                        strongSelf.loadModulesPage(before: lastCreatedAt, beforeId: lastId, accumulated: merged, seenIds: seenIds, generation: generation, sourceOwner: requestOwner, yearOwnerProofValid: ownerProofValid && requestOwner == BearyBookmarkStore.currentOwner())
                     } else {
                         // 新一轮 06：末页游标缺失——不再静默标“已完整”：已加载
                         // 的页只是“部分语料”，置部分态、渲染已有卡＋重试行明示
                         // 未完整（文案沿用 #923「只加载了部分日记，请重试」），
                         // 不冒充全量聚合；游标缺失本身仍是服务端异常形态。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
                         strongSelf.mergeModulesCorpus()
                         strongSelf.modulesCorpusComplete = false
@@ -460,6 +469,8 @@ extension BearyProfileViewController {
                     strongSelf.modulesCorpusPartial = false
                     if !accumulated.isEmpty {
                         strongSelf.modulesServerCorpus = accumulated
+                        strongSelf.yearReviewServerOwner = ownerProofValid
+                            && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(accumulated)
                     }
                     // 失败也并本地源：离线时本地语料照常画（重试行明示失败）。
@@ -519,9 +530,10 @@ extension BearyProfileViewController {
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
                 if !showingCachedStats {
-                    for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+                    for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
+                    renderYearFromSnapshot()
                 }
             } else {
                 showingCachedStats = false
@@ -552,9 +564,10 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
-            for card in [heatmapView, statsCard, thisDayCard, randomCard, yearCard] {
+            for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                 BearyMotion.setHidden(true, on: card)
             }
+            renderYearFromSnapshot()
             updateModulesRetryRow()
             BearyMotion.setHidden(false, on: modulesRetryRow)
             // 容器落终值不淡入，加载行淡入为唯一一层（防嵌套相乘）。

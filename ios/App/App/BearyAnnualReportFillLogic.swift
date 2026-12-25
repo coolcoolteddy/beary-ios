@@ -8,6 +8,41 @@ import Foundation
 /// - 连续段与 longestStreak 同源（北京时间日计数），平手取最早段。
 enum AnnualReportFillLogic {
 
+    /// The review entrance is seasonal, independent of the report's internal year picker.
+    struct Entrance: Equatable {
+        let year: Int
+        let count: Int
+    }
+
+    static func seasonalEntrance(now: Date, calendar: Calendar?, isOwn: Bool,
+                                 countForYear: (Int) -> Int) -> Entrance? {
+        guard isOwn, let calendar else { return nil }
+        let components = calendar.dateComponents([.year, .month], from: now)
+        guard let currentYear = components.year, let month = components.month else { return nil }
+        guard month == 12 || month == 1 else { return nil }
+        let year = month == 12 ? currentYear : currentYear - 1
+        let count = countForYear(year)
+        guard count > 0 else { return nil }
+        return Entrance(year: year, count: count)
+    }
+
+    /// Dec→Jan retains the same report year. Only the opening and closing
+    /// seasonal boundaries need a wake-up; the review timezone owns both.
+    static func nextEntranceBoundary(now: Date, calendar: Calendar) -> Date? {
+        let components = calendar.dateComponents([.year, .month], from: now)
+        guard let year = components.year, let month = components.month else { return nil }
+        let next: DateComponents
+        if month == 12 {
+            next = DateComponents(year: year + 1, month: 2, day: 1)
+        } else if month == 1 {
+            next = DateComponents(year: year, month: 2, day: 1)
+        } else {
+            next = DateComponents(year: year, month: 12, day: 1)
+        }
+        guard let boundary = calendar.date(from: next), boundary > now else { return nil }
+        return boundary
+    }
+
     // MARK: - 占比
 
     /// 整数百分比（四舍五入）；分母非正或分子为负时 nil（整块／整行隐藏）。

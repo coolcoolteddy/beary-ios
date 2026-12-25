@@ -379,6 +379,15 @@ enum BearyProfilePersonalLogic {
 
     // MARK: - 年度回顾
 
+    /// Shared live entrance projection. The latest countable diary selects the review
+    /// calendar, while each diary retains its own calendar for year membership.
+    static func yearReviewEntrance(countable: [Entry], isOwn: Bool, now: Date = Date()) -> AnnualReportFillLogic.Entrance? {
+        let calendar = reviewCalendar(entries: countable)
+        return AnnualReportFillLogic.seasonalEntrance(now: now, calendar: calendar, isOwn: isOwn) { year in
+            yearEntries(entries: countable, year: year, calendar: calendar).count
+        }
+    }
+
     /// 当年条目（按各篇自身时区算年，2026-11-21 v20 §二），createdAt 降序。
     /// 当年条目是年度回顾总篇数、最长连续与词汇指纹的共同源头。
     static func yearEntries(entries: [Entry], year: Int, calendar: Calendar) -> [Entry] {

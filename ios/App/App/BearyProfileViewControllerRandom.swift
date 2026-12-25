@@ -234,20 +234,54 @@ extension BearyProfileViewController {
         openYearReview()
     }
 
-    func renderYear(visible: [Entry]) {
-        // 只本人可见；今年 0 篇时整卡隐藏（年报入口对着空年没有意义）。
-        guard isOwnProfile else {
-            BearyMotion.setHidden(true, on: yearCard)
+    /// The owner belongs to the accepted sources, never to the renderer alone.
+    func yearReviewCurrentSourceOwner() -> BearyBookmarkProjection.Owner? {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let profileId = viewerUserIdValue, profileId == modulesProfileId,
+              profileId == owner.accountId, yearReviewLocalOwner == owner,
+              modulesServerCorpus.isEmpty || yearReviewServerOwner == owner else { return nil }
+        if isGuestProfile, !SessionManager.shared.isConfirmedLocalGuest { return nil }
+        return owner
+    }
+
+    func renderYear(visible: [Entry], now: Date = Date(), animated: Bool = true) {
+        let owner = yearReviewCurrentSourceOwner()
+        let entrance = owner.flatMap { _ in
+            BearyProfilePersonalLogic.yearReviewEntrance(countable: visible, isOwn: isOwnProfile, now: now)
+        }
+        applyYearEntrance(entrance, owner: owner, animated: animated)
+        scheduleYearReviewBoundary(now: now, calendar: owner == nil || visible.isEmpty
+            ? nil : BearyProfilePersonalLogic.reviewCalendar(entries: visible))
+    }
+
+    func applyYearEntrance(_ entrance: AnnualReportFillLogic.Entrance?, owner: BearyBookmarkProjection.Owner?, animated: Bool) {
+        renderedYearEntrance = entrance
+        renderedYearEntranceOwner = entrance == nil ? nil : owner
+        BearyMotion.setHidden(entrance == nil, on: yearCard, animated: animated)
+        guard let entrance else {
+            yearSummaryLabel.text = nil
+            yearCard.accessibilityLabel = nil
             return
         }
-        let year = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
-        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: visible, year: year, calendar: BearyBeijingDay.deviceCalendar)
-        guard !yearEntries.isEmpty else {
-            BearyMotion.setHidden(true, on: yearCard)
-            return
+        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, entrance.count) as String
+        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year), yearSummaryLabel.text ?? ""].joined(separator: "，")
+    }
+
+    func cancelYearReviewBoundary() {
+        yearReviewBoundaryTimer?.invalidate()
+        yearReviewBoundaryTimer = nil
+    }
+
+    func scheduleYearReviewBoundary(now: Date, calendar: Calendar?) {
+        cancelYearReviewBoundary()
+        guard yearReviewPageActive, let calendar,
+              let boundary = AnnualReportFillLogic.nextEntranceBoundary(now: now, calendar: calendar) else { return }
+        let timer = Timer(fire: boundary, interval: 0, repeats: false) { [weak self] timer in
+            guard let self, self.yearReviewPageActive, self.yearReviewBoundaryTimer === timer else { return }
+            self.yearReviewBoundaryTimer = nil
+            self.refreshYearEntranceForCurrentDate()
         }
-        BearyMotion.setHidden(false, on: yearCard)
-        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, yearEntries.count) as String
-        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year), yearSummaryLabel.text ?? ""].joined(separator: "，")
+        yearReviewBoundaryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 }

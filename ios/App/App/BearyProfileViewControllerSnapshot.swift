@@ -36,7 +36,12 @@ extension BearyProfileViewController {
         lastBeijingDateRendered = snap.beijingDate
         lastDeviceDateRendered = snap.deviceDate ?? Self.deviceDateString(from: Date())
         renderStatsFromSnapshot(snap)
-        renderYearFromSnapshot(snap)
+        if !modulesCorpus.isEmpty && (modulesCorpusComplete || modulesCorpusPartial || modulesLoadFailed) {
+            let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+            renderYear(visible: countable, animated: false)
+        } else {
+            renderYearFromSnapshot()
+        }
         renderHeatmapFromSnapshot(snap)
         // 那年今天只在快照日期仍是今天（查看设备时区）时才贴；跨日后不贴旧日，等新语料。
         // 旧快照无 deviceDate 时按 beijingDate 回退（过渡期，行为与之前一致）。
@@ -103,21 +108,34 @@ extension BearyProfileViewController {
         applyStatsLabels(stats)
     }
 
-    /// 快照渲染年度回顾入口（今年篇数取年度分组，与 renderYear 同源）。
-    func renderYearFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
-        guard isOwnProfile else {
-            yearCard.isHidden = true
-            return
+    /// A numeric snapshot cannot open a report without its actual diary corpus.
+    /// Keep the other cold-start stats, but wait for the existing loading/retry
+    /// path before revealing an actionable annual entrance.
+    func renderYearFromSnapshot() {
+        cancelYearReviewBoundary()
+        applyYearEntrance(nil, owner: nil, animated: false)
+    }
+
+    /// Existing foreground / significant-time / return hooks must also refresh the
+    /// annual entrance, even when the device day itself hasn't changed.
+    func refreshYearEntranceForCurrentDate(now: Date = Date()) {
+        let previous = renderedYearEntrance
+        let wasHidden = yearCard.isHidden
+        if modulesCorpusComplete || modulesCorpusPartial || modulesLoadFailed {
+            let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+            renderYear(visible: countable, now: now, animated: false)
+        } else {
+            renderYearFromSnapshot()
         }
-        let year = BearyBeijingDay.deviceCalendar.component(.year, from: Date())
-        let count = snap.yearCounts["\(year)"] ?? 0
-        guard count > 0 else {
-            yearCard.isHidden = true
-            return
+        guard previous != renderedYearEntrance || wasHidden != yearCard.isHidden else { return }
+        if modulesCorpusComplete && !modulesLoadFailed && !modulesCorpusPartial {
+            syncModulesContainerVisibilityAfterAsyncStats()
+        } else {
+            if headerWidthValue > 0 {
+                layoutHeaderForced(widthValue: headerWidthValue)
+            }
+            refreshFooter()
         }
-        yearCard.isHidden = false
-        yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, count) as String
-        yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), year), yearSummaryLabel.text ?? ""].joined(separator: "，")
     }
 
     /// 快照渲染那年今日：条目来自快照（带 ID 与正文），“今天”按查看设备时区；
@@ -183,6 +201,7 @@ extension BearyProfileViewController {
     }
 
     func checkBeijingDayRollover() {
+        refreshYearEntranceForCurrentDate()
         let todayBeijing = Self.beijingDateString(from: Date())
         let todayDevice = Self.deviceDateString(from: Date())
         let beijingChanged = lastBeijingDateRendered.map { $0 != todayBeijing } ?? false
