@@ -81,11 +81,25 @@ def source_contract():
     assert checkpoint.index("resetMetadataForDocumentReplacement()") < checkpoint.index("selectedWeather = checkpoint.weather")
     assert "checkpoint.accountId == editCheckpointAccountId()" in checkpoint
     offer = body(publish, "maybeOfferEditCheckpointRestore", "editCheckpointDiffersFromOriginal")
-    assert "current.owner == metadataScope.owner" in offer and "current.document == metadataScope.document" in offer
-    assert "self.pendingEditCheckpointMetadataScope = metadataScope" in offer
+    # The checkpoint receipt now carries the same captured metadata scope
+    # through a shared gate instead of maintaining a parallel pending token.
+    assert "metadataScope: currentMetadataScope()" in offer
+    assert "self.pendingEditCheckpoint = (snapshot, scope)" in offer
+    gate = body(publish, "checkpointScopeIsCurrent", "checkpointPromptIsCurrent")
+    assert "current.owner == scope.metadataScope.owner" in gate
+    assert "current.document == scope.metadataScope.document" in gate
+    assert "acceptsMetadata(current)" in gate
+    assert "self.checkpointScopeIsCurrent(entryId: entryId, scope: scope," in offer
+    promptGate = body(publish, "checkpointPromptIsCurrent", "editCheckpointDiffersFromOriginal")
+    assert "receipt.accountId == editCheckpointAccountId()" in promptGate
+    assert "checkpointScopeIsCurrent(entryId: receipt.entryId, scope: scope," in promptGate
     prompt = body(publish, "maybePresentEditCheckpointPrompt", "maybePresentCorruptCheckpointPrompt")
-    assert prompt.count("current.owner == metadataScope.owner") == 3
-    assert "pendingEditCheckpointMetadataScope = nil" in prompt
+    assert prompt.count("checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope") == 4
+    assert "pendingEditCheckpoint = nil" in prompt
+    assert prompt.index("validateReadCheckpointAsync(snapshot.receipt)") < prompt.index("applyEditCheckpoint(snapshot.checkpoint)")
+    corrupted = body(publish, "maybePresentCorruptCheckpointPrompt", "applyEditCheckpoint")
+    assert corrupted.count("checkpointPromptIsCurrent(receipt, scope: scope") == 2
+    assert "discardReadCheckpointAsync(receipt)" in corrupted
 
 
 

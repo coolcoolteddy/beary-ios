@@ -119,6 +119,57 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
     }
 
+    /// Uses only a UUID temporary fixture; the production read/backup core is shared.
+    func testCheckpointReadAcrossClearDoesNotCreateBackupOrDiagnosis() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("beary-checkpoint-fixture-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("synthetic.json")
+        try Data("invalid synthetic checkpoint".utf8).write(to: url)
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let started = expectation(description: "queued read")
+        let finished = expectation(description: "stale read rejected")
+        BearyDraftStore.writeLock.lock()
+        DispatchQueue.global().async {
+            started.fulfill()
+            let result = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+                accountId: nil, admission: admission)
+            if case .superseded = result {} else { XCTFail("old read must not reach backup") }
+            finished.fulfill()
+        }
+        wait(for: [started], timeout: 3)
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        BearyDraftStore.writeLock.unlock()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["synthetic.json"])
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
+    func testCheckpointReceiptRejectsReplacedBytesAndClearWithTempFixture() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("beary-checkpoint-receipt-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("synthetic.json")
+        try Data("first invalid synthetic checkpoint".utf8).write(to: url)
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let result = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+            accountId: nil, admission: admission)
+        guard case .damaged(let error, let receipt) = result else { return XCTFail("expected actual corrupt fixture result") }
+        XCTAssertEqual(error.entryId, "synthetic")
+        XCTAssertTrue(BearyDraftStore.isReadCheckpointReceiptCurrent(receipt, at: url))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+        try Data("new invalid synthetic checkpoint".utf8).write(to: url)
+        XCTAssertFalse(BearyDraftStore.isReadCheckpointReceiptCurrent(receipt, at: url))
+        BearyDraftStore.writeLock.lock()
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        BearyDraftStore.writeLock.unlock()
+        let stale = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+            accountId: nil, admission: admission)
+        if case .superseded = stale {} else { XCTFail("clear admission must be checked before any backup") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
     func testSongPlaybackActionAndLateTerminalRequests() {
         let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
                           previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)

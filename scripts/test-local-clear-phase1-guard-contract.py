@@ -106,8 +106,9 @@ class Source(unittest.TestCase):
         self.assertIn("else { return 1 }", clear)
         self.assertIn("failures += 1", clear)
         helper = span(store, "static func invalidateDraftClearStateUnderWriteLock()", "static func clearExplicitLocalBucketDraftFiles")
-        for token in ("noteCommittedWrite()", "clearCachedDrafts()", "loadGeneration += 1",
-                      "lastLoadError = nil", "lastPartialRecovery = nil", "lastEditCheckpointError = nil"):
+        for token in ("committedVersion += 1", "checkpointClearAdmission += 1", "cachedDraftsRaw = nil",
+                      "loadGeneration += 1", "lastLoadError = nil",
+                      "lastPartialRecovery = nil", "lastEditCheckpointError = nil"):
             self.assertIn(token, helper)
         generic = settings.split("private static func clearSingleBucketLocalData()", 1)[1]
         self.assertIn("BearyDraftStore.clearExplicitLocalBucketDraftFiles()", generic)
