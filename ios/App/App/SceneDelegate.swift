@@ -745,12 +745,21 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     /// 指纹门弹窗，不默认任何选择。
     private func verifyThenClearLocalForICloudGate() {
         guard let chrome = window?.rootViewController as? BearyChromeViewController else { return }
+        guard let intent = BearySettingsViewController.prepareLocalClearIntent() else {
+            if let window = self.window {
+                BearyToast.show(in: window, message: NSLocalizedString(
+                    "settings.clear_local_data.failed", comment: ""))
+            }
+            presentICloudGateIfNeeded()
+            return
+        }
         let reason = String(
             format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""),
             BearyAppLockSettings.biometryName)
         BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
             guard let self = self else { return }
-            guard success else {
+            guard success, BearySettingsViewController.isCurrentLocalClearIntent(intent) else {
+                BearySettingsViewController.cancelLocalClearIntent(intent)
                 if let window = self.window {
                     BearyToast.show(in: window, message: NSLocalizedString(
                         "settings.clear_local_data.verify_failed", comment: ""))
@@ -761,19 +770,23 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             BearyConfirmSheet.show(
                 from: chrome,
                 title: NSLocalizedString("settings.clear_local_data.confirm_again_title", comment: ""),
-                message: NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""),
+                message: intent.requiresFreshConfirmation
+                    ? NSLocalizedString("settings.clear_local_data.retry_new_message", comment: "")
+                    : NSLocalizedString("settings.clear_local_data.confirm_message", comment: ""),
                 actions: [
                     BearyConfirmSheet.Action(
                         title: NSLocalizedString("common.clear", comment: ""),
                         style: .destructive, handler: { [weak self] in
-                            self?.performClearLocalForICloudGate()
+                            self?.performClearLocalForICloudGate(intent: intent, acknowledgedUnresolved: intent.requiresFreshConfirmation)
                         }),
                     BearyConfirmSheet.Action(
                         title: NSLocalizedString("common.cancel", comment: ""),
                         style: .cancel, handler: { [weak self] in
+                            BearySettingsViewController.cancelLocalClearIntent(intent)
                             self?.presentICloudGateIfNeeded()
                         }),
                 ], onDismissWithoutAction: { [weak self] in
+                    BearySettingsViewController.cancelLocalClearIntent(intent)
                     self?.presentICloudGateIfNeeded()
                 })
         }
@@ -782,26 +795,30 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     /// 执行清空：先停引擎防在途推拉与清除交错；清完才接受指纹
     /// 并整轮拉取。有残留没清掉时不接受、不拉取——残留旧日记
     /// 不能借「清空再拉」进新账号，回弹窗让用户再选。
-    private func performClearLocalForICloudGate() {
+    private func performClearLocalForICloudGate(intent: BearyLocalClearIntent, acknowledgedUnresolved: Bool) {
+        guard BearySettingsViewController.isCurrentLocalClearIntent(intent),
+              !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
+            presentICloudGateIfNeeded()
+            return
+        }
         BearySyncRouter.invalidateICloudRuns()
         BearySyncRouter.dropAllICloudTransports()
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let failures = BearySettingsViewController.clearSingleBucketLocalData()
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                // 清后刷新走现有广播（同设置页清除口径）：时间线／
-                // 收藏／头像资产／小组件不留旧内容。
-                BearySettingsViewController.broadcastAfterClearLocalData()
-                guard failures == 0 else {
-                    if let window = self.window {
-                        BearyToast.show(in: window, message: NSLocalizedString(
-                            "settings.clear_local_data.failed", comment: ""))
-                    }
-                    self.presentICloudGateIfNeeded()
-                    return
+        BearySettingsViewController.performClearLocalDataShared(intent: intent,
+                                                                acknowledgedUnresolved: acknowledgedUnresolved) { [weak self] failures in
+            guard let self = self else { return }
+            guard failures == 0 else {
+                if let window = self.window {
+                    BearyToast.show(in: window, message: NSLocalizedString(
+                        "settings.clear_local_data.failed", comment: ""))
                 }
-                self.acceptICloudGateAndSync()
+                self.presentICloudGateIfNeeded()
+                return
             }
+            guard BearySettingsViewController.isCurrentLocalClearOwner(intent) else {
+                self.presentICloudGateIfNeeded()
+                return
+            }
+            self.acceptICloudGateAndSync()
         }
     }
 
