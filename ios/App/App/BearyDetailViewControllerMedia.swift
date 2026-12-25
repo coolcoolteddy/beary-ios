@@ -375,7 +375,9 @@ extension BearyDetailViewController {
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         let entryId = entry.id
-        BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
+        // 点开详情属用户主动单次解析（L15-01）：不受自动定位开关与
+        // 负缓存拦；卡片滚动等自动面仍过闸。
+        BearyLocationDisplayNames.displayLine(for: entry, userInitiated: true) { [weak self] resolved in
             guard let self = self, self.entry.id == entryId else { return }
             guard let resolved = resolved else {
                 BearyBottomRow.retainLocationPlaceholder(locationLabel: self.detailLocationLabel, updateVisibility: { self.updateDetailBottomRowVisibility() })
