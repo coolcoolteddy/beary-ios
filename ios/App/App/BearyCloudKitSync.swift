@@ -4629,9 +4629,10 @@ extension BearyCloudKitSync {
     private func pushThenPullBooks(_ local: BearyBookSyncSet) async throws -> BearyBookSyncSet {
         try await ensureEngine()
         try await pullLatest()
+        guard let expectedEngine = stateLock.withLock({ engine }) else { throw APIError.cancelled }
         for book in local.books {
             let existing = stateLock.withLock { bookMirror[book.bookId] }
-            let remote = existing.flatMap { BearyCloudKitRecord.bookRecord(from: $0) }
+            let remote = existing.flatMap { BearyCloudKitRecord.verifiedBookMirrorRecord($0, expectedId: book.bookId) }
             if existing != nil && remote == nil {
                 throw BearySyncDecodeQuarantine.decodingError(
                     road: "icloud", leg: "book", id: book.bookId)
@@ -4646,8 +4647,11 @@ extension BearyCloudKitSync {
             guard localWins || needsCoverAsset else { continue }
             let record: CKRecord
             if let existing {
-                if localWins { BearyCloudKitRecord.update(existing, withBookRecord: book) }
-                record = existing
+                // Never mutate the authoritative mirror before SDK save
+                // completion; a local echo cannot prove the remote version.
+                guard let copy = existing.copy() as? CKRecord else { throw APIError.cancelled }
+                if localWins { BearyCloudKitRecord.update(copy, withBookRecord: book) }
+                record = copy
             } else {
                 record = BearyCloudKitRecord.record(forBookRecord: book)
             }
@@ -4674,15 +4678,32 @@ extension BearyCloudKitSync {
             }
         }
         try await sendPending()
+        let requested = Set(local.books.map(\.bookId))
+        let unresolved = stateLock.withLock {
+            guard engine === expectedEngine else { return true }
+            return pendingSaves.keys.contains { id in
+                guard let key = bookId(from: id) else { return false }
+                return requested.contains(key)
+            }
+        }
+        guard !unresolved else { throw APIError.cancelled }
         try await pullLatest()
+        try requireEngine(expectedEngine)
         var books: [BearyBookSyncRecord] = []
         var coverData: [String: Data] = [:]
+        var confirmedDeleteStamps: [String: Int64] = [:]
+        var confirmedLiveStamps: [String: Int64] = [:]
         for record in stateLock.withLock({ Array(bookMirror.values) }) {
-            guard let book = BearyCloudKitRecord.bookRecord(from: record) else {
+            guard let id = bookId(from: record.recordID),
+                  let book = BearyCloudKitRecord.verifiedBookMirrorRecord(record, expectedId: id) else {
                 throw BearySyncDecodeQuarantine.decodingError(
                     road: "icloud", leg: "book", id: record.recordID.recordName)
             }
             books.append(book)
+            if let stamp = BearyCloudKitRecord.verifiedBookVersionStamp(record, book: book) {
+                if book.deleted == 1 { confirmedDeleteStamps[book.bookId] = stamp }
+                else { confirmedLiveStamps[book.bookId] = stamp }
+            }
             if let hash = book.coverHash, book.deleted == 0 {
                 if let data = local.coverDataByHash[hash] {
                     coverData[hash] = data
@@ -4720,7 +4741,11 @@ extension BearyCloudKitSync {
         for (hash, data) in local.coverDataByHash where coverData[hash] == nil {
             coverData[hash] = data
         }
-        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData)
+        // The local missing-record fallback above is presentation only;
+        // it never enters the separately verified remote receipt map.
+        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData,
+                                confirmedDeleteStamps: confirmedDeleteStamps,
+                                confirmedLiveStamps: confirmedLiveStamps)
     }
 
     /// 挂封面 asset：本机有字节才挂新份；没有字节保留镜像已有

@@ -329,3 +329,77 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(merged.coverDataByHash[hash], cover)
     }
 }
+
+final class BearyBookDeletionReceiptTests: XCTestCase {
+    func testOnlyExactActualDeleteReceiptSettlesCurrentOperation() {
+        let tombstone = BearyBookSync.deletionSet(["b": 200])
+        XCTAssertTrue(BearyBookSync.settledDeletionIds(current: ["b": 200], sent: ["b": 200],
+            returned: tombstone, absent: ["b"]).isEmpty)
+        var proved = tombstone
+        proved.confirmedDeleteStamps = ["b": 200]
+        XCTAssertEqual(BearyBookSync.settledDeletionIds(current: ["b": 200], sent: ["b": 200],
+            returned: proved, absent: ["b"]), ["b"])
+        XCTAssertTrue(BearyBookSync.settledDeletionIds(current: ["b": 201], sent: ["b": 200],
+            returned: proved, absent: ["b"]).isEmpty)
+        XCTAssertTrue(BearyBookSync.settledDeletionIds(current: ["b": 200], sent: ["b": 200],
+            returned: proved, absent: []).isEmpty)
+        proved.books.append(proved.books[0])
+        XCTAssertTrue(BearyBookSync.settledDeletionIds(current: ["b": 200], sent: ["b": 200],
+            returned: proved, absent: ["b"]).isEmpty)
+    }
+
+    func testRetainedDeletionRelaysToThirdPeerAndKeepsNewerLiveLWW() {
+        let retained = BearyBookSync.mergeDeletionStamps(["b": 200], ["b": 100])
+        XCTAssertEqual(retained, ["b": 200])
+        let tombstones = BearyBookSync.deletionSet(retained)
+        func live(_ id: String, _ stamp: Int64) -> BearyBookSyncRecord {
+            BearyBookSyncRecord(bookId: id, name: "synthetic", coverTheme: "none",
+                sortOrder: 0, updatedAt: stamp, deleted: 0)
+        }
+        let third = BearyBookSyncSet(books: [live("b", 200), live("new-id", 10)])
+        let merged = BearyBookSync.mergedSet(local: tombstones, remote: third)
+        XCTAssertEqual(merged.books.first(where: { $0.bookId == "b" })?.deleted, 1)
+        XCTAssertEqual(merged.books.first(where: { $0.bookId == "new-id" })?.deleted, 0)
+        let resurrected = BearyBookSync.mergedSet(local: tombstones,
+            remote: BearyBookSyncSet(books: [live("b", 201)]))
+        XCTAssertEqual(resurrected.books.first?.deleted, 0)
+        XCTAssertEqual(tombstones.books.first?.updatedAt, 200)
+        XCTAssertNil(merged.confirmedDeleteStamps)
+    }
+
+    func testOnlyActuallyExportedDeleteVersionCanSettle() {
+        let set = BearyBookSync.deletionSet(["a": 20, "b": 5])
+        XCTAssertEqual(BearyBookSync.sentDeletionStamps(pending: ["a": 20, "b": 6, "c": 2],
+            exported: set), ["a": 20])
+        let live = BearyBookSyncRecord(bookId: "a", name: "live", coverTheme: "none",
+            sortOrder: 0, updatedAt: 30, deleted: 0)
+        XCTAssertTrue(BearyBookSync.sentDeletionStamps(pending: ["a": 20],
+            exported: BearyBookSyncSet(books: [live])).isEmpty)
+    }
+
+    func testNewerLiveRequiresActualRemoteAndExactPersistedVersion() {
+        let record = BearyBookSyncRecord(bookId: "b", name: "newer", coverTheme: "none",
+            sortOrder: 0, updatedAt: 300, deleted: 0)
+        let book = BearyBookSync.book(from: record)
+        var set = BearyBookSyncSet(books: [record])
+        XCTAssertTrue(BearyBookSync.supersededDeletionIds(current: ["b": 200],
+            pendingAtStart: ["b": 200], returned: set, live: [book]).isEmpty)
+        set.confirmedLiveStamps = ["b": 300]
+        XCTAssertEqual(BearyBookSync.supersededDeletionIds(current: ["b": 200],
+            pendingAtStart: ["b": 200], returned: set, live: [book]), ["b"])
+        XCTAssertTrue(BearyBookSync.supersededDeletionIds(current: ["b": 201],
+            pendingAtStart: ["b": 200], returned: set, live: [book]).isEmpty)
+        var different = book
+        different.name = "different at same stamp"
+        XCTAssertTrue(BearyBookSync.supersededDeletionIds(current: ["b": 200],
+            pendingAtStart: ["b": 200], returned: set, live: [different]).isEmpty)
+    }
+
+    func testAbsentDefaultTombstoneIsStillApplied() {
+        let id = BearyDiaryBookStore.defaultLifeBookId
+        let set = BearyBookSync.deletionSet([id: 200])
+        let outcome = BearyBookSync.merge(books: set.books, assignments: [],
+            localState: BearyDiaryBookStore.State())
+        XCTAssertEqual(outcome.deletedBookIds, [id])
+    }
+}
