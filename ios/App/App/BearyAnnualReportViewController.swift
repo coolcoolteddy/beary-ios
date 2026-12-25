@@ -1450,9 +1450,9 @@ private final class LineChartView: UIView {
         } else if peakMonths.count > 1 {
             let joined = peakMonths.map { String($0) }
                 .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
-            accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label_tied", comment: ""), joined, peak)
+            accessibilityLabel = String(format: AnnualReportCountCopy.text(.lineChartTied, count: peak), joined, peak)
         } else {
-            accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_line_label", comment: ""), peakMonths.first ?? 1, peak)
+            accessibilityLabel = String(format: AnnualReportCountCopy.text(.lineChart, count: peak), peakMonths.first ?? 1, peak)
         }
     }
 
@@ -1705,6 +1705,9 @@ private final class CountUpAnimator {
     private let duration: TimeInterval
     private var displayLink: CADisplayLink?
     private var startTime: CFTimeInterval = 0
+    private let countUnitLabel: UILabel?
+    private let countUnitKey: AnnualReportCountCopy.Key?
+    private var lastUnitWasSingular: Bool?
     // 不走 BearyFormatters：此处写死 en_US 分组，与默认 locale 版不等价；
     // 已是类内 static 共享，保留原样。
     private static let formatter: NumberFormatter = {
@@ -1714,10 +1717,16 @@ private final class CountUpAnimator {
         return formatter
     }()
 
-    init(label: UILabel, target: Int, duration: TimeInterval = AnnualReportMetrics.countUpDuration) {
+    init(label: UILabel, target: Int, duration: TimeInterval = AnnualReportMetrics.countUpDuration,
+         unitLabel: UILabel? = nil, unitKey: AnnualReportCountCopy.Key? = nil) {
         self.label = label
         self.target = target
         self.duration = duration
+        self.countUnitLabel = unitLabel
+        self.countUnitKey = unitKey
+        if let key = unitKey {
+            unitLabel?.accessibilityLabel = AnnualReportCountCopy.text(key, count: target)
+        }
         // 审查批2-32：读屏 label／value 恒为终值，滚动中间值不被读到。
         label.accessibilityLabel = Self.grouped(target)
         label.accessibilityValue = Self.grouped(target)
@@ -1735,10 +1744,10 @@ private final class CountUpAnimator {
         label.accessibilityValue = Self.grouped(target)
         // 审查批2-32：减动效直设终值，不滚动。
         guard BearyMotion.animated(true) else {
-            label.text = Self.grouped(target)
+            setDisplayedValue(target)
             return
         }
-        label.text = Self.formatter.string(from: 0)
+        setDisplayedValue(0)
         startTime = CACurrentMediaTime()
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         // count-up 限 30fps（18 新轻微 3）：数字滚动视觉无差，省逐帧格式化。
@@ -1751,15 +1760,24 @@ private final class CountUpAnimator {
         displayLink?.invalidate()
         displayLink = nil
         // 停在半途直设终值，不残留滚动中间值（start 会先 stop 再归零重滚，不受影响）。
-        label.text = Self.grouped(target)
+        setDisplayedValue(target)
     }
 
     @objc private func tick(_ link: CADisplayLink) {
         let elapsed = CACurrentMediaTime() - startTime
         let progress = (elapsed / duration).clampedToUnit
         let eased = 1 - pow(1 - progress, 3)
-        label.text = Self.formatter.string(from: NSNumber(value: Int((Double(target) * eased).rounded())))
+        setDisplayedValue(Int((Double(target) * eased).rounded()))
         if progress >= 1 { stop() }
+    }
+
+    private func setDisplayedValue(_ value: Int) {
+        label.text = Self.grouped(value)
+        let singular = value == 1
+        if let unitLabel = countUnitLabel, let key = countUnitKey, lastUnitWasSingular != singular {
+            unitLabel.text = AnnualReportCountCopy.text(key, count: value)
+            lastUnitWasSingular = singular
+        }
     }
 
     /// 千分位分组字符串（与 count-up 终态一致的 en-US 格式）。
@@ -2735,7 +2753,7 @@ private extension BearyAnnualReportViewController {
 
     /// 大数字行：数字（count-up 目标，由调用方建）＋单位（30／紧凑 26），
     /// 下波浪线 112×9（紧凑 84×9），左 4、与数字底重叠 2。
-    func bignumView(numberLabel: UILabel, unit: String, compact: Bool = false, unitColor: UIColor = AnnualReportPalette.ink, centered: Bool = false) -> UIView {
+    func bignumView(numberLabel: UILabel, unit: String, compact: Bool = false, unitColor: UIColor = AnnualReportPalette.ink, centered: Bool = false, unitLabel: UILabel? = nil) -> UIView {
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
         let row = UIStackView()
@@ -2745,7 +2763,7 @@ private extension BearyAnnualReportViewController {
         row.spacing = BearySpace.xs
         container.addSubview(row)
         row.addArrangedSubview(numberLabel)
-        let unitLabel = UILabel()
+        let unitLabel = unitLabel ?? UILabel()
         unitLabel.translatesAutoresizingMaskIntoConstraints = false
         unitLabel.font = compact ? BearyDynamicType.annualReportUnitCompactFont() : BearyDynamicType.annualReportUnitFont()
         unitLabel.adjustsFontForContentSizeCategory = true
@@ -3048,7 +3066,7 @@ private extension BearyAnnualReportViewController {
         numberLabel.text = CountUpAnimator.grouped(data.totalChars)
         teaserStack.addArrangedSubview(bignumView(
             numberLabel: numberLabel,
-            unit: NSLocalizedString("annual_report.unit_chars", comment: ""),
+            unit: AnnualReportCountCopy.text(.chars, count: data.totalChars),
             compact: true))
         let (barsView, animateBars) = barChartView(
             values: data.monthCounts, areaHeight: 150, maxBarHeight: 110,
@@ -3371,7 +3389,8 @@ private extension BearyAnnualReportViewController {
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         column.addArrangedSubview(kickerView(annualText("annual_report.days_kicker", pastKey: "annual_report.days_kicker_past")))
         let numberLabel = bignumNumberLabel()
-        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("year_review.fancy.unit_days", comment: "")))
+        let countUnit = UILabel()
+        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: AnnualReportCountCopy.text(.days, count: 0), unitLabel: countUnit))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
         let chart = LineChartView(values: data.monthlyDayCounts)
         chart.translatesAutoresizingMaskIntoConstraints = false
@@ -3401,7 +3420,7 @@ private extension BearyAnnualReportViewController {
         let note = noteLabel(parts: [
             (String(format: NSLocalizedString("annual_report.days_note_prefix", comment: ""), tiedMonthNames(data.monthlyDayCounts)), false),
             (String(format: NSLocalizedString("annual_report.days_note_count", comment: ""), bestCount), true),
-            (NSLocalizedString(daysTied ? "annual_report.days_note_suffix_tied" : "annual_report.days_note_suffix", comment: ""), false),
+            (AnnualReportCountCopy.text(daysTied ? .daysSuffixTied : .daysSuffix, count: bestCount), false),
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: months)
@@ -3411,7 +3430,7 @@ private extension BearyAnnualReportViewController {
             addSmallNote(String(format: NSLocalizedString("annual_report.small_days_coverage", comment: ""),
                                 coverage, oneDecimalString(Double(data.total) / Double(data.writtenDays.count))), to: column)
         }
-        let countUp = CountUpAnimator(label: numberLabel, target: data.writtenDays.count)
+        let countUp = CountUpAnimator(label: numberLabel, target: data.writtenDays.count, unitLabel: countUnit, unitKey: .days)
         return BuiltPage(view: page, emotes: [], countUps: [countUp], animateIn: {
             countUp.start()
             chart.animateIn()
@@ -3510,7 +3529,7 @@ private extension BearyAnnualReportViewController {
             .font: BearyDynamicType.annualReportBandNumFont(),
             .foregroundColor: AnnualReportPalette.paper,
         ])
-        bandNumText.append(NSAttributedString(string: NSLocalizedString("year_review.fancy.unit_entries", comment: ""), attributes: [
+        bandNumText.append(NSAttributedString(string: AnnualReportCountCopy.text(.entries, count: data.total), attributes: [
             .font: BearyDynamicType.annualReportBandNumSmallFont(),
             .foregroundColor: AnnualReportPalette.paper,
         ]))
@@ -3532,7 +3551,8 @@ private extension BearyAnnualReportViewController {
         let column = contentColumn(on: page, top: AnnualReportMetrics.wordsTop)
         column.addArrangedSubview(kickerView(annualText("annual_report.words_kicker", pastKey: "annual_report.words_kicker_past")))
         let numberLabel = bignumNumberLabel(compact: true)
-        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("annual_report.unit_chars", comment: ""), compact: true))
+        let countUnit = UILabel()
+        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: AnnualReportCountCopy.text(.chars, count: 0), compact: true, unitLabel: countUnit))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
         // 书页卡（和纸胶带＋约 N 页＋刻度条＋换算式）。
         let card = UIView()
@@ -3573,7 +3593,7 @@ private extension BearyAnnualReportViewController {
             .font: BearyDynamicType.annualReportBookNumFont(),
             .foregroundColor: AnnualReportPalette.ink,
         ])
-        bookNumText.append(NSAttributedString(string: " " + NSLocalizedString("annual_report.unit_pages", comment: ""), attributes: [
+        bookNumText.append(NSAttributedString(string: " " + AnnualReportCountCopy.text(.pages, count: data.pages), attributes: [
             .font: BearyDynamicType.annualReportBookNumSmallFont(),
             .foregroundColor: AnnualReportPalette.ink,
         ]))
@@ -3585,24 +3605,24 @@ private extension BearyAnnualReportViewController {
             ticks.heightAnchor.constraint(equalToConstant: AnnualReportMetrics.tickHeight),
         ])
         cardStack.addArrangedSubview(ticks)
-        let bookMath = noteLabel(String(format: NSLocalizedString("annual_report.book_math", comment: ""), CountUpAnimator.grouped(data.totalChars), data.pages))
+        let bookMath = noteLabel(String(format: AnnualReportCountCopy.text(.bookMath, first: data.totalChars, second: data.pages), CountUpAnimator.grouped(data.totalChars), data.pages))
         cardStack.addArrangedSubview(bookMath)
         let note1 = noteLabel(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.words_note1", comment: "") as NSString, data.averageCharsPerEntry, data.shortestChars) as String)
         column.addArrangedSubview(note1)
         column.setCustomSpacing(14, after: card)
         if let longest = data.longestEntry {
-            let note2 = noteLabel(String(format: NSLocalizedString("annual_report.words_note2", comment: ""), CountUpAnimator.grouped(longest.chars), monthDayString(for: longest.date, timeZone: longest.entry.diaryCalendar.timeZone)))
+            let note2 = noteLabel(String(format: AnnualReportCountCopy.text(.wordsLongest, count: longest.chars), CountUpAnimator.grouped(longest.chars), monthDayString(for: longest.date, timeZone: longest.entry.diaryCalendar.timeZone)))
             column.addArrangedSubview(note2)
             column.setCustomSpacing(6, after: note1)
         }
         // 小数据：平均每个写作日字数。
         if !data.writtenDays.isEmpty, data.totalChars > 0 {
             let perDay = Int((Double(data.totalChars) / Double(data.writtenDays.count)).rounded())
-            addSmallNote(String(format: NSLocalizedString("annual_report.small_words_per_day", comment: ""),
+            addSmallNote(String(format: AnnualReportCountCopy.text(.wordsPerDay, count: perDay),
                                 CountUpAnimator.grouped(perDay)), to: column)
         }
         let thinking = cornerEmote(on: page, key: "thinking")
-        let countUp = CountUpAnimator(label: numberLabel, target: data.totalChars)
+        let countUp = CountUpAnimator(label: numberLabel, target: data.totalChars, unitLabel: countUnit, unitKey: .chars)
         return BuiltPage(view: page, emotes: [(thinking, 0)], countUps: [countUp], animateIn: { countUp.start() })
     }
 
@@ -3620,7 +3640,7 @@ private extension BearyAnnualReportViewController {
         let note = noteLabel(parts: [
             (String(format: NSLocalizedString("annual_report.bars_note_prefix", comment: ""), tiedMonthNames(data.monthCounts)), false),
             (String(format: NSLocalizedString("annual_report.bars_note_count", comment: ""), bestCount), true),
-            (NSLocalizedString(barsTied ? "annual_report.bars_note_suffix_tied" : "annual_report.bars_note_suffix", comment: ""), false),
+            (AnnualReportCountCopy.text(barsTied ? .barsSuffixTied : .barsSuffix, count: bestCount), false),
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: barsView)
@@ -3639,7 +3659,7 @@ private extension BearyAnnualReportViewController {
             let writtenDays = data.monthWrittenDays[item.offset]
             let percent = AnnualReportFillLogic.percent(part: item.element, total: data.total) ?? 0
             let perDay = writtenDays > 0 ? Double(item.element) / Double(writtenDays) : 0
-            let detail = String(format: NSLocalizedString("annual_report.fill_top_month_detail", comment: ""),
+            let detail = String(format: AnnualReportCountCopy.text(.topMonth, first: item.element, second: writtenDays),
                                 item.element, percent, writtenDays, oneDecimalString(perDay))
             // 行：月名＋细数据一行（细数据右对齐、大字号换行），横条整宽在下，不挤条。
             let rowStack = UIStackView()
@@ -3706,7 +3726,8 @@ private extension BearyAnnualReportViewController {
         column.alignment = .center
         column.addArrangedSubview(kickerView(NSLocalizedString("annual_report.streak_kicker", comment: ""), centered: true))
         let numberLabel = bignumNumberLabel()
-        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("year_review.fancy.unit_days", comment: ""), centered: true))
+        let countUnit = UILabel()
+        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: AnnualReportCountCopy.text(.days, count: 0), centered: true, unitLabel: countUnit))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
         // 火（46pt）＋暖光晕（130×130，居中于火）。
         let fireWrap = UIView()
@@ -3782,7 +3803,7 @@ private extension BearyAnnualReportViewController {
             var labelParts = [dateLabel.text ?? "", entriesText]
             var previous: UIView = entriesLine
             if run.busiestCount > 0 {
-                let busyText = String(format: NSLocalizedString("annual_report.fill_streak_busiest", comment: ""),
+                let busyText = String(format: AnnualReportCountCopy.text(.streakBusy, count: run.busiestCount),
                                       monthDayString(for: run.busiestDay, timeZone: data.reviewCalendar.timeZone), run.busiestCount)
                 let busyLine = fillLine(busyText, centered: true)
                 stack.addArrangedSubview(busyLine)
@@ -3822,7 +3843,7 @@ private extension BearyAnnualReportViewController {
             column.setCustomSpacing(AnnualReportMetrics.fillTopGap, after: column.arrangedSubviews[column.arrangedSubviews.count - 2])
         }
         let cheer = cornerEmote(on: page, key: "cheer", right: 28, bottom: 84, size: AnnualReportMetrics.emoteLargeSize)
-        let countUp = CountUpAnimator(label: numberLabel, target: data.longestStreak)
+        let countUp = CountUpAnimator(label: numberLabel, target: data.longestStreak, unitLabel: countUnit, unitKey: .days)
         return BuiltPage(view: page, emotes: [(cheer, 0)], countUps: [countUp], animateIn: { countUp.start() })
     }
 
@@ -3927,8 +3948,8 @@ private extension BearyAnnualReportViewController {
         column.setCustomSpacing(14, after: column.arrangedSubviews[2])
         let nightDate = monthDayString(for: lateNight.date, timeZone: lateNight.entry.diaryTimeZone)
         let note = noteLabel(isPastYear
-            ? String(format: NSLocalizedString("annual_report.night_note_past", comment: ""), nightDate, data.year, lateNight.lateDays)
-            : String(format: NSLocalizedString("annual_report.night_note", comment: ""), nightDate, lateNight.lateDays),
+            ? String(format: AnnualReportCountCopy.text(.nightPast, count: lateNight.lateDays), nightDate, data.year, lateNight.lateDays)
+            : String(format: AnnualReportCountCopy.text(.nightCurrent, count: lateNight.lateDays), nightDate, lateNight.lateDays),
             color: AnnualReportPalette.nightPaper.withAlphaComponent(0.75))
         column.addArrangedSubview(note)
         NSLayoutConstraint.activate([note.widthAnchor.constraint(equalTo: column.widthAnchor)])
@@ -3938,7 +3959,7 @@ private extension BearyAnnualReportViewController {
         if data.afterNineCount > 0, data.total > 0 {
             let percent = AnnualReportFillLogic.percent(part: data.afterNineCount, total: data.total) ?? 0
             let (card, stack) = fillCard(title: NSLocalizedString("annual_report.fill_night_title", comment: ""), dark: true)
-            let mainText = String(format: NSLocalizedString("annual_report.fill_night_main", comment: ""), data.afterNineCount, percent)
+            let mainText = String(format: AnnualReportCountCopy.text(.nightMain, count: data.afterNineCount), data.afterNineCount, percent)
             let mainLine = fillLine(mainText, dark: true)
             stack.addArrangedSubview(mainLine)
             stack.setCustomSpacing(10, after: stack.arrangedSubviews[0])
@@ -3946,7 +3967,7 @@ private extension BearyAnnualReportViewController {
             var previous: UIView = mainLine
             if data.nightEntryCount > 0 {
                 let subPercent = AnnualReportFillLogic.percent(part: data.nightEntryCount, total: data.total) ?? 0
-                let subText = String(format: NSLocalizedString("annual_report.fill_night_sub", comment: ""),
+                let subText = String(format: AnnualReportCountCopy.text(.nightSub, count: data.nightEntryCount),
                                      data.nightEntryCount, subPercent, lateNight.lateDays)
                 let subLine = fillLine(subText, dark: true)
                 stack.addArrangedSubview(subLine)
@@ -3955,7 +3976,7 @@ private extension BearyAnnualReportViewController {
                 labelParts.append(subText)
             }
             if let peak = AnnualReportFillLogic.mostFrequentNightHour(hourCounts: data.hourCounts) {
-                let peakText = String(format: NSLocalizedString("annual_report.fill_night_peak", comment: ""), peak.hour, peak.count)
+                let peakText = String(format: AnnualReportCountCopy.text(.nightPeak, count: peak.count), peak.hour, peak.count)
                 let peakLine = fillLine(peakText, dark: true)
                 stack.addArrangedSubview(peakLine)
                 stack.setCustomSpacing(4, after: previous)
@@ -3989,7 +4010,8 @@ private extension BearyAnnualReportViewController {
         let column = contentColumn(on: page, top: AnnualReportMetrics.storyTop)
         column.addArrangedSubview(kickerView(NSLocalizedString("year_review.fancy.photos_title", comment: "")))
         let numberLabel = bignumNumberLabel()
-        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("annual_report.unit_photos", comment: "")))
+        let countUnit = UILabel()
+        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: AnnualReportCountCopy.text(.photos, count: 0), unitLabel: countUnit))
         column.setCustomSpacing(8, after: column.arrangedSubviews[0])
         let grid = UIStackView()
         grid.translatesAutoresizingMaskIntoConstraints = false
@@ -4020,7 +4042,7 @@ private extension BearyAnnualReportViewController {
                                 data.monthlyPhotos.count), to: column)
         }
         let love = cornerEmote(on: page, key: "love", right: 24, bottom: 20)
-        let countUp = CountUpAnimator(label: numberLabel, target: data.totalPhotos)
+        let countUp = CountUpAnimator(label: numberLabel, target: data.totalPhotos, unitLabel: countUnit, unitKey: .photos)
         return BuiltPage(view: page, emotes: [(love, 0)], countUps: [countUp], animateIn: { countUp.start() })
     }
 
@@ -4562,9 +4584,9 @@ private extension BearyAnnualReportViewController {
         } else if peakHours.count > 1 {
             let joined = peakHours.map { String($0) }
                 .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
-            chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label_tied", comment: ""), joined, peakCount)
+            chart.accessibilityLabel = String(format: AnnualReportCountCopy.text(.hourChartTied, count: peakCount), joined, peakCount)
         } else {
-            chart.accessibilityLabel = String(format: NSLocalizedString("annual_report.chart_hours_label", comment: ""), peakHour, peakCount)
+            chart.accessibilityLabel = String(format: AnnualReportCountCopy.text(.hourChart, count: peakCount), peakHour, peakCount)
         }
         column.addArrangedSubview(chart)
         column.setCustomSpacing(34, after: column.arrangedSubviews[2])
@@ -4586,16 +4608,16 @@ private extension BearyAnnualReportViewController {
         let note = noteLabel(parts: [
             (NSLocalizedString("annual_report.hours_note_prefix", comment: ""), false),
             ("\(data.nightEntryCount)", true),
-            (NSLocalizedString("annual_report.hours_note_mid", comment: ""), false),
+            (AnnualReportCountCopy.text(.hoursMid, count: data.nightEntryCount), false),
             ("\(data.afterNineCount)", true),
-            (NSLocalizedString("annual_report.hours_note_suffix", comment: ""), false),
+            (AnnualReportCountCopy.text(.hoursSuffix, count: data.afterNineCount), false),
         ])
         column.addArrangedSubview(note)
         column.setCustomSpacing(14, after: axis)
         if peakHours.count > 1 {
             let joined = peakHours.map { String($0) }
                 .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
-            addSmallNote(String(format: NSLocalizedString("annual_report.hours_tied_note", comment: ""), joined, peakCount), to: column)
+            addSmallNote(String(format: AnnualReportCountCopy.text(.hoursTied, count: peakCount), joined, peakCount), to: column)
         }
         // 小数据：高峰小时占比，不足 1% 隐藏。
         if let share = AnnualReportFillLogic.smallPercent(part: peakCount, total: data.total) {
@@ -4624,7 +4646,8 @@ private extension BearyAnnualReportViewController {
         column.addArrangedSubview(sub2)
         column.setCustomSpacing(14, after: column.arrangedSubviews[0])
         let numberLabel = bignumNumberLabel()
-        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: NSLocalizedString("annual_report.unit_chars", comment: "")))
+        let countUnit = UILabel()
+        column.addArrangedSubview(bignumView(numberLabel: numberLabel, unit: AnnualReportCountCopy.text(.chars, count: 0), unitLabel: countUnit))
         column.setCustomSpacing(8, after: sub2)
         // 手稿卡（米白底、描边、圆角 18、内边距 20/22/18、上边距 30、投影、顶部和纸胶带）。
         let card = UIView()
@@ -4719,7 +4742,7 @@ private extension BearyAnnualReportViewController {
                                 share, oneDecimalString(Double(longest.chars) / Double(data.averageCharsPerEntry))), to: column)
         }
         let proud = cornerEmote(on: page, key: "proud", right: 28, bottom: 44)
-        let countUp = CountUpAnimator(label: numberLabel, target: longest.chars)
+        let countUp = CountUpAnimator(label: numberLabel, target: longest.chars, unitLabel: countUnit, unitKey: .chars)
         return BuiltPage(view: page, emotes: [(proud, 0)], countUps: [countUp], animateIn: { countUp.start() })
     }
 
@@ -4821,7 +4844,7 @@ private extension BearyAnnualReportViewController {
                 countUnit.font = BearyDynamicType.annualReportSeasonNumSmallFont()
                 countUnit.adjustsFontForContentSizeCategory = true
                 countUnit.textColor = AnnualReportPalette.gray
-                countUnit.text = NSLocalizedString("year_review.fancy.unit_entries", comment: "")
+                countUnit.text = AnnualReportCountCopy.text(.entries, count: 0)
                 countRow.addArrangedSubview(countUnit)
                 cardStack.addArrangedSubview(countRow)
                 cardStack.setCustomSpacing(6, after: name)
@@ -4838,7 +4861,7 @@ private extension BearyAnnualReportViewController {
                 cardStack.addArrangedSubview(pill)
                 cardStack.setCustomSpacing(8, after: countRow)
                 pills.append(pill)
-                countUps.append(CountUpAnimator(label: countLabel, target: count))
+                countUps.append(CountUpAnimator(label: countLabel, target: count, unitLabel: countUnit, unitKey: .entries))
                 rowStack.addArrangedSubview(card)
             }
             grid.addArrangedSubview(rowStack)
@@ -4942,15 +4965,15 @@ private extension BearyAnnualReportViewController {
                     let ratio = Int((Double(first.count) / Double(second.count)).rounded())
                     note1 = noteLabel(String(format: NSLocalizedString("annual_report.moods_note1_times", comment: ""), firstName, first.count, secondName, ratio))
                 } else {
-                    note1 = noteLabel(String(format: NSLocalizedString("annual_report.moods_note1_more", comment: ""), firstName, first.count, secondName, first.count - second.count))
+                    note1 = noteLabel(String(format: AnnualReportCountCopy.text(.moodMore, count: first.count), firstName, first.count, secondName, first.count - second.count))
                 }
                 column.addArrangedSubview(note1)
                 column.setCustomSpacing(14, after: row)
-                let note2 = noteLabel(String(format: NSLocalizedString("annual_report.moods_note2", comment: ""), secondName, second.count))
+                let note2 = noteLabel(String(format: AnnualReportCountCopy.text(.moodSecond, count: second.count), secondName, second.count))
                 column.addArrangedSubview(note2)
                 column.setCustomSpacing(6, after: note1)
             } else {
-                let note1 = noteLabel(String(format: NSLocalizedString("annual_report.moods_note1_single", comment: ""), firstName, first.count))
+                let note1 = noteLabel(String(format: AnnualReportCountCopy.text(.moodSingle, count: first.count), firstName, first.count))
                 column.addArrangedSubview(note1)
                 column.setCustomSpacing(14, after: row)
             }
@@ -4985,7 +5008,7 @@ private extension BearyAnnualReportViewController {
             if bestMonths.count > 1 {
                 let joinedBest = bestMonths.map { String(format: NSLocalizedString("annual_report.monthly_least_one", comment: ""), $0) }
                     .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
-                note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_tied_only", comment: ""), joinedBest, peak))
+                note = noteLabel(String(format: AnnualReportCountCopy.text(.monthlyTiedOnly, count: peak), joinedBest, peak))
             } else {
                 note = noteLabel(String(format: NSLocalizedString("annual_report.monthly_note_most_only", comment: ""), bestMonth, peak))
             }
@@ -5020,15 +5043,17 @@ private extension BearyAnnualReportViewController {
         let (dual, animateDual) = fillDualBar(leftFraction: CGFloat(firstHalf) / CGFloat(firstHalf + secondHalf), leftColor: AnnualReportPalette.orangeLight, rightColor: AnnualReportPalette.peach, staggerIndex: 0)
         stack.addArrangedSubview(dual)
         stack.setCustomSpacing(14, after: stack.arrangedSubviews[0])
-        let firstText = String(format: NSLocalizedString("annual_report.fill_first_half_detail", comment: ""),
+        let firstHalfWrittenDays = data.monthWrittenDays.prefix(6).reduce(0, +)
+        let secondHalfWrittenDays = data.monthWrittenDays.suffix(6).reduce(0, +)
+        let firstText = String(format: AnnualReportCountCopy.text(.firstHalf, first: firstHalf, second: firstHalfWrittenDays),
                                firstHalf, split.first, oneDecimalString(Double(firstHalf) / 6),
-                               data.monthWrittenDays.prefix(6).reduce(0, +))
+                               firstHalfWrittenDays)
         let firstLine = fillLine(firstText)
         stack.addArrangedSubview(firstLine)
         stack.setCustomSpacing(8, after: dual)
-        let secondText = String(format: NSLocalizedString("annual_report.fill_second_half_detail", comment: ""),
+        let secondText = String(format: AnnualReportCountCopy.text(.secondHalf, first: secondHalf, second: secondHalfWrittenDays),
                                 secondHalf, split.second, oneDecimalString(Double(secondHalf) / 6),
-                                data.monthWrittenDays.suffix(6).reduce(0, +))
+                                secondHalfWrittenDays)
         let secondLine = fillLine(secondText)
         stack.addArrangedSubview(secondLine)
         stack.setCustomSpacing(4, after: firstLine)
@@ -5095,7 +5120,7 @@ private extension BearyAnnualReportViewController {
            let lastDay = BearyProfilePersonalLogic.entryDayStart(last.entry, calendar: calendar),
            let interval = calendar.dateComponents([.day], from: firstDay, to: lastDay).day,
            interval >= 1 {
-            addSmallNote(String(format: NSLocalizedString("annual_report.small_first_last_interval", comment: ""),
+            addSmallNote(String(format: AnnualReportCountCopy.text(.firstLast, first: interval, second: data.total),
                                 interval, data.total), to: column)
             column.setCustomSpacing(14, after: tickets)
         }
@@ -5225,13 +5250,13 @@ private extension BearyAnnualReportViewController {
             let occurrences = AnnualReportFillLogic.weekdayOccurrences(firstWeekdayIndex: janFirstIndex, daysInYear: data.daysInYear)
             let workDays = occurrences.prefix(5).reduce(0, +)
             let weekendDays = occurrences.suffix(2).reduce(0, +)
-            let workText = String(format: NSLocalizedString("annual_report.fill_workdays_detail", comment: ""),
+            let workText = String(format: AnnualReportCountCopy.text(.weekdayWork, count: workCount),
                                   workCount, split.first,
                                   oneDecimalString(workDays > 0 ? Double(workCount) * 10 / Double(workDays) : 0))
             let workLine = fillLine(workText)
             stack.addArrangedSubview(workLine)
             stack.setCustomSpacing(8, after: dual)
-            let weekendText = String(format: NSLocalizedString("annual_report.fill_weekend_detail", comment: ""),
+            let weekendText = String(format: AnnualReportCountCopy.text(.weekdayWeekend, count: weekendCount),
                                      weekendCount, split.second,
                                      oneDecimalString(weekendDays > 0 ? Double(weekendCount) * 10 / Double(weekendDays) : 0))
             let weekendLine = fillLine(weekendText)
@@ -5240,7 +5265,7 @@ private extension BearyAnnualReportViewController {
             var labelParts = [workText, weekendText]
             let previous: UIView = weekendLine
             if data.total > 0 {
-                let bestText = String(format: NSLocalizedString(weekdayTied ? "annual_report.fill_weekday_best_tied" : "annual_report.fill_weekday_best", comment: ""),
+                let bestText = String(format: AnnualReportCountCopy.text(weekdayTied ? .weekdayBestTied : .weekdayBest, count: bestCount),
                                       bestName, bestCount,
                                       AnnualReportFillLogic.percent(part: bestCount, total: data.total) ?? 0)
                 let bestLine = fillLine(bestText)
@@ -5358,7 +5383,7 @@ private extension BearyAnnualReportViewController {
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [("！", true, 44)]))
             fact.addArrangedSubview(factLine(isPastYear
-                ? String(format: NSLocalizedString("annual_report.trivia_exclaim_past", comment: ""), data.year, data.exclamationCount)
+                ? String(format: AnnualReportCountCopy.text(.exclaimPast, count: data.exclamationCount), data.year, data.exclamationCount)
                 : NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_exclaim", comment: "") as NSString, data.exclamationCount) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
@@ -5372,7 +5397,7 @@ private extension BearyAnnualReportViewController {
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [(monthDayString(for: most.date, timeZone: data.reviewCalendar.timeZone), true, 34)]))
             fact.addArrangedSubview(factLine(isPastYear
-                ? String(format: NSLocalizedString("annual_report.trivia_most_day_past", comment: ""), most.count, data.year)
+                ? String(format: AnnualReportCountCopy.text(.mostDayPast, count: most.count), most.count, data.year)
                 : NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_most_day", comment: "") as NSString, most.count) as String))
             facts.addArrangedSubview(fact)
             isFirstFact = false
@@ -5386,7 +5411,7 @@ private extension BearyAnnualReportViewController {
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [
                 (String(sentence.chars), true, 34),
-                (" " + NSLocalizedString("annual_report.unit_chars", comment: ""), false, 18),
+                (" " + AnnualReportCountCopy.text(.chars, count: sentence.chars), false, 18),
             ]))
             fact.addArrangedSubview(factLine(NSLocalizedString("annual_report.trivia_sentence_line", comment: "")))
             let quoteText = sentence.text.truncated(to: 30)
@@ -5488,7 +5513,7 @@ private extension BearyAnnualReportViewController {
             fact.spacing = AnnualReportMetrics.factStackSpacing
             fact.addArrangedSubview(factBig(parts: [
                 (String(gap), true, 34),
-                (" " + NSLocalizedString("year_review.fancy.unit_days", comment: ""), false, 18),
+                (" " + AnnualReportCountCopy.text(.days, count: gap), false, 18),
             ]))
             fact.addArrangedSubview(factLine(NSString.localizedStringWithFormat(NSLocalizedString("annual_report.trivia_gap", comment: "") as NSString, gap) as String))
             facts.addArrangedSubview(fact)
@@ -5832,7 +5857,7 @@ private extension BearyAnnualReportViewController {
         } else {
             let peakLabel = peakIndices.map { labels?[$0] ?? monthShortName($0 + 1) }
                 .joined(separator: NSLocalizedString("annual_report.tied_separator", comment: ""))
-            container.accessibilityLabel = String(format: NSLocalizedString(peakIndices.count > 1 ? "annual_report.chart_bar_label_tied" : "annual_report.chart_bar_label", comment: ""), peakLabel, peak)
+            container.accessibilityLabel = String(format: AnnualReportCountCopy.text(peakIndices.count > 1 ? .barChartTied : .barChart, count: peak), peakLabel, peak)
         }
         NSLayoutConstraint.activate([container.heightAnchor.constraint(equalToConstant: areaHeight)])
         let stack = UIStackView()
