@@ -314,7 +314,9 @@ extension BearyDiaryCardCell {
         }
         // 泡沫盖着时图片条不横滑、视频不点播、展开钮不展开
         // （内容在泡沫下动／展开漏轮廓），揭示后恢复。
-        imagesScrollView.isScrollEnabled = !locked
+        if locked { stripPinch.cancelForBlockedPresentation(slots: imageSlots, stack: imagesStack, normalizeRow: !imageCarousel.isActive) }
+        imageCarousel.setInteractionBlocked(locked)
+        if !imageCarousel.isActive { imagesScrollView.isScrollEnabled = !locked && !stripPinch.isTracking }
         videoPlayerView.isUserInteractionEnabled = !locked
         voicePlayerView.isUserInteractionEnabled = !locked
         foldButton.isUserInteractionEnabled = !locked
