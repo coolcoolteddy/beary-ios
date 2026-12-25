@@ -560,7 +560,11 @@ extension BearyTimelineViewController {
         let panTranslation = scrollView.panGestureRecognizer.translation(in: scrollView).y
         let fingerRaw = max(0, panTranslation - (pullEngageTranslation ?? panTranslation))
         pullEngageTranslation = nil
-        if fingerRaw >= 140 && timelineState != .loading && !isCustomPullRefreshing {
+        // 滞回：拉满武装后回落至解除线（140×0.82）以上松手仍触发，
+        // 与缝线文案/虚线满格一致；未武装照旧满 140 才触发。
+        let pullArmed = SceneDelegate.chrome?.syncSeamPullArmed == true
+            && fingerRaw >= 140 * BearySyncSeamTiming.pullDisarmProgress
+        if (fingerRaw >= 140 || pullArmed) && timelineState != .loading && !isCustomPullRefreshing {
             beginCustomPullRefresh()
         } else {
             // 未过阈值松手回弹：缝线进度清掉，恢复状态机显隐。
