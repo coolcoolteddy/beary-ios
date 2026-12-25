@@ -288,6 +288,8 @@ extension BearySettingsViewController {
                 // 清净才删持久标记；失败保留明确未完成状态，不再用此布尔重扫新数据。
                 if failures == 0 {
                     BearyLocalClearDurableState.markCompleted()
+                } else {
+                    BearyLocalClearDurableState.markFailed()
                 }
                 broadcastAfterClearLocalData(failures: failures)
                 completion(failures)
