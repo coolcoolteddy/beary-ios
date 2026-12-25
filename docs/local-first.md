@@ -1,6 +1,8 @@
 # 纯本地例外登记
 
-机械守卫是 `tools/check-local-first.py`（只拦 PR diff 新增行）。
+机械守卫是 `tools/check-local-first.py`（只拦 PR diff 新增行，
+覆盖 App/BearyWidget/BearyWatch/BearyWatchWidget/BearyShareExtension
+全部生产 target；扩展 target 不许直连联网）。
 本表登记现行例外与迁移残留，新增联网面先登记再写代码；
 行尾 `// local-first: allow <理由>` 单行放行须同步本表。
 
@@ -40,3 +42,16 @@
 - receive: JSON `results` 中的 `trackId`、`trackName`、`artistName`、`artworkUrl100`、`previewUrl`、`trackViewUrl`。没有 `trackName` 的条目丢弃。封面图随后按返回的 `artworkUrl100` 另拉，该 URL 不是 `itunes.apple.com` 本登记的检索请求。
 - fallback: 非 200、解码失败或该地区空结果时继续下一地区。全部地区都失败则抛出最后一次错误，选歌页显示搜索失败并清空列表。全部地区成功但无结果则返回空列表，显示无结果。封面加载失败时保留占位图标。
 
+
+## 直连例外：ShazamKit 听歌识曲（选歌）
+
+- trigger: 选歌页用户主动点听歌识曲后，`BearySong.swift` 的
+  `SHSession` 开始匹配；不点不发，搜索目录走上方 itunes 登记例外。
+- send: 麦克风音频的 Shazam 签名经系统 ShazamKit 发给 Apple
+  匹配，不带日记正文、附件或账号资料；原始录音不落盘上传。
+- receive: 匹配到的歌曲信息（歌名/艺人等），选中后挂编辑器
+  meta 行；无匹配/失败在选歌页提示，不静默。
+- 守卫口径: `SYSTEM_NET_REGISTERED` 只对 `BearySong.swift` 豁免
+  `ShazamKit`/`SHSession`/`SHSignature` 三个 token，不整文件放行。
+  MusicKit 当前未接入（目录搜索不依赖 MusicKit 授权/订阅）；
+  将来接入须先在本表登记 trigger/send/receive/fallback 再写代码。

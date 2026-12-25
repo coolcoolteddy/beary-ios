@@ -7,14 +7,26 @@
   session 裸 URLSession/dataTask/URLRequest( 同口径（此前没有才拦）。
   host    新增硬编码 https:// 域名不在 ALLOWED_HOSTS。
   sdk     新增统计/崩溃 SDK import。
-  widget  BearyWidget 新增任何联网调用（只读本地快照，无例外）。
+  extension BearyWidget/BearyWatch/BearyWatchWidget/
+          BearyShareExtension 新增任何联网调用（只读本地快照/
+          配对通信/分享入箱，无直连例外；确属例外走 allow+登记）。
+  system-net 新引入系统联网面（地理编码/地图搜索/内购/CloudKit/
+          裸连接/WKWebView/AVPlayer/AsyncImage/Data(contentsOf:)/
+          MusicKit/ShazamKit 等），登记层与已登记 token 例外之外
+          新出现即拦；按 token 判新旧，文件已有别的系统面不豁免新面。
   weather 新增 isAutomatic: false（绕过自动天气开关闸）只许在
           编辑器手动重试入口 BearyComposerToolbar.swift。
 行尾 `// local-first: allow <理由>` 单行放行，理由必填，
 且须同步登记规范册例外清单。
 
+覆盖 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyWatch/
+BearyWatchWidget/BearyShareExtension；测试 target 与 CapApp-SPM 不扫）。
+每次增量/diff-file 运行先跑内置自测（构造 diff 钉住覆盖面），
+自测红 exit 2，不冒充通过。
+
 用法：
   python3 tools/check-local-first.py [--base <ref>] [repo-root]
+  python3 tools/check-local-first.py --self-test
   python3 tools/check-local-first.py --diff-file <file> [repo-root]
       读现成 diff；无 base 时按「文件此前无联网」从严（测试/本地预检用，
       存量文件误报时改用 --base）。
@@ -80,10 +92,27 @@ SDK_RE = re.compile(
     r"^\s*import\s+(Firebase\w*|Amplitude\w*|Mixpanel\w*|Sentry\w*|"
     r"PostHog\w*|Crashlytics\w*|Bugsnag\w*|Segment\w*|AppsFlyer\w*|"
     r"Adjust\w*|OneSignal\w*)\b")
-# 系统联网面（16 一般8）：新引入地理编码/地图搜索/内购/
-# CloudKit/裸网络连接同样是外发面，登记层外新出现即拦。
+# 系统联网面（16 一般8 + 专家 C 组扩面）：新引入地理编码/地图搜索/
+# 内购/CloudKit/裸连接，及 WKWebView/SFSafariViewController（网页）、
+# AVPlayer/AVURLAsset（远程媒体）、AsyncImage（远程图）、
+# Data/String/NSData(contentsOf:)（同步拉 URL）、MusicKit 系
+# （MusicCatalog*/ApplicationMusicPlayer/MusicAuthorization）、
+# ShazamKit 系（SHSession/SHSignature）同样是外发面，登记层外新
+# 出现即拦。本地文件用途的 AVPlayer/Data(contentsOf:) 也走
+# allow+登记，不靠守卫猜 URL 来源。
 SYSTEM_NET_RE = re.compile(
-    r"\b(CLGeocoder|MKLocalSearch|Purchases|CKContainer|NWConnection)\b")
+    r"\b(CLGeocoder|MKLocalSearch|Purchases|CKContainer|NWConnection|"
+    r"WKWebView\w*|SFSafariViewController|AVPlayer\w*|AVQueuePlayer|AVURLAsset|AsyncImage|"
+    r"MusicKit|MusicCatalog\w*|ApplicationMusicPlayer|MusicAuthorization|"
+    r"ShazamKit|SHSession|SHSignature)\b"
+    r"|\b(?:Data|String|NSData)\s*\(\s*contentsOf\s*:")
+# 已登记的系统联网 token 例外（文件 -> token 集，与 docs/local-first.md
+# 同源）：只豁免登记的 token 本身，不整文件放行。选歌听歌识曲
+# ShazamKit 已登记；MusicKit 当前未接入（BearySong 注释明示目录
+# 搜索走 itunes 登记例外），接入时先登记再加 token，不预授权。
+SYSTEM_NET_REGISTERED = {
+    "ios/App/App/BearySong.swift": {"ShazamKit", "SHSession", "SHSignature"},
+}
 # 数据驱动 URL（16 主要3 教训）：videoUrl/posterUrl 直拼
 # URL(string:) 是同步数据直连任意 host，须过 allowedMediaURL。
 DATA_URL_RE = re.compile(r"URL\(string:\s*[^)]*(videoUrl|videoPosterUrl)")
@@ -95,10 +124,21 @@ WEATHER_MANUAL_RE = re.compile(r"\bisAutomatic\s*:\s*false\b")
 WEATHER_MANUAL_ALLOWED = "ios/App/App/BearyComposerToolbar.swift"
 
 
+# 生产 Swift target 全集（测试 target BearyCoreTests/
+# BearyScreenshotTests 与 CapApp-SPM 不扫）：新 target 出现时
+# 先加这里，自测钉住每一处都报红，防闸门覆盖面再漏。
+SWIFT_TARGET_DIRS = (
+    "ios/App/App/",
+    "ios/App/BearyWidget/",
+    "ios/App/BearyWatch/",
+    "ios/App/BearyWatchWidget/",
+    "ios/App/BearyShareExtension/",
+)
+EXTENSION_DIRS = SWIFT_TARGET_DIRS[1:]
+
+
 def is_swift(path):
-    return path.endswith(".swift") and (
-        path.startswith("ios/App/App/") or
-        path.startswith("ios/App/BearyWidget/"))
+    return path.endswith(".swift") and path.startswith(SWIFT_TARGET_DIRS)
 
 
 def strip_comment(line):
@@ -155,7 +195,7 @@ def check(files, root, base):
         if not is_swift(path) or not added:
             continue
         registered = path.startswith(REGISTERED_PREFIXES)
-        widget = path.startswith("ios/App/BearyWidget/")
+        extension = path.startswith(EXTENSION_DIRS)
         # 路线门只豁免其附近（±30 行）的联网行（16 一般8）：
         # 此前同文件 diff 任意处加门即整文件豁免，门与调用
         # 毫无关系也能放行。
@@ -189,13 +229,25 @@ def check(files, root, base):
             if hosts and not (old and all(h in old for h in hosts)):
                 report("host", f"新增外发域名 {hosts[0]} 不在允许名单：先登记规范册例外清单")
                 continue
-            if widget and (API_RE.search(code) or SESSION_RE.search(code)):
-                report("widget", "小组件只读本地快照，不许联网")
+            if extension and (API_RE.search(code) or SESSION_RE.search(code)):
+                report("extension-net",
+                       "扩展 target 只读本地快照/配对通信/分享入箱，不许直连联网："
+                       "确属例外先登记 docs/local-first.md 再加 allow 理由")
                 continue
-            if SYSTEM_NET_RE.search(code) and not registered \
-                    and not (old and SYSTEM_NET_RE.search(old)):
-                report("system-net", "新引入系统联网面：先登记 docs/local-first.md 例外清单")
-                continue
+            if not registered:
+                # 按 token 判新旧：文件此前已有别的系统面，不豁免新面；
+                # 同 token 此前已有（如选歌 SHSession）或已登记 token 不拦。
+                new_tokens = {"contentsOf:" if "contentsOf" in m.group(0)
+                              else m.group(0)
+                              for m in SYSTEM_NET_RE.finditer(code)}
+                new_tokens -= SYSTEM_NET_REGISTERED.get(path, set())
+                if old:
+                    new_tokens = {t for t in new_tokens if t not in old}
+                if new_tokens:
+                    report("system-net",
+                           f"新引入系统联网面 {sorted(new_tokens)[0]}："
+                           "先登记 docs/local-first.md 例外清单")
+                    continue
             if DATA_URL_RE.search(code):
                 report("data-url", "数据驱动媒体 URL 须过 BearyImageURLs.allowedMediaURL 白名单")
                 continue
@@ -213,7 +265,7 @@ def check(files, root, base):
 
 def full_inventory(root):
     api_files, session_files = [], []
-    for sub in ("ios/App/App", "ios/App/BearyWidget"):
+    for sub in (d.rstrip("/") for d in SWIFT_TARGET_DIRS):
         d = root / sub
         if not d.is_dir():
             continue
@@ -231,16 +283,83 @@ def full_inventory(root):
     return 0
 
 
+def _diff(path, *lines):
+    body = "\n".join("+" + ln for ln in lines)
+    return f"+++ b/{path}\n@@ -0,0 +1,{len(lines)} @@\n{body}\n"
+
+
+def self_test():
+    """构造 diff 钉住覆盖面：扩展 target 新增联网须红、合规须放行。
+
+    返回失败清单（空=通过）。纯内存，不读仓库文件。
+    """
+    root = pathlib.Path(".")
+    red = [
+        ("ios/App/BearyWatch/BearyWatchApp.swift",
+         "let s = URLSession.shared"),
+        ("ios/App/BearyWatchWidget/BearyWatchComplication.swift",
+         "let v = WKWebView()"),
+        ("ios/App/BearyShareExtension/ShareViewController.swift",
+         "let d = try Data(contentsOf: url)"),
+        ("ios/App/BearyWidget/BearyWidget.swift",
+         "AsyncImage(url: url)"),
+        ("ios/App/App/BearyNewThing.swift",
+         "let p = AVPlayer(url: url)"),
+        ("ios/App/App/BearyNewThing.swift",
+         "import MusicKit"),
+        ("ios/App/App/BearyNewThing.swift",
+         "let item = AVPlayerItem(url: url)"),
+        ("ios/App/BearyWatch/BearyWatchApp.swift",
+         'let u = "https://evil.example.com/x"'),
+    ]
+    green = [
+        ("ios/App/BearyWatch/BearyWatchApp.swift",
+         'Text("watch.history")'),
+        ("ios/App/App/BearySong.swift",
+         "let session = SHSession()"),
+        ("ios/App/BearyCoreTests/BearyCoreTests.swift",
+         "let s = URLSession.shared"),
+        ("ios/App/BearyShareExtension/ShareViewController.swift",
+         "let s = URLSession.shared // local-first: allow 自测登记占位"),
+    ]
+    failures = []
+    for path, line in red:
+        if not check(parse_diff(_diff(path, line)), root, None):
+            failures.append(f"应红未红 {path}: {line}")
+    for path, line in green:
+        got = check(parse_diff(_diff(path, line)), root, None)
+        if got:
+            failures.append(f"应放行被拦 {path}: {line} -> {got}")
+    return failures
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", default=None)
     ap.add_argument("--diff-file", default=None)
     ap.add_argument("--full", action="store_true")
+    ap.add_argument("--self-test", action="store_true")
     ap.add_argument("root", nargs="?", default=".")
     args = ap.parse_args()
     root = pathlib.Path(args.root)
+    if args.self_test:
+        failures = self_test()
+        if failures:
+            print("local-first 守卫自测失败：")
+            for line in failures:
+                print(f"  {line}")
+            return 2
+        print("local-first 守卫自测通过：扩展 target 新增联网报红、合规放行。")
+        return 0
     if args.full:
         return full_inventory(root)
+    failures = self_test()
+    if failures:
+        print("local-first 守卫自测失败，守卫本身不可信，先修守卫：",
+              file=sys.stderr)
+        for line in failures:
+            print(f"  {line}", file=sys.stderr)
+        return 2
     if args.diff_file:
         p = pathlib.Path(args.diff_file)
         if not p.is_file():
@@ -249,8 +368,8 @@ def main():
     else:
         base = args.base or "origin/main"
         r = subprocess.run(
-            ["git", "-C", str(root), "diff", "-U0", f"{base}...HEAD", "--",
-             "ios/App/App/*.swift", "ios/App/BearyWidget/*.swift"],
+            ["git", "-C", str(root), "diff", "-U0", f"{base}...HEAD", "--"]
+            + [d + "*.swift" for d in SWIFT_TARGET_DIRS],
             capture_output=True, text=True)
         if r.returncode > 1:
             print(f"取 diff 失败（base={base}）：{r.stderr[:200]}", file=sys.stderr)

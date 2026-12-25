@@ -26,10 +26,15 @@
 #            不拦 24 * 3600：存量里它是缓存 TTL（BearyNativeCommon.swift:837
 #            diskCacheMaxAge），不是日界算术，拦了是误报。
 #
-# 只扫 ios/App/App/*.swift 与 ios/App/BearyCoreTests/*.swift 的新增行
-# （git diff -U0 <base>...HEAD）。例外文件：BearyDynamicType.swift（字号 token
-# 定义本身）、BearyBeijingDay.swift（日界 86400 的唯一合法出处）。
-# 行尾加 `// beary-lint: allow` 可单行放行。同一行只报一处。
+# 扫 ios/App/ 下全部生产 Swift target（App/BearyWidget/BearyWatch/
+# BearyWatchWidget/BearyShareExtension）与 BearyCoreTests 的新增行
+# （git diff -U0 <base>...HEAD），存量不红。例外文件：BearyDynamicType.swift
+# （字号 token 定义本身）、BearyBeijingDay.swift（日界 86400 的唯一合法出处）。
+# scaledFont(for:)/cappedFont(for:) 包裹的 systemFont 是样式册登记的
+# 局部入口形态，直接放行，不必加 allow；同行另有裸字号照拦。
+# 行尾 `// beary-lint: allow <理由>` 单行放行，理由必填（增量口径：
+# 只拦新增行里的无理由 allow，存量无理由 allow 不在本支全改，
+# 触碰到该行时补理由）。同一行只报一处。
 #
 # 用法：
 #   bash tools/beary-lint.sh [--base <ref>] [repo-root]   # 增量，默认 base origin/main
@@ -95,9 +100,13 @@ function strip_comment(line,    out, i, n, ch, in_str) {
 }
 
 function is_swift(path) {
-    if (index(path, "ios/App/App/") == 1) return substr(path, length(path) - 5) == ".swift"
-    if (index(path, "ios/App/BearyCoreTests/") == 1) return substr(path, length(path) - 5) == ".swift"
-    return 0
+    if (substr(path, length(path) - 5) != ".swift") return 0
+    return index(path, "ios/App/App/") == 1 || \
+        index(path, "ios/App/BearyWidget/") == 1 || \
+        index(path, "ios/App/BearyWatch/") == 1 || \
+        index(path, "ios/App/BearyWatchWidget/") == 1 || \
+        index(path, "ios/App/BearyShareExtension/") == 1 || \
+        index(path, "ios/App/BearyCoreTests/") == 1
 }
 
 # 取紧贴在关键字赋值符后的数字；不是紧贴的（如 = bounds.height / 2）返回 ""。
@@ -124,8 +133,15 @@ function report(file, lineno, rule, hint, code) {
     printf "  %s:%d [%s] %s\n    %s\n", file, lineno, rule, hint, code
 }
 
-function check_line(file, lineno, raw,    code, n) {
-    if (raw ~ /beary-lint:[[:space:]]*allow/) return
+function check_line(file, lineno, raw,    code, n, font_code) {
+    if (raw ~ /beary-lint:[[:space:]]*allow/) {
+        # allow 须带理由（与 local-first 对齐）：只对新增行强制，
+        # --full 存量计量不报 allow 本身、存量无理由 allow 不变红。
+        if (MODE != "full" && raw !~ /beary-lint:[[:space:]]*allow[[:space:]]+[^[:space:]]/) {
+            report(file, lineno, "allow", "allow 须带理由：// beary-lint: allow <理由>", raw)
+        }
+        return
+    }
     code = strip_comment(raw)
     if (code ~ /^[[:space:]]*$/) return
     # broadcast：业务广播直发 NotificationCenter（BearyBroadcast.swift 本身除外）。
@@ -137,7 +153,12 @@ function check_line(file, lineno, raw,    code, n) {
         report(file, lineno, "day", "裸日界 86400：走 Calendar（startOfDay/byAdding: .day）或 BearyBeijingDay", raw); return
     }
     # font：裸字号（BearyDynamicType.swift 的 token 定义本身除外）。
-    if (file != "ios/App/App/BearyDynamicType.swift" && (code ~ /[Ss]ystemFont\(ofSize:[[:space:]]*[0-9]/ || code ~ /UIFont\(name:[^)]*size:[[:space:]]*[0-9]/)) {
+    # scaledFont(for:)/cappedFont(for:) 包裹的 systemFont 是登记形态，
+    # 先剥掉包裹段再查，同行裸字号仍拦。
+    font_code = code
+    gsub(/(scaledFont|cappedFont)\(for:[[:space:]]*(UIFont\.|\.)?(boldSystemFont|systemFont|monospacedSystemFont|monospacedDigitSystemFont)\(ofSize:[[:space:]]*[0-9][^)]*\)/, "scaledFont(for: token)", font_code)
+    gsub(/(scaledFont|cappedFont)\(for:[[:space:]]*UIFont\(name:[^)]*size:[[:space:]]*[0-9][^)]*\)/, "scaledFont(for: token)", font_code)
+    if (file != "ios/App/App/BearyDynamicType.swift" && (font_code ~ /[Ss]ystemFont\(ofSize:[[:space:]]*[0-9]/ || font_code ~ /UIFont\(name:[^)]*size:[[:space:]]*[0-9]/)) {
         report(file, lineno, "font", "裸字号：走 BearyDynamicType 语义入口（diaryBodyFont/cardTitleFont/secondaryFont/captionFont/…）", raw); return
     }
     # corner：裸圆角；放行 0/1/2/999（见头注）。
@@ -188,12 +209,12 @@ END {
         exit 0
     }
     if (total > 0) {
-        printf "beary-lint 失败：%d 处新增违规（font %d，spacing %d，corner %d，duration %d，day %d，broadcast %d），请改走样式 token：\n", total, count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0, count["broadcast"] + 0
+        printf "beary-lint 失败：%d 处新增违规（font %d，spacing %d，corner %d，duration %d，day %d，broadcast %d，allow %d），请改走样式 token：\n", total, count["font"] + 0, count["spacing"] + 0, count["corner"] + 0, count["duration"] + 0, count["day"] + 0, count["broadcast"] + 0, count["allow"] + 0
         print "说明：只拦新增行，存量不动；字号 token 见 ios/App/App/BearyDynamicType.swift，"
         print "      间距 token 见 ios/App/App/BearyNativeCommon.swift，圆角见 BearyColors.swift，"
         print "      时长 token（BearyMotion）见 ios/App/App/BearyNativeDesign.swift，"
         print "      日界 helper 见 ios/App/App/BearyBeijingDay.swift；规范见 Notion 样式规范 v1 §16。"
-        print "      确属例外时行尾加 // beary-lint: allow。"
+        print "      确属例外时行尾加 // beary-lint: allow <理由>（理由必填）。"
         exit 1
     }
     print "beary-lint 通过：新增行里没有裸字号/裸间距/裸圆角/裸时长/裸日界。"
@@ -205,7 +226,7 @@ if [ "$MODE" = "full" ]; then
     if [ ! -d "$ROOT/ios/App/App" ]; then echo "找不到 $ROOT/ios/App/App" >&2; exit 2; fi
     LIST_FILE="$(mktemp)"
     trap 'rm -f "$AWK_FILE" "$LIST_FILE"' EXIT
-    (cd "$ROOT" && find ios/App/App ios/App/BearyCoreTests -name '*.swift' -print0 2>/dev/null | sort -z > "$LIST_FILE") || exit 2
+    (cd "$ROOT" && find ios/App/App ios/App/BearyWidget ios/App/BearyWatch ios/App/BearyWatchWidget ios/App/BearyShareExtension ios/App/BearyCoreTests -name '*.swift' -print0 2>/dev/null | sort -z > "$LIST_FILE") || exit 2
     if [ ! -s "$LIST_FILE" ]; then echo "beary-lint 存量计量：没有 Swift 文件。" ; exit 0; fi
     (cd "$ROOT" && xargs -0 awk -f "$AWK_FILE" -v MODE=full < "$LIST_FILE")
     if [ -f "$ROOT/tools/check-local-first.py" ]; then
@@ -242,7 +263,7 @@ DIFF_TMP="$(mktemp)"
 ERR_TMP="$(mktemp)"
 trap 'rm -f "$AWK_FILE" "$DIFF_TMP" "$ERR_TMP"' EXIT
 rc=0
-git -C "$ROOT" diff -U0 "$BASE...HEAD" -- 'ios/App/App/*.swift' 'ios/App/BearyCoreTests/*.swift' > "$DIFF_TMP" 2> "$ERR_TMP" || rc=$?
+git -C "$ROOT" diff -U0 "$BASE...HEAD" -- 'ios/App/App/*.swift' 'ios/App/BearyWidget/*.swift' 'ios/App/BearyWatch/*.swift' 'ios/App/BearyWatchWidget/*.swift' 'ios/App/BearyShareExtension/*.swift' 'ios/App/BearyCoreTests/*.swift' > "$DIFF_TMP" 2> "$ERR_TMP" || rc=$?
 if [ "$rc" -gt 1 ]; then
     echo "取 diff 失败（base=$BASE）：$(cat "$ERR_TMP" | head -n 3)" >&2
     exit 2
