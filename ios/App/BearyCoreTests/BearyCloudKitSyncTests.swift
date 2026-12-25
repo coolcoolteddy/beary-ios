@@ -1120,7 +1120,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
         let dir = try makeCheckpointDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         saveCheckpointPair(directory: dir)
-        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
         XCTAssertNil(BearyCloudKitCheckpointStore.load(
             fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
     }
@@ -1133,7 +1133,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         saveCheckpointPair(directory: dir)
         let staleEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
-        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
         XCTAssertGreaterThan(BearyCloudKitCheckpointStore.currentClearEpoch,
                              staleEpoch)
         let mirror = BearyCloudKitCheckpointStore.MirrorEnvelope(
@@ -1157,6 +1157,60 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: dir.appendingPathComponent(
                 "icloud-engine-state.json").path))
+    }
+
+    func testCheckpointClearPartialFailureReportsFalseAndOtherFileStillClears() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let staleEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, remove: { url in
+            if url.lastPathComponent == "icloud-engine-mirror.json" {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try FileManager.default.removeItem(at: url)
+        })
+        XCTAssertFalse(result)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-mirror.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+        XCTAssertGreaterThan(BearyCloudKitCheckpointStore.currentClearEpoch, staleEpoch)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir)) // both absent is verified success
+    }
+
+    func testCheckpointClearSuccessfulRemoveReturnButFileStillExistsIsFailure() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, remove: { url in
+            if url.lastPathComponent == "icloud-engine-state.json" { return } // injected false success
+            try FileManager.default.removeItem(at: url)
+        })
+        XCTAssertFalse(result)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-mirror.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+    }
+
+    func testCheckpointClearUnknownAttributesIsFailureAndNonRegularTargetNotRemoved() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, attributes: { url in
+            if url.lastPathComponent == "icloud-engine-mirror.json" {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            return try FileManager.default.attributesOfItem(atPath: url.path)
+        })
+        XCTAssertFalse(result)
+        let mirror = dir.appendingPathComponent("icloud-engine-mirror.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mirror.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+        try FileManager.default.removeItem(at: mirror)
+        try FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
+        let unexpected = mirror.appendingPathComponent("synthetic-child")
+        try Data([0]).write(to: unexpected)
+        XCTAssertFalse(BearyCloudKitCheckpointStore.clear(directory: dir))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unexpected.path))
     }
 
     // MARK: - Quiet probe (no-change sync bar suppression)
