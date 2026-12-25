@@ -286,9 +286,13 @@ extension BearyDiaryCardCell {
     /// 进详情／灯箱免验（退后台清揭示态后重新糊上）。
     @objc func lockRevealCleared() {
         guard let entry = currentEntry, entry.isFaceLocked else { return }
-        applyLockAppearance(entry: entry)
-        bodyGIFOverlay.setVisible(false)
-        titleGIFOverlay.setVisible(false)
+        // 已揭示的卡可能持有原图和正文。重新走锁态分支，不能只盖回半透层。
+        if cardMode == .feed {
+            configure(with: entry)
+        } else {
+            configure(entry: entry, isExpanded: isExpanded, interactionDisabled: profileDisabled)
+        }
+        refreshGIFOverlays()
     }
 
     var isLockFoamActive: Bool {
@@ -403,8 +407,10 @@ extension BearyDiaryCardCell {
                 guard let slotFrame = frameInFoam(slot) else { continue }
                 let visible = slotFrame.intersection(stripFrame)
                 guard visible.width > 1, visible.height > 1 else { continue }
+                let key = isLockFoamActive && currentImageKeys.indices.contains(slot.tag)
+                    ? currentImageKeys[slot.tag] : nil
                 rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
-                                   cornerRadius: slot.layer.cornerRadius))
+                                   cornerRadius: slot.layer.cornerRadius, photoKey: key))
             }
         }
         // 地址／天气／标签小片：短档一截，绝不一整排。

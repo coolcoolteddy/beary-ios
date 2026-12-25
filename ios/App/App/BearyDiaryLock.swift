@@ -433,11 +433,10 @@ enum BearyDiaryLock {
 
 /// 上锁卡片的泡泡遮罩：去掉深灰长条底与模糊盖法，泡泡直接落在
 /// 页面底色上；上锁态根本不渲染原文原图（cell 侧标题正文不赋文本、
-/// 图片不加载、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
+/// 原图不进视图、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
 /// 文字满行约 38 点，大小错落、透明度分层、词间留空、
 /// 基线微抖；行长按内容字数分档（见 bubbleFraction），地址单独
-/// 短档只给短截；图片区与文字同尺寸同密度（2026-12-23 Li 定），
-/// 半透明彩点散布不描轮廓，严格裁在图片圆角内。
+/// 短档只给短截；图片只显示本地强模糊派生图，本机无图时保留彩点。
 /// 2026-12-17 三方打磨：大小三角分布、透明度大小负相关、词簇预排
 /// 等比落点、基线平滑起伏、图片区更疏更淡、呼吸去缩放。
 /// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
@@ -463,6 +462,7 @@ final class BearyDiaryLockBlurView: UIView {
         var seed: UInt64 = 1
         /// 区域圆角（图片区传图片圆角，泡泡裁在圆角内不溢出）。
         var cornerRadius: CGFloat = 0
+        var photoKey: String?
     }
 
     /// 单个遮罩区域：无底条无模糊，只有泡泡静态图层落页面底色；
@@ -485,6 +485,32 @@ final class BearyDiaryLockBlurView: UIView {
         private var dark: Bool?
         private var drifting = false
         private var driftPhase: TimeInterval = 0
+        private var photoKey: String?
+        private var photoGeneration = 0
+        private let preview = CALayer()
+
+        func setPhotoKey(_ key: String?) {
+            guard key != photoKey else { return }
+            photoKey = key
+            photoGeneration &+= 1
+            let generation = photoGeneration
+            preview.removeFromSuperlayer()
+            preview.contents = nil
+            for layer in dotLayers { layer.isHidden = false }
+            highlightContainer.isHidden = false
+            guard let key else { return }
+            BearyImageLoader.shared.lockedPreview(for: key) { [weak self] image in
+                guard let self, self.photoGeneration == generation else { return }
+                self.stopDrift()
+                for layer in self.dotLayers { layer.isHidden = true }
+                self.highlightContainer.isHidden = true
+                self.preview.contents = image
+                self.preview.contentsGravity = .resizeAspectFill
+                self.preview.opacity = self.dark == true ? 0.52 : 0.58
+                self.preview.frame = self.bounds
+                self.layer.addSublayer(self.preview)
+            }
+        }
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -524,6 +550,7 @@ final class BearyDiaryLockBlurView: UIView {
         /// transform／opacity，静态图不重绘。停时摘动画回终值，
         /// 圆点原地静止不消失。
         func startDrift(phase: TimeInterval) {
+            guard preview.contents == nil else { return }
             driftPhase = phase
             guard !drifting else { return }
             drifting = true
@@ -608,6 +635,7 @@ final class BearyDiaryLockBlurView: UIView {
 
         override func layoutSubviews() {
             super.layoutSubviews()
+            preview.frame = bounds
             for layer in dotLayers + highlightLayers { layer.frame = bounds }
             highlightContainer.frame = bounds
             renderDotsIfNeeded()
@@ -618,6 +646,7 @@ final class BearyDiaryLockBlurView: UIView {
         }
 
         func applyAppearance(dark: Bool) {
+            preview.opacity = dark ? 0.52 : 0.58
             if self.dark != dark {
                 self.dark = dark
                 renderedKey = nil
@@ -925,6 +954,7 @@ final class BearyDiaryLockBlurView: UIView {
         }
         for (index, region) in regionViews.enumerated() {
             if index < cleaned.count {
+                region.setPhotoKey(cleaned[index].photoKey)
                 region.kind = cleaned[index].kind
                 region.fractions = cleaned[index].fractions
                 region.titleFirstRow = cleaned[index].titleFirstRow
@@ -934,6 +964,7 @@ final class BearyDiaryLockBlurView: UIView {
                 region.isHidden = false
                 region.setNeedsLayout()
             } else {
+                region.setPhotoKey(nil)
                 region.isHidden = true
             }
         }
@@ -977,6 +1008,10 @@ final class BearyDiaryLockBlurView: UIView {
     func setLocked(_ locked: Bool, entryId: String?) {
         let sameEntry = lockedEntryId != nil && lockedEntryId == entryId
         let changed = lockedState != nil && lockedState != locked
+        if !sameEntry || !locked {
+            regions = []
+            for region in regionViews { region.setPhotoKey(nil) }
+        }
         if !sameEntry {
             BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         }
@@ -1092,7 +1127,10 @@ final class BearyDiaryLockBlurView: UIView {
     /// 复用复位：停动画、清 mask 与锁态记忆、注销注册表、遮罩藏起，
     /// 下一篇首配直接定终值、不串动画不串篇。
     func resetForReuse() {
-        for region in regionViews { region.stopDrift() }
+        for region in regionViews {
+            region.setPhotoKey(nil)
+            region.stopDrift()
+        }
         blurGeneration += 1
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil

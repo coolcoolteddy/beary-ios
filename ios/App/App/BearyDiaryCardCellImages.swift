@@ -134,6 +134,7 @@ extension BearyDiaryCardCell {
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
         let locked = currentEntry.map { BearyDiaryLock.isLockedUnrevealed(entry: $0) } ?? false
+        if locked { inlineGridView.configure(imageKeys: []) }
         let useGrid = !locked && BearyImageLayout.current == .grid && keys.count > 1
         let useCarousel = !locked && BearyImageLayout.current == .carousel && keys.count > 1
         // 单图跟版式（与时间线／详情同口径）：九宫格／轮播档单图完整显示
@@ -205,7 +206,7 @@ extension BearyDiaryCardCell {
             // 真要下载的旧图在低数据模式／离线才走缩略图，
             // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
-            // 上锁未揭示：原图不加载，槽位留空撑高，泡泡彩点替代。
+            // 锁态槽位留空撑高，仅由遮罩绘制脱敏预览。
             if locked {
                 slot.bearySetImage(url: nil)
                 slot.image = nil
