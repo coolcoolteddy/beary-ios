@@ -2,15 +2,15 @@ import XCTest
 
 final class BearyPlusBenefitsProjectionTests: XCTestCase {
     private let zhCatalog: [String: PlusBenefitLocalCopy] = [
-        "video_size": PlusBenefitLocalCopy(title: "长视频不限", desc: "免费 60 秒", icon: "icon_video"),
-        "image": PlusBenefitLocalCopy(title: "景深封面", desc: "免费默认 1 款", icon: "icon_image"),
-        "pin": PlusBenefitLocalCopy(title: "置顶不限", desc: "免费置顶 3 篇", icon: "icon_pin"),
+        "video_size": PlusBenefitLocalCopy(title: "zh-video-title", desc: "zh-video-desc", icon: "icon_video"),
+        "image": PlusBenefitLocalCopy(title: "zh-image-title", desc: "zh-image-desc", icon: "icon_image"),
+        "pin": PlusBenefitLocalCopy(title: "zh-pin-title", desc: "zh-pin-desc", icon: "icon_pin"),
     ]
 
     private let enCatalog: [String: PlusBenefitLocalCopy] = [
-        "video_size": PlusBenefitLocalCopy(title: "Unlimited long videos", desc: "Free up to 60s", icon: "icon_video"),
-        "image": PlusBenefitLocalCopy(title: "Depth covers", desc: "1 default cover free", icon: "icon_image"),
-        "pin": PlusBenefitLocalCopy(title: "Unlimited pins", desc: "Pin 3 diaries free", icon: "icon_pin"),
+        "video_size": PlusBenefitLocalCopy(title: "en-video-title", desc: "en-video-desc", icon: "icon_video"),
+        "image": PlusBenefitLocalCopy(title: "en-image-title", desc: "en-image-desc", icon: "icon_image"),
+        "pin": PlusBenefitLocalCopy(title: "en-pin-title", desc: "en-pin-desc", icon: "icon_pin"),
     ]
 
     func testServerTitleAndDescDoNotOverrideLocalCopy() {
@@ -23,8 +23,8 @@ final class BearyPlusBenefitsProjectionTests: XCTestCase {
         let layouts = BearyPlusBenefitsProjection.project(server: server)
         let rows = BearyPlusBenefitsProjection.localize(layouts, catalog: zhCatalog)
         XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].copy.title, "长视频不限")
-        XCTAssertEqual(rows[0].copy.desc, "免费 60 秒")
+        XCTAssertEqual(rows[0].copy.title, "zh-video-title")
+        XCTAssertEqual(rows[0].copy.desc, "zh-video-desc")
         XCTAssertNotEqual(rows[0].copy.title, server[0].serverTitle)
         XCTAssertNotEqual(rows[0].copy.desc, server[0].serverDesc)
     }
@@ -45,13 +45,13 @@ final class BearyPlusBenefitsProjectionTests: XCTestCase {
 
     func testLanguageSwitchDoesNotReusePreviousLanguageCopyOrCache() {
         let server = [
-            PlusBenefitServerItem(id: "video_size", order: 1, visible: true, serverTitle: "旧文案", serverDesc: "旧说明"),
+            PlusBenefitServerItem(id: "video_size", order: 1, visible: true, serverTitle: "server-old-title", serverDesc: "server-old-desc"),
         ]
         let layouts = BearyPlusBenefitsProjection.project(server: server)
         let zhRows = BearyPlusBenefitsProjection.localize(layouts, catalog: zhCatalog)
         let enRows = BearyPlusBenefitsProjection.localize(layouts, catalog: enCatalog)
-        XCTAssertEqual(zhRows[0].copy.title, "长视频不限")
-        XCTAssertEqual(enRows[0].copy.title, "Unlimited long videos")
+        XCTAssertEqual(zhRows[0].copy.title, "zh-video-title")
+        XCTAssertEqual(enRows[0].copy.title, "en-video-title")
         XCTAssertNotEqual(zhRows[0].copy.title, enRows[0].copy.title)
 
         XCTAssertNotEqual(
@@ -72,23 +72,23 @@ final class BearyPlusBenefitsProjectionTests: XCTestCase {
 
         let encoded = try! JSONEncoder().encode(PlusBenefitCacheProbe(language: "zh-Hans", items: layouts))
         let json = String(data: encoded, encoding: .utf8) ?? ""
-        XCTAssertFalse(json.contains("长视频不限"))
-        XCTAssertFalse(json.contains("旧文案"))
+        XCTAssertFalse(json.contains("zh-video-title"))
+        XCTAssertFalse(json.contains("server-old-title"))
         XCTAssertFalse(json.contains("title"))
         XCTAssertFalse(json.contains("desc"))
     }
 
     func testUnknownMissingAndExtraItemsDegrade() {
         let server = [
-            PlusBenefitServerItem(id: "video_size", order: 2, visible: true, serverTitle: "服务端标题", serverDesc: "服务端说明"),
-            PlusBenefitServerItem(id: "brand_new_admin_id", order: 1, visible: true, serverTitle: "新权益", serverDesc: "新说明"),
-            PlusBenefitServerItem(id: "lock", order: 3, visible: true, serverTitle: "上锁", serverDesc: "免费"),
+            PlusBenefitServerItem(id: "video_size", order: 2, visible: true, serverTitle: "server-title", serverDesc: "server-desc"),
+            PlusBenefitServerItem(id: "brand_new_admin_id", order: 1, visible: true, serverTitle: "new-title", serverDesc: "new-desc"),
+            PlusBenefitServerItem(id: "lock", order: 3, visible: true, serverTitle: "lock-title", serverDesc: "free"),
         ]
         let layouts = BearyPlusBenefitsProjection.project(server: server)
-        // 未知 id 与永久免费 id 丢掉；服务端缺的 image／pin 不补回。
+        // Unknown ids and free-forever ids are dropped; missing image/pin are not filled back in.
         XCTAssertEqual(layouts.map(\.id), ["video_size"])
         let rows = BearyPlusBenefitsProjection.localize(layouts, catalog: zhCatalog)
-        XCTAssertEqual(rows.map(\.copy.title), ["长视频不限"])
+        XCTAssertEqual(rows.map(\.copy.title), ["zh-video-title"])
     }
 }
 
