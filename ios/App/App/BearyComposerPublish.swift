@@ -149,11 +149,16 @@ extension BearyComposerViewController {
         // 第三轮审计第 5 项：恢复读盘认打开时绑定的原账号，不随重登改读新号桶。
         let accountId = editCheckpointAccountId()
         let baselineVersion = editorEditVersion
+        let metadataScope = currentMetadataScope()
         BearyDraftStore.ioQueue.async { [weak self] in
             let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId)
             let checkpointError = BearyDraftStore.lastEditCheckpointError
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
+                let current = self.currentMetadataScope()
+                guard self.isEditMode, self.editingEntry?.id == entryId,
+                      current.owner == metadataScope.owner, current.document == metadataScope.document,
+                      self.acceptsMetadata(current) else { return }
                 guard let checkpoint = checkpoint else {
                     // 审计三轮 03：检查点已损坏——原始文件与备份都保留，告诉用户，
                     // 只有明确放弃才清掉，不自动删、不静默丢。
@@ -178,6 +183,7 @@ extension BearyComposerViewController {
                 }
                 self.editCheckpointPromptRetries = 0
                 self.pendingEditCheckpoint = checkpoint
+                self.pendingEditCheckpointMetadataScope = metadataScope
                 self.maybePresentEditCheckpointPrompt()
             }
         }
@@ -221,7 +227,16 @@ extension BearyComposerViewController {
     /// 弹恢复提示（viewDidAppear 后；存量引用提示在上时等 1 秒重试、最多 3 次，
     /// 仍被挡时放弃本次提示、检查点留盘，下次进编辑器再问）。
     func maybePresentEditCheckpointPrompt() {
-        guard isEditMode, !editCheckpointPromptShown, let checkpoint = pendingEditCheckpoint else { return }
+        guard isEditMode, !editCheckpointPromptShown, let checkpoint = pendingEditCheckpoint,
+              let metadataScope = pendingEditCheckpointMetadataScope else { return }
+        let current = currentMetadataScope()
+        guard current.owner == metadataScope.owner, current.document == metadataScope.document,
+              editingEntry?.id == checkpoint.entryId, checkpoint.accountId == editCheckpointAccountId(),
+              acceptsMetadata(current) else {
+            pendingEditCheckpoint = nil
+            pendingEditCheckpointMetadataScope = nil
+            return
+        }
         guard composerDidAppear else { return }
         guard presentedViewController == nil else {
             guard editCheckpointPromptRetries < 3 else { return }
@@ -234,18 +249,25 @@ extension BearyComposerViewController {
         }
         editCheckpointPromptShown = true
         pendingEditCheckpoint = nil
+        pendingEditCheckpointMetadataScope = nil
         let message = NSLocalizedString("composer.edit_checkpoint.restore_message", comment: "")
         // 底部弹窗口径（#932）：新弹窗一律走通用确认底 sheet，不再新写居中 Alert。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.action", comment: ""), style: .default, handler: { [weak self] in
                 guard let self = self else { return }
+                let current = self.currentMetadataScope()
+                guard current.owner == metadataScope.owner, current.document == metadataScope.document,
+                      self.acceptsMetadata(current) else { return }
                 self.applyEditCheckpoint(checkpoint)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
                 guard let self = self else { return }
-                if let entryId = self.editingEntry?.id, !entryId.isEmpty {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: self.editCheckpointAccountId())
-                }
+                let current = self.currentMetadataScope()
+                guard current.owner == metadataScope.owner, current.document == metadataScope.document,
+                      self.editingEntry?.id == checkpoint.entryId,
+                      checkpoint.accountId == self.editCheckpointAccountId(),
+                      self.acceptsMetadata(current) else { return }
+                BearyDraftStore.clearEditCheckpointAsync(entryId: checkpoint.entryId, forAccount: checkpoint.accountId)
             }),
         ])
     }
@@ -286,6 +308,10 @@ extension BearyComposerViewController {
     /// 编辑永久可改，不再按期限冻结；检查点本身不清——仍是未提交的修改，
     /// 再崩溃仍可恢复；提交成功（performUpdate）或取消时才清。
     func applyEditCheckpoint(_ checkpoint: BearyDraftStore.BearyEditCheckpoint) {
+        guard isEditMode, editingEntry?.id == checkpoint.entryId,
+              checkpoint.accountId == editCheckpointAccountId(),
+              acceptsMetadata(currentMetadataScope()) else { return }
+        resetMetadataForDocumentReplacement()
         setBodyAttributedText(checkpoint.content)
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
@@ -340,8 +366,7 @@ extension BearyComposerViewController {
         refreshImageStripVisibility()
         updateTextViewHeight()
         updatePublishState()
-        // 检查点无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
-        autoFillWeatherIfNeeded()
+        // A restored checkpoint keeps its recorded metadata, including explicitly absent values.
     }
 
     /// 检查点引用换篇恢复：先查本机桶（媒体迁移片4／补审

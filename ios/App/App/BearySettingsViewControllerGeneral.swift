@@ -152,9 +152,9 @@ extension BearySettingsViewController {
         BearyImageLayout.setCurrent(.row)
         BearyFestivalFallSettings.setEnabled(true)
         festivalFallToggle?.setOn(true, animated: false)
-        BearyLocalNotifications.shared.setEnabled(true, for: .dailyReminder)
-        BearyLocalNotifications.shared.setEnabled(false, for: .pastDay)
-        BearyLocalNotifications.shared.setEnabled(true, for: .trashExpiry)
+        for kind in BearyLocalNotifications.Kind.allCases {
+            BearyLocalNotifications.shared.setEnabled(kind.defaultEnabled, for: kind)
+        }
         BearySoundPlayer.setEnabled(true)
         soundToggle?.setOn(true, animated: false)
         BearyHaptics.setEnabled(true)

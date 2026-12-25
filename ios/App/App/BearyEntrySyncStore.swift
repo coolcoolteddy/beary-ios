@@ -308,16 +308,61 @@ enum BearyEntrySyncStore {
     /// (size, mtime) 为指纹：指纹未变直接回上次解码结果（值类型 COW），
     /// 任一文件被写（原子写必换 mtime/size）即失效重读，不钉旧数据。
     /// nil（缺失/损坏）同样缓存：损坏日不反复解码隔离，文件一变即重试。
-    private struct DayCacheEntry {
-        var fingerprint: String
-        var entries: [Entry]?
+    struct DayCacheKey: Hashable {
+        let primaryDirectory: String?
+        let backupDirectory: String?
+        let dayKey: String
     }
-    private static var dayCache: [String: DayCacheEntry] = [:]
+
+    struct DayCacheEntry {
+        let fingerprint: String
+        let entries: [Entry]?
+        fileprivate var lastAccess: UInt64
+    }
+
+    /// Called only under dayCacheLock in production; no I/O or other locks.
+    /// Hits and replacement are constant-work dictionary accesses. A full
+    /// insertion evicts one least-recently-used entry with a bounded scan.
+    struct DayReadCache {
+        private var records: [DayCacheKey: DayCacheEntry] = [:]
+        private var clock: UInt64 = 0
+        let capacity: Int
+
+        init(capacity: Int = 512) {
+            precondition(capacity > 0)
+            self.capacity = capacity
+        }
+
+        var count: Int { records.count }
+
+        mutating func lookup(_ key: DayCacheKey, fingerprint: String) -> DayCacheEntry? {
+            guard var record = records[key], record.fingerprint == fingerprint else { return nil }
+            clock &+= 1
+            record.lastAccess = clock
+            records[key] = record
+            return record
+        }
+
+        mutating func store(_ key: DayCacheKey, fingerprint: String, entries: [Entry]?) {
+            if records[key] == nil, records.count >= capacity,
+               let oldest = records.min(by: { $0.value.lastAccess < $1.value.lastAccess })?.key {
+                records.removeValue(forKey: oldest)
+            }
+            clock &+= 1
+            records[key] = DayCacheEntry(fingerprint: fingerprint, entries: entries, lastAccess: clock)
+        }
+    }
+    private static var dayCache = DayReadCache()
     private static let dayCacheLock = NSLock()
 
     /// Same file metadata check as loadDay. A freshly read UI snapshot may
     /// only skip another full loadDay if this fingerprint is still current.
     static func dayFileFingerprint(accountId: Int, dayKey: String) -> String {
+        dayFileFingerprint(primary: accountDir(accountId: accountId),
+                           backup: backupDir(accountId: accountId), dayKey: dayKey)
+    }
+
+    private static func dayFileFingerprint(primary: URL?, backup: URL?, dayKey: String) -> String {
         func part(_ directory: URL?) -> String {
             guard let directory else { return "-" }
             let url = directory.appendingPathComponent("\(dayKey).json")
@@ -327,7 +372,7 @@ enum BearyEntrySyncStore {
             let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? -1
             return "\(size)@\(mtime)"
         }
-        return part(accountDir(accountId: accountId)) + "|" + part(backupDir(accountId: accountId))
+        return part(primary) + "|" + part(backup)
     }
 
     static func loadDay(accountId: Int, dayKey: String) -> [Entry]? {
@@ -360,22 +405,28 @@ enum BearyEntrySyncStore {
                 return entry
             }
         }
-        let fingerprint = dayFileFingerprint(accountId: accountId, dayKey: dayKey)
+        // Cache the physical source, not the logical account: the current diary
+        // policy deliberately shares the -1 bucket. Fingerprint and read must
+        // use the same captured pair of directories.
+        let primary = accountDir(accountId: accountId)
+        let backup = backupDir(accountId: accountId)
+        let cacheKey = DayCacheKey(primaryDirectory: primary?.path,
+                                   backupDirectory: backup?.path, dayKey: dayKey)
+        let fingerprint = dayFileFingerprint(primary: primary, backup: backup, dayKey: dayKey)
         dayCacheLock.lock()
-        if let cached = dayCache[dayKey], cached.fingerprint == fingerprint {
+        if let cached = dayCache.lookup(cacheKey, fingerprint: fingerprint) {
             dayCacheLock.unlock()
             return cached.entries
         }
         dayCacheLock.unlock()
         let result: [Entry]?
-        if let live = loadDayFile(dayKey: dayKey, directory: accountDir(accountId: accountId)) {
+        if let live = loadDayFile(dayKey: dayKey, directory: primary) {
             result = deduped(live)
         } else {
-            result = deduped(loadDayFile(dayKey: dayKey, directory: backupDir(accountId: accountId)))
+            result = deduped(loadDayFile(dayKey: dayKey, directory: backup))
         }
         dayCacheLock.lock()
-        if dayCache.count > 512 { dayCache.removeAll() }
-        dayCache[dayKey] = DayCacheEntry(fingerprint: fingerprint, entries: result)
+        dayCache.store(cacheKey, fingerprint: fingerprint, entries: result)
         dayCacheLock.unlock()
         return result
     }
