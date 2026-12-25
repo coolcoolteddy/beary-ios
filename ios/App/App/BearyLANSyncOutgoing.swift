@@ -176,7 +176,7 @@ extension BearyLANSync {
         currentPeer = peer
         lock.unlock()
         stopBrowser()
-        metrics.noteSessionStarted(
+        connection.noteAdoptedSession(
             direction: "outgoing", peerID: peerDeviceId, peerName: peerDeviceName,
             interfaceDescription: peer.interfaceDescription
         )
@@ -201,9 +201,8 @@ extension BearyLANSync {
         currentPeer = nil
         attemptedEndpoints.removeAll()
         lock.unlock()
-        connection?.close()
+        connection?.close(metricsReason: reason)
         if peer != nil {
-            metrics.noteSessionEnded(reason: reason)
             onAvailabilityChanged?(false)
             onPeerDisconnected?(reason)
         }
