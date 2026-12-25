@@ -430,14 +430,14 @@ extension BearyDetailViewController {
         // 占位卡点按走 onQuoteTapped → gotoEntry，仍有 Face ID 门，不漏内容。
         if BearyDiaryLock.isEntryLocked(id: quoteId) {
             BearyQuoteExpandState.forget(key: detailExpandKey)
-            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            quoteView.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
             quoteView.isHidden = false
             return
         }
         // 引用判定走 BearyQuoteGate 共享判定表（卡片／时间线同一份顺序）。
         let showPlaceholderForQuote = {
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: false, visibility: quote.visibility)
-            self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            self.quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             self.quoteView.isHidden = false
         }
         switch BearyQuoteGate.quoteVisibility(quote: quote) {
@@ -450,7 +450,7 @@ extension BearyDetailViewController {
             // A2：锁定／未公开占位为终态，忘掉该键的展开态。
             BearyQuoteExpandState.forget(key: detailExpandKey)
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt, sourceTimeZone: quote.diaryTimeZone)
+            quoteView.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteView.isHidden = false
         case .full:
             quoteView.configure(

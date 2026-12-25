@@ -1926,7 +1926,7 @@ final class BearyTimelineCell: UITableViewCell {
             return
         }
         if let quoteId = entry.quoteId, BearyDiaryLock.isEntryLocked(id: quoteId) {
-            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock", sourceDateMs: entry.quote?.createdAt)
+            quoteCard.showGone(message: NSLocalizedString("diary.locked.quote_placeholder", comment: ""), iconName: "icon_lock")
             quoteCard.isHidden = false
             return
         }
@@ -1963,7 +1963,7 @@ final class BearyTimelineCell: UITableViewCell {
             quoteCard.isHidden = false
         case .lockedPlaceholder(let locked):
             let placeholder = BearyQuoteGate.placeholderTextForQuote(publishedAt: quote.publishedAt, locked: locked, visibility: quote.visibility)
-            quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail, sourceHandle: quote.authorHandle, sourceDateMs: quote.createdAt)
+            quoteCard.showGone(message: placeholder.main, iconName: "icon_lock", detail: placeholder.detail)
             quoteCard.isHidden = false
         case .full:
             // 正常态：缩略图门控与旧自绘卡 F2 一致——仅当前有效公开引用或 viewer
