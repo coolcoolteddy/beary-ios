@@ -24,6 +24,15 @@ final class BearyBookSyncTests: XCTestCase {
     private func purgeBooksFile() {
         guard let url = BearyDiaryBookStore.fileURL(accountId: testAccountId) else { return }
         try? FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: BearyAuxStoreGuard.lastGoodURL(for: url))
+        let directory = url.deletingLastPathComponent()
+        let prefix = url.lastPathComponent
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            for name in names where name.hasPrefix(prefix + ".corrupt-") ||
+                name.hasPrefix(prefix + ".lastgood.corrupt-") {
+                try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            }
+        }
     }
 
     private func purgeSyncStateFile() {
@@ -328,6 +337,58 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertEqual(merged.assignments.first?.deleted, 1)
         XCTAssertEqual(merged.coverDataByHash[hash], cover)
     }
+
+    func testAbsentDefaultTombstonesPersistBeforeSeedingAndKeepNewerLive() throws {
+        let defaults = [BearyDiaryBookStore.defaultLifeBookId, BearyDiaryBookStore.defaultWorkBookId]
+        for id in defaults {
+            XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: .init()))
+            let local = try XCTUnwrap(BearyDiaryBookStore.loadStateStrict(accountId: testAccountId))
+            XCTAssertFalse(local.defaultsSeeded)
+            let outcome = BearyBookSync.merge(books: BearyBookSync.deletionSet([id: 200]).books,
+                                               assignments: [], localState: local)
+            XCTAssertEqual(outcome.deletedBookIds, [id])
+            XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: outcome.bookUpserts,
+                deletedBookIds: outcome.deletedBookIds, assignmentChanges: outcome.assignmentChanges,
+                forAccount: testAccountId))
+            let persisted = try XCTUnwrap(BearyDiaryBookStore.loadStateStrict(accountId: testAccountId))
+            XCTAssertTrue(persisted.defaultsSeeded)
+            XCTAssertTrue(persisted.books.isEmpty)
+            XCTAssertTrue(BearyDiaryBookStore.ensureDefaultBooksSeeded(accountId: testAccountId,
+                                                                       lifeName: "Life", workName: "Work"))
+            XCTAssertTrue(BearyDiaryBookStore.loadBooks(accountId: testAccountId).isEmpty)
+
+            let newer = makeBook(id: id, name: "Life", createdAt: 1, updatedAt: 2)
+            let newerOutcome = BearyBookSync.merge(books: BearyBookSync.deletionSet([id: 200]).books,
+                assignments: [], localState: .init(books: [newer], assignments: [:], assignmentUpdatedAt: [:]))
+            XCTAssertTrue(newerOutcome.deletedBookIds.isEmpty)
+            XCTAssertEqual(newerOutcome.forcePushBookIds, [id])
+        }
+    }
+
+    func testAbsentInvalidDefaultTombstoneDoesNotSetSeedMarker() {
+        let local = BearyDiaryBookStore.State()
+        let outcome = BearyBookSync.merge(
+            books: [makeBookRecord(id: BearyDiaryBookStore.defaultLifeBookId, name: "",
+                                   updatedAt: 200, deleted: 2)],
+            assignments: [], localState: local)
+        XCTAssertTrue(outcome.deletedBookIds.isEmpty)
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+        XCTAssertTrue(outcome.bookUpserts.isEmpty)
+    }
+
+    func testAbsentOrdinaryTombstoneDoesNotSetSeedMarker() throws {
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: .init()))
+        let local = try XCTUnwrap(BearyDiaryBookStore.loadStateStrict(accountId: testAccountId))
+        let outcome = BearyBookSync.merge(books: BearyBookSync.deletionSet(["ordinary-book": 200]).books,
+                                           assignments: [], localState: local)
+        XCTAssertTrue(outcome.deletedBookIds.isEmpty)
+        XCTAssertTrue(outcome.forcePushBookIds.isEmpty)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: outcome.bookUpserts,
+            deletedBookIds: outcome.deletedBookIds, assignmentChanges: outcome.assignmentChanges,
+            forAccount: testAccountId))
+        XCTAssertFalse(try XCTUnwrap(BearyDiaryBookStore.loadStateStrict(accountId: testAccountId)).defaultsSeeded)
+    }
+
 }
 
 final class BearyBookDeletionReceiptTests: XCTestCase {

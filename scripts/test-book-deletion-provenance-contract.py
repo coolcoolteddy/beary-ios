@@ -39,6 +39,27 @@ class BookDeletionProvenance(unittest.TestCase):
         self.assertIn("retainedDeletes: [String: Int64]? = nil", BOOK)
         self.assertIn("mergeDeletionStamps(current.allDeletes, state.allDeletes)", BOOK)
 
+    def test_absent_default_tombstone_reaches_existing_seed_marker(self):
+        # Source contract + synthetic absent-versus-present version model.
+        merge = BOOK.split("static func merge(", 1)[1].split("static func mergedSet(", 1)[0]
+        deleted = merge.split("if record.deleted != 0 {", 1)[1].split("continue", 1)[0]
+        self.assertIn("else if record.deleted == 1", deleted)
+        self.assertIn("record.bookId == BearyDiaryBookStore.defaultLifeBookId", deleted)
+        self.assertIn("record.bookId == BearyDiaryBookStore.defaultWorkBookId", deleted)
+        self.assertEqual(deleted.count("outcome.deletedBookIds.append(record.bookId)"), 2)
+        store = (ROOT / "BearyDiaryBookStore.swift").read_text()
+        self.assertIn("deletedBookIds.contains(where: { defaultIds.contains($0) })", store)
+        self.assertIn("state.defaultsSeeded = true", store)
+        self.assertIn("guard state.defaultsSeeded == false else { return true }", store)
+        def deletion_outcome(book_id, tombstone, local_version):
+            if local_version is not None:
+                return "push" if local_version > tombstone else "delete"
+            return "delete" if book_id in {"default-book-life", "default-book-work"} else "ignore"
+        self.assertEqual(deletion_outcome("default-book-life", 200, None), "delete")
+        self.assertEqual(deletion_outcome("default-book-work", 200, None), "delete")
+        self.assertEqual(deletion_outcome("default-book-work", 200, 201), "push")
+        self.assertEqual(deletion_outcome("unknown", 200, None), "ignore")
+
     def test_missing_old_duplicate_or_live_ack_never_settles(self):
         pending = {"b": 100}
         sent = {"b": 100}

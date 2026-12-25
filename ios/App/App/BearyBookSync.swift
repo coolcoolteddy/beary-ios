@@ -346,6 +346,13 @@ final class BearyBookSync {
                     } else {
                         outcome.deletedBookIds.append(record.bookId)
                     }
+                } else if record.deleted == 1,
+                          (record.bookId == BearyDiaryBookStore.defaultLifeBookId ||
+                           record.bookId == BearyDiaryBookStore.defaultWorkBookId) {
+                    // A valid default-book tombstone must reach the store even
+                    // when the book was never seeded on this device. The store uses
+                    // this existing deletion outcome to persist defaultsSeeded.
+                    outcome.deletedBookIds.append(record.bookId)
                 }
                 continue
             }
