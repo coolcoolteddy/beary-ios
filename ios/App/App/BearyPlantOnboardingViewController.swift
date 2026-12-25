@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 // ===== 首次引导 · 第一页（2026-12-24 Li 定版） =====
 // 欢迎/称呼选填 → 写第一篇（原生六工具）→ 本机与可选同步/导入 → 第一篇回执。
 // 只有实际保存成功才展示回执；跳过/导入也先保留已写内容。
-// 植物 V2 仅用于首次从欢迎进入写作；其他来回用短原生连续过渡。
+// 植物 V2 用于每一屏翻页；素材尚未就绪时才走短原生连续过渡。
 // 全新安装同步初值由 BearyImportOnboarding 决定，此处只展示实际开关，
 // 不修改初始策略或用户既有设置。
 
@@ -2281,7 +2281,9 @@ extension BearyPlantOnboardingViewController {
             fadeToPage(index, generation: generation)
             return
         }
-        guard gardenReady, page == Stage.welcome.rawValue, index == Stage.write.rawValue else {
+        // Artwork is prepared once. Every later page change reuses the same
+        // canopy grow/cover/recede; slide is only the warmup fallback.
+        guard gardenReady else {
             slideToPage(index, generation: generation)
             return
         }
@@ -2483,7 +2485,7 @@ extension BearyPlantOnboardingViewController {
 
 }
 
-/// 植物装饰色板与精灵：只供首次 canopy 转场，
+/// 植物装饰色板与精灵：只供 canopy 转场，
 /// 静态模块一律走 BearyColors/BearyDynamicType 现行 token。
 enum BearyPlantPalette {
     static func hex(_ value: UInt32) -> UIColor {
