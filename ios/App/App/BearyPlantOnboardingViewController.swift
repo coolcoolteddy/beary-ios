@@ -1,34 +1,18 @@
 import UIKit
+import ImageIO
 import PhotosUI
 import UniformTypeIdentifiers
 
-// ===== 植物生长首次引导（2026-12-22 按空间预览逐帧重做）=====
-// 四页写完第一篇 + 完成页：今天先写一句 → 写完再补齐（日期/天气/
-// 地点/照片/语音/标签，权限只在点对应行时申请）→ 先存在这台手机上
-// （同步默认关、导入旧日记）→ 这篇已在时间线 + Plus 双钮 → 完成页。
-// 转场/页脚藤/角落藤照空间预览；静态模块按 App 内现行风格
-// （2026-12-22 Li 定版）：bg 底、surface1 分组卡圆角 single、
-// largeTitleFont 大标题、heroInk/primaryPill(.orange) 主钮、
-// 编辑器 meta pill 选中态、BearySwitchStyle 开关、Plus 嵌块、
-// 编辑器附件/语音行、回顾热力色阶、BearyTopBar 返回玻璃圆。
-// 转场 canopy 按空间「Beary 植物生长引导预览」源码 1:1 移植
-// （2026-12-23 Li 定）：400×800 slice 铺满，1 主藤环 + 14 支藤
-// + 110 叶 + 14 花 + 整页不透明绿幕，种子 20261222 同生成顺序；
-// 生长约 0.97s、停留 0.11s 换页、退去约 0.8s，总约 1.88s；
-// 减动效 140ms 淡出 + 200ms 淡入。动效 skill：rossark-motion
-// （种子错峰/变换只动 transform+opacity）、choreograph（重叠
-// 编排不排队）、animate（弹簧曲线原值）。
-// 数据：第二页继续时真存第一篇到本地日记（-1 单桶、localOrigin，
-// 与游客本地发布同口径）；跳过先存再走、不写不存空篇；草稿落
-// UserDefaults，杀进程重进恢复。游客零外联：本页不发任何网络
-// 请求，天气只手动选，地点/照片/语音/导入/Plus 都是点行才进
-// 现有入口。首开触发与只一次判定在 BearyImportOnboarding。
-// 部署目标 iOS 16.0、Swift 5.0——只用闭包回调，不用 async/await、
-// 不用 if-let 简写。
+// ===== 首次引导 · 第一页（2026-12-24 Li 定版） =====
+// 欢迎/称呼选填 → 写第一篇（原生六工具）→ 本机与可选同步/导入 → 第一篇回执。
+// 只有实际保存成功才展示回执；跳过/导入也先保留已写内容。
+// 植物 V2 仅用于首次从欢迎进入写作；其他来回用短原生连续过渡。
+// 全新安装同步初值由 BearyImportOnboarding 决定，此处只展示实际开关，
+// 不修改初始策略或用户既有设置。
 
 /// 引导草稿（杀进程恢复用）：正文与补齐项的引用，照片只存内容
 /// 哈希 key、语音只存 voiceId，字节都在各自的本地库里。
-private struct BearyPlantOnboardingDraft: Codable {
+private struct BearyPlantOnboardingDraft: Codable, Equatable {
     var entryId: String
     var text: String
     var dateMs: Int
@@ -48,6 +32,10 @@ private struct BearyPlantOnboardingDraft: Codable {
     var voiceDuration: Int?
     var savedEntryId: String?
     var displayName: String?
+    // Optional for backwards decoding of the five-page draft. Persist only
+    // the stable new step; prior snapshots without it safely resume writing.
+    var step: Int?
+    var savedUpdatedAt: Int?
 }
 
 final class BearyPlantOnboardingViewController: UIViewController,
@@ -57,7 +45,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
                            shouldReceive touch: UITouch) -> Bool {
         var touched: UIView? = touch.view
         while let current = touched {
-            if current is UIControl || current is UITextView { return false }
+            if current is UIControl || current is UITextView || current === voicePlayer { return false }
             touched = current.superview
         }
         return true
@@ -67,8 +55,17 @@ final class BearyPlantOnboardingViewController: UIViewController,
 
     // MARK: - 状态
 
-    private var page = 0
+    private enum Stage: Int, CaseIterable { case welcome, write, storage, done }
+    private var page = Stage.welcome.rawValue
+    private var restoredStep = Stage.welcome.rawValue
     private var transitioning = false
+    private var isSaving = false
+    private var isPickingPhoto = false
+    private var isFinishing = false
+    private var operationInProgress: Bool { transitioning || isSaving || isPickingPhoto || isFinishing || pendingAfterRecording != nil }
+    private var savedReceipt: Entry?
+    private var lastCommittedDraft: BearyPlantOnboardingDraft?
+    private var savedUpdatedAt: Int?
     private var entryId = UUID().uuidString
     private var selectedDate = Date()
     private var weatherKey: String?
@@ -82,12 +79,27 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private var savedEntryId: String?
     private var recorder: BearyVoiceRecorder?
     private var isRecording = false
+    private var voiceStopping = false
+    private var voiceGeneration = 0
+    private var lastVoiceSecond = -1
     /// 录音中点了继续/跳过：先停录成稿，再执行待办动作，不丢录音。
     private var pendingAfterRecording: (() -> Void)?
     private var restoredTextStorage = ""
 
     private static let draftKey = "beary.plantOnboarding.draft"
-    private static let pageCount = 5
+    // Snapshot runners use a unique synthetic draft namespace; never touch a
+    // person's existing onboarding draft, even if a test aborts.
+    private var draftStorageKey: String {
+        #if DEBUG && targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if let index = args.firstIndex(of: "-BearyPlantFixture"),
+           index + 1 < args.count, let id = UUID(uuidString: args[index + 1]) {
+            return Self.draftKey + ".fixture." + id.uuidString
+        }
+        #endif
+        return Self.draftKey
+    }
+    private static let pageCount = Stage.allCases.count
 
     // MARK: - 视图
 
@@ -96,15 +108,25 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let contentContainer = UIView()
     private var pageViews: [UIView] = []
     private var pageTitleLabels: [UILabel] = []
-    private let primaryButton = BearyButton(style: .heroInk)
-    private let vineProgress = BearyPlantVineProgressView()
+    private let primaryButton = BearyButton(style: .primaryPill(.orange))
+    private let stepProgress = UIStackView()
+    private var stepDots: [UIView] = []
+    private var dotWidthConstraints: [NSLayoutConstraint] = []
+    private let storageStatusLabel = UILabel()
+    private let storedNoteLabel = UILabel()
+    private let mediaNoteLabel = UILabel()
+    private let photoPreview = UIImageView()
+    private var thumbnailKey: String?
+    private let voicePlayer = BearyVoicePlayerView()
+    private let voiceHolder = UIView()
+    private let voiceRemoveButton = BearyHit44Button(type: .custom)
+    private let voiceStatusLabel = UILabel()
+    private let receiptCard = UIView()
+    private let receiptDetailLabel = UILabel()
     private var footerBottomConstraint: NSLayoutConstraint?
 
-    // 五页熊（poses-1to1 SVG 原样转 PDF 矢量资产，禁止重描）
-    private var bearViews: [UIImageView] = []
+    // Original mascot PDF is embedded in the scroll stack; never overlaid on text.
     private let nameField = UITextField()
-    private var writeTitleLabel: UILabel?
-    private var storeTitleLabel: UILabel?
     private var doneTitleLabel: UILabel?
     private var doneSummaryLabel: UILabel?
     private var displayName: String {
@@ -118,7 +140,6 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let placeholderLabel = UILabel()
 
     // 第二页
-    private let previewLabel = UILabel()
     private let dateChip = BearyHit44Button(type: .custom)
     private let weatherChip = BearyHit44Button(type: .custom)
     private let locationChip = BearyHit44Button(type: .custom)
@@ -131,41 +152,27 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private let lanSwitch = UISwitch()
 
     // 第四页
-    private let timelineTitleLabel = UILabel()
-    private let timelineSubtitleLabel = UILabel()
-    private let timelineMetaLabel = UILabel()
-    private let timelineBodyLabel = UILabel()
 
     // 静止态装饰与转场层（空间同款：角落藤常驻、canopy 盖全屏）
-    private let cornerVineBottom = BearyPlantCornerVineView(seed: 700)
-    private let cornerVineTop = BearyPlantCornerVineView(seed: 831)
-    private let sproutView = BearyPlantSproutView()
     private var riseGroups: [[UIView]] = []
-    private var starterChips: [UIButton] = []
-    private var selectedStarter: UIButton?
-    private let photoTagLabel = UILabel()
-    private let photoIconView = UIImageView()
-    private let voiceWaveView = BearyPlantWaveView()
-    private let voiceTimeLabel = UILabel()
-    private let voiceSubLabel = UILabel()
-    private let syncNoteLabel = UILabel()
     private var importOptionsStack: UIStackView?
     private var importChevron: UIImageView?
     private var importExpanded = false
-    private var plusCardButton: BearyHit44Button?
-    private var plusCheckLabel: UILabel?
-    private var plusSelected = false
     private let doneMetaLabel = UILabel()
     private let doneBodyLabel = UILabel()
-    private let doneDateLabel = UILabel()
     private let gardenLayer = CALayer()
+    private let canopyLayer = CALayer()
     private let washLayer = CALayer()
     private var stemLayers: [(layer: CAShapeLayer, order: Double)] = []
     private var leafLayers: [(layer: CALayer, edge: Double,
                               jitter: Double, rotation: Double)] = []
     private var flowerLayers: [(layer: CALayer, edge: Double,
                                 jitter: Double)] = []
-        private var gardenBounds: CGRect = .zero
+    private var gardenBounds: CGRect = .zero
+    private var gardenReady = false
+    private var gardenPreparing = false
+    private var transitionGeneration = 0
+    private var debugFreezeProgress: Double?
 
     init(host: UIViewController) {
         self.host = host
@@ -187,32 +194,51 @@ final class BearyPlantOnboardingViewController: UIViewController,
         view.backgroundColor = BearyColors.bg
         restoreDraft()
         buildTopBar()
+        buildStepProgress()
         buildPages()
-        buildBears()
         buildFooter()
-        buildCornerVines()
         buildGarden()
         installSwipe()
         refreshAllContent()
-        showPage(0, animated: false)
+        showPage(restoredStep, animated: false)
         NotificationCenter.default.addObserver(
             self, selector: #selector(keyboardWillChangeFrame(_:)),
             name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gardenReduceMotionChanged(_:)),
+            name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(gardenDidEnterBackground(_:)),
+            name: UIApplication.didEnterBackgroundNotification, object: nil)
+    }
+
+    @objc private func gardenDidEnterBackground(_ notification: Notification) {
+        if transitioning { cancelGardenTransition() }
+    }
+
+    @objc private func gardenReduceMotionChanged(_ notification: Notification) {
+        if transitioning { cancelGardenTransition() }
+        if BearyMotion.animated(true) { prepareGardenIfNeeded() }
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if !transitioning, gardenBounds != view.bounds {
-            rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
+        layoutGarden()
+        stepProgress.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        if page < pageTitleLabels.count {
+            pageTitleLabels[page].accessibilityValue = stepProgress.isHidden ? stepProgress.accessibilityLabel : nil
         }
+        if !BearyMotion.animated(true) { return }
+        prepareGardenIfNeeded()
         #if DEBUG
         // Screenshot freeze: -BearyPlantCanopyFreeze <0-1> pins the
         // canopy at one progress value so peak frames are captured
-        // deterministically instead of racing the 1.88s transition.
+        // deterministically instead of racing the 1.51s transition.
         let args = ProcessInfo.processInfo.arguments
         if let idx = args.firstIndex(of: "-BearyPlantCanopyFreeze"),
            idx + 1 < args.count, let progress = Double(args[idx + 1]),
-           view.bounds.width > 0 {
+           view.bounds.width > 0, debugFreezeProgress != progress {
+            debugFreezeProgress = progress
             renderVineFrame(progress: progress)
         }
         #endif
@@ -221,24 +247,30 @@ final class BearyPlantOnboardingViewController: UIViewController,
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            gardenBounds = .zero
+            // The canopy uses fixed, non-dynamic botanical colors; geometry and
+            // textures survive a light/dark change. Only the page UI adapts.
             view.setNeedsLayout()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        voicePlayer.stopPlayback()
         // 转场中被收走（锁屏/程序 dismiss）：落稳当前页，不留半遮屏。
-        if transitioning {
-            gardenLayer.sublayers?.forEach { $0.removeAllAnimations() }
-            gardenLayer.removeAllAnimations()
-            gardenLayer.opacity = 0
-            transitioning = false
-        }
+        if transitioning { cancelGardenTransition() }
         if isRecording {
-            // 停录成稿不取消：onFinish 落 voiceId、存草稿并执行
-            // pendingAfterRecording（继续/跳过待办），不丢已录的。
-            recorder?.stop()
+            // An active recording is stopped into a draft, never discarded.
+            // A still-pending permission request has produced no bytes.
+            if recorder?.isRecording == true {
+                voiceStopping = true
+                recorder?.stop()
+            } else if !voiceStopping {
+                voiceGeneration += 1
+                recorder?.cancel()
+                recorder = nil
+                isRecording = false
+                refreshVoiceButton()
+            }
         }
     }
 
@@ -280,16 +312,46 @@ final class BearyPlantOnboardingViewController: UIViewController,
         ])
     }
 
+
+    private func buildStepProgress() {
+        stepProgress.translatesAutoresizingMaskIntoConstraints = false
+        stepProgress.axis = .horizontal
+        stepProgress.alignment = .center
+        stepProgress.spacing = 7 // beary-lint: allow (approved small progression dots)
+        stepProgress.isAccessibilityElement = true
+        for _ in Stage.allCases {
+            let dot = UIView()
+            dot.translatesAutoresizingMaskIntoConstraints = false
+            dot.layer.cornerRadius = 3 // beary-lint: allow (6 pt dot)
+            let width = dot.widthAnchor.constraint(equalToConstant: 7)
+            dotWidthConstraints.append(width)
+            NSLayoutConstraint.activate([width, dot.heightAnchor.constraint(equalToConstant: 6)])
+            stepDots.append(dot)
+            stepProgress.addArrangedSubview(dot)
+        }
+        view.addSubview(stepProgress)
+        NSLayoutConstraint.activate([
+            stepProgress.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            stepProgress.centerYAnchor.constraint(equalTo: backButton.centerYAnchor)
+        ])
+    }
+
+    private func updateStepProgress(_ index: Int) {
+        for (offset, dot) in stepDots.enumerated() {
+            dotWidthConstraints[offset].constant = offset == index ? 18 : 7
+            dot.backgroundColor = offset <= index ? BearyPlantPalette.hex(0x2E9E5B) : BearyColors.surface2
+        }
+        stepProgress.accessibilityLabel = String(format: NSLocalizedString(
+            "onboarding.plant.step_position", comment: ""), index + 1, Self.pageCount)
+    }
+
     private func buildFooter() {
         primaryButton.translatesAutoresizingMaskIntoConstraints = false
         primaryButton.setTitle(NSLocalizedString("onboarding.plant.continue", comment: ""), for: .normal)
         primaryButton.addTarget(self, action: #selector(primaryTapped), for: .touchUpInside)
 
-        // 主钮不覆写工厂样式：heroInk（56 高、圆角 single、ink 底
-        // bg 字）与 primaryPill(.orange)（橙底 onBrand 字）同高并排。
-        vineProgress.translatesAutoresizingMaskIntoConstraints = false
-        vineProgress.heightAnchor.constraint(equalToConstant: 34).isActive = true // beary-lint: allow（页脚藤进度 280×34 规格）
-        let footer = UIStackView(arrangedSubviews: [vineProgress, primaryButton])
+        // 仅一个橙色原生主按钮，进度放顶栏。
+        let footer = UIStackView(arrangedSubviews: [primaryButton])
         footer.translatesAutoresizingMaskIntoConstraints = false
         footer.axis = .vertical
         footer.alignment = .fill
@@ -331,30 +393,6 @@ final class BearyPlantOnboardingViewController: UIViewController,
         view.bringSubviewToFront(footer)
     }
 
-    private func buildCornerVines() {
-        for vine in [cornerVineBottom, cornerVineTop] {
-            vine.translatesAutoresizingMaskIntoConstraints = false
-            vine.isUserInteractionEnabled = false
-            vine.isAccessibilityElement = false
-            view.addSubview(vine)
-        }
-        cornerVineTop.alpha = 0.9
-        cornerVineTop.transform = CGAffineTransform(scaleX: -1, y: -1)
-        view.sendSubviewToBack(cornerVineBottom)
-        view.sendSubviewToBack(cornerVineTop)
-        NSLayoutConstraint.activate([
-            cornerVineBottom.widthAnchor.constraint(equalToConstant: 128),
-            cornerVineBottom.heightAnchor.constraint(equalToConstant: 104),
-            cornerVineBottom.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: 6),
-            cornerVineBottom.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            cornerVineTop.widthAnchor.constraint(equalToConstant: 96),
-            cornerVineTop.heightAnchor.constraint(equalToConstant: 80),
-            cornerVineTop.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: -14),
-            cornerVineTop.topAnchor.constraint(equalTo: view.topAnchor, constant: -8),
-        ])
-    }
-
-    private var swipeStart: CGPoint?
     private func installSwipe() {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(swipePanned(_:)))
         pan.delegate = self
@@ -362,8 +400,15 @@ final class BearyPlantOnboardingViewController: UIViewController,
         contentContainer.addGestureRecognizer(pan)
     }
 
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard !operationInProgress else { return false }
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: view)
+        return abs(velocity.x) > abs(velocity.y) * 1.3
+    }
+
     @objc private func swipePanned(_ gesture: UIPanGestureRecognizer) {
-        guard !transitioning else { return }
+        guard !operationInProgress else { return }
         let translation = gesture.translation(in: view)
         switch gesture.state {
         case .changed:
@@ -372,7 +417,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
                     translationX: translation.x * 0.32, y: 0)
             }
         case .ended, .cancelled:
-            let dx = translation.x
+            let dx = gesture.state == .ended ? translation.x : 0
             let current = pageViews[page]
             UIView.animate(withDuration: 0.35, delay: 0, // beary-lint: allow
                            options: [.curveEaseOut]) {
@@ -380,7 +425,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
             }
             if dx < -56, page < Self.pageCount - 1 {
                 advanceFromSwipe()
-            } else if dx > 56, page > 0, page < Self.pageCount - 1 {
+            } else if dx > 56, page > 0 {
                 goToPage(page - 1)
             }
         default:
@@ -394,7 +439,9 @@ final class BearyPlantOnboardingViewController: UIViewController,
         guard let footerBottomConstraint = footerBottomConstraint,
               let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
         else { return }
-        let overlap = max(0, view.bounds.height - frame.minY)
+        let keyboard = view.window?.screen.coordinateSpace.convert(frame, to: view)
+            ?? view.convert(frame, from: nil)
+        let overlap = max(0, view.bounds.maxY - keyboard.minY)
         // 页脚锚在安全区底，键盘只需补超出安全区的那截；键盘收起 overlap=0，
         // 回到安全区上方 BearySpace.lg。
         let inset = max(0, overlap - view.safeAreaInsets.bottom) + BearySpace.lg
@@ -486,139 +533,74 @@ extension BearyPlantOnboardingViewController {
 
     private func buildPages() {
         _ = makePage(stack: buildIntroPage())
-        _ = makePage(stack: buildNamePage())
         _ = makePage(stack: buildWritePage())
         _ = makePage(stack: buildStorePage())
         _ = makePage(stack: buildDonePage())
     }
 
-    /// 熊原样矢量资产：探头卡推屏外、趴姿标题右上、坐姿右下、站姿居中；
-    /// 第 3/4 页熊缩小避开内容与按钮（Li 2026-12-23 真机截图指出）。
-    private func buildBears() {
-        // 探头姿态图里熊在深色卡一侧：右探头要用 peek_left
-        // （熊在卡左侧），把卡推到屏外只露一截，熊完整露在屏内；
-        // 左探头反之。此前名字与锚边同向，熊被推出屏、只剩灰块。
-        let names = ["mascot_peek_left", "mascot_sit", "mascot_lean",
-                     "mascot_peek_right", "mascot_stand"]
-        // 五姿态原图宽高比（poses-1to1），禁止拉成正方形。
-        let ratios: [CGFloat] = [313.0 / 318.0, 306.0 / 274.0, 303.0 / 348.0,
-                                 313.0 / 318.0, 408.0 / 242.0]
-        for (index, name) in names.enumerated() {
-            let bear = UIImageView(image: UIImage(named: name)?.withRenderingMode(.alwaysOriginal))
-            bear.translatesAutoresizingMaskIntoConstraints = false
-            bear.contentMode = .scaleAspectFit
-            bear.isUserInteractionEnabled = false
-            bear.isAccessibilityElement = false
-            contentContainer.addSubview(bear)
-            bearViews.append(bear)
-            let width: CGFloat = [210, 170, 92, 110, 150][index] // beary-lint: allow（熊姿态定宽）
-            var constraints = [
-                bear.widthAnchor.constraint(equalToConstant: width),
-                bear.heightAnchor.constraint(equalTo: bear.widthAnchor, multiplier: ratios[index]),
-            ]
-            switch index {
-            case 0: // 右探头：卡在屏外右侧只露一截，熊在屏内
-                constraints += [
-                    bear.trailingAnchor.constraint(
-                        equalTo: contentContainer.trailingAnchor, constant: 104),
-                    bear.topAnchor.constraint(
-                        equalTo: contentContainer.topAnchor, constant: BearySpace.xxl),
-                ]
-            case 1: // 坐姿输入卡右下
-                constraints += [
-                    bear.trailingAnchor.constraint(
-                        equalTo: contentContainer.trailingAnchor, constant: -BearySpace.lg),
-                    bear.bottomAnchor.constraint(
-                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
-                ]
-            case 2: // 趴姿缩小贴标题右上空位，不压书写卡与按钮
-                constraints += [
-                    bear.trailingAnchor.constraint(
-                        equalTo: contentContainer.trailingAnchor, constant: -BearySpace.lg),
-                    bear.topAnchor.constraint(
-                        equalTo: contentContainer.topAnchor),
-                ]
-            case 3: // 左探头缩小贴左下空位：卡在屏外只露熊脸，
-                    // 不压副标题与同步行，页脚按钮在其下方不被挡
-                constraints += [
-                    bear.leadingAnchor.constraint(
-                        equalTo: contentContainer.leadingAnchor, constant: -60),
-                    bear.bottomAnchor.constraint(
-                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
-                ]
-            default: // 站姿居中
-                constraints += [
-                    bear.centerXAnchor.constraint(equalTo: contentContainer.centerXAnchor),
-                    bear.bottomAnchor.constraint(
-                        equalTo: contentContainer.bottomAnchor, constant: -BearySpace.lg),
-                ]
-            }
-            NSLayoutConstraint.activate(constraints)
-        }
+    private func makeMascot(_ name: String, height: CGFloat) -> UIImageView {
+        let bear = UIImageView(image: UIImage(named: name)?.withRenderingMode(.alwaysOriginal))
+        bear.translatesAutoresizingMaskIntoConstraints = false
+        bear.contentMode = .scaleAspectFit
+        bear.isUserInteractionEnabled = false
+        bear.isAccessibilityElement = false
+        bear.heightAnchor.constraint(equalToConstant: height).isActive = true
+        return bear
     }
 
     private func buildIntroPage() -> UIStackView {
-        let title = makeTitle("onboarding.plant.title_intro")
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_intro")
-        let stack = UIStackView(arrangedSubviews: [title, subtitle])
-        stack.setCustomSpacing(BearySpace.md, after: title)
-        registerRise([title, subtitle])
-        return stack
-    }
-
-    private func buildNamePage() -> UIStackView {
-        let title = makeTitle("onboarding.plant.title_name")
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_name")
+        let title = makeTitle("onboarding.plant.title_intro_v2")
+        let subtitle = makeSubtitle("onboarding.plant.subtitle_intro_v2")
+        let bear = makeMascot("mascot_sit", height: 220)
         let card = makeCard()
         nameField.translatesAutoresizingMaskIntoConstraints = false
         nameField.font = BearyDynamicType.diaryBodyFont()
         nameField.adjustsFontForContentSizeCategory = true
         nameField.textColor = BearyColors.ink
         nameField.tintColor = BearyColors.orange
-        nameField.placeholder = NSLocalizedString(
-            "onboarding.plant.name_placeholder", comment: "")
-        nameField.accessibilityLabel = NSLocalizedString(
-            "onboarding.plant.name_label", comment: "")
+        nameField.placeholder = NSLocalizedString("onboarding.plant.name_optional_v2", comment: "")
+        nameField.accessibilityLabel = nameField.placeholder
+        nameField.accessibilityIdentifier = "beary.onboarding.name"
         nameField.returnKeyType = .done
         nameField.addTarget(self, action: #selector(nameChanged), for: .editingChanged)
-        nameField.addTarget(self, action: #selector(dismissKeyboard), for: .editingDidEndOnExit)
+        nameField.addTarget(self, action: #selector(dismissNameKeyboard), for: .editingDidEndOnExit)
         card.addSubview(nameField)
         NSLayoutConstraint.activate([
-            nameField.topAnchor.constraint(
-                equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            nameField.leadingAnchor.constraint(
-                equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            nameField.trailingAnchor.constraint(
-                equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            nameField.bottomAnchor.constraint(
-                equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
+            nameField.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.sm),
+            nameField.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
+            nameField.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
+            nameField.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.sm),
             nameField.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
+        let stack = UIStackView(arrangedSubviews: [title, subtitle, bear, card])
         stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
-        registerRise([title, subtitle, card])
+        stack.setCustomSpacing(BearySpace.xxl, after: bear)
+        registerRise([title, subtitle, bear, card])
         return stack
     }
 
-    @objc private func nameChanged() { updatePrimaryTitle() }
+    @objc private func nameChanged() {
+        displayName = (nameField.text ?? "").trimmed
+        persistDraft()
+    }
 
+    @objc private func dismissNameKeyboard() { nameField.resignFirstResponder() }
 
     private func registerRise(_ views: [UIView]) {
         riseGroups.append(views)
     }
 
-    // 第一页：今天，先写一句。输入卡 + 开头 chips，点卡才起键盘。
+    // 第一篇就是写作，不再套卡、二级说明或示例按钮。六个已有原生工具
+    // 直接挂在输入区后面；未选内容时不占额外空间，权限仅在点按时申请。
     private func buildWritePage() -> UIStackView {
         let title = makeTitle("onboarding.plant.title_write")
-        writeTitleLabel = title
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_write")
-        let card = makeCard()
-
         dateLabel.translatesAutoresizingMaskIntoConstraints = false
         dateLabel.font = BearyDynamicType.captionFont()
         dateLabel.adjustsFontForContentSizeCategory = true
         dateLabel.textColor = BearyColors.gray
 
+        let paper = UIView()
+        paper.translatesAutoresizingMaskIntoConstraints = false
         textView.translatesAutoresizingMaskIntoConstraints = false
         textView.backgroundColor = .clear
         textView.font = BearyDynamicType.diaryBodyFont()
@@ -626,23 +608,19 @@ extension BearyPlantOnboardingViewController {
         textView.textColor = BearyColors.ink
         textView.tintColor = BearyColors.orange
         textView.delegate = self
-        textView.textContainerInset = UIEdgeInsets(
-            top: 0, left: 0, bottom: 0, right: 0)
+        textView.textContainerInset = .zero
         textView.textContainer.lineFragmentPadding = 0
         textView.isScrollEnabled = false
-        // 独立标签：别拿页标题当输入框名，VoiceOver 会连读两遍标题。
-        textView.accessibilityLabel = NSLocalizedString(
-            "onboarding.plant.write_label", comment: "")
+        textView.accessibilityLabel = NSLocalizedString("onboarding.plant.write_label", comment: "")
+        textView.accessibilityIdentifier = "beary.onboarding.entry"
         let toolbar = UIToolbar()
         toolbar.sizeToFit()
         toolbar.items = [
             UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil),
-            UIBarButtonItem(
-                title: NSLocalizedString("common.done", comment: ""), style: .done,
-                target: self, action: #selector(dismissKeyboard)),
+            UIBarButtonItem(title: NSLocalizedString("common.done", comment: ""),
+                            style: .done, target: self, action: #selector(dismissKeyboard)),
         ]
         textView.inputAccessoryView = toolbar
-
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
         placeholderLabel.text = NSLocalizedString("onboarding.plant.placeholder", comment: "")
         placeholderLabel.font = BearyDynamicType.diaryBodyFont()
@@ -650,140 +628,146 @@ extension BearyPlantOnboardingViewController {
         placeholderLabel.textColor = BearyColors.gray
         placeholderLabel.numberOfLines = 0
         placeholderLabel.isUserInteractionEnabled = false
-
-
-        let cardStack = UIStackView(arrangedSubviews: [dateLabel, textView])
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
-        cardStack.axis = .vertical
-        cardStack.alignment = .fill
-        cardStack.spacing = BearySpace.md
-        cardStack.setCustomSpacing(6, after: textView)
-        card.addSubview(cardStack)
-        card.addSubview(placeholderLabel)
-        // 此前 cardStack/placeholder 零约束：文字叠在卡外左上角、
-        // 输入区没有可点面积。钉回卡内，整卡点按聚焦弹键盘。
+        placeholderLabel.isAccessibilityElement = false
+        paper.addSubview(textView)
+        paper.addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(
-                equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            cardStack.leadingAnchor.constraint(
-                equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(
-                equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(
-                equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
-            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 132),
+            textView.topAnchor.constraint(equalTo: paper.topAnchor),
+            textView.bottomAnchor.constraint(equalTo: paper.bottomAnchor),
+            textView.leadingAnchor.constraint(equalTo: paper.leadingAnchor),
+            textView.trailingAnchor.constraint(equalTo: paper.trailingAnchor),
+            textView.heightAnchor.constraint(greaterThanOrEqualToConstant: 232),
             placeholderLabel.topAnchor.constraint(equalTo: textView.topAnchor),
             placeholderLabel.leadingAnchor.constraint(equalTo: textView.leadingAnchor),
             placeholderLabel.trailingAnchor.constraint(equalTo: textView.trailingAnchor),
         ])
-        card.isUserInteractionEnabled = true
-        card.addGestureRecognizer(UITapGestureRecognizer(
-            target: self, action: #selector(writeCardTapped)))
 
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, card])
-        stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
-        registerRise([title, subtitle, card])
+        configureTool(dateChip, icon: "icon_calendar", label: "onboarding.plant.date_tool_v2", action: #selector(dateChipTapped))
+        configureTool(weatherChip, icon: "icon_weather_tool", label: "timeline.composer.add_weather", action: nil)
+        weatherChip.menu = makeWeatherMenu()
+        weatherChip.showsMenuAsPrimaryAction = true
+        configureTool(photoButton, icon: "icon_image", label: "onboarding.plant.add_photo", action: #selector(photoTapped))
+        configureTool(voiceButton, icon: "icon_mic", label: "onboarding.plant.record_voice", action: #selector(voiceTapped))
+        configureTool(locationChip, icon: "icon_location", label: "onboarding.plant.add_location", action: #selector(locationChipTapped))
+        configureTool(tagChip, icon: "icon_tag", label: "timeline.composer.add_tag", action: #selector(tagChipTapped))
+        let tools = UIStackView(arrangedSubviews: [dateChip, weatherChip, photoButton, voiceButton, locationChip, tagChip])
+        tools.axis = .horizontal
+        tools.alignment = .center
+        tools.distribution = .fillEqually
+        tools.spacing = 2 // beary-lint: allow (6 equal-width tools on narrow phone)
+        // AX layouts may scroll horizontally instead of shrinking hit targets.
+        let toolScroller = UIScrollView()
+        toolScroller.translatesAutoresizingMaskIntoConstraints = false
+        toolScroller.showsHorizontalScrollIndicator = false
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        toolScroller.addSubview(tools)
+        let toolWidth = tools.widthAnchor.constraint(equalTo: toolScroller.frameLayoutGuide.widthAnchor)
+        toolWidth.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            toolScroller.heightAnchor.constraint(equalToConstant: 48),
+            tools.leadingAnchor.constraint(equalTo: toolScroller.contentLayoutGuide.leadingAnchor),
+            tools.trailingAnchor.constraint(equalTo: toolScroller.contentLayoutGuide.trailingAnchor),
+            tools.topAnchor.constraint(equalTo: toolScroller.contentLayoutGuide.topAnchor),
+            tools.bottomAnchor.constraint(equalTo: toolScroller.contentLayoutGuide.bottomAnchor),
+            tools.heightAnchor.constraint(equalTo: toolScroller.frameLayoutGuide.heightAnchor),
+            tools.widthAnchor.constraint(greaterThanOrEqualToConstant: 274),
+            toolWidth,
+        ])
+
+        mediaNoteLabel.font = BearyDynamicType.captionFont()
+        mediaNoteLabel.adjustsFontForContentSizeCategory = true
+        mediaNoteLabel.textColor = BearyColors.gray
+        mediaNoteLabel.numberOfLines = 0
+        mediaNoteLabel.isHidden = true
+
+        photoPreview.translatesAutoresizingMaskIntoConstraints = false
+        photoPreview.contentMode = .scaleAspectFit
+        photoPreview.layer.cornerRadius = BearyCorners.single
+        photoPreview.clipsToBounds = true
+        let photoHeight = photoPreview.heightAnchor.constraint(equalToConstant: 96)
+        photoHeight.priority = .defaultHigh
+        photoHeight.isActive = true
+        photoPreview.isHidden = true
+        photoPreview.isAccessibilityElement = false
+
+        voiceStatusLabel.font = BearyDynamicType.captionFont()
+        voiceStatusLabel.adjustsFontForContentSizeCategory = true
+        voiceStatusLabel.textColor = BearyColors.gray
+        voiceStatusLabel.numberOfLines = 0
+        voiceStatusLabel.isHidden = true
+        voiceRemoveButton.translatesAutoresizingMaskIntoConstraints = false
+        voiceRemoveButton.setTitle(NSLocalizedString("onboarding.plant.remove_voice", comment: ""), for: .normal)
+        voiceRemoveButton.setTitleColor(BearyColors.gray, for: .normal)
+        voiceRemoveButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        voiceRemoveButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        voiceRemoveButton.titleLabel?.numberOfLines = 0
+        voiceRemoveButton.addTarget(self, action: #selector(removeVoiceTapped), for: .touchUpInside)
+        voiceRemoveButton.bearyAddPressFeedback()
+        let removeHeight = voiceRemoveButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        removeHeight.priority = .defaultHigh
+        removeHeight.isActive = true
+        voiceRemoveButton.isHidden = true
+        voicePlayer.isHidden = true
+        voiceHolder.translatesAutoresizingMaskIntoConstraints = false
+        voiceHolder.clipsToBounds = true
+        voiceHolder.addSubview(voicePlayer)
+        let playerHeight = voiceHolder.heightAnchor.constraint(greaterThanOrEqualTo: voicePlayer.heightAnchor)
+        playerHeight.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            voicePlayer.topAnchor.constraint(equalTo: voiceHolder.topAnchor),
+            voicePlayer.leadingAnchor.constraint(equalTo: voiceHolder.leadingAnchor),
+            voicePlayer.trailingAnchor.constraint(equalTo: voiceHolder.trailingAnchor),
+            playerHeight,
+        ])
+        voiceHolder.isHidden = true
+        let stack = UIStackView(arrangedSubviews: [title, dateLabel, paper, photoPreview,
+                                                   voiceStatusLabel, voiceHolder, voiceRemoveButton,
+                                                   mediaNoteLabel, toolScroller])
+        stack.setCustomSpacing(BearySpace.xxxl * 3, after: title)
+        stack.setCustomSpacing(BearySpace.xxxl, after: dateLabel)
+        stack.setCustomSpacing(BearySpace.lg, after: paper)
+        registerRise([title, dateLabel, paper, toolScroller])
         return stack
     }
 
-    private func makeStarterChip(_ key: String) -> UIButton {
-        let chip = BearyHit44Button(type: .custom)
-        chip.translatesAutoresizingMaskIntoConstraints = false
-        chip.setTitle(NSLocalizedString(key, comment: ""), for: .normal)
-        styleChip(chip)
-        chip.addTarget(self, action: #selector(starterChipTapped(_:)), for: .touchUpInside)
-        chip.bearyAddPressFeedback()
-        return chip
+    private func configureTool(_ button: UIButton, icon: String, label: String, action: Selector?) {
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.setImage(BearyIconImages.image(named: icon, pointSize: 24), for: .normal)
+        button.tintColor = BearyColors.ink
+        button.accessibilityLabel = NSLocalizedString(label, comment: "")
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        if let action = action { button.addTarget(self, action: action, for: .touchUpInside) }
+        button.bearyAddPressFeedback()
     }
 
-    private func styleChip(_ chip: UIButton) {
-        // 编辑器 meta pill 现行规格（configureDisplay）：surface2 底、
-        // 全圆、chipInsets、secondaryFont；选中态走 applySelected
-        // 的 ink 底 bg 字，未选因卡面 surface1 保留 surface2 嵌块。
-        BearyPillButton.configureDisplay(chip)
-        // 999 全圆在本页不渲染（模拟器实证 chips 整枚消失），改最小高
-        // 32 的半高 16，视觉同 meta pill。
-        chip.layer.cornerRadius = 16 // beary-lint: allow（chip 最小高 32 半高）
-        chip.titleLabel?.numberOfLines = 0
-        chip.titleLabel?.lineBreakMode = .byWordWrapping
-        applyChip(chip, selected: false)
-        chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true // beary-lint: allow（编辑器 meta chip 最小高 32 同值）
+    private func setToolSelected(_ button: UIButton, _ selected: Bool) {
+        button.tintColor = selected ? BearyColors.orange : BearyColors.ink
+        if selected { button.accessibilityTraits.insert(.selected) }
+        else { button.accessibilityTraits.remove(.selected) }
     }
 
-    private func applyChip(_ chip: UIButton, selected: Bool) {
-        chip.backgroundColor = selected ? BearyColors.ink : BearyColors.surface2
-        chip.setTitleColor(selected ? BearyColors.bg : BearyColors.ink, for: .normal)
-        if selected {
-            chip.accessibilityTraits.insert(.selected)
-        } else {
-            chip.accessibilityTraits.remove(.selected)
-        }
-    }
-
-    private func updateSprout(animated: Bool = true) {
-        let count = min(textView.text.trimmed.count, 40)
-        let fraction = CGFloat(count) / 40
-        let scale = 0.55 + fraction * 0.75
-        let rotation = (-3 + fraction * 6) * .pi / 180
-        let transform = CGAffineTransform(rotationAngle: rotation)
-            .scaledBy(x: scale, y: scale)
-        if animated, BearyMotion.animated(true) {
-            UIView.animate(withDuration: 0.5, delay: 0, // beary-lint: allow
-                           usingSpringWithDamping: 0.55, initialSpringVelocity: 0.4,
-                           options: [.allowUserInteraction]) {
-                self.sproutView.transform = transform
-            }
-        } else {
-            sproutView.transform = transform
-        }
-    }
-
-    @objc private func starterChipTapped(_ sender: UIButton) {
-        guard let title = sender.title(for: .normal) else { return }
-        // chip 文案带省略号，插入的是去掉省略号的开头，可继续改。
-        let starter = title.replacingOccurrences(of: "…", with: "")
-        if textView.text.trimmed.count < 6 {
-            textView.text = starter
-        } else if !textView.text.hasPrefix(starter) {
-            textView.text = starter + textView.text.trimmed
-        }
-        selectedStarter = sender
-        for chip in starterChips { applyChip(chip, selected: chip === sender) }
-        textView.becomeFirstResponder()
-        textView.selectedRange = NSRange(location: (textView.text as NSString).length, length: 0)
-        textDidChange()
-    }
-
-    @objc private func writeCardTapped() {
-        textView.becomeFirstResponder()
-    }
-
-    @objc private func dismissKeyboard() {
-        textView.resignFirstResponder()
-    }
+    @objc private func dismissKeyboard() { textView.resignFirstResponder() }
 
     func textViewDidChange(_ textView: UITextView) {
-        textDidChange()
-    }
-
-    private func textDidChange() {
         placeholderLabel.isHidden = !textView.text.isEmpty
-        previewLabel.text = previewText()
         persistDraft()
         updatePrimaryTitle()
     }
 
-    private func previewText() -> String {
-        let text = textView.text.trimmed
-        if !text.isEmpty { return text }
-        return NSLocalizedString("onboarding.plant.empty_preview", comment: "")
-    }
-
     private func buildStorePage() -> UIStackView {
-        let title = makeTitle("onboarding.plant.title_store")
-        storeTitleLabel = title
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_store")
-        let card = makeCard()
+        let title = makeTitle("onboarding.plant.title_store_v2")
+        storageStatusLabel.font = BearyDynamicType.secondarySemiboldFont()
+        storageStatusLabel.adjustsFontForContentSizeCategory = true
+        storageStatusLabel.textColor = BearyColors.ink
+        storageStatusLabel.numberOfLines = 0
+        storedNoteLabel.font = BearyDynamicType.captionFont()
+        storedNoteLabel.adjustsFontForContentSizeCategory = true
+        storedNoteLabel.textColor = BearyColors.gray
+        storedNoteLabel.numberOfLines = 0
+        let local = UIStackView(arrangedSubviews: [storageStatusLabel, storedNoteLabel])
+        local.axis = .vertical
+        local.spacing = BearySpace.sm
 
         let iCloudTitle = makeRowTitle(
             NSLocalizedString("settings.icloud_sync.title", comment: ""))
@@ -793,7 +777,7 @@ extension BearyPlantOnboardingViewController {
         iCloudSwitch.accessibilityLabel = iCloudTitle.text
         iCloudSwitch.addTarget(self, action: #selector(iCloudSwitchChanged(_:)), for: .valueChanged)
         iCloudTitle.accessibilityLabel = iCloudTitle.text
-        let iCloudRow = makeRow([makeRowText(iCloudTitle, iCloudDesc),
+        let iCloudRow = makeRow([toolIcon("icon_cloud"), makeRowText(iCloudTitle, iCloudDesc),
                                  BearySettingsUI.makeRowSpacer(), iCloudSwitch])
 
         let lanTitle = makeRowTitle(
@@ -803,7 +787,7 @@ extension BearyPlantOnboardingViewController {
         BearySwitchStyle.apply(to: lanSwitch)
         lanSwitch.accessibilityLabel = lanTitle.text
         lanSwitch.addTarget(self, action: #selector(lanSwitchChanged(_:)), for: .valueChanged)
-        let lanRow = makeRow([makeRowText(lanTitle, lanDesc),
+        let lanRow = makeRow([toolIcon("icon_wifi"), makeRowText(lanTitle, lanDesc),
                               BearySettingsUI.makeRowSpacer(), lanSwitch])
 
         let importTitle = makeRowTitle(
@@ -815,7 +799,7 @@ extension BearyPlantOnboardingViewController {
         importRow.accessibilityLabel = importTitle.text
         importRow.addTarget(self, action: #selector(importRowTapped), for: .touchUpInside)
         importRow.bearyAddPressFeedback()
-        let importContent = makeRow([importTitle, BearySettingsUI.makeRowSpacer(), chevron])
+        let importContent = makeRow([toolIcon("icon_folder_open"), importTitle, BearySettingsUI.makeRowSpacer(), chevron])
         importContent.isUserInteractionEnabled = false
         importRow.addSubview(importContent)
         NSLayoutConstraint.activate([
@@ -829,45 +813,36 @@ extension BearyPlantOnboardingViewController {
                                           "onboarding.plant.import_file_detail")
         let appOption = makeImportOption("onboarding.plant.import_app",
                                          "onboarding.plant.import_app_detail")
-        let options = UIStackView(arrangedSubviews: [
-            BearyDividerView.make(), fileOption,
-            BearyDividerView.make(), appOption,
-        ])
+        let options = UIStackView(arrangedSubviews: [fileOption, appOption])
         options.translatesAutoresizingMaskIntoConstraints = false
         options.axis = .vertical
         options.alignment = .fill
         options.isHidden = true
         importOptionsStack = options
 
-        let cardStack = UIStackView(arrangedSubviews: [
-            iCloudRow,
-            BearyDividerView.make(), lanRow,
-            BearyDividerView.make(), importRow, options,
-        ])
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        let cardStack = UIStackView(arrangedSubviews: [iCloudRow, lanRow, importRow, options])
         cardStack.axis = .vertical
         cardStack.alignment = .fill
-        cardStack.spacing = 0
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6),
-        ])
+        cardStack.spacing = BearySpace.lg
 
-        syncNoteLabel.translatesAutoresizingMaskIntoConstraints = false
-        syncNoteLabel.font = BearyDynamicType.captionFont()
-        syncNoteLabel.adjustsFontForContentSizeCategory = true
-        syncNoteLabel.textColor = BearyColors.gray
-        syncNoteLabel.numberOfLines = 0
-        syncNoteLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 21).isActive = true
-
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, card, syncNoteLabel])
-        stack.setCustomSpacing(BearySpace.xxl, after: subtitle)
-        stack.setCustomSpacing(BearySpace.lg, after: card)
-        registerRise([title, subtitle, card, syncNoteLabel])
+        let stack = UIStackView(arrangedSubviews: [title, local, cardStack])
+        stack.setCustomSpacing(BearySpace.xxxl * 2, after: title)
+        stack.setCustomSpacing(BearySpace.xxl, after: local)
+        registerRise([title, local, cardStack])
         return stack
+    }
+
+    private func toolIcon(_ name: String) -> UIImageView {
+        let image = UIImageView(image: BearyIconImages.image(named: name, pointSize: 24))
+        image.translatesAutoresizingMaskIntoConstraints = false
+        image.tintColor = BearyColors.ink
+        image.contentMode = .scaleAspectFit
+        image.isAccessibilityElement = false
+        NSLayoutConstraint.activate([
+            image.widthAnchor.constraint(equalToConstant: 24),
+            image.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        return image
     }
 
     private func makeRowDesc(_ key: String) -> UILabel {
@@ -902,12 +877,14 @@ extension BearyPlantOnboardingViewController {
         button.accessibilityLabel = title.text
         button.addTarget(self, action: #selector(importTapped), for: .touchUpInside)
         button.bearyAddPressFeedback()
+        let optionHeight = button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+        optionHeight.priority = .defaultHigh
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: button.topAnchor),
             row.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             row.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
+            optionHeight,
         ])
         return button
     }
@@ -933,11 +910,11 @@ extension BearyPlantOnboardingViewController {
             names.append(NSLocalizedString("settings.lan_sync.title", comment: ""))
         }
         if names.isEmpty {
-            syncNoteLabel.text = NSLocalizedString(
-                "onboarding.plant.sync_note_off", comment: "")
+            storedNoteLabel.text = NSLocalizedString(
+                "onboarding.plant.storage_note_v2", comment: "")
         } else {
-            syncNoteLabel.text = String(
-                format: NSLocalizedString("onboarding.plant.sync_note_on_format", comment: ""),
+            storedNoteLabel.text = String(
+                format: NSLocalizedString("onboarding.plant.sync_enabled_v2", comment: ""),
                 names.joined(separator: NSLocalizedString(
                     "onboarding.plant.sync_note_joiner", comment: "")))
         }
@@ -960,55 +937,56 @@ extension BearyPlantOnboardingViewController {
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.md
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+        let rowHeight = row.heightAnchor.constraint(greaterThanOrEqualToConstant: 64)
+        rowHeight.priority = .defaultHigh
+        rowHeight.isActive = true
         return row
     }
 
     private func buildDonePage() -> UIStackView {
-        let title = makeTitle("onboarding.plant.title_done")
+        let title = makeTitle("onboarding.plant.title_done_saved_v2")
         doneTitleLabel = title
-        let subtitle = makeSubtitle("onboarding.plant.subtitle_done")
-        doneDateLabel.translatesAutoresizingMaskIntoConstraints = false
-        doneDateLabel.font = BearyDynamicType.daySectionHeaderFont()
-        doneDateLabel.adjustsFontForContentSizeCategory = true
-        doneDateLabel.textColor = BearyColors.ink
-        doneDateLabel.numberOfLines = 0
-        let card = makeCard()
-        doneMetaLabel.translatesAutoresizingMaskIntoConstraints = false
+        let bear = makeMascot("mascot_stand", height: 104)
+        receiptCard.translatesAutoresizingMaskIntoConstraints = false
+        receiptCard.backgroundColor = BearyColors.surface1
+        receiptCard.layer.cornerRadius = BearyCorners.single
+        receiptCard.layer.cornerCurve = .continuous
         doneMetaLabel.font = BearyDynamicType.captionFont()
         doneMetaLabel.adjustsFontForContentSizeCategory = true
         doneMetaLabel.textColor = BearyColors.gray
         doneMetaLabel.numberOfLines = 0
-        doneBodyLabel.translatesAutoresizingMaskIntoConstraints = false
         doneBodyLabel.font = BearyDynamicType.diaryBodyFont()
         doneBodyLabel.adjustsFontForContentSizeCategory = true
         doneBodyLabel.textColor = BearyColors.ink
         doneBodyLabel.numberOfLines = 0
-        let cardStack = UIStackView(arrangedSubviews: [doneMetaLabel, doneBodyLabel])
+        receiptDetailLabel.font = BearyDynamicType.captionFont()
+        receiptDetailLabel.adjustsFontForContentSizeCategory = true
+        receiptDetailLabel.textColor = BearyColors.gray
+        receiptDetailLabel.numberOfLines = 0
+        let cardStack = UIStackView(arrangedSubviews: [doneMetaLabel, doneBodyLabel, receiptDetailLabel])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
-        cardStack.alignment = .fill
-        cardStack.spacing = 9 // beary-lint: allow
-        card.addSubview(cardStack)
+        cardStack.spacing = BearySpace.md
+        receiptCard.addSubview(cardStack)
+        let receiptBottom = cardStack.bottomAnchor.constraint(equalTo: receiptCard.bottomAnchor, constant: -BearySpace.cardInset)
+        receiptBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: BearySpace.cardInset),
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: BearySpace.cardInset),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -BearySpace.cardInset),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -BearySpace.cardInset),
+            cardStack.topAnchor.constraint(equalTo: receiptCard.topAnchor, constant: BearySpace.cardInset),
+            cardStack.leadingAnchor.constraint(equalTo: receiptCard.leadingAnchor, constant: BearySpace.cardInset),
+            cardStack.trailingAnchor.constraint(equalTo: receiptCard.trailingAnchor, constant: -BearySpace.cardInset),
+            receiptBottom,
         ])
-        let summary = makeSubtitle("onboarding.plant.subtitle_done")
+        let summary = makeSubtitle("onboarding.plant.receipt_saved_v2")
+        summary.textAlignment = .center
         doneSummaryLabel = summary
-        let heat = BearyPlantHeatView()
-        heat.translatesAutoresizingMaskIntoConstraints = false
-        heat.isAccessibilityElement = false
-        heat.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        let stack = UIStackView(arrangedSubviews: [title, subtitle, summary, doneDateLabel, card, heat])
-        stack.setCustomSpacing(6, after: subtitle)
-        stack.setCustomSpacing(14, after: doneDateLabel)
-        stack.setCustomSpacing(BearySpace.xxl, after: card)
-        registerRise([title, subtitle, card])
+        let stack = UIStackView(arrangedSubviews: [title, bear, receiptCard, summary])
+        stack.setCustomSpacing(BearySpace.xxl, after: title)
+        stack.setCustomSpacing(BearySpace.xxl, after: bear)
+        stack.setCustomSpacing(BearySpace.lg, after: receiptCard)
+        registerRise([title, bear, receiptCard, summary])
         return stack
     }
+
 }
 
 // MARK: - 刷新与动作
@@ -1016,17 +994,15 @@ extension BearyPlantOnboardingViewController {
 extension BearyPlantOnboardingViewController {
 
     private func refreshAllContent() {
-        dateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: selectedDate)
         textView.text = restoredText
         placeholderLabel.isHidden = !textView.text.isEmpty
-        previewLabel.text = previewText()
+        nameField.text = displayName
         refreshChips()
         refreshPhotoButton()
         refreshVoiceButton()
         iCloudSwitch.isOn = BearyCloudKitSync.isEnabled
         lanSwitch.isOn = BearyLANSyncEnabled.isEnabled
         updateSyncNote()
-        nameField.text = displayName
         refreshDonePage()
         updatePrimaryTitle()
     }
@@ -1038,262 +1014,225 @@ extension BearyPlantOnboardingViewController {
     }
 
     private func refreshChips() {
-        dateChip.setTitle(BearyLocalizedDate.slashDateString(from: selectedDate), for: .normal)
-        applyChip(dateChip, selected: true)
-        if let weatherKey = weatherKey, let name = BearyText.weatherNames[weatherKey] {
-            weatherChip.setTitle(name, for: .normal)
-            applyChip(weatherChip, selected: true)
-        } else {
-            weatherChip.setTitle(
-                NSLocalizedString("timeline.composer.add_weather", comment: ""), for: .normal)
-            applyChip(weatherChip, selected: false)
-        }
+        dateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: selectedDate)
+        dateChip.accessibilityValue = dateLabel.text
+        var detail: [String] = []
+        let weather = weatherKey.flatMap { BearyText.weatherNames[$0] }
+        weatherChip.accessibilityValue = weather
+        setToolSelected(weatherChip, weather != nil)
+        if let weather = weather { detail.append(weather) }
         let place = location?.name ?? location?.city ?? location?.district
-        if let place = place, !place.trimmed.isEmpty {
-            locationChip.setTitle(place, for: .normal)
-            applyChip(locationChip, selected: true)
-        } else {
-            locationChip.setTitle(
-                NSLocalizedString("onboarding.plant.add_location", comment: ""), for: .normal)
-            applyChip(locationChip, selected: false)
-        }
-        if tags.isEmpty {
-            tagChip.setTitle(
-                NSLocalizedString("timeline.composer.add_tag", comment: ""), for: .normal)
-            applyChip(tagChip, selected: false)
-        } else {
-            tagChip.setTitle(tags.joined(separator: " "), for: .normal)
-            applyChip(tagChip, selected: true)
-        }
+        locationChip.accessibilityValue = place
+        setToolSelected(locationChip, place?.trimmed.isEmpty == false)
+        if let place = place, !place.trimmed.isEmpty { detail.append(place) }
+        tagChip.accessibilityValue = tags.isEmpty ? nil : tags.joined(separator: " ")
+        setToolSelected(tagChip, !tags.isEmpty)
+        detail.append(contentsOf: tags)
+        mediaNoteLabel.text = detail.joined(separator: " · ")
+        mediaNoteLabel.isHidden = detail.isEmpty
     }
 
     private func refreshPhotoButton() {
-        if let photoKey = photoKey,
-           let url = BearyCloudKitSync.localMediaFileURL(forKey: photoKey),
-           let image = UIImage(contentsOfFile: url.path) {
-            photoButton.setBackgroundImage(image, for: .normal)
-            photoIconView.isHidden = true
-            photoTagLabel.text = "  " + NSLocalizedString(
-                "onboarding.plant.photo_added", comment: "") + "  "
-            photoTagLabel.isHidden = false
-            photoButton.accessibilityLabel = NSLocalizedString(
-                "onboarding.plant.remove_photo", comment: "")
-        } else {
-            photoButton.setBackgroundImage(nil, for: .normal)
-            photoIconView.isHidden = false
-            photoTagLabel.text = "  " + NSLocalizedString(
-                "onboarding.plant.add_photo", comment: "") + "  "
-            photoTagLabel.isHidden = false
-            photoButton.accessibilityLabel = NSLocalizedString(
-                "onboarding.plant.add_photo", comment: "")
+        setToolSelected(photoButton, photoKey != nil)
+        photoButton.accessibilityLabel = NSLocalizedString(
+            photoKey != nil ? "onboarding.plant.remove_photo" : "onboarding.plant.add_photo", comment: "")
+        guard let key = photoKey else {
+            thumbnailKey = nil
+            photoPreview.image = nil
+            photoPreview.isHidden = true
+            updatePrimaryTitle()
+            return
         }
+        guard thumbnailKey != key else { updatePrimaryTitle(); return }
+        thumbnailKey = key
+        photoPreview.image = nil
+        photoPreview.isHidden = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let thumbnail: CGImage?
+            if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
+               let source = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 360,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                ] as CFDictionary)
+            } else { thumbnail = nil }
+            DispatchQueue.main.async {
+                guard let self = self, self.photoKey == key, self.thumbnailKey == key else { return }
+                self.photoPreview.image = thumbnail.map { UIImage(cgImage: $0) }
+                self.photoPreview.isHidden = thumbnail == nil
+                if thumbnail == nil { self.thumbnailKey = nil }
+            }
+        }
+        updatePrimaryTitle()
     }
 
     private func refreshVoiceButton() {
-        voiceButton.setTitle(nil, for: .normal)
+        setToolSelected(voiceButton, isRecording || voiceId != nil)
+        voiceHolder.isHidden = voicePlayer.isHidden || voiceId == nil
+        voiceStatusLabel.isHidden = (!isRecording && voiceId == nil) || !voiceHolder.isHidden
+        voiceRemoveButton.isHidden = isRecording || voiceId == nil
         if isRecording {
-            voiceTimeLabel.text = NSLocalizedString(
-                "onboarding.plant.recording", comment: "")
-            voiceSubLabel.text = NSLocalizedString(
-                "onboarding.plant.voice_recording_sub", comment: "")
-            voiceWaveView.isRecording = true
-        } else if let voiceDuration = voiceDuration, voiceId != nil {
-            voiceTimeLabel.text = BearyVoiceStore.formattedRecordingTime(
-                TimeInterval(voiceDuration))
-            voiceSubLabel.text = NSLocalizedString(
-                "onboarding.plant.voice_done_sub", comment: "")
-            voiceWaveView.isRecording = false
-            voiceButton.accessibilityLabel = NSLocalizedString(
-                "onboarding.plant.remove_voice", comment: "")
+            voiceStatusLabel.text = NSLocalizedString(recorder?.isRecording == true
+                ? "onboarding.plant.recording" : "onboarding.plant.voice_preparing_v2", comment: "")
+            voiceButton.accessibilityLabel = voiceStatusLabel.text
+        } else if voiceId != nil {
+            voiceStatusLabel.text = BearyVoiceStore.formattedRecordingTime(TimeInterval(voiceDuration ?? 0))
+            voiceButton.accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
+            voiceButton.accessibilityValue = voiceStatusLabel.text
         } else {
-            voiceTimeLabel.text = NSLocalizedString(
-                "onboarding.plant.record_voice", comment: "")
-            voiceSubLabel.text = NSLocalizedString(
-                "onboarding.plant.voice_sub", comment: "")
-            voiceWaveView.isRecording = false
-            voiceButton.accessibilityLabel = NSLocalizedString(
-                "onboarding.plant.record_voice", comment: "")
+            voiceStatusLabel.text = nil
+            voiceButton.accessibilityLabel = NSLocalizedString("onboarding.plant.record_voice", comment: "")
+            voiceButton.accessibilityValue = nil
+            voicePlayer.stopPlayback()
+            voicePlayer.isHidden = true
         }
-    }
-
-    private func refreshTimelinePage() {
-        let hasEntry = savedEntryId != nil
-        timelineTitleLabel.text = NSLocalizedString(
-            hasEntry ? "onboarding.plant.title_timeline"
-                : "onboarding.plant.title_timeline_empty", comment: "")
-        timelineSubtitleLabel.text = NSLocalizedString(
-            hasEntry ? "onboarding.plant.subtitle_timeline"
-                : "onboarding.plant.subtitle_timeline_empty", comment: "")
-        var metaParts: [String] = []
-        if Calendar.current.isDateInToday(selectedDate) {
-            metaParts.append(NSLocalizedString("date.relative.today", comment: ""))
-            if hasEntry {
-                metaParts.append(NSLocalizedString("date.relative.justNow", comment: ""))
-            }
-        } else {
-            metaParts.append(BearyLocalizedDate.slashDateString(from: selectedDate))
-        }
-        if let weatherKey = weatherKey, let name = BearyText.weatherNames[weatherKey] {
-            metaParts.append(name)
-        }
-        if let place = location?.name ?? location?.city, !place.trimmed.isEmpty {
-            metaParts.append(place)
-        }
-        timelineMetaLabel.text = metaParts.joined(separator: " · ")
-        timelineBodyLabel.text = previewText()
-        refreshDonePage()
+        updatePrimaryTitle()
     }
 
     private func refreshDonePage() {
-        doneDateLabel.text = BearyLocalizedDate.slashDateWeekdayString(from: selectedDate)
-        doneMetaLabel.text = timelineMetaLabel.text
-        doneBodyLabel.text = previewText()
-        let name = displayName.trimmed
-        // Re-project each title from the current committed name on every
-        // refresh. Returning to the name page and clearing it must restore
-        // the original localized titles, not retain a previous personalized one.
-        func currentTitle(_ plain: String, namedFormat: String) -> String {
-            name.isEmpty ? plain : String(format: namedFormat, name)
+        let entry = savedReceipt.flatMap { $0.isContentExposable ? $0 : nil }
+        let hasEntry = entry != nil
+        doneTitleLabel?.text = NSLocalizedString(hasEntry
+            ? "onboarding.plant.title_done_saved_v2" : "onboarding.plant.title_done_empty_v2", comment: "")
+        storageStatusLabel.text = NSLocalizedString(hasEntry
+            ? "onboarding.plant.storage_saved_v2" : "onboarding.plant.storage_empty_v2", comment: "")
+        updateSyncNote()
+        receiptCard.isHidden = !hasEntry
+        if let entry = entry {
+            doneMetaLabel.text = entry.createdAt.map {
+                BearyLocalizedDate.slashDateWeekdayString(from: Date(millisecondsSince1970: $0))
+            }
+            let body = (entry.content ?? "").trimmed
+            doneBodyLabel.text = body
+            doneBodyLabel.isHidden = body.isEmpty
+            var details: [String] = []
+            if let images = entry.images, !images.isEmpty {
+                details.append(NSLocalizedString("onboarding.plant.photo_added", comment: ""))
+            }
+            if entry.voiceKey != nil {
+                details.append(NSLocalizedString("onboarding.plant.receipt_voice_v2", comment: ""))
+            }
+            receiptDetailLabel.text = details.joined(separator: " · ")
+            receiptDetailLabel.isHidden = details.isEmpty
         }
-        writeTitleLabel?.text = currentTitle(
-            NSLocalizedString("onboarding.plant.title_write", comment: ""),
-            namedFormat: NSLocalizedString("onboarding.plant.title_write_named_format", comment: ""))
-        storeTitleLabel?.text = currentTitle(
-            NSLocalizedString("onboarding.plant.title_store", comment: ""),
-            namedFormat: NSLocalizedString("onboarding.plant.title_store_named_format", comment: ""))
-        doneTitleLabel?.text = currentTitle(
-            NSLocalizedString("onboarding.plant.title_done", comment: ""),
-            namedFormat: NSLocalizedString("onboarding.plant.title_done_named_format", comment: ""))
-        var parts: [String] = []
-        if !name.isEmpty {
-            parts.append(String(
-                format: NSLocalizedString("onboarding.plant.summary_name_format", comment: ""), name))
-        }
-        parts.append(NSLocalizedString(
-            savedEntryId != nil ? "onboarding.plant.summary_entry_saved"
-                : "onboarding.plant.summary_entry_none", comment: ""))
-        var syncNames: [String] = []
-        if iCloudSwitch.isOn {
-            syncNames.append(NSLocalizedString("settings.icloud_sync.title", comment: ""))
-        }
-        if lanSwitch.isOn {
-            syncNames.append(NSLocalizedString("settings.lan_sync.title", comment: ""))
-        }
-        parts.append(syncNames.isEmpty
-            ? NSLocalizedString("onboarding.plant.summary_sync_off", comment: "")
-            : String(format: NSLocalizedString(
-                "onboarding.plant.summary_sync_on_format", comment: ""),
-                syncNames.joined(separator: NSLocalizedString(
-                    "onboarding.plant.sync_note_joiner", comment: ""))))
-        doneSummaryLabel?.text = parts.joined(separator: "\n")
+        doneSummaryLabel?.text = NSLocalizedString(hasEntry
+            ? "onboarding.plant.receipt_saved_v2" : "onboarding.plant.receipt_empty_v2", comment: "")
     }
 
-    /// 全部可跳过：填了「下一步」、没填「先跳过」，完成页「开始写日记」。
     private func updatePrimaryTitle() {
         let key: String
-        switch page {
-        case 0: key = "onboarding.plant.next"
-        case 1: key = (nameField.text ?? "").trimmed.isEmpty
-            ? "onboarding.plant.skip_step" : "onboarding.plant.next"
-        case 2: key = textView.text.trimmed.isEmpty && photoKey == nil && voiceId == nil
-            ? "onboarding.plant.skip_step" : "onboarding.plant.next"
-        case 3: key = "onboarding.plant.next"
-        default: key = "onboarding.plant.enter_timeline"
+        switch Stage(rawValue: page) ?? .welcome {
+        case .welcome: key = "onboarding.plant.write_first_v2"
+        case .write: key = hasDraftContent ? "onboarding.plant.save_continue_v2" : "onboarding.plant.skip_step"
+        case .storage: key = "onboarding.plant.continue"
+        case .done: key = "onboarding.plant.enter_home_v2"
         }
         primaryButton.setTitle(NSLocalizedString(key, comment: ""), for: .normal)
+    }
+
+    private var hasDraftContent: Bool {
+        !((textView.text ?? "").trimmed.isEmpty) || photoKey != nil || voiceId != nil
     }
 
     // MARK: 翻页与收尾
 
     @objc private func primaryTapped() {
-        guard !transitioning else { return }
+        guard !operationInProgress else { return }
         view.endEditing(true)
-        switch page {
-        case 0:
-            goToPage(1)
-        case 1:
+        switch Stage(rawValue: page) ?? .welcome {
+        case .welcome:
             displayName = (nameField.text ?? "").trimmed
             persistDraft()
-            refreshDonePage()
-            goToPage(2)
-        case 2:
-            continueFromFillPage()
-        case 3:
-            refreshDonePage()
-            goToPage(4)
-        default:
-            finish(openPlus: false)
+            goToPage(Stage.write.rawValue)
+        case .write:
+            saveThen { [weak self] in self?.goToPage(Stage.storage.rawValue) }
+        case .storage:
+            // Existing verified receipt or a skipped empty draft; if an old
+            // draft was restored or edited, revalidate before showing success.
+            saveThen { [weak self] in self?.goToPage(Stage.done.rawValue) }
+        case .done:
+            saveThen { [weak self] in self?.finish() }
         }
-    }
-
-    private func continueFromFillPage() {
-        if isRecording {
-            pendingAfterRecording = { [weak self] in
-                guard let self = self else { return }
-                self.continueFromFillPage()
-            }
-            recorder?.stop()
-            return
-        }
-        guard saveEntryIfNeeded() else {
-            showSaveFailed()
-            return
-        }
-        goToPage(3)
     }
 
     @objc private func backTapped() {
-        guard !transitioning, page > 0 else { return }
+        guard !operationInProgress, page > 0 else { return }
+        if isRecording {
+            stopRecordingThen { [weak self] in self?.goToPage((self?.page ?? 1) - 1) }
+            return
+        }
+        persistDraft()
         goToPage(page - 1)
     }
 
     @objc private func skipTapped() {
-        guard !transitioning else { return }
-        if isRecording {
-            pendingAfterRecording = { [weak self] in
-                guard let self = self else { return }
-                self.skipTapped()
-            }
-            recorder?.stop()
+        guard !operationInProgress, page < Stage.done.rawValue else { return }
+        displayName = (nameField.text ?? "").trimmed
+        view.endEditing(true)
+        // Skip skips instruction, NOT the user's diary. A failed save keeps
+        // the draft and page; the successful result alone permits finishing.
+        saveThen { [weak self] in self?.goToPage(Stage.done.rawValue) }
+    }
+
+    private func stopRecordingThen(_ next: @escaping () -> Void) {
+        guard pendingAfterRecording == nil else { return }
+        if recorder?.isRecording != true && !voiceStopping {
+            // Authorization may still be pending; stop() is a no-op in that
+            // state. Cancel only the not-yet-started recorder, invalidate its
+            // late callback, and continue with the already written draft.
+            voiceGeneration += 1
+            recorder?.cancel()
+            recorder = nil
+            isRecording = false
+            refreshVoiceButton()
+            next()
             return
         }
-        if page < 4 {
-            refreshDonePage()
-            goToPage(4)
+        pendingAfterRecording = next
+        setTransitionLocked(true)
+        if !voiceStopping {
+            voiceStopping = true
+            recorder?.stop()
         }
     }
 
-    @objc private func trialTapped() {
-        guard !transitioning else { return }
-        finish(openPlus: true)
+    private func saveThen(_ next: @escaping () -> Void) {
+        guard !isSaving, !isPickingPhoto, !isFinishing else { return }
+        if isRecording {
+            stopRecordingThen { [weak self] in self?.saveThen(next) }
+            return
+        }
+        voicePlayer.stopPlayback()
+        saveEntryIfNeeded { [weak self] ok in
+            guard let self = self else { return }
+            guard ok else {
+                if self.view.window != nil { self.showSaveFailed() }
+                return
+            }
+            // A backgrounded/dismissed session leaves a recoverable draft,
+            // not an unsolicited presentation or completion.
+            guard self.view.window != nil, !self.isBeingDismissed,
+                  UIApplication.shared.applicationState == .active else { return }
+            next()
+        }
     }
 
-    @objc private func freeTapped() {
-        guard !transitioning else { return }
-        refreshDonePage()
-        goToPage(4)
-    }
-
-    private func finish(openPlus: Bool) {
+    private func finish() {
+        guard !isFinishing else { return }
+        isFinishing = true
+        setTransitionLocked(true)
         BearyImportOnboarding.markSeen()
         clearDraft()
         let host = self.host
         let entryId = savedEntryId
         dismiss(animated: BearyMotion.animated(true)) {
-            guard let host = host else { return }
-            if let chrome = host as? BearyChromeViewController {
-                if let entryId = entryId {
-                    chrome.timelineVC?.refreshAfterPublish(entryId: entryId)
-                } else {
-                    chrome.timelineVC?.loadTimelineCachedOrRefresh()
-                }
-            }
-            if openPlus {
-                // Plus 页自带登录优先与真实价格/试用口径，引导不自画付款。
-                let plus = BearyPlusPageViewController(
-                    isPlus: BearyPlusGate.isRealPlus(user: SessionManager.shared.currentUser))
-                plus.modalPresentationStyle = .fullScreen
-                host.present(plus, animated: BearyMotion.animated(true))
+            guard let chrome = host as? BearyChromeViewController else { return }
+            if let entryId = entryId {
+                chrome.timelineVC?.refreshAfterPublish(entryId: entryId)
+            } else {
+                chrome.timelineVC?.loadTimelineCachedOrRefresh()
             }
         }
     }
@@ -1350,10 +1289,11 @@ extension BearyPlantOnboardingViewController {
         let keys = ["sun", "cloud", "cloudy", "rain", "snow", "fog", "thunder", "wind"]
         var actions: [UIAction] = keys.compactMap { key in
             guard let name = BearyText.weatherNames[key] else { return nil }
-            return UIAction(title: name) { [weak self] _ in
+            return UIAction(title: name, state: weatherKey == key ? .on : .off) { [weak self] _ in
                 guard let self = self else { return }
                 self.weatherKey = key
                 self.refreshChips()
+                self.weatherChip.menu = self.makeWeatherMenu()
                 self.persistDraft()
             }
         }
@@ -1363,6 +1303,7 @@ extension BearyPlantOnboardingViewController {
             guard let self = self else { return }
             self.weatherKey = nil
             self.refreshChips()
+            self.weatherChip.menu = self.makeWeatherMenu()
             self.persistDraft()
         })
         return UIMenu(children: actions)
@@ -1414,14 +1355,25 @@ extension BearyPlantOnboardingViewController {
     }
 
     @objc private func photoTapped() {
+        guard !operationInProgress else { return }
         if photoKey != nil {
-            photoKey = nil
-            photoDims = nil
-            refreshPhotoButton()
-            persistDraft()
+            BearyConfirmSheet.show(from: self,
+                title: NSLocalizedString("onboarding.plant.remove_photo", comment: ""),
+                message: nil, actions: [
+                    BearyConfirmSheet.Action(title: NSLocalizedString("onboarding.plant.remove_photo", comment: ""),
+                                             style: .destructive, handler: { [weak self] in
+                        guard let self = self, !self.operationInProgress else { return }
+                        // Remove only the draft reference. The last saved
+                        // entry may still own those original cached bytes.
+                        self.photoKey = nil
+                        self.photoDims = nil
+                        self.refreshPhotoButton()
+                        self.persistDraft()
+                    }),
+                    BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+                ])
             return
         }
-        // PHPicker 不需要相册权限，点行才打开。
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
@@ -1432,63 +1384,88 @@ extension BearyPlantOnboardingViewController {
 
     func picker(_ picker: PHPickerViewController,
                 didFinishPicking results: [PHPickerResult]) {
+        guard let provider = results.first?.itemProvider else {
+            picker.dismiss(animated: BearyMotion.animated(true))
+            return
+        }
+        isPickingPhoto = true
+        setTransitionLocked(true)
         picker.dismiss(animated: BearyMotion.animated(true))
-        guard let provider = results.first?.itemProvider else { return }
-        // 取原始字节不重编码：原图/HDR 照本地发布口径进缓存。
-        provider.loadDataRepresentation(
-            forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
-            guard let data = data else { return }
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.adoptPickedPhoto(data)
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { [weak self] data, _ in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let result = data.flatMap { Self.preparePickedPhoto($0) }
+                DispatchQueue.main.async {
+                    guard let self = self, self.isPickingPhoto else { return }
+                    self.isPickingPhoto = false
+                    self.setTransitionLocked(self.operationInProgress)
+                    guard let result = result else {
+                        if self.view.window != nil { self.showSaveFailed() }
+                        return
+                    }
+                    self.photoKey = result.key
+                    self.photoDims = result.dimensions
+                    self.refreshPhotoButton()
+                    self.persistDraft()
+                }
             }
         }
     }
 
-    private func adoptPickedPhoto(_ raw: Data) {
-        // 与本地发布同口径：剥 GPS 后原图字节进内容哈希缓存，
-        // 条目只引用哈希；进不了缓存就不收这张，不假装已加。
+    private static func preparePickedPhoto(_ raw: Data) -> (key: String, dimensions: [Int]?)? {
+        // Same original/HDR-preserving path, now off the main thread.
         let stripped = BearyImagePrep.strippedGPSData(raw) ?? raw
         let key = BearyCloudKitSync.cacheMediaData(stripped)
         guard BearyCloudKitSync.localMediaFileURL(forKey: key) != nil,
-              BearyCloudKitSync.ensurePersistentMedia(forKey: key) else {
-            showSaveFailed()
-            return
-        }
-        photoKey = key
-        if let size = BearyImagePrep.pixelSize(of: stripped) {
-            photoDims = [size.width, size.height]
-        } else {
-            photoDims = nil
-        }
-        refreshPhotoButton()
-        persistDraft()
+              BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
+        let dims = BearyImagePrep.pixelSize(of: stripped).map { [$0.width, $0.height] }
+        return (key, dims)
     }
 
     @objc private func voiceTapped() {
+        guard !operationInProgress else { return }
         if isRecording {
-            recorder?.stop()
+            if recorder?.isRecording == true, !voiceStopping {
+                voiceStopping = true
+                recorder?.stop()
+            } else if !voiceStopping {
+                voiceGeneration += 1
+                recorder?.cancel()
+                recorder = nil
+                isRecording = false
+                refreshVoiceButton()
+            }
             return
         }
-        if voiceId != nil {
-            if let voiceId = voiceId {
-                BearyVoiceStore.deleteVoiceId(
-                    voiceId, accountId: BearySampleDiaries.guestAccountId)
-                BearyVoiceStore.deleteVoice(
-                    forEntryId: entryId, accountId: BearySampleDiaries.guestAccountId)
+        if let voiceId = voiceId {
+            guard let url = Self.voiceFileURL(voiceId: voiceId, entryId: entryId),
+                  voicePlayer.configure(fileURL: url,
+                    name: NSLocalizedString("onboarding.plant.receipt_voice_v2", comment: "")) else {
+                showSaveFailed()
+                return
             }
-            voiceId = nil
-            voiceDuration = nil
             refreshVoiceButton()
-            persistDraft()
             return
         }
         // 点行才申请麦克风（录音器内部要权限，被拒回 permissionDenied）。
         let recorder = BearyVoiceRecorder()
         self.recorder = recorder
+        voiceGeneration += 1
+        let generation = voiceGeneration
+        voiceStopping = false
+        lastVoiceSecond = -1
+        recorder.onElapsed = { [weak self] elapsed, _ in
+            guard let self = self, self.voiceGeneration == generation, self.isRecording else { return }
+            let seconds = Int(elapsed)
+            guard seconds != self.lastVoiceSecond else { return }
+            self.lastVoiceSecond = seconds
+            self.voiceStatusLabel.text = BearyVoiceStore.formattedRecordingTime(elapsed)
+            self.voiceButton.accessibilityLabel = NSLocalizedString("onboarding.plant.recording", comment: "")
+            self.voiceButton.accessibilityValue = self.voiceStatusLabel.text
+        }
         recorder.onFinish = { [weak self] result in
-            guard let self = self else { return }
+            guard let self = self, self.voiceGeneration == generation else { return }
             self.isRecording = false
+            self.voiceStopping = false
             switch result {
             case .success(let recorded):
                 self.voiceId = recorded.voiceId
@@ -1509,17 +1486,46 @@ extension BearyPlantOnboardingViewController {
                                 title: NSLocalizedString("common.cancel", comment: ""),
                                 style: .cancel),
                         ])
+                } else if self.view.window != nil {
+                    let alert = UIAlertController(title: nil,
+                        message: NSLocalizedString(failure == .tooShort ? "composer.voice.too_short" : "composer.voice.record_failed", comment: ""),
+                        preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: NSLocalizedString("common.done", comment: ""), style: .default))
+                    self.present(alert, animated: BearyMotion.animated(true))
                 }
             }
             self.refreshVoiceButton()
             if let pending = self.pendingAfterRecording {
                 self.pendingAfterRecording = nil
-                pending()
+                self.setTransitionLocked(self.operationInProgress)
+                // User's already typed/recorded material remains safe when
+                // a permission or recorder error interrupts this operation.
+                if case .success = result { pending() }
             }
         }
         isRecording = true
         refreshVoiceButton()
         recorder.start(accountId: BearySampleDiaries.guestAccountId)
+    }
+
+    @objc private func removeVoiceTapped() {
+        guard !operationInProgress, voiceId != nil, !isRecording else { return }
+        BearyConfirmSheet.show(from: self,
+            title: NSLocalizedString("onboarding.plant.remove_voice", comment: ""),
+            message: nil, actions: [
+                BearyConfirmSheet.Action(title: NSLocalizedString("onboarding.plant.remove_voice", comment: ""),
+                                         style: .destructive, handler: { [weak self] in
+                    guard let self = self, !self.operationInProgress else { return }
+                    self.voicePlayer.clear()
+                    // No destructive deletion before the new diary version
+                    // has been saved. A previously saved recording must survive.
+                    self.voiceId = nil
+                    self.voiceDuration = nil
+                    self.refreshVoiceButton()
+                    self.persistDraft()
+                }),
+                BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
+            ])
     }
 
     // MARK: 第三页开关与导入
@@ -1547,18 +1553,21 @@ extension BearyPlantOnboardingViewController {
     }
 
     @objc private func importTapped() {
-        guard saveEntryIfNeeded() else {
-            showSaveFailed()
-            return
-        }
-        BearyImportOnboarding.markSeen()
-        clearDraft()
-        let host = self.host
-        dismiss(animated: BearyMotion.animated(true)) {
-            guard let host = host else { return }
-            BearyDiaryImportCoordinator.startOnboardingImport(from: host)
+        guard !operationInProgress else { return }
+        saveThen { [weak self] in
+            guard let self = self, !self.isFinishing else { return }
+            self.isFinishing = true
+            self.setTransitionLocked(true)
+            BearyImportOnboarding.markSeen()
+            self.clearDraft()
+            let host = self.host
+            self.dismiss(animated: BearyMotion.animated(true)) {
+                guard let host = host else { return }
+                BearyDiaryImportCoordinator.startOnboardingImport(from: host)
+            }
         }
     }
+
 }
 
 // MARK: - 真存第一篇与草稿
@@ -1566,137 +1575,260 @@ extension BearyPlantOnboardingViewController {
 extension BearyPlantOnboardingViewController {
 
     /// 语音文件落点：未存时按 voiceId，存过 adopt 改名后按 entryId。
-    private func voiceFileURL(voiceId: String) -> URL? {
+    private static func voiceFileURL(voiceId: String, entryId: String) -> URL? {
         if let url = BearyVoiceStore.fileURL(
-                forVoiceId: voiceId, fileExtension: "m4a",
-                accountId: BearySampleDiaries.guestAccountId),
-           FileManager.default.fileExists(atPath: url.path) {
-            return url
-        }
+            forVoiceId: voiceId, fileExtension: "m4a",
+            accountId: BearySampleDiaries.guestAccountId),
+           FileManager.default.fileExists(atPath: url.path) { return url }
         return BearyVoiceStore.audioURL(
             forEntryId: entryId, accountId: BearySampleDiaries.guestAccountId)
     }
 
-    /// 有内容才存、空篇不存；已存过再改走同 id upsert 不重复。
-    /// 返回 false 只在写盘/组装失败，调用方留在本页提示重试。
-    private func saveEntryIfNeeded() -> Bool {
-        let text = textView.text.trimmed
-        let hasContent = !text.isEmpty || photoKey != nil || voiceId != nil
-        guard hasContent else {
-            // 写了又全删掉：已存的那篇一并撤下，不留空篇在时间线。
-            if let savedEntryId = savedEntryId {
-                _ = BearyEntrySyncStore.removeEntry(
-                    accountId: BearySampleDiaries.guestAccountId, entryId: savedEntryId)
-                self.savedEntryId = nil
-                persistDraft()
+    private enum SaveOutcome {
+        case saved(Entry, adoptRevision: Bool)
+        case empty
+        case failed
+    }
+
+    private static func samePayload(_ left: BearyPlantOnboardingDraft,
+                                    _ right: BearyPlantOnboardingDraft) -> Bool {
+        var lhs = left
+        var rhs = right
+        lhs.displayName = nil; rhs.displayName = nil
+        lhs.savedEntryId = nil; rhs.savedEntryId = nil
+        lhs.savedUpdatedAt = nil; rhs.savedUpdatedAt = nil
+        lhs.step = nil; rhs.step = nil
+        return lhs == rhs
+    }
+
+    /// Main thread captures the draft once and locks the UI. Background work
+    /// owns file reads/hash/serialization and the real serial diary commit.
+    /// Completion is delivered even if the account generation changed.
+    private func saveEntryIfNeeded(completion: @escaping (Bool) -> Void) {
+        guard !isSaving, !isPickingPhoto else { completion(false); return }
+        view.endEditing(true)
+        let draft = makeDraftSnapshot()
+        let previouslySaved = lastCommittedDraft
+        let accountId = BearySampleDiaries.guestAccountId
+        let generation = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        persistDraft()
+        isSaving = true
+        setTransitionLocked(true)
+        primaryButton.setTitle(NSLocalizedString("onboarding.plant.saving_v2", comment: ""), for: .normal)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            var outcome: SaveOutcome = .failed
+            _ = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                guard BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == generation else { return false }
+                outcome = Self.commitDraft(draft, unchanged: previouslySaved.map {
+                    Self.samePayload($0, draft)
+                } ?? false)
+                if case .failed = outcome { return false }; return true
             }
-            return true
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.isSaving = false
+                self.setTransitionLocked(self.operationInProgress)
+                self.updatePrimaryTitle()
+                guard BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == generation else {
+                    completion(false); return
+                }
+                switch outcome {
+                case .saved(let entry, let adoptRevision):
+                    self.savedReceipt = entry
+                    self.savedEntryId = entry.id
+                    if adoptRevision { self.savedUpdatedAt = entry.updatedAt }
+                    self.lastCommittedDraft = draft
+                case .empty:
+                    self.savedReceipt = nil
+                    self.savedEntryId = nil
+                    self.savedUpdatedAt = nil
+                    self.lastCommittedDraft = draft
+                case .failed:
+                    // Keep both the draft and previously committed bytes.
+                    completion(false)
+                    return
+                }
+                self.persistDraft()
+                self.refreshDonePage()
+                completion(true)
+            }
         }
+    }
+
+    // Runs only on the shared diary queue; no reads of the controller/UI.
+    private static func commitDraft(_ draft: BearyPlantOnboardingDraft, unchanged: Bool) -> SaveOutcome {
+        let accountId = BearySampleDiaries.guestAccountId
+        let text = draft.text.trimmed
+        let hasContent = !text.isEmpty || draft.photoKey != nil || draft.voiceId != nil
+        if BearyTombstoneStore.ids(.purge, accountId: accountId).contains(draft.entryId) { return .failed }
+        if !hasContent && draft.savedEntryId == nil { return .empty }
+        guard let found = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [draft.entryId]) else { return .failed }
+        guard let existing = found.first else {
+            // A genuinely new UUID is absent. If an already-saved draft
+            // is missing, do not resurrect it.
+            if draft.savedEntryId != nil { return .failed }
+            return hasContent ? writeDraft(draft, existing: nil) : .empty
+        }
+        // The user may clear the editor after saving. That is not explicit
+        // permission to delete the last successfully published diary.
+        guard existing.isContentExposable else { return .failed }
+        if !hasContent || unchanged {
+            return .saved(existing, adoptRevision: existing.updatedAt == draft.savedUpdatedAt)
+        }
+        // A prior write may have committed before the receipt callback
+        // (interrupted app, old draft). Recognize the exact existing payload
+        // rather than writing over it or creating a duplicate.
+        if matchesDraft(existing, draft: draft) { return .saved(existing, adoptRevision: true) }
+        // Old drafts lack a baseline revision; concurrent changes must not
+        // be replaced by stale onboarding text or media.
+        guard let revision = draft.savedUpdatedAt, existing.updatedAt == revision else { return .failed }
+        return writeDraft(draft, existing: existing)
+    }
+
+    private static func matchesDraft(_ existing: Entry, draft: BearyPlantOnboardingDraft) -> Bool {
+        guard (existing.content ?? "").trimmed == draft.text.trimmed,
+              (existing.images ?? []) == (draft.photoKey.map { [$0] } ?? []),
+              existing.weather == draft.weatherKey, (existing.tags ?? []) == draft.tags,
+              existing.locationName == draft.locationName,
+              existing.locationDistrict == draft.locationDistrict,
+              existing.locationCountry == draft.locationCountry,
+              existing.locationRegion == draft.locationRegion,
+              existing.locationCity == draft.locationCity,
+              existing.locationStreet == draft.locationStreet,
+              existing.locationLatitude == draft.locationLatitude,
+              existing.locationLongitude == draft.locationLongitude,
+              existing.createdAt.map({ Calendar.current.isDate(
+                Date(millisecondsSince1970: $0), inSameDayAs: Date(millisecondsSince1970: draft.dateMs)
+              ) }) == true else { return false }
+        guard let voiceId = draft.voiceId else { return existing.voiceKey == nil }
+        guard let url = voiceFileURL(voiceId: voiceId, entryId: draft.entryId),
+              let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+              let hash = try? BearyCloudKitSync.cacheMediaFile(
+                  at: url, totalBytes: size.int64Value, progress: nil, isCancelled: { false }) else { return false }
+        return existing.voiceKey == hash && existing.voiceDuration == draft.voiceDuration
+    }
+
+    private static func writeDraft(_ draft: BearyPlantOnboardingDraft, existing: Entry?) -> SaveOutcome {
+        let accountId = BearySampleDiaries.guestAccountId
         let nowMs = Date.nowMs
-        // 选定日期 + 现在的时分秒（篇时区=设备时区），与编辑器
-        // 改日期同口径；选今天即现在。
         let calendar = Calendar.current
-        var comps = calendar.dateComponents([.year, .month, .day], from: selectedDate)
+        let date = Date(millisecondsSince1970: draft.dateMs)
+        var comps = calendar.dateComponents([.year, .month, .day], from: date)
         let time = calendar.dateComponents([.hour, .minute, .second], from: Date())
         comps.hour = time.hour
         comps.minute = time.minute
         comps.second = time.second
-        guard let created = calendar.date(from: comps) else { return false }
+        guard let created = calendar.date(from: comps) else { return .failed }
         let createdMs = min(Int((created.timeIntervalSince1970 * 1000).rounded()), nowMs)
+        // A first write constructs the entry; a subsequent write patches
+        // only the fields edited by onboarding instead of replacing unrelated
+        // data (e.g. a bookmark, snapshot, or a lock).
+        var entry: Entry
+        if let existing = existing {
+            guard existing.isContentExposable else { return .failed }
+            entry = existing
+        } else {
+            let dict: [String: Any] = [
+                "id": draft.entryId, "author_id": accountId, "created_at": createdMs,
+                "publish_at": createdMs, "updated_at": nowMs,
+                "tz_name": TimeZone.current.identifier, "visibility": "private", "is_mine": true,
+            ]
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            guard let data = try? JSONSerialization.data(withJSONObject: dict),
+                  let newEntry = try? decoder.decode(Entry.self, from: data) else { return .failed }
+            entry = newEntry
+            entry.localOrigin = true
+        }
+        entry.content = draft.text.trimmed
+        // Same date keeps the original timestamp; only an explicit date
+        // change moves buckets. Old published date is preserved.
+        let oldMs = existing?.createdAt
+        if let oldMs = oldMs, calendar.isDate(Date(millisecondsSince1970: oldMs), inSameDayAs: date) {
+            entry.createdAt = oldMs
+        } else { entry.createdAt = createdMs }
+        if existing == nil { entry.publishAt = createdMs }
+        entry.updatedAt = max(nowMs, (existing?.updatedAt ?? 0) + 1)
+        entry.weather = draft.weatherKey
+        entry.tags = draft.tags
+        entry.locationName = draft.locationName
+        entry.locationDistrict = draft.locationDistrict
+        entry.locationCountry = draft.locationCountry
+        entry.locationRegion = draft.locationRegion
+        entry.locationCity = draft.locationCity
+        entry.locationStreet = draft.locationStreet
+        entry.locationLatitude = draft.locationLatitude
+        entry.locationLongitude = draft.locationLongitude
+        if let key = draft.photoKey {
+            guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return .failed }
+            entry.images = [key]
+            entry.imgDims = draft.photoDims.map { [key: $0] }
+        } else { entry.images = []; entry.imgDims = nil }
+        if let voiceId = draft.voiceId {
+            guard let url = voiceFileURL(voiceId: voiceId, entryId: draft.entryId),
+                  let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber,
+                  let hash = try? BearyCloudKitSync.cacheMediaFile(
+                    at: url, totalBytes: size.int64Value, progress: nil, isCancelled: { false }),
+                  BearyCloudKitSync.ensurePersistentMedia(forKey: hash) else {
+                return .failed
+            }
+            entry.voiceKey = hash
+            entry.voiceDuration = draft.voiceDuration
+            entry.voiceFileExtension = "m4a"
+        } else {
+            entry.voiceKey = nil
+            entry.voiceDuration = nil
+            entry.voiceFileExtension = nil
+        }
+        guard let actualDate = entry.createdAt,
+              let dayKey = BearyBeijingDay.dayKey(ofMs: actualDate, tzName: entry.tzName) else { return .failed }
+        // If the target day has an existing damaged archive, never silently
+        // treat a failed read as a truly empty day and overwrite it.
+        if BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) == nil {
+            let main = BearyEntrySyncStore.dayFileURL(accountId: accountId, dayKey: dayKey)
+            let backup = BearyEntrySyncStore.backupDir(accountId: accountId)?
+                .appendingPathComponent(dayKey + ".json")
+            if [main, backup].compactMap({ $0 }).contains(where: {
+                FileManager.default.fileExists(atPath: $0.path)
+            }) { return .failed }
+        }
+        guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry,
+                                             removeFromOtherDays: oldMs != nil && oldMs != entry.createdAt),
+              let readback = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [draft.entryId])?.first,
+              readback.id == draft.entryId, readback.updatedAt == entry.updatedAt,
+              readback.isContentExposable, readback.content == entry.content,
+              (readback.images ?? []) == (entry.images ?? []),
+              readback.voiceKey == entry.voiceKey else { return .failed }
+        // Cache key is committed; no destructive replacement of any previous
+        // recording before the transaction succeeds.
+        if let voiceId = draft.voiceId {
+            BearyVoiceStore.adopt(voiceId: voiceId, toEntryId: draft.entryId, accountId: accountId)
+        }
+        return .saved(readback, adoptRevision: true)
+    }
 
-        var dict: [String: Any] = [
-            "id": entryId,
-            "author_id": BearySampleDiaries.guestAccountId,
-            "content": text,
-            "created_at": createdMs,
-            "publish_at": createdMs,
-            "updated_at": nowMs,
-            "tz_name": TimeZone.current.identifier,
-            "visibility": "private",
-            "is_mine": true,
-        ]
-        if let weatherKey = weatherKey { dict["weather"] = weatherKey }
-        if !tags.isEmpty { dict["tags"] = tags }
-        if let location = location {
-            if let value = location.name { dict["location_name"] = value }
-            if let value = location.district { dict["location_district"] = value }
-            if let value = location.country { dict["location_country"] = value }
-            if let value = location.region { dict["location_region"] = value }
-            if let value = location.city { dict["location_city"] = value }
-            if let value = location.street { dict["location_street"] = value }
-            if let value = location.latitude { dict["location_latitude"] = value }
-            if let value = location.longitude { dict["location_longitude"] = value }
-        }
-        if let photoKey = photoKey {
-            dict["images"] = [photoKey]
-            if let photoDims = photoDims {
-                dict["img_dims"] = [photoKey: photoDims]
-            }
-        }
-        if let voiceId = voiceId {
-            // 语音字节进内容哈希缓存随条目走（与编辑保存同口径）；
-            // 进不了缓存整篇不存，不发一篇没录音的假成功。
-            guard let voiceURL = voiceFileURL(voiceId: voiceId),
-                  let size = (try? FileManager.default.attributesOfItem(
-                    atPath: voiceURL.path))?[.size] as? NSNumber,
-                  let voiceHash = try? BearyCloudKitSync.cacheMediaFile(
-                    at: voiceURL, totalBytes: size.int64Value, progress: nil,
-                    isCancelled: { false }) else {
-                return false
-            }
-            dict["voice_key"] = voiceHash
-            dict["voice_duration"] = voiceDuration
-            dict["voice_file_extension"] = "m4a"
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: dict),
-              var entry = try? BearyJSON.decoder.decode(Entry.self, from: data) else {
-            return false
-        }
-        // 本地独有：同步收尾不删、将来开同步照常带走，不经服务器。
-        entry.localOrigin = true
-        guard BearyEntrySyncStore.upsertEntry(
-            accountId: BearySampleDiaries.guestAccountId,
-            entry: entry, removeFromOtherDays: true) else {
-            return false
-        }
-        savedEntryId = entryId
-        if let voiceId = voiceId {
-            BearyVoiceStore.adopt(
-                voiceId: voiceId, toEntryId: entryId,
-                accountId: BearySampleDiaries.guestAccountId)
-        }
-        persistDraft()
-        return true
+    private func makeDraftSnapshot() -> BearyPlantOnboardingDraft {
+        BearyPlantOnboardingDraft(
+            entryId: entryId, text: textView.text ?? "",
+            dateMs: Int(selectedDate.timeIntervalSince1970 * 1000),
+            weatherKey: weatherKey,
+            locationName: location?.name, locationDistrict: location?.district,
+            locationCountry: location?.country, locationRegion: location?.region,
+            locationCity: location?.city, locationStreet: location?.street,
+            locationLatitude: location?.latitude, locationLongitude: location?.longitude,
+            tags: tags, photoKey: photoKey, photoDims: photoDims,
+            voiceId: voiceId, voiceDuration: voiceDuration, savedEntryId: savedEntryId,
+            displayName: displayName, step: page, savedUpdatedAt: savedUpdatedAt)
     }
 
     private func persistDraft() {
-        let draft = BearyPlantOnboardingDraft(
-            entryId: entryId,
-            text: textView.text ?? "",
-            dateMs: Int(selectedDate.timeIntervalSince1970 * 1000),
-            weatherKey: weatherKey,
-            locationName: location?.name,
-            locationDistrict: location?.district,
-            locationCountry: location?.country,
-            locationRegion: location?.region,
-            locationCity: location?.city,
-            locationStreet: location?.street,
-            locationLatitude: location?.latitude,
-            locationLongitude: location?.longitude,
-            tags: tags,
-            photoKey: photoKey,
-            photoDims: photoDims,
-            voiceId: voiceId,
-            voiceDuration: voiceDuration,
-            savedEntryId: savedEntryId,
-            displayName: displayName)
-        if let data = try? JSONEncoder().encode(draft) {
-            UserDefaults.standard.set(data, forKey: Self.draftKey)
+        if let data = try? JSONEncoder().encode(makeDraftSnapshot()) {
+            UserDefaults.standard.set(data, forKey: draftStorageKey)
         }
     }
 
     private func restoreDraft() {
-        guard let data = UserDefaults.standard.data(forKey: Self.draftKey),
+        guard let data = UserDefaults.standard.data(forKey: draftStorageKey),
               let draft = try? JSONDecoder().decode(
                 BearyPlantOnboardingDraft.self, from: data) else {
             return
@@ -1717,11 +1849,16 @@ extension BearyPlantOnboardingViewController {
         voiceId = draft.voiceId
         voiceDuration = draft.voiceDuration
         savedEntryId = draft.savedEntryId
-        if let name = draft.displayName, !name.isEmpty { displayName = name }
+        savedUpdatedAt = draft.savedUpdatedAt
+        if let name = draft.displayName { displayName = name }
+        if !draft.text.trimmed.isEmpty || draft.photoKey != nil || draft.voiceId != nil
+            || draft.savedEntryId != nil || (draft.step ?? 0) > 0 {
+            restoredStep = Stage.write.rawValue
+        }
     }
 
     private func clearDraft() {
-        UserDefaults.standard.removeObject(forKey: Self.draftKey)
+        UserDefaults.standard.removeObject(forKey: draftStorageKey)
     }
 }
 
@@ -1730,17 +1867,79 @@ extension BearyPlantOnboardingViewController {
 extension BearyPlantOnboardingViewController {
 
     private enum GardenTiming {
-        static let grow: CFTimeInterval = 0.97
-        static let hold: CFTimeInterval = 0.11
-        static let recede: CFTimeInterval = 0.8
+        static let grow: CFTimeInterval = 0.78
+        static let hold: CFTimeInterval = 0.08
+        static let recede: CFTimeInterval = 0.65
+        static let cover = grow + hold
+    }
+
+    // Fixed 400×800 geometry and immutable textures. Only the container's
+    // transform changes with screen size. No image rasterization on a tap.
+    private struct GardenArtwork {
+        static let leafColors: [UInt32] = [0x2E9E5B, 0x3CB36B, 0x57C47E,
+                                           0x27854F, 0x6FCE8F, 0x1F7A45, 0x45B96F]
+        static let petalColors: [UInt32] = [0xF97316, 0xF6A5C0, 0xFB923C, 0xF9C6D8]
+        let leaves: [UInt32: CGImage]
+        let flowers: [UInt32: CGImage]
+        let wash: CGImage?
+        static func render() -> GardenArtwork {
+            var leaves: [UInt32: CGImage] = [:]
+            var flowers: [UInt32: CGImage] = [:]
+            for color in leafColors {
+                leaves[color] = BearyPlantPalette.canopyLeafImage(
+                    color: BearyPlantPalette.hex(color))?.cgImage
+            }
+            for color in petalColors {
+                flowers[color] = BearyPlantPalette.canopyFlowerImage(
+                    petal: BearyPlantPalette.hex(color))?.cgImage
+            }
+            // A soft gradient needs only a small texture, not a screen-sized
+            // @3x bitmap. The wash is opaque at coverage, even if rendering fails.
+            let wash = BearyPlantPalette.washImage(
+                size: CGSize(width: 216, height: 432))?.cgImage
+            return GardenArtwork(leaves: leaves, flowers: flowers, wash: wash)
+        }
     }
 
     private func buildGarden() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         gardenLayer.opacity = 0
         gardenLayer.masksToBounds = true
-        washLayer.opacity = 0
-        gardenLayer.addSublayer(washLayer)
+        gardenLayer.addSublayer(canopyLayer)
+        canopyLayer.bounds = CGRect(x: 0, y: 0, width: 400, height: 800)
         view.layer.addSublayer(gardenLayer)
+        CATransaction.commit()
+    }
+
+    private func layoutGarden() {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0, bounds != gardenBounds else { return }
+        if transitioning { cancelGardenTransition() }
+        gardenBounds = bounds
+        let scale = max(bounds.width / 400, bounds.height / 800)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gardenLayer.frame = bounds
+        canopyLayer.position = CGPoint(x: bounds.width / 2, y: bounds.height / 2)
+        canopyLayer.transform = CATransform3DMakeScale(scale, scale, 1)
+        CATransaction.commit()
+    }
+
+    private func prepareGardenIfNeeded() {
+        guard !gardenReady, !gardenPreparing else { return }
+        gardenPreparing = true
+        // All drawing is into private image contexts; UIKit view and CALayer
+        // creation/attachment stay on the main thread.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let artwork = GardenArtwork.render()
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.gardenPreparing = false
+                guard !self.gardenReady else { return }
+                self.installGarden(artwork)
+            }
+        }
     }
 
     /// 空间同款 mulberry 种子 RNG（20261222）：同调用顺序逐片复现布局。
@@ -1755,22 +1954,16 @@ extension BearyPlantOnboardingViewController {
         }
     }
 
-    /// 按空间 buildCanopy 原文重建：400×800 slice 居中裁切铺满整屏。
-    private func rebuildGardenPaths(from: Int, to: Int) {
-        gardenBounds = view.bounds
-        gardenLayer.frame = view.bounds
-        gardenLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
-        stemLayers = []
-        leafLayers = []
-        flowerLayers = []
-        let bounds = view.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let scale = max(bounds.width / 400, bounds.height / 800)
-        let originX = (bounds.width - 400 * scale) / 2
-        let originY = (bounds.height - 800 * scale) / 2
+    /// Build once in normalized coordinates, preserving the approved seed.
+    private func installGarden(_ artwork: GardenArtwork) {
+        guard !gardenReady else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let bounds = canopyLayer.bounds
+        let scale: CGFloat = 1
         func pt(_ x: Double, _ y: Double) -> CGPoint {
-            CGPoint(x: originX + CGFloat(x) * scale,
-                    y: originY + CGFloat(y) * scale)
+            CGPoint(x: CGFloat(x), y: CGFloat(y))
         }
         var rng = PlantRNG(state: 20261222)
 
@@ -1779,10 +1972,10 @@ extension BearyPlantOnboardingViewController {
                                  y: -bounds.height * 0.04,
                                  width: bounds.width * 1.08,
                                  height: bounds.height * 1.08)
-        washLayer.contents = BearyPlantPalette.washImage(
-            size: washLayer.frame.size)?.cgImage
+        washLayer.backgroundColor = BearyPlantPalette.hex(0x175C33).cgColor
+        washLayer.contents = artwork.wash
         washLayer.opacity = 0
-        gardenLayer.addSublayer(washLayer)
+        canopyLayer.addSublayer(washLayer)
 
         // 藤：主藤环 1 条（宽 6 #1F7A45）+ 支藤 14 条（宽 3.6 奇偶色）。
         func stemPath(_ segments: [(Double, Double, Double, Double,
@@ -1841,7 +2034,7 @@ extension BearyPlantOnboardingViewController {
             layer.lineCap = .round
             layer.lineJoin = .round
             layer.strokeEnd = 0
-            gardenLayer.addSublayer(layer)
+            canopyLayer.addSublayer(layer)
             stemLayers.append((layer, order))
         }
         addStem(mainPath, width: 6, color: 0x1F7A45, order: 0)
@@ -1879,126 +2072,162 @@ extension BearyPlantOnboardingViewController {
             }
         }
         // 逐叶取色/旋转/jitter（每叶 3 次 rand，顺序同空间）。
-        let leafColors: [UInt32] = [0x2E9E5B, 0x3CB36B, 0x57C47E,
-                                    0x27854F, 0x6FCE8F, 0x1F7A45, 0x45B96F]
-        var leafImages: [UInt32: CGImage?] = [:]
+        let leafColors = GardenArtwork.leafColors
         for point in leafPoints {
             let color = leafColors[Int(rng.next() * 7) % 7]
             let rotation = Double(Int(rng.next() * 360)) * .pi / 180
             let jitter = rng.next()
-            let edge = min(min(point.x, 400 - point.x) / 200,
-                           min(point.y, 800 - point.y) / 400)
+            let edge = max(0, min(min(point.x, 400 - point.x) / 200,
+                                  min(point.y, 800 - point.y) / 400))
             let layer = CALayer()
             let leafScale = CGFloat(point.size / 62) * scale
             layer.bounds = CGRect(x: 0, y: 0, width: 46 * leafScale,
                                   height: 64 * leafScale)
             layer.anchorPoint = CGPoint(x: 0.5, y: 31.0 / 64.0)
             layer.position = pt(point.x, point.y)
-            if leafImages[color] == nil {
-                leafImages[color] = BearyPlantPalette
-                    .canopyLeafImage(color: BearyPlantPalette.hex(color))?.cgImage
-            }
-            layer.contents = leafImages[color] ?? nil
-            layer.contentsScale = UIScreen.main.scale
+            layer.contents = artwork.leaves[color]
+            layer.contentsScale = 2
             layer.opacity = 0
-            layer.transform = CATransform3DMakeRotation(
-                CGFloat(rotation), 0, 0, 1)
-            layer.setValue(0.001, forKeyPath: "transform.scale")
-            gardenLayer.addSublayer(layer)
+            layer.transform = Self.gardenTransform(scale: 0.001, rotation: rotation)
+            canopyLayer.addSublayer(layer)
             leafLayers.append((layer, edge, jitter, rotation))
         }
 
         // 花 14 朵：逐花 fx/fy/size/jitter，瓣色 i%4 循环，无旋转。
-        let petalColors: [UInt32] = [0xF97316, 0xF6A5C0, 0xFB923C, 0xF9C6D8]
-        var flowerImages: [UInt32: CGImage?] = [:]
+        let petalColors = GardenArtwork.petalColors
         for index in 0..<14 {
             let fx = 30 + rng.next() * 340
             let fy = 30 + rng.next() * 740
             let size = 26 + rng.next() * 22
             let jitter = rng.next()
-            let edge = min(min(fx, 400 - fx) / 200,
-                           min(fy, 800 - fy) / 400)
+            let edge = max(0, min(min(fx, 400 - fx) / 200,
+                                  min(fy, 800 - fy) / 400))
             let color = petalColors[index % 4]
             let layer = CALayer()
             let diameter = CGFloat(39 * size / 30) * scale
             layer.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
             layer.position = pt(fx, fy)
-            if flowerImages[color] == nil {
-                flowerImages[color] = BearyPlantPalette
-                    .canopyFlowerImage(petal: BearyPlantPalette.hex(color))?.cgImage
-            }
-            layer.contents = flowerImages[color] ?? nil
-            layer.contentsScale = UIScreen.main.scale
+            layer.contents = artwork.flowers[color]
+            layer.contentsScale = 2
             layer.opacity = 0
-            layer.setValue(0.001, forKeyPath: "transform.scale")
-            gardenLayer.addSublayer(layer)
+            layer.transform = Self.gardenTransform(scale: 0.001)
+            canopyLayer.addSublayer(layer)
             flowerLayers.append((layer, edge, jitter))
         }
-        gardenLayer.opacity = 0
+        gardenReady = true
+    }
+
+    // Every animated property has exactly one owner per phase. Keyframe
+    // slices contain the delay and hold explicitly; no backwards fill from
+    // a future retreat can override a currently growing leaf or stem.
+    private static func gardenTransform(scale: Double, rotation: Double = 0) -> CATransform3D {
+        CATransform3DScale(CATransform3DMakeRotation(CGFloat(rotation), 0, 0, 1),
+                           CGFloat(scale), CGFloat(scale), 1)
+    }
+
+    private static func gardenKeys(_ path: String, values: [Any],
+                                   times: [Double], duration: Double) -> CAKeyframeAnimation {
+        let animation = CAKeyframeAnimation(keyPath: path)
+        animation.values = values
+        animation.keyTimes = times.map { NSNumber(value: min(1, max(0, $0 / duration))) }
+        animation.duration = duration
+        // Delay/hold segments have identical endpoints; easing applies only
+        // to actual movement, never a second animation on the same property.
+        animation.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut),
+                                          count: max(0, values.count - 1))
+        return animation
+    }
+
+    private static func phaseKeys(_ path: String, delay: Double, span: Double,
+                                  middle: (Any, Double)? = nil,
+                                  from: Any, to: Any, duration: Double) -> CAKeyframeAnimation {
+        var times = [0.0]
+        var values = [from]
+        if delay > 0 { times.append(delay); values.append(from) }
+        if let middle = middle {
+            times.append(delay + span * middle.1); values.append(middle.0)
+        }
+        times.append(delay + span); values.append(to)
+        if delay + span < duration { times.append(duration); values.append(to) }
+        return gardenKeys(path, values: values, times: times, duration: duration)
+    }
+
+    private func addPhase(to layer: CALayer, animations: [CAAnimation], duration: Double) {
+        let group = CAAnimationGroup()
+        group.animations = animations
+        group.duration = duration
+        // beginTime 0 is assigned at the same transaction commit. Children
+        // have relative times. Model values are already set with actions off.
+        layer.add(group, forKey: "garden.phase")
+    }
+
+    private func setGardenPose(covered: Bool) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for child in canopyLayer.sublayers ?? [] { child.removeAllAnimations() }
+        washLayer.opacity = covered ? 1 : 0
+        for stem in stemLayers { stem.layer.strokeEnd = covered ? 1 : 0 }
+        for leaf in leafLayers {
+            leaf.layer.transform = Self.gardenTransform(
+                scale: covered ? 1 : 0.001, rotation: leaf.rotation)
+            leaf.layer.opacity = covered ? 1 : 0
+        }
+        for flower in flowerLayers {
+            flower.layer.transform = Self.gardenTransform(scale: covered ? 1 : 0.001)
+            flower.layer.opacity = covered ? 1 : 0
+        }
+        gardenLayer.opacity = covered ? 1 : 0
+        CATransaction.commit()
     }
 
     #if DEBUG
-    /// 定格渲染任意进度帧（0–1 对应生长→停留→退去），截图比对用。
+    /// Screenshot test: same normalized geometry and phase schedule. Only
+    /// debug freeze may synchronously prepare artwork, never the tap path.
     func renderVineFrame(progress: Double) {
-        rebuildGardenPaths(from: page, to: min(page + 1, Self.pageCount - 1))
-        gardenLayer.opacity = 1
-        let total = GardenTiming.grow + GardenTiming.hold + GardenTiming.recede
-        let time = progress * total
-        let retreatStart = GardenTiming.grow + GardenTiming.hold
-        func clamp01(_ value: Double) -> Double { min(1, max(0, value)) }
-        if time < retreatStart {
-            washLayer.opacity = Float(clamp01((time - 0.14) / 0.52))
-            for stem in stemLayers {
-                stem.layer.strokeEnd = CGFloat(
-                    clamp01((time - stem.order * 0.3) / 0.56))
-            }
-            for leaf in leafLayers {
-                let local = clamp01(
-                    (time - leaf.edge * 0.33 - leaf.jitter * 0.09) / 0.46)
-                let scale = local < 0.72
-                    ? 1.06 * local / 0.72
-                    : 1.06 - 0.06 * (local - 0.72) / 0.28
-                let rot = leaf.rotation + (local < 0.72
-                    ? -26 + 30 * local / 0.72
-                    : 4 - 4 * (local - 0.72) / 0.28) * .pi / 180
-                leaf.layer.opacity = local > 0 ? 1 : 0
-                leaf.layer.transform = CATransform3DMakeRotation(
-                    CGFloat(rot), 0, 0, 1)
-                leaf.layer.setValue(max(0.001, scale),
-                                    forKeyPath: "transform.scale")
-            }
-            for flower in flowerLayers {
-                let local = clamp01((time - 0.43 - flower.jitter * 0.16) / 0.38)
-                let scale = local < 0.7
-                    ? 1.15 * local / 0.7
-                    : 1.15 - 0.15 * (local - 0.7) / 0.3
-                flower.layer.opacity = local > 0 ? 1 : 0
-                flower.layer.setValue(max(0.001, scale),
-                                      forKeyPath: "transform.scale")
-            }
-        } else {
-            let t = time - retreatStart
-            washLayer.opacity = Float(1 - clamp01((t - 0.2) / 0.52))
-            for stem in stemLayers {
-                stem.layer.strokeEnd = CGFloat(
-                    1 - clamp01((t - 0.16 - (1 - stem.order) * 0.12) / 0.52))
-            }
-            for leaf in leafLayers {
-                let local = clamp01(
-                    (t - (1 - leaf.edge) * 0.3 - leaf.jitter * 0.07) / 0.4)
-                leaf.layer.opacity = local < 1 ? 1 : 0
-                leaf.layer.transform = CATransform3DMakeRotation(
-                    CGFloat(leaf.rotation + local * 30 * .pi / 180), 0, 0, 1)
-                leaf.layer.setValue(max(0.001, 1 - local),
-                                    forKeyPath: "transform.scale")
-            }
-            for flower in flowerLayers {
-                let local = clamp01((t - (1 - flower.edge) * 0.2) / 0.3)
-                flower.layer.opacity = local < 1 ? 1 : 0
-                flower.layer.setValue(max(0.001, 1 - local),
-                                      forKeyPath: "transform.scale")
-            }
+        if !gardenReady { installGarden(GardenArtwork.render()) }
+        layoutGarden()
+        let time = min(1, max(0, progress)) * (GardenTiming.cover + GardenTiming.recede)
+        let retreat = time >= GardenTiming.cover
+        if retreat, page == Stage.welcome.rawValue { showPage(Stage.write.rawValue, animated: false) }
+        let t = retreat ? time - GardenTiming.cover : time
+        func eased(_ value: Double) -> Double {
+            let x = min(1, max(0, value))
+            return x * x * (3 - 2 * x)
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gardenLayer.opacity = 1
+        washLayer.opacity = Float(retreat ? 1 - eased((t - 0.16) / 0.43)
+                                         : eased((t - 0.10) / 0.49))
+        for stem in stemLayers {
+            let local = retreat ? eased((t - 0.10 - (1 - stem.order) * 0.10) / 0.44)
+                                : eased((t - stem.order * 0.24) / 0.46)
+            stem.layer.strokeEnd = CGFloat(retreat ? 1 - local : local)
+        }
+        for leaf in leafLayers {
+            let delay = retreat ? (1 - leaf.edge) * 0.23 + leaf.jitter * 0.05
+                                : leaf.edge * 0.25 + leaf.jitter * 0.07
+            let elapsed = t - delay
+            let local = eased(elapsed / (retreat ? 0.34 : 0.39))
+            let scale = retreat ? 1 - 0.999 * local : (local < 0.72
+                ? 0.001 + 1.059 * local / 0.72 : 1.06 - 0.06 * (local - 0.72) / 0.28)
+            let rotation = leaf.rotation + (retreat ? local * 26
+                : (local < 0.72 ? -24 + 28 * local / 0.72 : 4 - 4 * (local - 0.72) / 0.28)) * .pi / 180
+            leaf.layer.transform = Self.gardenTransform(scale: scale, rotation: rotation)
+            leaf.layer.opacity = Float(retreat ? 1 - eased((elapsed - 0.19) / 0.15)
+                                               : eased(elapsed / 0.08))
+        }
+        for flower in flowerLayers {
+            let delay = retreat ? (1 - flower.edge) * 0.15 : 0.29 + flower.jitter * 0.13
+            let elapsed = t - delay
+            let local = eased(elapsed / (retreat ? 0.26 : 0.32))
+            let scale = retreat ? 1 - 0.999 * local : (local < 0.7
+                ? 0.001 + 1.119 * local / 0.7 : 1.12 - 0.12 * (local - 0.7) / 0.3)
+            flower.layer.transform = Self.gardenTransform(scale: scale)
+            flower.layer.opacity = Float(retreat ? 1 - eased((elapsed - 0.12) / 0.14)
+                                                 : eased(elapsed / 0.09))
+        }
+        CATransaction.commit()
     }
     #endif
 
@@ -2009,36 +2238,25 @@ extension BearyPlantOnboardingViewController {
             pageView.alpha = 1
             pageView.transform = .identity
         }
-        backButton.isHidden = index == 0 || index == Self.pageCount - 1
+        for item in riseGroups[index] { item.alpha = 1; item.transform = .identity }
+        backButton.isHidden = index == Stage.welcome.rawValue
         skipButton.isHidden = index >= Self.pageCount - 1
         primaryButton.isHidden = false
-        for (offset, bear) in bearViews.enumerated() {
-            bear.isHidden = offset != index
-        }
-        vineProgress.currentPage = index
+        updateStepProgress(index)
+        persistDraft()
         updatePrimaryTitle()
         if animated, index < riseGroups.count, BearyMotion.animated(true) {
-            let delays: [TimeInterval] = [0.02, 0.08, 0.16, 0.22]
+            let delays: [TimeInterval] = [0.00, 0.04, 0.08, 0.12]
             for (offset, item) in riseGroups[index].enumerated() {
                 item.alpha = 0
-                item.transform = CGAffineTransform(translationX: 0, y: 16)
-                UIView.animate(withDuration: 0.55, // beary-lint: allow
+                item.transform = CGAffineTransform(translationX: 0, y: 8)
+                UIView.animate(withDuration: 0.30, // beary-lint: allow
                                delay: delays[min(offset, delays.count - 1)],
                                options: [.curveEaseOut, .allowUserInteraction]) {
                     item.alpha = 1
                     item.transform = .identity
                 }
             }
-        }
-        if animated, index == 2 {
-            DispatchQueue.main.async { [weak self] in
-                self?.textView.becomeFirstResponder()
-            }
-        }
-        if animated, UIAccessibility.isVoiceOverRunning,
-           index < pageTitleLabels.count {
-            UIAccessibility.post(
-                notification: .screenChanged, argument: pageTitleLabels[index])
         }
     }
 
@@ -2050,161 +2268,222 @@ extension BearyPlantOnboardingViewController {
     }
 
     private func goToPage(_ index: Int) {
-        guard !transitioning, index != page,
+        guard !operationInProgress, index != page,
               index >= 0, index < Self.pageCount else { return }
-        // 减动效照空间：140ms 淡出、换页、200ms 淡入，无植物无触觉。
-        guard BearyMotion.animated(true) else {
-            transitioning = true
-            setTransitionLocked(true)
-            UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
-                           options: [.curveEaseIn]) {
-                self.pageViews[self.page].alpha = 0
-            } completion: { _ in
-                self.showPage(index, animated: true)
-                self.pageViews[index].alpha = 0
-                UIView.animate(withDuration: 0.2, delay: 0, // beary-lint: allow
-                               options: [.curveEaseOut]) {
-                    self.pageViews[index].alpha = 1
-                } completion: { _ in
-                    self.transitioning = false
-                    self.setTransitionLocked(false)
-                }
-            }
-            return
-        }
         transitioning = true
+        transitionGeneration += 1
+        let generation = transitionGeneration
         setTransitionLocked(true)
         textView.resignFirstResponder()
-        rebuildGardenPaths(from: page, to: index)
-        let now = CACurrentMediaTime()
+        // If the user advances before the one-time warmup finishes, never
+        // block the main thread waiting for artwork. Use a short native fade.
+        guard BearyMotion.animated(true) else {
+            fadeToPage(index, generation: generation)
+            return
+        }
+        guard gardenReady, page == Stage.welcome.rawValue, index == Stage.write.rawValue else {
+            slideToPage(index, generation: generation)
+            return
+        }
+
+        setGardenPose(covered: false)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gardenLayer.opacity = 1
+        CATransaction.setCompletionBlock { [weak self] in
+            DispatchQueue.main.async {
+                guard let self = self, self.transitioning,
+                      self.transitionGeneration == generation else { return }
+                // Coverage is actually complete. Hold the opaque wash while
+                // the new page lays out; NEVER schedule uncover in advance.
+                self.showPage(index, animated: true)
+                self.view.layoutIfNeeded()
+                guard self.transitioning, self.transitionGeneration == generation else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                self.recedeGarden(generation: generation)
+            }
+        }
+        let duration = GardenTiming.cover
+        washLayer.opacity = 1
+        addPhase(to: washLayer, animations: [
+            Self.phaseKeys("opacity", delay: 0.10, span: 0.49,
+                           from: 0.0, to: 1.0, duration: duration)
+        ], duration: duration)
+        for stem in stemLayers {
+            stem.layer.strokeEnd = 1
+            addPhase(to: stem.layer, animations: [
+                Self.phaseKeys("strokeEnd", delay: stem.order * 0.24, span: 0.46,
+                               from: 0.0, to: 1.0, duration: duration)
+            ], duration: duration)
+        }
+        for leaf in leafLayers {
+            let delay = leaf.edge * 0.25 + leaf.jitter * 0.07
+            let initial = Self.gardenTransform(scale: 0.001, rotation: leaf.rotation - 24 * .pi / 180)
+            let peak = Self.gardenTransform(scale: 1.06, rotation: leaf.rotation + 4 * .pi / 180)
+            let final = Self.gardenTransform(scale: 1, rotation: leaf.rotation)
+            leaf.layer.transform = final
+            leaf.layer.opacity = 1
+            addPhase(to: leaf.layer, animations: [
+                Self.phaseKeys("transform", delay: delay, span: 0.39,
+                               middle: (NSValue(caTransform3D: peak), 0.72),
+                               from: NSValue(caTransform3D: initial), to: NSValue(caTransform3D: final),
+                               duration: duration),
+                Self.phaseKeys("opacity", delay: delay, span: 0.08,
+                               from: 0.0, to: 1.0, duration: duration)
+            ], duration: duration)
+        }
+        for flower in flowerLayers {
+            let delay = 0.29 + flower.jitter * 0.13
+            let final = Self.gardenTransform(scale: 1)
+            flower.layer.transform = final
+            flower.layer.opacity = 1
+            addPhase(to: flower.layer, animations: [
+                Self.phaseKeys("transform", delay: delay, span: 0.32,
+                               middle: (NSValue(caTransform3D: Self.gardenTransform(scale: 1.12)), 0.7),
+                               from: NSValue(caTransform3D: Self.gardenTransform(scale: 0.001)),
+                               to: NSValue(caTransform3D: final), duration: duration),
+                Self.phaseKeys("opacity", delay: delay, span: 0.09,
+                               from: 0.0, to: 1.0, duration: duration)
+            ], duration: duration)
+        }
         CATransaction.commit()
+    }
 
-        // 生长照空间 growCanopy：藤 560ms、叶 460ms 弹簧、花 380ms、
-        // 绿幕 520ms 延迟 140ms 铺满；全部重叠编排不排队。
-        let stemTiming = CAMediaTimingFunction(
-            controlPoints: 0.22, 1, 0.36, 1)
-        let springTiming = CAMediaTimingFunction(
-            controlPoints: 0.34, 1.45, 0.64, 1)
-        let retreatTiming = CAMediaTimingFunction(
-            controlPoints: 0.55, 0, 0.85, 0.4)
-        addAnimation(to: washLayer, keyPath: "opacity", from: 0, to: 1,
-                     begin: now + 0.14, duration: 0.52,
-                     timing: CAMediaTimingFunction(name: .easeOut))
-        for stem in stemLayers {
-            addAnimation(to: stem.layer, keyPath: "strokeEnd",
-                         from: 0, to: 1, begin: now + stem.order * 0.3,
-                         duration: 0.56, timing: stemTiming)
+    private func recedeGarden(generation: Int) {
+        guard transitioning, transitionGeneration == generation else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self] in
+            DispatchQueue.main.async {
+                guard let self = self, self.transitioning,
+                      self.transitionGeneration == generation else { return }
+                self.finishGardenTransition()
+                self.announcePageAndFocus()
+            }
         }
+        let duration = GardenTiming.recede
         for leaf in leafLayers {
-            let begin = now + leaf.edge * 0.33 + leaf.jitter * 0.09
-            addKeyAnimation(to: leaf.layer, keyPath: "transform.scale",
-                            values: [0.001, 1.06, 1], keyTimes: [0, 0.72, 1],
-                            begin: begin, duration: 0.46, timing: springTiming)
-            addKeyAnimation(
-                to: leaf.layer, keyPath: "transform.rotation.z",
-                values: [leaf.rotation - 26 * .pi / 180,
-                         leaf.rotation + 4 * .pi / 180, leaf.rotation],
-                keyTimes: [0, 0.72, 1],
-                begin: begin, duration: 0.46, timing: springTiming)
-            addAnimation(to: leaf.layer, keyPath: "opacity", from: 0, to: 1,
-                         begin: begin, duration: 0.01, timing: stemTiming)
+            let delay = (1 - leaf.edge) * 0.23 + leaf.jitter * 0.05
+            let from = Self.gardenTransform(scale: 1, rotation: leaf.rotation)
+            let to = Self.gardenTransform(scale: 0.001, rotation: leaf.rotation + 26 * .pi / 180)
+            leaf.layer.transform = to
+            leaf.layer.opacity = 0
+            addPhase(to: leaf.layer, animations: [
+                Self.phaseKeys("transform", delay: delay, span: 0.34,
+                               from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: to),
+                               duration: duration),
+                Self.phaseKeys("opacity", delay: delay + 0.19, span: 0.15,
+                               from: 1.0, to: 0.0, duration: duration)
+            ], duration: duration)
         }
         for flower in flowerLayers {
-            let begin = now + 0.43 + flower.jitter * 0.16
-            addKeyAnimation(to: flower.layer, keyPath: "transform.scale",
-                            values: [0.001, 1.15, 1], keyTimes: [0, 0.7, 1],
-                            begin: begin, duration: 0.38, timing: springTiming)
-            addAnimation(to: flower.layer, keyPath: "opacity",
-                         from: 0, to: 1, begin: begin, duration: 0.01,
-                         timing: stemTiming)
-        }
-
-        // 绿幕铺满停留 110ms 后换页（看不见换页瞬间），随后退去。
-        let swapDelay = GardenTiming.grow + GardenTiming.hold
-        DispatchQueue.main.asyncAfter(deadline: .now() + swapDelay) { [weak self] in
-            guard let self = self, self.transitioning else { return }
-            self.showPage(index, animated: true)
-            UIImpactFeedbackGenerator(style: .light)
-                .impactOccurred(intensity: 0.5)
-        }
-        // 退去照空间 retreatCanopy：中心叶花先收、藤与绿幕随后。
-        let reveal = now + swapDelay
-        for leaf in leafLayers {
-            let begin = reveal + (1 - leaf.edge) * 0.3 + leaf.jitter * 0.07
-            addAnimation(to: leaf.layer, keyPath: "transform.scale",
-                         from: 1, to: 0.001, begin: begin, duration: 0.4,
-                         timing: retreatTiming)
-            addAnimation(to: leaf.layer, keyPath: "transform.rotation.z",
-                         from: CGFloat(leaf.rotation),
-                         to: CGFloat(leaf.rotation + 30 * .pi / 180),
-                         begin: begin, duration: 0.4, timing: retreatTiming)
-        }
-        for flower in flowerLayers {
-            addAnimation(to: flower.layer, keyPath: "transform.scale",
-                         from: 1, to: 0.001,
-                         begin: reveal + (1 - flower.edge) * 0.2,
-                         duration: 0.3, timing: retreatTiming)
+            let delay = (1 - flower.edge) * 0.15
+            let to = Self.gardenTransform(scale: 0.001)
+            flower.layer.transform = to
+            flower.layer.opacity = 0
+            addPhase(to: flower.layer, animations: [
+                Self.phaseKeys("transform", delay: delay, span: 0.26,
+                               from: NSValue(caTransform3D: Self.gardenTransform(scale: 1)),
+                               to: NSValue(caTransform3D: to), duration: duration),
+                Self.phaseKeys("opacity", delay: delay + 0.12, span: 0.14,
+                               from: 1.0, to: 0.0, duration: duration)
+            ], duration: duration)
         }
         for stem in stemLayers {
-            addAnimation(to: stem.layer, keyPath: "strokeEnd",
-                         from: 1, to: 0,
-                         begin: reveal + 0.16 + (1 - stem.order) * 0.12,
-                         duration: 0.52, timing: retreatTiming)
+            stem.layer.strokeEnd = 0
+            addPhase(to: stem.layer, animations: [
+                Self.phaseKeys("strokeEnd", delay: 0.10 + (1 - stem.order) * 0.10,
+                               span: 0.44, from: 1.0, to: 0.0, duration: duration)
+            ], duration: duration)
         }
-        addAnimation(to: washLayer, keyPath: "opacity", from: 1, to: 0,
-                     begin: reveal + 0.2, duration: 0.52,
-                     timing: CAMediaTimingFunction(name: .easeIn))
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + swapDelay + GardenTiming.recede + 0.03) {
-            [weak self] in
-            guard let self = self else { return }
-            self.gardenLayer.sublayers?.forEach { $0.removeAllAnimations() }
-            self.gardenLayer.removeAllAnimations()
-            self.gardenLayer.opacity = 0
-            self.transitioning = false
-            self.setTransitionLocked(false)
+        washLayer.opacity = 0
+        addPhase(to: washLayer, animations: [
+            Self.phaseKeys("opacity", delay: 0.16, span: 0.43,
+                           from: 1.0, to: 0.0, duration: duration)
+        ], duration: duration)
+        CATransaction.commit()
+    }
+
+    private func slideToPage(_ index: Int, generation: Int) {
+        let from = page
+        let outgoing = pageViews[from]
+        let direction: CGFloat = index > from ? 1 : -1
+        showPage(index, animated: false)
+        let incoming = pageViews[index]
+        // Same container and fixed header/footer, so both pages move a short
+        // distance on the same axis. No layout bounce or new modal.
+        outgoing.isHidden = false
+        contentContainer.bringSubviewToFront(incoming)
+        incoming.alpha = 0
+        incoming.transform = CGAffineTransform(translationX: 14 * direction, y: 0)
+        UIView.animate(withDuration: 0.28, delay: 0, // beary-lint: allow
+                       options: [.curveEaseInOut, .beginFromCurrentState]) {
+            outgoing.alpha = 0
+            outgoing.transform = CGAffineTransform(translationX: -14 * direction, y: 0)
+            incoming.alpha = 1
+            incoming.transform = .identity
+        } completion: { [weak self] _ in
+            guard let self = self, self.transitioning, self.transitionGeneration == generation else { return }
+            outgoing.isHidden = true
+            outgoing.alpha = 1
+            outgoing.transform = .identity
+            self.finishGardenTransition()
+            self.announcePageAndFocus()
         }
     }
 
-    private func addAnimation(to layer: CALayer, keyPath: String,
-                              from: CGFloat, to: CGFloat,
-                              begin: CFTimeInterval, duration: CFTimeInterval,
-                              timing: CAMediaTimingFunction) {
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.fromValue = from
-        animation.toValue = to
-        animation.beginTime = begin
-        animation.duration = duration
-        animation.timingFunction = timing
-        animation.fillMode = .both
-        animation.isRemovedOnCompletion = false
-        layer.add(animation, forKey: keyPath + "-\(begin)")
-        layer.setValue(to, forKeyPath: keyPath)
-    }
-
-    private func addKeyAnimation(to layer: CALayer, keyPath: String,
-                                 values: [Double], keyTimes: [NSNumber],
-                                 begin: CFTimeInterval, duration: CFTimeInterval,
-                                 timing: CAMediaTimingFunction) {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.values = values
-        animation.keyTimes = keyTimes
-        animation.beginTime = begin
-        animation.duration = duration
-        animation.timingFunction = timing
-        animation.fillMode = .both
-        animation.isRemovedOnCompletion = false
-        layer.add(animation, forKey: keyPath + "-key-\(begin)")
-        if let last = values.last {
-            layer.setValue(last, forKeyPath: keyPath)
+    private func announcePageAndFocus() {
+        if page == Stage.write.rawValue, view.window != nil, !UIAccessibility.isVoiceOverRunning {
+            textView.becomeFirstResponder()
+        }
+        if UIAccessibility.isVoiceOverRunning, page < pageTitleLabels.count {
+            UIAccessibility.post(notification: .screenChanged, argument: pageTitleLabels[page])
         }
     }
+
+    private func fadeToPage(_ index: Int, generation: Int) {
+        UIView.animate(withDuration: 0.14, delay: 0, // beary-lint: allow
+                       options: [.curveEaseIn, .beginFromCurrentState]) {
+            self.pageViews[self.page].alpha = 0
+        } completion: { [weak self] _ in
+            guard let self = self, self.transitioning,
+                  self.transitionGeneration == generation else { return }
+            self.showPage(index, animated: false)
+            self.pageViews[index].alpha = 0
+            UIView.animate(withDuration: 0.2, delay: 0, // beary-lint: allow
+                           options: [.curveEaseOut, .beginFromCurrentState]) {
+                self.pageViews[index].alpha = 1
+            } completion: { [weak self] _ in
+                guard let self = self, self.transitioning,
+                      self.transitionGeneration == generation else { return }
+                self.finishGardenTransition()
+                self.announcePageAndFocus()
+            }
+        }
+    }
+
+    private func finishGardenTransition() {
+        setGardenPose(covered: false)
+        transitioning = false
+        setTransitionLocked(operationInProgress)
+    }
+
+    private func cancelGardenTransition() {
+        transitionGeneration += 1
+        for pageView in pageViews { pageView.layer.removeAllAnimations() }
+        for group in riseGroups { for item in group { item.layer.removeAllAnimations() } }
+        UIView.performWithoutAnimation {
+            showPage(page, animated: false)
+            if page < riseGroups.count {
+                for item in riseGroups[page] { item.alpha = 1; item.transform = .identity }
+            }
+        }
+        finishGardenTransition()
+    }
+
 }
 
-/// 植物装饰色板与精灵：只供 canopy 转场/角落藤/页脚藤/卡内芽，
+/// 植物装饰色板与精灵：只供首次 canopy 转场，
 /// 静态模块一律走 BearyColors/BearyDynamicType 现行 token。
 enum BearyPlantPalette {
     static func hex(_ value: UInt32) -> UIColor {
@@ -2213,105 +2492,11 @@ enum BearyPlantPalette {
                 blue: CGFloat(value & 0xFF) / 255, alpha: 1)
     }
 
-    static func leafImage(size: CGFloat, color: UIColor,
-                          variant: Int = 0) -> UIImage? {
-        let side = max(8, size)
-        let format = UIGraphicsImageRendererFormat()
-        format.opaque = false
-        return UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side), format: format).image { context in
-            let cg = context.cgContext
-            cg.translateBy(x: side / 2, y: side / 2)
-            // 不对称手绘叶：叶尖偏移、叶脊弯曲、边缘种子噪声。
-            var state = UInt64(7000 + variant * 131)
-            func noise() -> CGFloat {
-                state &+= 0x9E3779B97F4A7C15
-                var z = state
-                z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-                z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-                return CGFloat((z ^ (z >> 31)) >> 11) / 9007199254740992.0
-            }
-            let length = side * 0.96
-            let width = side * 0.27
-            let tipOffset = (noise() - 0.5) * side * 0.08
-            let path = UIBezierPath()
-            path.move(to: CGPoint(x: -length / 2, y: 0))
-            path.addCurve(
-                to: CGPoint(x: length / 2, y: tipOffset),
-                controlPoint1: CGPoint(
-                    x: -length * 0.18,
-                    y: -width * (0.9 + noise() * 0.35)),
-                controlPoint2: CGPoint(
-                    x: length * 0.22,
-                    y: -width * (0.62 + noise() * 0.3)))
-            path.addCurve(
-                to: CGPoint(x: -length / 2, y: 0),
-                controlPoint1: CGPoint(
-                    x: length * 0.2,
-                    y: width * (0.55 + noise() * 0.3)),
-                controlPoint2: CGPoint(
-                    x: -length * 0.2,
-                    y: width * (0.85 + noise() * 0.35)))
-            path.close()
-            color.setFill()
-            path.fill()
-            // 中央弯脊叶脉 + 每侧 3 条斜脉，白 35%。
-            UIColor.white.withAlphaComponent(0.35).setStroke()
-            let vein = UIBezierPath()
-            vein.move(to: CGPoint(x: -length / 2 + 3, y: 0))
-            vein.addQuadCurve(
-                to: CGPoint(x: length / 2 - 3, y: tipOffset),
-                controlPoint: CGPoint(x: 0, y: tipOffset * 0.4 - side * 0.02))
-            vein.lineWidth = max(1, side * 0.018)
-            vein.lineCapStyle = .round
-            vein.stroke()
-            for index in 1...3 {
-                let t = CGFloat(index) / 4
-                let baseX = -length / 2 + length * t
-                let baseY = tipOffset * t
-                for sign: CGFloat in [-1, 1] {
-                    let rib = UIBezierPath()
-                    rib.move(to: CGPoint(x: baseX, y: baseY))
-                    rib.addLine(to: CGPoint(
-                        x: baseX + length * 0.14,
-                        y: baseY + sign * width * (0.85 - t * 0.4)))
-                    rib.lineWidth = max(0.8, side * 0.012)
-                    rib.lineCapStyle = .round
-                    rib.stroke()
-                }
-            }
-        }
-    }
-
-    static func flowerImage(size: CGFloat, petal: UIColor) -> UIImage? {
-        let side = max(8, size)
-        let format = UIGraphicsImageRendererFormat()
-        format.opaque = false
-        return UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side), format: format).image { _ in
-            let center = CGPoint(x: side / 2, y: side / 2)
-            petal.setFill()
-            for index in 0..<5 {
-                let angle = CGFloat(index) / 5 * .pi * 2 - .pi / 2
-                let petalCenter = CGPoint(
-                    x: center.x + cos(angle) * side * 0.27,
-                    y: center.y + sin(angle) * side * 0.27)
-                UIBezierPath(ovalIn: CGRect(
-                    x: petalCenter.x - side * 0.23, y: petalCenter.y - side * 0.23,
-                    width: side * 0.46, height: side * 0.46)).fill()
-            }
-            hex(0xF6C453).setFill()
-            UIBezierPath(ovalIn: CGRect(
-                x: center.x - side * 0.16, y: center.y - side * 0.16,
-                width: side * 0.32, height: side * 0.32)).fill()
-        }
-    }
-
-
     /// 空间叶形原文：M0,-31 C19,-19 23,9 0,33 C-23,9 -19,-19 0,-31，
     /// 叶脉 M0,-26 C1,-8 1,12 0,29，白 55% 线宽 2.2（此处 2 倍绘制）。
     static func canopyLeafImage(color: UIColor) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
         format.opaque = false
         return UIGraphicsImageRenderer(
             size: CGSize(width: 92, height: 128), format: format).image { _ in
@@ -2342,6 +2527,7 @@ enum BearyPlantPalette {
     /// （此处 2 倍绘制，画布 78）。
     static func canopyFlowerImage(petal: UIColor) -> UIImage? {
         let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
         format.opaque = false
         return UIGraphicsImageRenderer(
             size: CGSize(width: 78, height: 78), format: format).image { _ in
@@ -2367,6 +2553,7 @@ enum BearyPlantPalette {
     static func washImage(size: CGSize) -> UIImage? {
         guard size.width > 0, size.height > 0 else { return nil }
         let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
         format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             let cg = context.cgContext
@@ -2421,223 +2608,5 @@ enum BearyPlantPalette {
                 cg.restoreGState()
             }
         }
-    }
-}
-
-/// 角落藤：静止态常驻，6 叶 + 1 粉花，种子固定形状。
-final class BearyPlantCornerVineView: UIView {
-    private let seed: UInt32
-    init(seed: UInt32) {
-        self.seed = seed
-        super.init(frame: .zero)
-        backgroundColor = .clear
-        isOpaque = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func draw(_ rect: CGRect) {
-        var state = seed
-        func next() -> CGFloat {
-            state &+= 0x6D2B79F5
-            var t = state
-            t = (t ^ (t >> 15)) &* (t | 1)
-            t ^= t &+ ((t ^ (t >> 7)) &* (t | 61))
-            return CGFloat(t ^ (t >> 14)) / 4294967296
-        }
-        let stem = UIBezierPath()
-        stem.move(to: CGPoint(x: rect.width, y: rect.height))
-        stem.addCurve(to: CGPoint(x: rect.width * 0.18, y: rect.height * 0.2),
-                      controlPoint1: CGPoint(x: rect.width * 0.72, y: rect.height * 0.92),
-                      controlPoint2: CGPoint(x: rect.width * 0.3, y: rect.height * 0.55))
-        BearyPlantPalette.hex(0x1F7A45).setStroke()
-        stem.lineWidth = 3
-        stem.lineCapStyle = .round
-        stem.stroke()
-        let greens: [UInt32] = [0x2E9E5B, 0x3CB36B, 0x27854F, 0x57C47E, 0x1D7040, 0x2B8A52]
-        for index in 0..<6 {
-            let t = CGFloat(index) / 5
-            let center = CGPoint(
-                x: rect.width * (0.92 - t * 0.68) + (next() - 0.5) * 14,
-                y: rect.height * (0.94 - t * 0.66) + (next() - 0.5) * 12)
-            let size = 30 + next() * 22
-            guard let leaf = BearyPlantPalette.leafImage(
-                size: size, color: BearyPlantPalette.hex(greens[index])) else { continue }
-            let context = UIGraphicsGetCurrentContext()
-            context?.saveGState()
-            context?.translateBy(x: center.x, y: center.y)
-            context?.rotate(by: -0.7 + next() * 1.4)
-            leaf.draw(in: CGRect(x: -size / 2, y: -size / 2, width: size, height: size))
-            context?.restoreGState()
-        }
-        if let flower = BearyPlantPalette.flowerImage(
-            size: 26, petal: BearyPlantPalette.hex(0xF6A5C0)) {
-            flower.draw(in: CGRect(x: rect.width * 0.12, y: rect.height * 0.08,
-                                   width: 26, height: 26))
-        }
-    }
-}
-
-/// 卡内芽：随字数长大（scale/rotation 由控制器驱动）。
-final class BearyPlantSproutView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func draw(_ rect: CGRect) {
-        let stem = UIBezierPath()
-        stem.move(to: CGPoint(x: rect.midX, y: rect.maxY - 4))
-        stem.addQuadCurve(to: CGPoint(x: rect.midX, y: rect.midY),
-                          controlPoint: CGPoint(x: rect.midX + 4, y: rect.height * 0.72))
-        BearyPlantPalette.hex(0x1F7A45).setStroke()
-        stem.lineWidth = 3.5
-        stem.lineCapStyle = .round
-        stem.stroke()
-        for (angle, color, size) in [(-0.85, UInt32(0x2E9E5B), CGFloat(42)),
-                                     (0.55, UInt32(0x57C47E), CGFloat(36))] {
-            guard let leaf = BearyPlantPalette.leafImage(
-                size: size, color: BearyPlantPalette.hex(color)) else { continue }
-            let context = UIGraphicsGetCurrentContext()
-            context?.saveGState()
-            context?.translateBy(x: rect.midX, y: rect.midY + 2)
-            context?.rotate(by: CGFloat(angle))
-            leaf.draw(in: CGRect(x: -size / 2, y: -size / 2, width: size, height: size))
-            context?.restoreGState()
-        }
-    }
-}
-
-/// 语音波形：7 柱橙条。
-final class BearyPlantWaveView: UIView {
-    var isRecording = false { didSet { setNeedsDisplay() } }
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func draw(_ rect: CGRect) {
-        let heights: [CGFloat] = [10, 18, 26, 14, 22, 12, 8]
-        BearyColors.orange.setFill()
-        let barWidth: CGFloat = 4
-        let gap = (rect.width - barWidth * 7) / 6
-        for (index, height) in heights.enumerated() {
-            let x = CGFloat(index) * (barWidth + gap)
-            UIBezierPath(roundedRect: CGRect(
-                x: x, y: (rect.height - height) / 2, width: barWidth, height: height),
-                cornerRadius: 2).fill()
-        }
-    }
-}
-
-/// 完成页热力格：色阶照回顾热力图 BearyHeatmapView.color(forLevel:)。
-final class BearyPlantHeatView: UIView {
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            setNeedsDisplay()
-        }
-    }
-    override func draw(_ rect: CGRect) {
-        let levels = [0, 1, 0, 2, 0, 1, 3, 0, 2, 0, 1, 0, 4]
-        let cell: CGFloat = 14
-        let gap: CGFloat = 5
-        let total = cell * CGFloat(levels.count) + gap * CGFloat(levels.count - 1)
-        var x = (rect.width - total) / 2
-        for level in levels {
-            BearyHeatmapView.color(forLevel: level).setFill()
-            UIBezierPath(roundedRect: CGRect(
-                x: x, y: (rect.height - cell) / 2, width: cell, height: cell),
-                cornerRadius: 4).fill() // beary-lint: allow
-            x += cell + gap
-        }
-    }
-}
-
-/// 页脚藤进度：280×34，节点 x=26/102/178/254 y=20，轨 + 绿填充
-/// dash 动画，当前叶 30 旋转 38° 弹性移动（末页仍叶）。
-final class BearyPlantVineProgressView: UIView {
-    var currentPage: Int = 0 {
-        didSet { update(animated: window != nil) }
-    }
-    private let trackLayer = CAShapeLayer()
-    private let fillLayer = CAShapeLayer()
-    private let leafLayer = CALayer()
-    private var nodeLayers: [CAShapeLayer] = []
-    private let nodeXs: [CGFloat] = [26, 83, 140, 197, 254]
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        for layer in [trackLayer, fillLayer] {
-            layer.fillColor = UIColor.clear.cgColor
-            layer.lineWidth = 3
-            layer.lineCap = .round
-            self.layer.addSublayer(layer)
-        }
-        trackLayer.strokeColor = BearyPlantPalette.hex(0xCFE6D6).cgColor
-        fillLayer.strokeColor = BearyPlantPalette.hex(0x2E9E5B).cgColor
-        for _ in 0..<5 {
-            let node = CAShapeLayer()
-            node.fillColor = BearyPlantPalette.hex(0xBCDCC6).cgColor
-            layer.addSublayer(node)
-            nodeLayers.append(node)
-        }
-        leafLayer.bounds = CGRect(x: 0, y: 0, width: 30, height: 30)
-        leafLayer.contents = BearyPlantPalette.leafImage(
-            size: 30, color: BearyPlantPalette.hex(0x2E9E5B))?.cgImage
-        leafLayer.transform = CATransform3DMakeRotation(38 * .pi / 180, 0, 0, 1)
-        layer.addSublayer(leafLayer)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let originX = (bounds.width - 280) / 2
-        let path = UIBezierPath()
-        path.move(to: CGPoint(x: originX + nodeXs[0], y: 20))
-        for x in nodeXs.dropFirst() {
-            path.addLine(to: CGPoint(x: originX + x, y: 20))
-        }
-        trackLayer.frame = bounds
-        fillLayer.frame = bounds
-        trackLayer.path = path.cgPath
-        fillLayer.path = path.cgPath
-        for (index, node) in nodeLayers.enumerated() {
-            node.path = UIBezierPath(ovalIn: CGRect(
-                x: originX + nodeXs[index] - 4, y: 16, width: 8, height: 8)).cgPath
-        }
-        update(animated: false)
-    }
-
-    private func update(animated: Bool) {
-        let originX = (bounds.width - 280) / 2
-        let fraction = CGFloat(min(max(currentPage, 0), 4)) / 4
-        let leafPosition = CGPoint(x: originX + nodeXs[min(max(currentPage, 0), 4)], y: 14)
-        if animated, BearyMotion.animated(true) {
-            let fill = CABasicAnimation(keyPath: "strokeEnd")
-            fill.fromValue = fillLayer.presentation()?.strokeEnd ?? fillLayer.strokeEnd
-            fill.toValue = fraction
-            fill.duration = 0.7
-            fill.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
-            fillLayer.add(fill, forKey: "fill")
-            let move = CASpringAnimation(keyPath: "position")
-            move.fromValue = leafLayer.presentation()?.position ?? leafLayer.position
-            move.toValue = leafPosition
-            move.damping = 14
-            move.stiffness = 120
-            move.mass = 1
-            move.duration = move.settlingDuration
-            leafLayer.add(move, forKey: "move")
-        }
-        fillLayer.strokeEnd = fraction
-        leafLayer.position = leafPosition
     }
 }

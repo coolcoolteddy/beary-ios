@@ -1,39 +1,32 @@
 #!/usr/bin/env python3
-"""Source/catalog and synthetic projection sequence; no app, no diary data."""
-import json,re
+"""Source/catalog contract; no app, no diary data.
+
+Four-step onboarding titles are static localized strings: the name is
+optional input on the welcome page and is never projected into a page
+title, so clearing it cannot leave a stale personalized title behind
+(the failure the previous named/default projection guarded against).
+"""
+import json
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]/'ios/App/App'
 s=(root/'BearyPlantOnboardingViewController.swift').read_text()
-body=s.split('private func refreshDonePage()',1)[1].split('private func updatePrimaryTitle()',1)[0]
-projection=body.split('let name = displayName.trimmed',1)[1].split('var parts: [String]',1)[0]
-assert 'name.isEmpty ? plain : String(format: namedFormat, name)' in projection
-assert 'if !name.isEmpty' not in projection
-assert projection.count('?.text = currentTitle(')==3
-pairs={
-  'write':('onboarding.plant.title_write','onboarding.plant.title_write_named_format'),
-  'store':('onboarding.plant.title_store','onboarding.plant.title_store_named_format'),
-  'done':('onboarding.plant.title_done','onboarding.plant.title_done_named_format'),
-}
+# No named-format title projection remains anywhere in the controller.
+for named in ('title_write_named_format','title_store_named_format','title_done_named_format'):
+    assert named not in s, named
+assert 'currentTitle(' not in s
+# Static titles: write/store built once, done re-derived from entry state.
+assert 'makeTitle("onboarding.plant.title_write")' in s
+assert 'makeTitle("onboarding.plant.title_store_v2")' in s
+done=s.split('private func refreshDonePage()',1)[1].split('private func updatePrimaryTitle()',1)[0]
+assert '"onboarding.plant.title_done_saved_v2"' in done
+assert '"onboarding.plant.title_done_empty_v2"' in done
+assert 'displayName' not in done
 strings=json.loads((root/'Localizable.xcstrings').read_text())['strings']
-for page,(plain,named) in pairs.items():
-    assert f'makeTitle("{plain}")' in s
-    assert re.search(rf'{page}TitleLabel\?\.text = currentTitle\(\s*NSLocalizedString\("{re.escape(plain)}", comment: ""\),\s*namedFormat: NSLocalizedString\("{re.escape(named)}", comment: ""\)\)',projection)
+for key in ('onboarding.plant.title_write','onboarding.plant.title_store_v2',
+            'onboarding.plant.title_done_saved_v2','onboarding.plant.title_done_empty_v2'):
     for lang in ('en','zh-Hans'):
-        default=strings[plain]['localizations'][lang]['stringUnit']['value']
-        fmt=strings[named]['localizations'][lang]['stringUnit']['value']
-        assert default and '%@' not in default and fmt.count('%@')==1
-        # Every refresh derives from current committed input, not old label.
-        prior=None
-        for raw in ('Fixture A','', '  \n\t  ','Fixture B','%@ 中文🙂',''):
-            name=raw.strip()
-            projected=default if not name else fmt.replace('%@',name)
-            if not name: assert projected==default
-            else: assert name in projected
-            if prior and raw=='': assert projected==default
-            prior=projected
-# Existing committed name capture, IME settlement, refresh and navigation intact.
-primary=s.split('private func primaryTapped()',1)[1].split('private func continueFromFillPage()',1)[0]
-assert primary.index('view.endEditing(true)')<primary.index('displayName = (nameField.text ?? "").trimmed')<primary.index('refreshDonePage()')<primary.index('goToPage(2)')
-assert 'persistDraft()' in primary
-assert 'displayName =' not in projection and 'persistDraft()' not in projection
-print('onboarding named/default title projection source/catalog and synthetic sequence passed')
+        value=strings[key]['localizations'][lang]['stringUnit']['value']
+        assert value and '%@' not in value, (key,lang)
+# Committed-name capture stays: trimmed name field text is what persists.
+assert 'displayName = (nameField.text ?? "").trimmed' in s
+print('onboarding static-title (no stale personalized title) source/catalog contract passed')
