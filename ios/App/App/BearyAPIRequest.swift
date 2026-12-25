@@ -12,6 +12,30 @@ protocol BearyOKEnvelope: Decodable {
     var message: String? { get }
 }
 
+/// Retirement proof must observe the current server, not a prior isolated
+/// GET (including another credential's in-memory HTTP cache). Only the two
+/// read-only proof calls opt in; ordinary isolated requests keep their policy.
+enum BearyRetirementProofHTTP {
+    static func configuration() -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return config
+    }
+
+    static let session = URLSession(configuration: configuration())
+
+    static func uncached(_ original: URLRequest) -> URLRequest {
+        var request = original
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("no-cache, no-store, max-age=0", forHTTPHeaderField: "Cache-Control")
+        request.setValue("no-cache", forHTTPHeaderField: "Pragma")
+        return request
+    }
+}
+
 extension BearyAPI {
 
     // 原始请求：只负责发请求，不做业务映射。
@@ -94,6 +118,7 @@ extension BearyAPI {
         jsonBody: [String: Any]? = nil,
         token: String,
         timeout: TimeInterval? = nil,
+        retirementProof: Bool = false,
         completion: @escaping (Data?, Int, Error?) -> Void
     ) -> URLSessionDataTask? {
         // 开发者模式网络模拟：断网时直调 perform 的请求同样直接失败、不发包——
@@ -123,7 +148,11 @@ extension BearyAPI {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
-        let task = Self.isolatedSession.dataTask(with: req) { data, response, error in
+        let session = retirementProof ? BearyRetirementProofHTTP.session : Self.isolatedSession
+        if retirementProof {
+            req = BearyRetirementProofHTTP.uncached(req)
+        }
+        let task = session.dataTask(with: req) { data, response, error in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             BearyAppLog.api(method: method, path: path, status: status)
             completion(data, status, error)
@@ -144,6 +173,7 @@ extension BearyAPI {
         jsonBody: [String: Any]? = nil,
         token: String,
         timeout: TimeInterval? = nil,
+        retirementProof: Bool = false,
         completion: @escaping (Result<T, APIError>) -> Void
     ) -> URLSessionDataTask? {
         // 开发者模式网络模拟（仅内存）：断网 / 500 直接失败、不发请求（绕开重试）；
@@ -163,7 +193,8 @@ extension BearyAPI {
         let completion: (Result<T, APIError>) -> Void = BearyDevPreviewState.networkSimulation == .slow
             ? { result in DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { outerCompletion(result) } }
             : outerCompletion
-        return performIsolated(path, query: query, method: method, jsonBody: jsonBody, token: token, timeout: timeout) { [weak self] data, status, error in
+        return performIsolated(path, query: query, method: method, jsonBody: jsonBody, token: token, timeout: timeout,
+                               retirementProof: retirementProof) { [weak self] data, status, error in
             guard let self = self else { return }
             if let e = error as NSError?, e.code == NSURLErrorCancelled { completion(.failure(.cancelled)); return }
             if let e = error { completion(.failure(.network(e))); return }
@@ -326,6 +357,7 @@ extension BearyAPI {
         before: Int? = nil,
         beforeId: String? = nil,
         timeout: TimeInterval? = nil,
+        retirementProof: Bool = false,
         completion: @escaping (Result<EntryList, APIError>) -> Void
     ) {
         var q: [String: String] = ["scope": scope.rawValue, "limit": "\(min(max(limit, 1), 50))"]
@@ -335,7 +367,8 @@ extension BearyAPI {
         // 无从锚定，只会重取同一页。
         if let bid = beforeId, !bid.isEmpty { q["before_id"] = bid }
         if let aid = scope.authorId { q["author_id"] = "\(aid)" }
-        requestWithToken("/beary/api/entries", query: q, token: token, timeout: timeout, completion: completion)
+        requestWithToken("/beary/api/entries", query: q, token: token, timeout: timeout,
+                         retirementProof: retirementProof, completion: completion)
     }
 
     /// ok 信封请求共享入口（账户登录／Passkey／MCP key 管理 13 处 +

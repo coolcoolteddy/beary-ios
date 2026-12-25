@@ -168,14 +168,22 @@ struct MCPInboxItem: Decodable {
 }
 
 private struct MCPInboxListResponse: Decodable {
-    var entries: [MCPInboxItem]?
+    var entries: [MCPInboxItem]
 }
 
 extension BearyAPI {
 
     func mcpInboxList(limit: Int, completion: @escaping (Result<[MCPInboxItem], APIError>) -> Void) {
         request("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"]) { (result: Result<MCPInboxListResponse, APIError>) in
-            completion(result.map { $0.entries ?? [] })
+            completion(result.map { $0.entries })
+        }
+    }
+
+    /// Read-only retirement verification: distinguish a real empty inbox
+    /// from a missing field or a cached response under another session.
+    func mcpLegacyInboxIsEmpty(token: String, completion: @escaping (Result<Bool, APIError>) -> Void) {
+        requestWithToken("/beary/api/mcp-inbox", query: ["limit": "1"], token: token, retirementProof: true) { (result: Result<MCPInboxListResponse, APIError>) in
+            completion(result.map { $0.entries.isEmpty })
         }
     }
 
