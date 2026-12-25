@@ -40,10 +40,11 @@ final class BearyColdStartLaunchTests: XCTestCase {
         XCTAssertFalse(chrome.contains("BearyEntrySync.shared.kickAll(userId: uid, settingsAccountId: uid)"))
         XCTAssertTrue(chrome.contains("BearyColdStartSync.cancelPendingLaunchKick()"))
         let appear = try section(scene, from: "override func viewDidAppear(_ animated: Bool)", to: "override func traitCollectionDidChange")
-        XCTAssertTrue(appear.contains("BearyColdStartSync.noteFirstScreenShown()"))
+        XCTAssertTrue(appear.contains("BearyColdStartSync.noteFirstScreenShown("))
         let launch = try appSource("BearyColdStartLaunch.swift")
         XCTAssertTrue(launch.contains("BearyEntrySync.shared.kickAll(userId: userId, settingsAccountId: userId)"))
         XCTAssertTrue(launch.contains("BearyColdStartSyncGate.shouldRun"))
+        XCTAssertFalse(launch.contains("BearyAPI."))
     }
 
     func testPredecodedHoldImageMatchesOriginalPixels() throws {

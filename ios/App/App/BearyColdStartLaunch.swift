@@ -29,10 +29,10 @@ enum BearyColdStartSync {
     private static var pendingUserId: Int?
     private static var pendingEpoch: Int?
 
-    static func scheduleLaunchKick(userId: Int, authEpoch: Int) {
+    static func scheduleLaunchKick(userId: Int, authEpoch: Int, currentUserId: Int?, currentEpoch: Int) {
         pendingUserId = userId
         pendingEpoch = authEpoch
-        flushIfReady()
+        flushIfReady(currentUserId: currentUserId, currentEpoch: currentEpoch)
     }
 
     static func cancelPendingLaunchKick() {
@@ -40,15 +40,13 @@ enum BearyColdStartSync {
         pendingEpoch = nil
     }
 
-    static func noteFirstScreenShown() {
+    static func noteFirstScreenShown(currentUserId: Int?, currentEpoch: Int) {
         firstScreenShown = true
-        flushIfReady()
+        flushIfReady(currentUserId: currentUserId, currentEpoch: currentEpoch)
     }
 
-    private static func flushIfReady() {
+    private static func flushIfReady(currentUserId: Int?, currentEpoch: Int) {
         guard let userId = pendingUserId, let epoch = pendingEpoch else { return }
-        let currentUserId = SessionManager.shared.currentUser?.id
-        let currentEpoch = BearyAPI.shared.authEpoch
         guard BearyColdStartSyncGate.shouldRun(
             firstScreenShown: firstScreenShown,
             pendingUserId: userId,

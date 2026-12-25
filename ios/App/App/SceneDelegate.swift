@@ -1215,7 +1215,11 @@ final class BearyChromeViewController: UIViewController {
             if let uid = user?.id {
                 // 冷启动整轮同步延后到首屏首次显示之后；kickAll 本身的
                 // 选路、去重与腿顺序不变。显示前若切号或 epoch 变化，排队作废。
-                BearyColdStartSync.scheduleLaunchKick(userId: uid, authEpoch: BearyAPI.shared.authEpoch)
+                BearyColdStartSync.scheduleLaunchKick(
+                    userId: uid,
+                    authEpoch: BearyAPI.shared.authEpoch,
+                    currentUserId: SessionManager.shared.currentUser?.id,
+                    currentEpoch: BearyAPI.shared.authEpoch)
                 // MCP 收编（本地化批4支20）：登录／切号拉中转队列落
                 // 本地＋存量扫入；服务端未部署时静默失败不退役。
                 BearyMCPInboxSync.shared.kick(userId: uid)
@@ -1329,7 +1333,9 @@ final class BearyChromeViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // 首屏首次显示后再放行冷启动整轮同步；之后的登录／切号 kick 仍即时走同一入口。
-        BearyColdStartSync.noteFirstScreenShown()
+        BearyColdStartSync.noteFirstScreenShown(
+            currentUserId: SessionManager.shared.currentUser?.id,
+            currentEpoch: BearyAPI.shared.authEpoch)
         // 引导时序（v3 接线）：旧顺序先弹引导、后跑 veil——引导虽为 modal 不会被
         // veil 子视图盖住，但 veil 揭开动画会在引导层下空跑；现改为 veil 优先：
         // veil 仍在时由 removeLaunchVeil 完成时触发自动引导，veil 已不在时
