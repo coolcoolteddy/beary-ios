@@ -23,12 +23,16 @@ extension BearyDetailViewController {
 
     @objc func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
-        guard !imageCarousel.isActive else { return }
+        guard !imageCarousel.isActive else {
+            stripPinch.cancelForBlockedPresentation(slots: imageSlots, stack: imagesStack, normalizeRow: !imageCarousel.isActive)
+            return
+        }
         stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
     }
 
     func resetImageStripPinch() {
-        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
+        imageCarousel.cancelInteractionForReset()
+        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, scrollEnabled: !imageCarousel.isActive)
     }
 
     /// 图片排版切档：重绘图片区（renderImages 按新档排版，阅读位置不动）。

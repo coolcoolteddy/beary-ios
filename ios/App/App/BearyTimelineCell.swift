@@ -1027,12 +1027,17 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
         // 日记上锁泡沫盖着时不捏合（图在泡沫下变形漏轮廓）。
-        guard !imageCarousel.isActive, !isLockFoamActive else { return }
+        guard !imageCarousel.isActive, !isLockFoamActive else {
+            stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive)
+            return
+        }
         stripPinch.handle(gesture, slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, visibleCount: thumbImageViews.count, settleDuration: BearyMotion.normal)
     }
 
     private func resetImageStripPinch() {
-        stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView)
+        imageCarousel.setInteractionBlocked(isLockFoamActive)
+        imageCarousel.cancelInteractionForReset()
+        stripPinch.reset(slots: thumbImageViews, stack: thumbsStack, scrollView: thumbsScrollView, scrollEnabled: !isLockFoamActive && !imageCarousel.isActive)
     }
 
     /// C4：时间线引用占位/来源行已并入公共 BearyQuoteCardView（showGone /
@@ -1548,7 +1553,9 @@ final class BearyTimelineCell: UITableViewCell {
             setNeedsLayout()
         }
         // 泡沫盖着时图片条不横滑（图在泡沫下移动漏轮廓），揭示后恢复。
-        thumbsScrollView.isScrollEnabled = !locked
+        if locked { stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive) }
+        imageCarousel.setInteractionBlocked(locked)
+        if !imageCarousel.isActive { thumbsScrollView.isScrollEnabled = !locked && !stripPinch.isTracking }
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
         // VoiceOver 合并：时间＋天气＋标题＋正文合成一个停靠，逐段滑读

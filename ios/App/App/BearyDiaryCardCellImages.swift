@@ -32,12 +32,17 @@ extension BearyDiaryCardCell {
     @objc func imageStripPinched(_ gesture: UIPinchGestureRecognizer) {
         // 轮播档不捏合（整页滚动，间距恒 0；捏合只在横列档）。
         // 日记上锁泡沫盖着时不捏合（图在泡沫下变形漏轮廓）。
-        guard !imageCarousel.isActive, !isLockFoamActive else { return }
+        guard !imageCarousel.isActive, !isLockFoamActive else {
+            stripPinch.cancelForBlockedPresentation(slots: imageSlots, stack: imagesStack, normalizeRow: !imageCarousel.isActive)
+            return
+        }
         stripPinch.handle(gesture, slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, visibleCount: imageSlots.filter { !$0.isHidden }.count, settleDuration: BearyMotion.normal)
     }
 
     func resetImageStripPinch() {
-        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView)
+        imageCarousel.setInteractionBlocked(isLockFoamActive)
+        imageCarousel.cancelInteractionForReset()
+        stripPinch.reset(slots: imageSlots, stack: imagesStack, scrollView: imagesScrollView, scrollEnabled: !isLockFoamActive && !imageCarousel.isActive)
     }
 
     /// 内联九宫格点格：与图片条 imageTapped 同款分发——feed 走 onImageTapped，
