@@ -77,7 +77,18 @@ class DraftRemoteAck(unittest.TestCase):
         peer=part(draft,"func serveExchange(remote:","private func applyExchangeResult")
         self.assertIn("applyExchangeResult(.unproven(merged)",peer)
         owner=part(draft,"private struct BearyDraftExchangeOwner","/// Same-version media")
-        self.assertIn("currentAuthEpoch == authEpoch",owner)
+        self.assertIn("authEpoch = BearyAPI.shared.authEpoch",owner)
+        self.assertIn("BearyAPI.shared.authEpoch == authEpoch",owner)
+        self.assertNotIn("SessionManager.shared.currentAuthEpoch",owner)
+        # App and hostless CoreTests compile the same BearyAPI; tests use a
+        # SessionManager double that intentionally has no auth-epoch property.
+        api=(r/"BearyAPI.swift").read_text()
+        session=(r/"SessionManager.swift").read_text()
+        project=(r.parent/"App.xcodeproj/project.pbxproj").read_text()
+        self.assertIn("var authEpoch: Int",api)
+        self.assertIn("var currentAuthEpoch: Int { api.authEpoch }",session)
+        self.assertEqual(project.count("/* BearyAPI.swift in Sources */ = {isa = PBXBuildFile;"),2)
+        self.assertEqual(project.count("/* BearyDraftSync.swift in Sources */ = {isa = PBXBuildFile;"),2)
         self.assertIn("currentSessionGeneration == sessionGeneration",owner)
     def test_physical_proof_and_journal_write_receipt(self):
         physical=part(store,"static func strictDeletionSettlementDrafts(","/// 读全部")

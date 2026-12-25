@@ -83,14 +83,14 @@ private struct BearyDraftExchangeOwner {
 
     init(accountId: Int) {
         self.accountId = accountId
-        authEpoch = SessionManager.shared.currentAuthEpoch
+        authEpoch = BearyAPI.shared.authEpoch
         sessionGeneration = SessionManager.shared.currentSessionGeneration
     }
 
     func isCurrent() -> Bool {
         let current = SessionManager.shared.currentUser?.id
             ?? (SessionManager.shared.identityResolved ? SessionManager.localAccountId : nil)
-        return current == accountId && SessionManager.shared.currentAuthEpoch == authEpoch
+        return current == accountId && BearyAPI.shared.authEpoch == authEpoch
             && SessionManager.shared.currentSessionGeneration == sessionGeneration
     }
 }
