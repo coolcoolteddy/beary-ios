@@ -83,8 +83,12 @@ enum BearyDraftStore {
     /// 的快照并重跑 sortedNormalized，不碰磁盘解码、不改读取代次与部分
     /// 恢复记录；未命中返回 nil，调用方再走后台读盘对齐。
     static func cachedDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
+        let version = currentCommittedVersion()
         guard let raw = cachedRawDrafts(forAccount: accountId) else { return nil }
-        return sortedNormalized(raw, forAccount: accountId)
+        let normalized = sortedNormalized(raw, forAccount: accountId)
+        // 归一化可能跨过本机清除；不把已经失效的缓存返回给入口。
+        guard currentCommittedVersion() == version else { return nil }
+        return normalized
     }
 
     /// 回填缓存：只有自本次读开始版本未变时才存（其间有写提交则丢弃本次结果，
@@ -105,6 +109,44 @@ enum BearyDraftStore {
         cachedDraftsRaw = nil
         cachedDraftsAccountId = nil
         cachedDraftsVersion = 0
+    }
+
+    /// 所有整库清除路径使用同一写锁下的清除失效口径。仅缓存/诊断失效，
+    /// 不提供对长时间在途草稿快照或其他 store 写入的全局授权。
+    static func invalidateDraftClearStateUnderWriteLock() {
+        noteCommittedWrite()
+        clearCachedDrafts()
+        loadGeneration += 1
+        lastLoadError = nil
+        lastPartialRecovery = nil
+        lastEditCheckpointError = nil
+    }
+
+    /// 仅显式本机全清调用；原设置清除前缀与范围不变。
+    /// 单桶 JSON、损坏备份、临时文件、草稿图片/附件和编辑检查点
+    /// 在实际整库写锁内处理，不能绕过旧缓存/诊断的失效。
+    static func clearExplicitLocalBucketDraftFiles() -> Int {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        invalidateDraftClearStateUnderWriteLock()
+        defer { invalidateDraftClearStateUnderWriteLock() }
+        let prefixes = [
+            "beary_draft_v3_-1",
+            "beary_draft_images_-1",
+            "beary_draft_attachments_-1",
+            "beary_edit_checkpoint_-1_",
+        ]
+        guard let base = BearyPaths.appSupport,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return 1 }
+        var failures = 0
+        for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
+            do {
+                try FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            } catch {
+                failures += 1
+            }
+        }
+        return failures
     }
 
     private static let fileName = "beary_draft_v3.json"

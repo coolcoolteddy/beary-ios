@@ -81,9 +81,7 @@ extension BearyDraftStore {
                     ok = true
                 }
                 if ok {
-                    lastLoadError = nil
-                    // B5：损坏库文件已清即一次提交，旧快照失效。
-                    noteCommittedWrite()
+                    invalidateDraftClearStateUnderWriteLock()
                 }
             }
             DispatchQueue.main.async {
