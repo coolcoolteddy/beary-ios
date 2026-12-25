@@ -1,4 +1,5 @@
 import UIKit
+import AVKit
 import CoreLocation
 import Photos
 import PhotosUI
@@ -1082,6 +1083,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见
     /// startVideoUpload），上传中/失败拦截保存（见 didTapPublish）。
     var videoItem: ComposerVideoItem?
+    var videoPreviewGeneration = 0
+    var videoPreviewPending = false
+    var videoPreviewUsesSavedMedia = false
+    var videoPreviewPlayer: AVPlayerViewController? // local-first: allow local preview controller reference only
+    var videoPreviewStatusObservation: NSKeyValueObservation?
+    var videoPreviewOriginSession = 0
+    var videoPreviewOriginAuthEpoch = 0
+    var videoPreviewOriginClearEpoch = 0
     /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
     /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
     var videoPickGeneration = 0
@@ -1568,6 +1577,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
         composerOriginAccountId = currentAccountIdForPublish()
+        videoPreviewOriginSession = SessionManager.shared.currentSessionGeneration
+        videoPreviewOriginAuthEpoch = SessionManager.shared.currentAuthEpoch
+        videoPreviewOriginClearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         if isEditMode {
             setupEditContent()
         } else {
@@ -1596,6 +1608,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
+        for name in [.bearyUserDidChange, .bearyLocalDataDidClear, BearyAPI.authEpochDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateVideoPreview), name: name, object: nil)
+        }
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateSavedVideoPreview), name: name, object: nil)
+        }
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-exit")
     }
 
@@ -1726,6 +1745,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         weatherIntroVisible = false
         stopWeatherIntro()
         cancelImageReorderPreview()
+        if videoPreviewPlayer == nil || videoPreviewOwnerIsClosing() {
+            invalidateVideoPreview()
+        }
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
@@ -1742,6 +1764,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         // draftTimer 是 0.4s 一次性防抖，到点自释，不在这里失效（否则会丢
         // 一笔待保存的草稿）；deinit 仍保留作兜底。
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A fullscreen player itself hides the composer. When its actual
+        // presentation or owner disappears, revoke saved playback instead of
+        // letting the retained AVPlayer outlive the editing context.
+        if videoPreviewUsesSavedMedia {
+            if videoPreviewOwnerIsClosing() || videoPreviewPlayer?.presentingViewController == nil
+                || videoPreviewPlayer?.isBeingDismissed == true {
+                invalidateSavedVideoPreview()
+            }
+        }
     }
 
     /// 关闭退场冻结（动效叠加修复 2026-12-21，推荐口径）：退场开始
@@ -1839,6 +1874,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if videoPreviewPlayer?.presentingViewController == nil {
+            invalidateVideoPreview()
+        }
         composerDidAppear = true
         weatherIntroVisible = true
         playWeatherIntroIfReady()
@@ -2000,6 +2038,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     deinit {
+        videoPreviewStatusObservation?.invalidate()
+        videoPreviewPlayer?.player?.pause()
+        videoPreviewPlayer?.player = nil
         draftTimer?.invalidate()
         pendingUndoTimer?.invalidate()
         NotificationCenter.default.removeObserver(self)
