@@ -625,6 +625,21 @@ enum BearyDraftStore {
         /// 记 voiceRemoved。老检查点缺键按 nil／false 解码。
         var voice: BearyDraftVoiceItem? = nil
         var voiceRemoved: Bool = false
+        // Local-only recovery marker: an old removal bool had no recording
+        // identity. Keep uncertainty across another checkpoint/restart without
+        // re-creating a destructive removal intent.
+        var voiceRefillUnknown: Bool? = nil
+
+        var needsUnknownVoiceRefill: Bool {
+            voiceRemoved || voiceRefillUnknown == true
+        }
+
+        var stagedVoiceAfterUnknownRefill: BearyDraftVoiceItem? {
+            guard needsUnknownVoiceRefill, let voice,
+                  UUID(uuidString: voice.voiceId) != nil,
+                  voice.voiceId.lowercased() != entryId.sanitizedFileStem(replacingWith: "-").lowercased() else { return nil }
+            return voice
+        }
         /// 文件附件终态列；老检查点缺键为 nil（不覆盖原列）。
         var attachments: [BearyDiaryAttachment]? = nil
         var attachmentOriginals: [BearyDiaryAttachment]? = nil

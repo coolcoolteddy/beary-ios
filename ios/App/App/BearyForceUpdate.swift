@@ -48,18 +48,10 @@ struct BearyAppConfig: Decodable {
     let forceMessage: String?
     let updateUrl: String?
     let latestBuild: Int?
-    let disabledFeatures: [String]?
 
     // 不写显式 CodingKeys：BearyAPI 的 decoder 用 convertFromSnakeCase，
     // 会把服务端 min_build/force_message/update_url/latest_build/
     // disabled_features 转成这些 camelCase 名再匹配（同 BearyAnnouncement）。
-}
-
-/// 远程可关停的功能：只剩许愿墙（盲盒/私信/邀请已随纯本地版删除，
-/// 写日记入口绝不被云配置锁）；旧服务端下发的已删功能名只存不用，
-/// isFeatureDisabled 只认本枚举，不受影响。
-enum BearyDisabledFeature: String {
-    case wishwall
 }
 
 final class BearyForceUpdateCenter {
@@ -74,7 +66,6 @@ final class BearyForceUpdateCenter {
 
     private let minBuildKey = "beary_appconfig_min_build"
     private let latestBuildKey = "beary_appconfig_latest_build"
-    private let disabledFeaturesKey = "beary_appconfig_disabled_features"
     private let updateURLKey = "beary_appconfig_update_url"
     private let forceMessageKey = "beary_appconfig_force_message"
     private let softShownBuildKey = "beary_soft_update_shown_build"
@@ -93,7 +84,6 @@ final class BearyForceUpdateCenter {
         let defaults = UserDefaults.standard
         defaults.set(config.minBuild ?? 0, forKey: minBuildKey)
         defaults.set(config.latestBuild ?? 0, forKey: latestBuildKey)
-        defaults.set(config.disabledFeatures ?? [], forKey: disabledFeaturesKey)
         defaults.set(config.updateUrl ?? "", forKey: updateURLKey)
         defaults.set(config.forceMessage ?? "", forKey: forceMessageKey)
         defaults.set(Date().timeIntervalSince1970, forKey: fetchedAtKey)
@@ -105,7 +95,7 @@ final class BearyForceUpdateCenter {
     /// forceDismissed 是本机提醒去重账，保留不清。重复调用无害。
     func clearStoredConfig() {
         let defaults = UserDefaults.standard
-        for key in [minBuildKey, latestBuildKey, disabledFeaturesKey,
+        for key in [minBuildKey, latestBuildKey,
                     updateURLKey, forceMessageKey, fetchedAtKey] {
             defaults.removeObject(forKey: key)
         }
@@ -129,9 +119,6 @@ final class BearyForceUpdateCenter {
 
     var storedMinBuild: Int { UserDefaults.standard.integer(forKey: minBuildKey) }
     var storedLatestBuild: Int { UserDefaults.standard.integer(forKey: latestBuildKey) }
-    var storedDisabledFeatures: [String] {
-        UserDefaults.standard.stringArray(forKey: disabledFeaturesKey) ?? []
-    }
     var storedUpdateURL: String {
         let url = UserDefaults.standard.string(forKey: updateURLKey) ?? ""
         // B17：空串已有默认回落，非空但无效（无 scheme／无 host）
@@ -175,11 +162,6 @@ final class BearyForceUpdateCenter {
     var isSoftUpdateAvailable: Bool {
         let latest = storedLatestBuild
         return isConfigFresh && latest > 0 && Self.currentBuild() < latest
-    }
-
-    func isFeatureDisabled(_ feature: BearyDisabledFeature) -> Bool {
-        // 远程开关 7 天失效放行（纯本地定版：远程配置只做提示）。
-        isConfigFresh && storedDisabledFeatures.contains(feature.rawValue)
     }
 
     /// 强制 > 柔性 > 无。返回 true 表示已弹出更新 UI，调用方不再弹公告。

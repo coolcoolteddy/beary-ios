@@ -38,8 +38,9 @@ final class BearyMineSearchIndex {
     /// 查空表恒无结果；升版清指纹/修订号/篇数，下次搜索全量重建自愈），
     /// "5" = trigram＋标签列（2026-12-20 D8：标签进索引，评论不进；
     /// 旧表无 tags 列，升版删表重建一次回填存量标签）。
+    /// "6" 使用同样的 trigram 分词，但原子发布行和元数据，旧索引重建。
     /// 指纹不覆盖分词器，方案变了旧索引必须删表重建（见 openIfNeeded）。
-    private let currentSchemaVersion = "5"
+    private let currentSchemaVersion = "6"
 
     private var db: OpaquePointer?
     private var openAccountId: Int?
@@ -209,6 +210,9 @@ final class BearyMineSearchIndex {
             cursorReceipt = nil
             let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
             guard openIfNeeded(accountId: accountId) else { return false }
+            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+            let sessionGeneration = SessionManager.shared.currentSessionGeneration
+            let authEpoch = BearyAPI.shared.authEpoch // local-first: allow read-only local auth epoch; no request
             // 标记缺失也重建（2026-12-14 搜索恒空）：本地优先后整批同步
             // 不再写标记，标记一旦没了旧口径连修复都救不回来。无标记只
             // 索引可读日并记部分态，不写标记、不把半截盘认完整。
@@ -227,11 +231,9 @@ final class BearyMineSearchIndex {
             }
             guard let loaded = loaded else { return false }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
-            guard rebuildIfNeeded(entries: visible) else { return false }
-            storeRevision(BearyEntrySyncStore.archiveRevision(accountId: accountId))
-            storePartialArchive(partial)
-            return true
+            return rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial, forceRebuild: true) {
+                !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
+            }
         }
     }
 
@@ -335,20 +337,22 @@ final class BearyMineSearchIndex {
         return PrimaryProof(files: files, eligibleIDs: eligibleIDs)
     }
 
-    private func strictIndexedIDs(db: OpaquePointer, count: Int) -> Set<String>? {
-        guard count <= maxProofRows else { return nil }
+    private func strictIndexedIDs(db: OpaquePointer, count: Int, limitProof: Bool = true,
+                                  isCancelled: () -> Bool = { false }) -> Set<String>? {
+        guard !limitProof || count <= maxProofRows else { return nil }
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT entry_id FROM mine_fts", -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         var ids = Set<String>()
         var step = sqlite3_step(stmt)
         while step == SQLITE_ROW {
+            if ids.count % 16 == 0, isCancelled() { return nil }
             guard let text = sqlite3_column_text(stmt, 0) else { return nil }
             let id = String(cString: text)
             guard !id.isEmpty, ids.insert(id).inserted, ids.count <= count else { return nil }
             step = sqlite3_step(stmt)
         }
-        return step == SQLITE_DONE && ids.count == count ? ids : nil
+        return step == SQLITE_DONE && ids.count == count && !isCancelled() ? ids : nil
     }
 
     private func searchMineLocked(query: String, accountId: Int, sessionGeneration: Int, authEpoch: Int,
@@ -389,7 +393,9 @@ final class BearyMineSearchIndex {
         // 索引行数与建索引时记下的篇数对不上（表被删空/半截写入/文件被
         // 换过）时修订号相等也不能跳过，否则查空表恒无结果。
         let revisionChanged = storedRevision() != revision
-        let indexUsable = storedFingerprint() != nil && !indexedCountMismatch()
+        let indexUsable = storedSchemaVersion() == currentSchemaVersion
+            && storedFingerprint() != nil && storedRevision() != nil
+            && storedPartialArchive() != nil && !indexedCountMismatch()
         if revisionChanged || !indexUsable || markerJustLost {
             if revisionChanged && indexUsable && !markerJustLost {
                 // 同步期间修订号频变（2026-12-21 搜索卡死）：旧索引还
@@ -404,11 +410,9 @@ final class BearyMineSearchIndex {
                 // 放进暗格即触发重建；结果循环里再滤一道，防陈旧索引漏暗格篇。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）：搜索摘要不得露锁住的内容。
                 let visibleEntries = entries.filter { $0.isContentVisible && !$0.isSample }
-                if rebuildIfNeeded(entries: visibleEntries) {
-                    storeRevision(revision)
-                    storePartialArchive(false)
-                    partialArchive = false
-                }
+                guard rebuildIfNeeded(entries: visibleEntries, revision: revision, partialArchive: false,
+                                      isCancelled: { !self.isGenerationCurrent(generation) || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) }) else { return ([], true) }
+                partialArchive = false
                 loadedEntries = visibleEntries
             } else if let partialEntries = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
                 // 部分归档：全量读盘失败，但标记账号相符且至少一日可读——
@@ -419,23 +423,17 @@ final class BearyMineSearchIndex {
                 // 暗格篇不进索引（2026-12-09 暗格）：先滤再建索引（与完整态同口径）。
                 // 上锁篇同样不进索引（2026-12-11 日记上锁）。
                 let visiblePartialEntries = partialEntries.filter { $0.isContentVisible && !$0.isSample }
-                if rebuildIfNeeded(entries: visiblePartialEntries) {
-                    storeRevision(revision)
-                    storePartialArchive(true)
-                    partialArchive = true
-                }
+                guard rebuildIfNeeded(entries: visiblePartialEntries, revision: revision, partialArchive: true,
+                                      isCancelled: { !self.isGenerationCurrent(generation) || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) }) else { return ([], true) }
+                partialArchive = true
                 loadedEntries = visiblePartialEntries
             } else {
                 // 无可读日：清掉旧索引防幽灵命中（归档已空/全坏时旧行
                 // 不得再露摘要），记部分态与当前修订号，下次修订号变了
                 // 再重读。真空归档（标记在、总数 0）走上面 loadAll 空
                 // 数组路径，不进这里。
-                if rebuildIfNeeded(entries: []) {
-                    // 不记修订号：读失败可能是暂时的，删掉存量修订号让
-                    // 下次搜索重试重读，不把空索引毒化成永久搜不到。
-                    sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'revision'", nil, nil, nil)
-                    storePartialArchive(true)
-                }
+                // 无可读源不是已确认的空库；旧索引不用于本次返回。
+                // 不写空索引或修订号，保留原子发布的旧索引供下次重建。
                 return ([], true)
             }
         }
@@ -659,11 +657,9 @@ final class BearyMineSearchIndex {
                     zeroHitHealRevision = revision
                 } else {
                     // 指纹可能与活盘一致但表内容已脱节（同篇数 stale）：
-                    // 先清指纹强制真重建，不让 rebuildIfNeeded 凭指纹跳过。
-                    sqlite3_exec(db, "DELETE FROM mine_meta WHERE key = 'fingerprint'", nil, nil, nil)
-                    if rebuildIfNeeded(entries: visible, isCancelled: { !self.isGenerationCurrent(generation) }) {
-                        storeRevision(revision)
-                        storePartialArchive(scanPartial)
+                    // 同事务强制真重建，不提前删掉上一代指纹。
+                    if rebuildIfNeeded(entries: visible, revision: revision, partialArchive: scanPartial,
+                                       forceRebuild: true, isCancelled: { !self.isGenerationCurrent(generation) || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) }) {
                         partialArchive = scanPartial
                         zeroHitHealAccountId = accountId
                         zeroHitHealRevision = revision
@@ -710,13 +706,10 @@ final class BearyMineSearchIndex {
             }
             guard let loaded = loaded else { return }
             let visible = loaded.filter { $0.isContentVisible && !$0.isSample }
-            if self.rebuildIfNeeded(entries: visible, isCancelled: {
+            _ = self.rebuildIfNeeded(entries: visible, revision: revision, partialArchive: partial, isCancelled: {
                 !self.isGenerationCurrent(generation)
                     || !self.ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch)
-            }) {
-                self.storeRevision(revision)
-                self.storePartialArchive(partial)
-            }
+            })
         }
     }
 
@@ -798,21 +791,9 @@ final class BearyMineSearchIndex {
             var fileURL = URL(fileURLWithPath: url.path + suffix)
             try? fileURL.setResourceValues(values)
         }
-        // 分词方案升级（unicode61 → trigram）：FTS 表的分词器建表时定死，
-        // CREATE IF NOT EXISTS 改不了旧表；版本对不上就删表重建，并清掉指纹
-        // 与修订号触发一次全量重建（数据来自本地归档，可恢复）。只清指纹
-        // 不够：搜索先看修订号，相等就跳过重建、查空表恒无结果。删建成功
-        // 才记新版本，失败留旧版本、下次打开重试；新库也会走一遍（空表
-        // 删建，无害）。
-        if storedSchemaVersion() != currentSchemaVersion {
-            let dropped = sqlite3_exec(db, "DROP TABLE IF EXISTS mine_fts", nil, nil, nil) == SQLITE_OK
-            let created = dropped && sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, tags, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK
-            if created {
-                sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil)
-                sqlite3_exec(db, "DELETE FROM mine_meta WHERE key IN ('fingerprint', 'revision', 'partial_archive', 'indexed_count')", nil, nil, nil)
-                storeSchemaVersion(currentSchemaVersion)
-            }
-        }
+        // Schema changes are deferred until a real source batch can be
+        // published with its rows and metadata in one transaction. Never
+        // destroy a preceding index simply because an old schema was opened.
         excludeIndexFromBackup(accountId: accountId)
         return true
     }
@@ -820,20 +801,39 @@ final class BearyMineSearchIndex {
     /// 指纹覆盖 id／created_at／标题／标签／正文／转录：任一改动都触发重建；指纹不变不重建。
     /// 转录取 Entry.transcriptText，缺失时读语音库 sidecar 兜底
     /// （发布 adopt 后 Entry 镜像可能还没写回，sidecar 先有）。
-    private func fingerprint(entries: [Entry]) -> String {
-        var hash: UInt64 = 0xcbf29ce484222325
-        func mix(_ scalar: UInt64) {
-            hash ^= scalar
-            hash &*= 0x100000001b3
-        }
-        for entry in entries {
-            guard let id = entry.id else { continue }
-            for scalar in (id + "\u{1F}" + String(entry.createdAt ?? 0) + "\u{1F}" + (entry.title ?? "") + "\u{1F}" + searchableTags(for: entry) + "\u{1F}" + (entry.content ?? "") + "\u{1F}" + transcriptText(for: entry)).unicodeScalars {
-                mix(UInt64(scalar.value))
+    private struct IndexedRow {
+        let id: String
+        let title: String
+        let tags: String
+        let content: String
+        let transcript: String
+        let createdAt: Int64
+
+        var body: String { transcript.isEmpty ? content : content + "\n" + transcript }
+
+        var fingerprint: String {
+            var hash: UInt64 = 0xcbf29ce484222325
+            func mix(_ byte: UInt8) {
+                hash ^= UInt64(byte)
+                hash &*= 0x100000001b3
             }
-            mix(0x1E)
+            // The v6 fingerprint has unambiguous field framing. A literal
+            // delimiter in a title/body/tag cannot move data between fields.
+            for field in [id, String(createdAt), title, tags, content, transcript] {
+                var length = UInt64(field.utf8.count).littleEndian
+                withUnsafeBytes(of: &length) { bytes in
+                    for byte in bytes { mix(byte) }
+                }
+                for byte in field.utf8 { mix(byte) }
+            }
+            return String(format: "%016llx", hash)
         }
-        return String(format: "%016llx", hash)
+    }
+
+    private func indexedRow(for entry: Entry, id: String) -> IndexedRow {
+        IndexedRow(id: id, title: entry.title ?? "", tags: searchableTags(for: entry),
+                   content: entry.content ?? "", transcript: transcriptText(for: entry),
+                   createdAt: Int64(entry.createdAt ?? 0))
     }
 
     /// 整表指纹 = 逐篇指纹按序 FNV-1a 合成（见 rebuildIfNeeded）。
@@ -859,17 +859,7 @@ final class BearyMineSearchIndex {
         return String(cString: text)
     }
 
-    private func storeFingerprint(_ value: String) {
-        let sql = "INSERT OR REPLACE INTO mine_meta(key, value) VALUES ('fingerprint', ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        value.withCString { ptr in
-            sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-        }
-        sqlite3_step(stmt)
-    }
+
 
     private func storedSchemaVersion() -> String? {
         let sql = "SELECT value FROM mine_meta WHERE key = 'schema_version'"
@@ -880,17 +870,7 @@ final class BearyMineSearchIndex {
         return String(cString: text)
     }
 
-    private func storeSchemaVersion(_ value: String) {
-        let sql = "INSERT OR REPLACE INTO mine_meta(key, value) VALUES ('schema_version', ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        value.withCString { ptr in
-            sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-        }
-        sqlite3_step(stmt)
-    }
+
 
     private func storedRevision() -> Int? {
         let sql = "SELECT value FROM mine_meta WHERE key = 'revision'"
@@ -901,17 +881,7 @@ final class BearyMineSearchIndex {
         return Int(String(cString: text))
     }
 
-    private func storeRevision(_ value: Int) {
-        let sql = "INSERT OR REPLACE INTO mine_meta(key, value) VALUES ('revision', ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        String(value).withCString { ptr in
-            sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-        }
-        sqlite3_step(stmt)
-    }
+
 
     /// 上次建索引的快照是否只来自部分归档（mine_meta.partial_archive，
     /// "1"/"0"）：与修订号同批存取，修订号未变时读它即知索引内容是完整
@@ -923,20 +893,14 @@ final class BearyMineSearchIndex {
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
         guard sqlite3_step(stmt) == SQLITE_ROW, let text = sqlite3_column_text(stmt, 0) else { return nil }
-        return String(cString: text) == "1"
+        switch String(cString: text) {
+        case "1": return true
+        case "0": return false
+        default: return nil
+        }
     }
 
-    private func storePartialArchive(_ value: Bool) {
-        let sql = "INSERT OR REPLACE INTO mine_meta(key, value) VALUES ('partial_archive', ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        (value ? "1" : "0").withCString { ptr in
-            sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-        }
-        sqlite3_step(stmt)
-    }
+
 
     /// 建索引时记下的入索引篇数（mine_meta.indexed_count）：与实际行数
     /// 对不上说明索引表与快照脱节（删空/半截/换文件），须重建。
@@ -949,17 +913,7 @@ final class BearyMineSearchIndex {
         return Int(String(cString: text))
     }
 
-    private func storeIndexedCount(_ value: Int) {
-        let sql = "INSERT OR REPLACE INTO mine_meta(key, value) VALUES ('indexed_count', ?)"
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt else { return }
-        defer { sqlite3_finalize(stmt) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        String(value).withCString { ptr in
-            sqlite3_bind_text(stmt, 1, ptr, -1, transient)
-        }
-        sqlite3_step(stmt)
-    }
+
 
     private func indexedCountMismatch() -> Bool {
         guard let stored = storedIndexedCount() else {
@@ -974,133 +928,146 @@ final class BearyMineSearchIndex {
         return Int(sqlite3_column_int64(stmt, 0)) != stored
     }
 
-    /// 单篇指纹（增量索引比对用）：覆盖 id/created_at/标题/标签/正文/转录。
-    private func entryFingerprint(_ entry: Entry) -> String {
-        fingerprint(entries: [entry])
+    /// Metadata is part of the same SQLite transaction as indexed rows.
+    private func storeMetadata(key: String, value: String) -> Bool {
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO mine_meta(key, value) VALUES (?, ?)", -1, &stmt, nil) == SQLITE_OK,
+              let stmt else { return false }
+        defer { sqlite3_finalize(stmt) }
+        return bindText(stmt, 1, key) && bindText(stmt, 2, value) && sqlite3_step(stmt) == SQLITE_DONE
     }
 
-    private func storedEntryFingerprints() -> [String: String] {
+    private func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) -> Bool {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        guard let length = Int32(exactly: value.utf8.count) else { return false }
+        return value.withCString { sqlite3_bind_text(stmt, index, $0, length, transient) } == SQLITE_OK
+    }
+
+    private func storedEntryFingerprints(isCancelled: () -> Bool = { false }) -> [String: String]? {
         var result: [String: String] = [:]
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, "SELECT entry_id, fp FROM mine_entry_fp", -1, &stmt, nil) == SQLITE_OK,
-              let stmt = stmt else { return result }
+              let stmt else { return nil }
         defer { sqlite3_finalize(stmt) }
-        while sqlite3_step(stmt) == SQLITE_ROW {
-            if let id = sqlite3_column_text(stmt, 0),
-               let fp = sqlite3_column_text(stmt, 1) {
-                result[String(cString: id)] = String(cString: fp)
-            }
+        var step = sqlite3_step(stmt)
+        while step == SQLITE_ROW {
+            if result.count % 16 == 0, isCancelled() { return nil }
+            guard let id = sqlite3_column_text(stmt, 0), let fp = sqlite3_column_text(stmt, 1),
+                  result[String(cString: id)] == nil else { return nil }
+            result[String(cString: id)] = String(cString: fp)
+            step = sqlite3_step(stmt)
         }
-        return result
+        return step == SQLITE_DONE && !isCancelled() ? result : nil
     }
 
-    /// 指纹覆盖 id／created_at／标题／标签／正文／转录：任一改动都触发更新；
-    /// 指纹不变不更新。增量化（10 主要 3）：存量索引有逐篇指纹时
-    /// 只删/插变化篇，不再整表删建；无逐篇指纹（旧版索引）或行数
-    /// 对不上时全量重建一次并补逐篇指纹。
-    /// 返回索引是否已是这批快照的最新态；失败返回 false——调用方
-    /// 不记修订号，下次搜索重试。
-    /// isCancelled：搜索/追平路径传轮次检查，指纹计算与增量写库
-    /// 中途过期即停（写库在事务内，停手即回滚、不留半截索引，
-    /// 也不记指纹/修订号，下轮重试）；修复路径不传、恒跑完。
-    private func rebuildIfNeeded(entries: [Entry], isCancelled: @escaping () -> Bool = { false }) -> Bool {
+    /// One frozen row supplies both per-entry fingerprint and inserted text.
+    /// The index's own SQLite publication is atomic; this does not claim a
+    /// shared transaction with the primary archive or transcript sidecar.
+    private func rebuildIfNeeded(entries: [Entry], revision: Int, partialArchive: Bool,
+                                 forceRebuild: Bool = false,
+                                 isCancelled: @escaping () -> Bool = { false }) -> Bool {
         cursorReceipt = nil
         let interval = BearyPerf.begin("search.index.rebuild")
         defer { BearyPerf.end(interval) }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        func bindText(_ stmt: OpaquePointer, _ index: Int32, _ value: String) {
-            value.withCString { sqlite3_bind_text(stmt, index, $0, -1, transient) }
-        }
-        func prepare(_ sql: String) -> OpaquePointer? {
-            var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-            return stmt
-        }
-        // 逐篇指纹只算一遍（转录 sidecar 逐篇读文件是重活）：整表
-        // 指纹由逐篇指纹按序合成，不再先全量算一遍整表指纹、变化
-        // 时再逐篇重算一遍。合成口径与旧整表指纹不同，存量索引
-        // 下次修订号变时走一次增量更新并换存新指纹，逐篇指纹
-        // 口径不变、未变篇不重写。
         var newFingerprints: [String: String] = [:]
-        var entryById: [String: Entry] = [:]
+        var rows: [String: IndexedRow] = [:]
         var orderedIds: [String] = []
         for (index, entry) in entries.enumerated() {
             if index % 16 == 0, isCancelled() { return false }
             guard let id = entry.id else { continue }
+            let row = indexedRow(for: entry, id: id)
             if newFingerprints[id] == nil { orderedIds.append(id) }
-            newFingerprints[id] = entryFingerprint(entry)
-            entryById[id] = entry
+            newFingerprints[id] = row.fingerprint
+            rows[id] = row
         }
         let fingerprint = combinedFingerprint(orderedIds.compactMap { newFingerprints[$0] })
-        guard fingerprint != storedFingerprint() || storedSchemaVersion() != currentSchemaVersion || indexedCountMismatch() else { return true }
-        let stored = storedEntryFingerprints()
-        let fullRebuild = stored.isEmpty && storedFingerprint() != nil
-            || indexedCountMismatch()
-            || storedSchemaVersion() != currentSchemaVersion
-        guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
-        var ok = true
+        guard !isCancelled(), let accountId = openAccountId,
+              BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
+              sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { return false }
+        var committed = false
+        defer { if !committed { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) } }
+        let stored = storedEntryFingerprints(isCancelled: isCancelled)
+        guard !isCancelled() else { return false }
+        let schemaVersion = storedSchemaVersion()
+        guard let handle = db else { return false }
+        // Existing IDs must agree with the fingerprint table before any
+        // incremental update. A mismatched table can only be rebuilt whole.
+        let existingIDs = stored.flatMap {
+            strictIndexedIDs(db: handle, count: $0.count, limitProof: false, isCancelled: isCancelled)
+        }
+        guard !isCancelled() else { return false }
+
+        // v5 already had the same FTS columns and tokenizer; earlier
+        // schemas require DDL in this transaction, not at open time.
+        if schemaVersion != "5" && schemaVersion != currentSchemaVersion {
+            guard sqlite3_exec(db, "DROP TABLE IF EXISTS mine_fts", nil, nil, nil) == SQLITE_OK,
+                  sqlite3_exec(db, "CREATE VIRTUAL TABLE mine_fts USING fts5(entry_id UNINDEXED, title, tags, body, created_at UNINDEXED, tokenize='trigram')", nil, nil, nil) == SQLITE_OK else { return false }
+        }
+        let fullRebuild = forceRebuild || stored == nil || storedFingerprint() == nil
+            || storedIndexedCount() != stored?.count || indexedCountMismatch()
+            || existingIDs != stored.map({ Set($0.keys) })
+            || schemaVersion != currentSchemaVersion
         if fullRebuild {
-            ok = sqlite3_exec(db, "DELETE FROM mine_fts", nil, nil, nil) == SQLITE_OK
-                && sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil) == SQLITE_OK
-        }
-        // 删：已消失或指纹变化的篇（全量时表已空，跳过）。
-        if ok, !fullRebuild,
-           let deleteStmt = prepare("DELETE FROM mine_fts WHERE entry_id = ?"),
-           let deleteFpStmt = prepare("DELETE FROM mine_entry_fp WHERE entry_id = ?") {
-            var deleteIndex = 0
-            for (id, fp) in stored where newFingerprints[id] != fp {
-                deleteIndex += 1
-                if deleteIndex % 16 == 0, isCancelled() { ok = false; break }
-                for stmt in [deleteStmt, deleteFpStmt] {
-                    sqlite3_reset(stmt)
-                    sqlite3_clear_bindings(stmt)
-                    bindText(stmt, 1, id)
-                    if sqlite3_step(stmt) != SQLITE_DONE { ok = false }
+            guard sqlite3_exec(db, "DELETE FROM mine_fts", nil, nil, nil) == SQLITE_OK,
+                  sqlite3_exec(db, "DELETE FROM mine_entry_fp", nil, nil, nil) == SQLITE_OK else { return false }
+        } else if let stored {
+            var deletion: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM mine_fts WHERE entry_id = ?", -1, &deletion, nil) == SQLITE_OK,
+                  let deletion else { return false }
+            defer { sqlite3_finalize(deletion) }
+            var deletionFP: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "DELETE FROM mine_entry_fp WHERE entry_id = ?", -1, &deletionFP, nil) == SQLITE_OK,
+                  let deletionFP else { return false }
+            defer { sqlite3_finalize(deletionFP) }
+            for (index, item) in stored.enumerated() where newFingerprints[item.key] != item.value {
+                if index % 16 == 0, isCancelled() { return false }
+                for stmt in [deletion, deletionFP] {
+                    guard sqlite3_reset(stmt) == SQLITE_OK, sqlite3_clear_bindings(stmt) == SQLITE_OK,
+                          bindText(stmt, 1, item.key), sqlite3_step(stmt) == SQLITE_DONE else { return false }
                 }
-                if !ok { break }
             }
-            sqlite3_finalize(deleteStmt)
-            sqlite3_finalize(deleteFpStmt)
-        } else if ok, !fullRebuild {
-            ok = false
         }
-        // 插：新篇或指纹变化的篇，并记逐篇指纹。
-        if ok,
-           let insertStmt = prepare("INSERT INTO mine_fts(entry_id, title, tags, body, created_at) VALUES (?, ?, ?, ?, ?)"),
-           let fpStmt = prepare("INSERT OR REPLACE INTO mine_entry_fp(entry_id, fp) VALUES (?, ?)") {
-            var insertIndex = 0
-            for (id, fp) in newFingerprints where fullRebuild || stored[id] != fp {
-                insertIndex += 1
-                if insertIndex % 16 == 0, isCancelled() { ok = false; break }
-                guard let entry = entryById[id] else { continue }
-                sqlite3_reset(insertStmt)
-                sqlite3_clear_bindings(insertStmt)
-                bindText(insertStmt, 1, id)
-                bindText(insertStmt, 2, entry.title ?? "")
-                bindText(insertStmt, 3, searchableTags(for: entry))
-                bindText(insertStmt, 4, searchableBody(for: entry))
-                sqlite3_bind_int64(insertStmt, 5, Int64(entry.createdAt ?? 0))
-                if sqlite3_step(insertStmt) != SQLITE_DONE { ok = false; break }
-                sqlite3_reset(fpStmt)
-                sqlite3_clear_bindings(fpStmt)
-                bindText(fpStmt, 1, id)
-                bindText(fpStmt, 2, fp)
-                if sqlite3_step(fpStmt) != SQLITE_DONE { ok = false; break }
-            }
-            sqlite3_finalize(insertStmt)
-            sqlite3_finalize(fpStmt)
-        } else if ok {
-            ok = false
+        var insertion: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT INTO mine_fts(entry_id, title, tags, body, created_at) VALUES (?, ?, ?, ?, ?)", -1, &insertion, nil) == SQLITE_OK,
+              let insertion else { return false }
+        defer { sqlite3_finalize(insertion) }
+        var fingerprintStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "INSERT OR REPLACE INTO mine_entry_fp(entry_id, fp) VALUES (?, ?)", -1, &fingerprintStmt, nil) == SQLITE_OK,
+              let fingerprintStmt else { return false }
+        defer { sqlite3_finalize(fingerprintStmt) }
+        for (index, item) in newFingerprints.enumerated() where fullRebuild || stored?[item.key] != item.value {
+            if index % 16 == 0, isCancelled() { return false }
+            guard let row = rows[item.key],
+                  sqlite3_reset(insertion) == SQLITE_OK, sqlite3_clear_bindings(insertion) == SQLITE_OK,
+                  bindText(insertion, 1, row.id), bindText(insertion, 2, row.title),
+                  bindText(insertion, 3, row.tags), bindText(insertion, 4, row.body),
+                  sqlite3_bind_int64(insertion, 5, row.createdAt) == SQLITE_OK,
+                  sqlite3_step(insertion) == SQLITE_DONE,
+                  sqlite3_reset(fingerprintStmt) == SQLITE_OK, sqlite3_clear_bindings(fingerprintStmt) == SQLITE_OK,
+                  bindText(fingerprintStmt, 1, row.id), bindText(fingerprintStmt, 2, item.value),
+                  sqlite3_step(fingerprintStmt) == SQLITE_DONE else { return false }
         }
-        if ok, sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK {
-            if let accountId = openAccountId { excludeIndexFromBackup(accountId: accountId) }
-            storeFingerprint(fingerprint)
-            storeIndexedCount(newFingerprints.count)
-            return true
-        } else {
-            sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-            return false
-        }
+        // Validate both indexed fingerprints and FTS IDs, not merely row count.
+        guard storedEntryFingerprints(isCancelled: isCancelled) == newFingerprints,
+              strictIndexedIDs(db: handle, count: newFingerprints.count, limitProof: false, isCancelled: isCancelled) == Set(newFingerprints.keys),
+              storeMetadata(key: "schema_version", value: currentSchemaVersion),
+              storeMetadata(key: "fingerprint", value: fingerprint),
+              storeMetadata(key: "indexed_count", value: String(newFingerprints.count)),
+              storeMetadata(key: "revision", value: String(revision)),
+              storeMetadata(key: "partial_archive", value: partialArchive ? "1" : "0"),
+              // SQLITE_DONE can also mean an ignored write (for example a
+              // trigger). Require exact metadata readback before publication.
+              storedSchemaVersion() == currentSchemaVersion,
+              storedFingerprint() == fingerprint,
+              storedIndexedCount() == newFingerprints.count,
+              storedRevision() == revision,
+              storedPartialArchive() == partialArchive,
+              !isCancelled(),
+              BearyEntrySyncStore.archiveRevision(accountId: accountId) == revision,
+              sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { return false }
+        committed = true
+        excludeIndexFromBackup(accountId: accountId)
+        return true
     }
 
     /// 转录文本（独立字段进搜索）：Entry 镜像优先，缺失读 sidecar。
