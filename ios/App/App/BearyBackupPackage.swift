@@ -11,7 +11,8 @@ import Foundation
 enum BearyBackupPackage {
 
     static let formatName = "beary-backup"
-    static let formatVersion = 1
+    /// 写出当前版本；读取兼容 1...formatVersion，更高或未知版本明确拒绝。
+    static let formatVersion = 2
     static let manifestFileName = "manifest.json"
     static let dataFileName = "data.json"
 
@@ -346,7 +347,7 @@ enum BearyBackupPackage {
         allowedExtra: Set<String> = [manifestFileName]
     ) -> VerifyFailure? {
         guard manifest.format == formatName else { return .unsupportedFormat }
-        guard manifest.formatVersion <= formatVersion else {
+        guard manifest.formatVersion >= 1, manifest.formatVersion <= formatVersion else {
             return .unsupportedVersion(manifest.formatVersion)
         }
         guard manifest.encryption == "none" else { return .encryptedUnsupported }

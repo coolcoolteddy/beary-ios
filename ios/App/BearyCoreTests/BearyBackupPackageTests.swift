@@ -249,6 +249,60 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(decoded?.counts.attachments, 0)
     }
 
+    func testNewBackupWritesIncrementedFormatVersion() throws {
+        XCTAssertEqual(BearyBackupPackage.formatVersion, 2)
+        let original = manifest(files: [
+            BearyBackupPackage.FileRecord(path: "data.json", bytes: 3, sha256: "abc"),
+        ])
+        XCTAssertEqual(original.formatVersion, 2)
+        let data = try XCTUnwrap(BearyBackupPackage.encodeManifest(original))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(json["format_version"] as? Int, 2)
+        XCTAssertEqual(BearyBackupPackage.decodeManifest(data)?.formatVersion, 2)
+    }
+
+    func testVerifyAcceptsLegacyAndCurrentFormatVersions() {
+        let dataURL = writeFile("data.json", "hello")
+        let files = [
+            BearyBackupPackage.FileRecord(
+                path: "data.json", bytes: 5,
+                sha256: BearyBackupPackage.sha256(data: Data("hello".utf8))),
+        ]
+        var legacy = manifest(files: files)
+        legacy.formatVersion = 1
+        XCTAssertNil(
+            BearyBackupPackage.verify(
+                manifest: legacy, filesOnDisk: ["data.json": dataURL]))
+        XCTAssertNotNil(
+            BearyBackupPackage.nativeCapacity(manifest: legacy, manifestBytes: 128))
+
+        var current = manifest(files: files)
+        current.formatVersion = BearyBackupPackage.formatVersion
+        XCTAssertNil(
+            BearyBackupPackage.verify(
+                manifest: current, filesOnDisk: ["data.json": dataURL]))
+        XCTAssertNotNil(
+            BearyBackupPackage.nativeCapacity(manifest: current, manifestBytes: 128))
+    }
+
+    func testVerifyRejectsUnknownFormatVersions() {
+        var unknown = manifest(files: [])
+        unknown.formatVersion = 0
+        XCTAssertEqual(
+            BearyBackupPackage.verify(manifest: unknown, filesOnDisk: [:]),
+            .unsupportedVersion(0))
+        XCTAssertNil(
+            BearyBackupPackage.nativeCapacity(manifest: unknown, manifestBytes: 128))
+
+        var newer = manifest(files: [])
+        newer.formatVersion = BearyBackupPackage.formatVersion + 1
+        XCTAssertEqual(
+            BearyBackupPackage.verify(manifest: newer, filesOnDisk: [:]),
+            .unsupportedVersion(BearyBackupPackage.formatVersion + 1))
+        XCTAssertNil(
+            BearyBackupPackage.nativeCapacity(manifest: newer, manifestBytes: 128))
+    }
+
     func testVerifyPasses() {
         let dataURL = writeFile("data.json", "hello")
         let mediaURL = writeFile("media/0001", "bytes")
