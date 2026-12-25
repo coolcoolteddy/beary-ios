@@ -365,14 +365,58 @@ enum BearyCloudKitCheckpointStore {
         }
     }
 
-    static func clear(directory override: URL? = nil) {
+    /// 文件不存在只认确切的 Cocoa/ENOENT，不把权限、I/O 或未知读错
+    /// 当成已清。检查点固定为两个普通文件，异常路径类型不递归删除。
+    private static func checkpointFileMissing(_ error: Error) -> Bool {
+        let error = error as NSError
+        return (error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code))
+            || (error.domain == NSPOSIXErrorDomain && error.code == Int(POSIXErrorCode.ENOENT.rawValue))
+    }
+
+    private static func removeCheckpointFileVerified(
+        at url: URL, remove: (URL) throws -> Void,
+        attributes: (URL) throws -> [FileAttributeKey: Any]
+    ) -> Bool {
+        guard url.isFileURL else { return false }
+        do {
+            let original = try attributes(url)
+            guard original[.type] as? FileAttributeType == .typeRegular else { return false }
+        } catch {
+            return checkpointFileMissing(error)
+        }
+        do {
+            try remove(url)
+        } catch {
+            guard checkpointFileMissing(error) else { return false }
+        }
+        do {
+            _ = try attributes(url)
+            // 返回成功却仍存在，或被其他写入补回：不可宣称清除。
+            return false
+        } catch {
+            return checkpointFileMissing(error)
+        }
+    }
+
+    /// 既有清除路径；先推进代次拒绝旧提交，再逐一验两文件确实不存在。
+    /// 注入闭包仅供隔离临时目录测试，生产使用本地 FileManager。
+    /// 其他既有调用方可忽略返回值；本机显式清除必须计入失败。
+    @discardableResult
+    static func clear(directory override: URL? = nil,
+                      remove: (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
+                      attributes: (URL) throws -> [FileAttributeKey: Any] = {
+                          try FileManager.default.attributesOfItem(atPath: $0.path)
+                      }) -> Bool {
         lock.withLock {
             clearEpoch += 1
-            guard let dir = directory(override) else { return }
-            try? FileManager.default.removeItem(
-                at: dir.appendingPathComponent(mirrorFileName))
-            try? FileManager.default.removeItem(
-                at: dir.appendingPathComponent(stateFileName))
+            guard let dir = directory(override) else { return false }
+            // 两个独立回执都要结算，不因第一项失败短路第二项。
+            let mirrorCleared = removeCheckpointFileVerified(at: dir.appendingPathComponent(mirrorFileName),
+                                                               remove: remove, attributes: attributes)
+            let stateCleared = removeCheckpointFileVerified(at: dir.appendingPathComponent(stateFileName),
+                                                              remove: remove, attributes: attributes)
+            return mirrorCleared && stateCleared
         }
     }
 
