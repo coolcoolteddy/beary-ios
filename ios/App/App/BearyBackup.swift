@@ -209,7 +209,7 @@ enum BearyBackup {
             payload.drafts = drafts.map(\.quoteReferenceOnly)
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
             payload.attachmentTombstones = tombstones
-                .filter { !vaultIds.contains($0.entryId) }
+                .filter { !excludedIds.contains($0.entryId) }
                 .map {
                     AttachmentTombstone(
                         entryId: $0.entryId,

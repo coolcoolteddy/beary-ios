@@ -732,15 +732,15 @@ enum BearyDiaryBookStore {
     /// 盘上有文件却读不出来（hasUnreadableLocalArchive 含标记缺失），
     /// 都是部分态，导出文件须如实标 complete=false；目录与标记全无
     /// 是真空（本机没有本地篇可并），算完整。同步读盘，后台队列调。
-    /// 暗格／上锁篇不滤：JSON 导出是本人整库备份，archived／
-    /// face_locked 字段随篇导出标明（Markdown 导出另有暗格排除与
-    /// 上锁 Face ID 门，口径不同、不互相套用）。
+    /// 示例 ID 不属于用户导出内容，但完整性仍依据真实存档，不以
+    /// 投影后的篇数猜测读盘成功。暗格篇由 JSON 分享最终出口排除，
+    /// 上锁篇保原有认证口径；原始存档与其他读取入口不改。
     static func localExportEntries(accountId: Int) -> (entries: [Entry], complete: Bool) {
         if let all = BearyEntrySyncStore.loadAllEntries(accountId: accountId) {
-            return (all, true)
+            return (all.filter { !$0.isSample }, true)
         }
         if let readable = BearyEntrySyncStore.loadReadableEntries(accountId: accountId, requireCompletionMarker: false) {
-            return (readable, false)
+            return (readable.filter { !$0.isSample }, false)
         }
         if BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true) {
             return ([], false)
@@ -777,14 +777,14 @@ enum BearyDiaryBookStore {
     static func mergedExportEntries(serverEntries: [Entry], localEntries: [Entry]) -> [Entry] {
         var byId: [String: Entry] = [:]
         var noId: [Entry] = []
-        for entry in serverEntries {
+        for entry in serverEntries where !entry.isSample {
             if let id = entry.id, !id.isEmpty {
                 if byId[id] == nil { byId[id] = entry }
             } else {
                 noId.append(entry)
             }
         }
-        for entry in localEntries {
+        for entry in localEntries where !entry.isSample {
             if let id = entry.id, !id.isEmpty {
                 byId[id] = entry
             } else {
@@ -795,6 +795,13 @@ enum BearyDiaryBookStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
+    }
+
+    /// JSON sharing has one final diary projection, even if a caller passes
+    /// an unfiltered legacy list. The reserved IDs, not the text, identify
+    /// examples; legitimate journals with identical text stay in the export.
+    static func jsonShareEntries(_ entries: [Entry]) -> [Entry] {
+        entries.filter { !$0.isArchived && !$0.isSample }
     }
 
     /// 展示用本地日记：默认过滤暗格（isArchived）与上锁
