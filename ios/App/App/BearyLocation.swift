@@ -290,11 +290,16 @@ enum BearyLocationDisplayNames {
     /// 坐标＋语言 → 解析出的（精确名，区级，国家，省/州，城市，街道）。
     /// 本地化批4支21：内存缓存落盘到按账号分桶的文件（冷启动／离线
     /// 直接命中、不再每次渲染都逆地理编码）；切语言后键里的语言变了，
-    /// 旧缓存自然不再命中。失败不缓存，下次渲染再试。上限 500 条，
-    /// 超了删最旧（按落盘时间）。
+    /// 旧缓存自然不再命中。上限 500 条，超了删最旧（按落盘时间）。
+    /// 专家 C 组 L15-01（2026-12-25）：失败／无结果写负缓存（同桶
+    /// 落盘、约 7 天 TTL、成功即清），自动渲染不再反复外发同一精确
+    /// 坐标；自动定位开关关时不自动反解（闸判定见 BearyGeocodeGate），
+    /// 用户点开详情的单次解析除外。位置行保留既有占位，不新增文案。
     private static var cache: [String: (name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)] = [:]
     private static var loadedAccountId: Int?
     private static var savedAtByKey: [String: TimeInterval] = [:]
+    /// 负缓存：键 → 最近一次失败／无结果时间，与成功缓存同文件同桶。
+    private static var negativeCache: [String: TimeInterval] = [:]
 
     private struct DiskEntry: Codable {
         var name: String?
@@ -304,6 +309,9 @@ enum BearyLocationDisplayNames {
         var city: String?
         var street: String?
         var savedAt: TimeInterval
+        /// 负缓存条目标记（L15-01）：非空即失败记录，地名字段恒空；
+        /// 旧落盘文件无此字段，可选解码兼容。
+        var failedAt: TimeInterval?
     }
 
     private static func diskURL(accountId: Int) -> URL? {
@@ -322,30 +330,46 @@ enum BearyLocationDisplayNames {
         loadedAccountId = accountId
         cache = [:]
         savedAtByKey = [:]
+        negativeCache = [:]
         guard let url = diskURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([String: DiskEntry].self, from: data) else { return }
         for (key, entry) in decoded {
-            cache[key] = (entry.name, entry.district, entry.country, entry.region, entry.city, entry.street)
-            savedAtByKey[key] = entry.savedAt
+            if let failedAt = entry.failedAt {
+                negativeCache[key] = failedAt
+            } else {
+                cache[key] = (entry.name, entry.district, entry.country, entry.region, entry.city, entry.street)
+                savedAtByKey[key] = entry.savedAt
+            }
         }
+        negativeCache = BearyGeocodeGate.prunedNegativeCache(
+            negativeCache, now: Date().timeIntervalSince1970)
     }
 
     private static func saveDiskCache() {
         guard let accountId = loadedAccountId, let url = diskURL(accountId: accountId) else { return }
-        if cache.count > 500 {
-            let overflow = cache.count - 500
-            let oldest = savedAtByKey.sorted { $0.value < $1.value }.prefix(overflow).map { $0.key }
+        if cache.count + negativeCache.count > 500 {
+            let overflow = cache.count + negativeCache.count - 500
+            let stamps = savedAtByKey.map { ($0.key, $0.value) }
+                + negativeCache.map { ($0.key, $0.value) }
+            let oldest = stamps.sorted { $0.1 < $1.1 }.prefix(overflow).map { $0.0 }
             for key in oldest {
                 cache[key] = nil
                 savedAtByKey[key] = nil
+                negativeCache[key] = nil
             }
         }
         var disk: [String: DiskEntry] = [:]
         for (key, names) in cache {
             disk[key] = DiskEntry(name: names.name, district: names.district, country: names.country,
                                   region: names.region, city: names.city, street: names.street,
-                                  savedAt: savedAtByKey[key] ?? Date().timeIntervalSince1970)
+                                  savedAt: savedAtByKey[key] ?? Date().timeIntervalSince1970,
+                                  failedAt: nil)
+        }
+        for (key, failedAt) in negativeCache where disk[key] == nil {
+            disk[key] = DiskEntry(name: nil, district: nil, country: nil,
+                                  region: nil, city: nil, street: nil,
+                                  savedAt: failedAt, failedAt: failedAt)
         }
         if let data = try? JSONEncoder().encode(disk) {
             try? data.writeAtomically(to: url)
@@ -363,7 +387,9 @@ enum BearyLocationDisplayNames {
     /// 失败／无经纬度／解析出空地名时回 nil，调用方保留原存文本。
     /// 回调总在主线程、总异步投递（缓存命中也不例外，调用方在 cellForRow 内调也安全）；
     /// 同一行重复渲染共用一次在途请求。调用方须在主线程调用。
-    static func resolvedNames(for entry: Entry, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
+    /// userInitiated 只认用户点开详情的单次解析；卡片滚动等自动面
+    /// 传 false，过自动定位开关＋负缓存闸（L15-01）。
+    static func resolvedNames(for entry: Entry, userInitiated: Bool = false, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
         // 入库已有地名文本即以入库为准，不二次反解覆盖（2026-12-14 修：
         // 入库时选对的街道会被显示层重新反解成隔壁街；手动选定的地点
         // 更不许覆盖）。只有坐标、无文本的篇才反解补名。
@@ -371,8 +397,19 @@ enum BearyLocationDisplayNames {
             DispatchQueue.main.async { completion(nil) }
             return
         }
-        guard let lat = entry.locationLatitude, let lng = entry.locationLongitude,
-              (-90...90).contains(lat), (-180...180).contains(lng), (lat != 0 || lng != 0) else {
+        guard let lat = entry.locationLatitude, let lng = entry.locationLongitude else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        resolvedNames(latitude: lat, longitude: lng,
+                      userInitiated: userInitiated, completion: completion)
+    }
+
+    /// 坐标级收口：条目反解与地图文本编码坐标补层级共用同一份
+    /// 成功缓存、负缓存与外发闸，不再各发各的（L15-01 横扫）。
+    /// 调用方须在主线程调用，回调总在主线程异步投递。
+    static func resolvedNames(latitude lat: Double, longitude lng: Double, userInitiated: Bool = false, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
+        guard (-90...90).contains(lat), (-180...180).contains(lng), (lat != 0 || lng != 0) else {
             DispatchQueue.main.async { completion(nil) }
             return
         }
@@ -382,16 +419,35 @@ enum BearyLocationDisplayNames {
             DispatchQueue.main.async { completion(cached) }
             return
         }
+        // 在途请求共用回包，不新发外发面，开关中途关掉也不拦加入。
         if pending[key] != nil {
             pending[key]?.append(completion)
             return
         }
+        // 外发闸（L15-01）：自动面开关关／负缓存未过期不新发请求，
+        // 调用方保留既有占位行；点开详情的单次解析放行。
+        guard BearyGeocodeGate.shouldRequest(
+            autoLocationEnabled: BearyAutoFetch.isLocationEnabled,
+            userInitiated: userInitiated,
+            negativeFailedAt: negativeCache[key],
+            now: Date().timeIntervalSince1970) else {
+            DispatchQueue.main.async { completion(nil) }
+            return
+        }
+        // 记下请求所属账号桶：回包时已切号则不落盘，防坐标键串桶。
+        let requestAccountId = loadedAccountId
         pending[key] = [completion]
         let geocoder = CLGeocoder()
         geocoder.reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lng)) { placemarks, _ in
             DispatchQueue.main.async {
                 let callbacks = pending.removeValue(forKey: key) ?? []
+                loadDiskCacheIfNeeded()
+                let sameAccount = loadedAccountId == requestAccountId
                 guard let placemark = placemarks?.first else {
+                    if sameAccount {
+                        negativeCache[key] = Date().timeIntervalSince1970
+                        saveDiskCache()
+                    }
                     callbacks.forEach { $0(nil) }
                     return
                 }
@@ -404,14 +460,20 @@ enum BearyLocationDisplayNames {
                                              country: placemark.country, region: placemark.administrativeArea,
                                              city: placemark.locality, street: placemark.thoroughfare)
                 guard !resolved.isEmpty else {
+                    if sameAccount {
+                        negativeCache[key] = Date().timeIntervalSince1970
+                        saveDiskCache()
+                    }
                     callbacks.forEach { $0(nil) }
                     return
                 }
                 let names = (name, district, placemark.country, placemark.administrativeArea, placemark.locality, placemark.thoroughfare)
-                loadDiskCacheIfNeeded()
-                cache[key] = names
-                savedAtByKey[key] = Date().timeIntervalSince1970
-                saveDiskCache()
+                if sameAccount {
+                    cache[key] = names
+                    savedAtByKey[key] = Date().timeIntervalSince1970
+                    negativeCache[key] = nil
+                    saveDiskCache()
+                }
                 callbacks.forEach { $0(names) }
             }
         }
@@ -419,8 +481,8 @@ enum BearyLocationDisplayNames {
 
     /// 当前语言的位置行：有经纬度时逆地理编码取当语言地名，成功即按显示口径算行文；
     /// 失败／无经纬度时回 nil，调用方保留原存文本行。回调总在主线程、总异步投递。
-    static func displayLine(for entry: Entry, completion: @escaping (String?) -> Void) {
-        resolvedNames(for: entry) { names in
+    static func displayLine(for entry: Entry, userInitiated: Bool = false, completion: @escaping (String?) -> Void) {
+        resolvedNames(for: entry, userInitiated: userInitiated) { names in
             guard let names = names else {
                 completion(nil)
                 return
