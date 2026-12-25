@@ -90,7 +90,7 @@ final class BearyI18nCatalogTests: XCTestCase {
         let json = try catalogJSON()
         let strings = try XCTUnwrap(json["strings"] as? [String: Any])
         let expected: [String: (argument: String, one: String, other: String, zh: String)] = [
-            "people.mentions_format": ("mentions.count", "Mentioned 1 time", "Mentioned 2 times", "提到 %d 次"),
+            "people.mentions_format": ("row.mentionsCount", "Mentioned 1 time", "Mentioned 2 times", "提到 %d 次"),
             "people.unnamed.photos_format": ("group.photos.count", "1 photo", "2 photos", "%d 张照片"),
             "people.detail.photos_format": ("photoRefs.count", "1 photo", "2 photos", "%d 张照片"),
         ]
@@ -125,7 +125,21 @@ final class BearyI18nCatalogTests: XCTestCase {
             XCTAssertTrue(peopleSource.contains("NSString.localizedStringWithFormat(NSLocalizedString(\"\(key)\",comment:\"\")asNSString,\(fixture.argument))asString"))
             XCTAssertFalse(peopleSource.contains("String(format:NSLocalizedString(\"\(key)\""))
         }
-        XCTAssertTrue(peopleSource.contains("mentions.isEmpty?NSLocalizedString(\"people.no_mentions\",comment:\"\")"))
+        // The list's verified positive count still uses the catalog plural;
+        // zero and unverified projections must not invent a subtitle or AX value.
+        let listStart = try XCTUnwrap(peopleSource.range(of: "finalclassBearyPeopleListViewController:"))
+        let detailStart = try XCTUnwrap(peopleSource.range(of: "finalclassBearyPersonDetailViewController:"))
+        let listSource = String(peopleSource[listStart.lowerBound..<detailStart.lowerBound])
+        XCTAssertTrue(listSource.contains("letprojected=isCurrent()?rowsByPersonID[person.id]:nil"))
+        XCTAssertTrue(listSource.contains("letcountText=projected.map{rowinrow.mentionsCount==0?\"\":NSString.localizedStringWithFormat(NSLocalizedString(\"people.mentions_format\",comment:\"\")asNSString,row.mentionsCount)asString}??\"\""))
+        XCTAssertTrue(listSource.contains("row.configure(person:person,countText:countText,photoRefs:refs,"))
+        XCTAssertFalse(listSource.contains("people.no_mentions"))
+        XCTAssertTrue(peopleSource.contains("countLabel.isHidden=countText.isEmpty"))
+        XCTAssertTrue(peopleSource.contains("openButton.accessibilityValue=countText.isEmpty?nil:countText"))
+        // Preserve the existing explicit empty timeline only after detail proof.
+        let detailSource = String(peopleSource[detailStart.lowerBound...])
+        XCTAssertTrue(detailSource.contains("case2:returnhasPublishedContent?max(mentions.count,1):0"))
+        XCTAssertTrue(detailSource.contains("if!currentMentions.indices.contains(indexPath.row){cell.textLabel?.text=NSLocalizedString(\"people.no_mentions\",comment:\"\")"))
         XCTAssertTrue(peopleSource.contains("ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString(\"people.detail.no_photos\",comment:\"\")"))
     }
 

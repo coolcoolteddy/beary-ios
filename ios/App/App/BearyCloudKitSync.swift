@@ -3531,7 +3531,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 模板镜像逐条校验：同草稿腿隔离口径（坏记录前 3 轮
     /// 整腿失败、第 4 轮隔离不回显本地副本）。
     static func validatedTemplates(records: [CKRecord],
-                                   accountId: Int) throws -> [BearyTemplateSyncRecord] {
+                                   accountId: Int) throws -> BearyTemplateSyncExchange {
         let sortedRecords = records.sorted { $0.recordID.recordName < $1.recordID.recordName }
         func expectedId(of record: CKRecord) -> String {
             let name = record.recordID.recordName
@@ -3540,6 +3540,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         BearySyncDecodeQuarantine.prune(accountId: accountId, road: "icloud", leg: "template",
                                         liveIds: Set(sortedRecords.map { expectedId(of: $0) }))
         var templates: [BearyTemplateSyncRecord] = []
+        var complete = true
         for record in sortedRecords {
             let id = expectedId(of: record)
             guard let template = BearyCloudKitRecord.templateRecord(from: record),
@@ -3553,13 +3554,14 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                         road: "icloud", leg: "template", id: id)
                 }
                 BearyLog.debug(tag: "BearyCloudKitSync", "template item %@ undecodable, quarantined", id)
+                complete = false
                 continue
             }
             BearySyncDecodeQuarantine.clear(accountId: accountId, road: "icloud",
                                             leg: "template", id: id)
             templates.append(template)
         }
-        return templates
+        return BearyTemplateSyncExchange(records: templates, isComplete: complete)
     }
 
     private func mirrorRecord(for entryId: String) -> CKRecord? {
@@ -4588,14 +4590,15 @@ extension BearyCloudKitSync {
 
 extension BearyCloudKitSync {
 
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void) {
         Task {
             do {
-                try await pushThenPullTemplates(local)
+                let pushComplete = try await pushThenPullTemplates(local)
                 let records = stateLock.withLock { Array(templateMirror.values) }
                 let remote = try Self.validatedTemplates(records: records,
                                                          accountId: accountId)
-                completion(.success(remote))
+                completion(.success(BearyTemplateSyncExchange(records: remote.records,
+                    isComplete: pushComplete && remote.isComplete)))
             } catch {
                 completion(.failure(Self.apiError(from: error)))
             }
@@ -4604,28 +4607,35 @@ extension BearyCloudKitSync {
 
     /// 模板版先拉后推再拉：同草稿腿判定。schema 未部署时
     /// 保存被拒、整腿失败，本地模板不丢，下轮重试。
-    private func pushThenPullTemplates(_ local: [BearyTemplateSyncRecord]) async throws {
+    private func pushThenPullTemplates(_ local: [BearyTemplateSyncRecord]) async throws -> Bool {
         try await ensureEngine()
         try await pullLatest()
+        var complete = true
         for template in local {
+            guard BearyTemplateSync.template(from: template) != nil else {
+                throw BearySyncDecodeQuarantine.decodingError(road: "icloud", leg: "template", id: template.templateId)
+            }
             let existing = stateLock.withLock { templateMirror[template.templateId] }
             let remote = existing.flatMap { BearyCloudKitRecord.templateRecord(from: $0) }
-            if existing != nil && remote == nil { continue }
+            if existing != nil && remote == nil { complete = false; continue }
             if let remote {
-                let localWins = template.updatedAt > remote.updatedAt
-                    || (template.updatedAt == remote.updatedAt
-                        && template.deleted != 0 && remote.deleted == 0)
-                guard localWins else { continue }
+                guard template != remote,
+                      BearyTemplateSync.mergedSet(local: [template], remote: [remote]).first == template
+                else { continue }
             }
             if let existing {
-                BearyCloudKitRecord.update(existing, withTemplateRecord: template)
-                enqueueSave(existing)
+                guard let copy = existing.copy() as? CKRecord else {
+                    throw BearySyncDecodeQuarantine.decodingError(road: "icloud", leg: "template", id: template.templateId)
+                }
+                BearyCloudKitRecord.update(copy, withTemplateRecord: template)
+                enqueueSave(copy)
             } else {
                 enqueueSave(BearyCloudKitRecord.record(forTemplateRecord: template))
             }
         }
         try await sendPending()
         try await pullLatest()
+        return complete
     }
 }
 
@@ -4651,9 +4661,10 @@ extension BearyCloudKitSync {
     private func pushThenPullBooks(_ local: BearyBookSyncSet) async throws -> BearyBookSyncSet {
         try await ensureEngine()
         try await pullLatest()
+        guard let expectedEngine = stateLock.withLock({ engine }) else { throw APIError.cancelled }
         for book in local.books {
             let existing = stateLock.withLock { bookMirror[book.bookId] }
-            let remote = existing.flatMap { BearyCloudKitRecord.bookRecord(from: $0) }
+            let remote = existing.flatMap { BearyCloudKitRecord.verifiedBookMirrorRecord($0, expectedId: book.bookId) }
             if existing != nil && remote == nil {
                 throw BearySyncDecodeQuarantine.decodingError(
                     road: "icloud", leg: "book", id: book.bookId)
@@ -4668,8 +4679,11 @@ extension BearyCloudKitSync {
             guard localWins || needsCoverAsset else { continue }
             let record: CKRecord
             if let existing {
-                if localWins { BearyCloudKitRecord.update(existing, withBookRecord: book) }
-                record = existing
+                // Never mutate the authoritative mirror before SDK save
+                // completion; a local echo cannot prove the remote version.
+                guard let copy = existing.copy() as? CKRecord else { throw APIError.cancelled }
+                if localWins { BearyCloudKitRecord.update(copy, withBookRecord: book) }
+                record = copy
             } else {
                 record = BearyCloudKitRecord.record(forBookRecord: book)
             }
@@ -4696,15 +4710,32 @@ extension BearyCloudKitSync {
             }
         }
         try await sendPending()
+        let requested = Set(local.books.map(\.bookId))
+        let unresolved = stateLock.withLock {
+            guard engine === expectedEngine else { return true }
+            return pendingSaves.keys.contains { id in
+                guard let key = bookId(from: id) else { return false }
+                return requested.contains(key)
+            }
+        }
+        guard !unresolved else { throw APIError.cancelled }
         try await pullLatest()
+        try requireEngine(expectedEngine)
         var books: [BearyBookSyncRecord] = []
         var coverData: [String: Data] = [:]
+        var confirmedDeleteStamps: [String: Int64] = [:]
+        var confirmedLiveStamps: [String: Int64] = [:]
         for record in stateLock.withLock({ Array(bookMirror.values) }) {
-            guard let book = BearyCloudKitRecord.bookRecord(from: record) else {
+            guard let id = bookId(from: record.recordID),
+                  let book = BearyCloudKitRecord.verifiedBookMirrorRecord(record, expectedId: id) else {
                 throw BearySyncDecodeQuarantine.decodingError(
                     road: "icloud", leg: "book", id: record.recordID.recordName)
             }
             books.append(book)
+            if let stamp = BearyCloudKitRecord.verifiedBookVersionStamp(record, book: book) {
+                if book.deleted == 1 { confirmedDeleteStamps[book.bookId] = stamp }
+                else { confirmedLiveStamps[book.bookId] = stamp }
+            }
             if let hash = book.coverHash, book.deleted == 0 {
                 if let data = local.coverDataByHash[hash] {
                     coverData[hash] = data
@@ -4742,7 +4773,11 @@ extension BearyCloudKitSync {
         for (hash, data) in local.coverDataByHash where coverData[hash] == nil {
             coverData[hash] = data
         }
-        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData)
+        // The local missing-record fallback above is presentation only;
+        // it never enters the separately verified remote receipt map.
+        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData,
+                                confirmedDeleteStamps: confirmedDeleteStamps,
+                                confirmedLiveStamps: confirmedLiveStamps)
     }
 
     /// 挂封面 asset：本机有字节才挂新份；没有字节保留镜像已有
