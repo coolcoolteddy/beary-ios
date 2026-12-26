@@ -1547,7 +1547,7 @@ enum BearyExportCollections {
                 && (entryIds == nil || entryIds!.contains(entryId))
         }
         var payload = Payload()
-        payload.entryFiles = entryFiles
+        payload.entryFiles = entryFiles.filter { included($0.entryId) }
 
         let comments = assets.comments
             .filter { included($0.entryId) }

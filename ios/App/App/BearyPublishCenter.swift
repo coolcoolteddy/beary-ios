@@ -2154,6 +2154,10 @@ extension BearyPublishCenter {
             dict["voiceKey"] = voiceKey
             dict["voiceDuration"] = snapshot.voice?.duration
             dict["voiceFileExtension"] = snapshot.voice?.fileExtension
+            if snapshot.voice?.transcriptSourceHash == voiceKey,
+               let confirmedText = snapshot.voice?.transcriptText {
+                dict["transcriptText"] = confirmedText
+            }
         }
         guard let data = try? JSONSerialization.data(withJSONObject: dict),
               var entry = try? JSONDecoder().decode(Entry.self, from: data) else { return nil }
