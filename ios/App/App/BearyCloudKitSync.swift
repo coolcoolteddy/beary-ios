@@ -486,17 +486,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
     }
 
-    /// 系统 iCloud 账号是否可用（同步页说清「未开启」用，批3 6A）：
-    /// 与实例探针 refreshAvailability 同口径——无 ubiquity token
-    /// 即不可用且不调 CloudKit API（测试进程安全）；有 token 才问
-    /// accountStatus。回调恒在主线程。
-    static func probeAccountAvailability(completion: @escaping (Bool) -> Void) {
-        guard FileManager.default.ubiquityIdentityToken != nil else {
-            DispatchQueue.main.async { completion(false) }
+    /// 仅同步页使用。缺少文档身份令牌时仍不访问 CloudKit，
+    /// 但无法据此判断是否登录。回调恒在主线程，不影响传输选路。
+    static func probeAccountAvailability(completion: @escaping (CKAccountStatus, CKError.Code?) -> Void) {
+        guard let token = FileManager.default.ubiquityIdentityToken else {
+            DispatchQueue.main.async {
+                guard FileManager.default.ubiquityIdentityToken == nil else { return }
+                completion(.couldNotDetermine, nil)
+            }
             return
         }
-        CKContainer(identifier: containerIdentifier).accountStatus { status, _ in
-            DispatchQueue.main.async { completion(status == .available) }
+        CKContainer(identifier: containerIdentifier).accountStatus { status, error in
+            DispatchQueue.main.async {
+                guard token.isEqual(FileManager.default.ubiquityIdentityToken) else { return }
+                completion(error == nil ? status : .couldNotDetermine, (error as? CKError)?.code)
+            }
         }
     }
 
