@@ -64,6 +64,11 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // tmp 残留），未被草稿引用的有效录音恢复成草稿。
         BearyVoiceRecovery.runInBackground()
         BearyWatchBridge.shared.start()
+        // Install in the process, not only on the first scene activation:
+        // background launches and a previous interrupted index must also
+        // take the existing domain back before any new projection.
+        BearySpotlightIndex.install()
+        BearySpotlightIndex.refreshIfNeeded()
         return true
     }
 

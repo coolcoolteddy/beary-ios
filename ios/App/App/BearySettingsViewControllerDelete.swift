@@ -296,6 +296,9 @@ extension BearySettingsViewController {
         BearyClearLocalDataState.isRunning = true
         BearyLocalClearDurableState.markUnresolved()
         BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)
+        // Withdrawal begins at the real durable intent, before the worker
+        // has removed any files; a failed clear must never re-index remnants.
+        BearySpotlightIndex.refreshIfNeeded()
         DispatchQueue.global(qos: .userInitiated).async {
             BearyLocalClearDurableState.drainAdmittedLocalMutations()
             let failures = clearSingleBucketLocalData()

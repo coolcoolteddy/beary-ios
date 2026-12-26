@@ -1133,6 +1133,18 @@ enum BearyTombstoneStore {
         peopleRevisionLock.withLock { peopleRevision }
     }
 
+    /// External privacy publication fails closed if a tombstone read/write
+    /// already owns this lock, rather than waiting for storage work on main.
+    /// Real writers hold this same lock across primary/backup mutation, so
+    /// a short admitted submission cannot race an unannounced table change.
+    static func performIfPeopleExposureCurrent(_ expected: Int, _ submission: () -> Void) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard currentPeopleExposureRevision() == expected else { return false }
+        submission()
+        return true
+    }
+
     // Separate revision lock avoids readers reentering the table lock from
     // a main-thread notification delivered while a storage transaction owns it.
     private static func notePeopleExposureChange() {

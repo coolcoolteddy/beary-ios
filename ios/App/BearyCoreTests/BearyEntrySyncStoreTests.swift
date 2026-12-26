@@ -2770,3 +2770,20 @@ final class BearyClockClampTests: XCTestCase {
         XCTAssertEqual(kept?.count, 0)
     }
 }
+
+/// Local only: exercise the actual shared admission helper, not Core Spotlight.
+final class BearyPrivacySubmissionFenceTests: XCTestCase {
+    func testSubmissionCannotUseInflightOrObsoletePublication() throws {
+        let fence = BearyPeoplePublicationFence()
+        let initial = try XCTUnwrap(fence.current())
+        var calls = 0
+        XCTAssertTrue(fence.performIfCurrent(initial) { calls += 1 })
+        fence.begin()
+        XCTAssertFalse(fence.performIfCurrent(initial) { calls += 1 })
+        fence.end()
+        XCTAssertFalse(fence.performIfCurrent(initial) { calls += 1 })
+        let renewed = try XCTUnwrap(fence.current())
+        XCTAssertTrue(fence.performIfCurrent(renewed) { calls += 1 })
+        XCTAssertEqual(calls, 2)
+    }
+}
