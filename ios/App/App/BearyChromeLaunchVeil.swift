@@ -3,6 +3,15 @@ import Lottie
 
 // O-2 拆分：启动面纱与启动登录（自 SceneDelegate.swift 纯搬移，零行为变化）
 
+/// 监听只属于本次启动遮罩。换根等未走正常清场的路径由 deinit 兜底。
+private final class LaunchVeilView: UIView {
+    var motionObserver: NSObjectProtocol?
+
+    deinit {
+        if let motionObserver { NotificationCenter.default.removeObserver(motionObserver) }
+    }
+}
+
 extension BearyChromeViewController {
 
     /// 秒开-启动瘦身：启动期 /me 调度（viewDidLoad 里 showPage 之前调用）。
@@ -45,8 +54,8 @@ extension BearyChromeViewController {
     /// 播放不在此触发：Lottie 在 viewDidAppear 的 runLaunchVeilIfNeeded 里起播，
     /// 避免首帧与出现时机错开。动画在 viewDidAppear 跑（见 runLaunchVeilIfNeeded 新链路）。
     func installLaunchVeil() {
-        guard launchVeilView == nil else { return }
-        let veil = UIView()
+        guard launchVeilView == nil, !launchVeilPlayed else { return }
+        let veil = LaunchVeilView()
         // N35：手动主题冷启不闪——veil 在 viewDidLoad 装、view 未进
         // window，trait 是系统值；手动深/浅须按存档主题解析首帧，
         // 先 override 再设底色/选标语资产。跟随系统时不 override。
@@ -65,7 +74,7 @@ extension BearyChromeViewController {
         // 拦截：点按即跳过（见 handleLaunchVeilTap），第一次点击只结束 veil，
         // 不触发底层任何操作；veil 清掉后手势随视图移除，之后点按正常落到底层。
         veil.isUserInteractionEnabled = true
-        veil.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleLaunchVeilTap)))
+        veil.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleLaunchVeilTap(_:))))
         veil.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(veil)
         NSLayoutConstraint.activate([
@@ -131,6 +140,17 @@ extension BearyChromeViewController {
         ])
         launchVeilView = veil
         launchVeilSloganView = slogan
+        veil.motionObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main
+        ) { [weak self, weak veil] _ in
+            // 首次出现前和冷锁等待期不揭开，起播时会重新读取系统设置。
+            guard let self, let veil, self.launchVeilView === veil,
+                  self.launchVeilPlayed || self.launchVeilRevealing,
+                  !BearyAppLockManager.shared.isColdLocked,
+                  UIAccessibility.isReduceMotionEnabled else { return }
+            self.topLogoButton?.alpha = 1
+            self.removeLaunchVeil()
+        }
         // 审计动效组：后台解析标语 Lottie（见上）——起播前完成即换上 Lottie
         // 视图；起播后/已清掉则丢弃结果，静帧继续作兜底，不闪换。
         if !UIAccessibility.isReduceMotionEnabled {
@@ -170,8 +190,9 @@ extension BearyChromeViewController {
         // 如此）。正常兜底改由 run 里按起播时刻 + 动画时长建（见
         // runLaunchVeilIfNeeded）；此处只留一道 10 秒最后一道兜底，且仅当起播
         // 从未发生（viewDidAppear 始终没来）时才清 veil，绝不截断进行中的动画。
-        let lastResort = DispatchWorkItem { [weak self] in
-            guard let self = self, !self.launchVeilPlayed else { return }
+        let lastResort = DispatchWorkItem { [weak self, weak veil] in
+            guard let self, let veil, self.launchVeilView === veil, !self.launchVeilPlayed,
+                  !self.launchVeilRevealing, !BearyAppLockManager.shared.isColdLocked else { return }
             self.removeLaunchVeil()
         }
         launchVeilLastResort = lastResort
@@ -212,7 +233,8 @@ extension BearyChromeViewController {
     }
 
     func runLaunchVeilIfNeeded() {
-        guard launchVeilPlayed == false, launchVeilView != nil, launchVeilSloganView != nil else { return }
+        guard !launchVeilPlayed, !launchVeilRevealing,
+              let veil = launchVeilView, launchVeilSloganView != nil else { return }
         // 冷启动锁着时不起播：锁屏已盖住内容，veil 动画留到解锁后补跑；
         // 10 秒最后一道兜底一并取消（它只在“起播从未发生”时清 veil，锁着时
         // viewDidAppear 已来、兜底若跑会把 veil 清掉，补跑将 no-op，虽不透
@@ -232,7 +254,8 @@ extension BearyChromeViewController {
         // 107 修复：起播时刻把 veil 重新提至最前——install 与 appear 之间若有
         // 懒建页 view 后加入（深链切页等），整页 view 会盖住 veil 使动画在
         // 不可见处空播；起播点重提一次封住这个口子（栏是小件，不受影响）。
-        if let veil = launchVeilView { view.bringSubviewToFront(veil) }
+        guard launchVeilView === veil, !launchVeilRevealing else { return }
+        view.bringSubviewToFront(veil)
         if UIAccessibility.isReduceMotionEnabled {
             removeLaunchVeil()
             return
@@ -242,10 +265,12 @@ extension BearyChromeViewController {
             // 解析失败时用户只看到一闪的细线（且旧尺寸下本就极小），极易被
             // 读成“没有动画”；审查 G16 L15 把停留由 1.2s 改 0.6s（＋0.38s
             // 淡出揭开，总计约 0.98 秒 ≤1 秒），静帧本身仍是可见的标语而非一闪而过的残影。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-                guard let self = self, let veil = self.launchVeilView else { return }
-                self.revealHomeWithLaunchVeil(veil: veil)
+            let hold = DispatchWorkItem { [weak self, weak veil] in
+                guard let veil else { return }
+                self?.revealHomeWithLaunchVeil(veil: veil)
             }
+            launchVeilPlayTimeout = hold
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: hold)
             return
         }
         // 审查 G16 L15：冷启动 veil 缩至 ≤1 秒——Lottie 以 5 倍速播（89 帧 @30fps
@@ -262,16 +287,16 @@ extension BearyChromeViewController {
         let startFrame = animation.startFrame
         let endFrame = animation.endFrame
         let playDuration = max((endFrame - startFrame) / CGFloat(animation.framerate) / animationView.animationSpeed, 0)
-        animationView.play(fromFrame: startFrame, toFrame: endFrame, loopMode: .playOnce) { [weak self] _ in
-            guard let self = self, let veil = self.launchVeilView else { return }
-            self.revealHomeWithLaunchVeil(veil: veil)
-        }
-        let timeout = DispatchWorkItem { [weak self] in
-            guard let self = self, let veil = self.launchVeilView, !self.launchVeilRevealing else { return }
-            self.revealHomeWithLaunchVeil(veil: veil)
+        let timeout = DispatchWorkItem { [weak self, weak veil] in
+            guard let veil else { return }
+            self?.revealHomeWithLaunchVeil(veil: veil)
         }
         launchVeilPlayTimeout = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + playDuration + 1.4, execute: timeout)
+        animationView.play(fromFrame: startFrame, toFrame: endFrame, loopMode: .playOnce) { [weak self, weak veil] _ in
+            guard let veil else { return }
+            self?.revealHomeWithLaunchVeil(veil: veil)
+        }
     }
 
     /// 启动 veil 点按跳过：第一次点击只结束 veil，绝不穿透到底层。
@@ -283,8 +308,8 @@ extension BearyChromeViewController {
     /// veil 清掉后手势随视图移除，之后点按正常落到底层。
     /// 起播前点按（viewDidAppear 未到）同样走 reveal：remove 会取消两路兜底，
     /// 且 launchVeilView 已空使后续 runLaunchVeilIfNeeded no-op，不会重播。
-    @objc func handleLaunchVeilTap() {
-        guard let veil = launchVeilView else { return }
+    @objc func handleLaunchVeilTap(_ sender: UITapGestureRecognizer) {
+        guard let veil = sender.view, !BearyAppLockManager.shared.isColdLocked else { return }
         revealHomeWithLaunchVeil(veil: veil)
     }
 
@@ -297,7 +322,7 @@ extension BearyChromeViewController {
     /// 内容加载而延长 veil。本函数只随 runLaunchVeilIfNeeded 跑一次。
     func revealHomeWithLaunchVeil(veil: UIView) {
         // 107 修复：起播完成回调与起播相对兜底只揭开一次（见 launchVeilRevealing）。
-        guard !launchVeilRevealing else { return }
+        guard launchVeilView === veil, !launchVeilRevealing else { return }
         launchVeilRevealing = true
         // 减动效：直出终值，不播淡出（自然起播路径已有早退，此处补点按路径）。
         if UIAccessibility.isReduceMotionEnabled {
@@ -307,10 +332,20 @@ extension BearyChromeViewController {
         }
         UIView.animate(withDuration: BearyMotion.screen, delay: 0, options: [.curveEaseOut], animations: {
             veil.alpha = 0
-        }) { [weak self] _ in self?.removeLaunchVeil() }
+        }) { [weak self, weak veil] _ in
+            guard let self, let veil, self.launchVeilView === veil, self.launchVeilRevealing else { return }
+            self.removeLaunchVeil()
+        }
     }
 
     func removeLaunchVeil() {
+        // 先撤销本次所有权，再停动画。UIKit / Lottie 可在取消时同步或稍后回调。
+        guard let veil = launchVeilView else { return }
+        launchVeilView = nil
+        if let owner = veil as? LaunchVeilView, let observer = owner.motionObserver {
+            NotificationCenter.default.removeObserver(observer)
+            owner.motionObserver = nil
+        }
         // 107 修复：清 veil 时一并取消两路兜底任务，防悬空任务在 veil 已空后
         // 又触发一次揭开/清场（remove 本身幂等，但悬空任务无谓且难查）。
         launchVeilPlayTimeout?.cancel()
@@ -318,10 +353,15 @@ extension BearyChromeViewController {
         launchVeilLastResort?.cancel()
         launchVeilLastResort = nil
         launchVeilRevealing = false
-        launchVeilView?.removeFromSuperview()
-        launchVeilView = nil
+        launchVeilDeferredAfterUnlock = false
+        let animation = launchVeilSloganAnimation
         launchVeilSloganView = nil
         launchVeilSloganAnimation = nil
+        veil.layer.removeAllAnimations()
+        veil.removeFromSuperview()
+        animation?.stop()
+        // 已换根或尚未挂窗时不从旧容器弹层；正常首次出现仍走 viewDidAppear 补检。
+        guard let window = viewIfLoaded?.window, window.rootViewController === self else { return }
         // veil 完成点（正常揭开／减动效／兜底三路汇合）：植物引导
         // 先弹，弹了本轮不查公告防叠弹；没弹才走公告栏（拉取每进程
         // 只发一次、重复调用走缓存）。
