@@ -1075,6 +1075,122 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(hidden.footerRecords.map(\.uuid), ["inline", "orphan", "footer"])
     }
 
+    func testConfirmedCommentRemovalUsesSelectedIdentityNotLaterRowPosition() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-confirm-delete"
+        let first = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "first",
+            imageHash: nil, accountId: -1, uuid: "first", createdAtMs: 100))
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected", createdAtMs: 200))
+        let inserted = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "inserted",
+            imageHash: nil, accountId: -1, uuid: "inserted", createdAtMs: 150))
+        let reordered = BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1)
+        XCTAssertEqual(reordered.map(\.uuid), [first.uuid, inserted.uuid, selected.uuid])
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(receipt.original, selected)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).map(\.uuid),
+                       [first.uuid, inserted.uuid])
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        // Unrelated save preserves the active deletion receipt.
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: "unrelated", content: "new",
+                                                          imageHash: nil, accountId: -1))
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        let later = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(later, accountId: -1, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).map(\.uuid),
+                       [first.uuid, inserted.uuid, selected.uuid])
+        // Existing non-UI save/restore paths also invalidate an old token.
+        let third = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        BearyProfileAssetsStore.restoreComment(third.original, accountId: -1)
+        BearyProfileAssetsStore.removeComment(uuid: selected.uuid, entryId: id, accountId: -1)
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(third, accountId: -1, isAuthorized: { true }))
+    }
+
+    func testConfirmedCommentUndoKeepsRawNormalizedHash() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-normalized-delete"
+        let raw = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "fictional",
+            imageHash: " ", accountId: -1))
+        let projected = try XCTUnwrap(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).first)
+        XCTAssertNil(projected.imageHash)
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(projected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(receipt.original, raw)
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: id, accountId: -1).first?.imageHash, " ")
+    }
+
+    func testConfirmedCommentMutationRejectsChangedOrUnprovedSourceAndAbsentUndo() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let defaults = UserDefaults.standard
+        let id = "synthetic-confirm-source"
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected"))
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let originalData = try XCTUnwrap(defaults.data(forKey: key))
+        var wrong = selected
+        wrong.entryId = "different"
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(wrong, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        wrong = selected
+        wrong.content = "changed"
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(wrong, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { false }))
+        XCTAssertEqual(defaults.data(forKey: key), originalData)
+
+        let corrupt = Data("{broken".utf8)
+        defaults.set(corrupt, forKey: key)
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(defaults.data(forKey: key), corrupt)
+        defaults.set(originalData, forKey: key)
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        purgeProfileKeys()
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testConfirmedCommentTicketRetiresDeleteAndUndoAcrossClear() throws {
+        purgeProfileKeys()
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            purgeProfileKeys()
+        }
+        let old = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-clear-confirm"
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected"))
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: old, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1), [selected])
+        let current = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: current, isAuthorized: { true }))
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markCompleted()
+        // Even if a matching synthetic tombstone still exists, the original
+        // admission is retired. Do not re-capture a ticket just to undo.
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).isEmpty)
+    }
+
     func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }
