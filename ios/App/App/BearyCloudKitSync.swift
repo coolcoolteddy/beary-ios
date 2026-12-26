@@ -1386,17 +1386,21 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// 调用方凭 localMediaFileURL／ensurePersistentMedia 存在性
     /// 判定把关、保留草稿原文件，不假成功。
     @discardableResult
-    static func cacheMediaData(_ data: Data) -> String {
+    static func cacheMediaData(_ data: Data,
+                               editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil) -> String {
         let generation = currentMediaPurgeGeneration()
         let hash = BearyCrypto.sha256Hex(data)
-        let dir = mediaCacheDirectory()
-        let url = dir.appendingPathComponent(hash)
+        let scoped = editorClearTicket != nil
+        if scoped, !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) { return hash }
+        let url = scoped ? localMediaCandidates(forKey: hash, createDirectories: false)[0]
+            : mediaCacheDirectory().appendingPathComponent(hash)
         if verifyMediaFile(at: url, expectedHash: hash, expectedSize: Int64(data.count)) {
             return hash
         }
         // 写临时文件＋回读校验在锁外，锁内只替换：同哈希并发写
         // 字节相同，串行替换不丢；注销整清与替换同锁，不交错。
-        let temp = dir.appendingPathComponent(UUID().uuidString + ".tmp")
+        let staging = scoped ? BearyPaths.temporary : url.deletingLastPathComponent()
+        let temp = staging.appendingPathComponent(UUID().uuidString + ".tmp")
         do {
             try data.writeAtomically(to: temp)
         } catch {
@@ -1411,7 +1415,12 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             // 整清跨过本次写入即放弃提交，不把已清字节写回来；
             // 调用方 ensurePersistentMedia 校验不过、保留草稿。
             if generation == mediaPurgeGeneration {
-                try? replaceMediaFile(at: url, with: temp)
+                let install = {
+                    try? FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+                    try? replaceMediaFile(at: url, with: temp)
+                }
+                if scoped { _ = BearyLocalClearDurableState.withLocalMutation(editorClearTicket, install) }
+                else { install() }
             }
             try? FileManager.default.removeItem(at: temp)
         }
@@ -1427,11 +1436,22 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         at url: URL,
         totalBytes: Int64,
         progress: ((Int64, Int64) -> Void)?,
-        isCancelled: () -> Bool
+        isCancelled: () -> Bool,
+        editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil,
+        expectedEditorHash: String? = nil
     ) throws -> String {
         let generation = currentMediaPurgeGeneration()
-        let mediaDir = mediaCacheDirectory()
-        let tempURL = mediaDir.appendingPathComponent(UUID().uuidString + ".tmp")
+        let scoped = editorClearTicket != nil
+        if scoped, !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) { throw APIError.cancelled }
+        var recoveryTargetStamp: RecoveryDestinationStamp?
+        if let expectedEditorHash {
+            guard scoped, let dest = localMediaCandidates(forKey: expectedEditorHash, createDirectories: false).first,
+                  let stamp = recoveryDestinationStamp(at: dest) else { throw APIError.cancelled }
+            recoveryTargetStamp = stamp
+        }
+        let staging = scoped ? BearyPaths.temporary : mediaCacheDirectory()
+        let tempURL = staging.appendingPathComponent(UUID().uuidString + ".tmp")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
         FileManager.default.createFile(atPath: tempURL.path, contents: nil)
         let readHandle = try FileHandle(forReadingFrom: url)
         defer { try? readHandle.close() }
@@ -1440,7 +1460,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         var hasher = SHA256()
         var read: Int64 = 0
         while true {
-            if isCancelled() {
+            if isCancelled() || (scoped && !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket)) {
                 try? FileManager.default.removeItem(at: tempURL)
                 throw APIError.cancelled
             }
@@ -1452,7 +1472,10 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
         try? writeHandle.close()
         let hash = hasher.finalize().map { String(format: "%02x", $0) }.joined()
-        let dest = mediaDir.appendingPathComponent(hash)
+        if let expectedEditorHash, expectedEditorHash.lowercased() != hash { throw APIError.cancelled }
+        let destinationKey = expectedEditorHash ?? hash
+        let dest = scoped ? localMediaCandidates(forKey: destinationKey, createDirectories: false)[0]
+            : staging.appendingPathComponent(hash)
         // 临时文件大小须与读入字节一致（短写／截断在此拦下）。
         guard mediaFileSize(of: tempURL) == read else {
             try? FileManager.default.removeItem(at: tempURL)
@@ -1469,13 +1492,63 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
                 throw NSError(domain: "BearyMediaStore", code: 1, userInfo: [NSLocalizedDescriptionKey: "media verification failed"])
             }
             do {
-                try replaceMediaFile(at: dest, with: tempURL)
+                if scoped {
+                    guard !isCancelled() else { throw APIError.cancelled }
+                    // Keep expensive file streaming and hashing outside this final claim.
+                    guard BearyLocalClearDurableState.withLocalMutation(editorClearTicket, {
+                        do {
+                            if let recoveryTargetStamp {
+                                guard recoveryDestinationStamp(at: dest) == recoveryTargetStamp else { return false }
+                                if recoveryTargetStamp != .absent {
+                                    let rescue = localMediaCandidates(forKey: destinationKey, createDirectories: false)[3]
+                                    try FileManager.ensureDirectory(at: rescue.deletingLastPathComponent())
+                                    guard preserveRecoveryDestination(at: dest, rescue: rescue) else { return false }
+                                }
+                            }
+                            try FileManager.ensureDirectory(at: dest.deletingLastPathComponent())
+                            try replaceMediaFile(at: dest, with: tempURL)
+                            return true
+                        } catch { return false }
+                    }) == true else { throw APIError.cancelled }
+                } else {
+                    try replaceMediaFile(at: dest, with: tempURL)
+                }
             } catch {
                 try? FileManager.default.removeItem(at: tempURL)
                 throw error
             }
-            return hash
+            return destinationKey
         }
+    }
+
+    /// Editor-only lookup: no directory creation or migration request.
+    static func editorLocalMediaURL(forKey key: String, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> URL? {
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
+        return localMediaCandidates(forKey: key, createDirectories: false).first {
+            FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
+    static func editorEnsurePersistentMedia(forKey key: String, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> Bool {
+        guard let clearTicket, BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+              let dest = localMediaCandidates(forKey: key, createDirectories: false).first else { return false }
+        if verifyMediaFile(at: dest, expectedHash: key) { return true }
+        // A known regular bad destination can only be repaired if its exact
+        // inode survives in the existing rescue namespace. Unknown/nonregular
+        // destinations or a conflicting rescue slot remain untouched.
+        guard recoveryDestinationStamp(at: dest) != nil else { return false }
+        // Copy a verified legacy/rescue source under the original ticket. Do
+        // not delete that source or schedule unscoped migration from this editor.
+        for source in localMediaCandidates(forKey: key, createDirectories: false).dropFirst().prefix(3) {
+            guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+                  let size = mediaFileSize(of: source) else { continue }
+            if (try? cacheMediaFile(at: source, totalBytes: size, progress: nil,
+                    isCancelled: { !BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) },
+                    editorClearTicket: clearTicket, expectedEditorHash: key)) == key,
+               verifyMediaFile(at: dest, expectedHash: key) { return true }
+        }
+        return BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+            && verifyMediaFile(at: dest, expectedHash: key)
     }
 
     /// 注销清共享媒体（本地化批4支14）：媒体目录内容寻址、无账号

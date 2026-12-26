@@ -118,7 +118,10 @@ class SpotlightWithdrawal(unittest.TestCase):
         self.assertLess(invalidate.index('stateLock.lock()'),invalidate.index('BearySpotlightIndexing.setEnabled(setting)'))
         clear=(Path(__file__).resolve().parents[1]/'ios/App/App/BearySettingsViewControllerDelete.swift').read_text()
         clear_entry=clear.split('static func performClearLocalDataShared',1)[1].split('private static func clearSingleBucketLocalData',1)[0]
-        self.assertLess(clear_entry.index('BearyLocalClearDurableState.markUnresolved()'),clear_entry.index('BearySpotlightIndex.refreshIfNeeded()'))
+        self.assertLess(clear_entry.index('BearyLocalClearDurableState.markUnresolved()'),clear_entry.index('BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)'))
+        self.assertLess(clear_entry.index('BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)'),clear_entry.index('BearySpotlightIndex.refreshIfNeeded()'))
+        self.assertLess(clear_entry.index('DispatchQueue.global'),clear_entry.index('BearyLocalClearDurableState.drainAdmittedLocalMutations()'))
+        self.assertLess(clear_entry.index('BearyLocalClearDurableState.drainAdmittedLocalMutations()'),clear_entry.index('clearSingleBucketLocalData()'))
         durable=(Path(__file__).resolve().parents[1]/'ios/App/App/BearyDraftStore.swift').read_text().split('enum BearyLocalClearDurableState',1)[1].split('// =====',1)[0]
         self.assertIn('static let inflightKey = "beary_clear_local_data_inflight"',durable)
         self.assertIn('UserDefaults.standard.bool(forKey: inflightKey)',durable)

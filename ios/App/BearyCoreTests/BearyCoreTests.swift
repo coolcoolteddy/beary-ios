@@ -1,6 +1,8 @@
 import XCTest
 import UIKit
+import CoreImage
 import AVFoundation
+import SQLite3
 
 // ===== 第一阶段单测：路由解析 + 模型解码 + Scope =====
 // 注意：测试 target 不带宿主 App，直接把 BearyAPI.swift 与 BearyNavigator.swift 编进测试包，
@@ -2338,6 +2340,165 @@ final class BearyAdaptiveRowHeightTests: XCTestCase {
     }
 }
 
+final class BearyPickerPreviewBudgetTests: XCTestCase {
+    func testSyntheticPixelCapIgnoresPointScaleAndRotation() throws {
+        func image(width: Int) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: CGFloat(width), height: 2), format: format).image { context in
+                context.cgContext.setFillColor(UIColor.black.cgColor)
+                context.cgContext.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: 2))
+            }
+        }
+        let exact = image(width: 1600)
+        let oversized = try XCTUnwrap(image(width: 1601).cgImage)
+        XCTAssertTrue(BearyPickerPreviewBudget.accepts(exact))
+        XCTAssertFalse(BearyPickerPreviewBudget.accepts(UIImage(cgImage: oversized, scale: 3, orientation: .right)))
+    }
+
+    func testPreparedJPEGDecodeIsIndependentAndRejectsOversizeOrCorrupt() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let original = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20), format: format).image { context in
+            context.cgContext.setFillColor(UIColor.red.cgColor)
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        }
+        let originalCG = try XCTUnwrap(original.cgImage)
+        let rotated = UIImage(cgImage: originalCG, scale: 3, orientation: .right)
+        let bytes = try XCTUnwrap(rotated.jpegData(compressionQuality: 0.92))
+        let preview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(bytes))
+        let previewCG = try XCTUnwrap(preview.cgImage)
+        XCTAssertFalse(previewCG === originalCG)
+        XCTAssertEqual(preview.scale, 1)
+        XCTAssertEqual(preview.imageOrientation, .up)
+        XCTAssertEqual(previewCG.width, 60)
+        XCTAssertEqual(previewCG.height, 120)
+        XCTAssertNil(BearyPickerPreviewBudget.decodePreparedJPEG(Data([0, 1, 2])))
+        let cropped = try XCTUnwrap(originalCG.cropping(to: CGRect(x: 0, y: 0, width: 30, height: 30)))
+        let croppedJPEG = try XCTUnwrap(UIImage(cgImage: cropped).jpegData(compressionQuality: 0.92))
+        let croppedPreview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(croppedJPEG)?.cgImage)
+        XCTAssertFalse(croppedPreview === cropped)
+    }
+
+    func testNonCGInputProducesIndependentRasterPreviewOrFailsWithoutBindingSource() throws {
+        let ci = CIImage(color: CIColor(red: 0, green: 1, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 32, height: 16))
+        let nonCG = UIImage(ciImage: ci)
+        XCTAssertNil(nonCG.cgImage)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let raster = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 16), format: format).image { _ in
+            nonCG.draw(in: CGRect(x: 0, y: 0, width: 32, height: 16))
+        }
+        let compressed = try XCTUnwrap(raster.jpegData(compressionQuality: 0.92))
+        let preview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(compressed))
+        XCTAssertNotNil(preview.cgImage)
+        XCTAssertNil(preview.ciImage)
+        XCTAssertTrue(BearyPickerPreviewBudget.accepts(preview))
+    }
+
+    func testPreparedPairUsesExistingThumbWhenFullDecodeFailsAndDoesNotMutateFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = dir.appendingPathComponent("full.jpg")
+        let thumb = dir.appendingPathComponent("thumb.jpg")
+        let invalid = Data([0, 1, 2])
+        try invalid.write(to: full)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 12), format: format).image { ctx in
+            ctx.cgContext.setFillColor(UIColor.red.cgColor)
+            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 24, height: 12))
+        }
+        let thumbBytes = try XCTUnwrap(source.jpegData(compressionQuality: 0.8))
+        try thumbBytes.write(to: thumb)
+        let image = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedPair(full: full, thumb: thumb))
+        XCTAssertEqual(image.cgImage?.width, 24)
+        XCTAssertEqual(try Data(contentsOf: full), invalid)
+        XCTAssertEqual(try Data(contentsOf: thumb), thumbBytes)
+        try invalid.write(to: thumb)
+        XCTAssertNil(BearyPickerPreviewBudget.decodePreparedPair(full: full, thumb: thumb))
+    }
+
+    func testLocalPreviewOwnerDoesNotRequireCloudResolutionAndActualClearBlocks() {
+        let anonymous = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: nil, currentAccountId: -1, authEpoch: 2)
+        let offlineOwner = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 5, currentAccountId: 5, authEpoch: 2)
+        let changed = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 5, currentAccountId: 6, authEpoch: 2)
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: anonymous, localAccountId: -1, clearRunning: false), -1)
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: false), 5)
+        XCTAssertNil(BearyPickerPreviewScope.localOwner(document: changed, localAccountId: -1, clearRunning: false))
+        XCTAssertNil(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: true))
+        // The failed-clear retry marker is deliberately not an admission input.
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: false), 5)
+    }
+
+    func testAlbumPresentationTicketCannotRebindAfterClearOrSessionChange() throws {
+        let document = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: -1, currentAccountId: -1, authEpoch: 2)
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let oldTicket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let old = BearyPickerPreviewScope(document: document, sessionGeneration: 3, verifiedOwner: -1, localMutationTicket: oldTicket)
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertNil(BearyLocalClearDurableState.captureLocalMutation())
+        BearyLocalClearDurableState.markFailed()
+        let freshTicket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let fresh = BearyPickerPreviewScope(document: document, sessionGeneration: 3, verifiedOwner: -1, localMutationTicket: freshTicket)
+        let changedSession = BearyPickerPreviewScope(document: document, sessionGeneration: 6, verifiedOwner: -1, localMutationTicket: freshTicket)
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: old.localMutationTicket) {
+            XCTFail("Retired album must not write still, video, original or discard files")
+            return true
+        })
+        XCTAssertTrue(BearyDraftStore.performAdmittedAsyncMutation(ticket: fresh.localMutationTicket) { true })
+        let picker = NSObject()
+        let presentation = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: -1,
+            currentAccountId: -1, authEpoch: 2, localPreviewScope: old)
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: ObjectIdentifier(picker), scope: presentation)
+        let returned = binding.take(controller: ObjectIdentifier(picker))
+        XCTAssertEqual(returned?.localPreviewScope, old)
+        XCTAssertNil(binding.take(controller: ObjectIdentifier(picker)))
+        var current = presentation
+        current.localPreviewScope = nil // actual clear is running
+        XCTAssertNotEqual(returned, current)
+        current.localPreviewScope = fresh // clear finished, unresolved marker may remain
+        XCTAssertNotEqual(returned, current)
+        XCTAssertFalse(old.permits(current: fresh, itemStillPresent: true, untouched: true))
+        current.localPreviewScope = changedSession
+        XCTAssertNotEqual(returned, current)
+        // A new intentional local pick after the failed clear uses the new ticket.
+        current.localPreviewScope = fresh
+        binding.bind(controller: ObjectIdentifier(picker), scope: current)
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(picker)), current)
+        XCTAssertTrue(fresh.permits(current: fresh, itemStillPresent: true, untouched: true))
+        // Existing file-picker callers are not redefined by the album ticket.
+        let filePicker = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: -1, currentAccountId: -1, authEpoch: 2)
+        XCTAssertNil(filePicker.localPreviewScope)
+    }
+
+    func testPreviewScopeRejectsDocumentSessionClearOwnerAndCropChanges() throws {
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        func scope(document: Int = 1, owner: Int = 5, auth: Int = 7, session: Int = 8) -> BearyPickerPreviewScope {
+            BearyPickerPreviewScope(document: BearyImageReorderScope(documentGeneration: document,
+                ownerAccountId: owner, currentAccountId: owner, authEpoch: auth),
+                sessionGeneration: session, verifiedOwner: owner, localMutationTicket: ticket)
+        }
+        let original = scope()
+        XCTAssertTrue(original.permits(current: original, itemStillPresent: true, untouched: true))
+        for changed in [scope(document: 2), scope(owner: 6), scope(auth: 10), scope(session: 11)] {
+            XCTAssertFalse(original.permits(current: changed, itemStillPresent: true, untouched: true))
+        }
+        XCTAssertFalse(original.permits(current: nil, itemStillPresent: true, untouched: true))
+        XCTAssertFalse(original.permits(current: original, itemStillPresent: false, untouched: true))
+        XCTAssertFalse(original.permits(current: original, itemStillPresent: true, untouched: false))
+    }
+
+}
+
 final class BearyResourceWriteSinkTests: XCTestCase {
     private func tempFile() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -3525,5 +3686,80 @@ final class BearyFeedbackExportAuthorityTests: XCTestCase {
         XCTAssertEqual(authority.pending, current)
         authority.reset()
         XCTAssertFalse(authority.consume(current, outlet: .diagnosticsShare, owner: owner, receipt: log))
+    }
+}
+
+// VFS behavior used by the search index's physical-connection check. Temporary
+// fictional databases only; no Beary diary archive or app data.
+final class BearySearchSQLiteInodeTests: XCTestCase {
+    func testMovedHandleAndNoFollowOnSystemSQLite() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("fixture.sqlite3")
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        XCTAssertEqual(sqlite3_open_v2(url.path, &handle, flags, nil), SQLITE_OK)
+        let connection = try XCTUnwrap(handle)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "CREATE TABLE fixture(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        struct FileIdentity: Equatable {
+            let device: UInt64
+            let inode: UInt64
+        }
+        func identity(_ file: URL) throws -> FileIdentity {
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            return FileIdentity(device: try XCTUnwrap(attributes[.systemNumber] as? NSNumber).uint64Value,
+                                inode: try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber).uint64Value)
+        }
+        func movedResult(_ handle: OpaquePointer) -> (code: Int32, value: Int32) {
+            var value: Int32 = -1
+            let code = sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &value)
+            return (code, value)
+        }
+        func assertUnmoved(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            XCTAssertEqual(result.code, SQLITE_OK, file: file, line: line)
+            XCTAssertEqual(result.value, 0, file: file, line: line)
+        }
+        func assertRetired(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            // Apple SQLite's vnode monitoring rejects API calls after an illegal rename
+            // (WWDC16 session 242). Upstream SQLite instead reports HAS_MOVED = 1.
+            // SQLITE_IOERR_VNODE is extended result 6922 (27 << 8 | SQLITE_IOERR).
+            // Accept only these two concrete rejections, never an arbitrary VFS error.
+            let vnodeError = SQLITE_IOERR | (27 << 8)
+            XCTAssertTrue((result.code == SQLITE_OK && result.value == 1) || result.code == vnodeError,
+                          "Unexpected VFS move response: \(result.code), \(result.value)", file: file, line: line)
+        }
+
+        let originalIdentity = try identity(url)
+        assertUnmoved(connection)
+        XCTAssertEqual(sqlite3_exec(connection, "INSERT INTO fixture VALUES(1)", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(try identity(url), originalIdentity)
+        assertUnmoved(connection)
+        let old = folder.appendingPathComponent("old.sqlite3")
+        try FileManager.default.moveItem(at: url, to: old)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
+        var replacement: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(url.path, &replacement, flags, nil), SQLITE_OK)
+        let replacementConnection = try XCTUnwrap(replacement)
+        XCTAssertEqual(sqlite3_exec(replacementConnection, "CREATE TABLE replacement(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        let replacementIdentity = try identity(url)
+        XCTAssertNotEqual(replacementIdentity, originalIdentity)
+        assertUnmoved(replacementConnection)
+        XCTAssertEqual(sqlite3_close(replacementConnection), SQLITE_OK)
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
+        let link = folder.appendingPathComponent("link.sqlite3")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let targetBytes = try Data(contentsOf: url)
+        var symlinkHandle: OpaquePointer?
+        XCTAssertNotEqual(sqlite3_open_v2(link.path, &symlinkHandle, flags, nil), SQLITE_OK)
+        if let symlinkHandle { sqlite3_close(symlinkHandle) }
+        XCTAssertEqual(try identity(url), replacementIdentity)
+        XCTAssertEqual(try Data(contentsOf: url), targetBytes)
     }
 }

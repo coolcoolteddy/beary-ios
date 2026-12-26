@@ -266,12 +266,26 @@ extension BearySettingsViewController {
         BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
     }
 
+    /// Local preview admission reads the actual existing running state;
+    /// a crash-recovery marker left after failure is not an active clear.
+    static var isLocalDataClearRunning: Bool { BearyClearLocalDataState.isRunning }
+
     /// 共享清除入口（同步页删除数据弹窗「仅删本机／都删」调用）：
     /// 防重入＋持久标记＋后台清＋清后广播，失败数回调给调用方
     /// 出结果提示与重试。已在清时回调 1（当失败，调用方给重试）。
     static func performClearLocalDataShared(intent: BearyLocalClearIntent,
                                            acknowledgedUnresolved: Bool,
                                            completion: @escaping (Int) -> Void) {
+        // This is the single main-thread clear intent boundary. Broadcast
+        // observers must complete their synchronous retirement before sweep.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                performClearLocalDataShared(intent: intent,
+                                            acknowledgedUnresolved: acknowledgedUnresolved,
+                                            completion: completion)
+            }
+            return
+        }
         guard isCurrentLocalClearIntent(intent),
               !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
             completion(1)
@@ -281,10 +295,12 @@ extension BearySettingsViewController {
         BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
         BearyLocalClearDurableState.markUnresolved()
+        BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)
         // Withdrawal begins at the real durable intent, before the worker
         // has removed any files; a failed clear must never re-index remnants.
         BearySpotlightIndex.refreshIfNeeded()
         DispatchQueue.global(qos: .userInitiated).async {
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false

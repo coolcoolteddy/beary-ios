@@ -87,6 +87,35 @@ class PlantTransitionContract(unittest.TestCase):
         self.assertIn("setGardenPose(covered: false)", finish)
         self.assertIn("setTransitionLocked(operationInProgress)", finish)
 
+    def test_swipe_reduced_motion_keeps_navigation_without_translation(self):
+        swipe = section("    @objc private func swipePanned(", "    @objc private func keyboardWillChangeFrame(")
+        self.assertLess(swipe.index("guard BearyMotion.animated(true)"), swipe.index("current.transform = CGAffineTransform"))
+        self.assertIn("case .ended, .cancelled, .failed:", swipe)
+        self.assertIn("resetSwipeOffset(animated: true)", swipe)
+        self.assertIn("advanceFromSwipe()", swipe)
+        self.assertIn("goToPage(page - 1)", swipe)
+        reset = section("    private func resetSwipeOffset(", "    private func advanceFromSwipe(")
+        self.assertLess(reset.index("stopAnimation(true)"), reset.index("guard BearyMotion.animated(animated)"))
+        self.assertLess(reset.index("UIView.performWithoutAnimation"), reset.index("UIViewPropertyAnimator(duration:"))
+        self.assertIn("self.swipeReturnAnimator === animator", reset)
+        for start,end in (("    @objc private func gardenDidEnterBackground(", "    @objc private func gardenReduceMotionChanged("),
+                          ("    @objc private func gardenReduceMotionChanged(", "    override func viewDidLayoutSubviews("),
+                          ("    private func showPage(", "    private func setTransitionLocked("),
+                          ("    override func viewWillDisappear(", "    private func buildTopBar(")):
+            self.assertIn("resetSwipeOffset(animated: false)", section(start,end))
+
+        # Minimal projection of the actual gesture contract. Navigation is
+        # independent from decorative translation, including ending after an
+        # accessibility change or returning a cancelled pan.
+        def gesture(reduced, dx, ended):
+            offset = 0 if reduced else dx * .32
+            destination = 1 if ended and dx < -56 else -1 if ended and dx > 56 else 0
+            return offset, destination, 0
+        self.assertEqual(gesture(True,-80,True),(0,1,0))
+        self.assertEqual(gesture(True,80,True),(0,-1,0))
+        self.assertEqual(gesture(True,-80,False),(0,0,0))
+        self.assertEqual(gesture(False,-80,True),(-25.6,1,0))
+
     def test_preserve_approved_artwork_and_geometry(self):
         self.assertIn("PlantRNG(state: 20261222)",TEXT)
         self.assertIn("0..<44",TEXT);self.assertIn("0..<11",TEXT)

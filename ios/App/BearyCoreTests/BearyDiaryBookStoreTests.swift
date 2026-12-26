@@ -400,7 +400,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertFalse(BearyDiaryBookStore.setCoverImageFileName(accountId: testAccountId, bookId: "missing", fileName: "x.jpg"))
     }
 
-    /// 远端赢时 key 与纯色以远端为准；key 变了本地旧图清掉（按新 key 重下）。
+    /// 远端赢时 key 与纯色以远端为准；key 变了旧指针清掉，保留旧图字节。
     func testApplySyncedBooksAdoptsRemoteCoverKeyAndColor() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
         let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
@@ -414,7 +414,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(loaded.customCoverImageKey, "7/1700000003000_12345678.png")
         XCTAssertEqual(loaded.customCoverColorHex, "#445566")
         XCTAssertNil(loaded.customCoverImageFileName)
-        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName))
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
     /// 远端 key 与本地已存 key 相同（只改名）：本地图文件保留，不重下。
@@ -431,7 +431,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
-    /// 远端无 key、无色（对端清掉了自定义封面）：本地已同步过的封面与文件一起清掉。
+    /// 远端无 key、无色（对端清掉了自定义封面）：本地已同步过的封面指针清掉，旧字节保留待统一回收。
     func testApplySyncedBooksRemoteWithoutCoverClearsLocalCover() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
         let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
@@ -443,7 +443,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertNil(loaded.customCoverImageKey)
         XCTAssertNil(loaded.customCoverColorHex)
         XCTAssertNil(loaded.customCoverImageFileName)
-        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName))
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
     /// 旧版只存本地的封面（有文件、无 key）：远端同名改动（也无 key）不洗掉它，
