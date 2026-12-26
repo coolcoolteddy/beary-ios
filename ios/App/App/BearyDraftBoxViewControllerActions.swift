@@ -158,6 +158,7 @@ extension BearyDraftBoxViewController {
     @objc func cardTapped(_ sender: UIButton) {
         for entry in cardEntries {
             if entry.button === sender {
+                guard let scope = displayedDraftActionScope(card: sender, draftId: entry.draftValue.draftId) else { return }
                 // v3：发布失败行整行重试（红字行已写明），不再另设重试钮；
                 // 重试判定 needsEditor 时仍会打开编辑器，不丢编辑入口。
                 if entry.draftValue.lastPublishFailure != nil {
@@ -168,8 +169,10 @@ extension BearyDraftBoxViewController {
                 // 与关闭／新建路共用 exitWithUndoGuard：6 秒窗内有可撤销笔时
                 // 先弹确认，取消保留箱内撤销，确认才退场。
                 exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
-                    self?.dismissWithExitAnimation { [weak self] in
-                        self?.onOpenHandler(entry.draftValue)
+                    guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
+                    self.dismissWithExitAnimation { [weak self] in
+                        guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
+                        self.onOpenHandler(entry.draftValue)
                     }
                 }
                 return
@@ -182,26 +185,33 @@ extension BearyDraftBoxViewController {
     /// 中心无原任务（如重启后）或草稿已改过时改走正常打开编辑器再点发布——
     /// 编辑器读草稿持久标记后只发新篇。
     @objc func retryPublishTapped(_ sender: UIButton) {
-        guard let draftValue = retryEntries.value(for: sender) else { return }
+        guard let draftValue = retryEntries.value(for: sender),
+              let scope = displayedDraftActionScope(card: sender, draftId: draftValue.draftId) else { return }
         if BearyPublishCenter.shared.isPublishing(draftId: draftValue.draftId) {
             showDraftToast(message: BearyRepeatedCopy.publishing)
             return
         }
         // B-P0-3：重试判定走异步指纹读盘，结果经 completion 回主线程再分流。
-        BearyPublishCenter.shared.retryPublish(draftId: draftValue.draftId) { [weak self] result in
-            guard let self = self else { return }
+        BearyPublishCenter.shared.retryPublish(draftId: draftValue.draftId, localClearTicket: scope.ticket,
+                                                 isStillAdmitted: { [weak self] in
+            self?.isCurrentDisplayedDraftAction(scope) == true
+        }) { [weak self] result in
+            guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
             switch result {
             case .started:
                 // 重试已接管，退箱看胶囊（toast 会随箱一起退场，不另弹）。
                 self.exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
-                    self?.dismissWithExitAnimation { }
+                    guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
+                    self.dismissWithExitAnimation { }
                 }
             case .alreadyRunning:
                 self.showDraftToast(message: BearyRepeatedCopy.publishing)
             case .needsEditor:
                 self.exitWithUndoGuard(confirmTitle: NSLocalizedString("draftbox.exit_confirm_title", comment: "")) { [weak self] in
-                    self?.dismissWithExitAnimation { [weak self] in
-                        self?.onOpenHandler(draftValue)
+                    guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
+                    self.dismissWithExitAnimation { [weak self] in
+                        guard let self, self.isCurrentDisplayedDraftAction(scope) else { return }
+                        self.onOpenHandler(draftValue)
                     }
                 }
             }
@@ -214,6 +224,7 @@ extension BearyDraftBoxViewController {
     @objc func draftCardLongPressed(_ sender: UILongPressGestureRecognizer) {
         guard sender.state == .began,
               let card = sender.view as? UIButton,
+              let menuTicket = draftsClearTicket, BearyLocalClearDurableState.acceptsLocalMutation(menuTicket),
               let draftValue = cardEntries.first(where: { $0.button === card })?.draftValue else { return }
         let openTitle = draftValue.lastPublishFailure != nil
             ? NSLocalizedString("common.retry", comment: "")
@@ -222,13 +233,13 @@ extension BearyDraftBoxViewController {
         let menuTitle = String(summaryText(for: draftValue).split(separator: "\n").first ?? "").truncated(to: 30)
         BearyConfirmSheet.show(from: self, title: menuTitle, message: nil, actions: [
             BearyConfirmSheet.Action(title: openTitle) { [weak self] in
-                guard let strongSelf = self,
-                      let currentCard = strongSelf.cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button else { return }
-                strongSelf.cardTapped(currentCard)
+                guard let strongSelf = self, BearyLocalClearDurableState.acceptsLocalMutation(menuTicket),
+                      strongSelf.cardEntries.contains(where: { $0.button === card }) else { return }
+                strongSelf.cardTapped(card)
             },
             BearyConfirmSheet.Action(title: NSLocalizedString("draftbox.delete", comment: ""), style: .destructive, handler: { [weak self] in
-                guard let strongSelf = self,
-                      let target = strongSelf.drafts.first(where: { $0.draftId == draftValue.draftId }) else { return }
+                guard let strongSelf = self, BearyLocalClearDurableState.acceptsLocalMutation(menuTicket),
+                      let target = strongSelf.cardEntries.first(where: { $0.button === card })?.draftValue else { return }
                 strongSelf.deleteDraft(target)
             }, iconName: "icon_trash"),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
@@ -239,6 +250,8 @@ extension BearyDraftBoxViewController {
     /// 超时后由编辑器侧的孤文件清理承接，不在此处改存储结构）。
     /// 入口三路共用：左滑过阈值、长按菜单删除、读屏自定义动作。
     func deleteDraft(_ draftValue: BearyDraft) {
+        guard displayedDraftScopeIsCurrent, let ticket = draftsClearTicket,
+              restoringUndoIDs[draftValue.draftId] == nil else { return }
         // 发布后台化：发布中的草稿不许从草稿箱删——只删记录不删文件，
         // 失败后重发即丢正文。拦在动画与 pendingUndos 之前，卡片不动。
         if BearyPublishCenter.shared.isPublishing(draftId: draftValue.draftId) {
@@ -261,7 +274,10 @@ extension BearyDraftBoxViewController {
         // 连点／拖动＋按钮重复进删只算一笔：在途笔未清前不再追加。
         guard !pendingUndos.contains(where: { $0.draft.draftId == draftValue.draftId }) else { return }
         // 审计 P1-8：多笔队列——新删只追加本笔，不再使上一笔过期。
-        pendingUndos.append(PendingUndo(draft: draftValue, index: draftIndex, timer: nil))
+        let pending = PendingUndo(id: UUID(), draft: draftValue, index: draftIndex, ticket: ticket,
+                                  sessionGeneration: SessionManager.shared.currentSessionGeneration,
+                                  authEpoch: SessionManager.shared.currentAuthEpoch, timer: nil)
+        pendingUndos.append(pending)
         // R21-A1：入队即刷新撤销条——条上显示的永远是队列最后一笔，
         // 不再等删盘回调才刷新，否则 B 的退场／删盘未完成时条仍显示 A，
         // 点撤销却取到 B，与显示不一致。
@@ -269,28 +285,30 @@ extension BearyDraftBoxViewController {
         // A3：删盘先行——删盘成功后才收起移除；失败卡片原地不动（见 finishDelete）。
         // 先禁用卡片，免得删盘在途时重复进删或点开该卡。
         cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button.isUserInteractionEnabled = false
-        finishDelete(draftValue: draftValue)
+        finishDelete(pending: pending)
     }
 
     /// 删除收尾：先后台删盘，成功后才收起卡片、从内存列表移除并出撤销条；
     /// 失败时卡片原地不动（只摇头＋toast），不让它先消失再回来。
     /// G7：删盘走带 Bool 回传的 deleteAsyncReporting（老 deleteAsync
     /// 保留给编辑器两处调用作兼容）。
-    private func finishDelete(draftValue: BearyDraft) {
+    private func finishDelete(pending: PendingUndo) {
+        let draftValue = pending.draft
         let feedbackAccountId = SessionManager.shared.currentUser?.id
         let feedbackAuthEpoch = SessionManager.shared.currentAuthEpoch
-        BearyDraftStore.deleteAsyncReporting(draftId: draftValue.draftId) { [weak self] ok in
+        BearyDraftStore.deleteAsyncReporting(draftId: draftValue.draftId, forAccount: BearyDraftStore.currentAccountId,
+                                             ticket: pending.ticket) { [weak self] ok in
             guard let strongSelf = self else { return }
             // r28-3：删盘在途时点了撤销 → 恢复写盘已排在删盘之后入队，串行
             // ioQueue 下先删后存确定发生，磁盘上的草稿仍在，故回调里直接
             // 跳过（不移除、不出条、不计时）；恢复成败由撤销自己的 save 回调汇报。
             // （旧流程删盘排在收起动画之后，撤销的存先于删入队，会把刚恢复的
             // 草稿静默删掉，才须在入队前拦下；删盘先行后该窗口已不存在。）
-            guard strongSelf.pendingUndos.contains(where: { $0.draft.draftId == draftValue.draftId }) else { return }
+            guard pending.isCurrent, strongSelf.pendingUndos.contains(where: { $0.id == pending.id }) else { return }
             if !ok {
                 // 失败：只清本笔的暂存与计时器（撤销条尚未出），不动队列里其余笔；
                 // 内存与卡片都没动过，只需解禁卡片、摇头＋toast。
-                if let idx = strongSelf.pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }) {
+                if let idx = strongSelf.pendingUndos.firstIndex(where: { $0.id == pending.id }) {
                     strongSelf.pendingUndos[idx].timer?.invalidate()
                     strongSelf.pendingUndos.remove(at: idx)
                     strongSelf.refreshUndoBar()
@@ -327,7 +345,7 @@ extension BearyDraftBoxViewController {
                 BearyHaptics.press()
             }
             strongSelf.onDeleteCurrentDraft?(draftValue.draftId)
-            strongSelf.collapseDeletedCardAndRemove(draftValue: draftValue)
+            strongSelf.collapseDeletedCardAndRemove(pending: pending)
         }
     }
 
@@ -335,13 +353,14 @@ extension BearyDraftBoxViewController {
     /// 并出撤销条、起 6 秒计时。收起动画期内点了撤销（撤销条来自队列
     /// 里其余笔）→ 该笔已不在 pendingUndos，收起完成也不再移除，
     /// 撤销重建的卡片不受影响。
-    private func collapseDeletedCardAndRemove(draftValue: BearyDraft) {
+    private func collapseDeletedCardAndRemove(pending: PendingUndo) {
+        let draftValue = pending.draft
         // M3：删卡先高度收起动画再移除，其余卡在栈内原地补位；减动效直接移除。
         // 2026-10-28 Li 定：高度收到 0 允许改约束，算例外——能走 transform 的走 transform，高度必须收到 0 的例外。
         guard !UIAccessibility.isReduceMotionEnabled,
               let cardView = cardEntries.first(where: { $0.draftValue.draftId == draftValue.draftId })?.button,
               cardView.bounds.height > 0 else {
-            removeDeletedDraftFromList(draftValue: draftValue)
+            removeDeletedDraftFromList(pending: pending)
             return
         }
         let heightConstraint = cardView.heightAnchor.constraint(equalToConstant: cardView.bounds.height)
@@ -357,8 +376,8 @@ extension BearyDraftBoxViewController {
         }, completion: { [weak self] _ in
             guard let strongSelf = self else { return }
             // 收起期内已点撤销 → 该笔已恢复，不再移除。
-            guard strongSelf.pendingUndos.contains(where: { $0.draft.draftId == draftValue.draftId }) else { return }
-            strongSelf.removeDeletedDraftFromList(draftValue: draftValue)
+            guard pending.isCurrent, strongSelf.pendingUndos.contains(where: { $0.id == pending.id }) else { return }
+            strongSelf.removeDeletedDraftFromList(pending: pending)
         })
     }
 
@@ -366,8 +385,9 @@ extension BearyDraftBoxViewController {
     /// 从内存列表移除，空箱走全量渲染出空态，否则只摘被删卡片；
     /// 本笔计时未起时出条并起 6 秒计时。编辑器通知在 finishDelete
     /// 的删盘成功回调里发，不在这里（见该处注释）。
-    private func removeDeletedDraftFromList(draftValue: BearyDraft) {
-        guard pendingUndos.contains(where: { $0.draft.draftId == draftValue.draftId }) else { return }
+    private func removeDeletedDraftFromList(pending: PendingUndo) {
+        let draftValue = pending.draft
+        guard pending.isCurrent, pendingUndos.contains(where: { $0.id == pending.id }) else { return }
         if let currentIndex = drafts.firstIndex(where: { $0.draftId == draftValue.draftId }) {
             drafts.remove(at: currentIndex)
         }
@@ -389,11 +409,11 @@ extension BearyDraftBoxViewController {
             refreshLastDivider()
         }
         // 本笔在队列里且计时未起时出条并起 6 秒计时；其余笔的计时互不干扰。
-        if let idx = pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }),
+        if let idx = pendingUndos.firstIndex(where: { $0.id == pending.id }),
            pendingUndos[idx].timer == nil {
             refreshUndoBar()
             pendingUndos[idx].timer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
-                self?.expireUndo(draftId: draftValue.draftId)
+                self?.expireUndo(operationId: pending.id)
             }
         }
     }
@@ -405,10 +425,15 @@ extension BearyDraftBoxViewController {
             refreshUndoBar()
             return
         }
+        guard last.isCurrent else {
+            expireUndo(operationId: last.id)
+            return
+        }
         last.timer?.invalidate()
         let queueIndex = pendingUndos.count - 1
         pendingUndos.removeLast()
         let draftValue = last.draft
+        restoringUndoIDs[draftValue.draftId] = last.id
         let insertIndex = min(last.index, drafts.count)
         // R21-A1：按草稿 ID 去重——B 的删盘未完成时它仍在列表里，
         // 此时点撤销不再把它插第二次（否则出现两张 B 卡片）。
@@ -419,8 +444,10 @@ extension BearyDraftBoxViewController {
         // E1-4：整库写回走后台队列，主线程只更新 UI。
         refreshUndoBar()
         // G5：恢复写盘带 Bool 回调；失败时从磁盘重读并 toast，不让内存态冒充已恢复。
-        BearyDraftStore.saveAsyncReporting(draftValue) { [weak self] ok in
-            guard let strongSelf = self else { return }
+        BearyDraftStore.saveAsyncReporting(draftValue, ticket: last.ticket) { [weak self] ok in
+            guard let strongSelf = self, last.isCurrent,
+                  strongSelf.restoringUndoIDs[draftValue.draftId] == last.id else { return }
+            strongSelf.restoringUndoIDs.removeValue(forKey: draftValue.draftId)
             if ok {
                 strongSelf.insertRestoredCard(draftValue: draftValue)
                 // 审计 P1-9：撤销写盘成功后才通知容器绑回（容器按 clearedCurrentDraftId 过滤）。
@@ -431,11 +458,13 @@ extension BearyDraftBoxViewController {
                 // 队列原位、重起 6 秒计时：撤销条本身就是重试入口，再点
                 // “撤销”即重存；过期才真正丢弃（与正常撤销过期同口径）。
                 strongSelf.removeUnpersistedRestoredCard(draftValue: draftValue)
-                strongSelf.pendingUndos.insert(PendingUndo(draft: draftValue, index: insertIndex, timer: nil), at: min(queueIndex, strongSelf.pendingUndos.count))
-                if let idx = strongSelf.pendingUndos.firstIndex(where: { $0.draft.draftId == draftValue.draftId }) {
+                var retry = last
+                retry.timer = nil
+                strongSelf.pendingUndos.insert(retry, at: min(queueIndex, strongSelf.pendingUndos.count))
+                if let idx = strongSelf.pendingUndos.firstIndex(where: { $0.id == last.id }) {
                     strongSelf.refreshUndoBar()
                     strongSelf.pendingUndos[idx].timer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
-                        self?.expireUndo(draftId: draftValue.draftId)
+                        self?.expireUndo(operationId: last.id)
                     }
                 }
                 strongSelf.showDraftToast(message: NSLocalizedString("trash.toast.restore_failed", comment: ""))
@@ -594,9 +623,8 @@ extension BearyDraftBoxViewController {
     }
 
     /// 单笔撤销过期：只丢弃本笔（草稿文件在删除时已清），不重建列表、不动其余笔。
-    private func expireUndo(draftId: String?) {
-        guard let draftId = draftId,
-              let idx = pendingUndos.firstIndex(where: { $0.draft.draftId == draftId }) else { return }
+    private func expireUndo(operationId: UUID) {
+        guard let idx = pendingUndos.firstIndex(where: { $0.id == operationId }) else { return }
         pendingUndos[idx].timer?.invalidate()
         pendingUndos.remove(at: idx)
         refreshUndoBar()

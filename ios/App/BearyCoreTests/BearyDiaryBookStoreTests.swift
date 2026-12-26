@@ -39,6 +39,179 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         }
     }
 
+    func testEditorReceiptStagesBeforeSinglePublicationAndKeepsOldImageOnFailure() throws {
+        let original = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china",
+                                      customCoverImageFileName: "old.jpg", createdAt: 1)
+        let transaction = BearyDiaryBookStore.EditorTransaction(book: original, admission: 0)
+        var state = BearyDiaryBookStore.State(books: [original])
+        let old = Data([1]), new = Data([2])
+        var files = ["old.jpg": old]
+        var publications = 0
+        var commits = 0
+        let run: (Bool, Bool) -> BearyDiaryBook? = { stageSucceeds, publishSucceeds in
+            transaction.commit(name: "new", theme: "china", font: nil, cover: .image(new),
+                isCurrent: { true }, load: { state },
+                stage: { file, bytes in
+                    XCTAssertNotEqual(file, "old.jpg")
+                    guard stageSucceeds else { return false }
+                    files[file] = bytes
+                    return true
+                },
+                publish: { baseline, candidate in
+                    XCTAssertEqual(baseline, state)
+                    publications += 1
+                    guard publishSucceeds else { return .notAttempted }
+                    state = candidate
+                    return .confirmed
+                },
+                readCover: { files[$0] },
+                didCommit: { _ in commits += 1 })
+        }
+        XCTAssertNil(run(false, false))
+        XCTAssertEqual(publications, 0)
+        XCTAssertNil(run(true, false))
+        XCTAssertEqual(state.books, [original])
+        XCTAssertEqual(files["old.jpg"], old)
+        XCTAssertEqual(commits, 0)
+        let committed = try XCTUnwrap(run(true, true))
+        XCTAssertEqual(state.books, [committed])
+        XCTAssertEqual(files[try XCTUnwrap(committed.customCoverImageFileName)], new)
+        XCTAssertEqual(files.count, 2) // same staged identity reused
+        XCTAssertEqual(commits, 1)
+    }
+
+    func testEditorRetryAfterUnknownReadbackReusesStableIdentityAndActualUniqueName() throws {
+        let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: 0)
+        let other = BearyDiaryBook(id: "other", name: "fixture", coverTheme: "china", createdAt: 1)
+        var state = BearyDiaryBookStore.State(books: [other])
+        var commits = 0
+        let run: (Bool) -> BearyDiaryBook? = { confirmed in
+            transaction.commit(name: "fixture", theme: "china", font: nil, cover: .theme,
+                isCurrent: { true }, load: { state }, stage: { _, _ in XCTFail("unexpected stage"); return false },
+                publish: { _, candidate in state = candidate; return confirmed ? .confirmed : .unknown },
+                readCover: { _ in nil }, didCommit: { _ in commits += 1 })
+        }
+        XCTAssertNil(run(false))
+        XCTAssertEqual(state.books.count, 2)
+        let actual = try XCTUnwrap(run(true))
+        XCTAssertEqual(actual.id, transaction.bookId)
+        XCTAssertEqual(actual.name, BearyDiaryBookStore.duplicateBookName("fixture", suffix: 2))
+        XCTAssertEqual(state.books.count, 2)
+        XCTAssertEqual(commits, 1)
+    }
+
+    func testEditorRejectsDeletedOrChangedBookBeforeStaging() {
+        let original = BearyDiaryBook(id: "fixture", name: "old", coverTheme: "china", createdAt: 1)
+        let transaction = BearyDiaryBookStore.EditorTransaction(book: original, admission: 0)
+        var changed = original
+        changed.name = "other"
+        for books in [[], [changed]] {
+            let state = BearyDiaryBookStore.State(books: books)
+            XCTAssertNil(transaction.commit(name: "new", theme: "china", font: nil, cover: .image(Data([2])),
+                isCurrent: { true }, load: { state },
+                stage: { _, _ in XCTFail("staged stale bytes"); return true },
+                publish: { _, _ in XCTFail("published stale book"); return .confirmed },
+                readCover: { _ in nil }, didCommit: { _ in XCTFail("reported success") }))
+        }
+    }
+
+    func testEditorClearAdmissionRejectsOldTransactionWithoutDiskAccess() {
+        let admission = BearyDiaryBookStore.editorAdmission()
+        let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: admission)
+        BearyDiaryBookStore.beginEditorClear()
+        XCTAssertNil(BearyDiaryBookStore.editorAdmission())
+        XCTAssertNil(BearyDiaryBookStore.saveEditorBook(accountId: -1, transaction: transaction,
+            name: "fixture", theme: "china", font: nil, cover: .theme, ownerIsCurrent: { true }))
+        BearyDiaryBookStore.endEditorClear()
+        XCTAssertNotEqual(admission, BearyDiaryBookStore.editorAdmission())
+        XCTAssertNil(BearyDiaryBookStore.saveEditorBook(accountId: -1, transaction: transaction,
+            name: "fixture", theme: "china", font: nil, cover: .theme, ownerIsCurrent: { true }))
+    }
+
+    func testEditorUnknownFirstPublicationCannotResurrectAbsentBook() {
+        let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: 0)
+        var state = BearyDiaryBookStore.State()
+        var publications = 0
+        func run() -> BearyDiaryBook? {
+            transaction.commit(name: "fixture", theme: "china", font: nil, cover: .theme,
+                isCurrent: { true }, load: { state }, stage: { _, _ in false },
+                publish: { _, proposed in
+                    publications += 1
+                    state = proposed
+                    return .unknown
+                },
+                readCover: { _ in nil }, didCommit: { _ in XCTFail("unknown confirmed") })
+        }
+        XCTAssertNil(run())
+        XCTAssertEqual(state.books.count, 1)
+        state.books.removeAll() // A later legitimate deletion.
+        XCTAssertNil(run())
+        XCTAssertEqual(publications, 1)
+        XCTAssertTrue(state.books.isEmpty)
+    }
+
+    func testEditorCoverIntentDoesNotLosePendingImageOnReopen() {
+        typealias Intent = BearyDiaryBookStore.EditorCoverIntent
+        let newImage = Intent.original.acceptingCustom(hasImage: true, imageChanged: true, previousWasCustom: true)
+        XCTAssertEqual(newImage, .image)
+        XCTAssertEqual(newImage.acceptingCustom(hasImage: true, imageChanged: false, previousWasCustom: true), .image)
+        XCTAssertEqual(Intent.original.acceptingCustom(hasImage: true, imageChanged: false, previousWasCustom: true), .original)
+        let newColor = newImage.acceptingCustom(hasImage: false, imageChanged: false, previousWasCustom: true)
+        XCTAssertEqual(newColor, .color)
+        XCTAssertEqual(newColor.acceptingCustom(hasImage: true, imageChanged: true, previousWasCustom: true), .image)
+        XCTAssertEqual(Intent.theme.acceptingCustom(hasImage: true, imageChanged: false, previousWasCustom: false), .image)
+    }
+
+    func testEditorOwnerChangeDuringStageOrPublishCannotReportSuccess() {
+        for changesDuringStage in [true, false] {
+            let transaction = BearyDiaryBookStore.EditorTransaction(book: nil, admission: 0)
+            var current = true
+            var state = BearyDiaryBookStore.State()
+            var files: [String: Data] = [:]
+            var publishCount = 0
+            XCTAssertNil(transaction.commit(name: "fixture", theme: "china", font: nil, cover: .image(Data([1])),
+                isCurrent: { current }, load: { state },
+                stage: { file, bytes in
+                    files[file] = bytes
+                    if changesDuringStage { current = false }
+                    return true
+                },
+                publish: { _, proposed in
+                    publishCount += 1
+                    state = proposed
+                    current = false
+                    return .confirmed
+                },
+                readCover: { files[$0] }, didCommit: { _ in XCTFail("stale owner confirmed") }))
+            XCTAssertEqual(publishCount, changesDuringStage ? 0 : 1)
+            XCTAssertEqual(state.books.count, changesDuringStage ? 0 : 1)
+            XCTAssertEqual(files.count, 1) // No blind rollback of uncertain bytes.
+        }
+    }
+
+    func testEditorPrimaryProofRejectsMissingPrimaryWithRecoveryRemnants() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("synthetic-books.json")
+        let empty = BearyDiaryBookStore.State()
+        func load() -> BearyDiaryBookStore.State? {
+            BearyAuxStoreGuard.completeExportFile(BearyDiaryBookStore.State.self, at: file, empty: empty)
+        }
+        XCTAssertEqual(load(), empty)
+        let backup = BearyAuxStoreGuard.lastGoodURL(for: file)
+        try JSONEncoder().encode(empty).write(to: backup)
+        XCTAssertNil(load())
+        try FileManager.default.removeItem(at: backup)
+        let quarantine = URL(fileURLWithPath: file.path + ".corrupt-fixture")
+        try Data([1]).write(to: quarantine)
+        XCTAssertNil(load())
+        let primary = BearyDiaryBookStore.State(books: [
+            BearyDiaryBook(id: "fixture", name: "Fixture", coverTheme: "china", createdAt: 1)])
+        try JSONEncoder().encode(primary).write(to: file)
+        XCTAssertEqual(load(), primary)
+    }
+
     func testInboxAssignmentRetriesAndPreservesLaterManualChoice() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Inbox", coverTheme: "china"))
         let id = UUID().uuidString
@@ -247,7 +420,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertFalse(BearyDiaryBookStore.setCoverImageFileName(accountId: testAccountId, bookId: "missing", fileName: "x.jpg"))
     }
 
-    /// 远端赢时 key 与纯色以远端为准；key 变了本地旧图清掉（按新 key 重下）。
+    /// 远端赢时 key 与纯色以远端为准；key 变了旧指针清掉，保留旧图字节。
     func testApplySyncedBooksAdoptsRemoteCoverKeyAndColor() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
         let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
@@ -261,7 +434,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(loaded.customCoverImageKey, "7/1700000003000_12345678.png")
         XCTAssertEqual(loaded.customCoverColorHex, "#445566")
         XCTAssertNil(loaded.customCoverImageFileName)
-        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName))
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
     /// 远端 key 与本地已存 key 相同（只改名）：本地图文件保留，不重下。
@@ -278,7 +451,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
-    /// 远端无 key、无色（对端清掉了自定义封面）：本地已同步过的封面与文件一起清掉。
+    /// 远端无 key、无色（对端清掉了自定义封面）：本地已同步过的封面指针清掉，旧字节保留待统一回收。
     func testApplySyncedBooksRemoteWithoutCoverClearsLocalCover() throws {
         let book = try XCTUnwrap(BearyDiaryBookStore.createBook(accountId: testAccountId, name: "Work", coverTheme: "china", customCoverColorHex: "#112233"))
         let data = Data([0xFF, 0xD8, 0xFF, 0xE0])
@@ -290,7 +463,7 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertNil(loaded.customCoverImageKey)
         XCTAssertNil(loaded.customCoverColorHex)
         XCTAssertNil(loaded.customCoverImageFileName)
-        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName))
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: fileName), data)
     }
 
     /// 旧版只存本地的封面（有文件、无 key）：远端同名改动（也无 key）不洗掉它，

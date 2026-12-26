@@ -8,9 +8,6 @@ import UIKit
 private enum BearyClearLocalDataState {
     static var isRunning = false
     static var requestGeneration: UInt64 = 0
-    /// 旧布尔只表示曾有未完成清除；没有冻结目标身份，绝不是可续删的授权。
-    /// 失败或进程退出时保留，用户再次明确选择、完成设备验证后才开始新请求。
-    static let inflightKey = "beary_clear_local_data_inflight"
 }
 
 /// 只绑定一次 UI 清除选择及会话，不能用作存储写入票据。
@@ -216,7 +213,7 @@ extension BearySettingsViewController {
     /// 历史布尔无法辨别失败后新写的同路径日记。启动时绝不重扫活动库，
     /// 保留未完成标记供同步设置页显示；不伪造成功、不启动清除或发布清除广播。
     static var hasUnresolvedLocalClear: Bool {
-        UserDefaults.standard.bool(forKey: BearyClearLocalDataState.inflightKey)
+        BearyLocalClearDurableState.hasUnresolved
     }
 
     static func prepareLocalClearIntent() -> BearyLocalClearIntent? {
@@ -269,12 +266,26 @@ extension BearySettingsViewController {
         BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
     }
 
+    /// Local preview admission reads the actual existing running state;
+    /// a crash-recovery marker left after failure is not an active clear.
+    static var isLocalDataClearRunning: Bool { BearyClearLocalDataState.isRunning }
+
     /// 共享清除入口（同步页删除数据弹窗「仅删本机／都删」调用）：
     /// 防重入＋持久标记＋后台清＋清后广播，失败数回调给调用方
     /// 出结果提示与重试。已在清时回调 1（当失败，调用方给重试）。
     static func performClearLocalDataShared(intent: BearyLocalClearIntent,
                                            acknowledgedUnresolved: Bool,
                                            completion: @escaping (Int) -> Void) {
+        // This is the single main-thread clear intent boundary. Broadcast
+        // observers must complete their synchronous retirement before sweep.
+        if !Thread.isMainThread {
+            DispatchQueue.main.async {
+                performClearLocalDataShared(intent: intent,
+                                            acknowledgedUnresolved: acknowledgedUnresolved,
+                                            completion: completion)
+            }
+            return
+        }
         guard isCurrentLocalClearIntent(intent),
               !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
             completion(1)
@@ -283,14 +294,18 @@ extension BearySettingsViewController {
         // 同一请求只消费一次；原选择/认证回包不能被下一笔清除复用。
         BearyClearLocalDataState.requestGeneration += 1
         BearyClearLocalDataState.isRunning = true
-        UserDefaults.standard.set(true, forKey: BearyClearLocalDataState.inflightKey)
+        BearyLocalClearDurableState.markUnresolved()
+        BearyBroadcast.post(name: BearyLocalClearDurableState.didBeginNotification)
         DispatchQueue.global(qos: .userInitiated).async {
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
             let failures = clearSingleBucketLocalData()
             DispatchQueue.main.async {
                 BearyClearLocalDataState.isRunning = false
                 // 清净才删持久标记；失败保留明确未完成状态，不再用此布尔重扫新数据。
                 if failures == 0 {
-                    UserDefaults.standard.removeObject(forKey: BearyClearLocalDataState.inflightKey)
+                    BearyLocalClearDurableState.markCompleted()
+                } else {
+                    BearyLocalClearDurableState.markFailed()
                 }
                 broadcastAfterClearLocalData(failures: failures)
                 completion(failures)
@@ -305,6 +320,10 @@ extension BearySettingsViewController {
     /// 内容寻址）一并清：日记已全清后媒体无引用，同步可重下。
     /// 所有入口经 performClearLocalDataShared 单一防重入/失败标记，清除范围不变。
     private static func clearSingleBucketLocalData() -> Int {
+        // Retire existing book editors before touching book files; a new
+        // editor receipt may not enter until this actual clear returns.
+        BearyDiaryBookStore.beginEditorClear()
+        defer { BearyDiaryBookStore.endEditorClear() }
         // This existing clear path writes/removes primary and trash roots
         // directly. Only revoke exposure here, do not change clear scope.
         BearyPeoplePublicationFence.shared.begin()
@@ -314,7 +333,9 @@ extension BearySettingsViewController {
         // 文件名不在下面前缀表里（icloud-engine-*）：显式走
         // store 的 clear()，先递增 clearEpoch 挡下在途提交写回、
         // 再删两文件，只加前缀行挡不住在途写。
-        BearyCloudKitCheckpointStore.clear()
+        if !BearyCloudKitCheckpointStore.clear() {
+            failures += 1
+        }
         // 人物档案（beary.people.v1）与人脸组文件同样不在前缀
         // 表／键表里：走人物 store 自己的清除入口（递增代次挡
         // 在途扫描写回＋删组文件＋清档案键＋撤生日提醒）。

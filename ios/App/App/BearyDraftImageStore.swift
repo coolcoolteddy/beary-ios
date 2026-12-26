@@ -92,8 +92,11 @@ enum BearyDraftImageStore {
 
     /// 捕获账号版（内部可见：BearyDraftStore 的归一化在后台写任务内
     /// 按捕获账号查图；其余调用方仍用 fileURL(for:) 读当前账号）。
-    static func fileURL(for name: String, accountId: Int?) -> URL? {
-        guard isAllowedDraftFileName(name), let dir = directory(forAccount: accountId) else { return nil }
+    static func fileURL(for name: String, accountId: Int?, createDirectory: Bool = true) -> URL? {
+        guard isAllowedDraftFileName(name) else { return nil }
+        let path = createDirectory ? directory(forAccount: accountId)
+            : BearyPaths.appSupport?.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
+        guard let dir = path else { return nil }
         let url = dir.appendingPathComponent(name)
         let dirPath = dir.standardized.path
         let filePath = url.standardized.path
@@ -190,28 +193,39 @@ enum BearyDraftImageStore {
     /// HDR 原样保留）＋首帧封面 JPEG 一起落盘（原子写；任一失败返回 nil，
     /// 调用方按无本地文件降级，不静默谎称已存）。
     /// 文件名同 stem：<uuid>.<mov|mp4> 与 <uuid>_poster.jpg。
-    static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String, forAccount accountId: Int?) -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease)? {
+    static func saveDiaryVideoOriginalFile(sourceURL: URL, posterData: Data, fileExtension: String,
+        forAccount accountId: Int?, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?)
+        -> (videoFile: String, posterFile: String, lease: BearyDraftMediaLeaseRegistry.Lease)? {
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
         let stem = UUID().uuidString
         let ext = fileExtension.lowercased() == "mp4" ? "mp4" : "mov"
         let videoFile = stem + "." + ext
         let posterFile = stem + "_poster.jpg"
-        let lease = mediaLeases.acquire([videoFile, posterFile])
-        guard let videoURL = fileURL(for: videoFile, accountId: accountId),
-              let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
-        do {
-            try FileManager.copyItemReplacing(at: sourceURL, to: videoURL)
-            try posterData.writeAtomically(to: posterURL)
-            return (videoFile, posterFile, lease)
-        } catch {
-            try? FileManager.default.removeItem(at: videoURL)
-            try? FileManager.default.removeItem(at: posterURL)
-            return nil
-        }
+        let stagedPoster = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: stagedPoster) }
+        do { try posterData.writeAtomically(to: stagedPoster) } catch { return nil }
+        // sourceURL is the caller-owned prepared temporary video. The caller
+        // already retires it regardless of result. Only the final two moves
+        // and cleanup of our unique destinations belong to this claim.
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            let lease = mediaLeases.acquire([videoFile, posterFile])
+            guard let videoURL = fileURL(for: videoFile, accountId: accountId),
+                  let posterURL = fileURL(for: posterFile, accountId: accountId) else { return nil }
+            do {
+                try FileManager.default.moveItem(at: sourceURL, to: videoURL)
+                try FileManager.default.moveItem(at: stagedPoster, to: posterURL)
+                return (videoFile, posterFile, lease)
+            } catch {
+                try? FileManager.default.removeItem(at: videoURL)
+                try? FileManager.default.removeItem(at: posterURL)
+                return nil
+            }
+        } ?? nil
     }
 
     /// 视频日记本地文件 URL（分片上传按片流式读盘用；文件不存在返 nil）。
     static func diaryVideoFileURL(for name: String, accountId: Int?) -> URL? {
-        guard let url = fileURL(for: name, accountId: accountId),
+        guard let url = fileURL(for: name, accountId: accountId, createDirectory: false),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
@@ -386,8 +400,8 @@ enum BearyDraftImageStore {
     }
 
     /// 读回落盘的原图原始字节（文件不存在返 nil）。
-    static func originalData(for name: String) -> Data? {
-        guard let url = fileURL(for: name) else { return nil }
+    static func originalData(for name: String, accountId: Int? = BearyDraftStore.currentAccountId) -> Data? {
+        guard let url = fileURL(for: name, accountId: accountId, createDirectory: false) else { return nil }
         return try? Data(contentsOf: url)
     }
 
@@ -464,6 +478,17 @@ enum BearyDraftImageStore {
         return (full: (data: fullData, w: w, h: h), thumb: thumbData)
     }
 
+    /// Read only the exact confirmed local pair, without directory
+    /// creation, original-data access, or re-encoding. The small thumbnail
+    /// is a UI fallback, never a substitute for original media bytes.
+    static func boundedPreparedPreview(fullName: String) -> UIImage? {
+        guard fullName.hasSuffix(".jpg"), isAllowedDraftFileName(fullName),
+              let base = BearyPaths.appSupport else { return nil }
+        let dir = base.appendingPathComponent("\(directoryName)_-1", isDirectory: true)
+        return BearyPickerPreviewBudget.decodePreparedPair(full: dir.appendingPathComponent(fullName),
+            thumb: dir.appendingPathComponent(thumbFileName(for: fullName)))
+    }
+
     /// 可读性校验（归一化用）：只读图片头判定宽高合法，不解码像素；
     /// 文件为空、损坏/截断、非图片一律返回 false。
     /// 与 existingPreparedJPEG 同款 CGImageSource 只读头口径，本处不读
@@ -524,10 +549,18 @@ enum BearyDraftImageStore {
     /// 收尾清理，残留文件由下次 restoreDraft 的 sweep 回收；调用方不得
     /// 依赖删完时序。
     static func deletePairsIfUnreferencedAsync(_ names: [String], excludingDraftId: String? = nil, forAccount accountId: Int? = BearyDraftStore.currentAccountId) {
+        deletePairsIfUnreferencedAsync(names, excludingDraftId: excludingDraftId, forAccount: accountId,
+                                        clearTicket: BearyLocalClearDurableState.captureLocalMutation())
+    }
+
+    static func deletePairsIfUnreferencedAsync(_ names: [String], excludingDraftId: String? = nil,
+                                               forAccount accountId: Int?, clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
         let candidates = Array(Set(names)).filter { !$0.isEmpty }
         guard !candidates.isEmpty else { return }
         BearyDraftStore.ioQueue.async {
-            deletePairsIfUnreferenced(candidates, accountId: accountId, excludingDraftId: excludingDraftId)
+            _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                deletePairsIfUnreferenced(candidates, accountId: accountId, excludingDraftId: excludingDraftId)
+            }
         }
     }
 

@@ -3,6 +3,22 @@ import Foundation
 // O-2 拆分：后台异步读写（自 BearyDraftFiles.swift 纯搬移，零行为变化）
 
 extension BearyDraftStore {
+    /// Only the existing recursive draft write lock encloses the mutation.
+    /// Admission is a short generation check; a clear starting during an
+    /// already admitted write drains that write before clearing its files.
+    /// It never holds the shared clear authority lock over disk I/O.
+    static func performAdmittedAsyncMutation(
+        ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+        mutation: () -> Bool
+    ) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return false }
+        let success = mutation()
+        return success && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+    }
+
+
 
     /// 后台删一篇：整库 loadAll + saveAll 都在 ioQueue 上，完成后回主线程。
     /// 老签名保留作兼容（编辑器两处调用仍用它，见 BearyComposerViewController）；
@@ -19,8 +35,11 @@ extension BearyDraftStore {
     /// 捕获账号版后台删一篇（P0-2：发布成功清理提交时的账号桶，
     /// 回包时当前账号可能已变，不能按现值删）。
     static func deleteAsync(draftId: String, forAccount accountId: Int?, completion: (() -> Void)? = nil) {
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         ioQueue.async {
-            delete(draftId: draftId, forAccount: accountId)
+            _ = performAdmittedAsyncMutation(ticket: ticket) {
+                delete(draftId: draftId, forAccount: accountId)
+            }
             if let completion = completion {
                 DispatchQueue.main.async {
                     completion()
@@ -38,10 +57,19 @@ extension BearyDraftStore {
 
     /// 捕获账号版带成败回传的后台删一篇（成败语义与 deleteAsyncReporting 一致）。
     static func deleteAsyncReporting(draftId: String, forAccount accountId: Int?, completion: @escaping (Bool) -> Void) {
+        deleteAsyncReporting(draftId: draftId, forAccount: accountId,
+                             ticket: BearyLocalClearDurableState.captureLocalMutation(), completion: completion)
+    }
+
+    static func deleteAsyncReporting(draftId: String, forAccount accountId: Int?,
+                                     ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                     completion: @escaping (Bool) -> Void) {
         ioQueue.async {
-            let ok = delete(draftId: draftId, forAccount: accountId)
+            let ok = performAdmittedAsyncMutation(ticket: ticket) {
+                delete(draftId: draftId, forAccount: accountId)
+            }
             DispatchQueue.main.async {
-                completion(ok)
+                completion(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
             }
         }
     }
@@ -111,8 +139,11 @@ extension BearyDraftStore {
     /// 请用 saveAsyncReporting，失败时出红字/toast（见 G5 交接说明）。
     static func saveAsync(_ draft: BearyDraft, completion: (() -> Void)? = nil) {
         let accountId = currentAccountId
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
         ioQueue.async {
-            _ = save(draft, forAccount: accountId)
+            _ = performAdmittedAsyncMutation(ticket: ticket) {
+                save(draft, forAccount: accountId)
+            }
             if let completion = completion {
                 DispatchQueue.main.async {
                     completion()
@@ -125,11 +156,42 @@ extension BearyDraftStore {
     /// 草稿库已损坏（此时原文件被保留、未被覆盖），调用方须出红字/toast，
     /// 不得按成功处理。
     static func saveAsyncReporting(_ draft: BearyDraft, completion: @escaping (Bool) -> Void) {
+        saveAsyncReporting(draft, ticket: BearyLocalClearDurableState.captureLocalMutation(), completion: completion)
+    }
+
+    static func saveAsyncReporting(_ draft: BearyDraft,
+                                   ticket: BearyLocalClearDurableState.LocalMutationTicket?,
+                                   completion: @escaping (Bool) -> Void) {
         let accountId = currentAccountId
         ioQueue.async {
-            let ok = save(draft, forAccount: accountId)
+            let ok = performAdmittedAsyncMutation(ticket: ticket) {
+                save(draft, forAccount: accountId)
+            }
             DispatchQueue.main.async {
-                completion(ok)
+                completion(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
+            }
+        }
+    }
+
+    /// Loading may repair or migrate legacy records, so a read from a
+    /// retired row must also acquire the same actual draft writer lock and
+    /// validate the original clear ticket before entering loadAllResult.
+    static func loadAllResult(forAccount accountId: Int?,
+                              admittedTicket: BearyLocalClearDurableState.LocalMutationTicket) -> Result<[BearyDraft], LoadError>? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(admittedTicket) else { return nil }
+        let result = loadAllResult(forAccount: accountId)
+        return BearyLocalClearDurableState.acceptsLocalMutation(admittedTicket) ? result : nil
+    }
+
+    static func loadAllAsync(forAccount accountId: Int?,
+                             admittedTicket: BearyLocalClearDurableState.LocalMutationTicket,
+                             completion: @escaping (Result<[BearyDraft], LoadError>?) -> Void) {
+        ioQueue.async {
+            let result = loadAllResult(forAccount: accountId, admittedTicket: admittedTicket)
+            DispatchQueue.main.async {
+                completion(BearyLocalClearDurableState.acceptsLocalMutation(admittedTicket) ? result : nil)
             }
         }
     }
