@@ -88,7 +88,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     // MARK: - 状态
 
-    var entry: Entry
+    var entry: Entry {
+        didSet { retireCommentWork() }
+    }
     /// 置顶在途去重（同篇重复点按只发一次请求；时间线 pinBusy 同款口径）。
     var pinBusy = false
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF；
@@ -319,7 +321,9 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 批注手绘线覆盖层（盖正文、扩进页边距、不挡触摸）。
     let annotationLineOverlay = BearyAnnotationLineView()
     /// 选字点「批注」后待发送的锚点；发送或放弃即清。
-    var pendingAnnotationAnchor: BearyAnnotationAnchor?
+    var pendingAnnotationAnchor: BearyAnnotationAnchor? {
+        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+    }
     /// 段下批注版面凭据与已插入批注行范围（最终串坐标）。
     var annotationLayoutItems: [BearyAnnotationLayoutItem] = []
     var annotationInsertedRanges: [NSRange] = []
@@ -541,7 +545,33 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentImagePreviewImageView = UIImageView()
     let commentImageRemoveButton = BearyHit44Button(type: .custom)
     /// 待发送的配图原图（选完先存本地，点发送时压缩落盘再建评论）。
-    var commentPendingImage: UIImage?
+    var commentPendingImage: UIImage? {
+        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+    }
+    var commentInputRevision = UUID()
+    var commentPresentation = UUID()
+    weak var activeCommentPicker: UIViewController?
+    var commentPickerAccess: BearyDiaryLock.CommentAccess?
+
+    func cancelCommentPicker() {
+        activeCommentPicker = nil
+        commentPickerAccess?.cancel()
+        commentPickerAccess = nil
+    }
+
+    func retireCommentWork() {
+        commentPresentation = UUID()
+        cancelCommentPicker()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // An owned fullscreen picker temporarily covers this page.
+        if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true
+            || activeCommentPicker == nil || presentedViewController !== activeCommentPicker {
+            retireCommentWork()
+        }
+    }
     var commentImagePreviewHeightConstraint: NSLayoutConstraint?
     /// 乐观行的本地配图（key 为评论 uuid；字节落盘后改走哈希伪
     /// URL 加载并清掉，未同步到本机的图走模糊占位）。

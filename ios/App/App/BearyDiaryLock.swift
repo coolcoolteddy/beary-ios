@@ -197,6 +197,8 @@ enum BearyDiaryLock {
     private static let revealLock = NSRecursiveLock()
     private static var backgroundGeneration = 0
     private static var revealedEntryIds: Set<RevealKey> = []
+    // Identity only, never a grant. Every reveal of the same key has a new lifetime.
+    private static var revealInstances: [RevealKey: UUID] = [:]
 
     // Capture before asking for vault access. Offline local profiles and
     // confirmed guests can mutate their shared local bucket without a token.
@@ -304,6 +306,49 @@ enum BearyDiaryLock {
         }
     }
 
+    // Main-thread capture. No biometric request, refresh or archive grant here.
+    // A late callback may only ask about the exact original reveal.
+    final class CommentAccess {
+        let original: Entry
+        let owner: MutationIdentity
+        let source: BearyEntrySyncStore.RowSnapshot
+        private let key: RevealKey?
+        private let instance: UUID?
+        private var live = true
+
+        init?(_ entry: Entry) {
+            guard Thread.isMainThread, !entry.isPlaceholder, let id = entry.id, !id.isEmpty,
+                  let owner = MutationIdentity(), let source = BearyEntrySyncStore.RowSnapshot.capture()
+            else { return nil }
+            original = entry
+            self.owner = owner
+            self.source = source
+            if entry.isFaceLocked {
+                guard let captured = revealKey(entry: entry), captured.accountId == owner.accountId,
+                      let serial = revealLock.withLock({ revealInstances[captured] }) else { return nil }
+                key = captured
+                instance = serial
+            } else {
+                key = nil
+                instance = nil
+            }
+            guard current else { return nil }
+        }
+
+        func cancel() {
+            revealLock.withLock { live = false }
+        }
+
+        var current: Bool {
+            guard source.admitsCommentCallback({ owner.active }) else { return false }
+            return revealLock.withLock {
+                guard live else { return false }
+                guard let key else { return !original.isFaceLocked }
+                return revealedEntryIds.contains(key) && revealInstances[key] == instance
+            }
+        }
+    }
+
     /// 揭示态清除通知：退后台清账后在屏 cell 据此重新糊上，
     /// 不等下次 configure（防回前台内容裸奔、VoiceOver 可读）。
     static let revealClearedNotification = Notification.Name("BearyDiaryLockRevealCleared")
@@ -320,7 +365,10 @@ enum BearyDiaryLock {
     }
 
     private static func markRevealed(key: RevealKey) {
-        _ = revealLock.withLock { revealedEntryIds.insert(key) }
+        revealLock.withLock {
+            revealedEntryIds.insert(key)
+            revealInstances[key] = UUID()
+        }
     }
 
     private static func ensureRevealResetObserver() {
@@ -346,6 +394,7 @@ enum BearyDiaryLock {
             backgroundGeneration &+= 1
             let hadReveal = !revealedEntryIds.isEmpty
             revealedEntryIds.removeAll()
+            revealInstances.removeAll()
             return hadReveal
         }
         cancelPendingOpen()
@@ -586,6 +635,7 @@ enum BearyDiaryLock {
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
         // 锁态变更即清揭示态：刚上锁的篇不得凭旧揭示继续露，取消上锁同理清账。
         revealLock.withLock {
+            revealInstances = revealInstances.filter { $0.key.entryId != id || $0.key.accountId != accountId }
             revealedEntryIds = Set(revealedEntryIds.filter { $0.entryId != id || $0.accountId != accountId })
         }
         if pendingOpen?.key.entryId == id { cancelPendingOpen() }
