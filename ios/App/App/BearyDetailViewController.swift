@@ -93,10 +93,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     var entry: Entry {
         didSet {
+            if oldValue.id != entry.id || oldValue.updatedAt != entry.updatedAt { paperVoiceAbsentFor = nil }
             lockMenu.leave()
             retireCommentWork()
+            editPaper?.checkReveal()
         }
     }
+    var editPaper: BearyDetailEditPaper?
     /// 置顶在途去重（同篇重复点按只发一次请求；时间线 pinBusy 同款口径）。
     var pinBusy = false
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF；
@@ -364,6 +367,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 语音日记播放区（视频区之后）：共用播放条，播本地录音文件；
     /// 语音库里无该篇录音时隐藏（见 renderVoice）。
     let voicePlayerView = BearyVoicePlayerView()
+    // nil before render, for a resolved file (including failed player binding), or after replacement.
+    var paperVoiceAbsentFor: String?
     /// 转录入口行（录音条下固定一行，与编辑器同款；无录音时隐藏）。
     let transcriptRowView = BearyTranscriptRowView()
 
@@ -787,6 +792,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        editPaper?.checkReveal()
         refreshBookmarkButton()
         // 无动画进页（animated:false）不走转场控制器，标题直接终态，
         // 防同一详情实例曾被拖走后重现时残留半透明。
@@ -807,6 +813,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if let editPaper, !editPaper.finishReturn() { return }
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
         bodyGIFOverlay.setVisible(true)
         titleGIFOverlay.setVisible(true)

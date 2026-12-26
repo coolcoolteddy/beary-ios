@@ -293,6 +293,137 @@ enum BearyScreenshotSeed {
         Date.nowMs
     }
 
+    // Faults only run on the disposable, offline simulator seed. Never start a clear worker.
+    private static func paperFault(_ flag: String, _ entry: Entry) -> Bool {
+        #if targetEnvironment(simulator)
+        return isSeedEnabled && entry.authorId == seedUserId && entry.id == "seed-entry-1"
+            && ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe")
+            && ProcessInfo.processInfo.arguments.contains(flag)
+        #else
+        return false
+        #endif
+    }
+
+    // Inject both file operations. Only the process-local checkpoint epoch advances.
+    @MainActor private static func paperAdvanceCloud() -> Bool {
+        let epoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        return BearyCloudKitCheckpointStore.clear(
+            directory: URL(fileURLWithPath: "/synthetic-paper"),
+            remove: { _ in throw CocoaError(.fileWriteNoPermission) },
+            attributes: { _ in throw CocoaError(.fileNoSuchFile) })
+            && BearyCloudKitCheckpointStore.currentClearEpoch != epoch
+            && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+    }
+
+    @MainActor private static var nativeProbe = false
+    @MainActor static func paperScopeFault(_ detail: BearyDetailViewController) {
+        let entry = detail.entry
+        guard SessionManager.shared.currentUser?.id == seedUserId else { return }
+        nativeProbe = false
+        if paperFault("-PaperOwnerABA", entry) {
+            BearyAPI.shared.bumpAuthEpoch() // local-first: allow Simulator-only same-ID credential invalidation.
+        } else if paperFault("-PaperClear", entry) {
+            paperRetireTicket()
+        } else if paperFault("-PaperCloudOnly", entry) {
+            nativeProbe = paperAdvanceCloud()
+        } else if paperFault("-PaperRowOnly", entry) {
+            BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
+            nativeProbe = true
+        } else if paperFault("-PaperSidecar", entry) || paperFault("-PaperLegacyVoice", entry)
+                    || paperFault("-PaperUnknownVoice", entry) {
+            guard BearyDetailEditPaper.plainDetail(detail), entry.voiceKey == nil else { return }
+            if paperFault("-PaperSidecar", entry) {
+                detail.detailAttachments = [paperAttachment]
+            } else if paperFault("-PaperLegacyVoice", entry) {
+                detail.voicePlayerView.isHidden = false
+            } else {
+                detail.paperVoiceAbsentFor = nil
+            }
+            nativeProbe = !BearyDetailEditPaper.plainDetail(detail)
+        }
+    }
+
+    private static var paperAttachment: BearyDiaryAttachment {
+        BearyDiaryAttachment(id: "fixture", fileName: "fixture.txt", storedName: "fixture.txt", size: 1, mimeType: nil)
+    }
+
+    @MainActor static func paperCheckNative(_ entry: Entry, editor: BearyComposerViewController) {
+        guard nativeProbe, isSeedEnabled, entry.authorId == seedUserId, entry.id == "seed-entry-1" else { return }
+        nativeProbe = false
+        // Exercise refill states on an unpresented editor, never change the active document.
+        let probe = BearyComposerViewController(entry: entry)
+        guard !BearyDetailEditPaper.plainEditor(probe) else { return }
+        probe.editAttachmentsBackfilled = true
+        guard BearyDetailEditPaper.plainEditor(probe) else { return }
+        probe.attachmentItems = [paperAttachment]
+        guard !BearyDetailEditPaper.plainEditor(probe) else { return }
+        probe.attachmentItems = []
+        probe.editVoiceRefillUnknown = true
+        guard !BearyDetailEditPaper.plainEditor(probe) else { return }
+        probe.editVoiceRefillUnknown = false
+        probe.voiceItem = ComposerVoiceItem(voiceId: "fixture", duration: 1, fileExtension: "m4a",
+                                            playerView: BearyVoicePlayerView(), removeButton: UIButton(type: .system))
+        guard !BearyDetailEditPaper.plainEditor(probe) else { return }
+        editor.textView.accessibilityIdentifier = "paper.native"
+    }
+
+    @MainActor static func paperEndpointFault(_ entry: Entry, editor: BearyComposerViewController) {
+        guard paperFault("-PaperLateCloud", entry), paperAdvanceCloud(), editor.editDocumentClearIsCurrent else { return }
+        editor.textView.accessibilityIdentifier = "paper.expired"
+    }
+
+    @MainActor private static func paperRetireTicket() {
+        guard SessionManager.shared.currentUser?.id == seedUserId,
+              UserDefaults.standard.object(forKey: BearyLocalClearDurableState.inflightKey) == nil,
+              BearyLocalClearDurableState.captureLocalMutation() != nil else { return }
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markCompleted()
+    }
+
+    @MainActor private static var delayed = false
+    @MainActor static func paperDelayFirstResult(_ entry: Entry) -> Bool {
+        guard !delayed, paperFault("-PaperTimeout", entry) else { return false }
+        delayed = true
+        return true
+    }
+
+    @MainActor private static var changedDuringRead = false
+    @MainActor static func paperWriteDuringRead(_ entry: Entry) {
+        guard !changedDuringRead, paperFault("-PaperRecovery", entry) else { return }
+        changedDuringRead = true
+        BearyPeoplePublicationFence.shared.begin()
+        BearyPeoplePublicationFence.shared.end()
+    }
+
+    @MainActor static func paperWriteAfterPresentation(_ entry: Entry) {
+        if paperFault("-PaperMountedClear", entry) { paperRetireTicket() }
+        guard changedDuringRead, paperFault("-PaperRecovery", entry) else { return }
+        BearyPeoplePublicationFence.shared.begin()
+        BearyPeoplePublicationFence.shared.end()
+    }
+
+    @MainActor static func paperCheckRetirement(_ entry: Entry, editor: BearyComposerViewController) {
+        guard paperFault("-PaperMountedClear", entry), editor.editDocumentRetiredByClear,
+              editor.editDocumentCloseRequested else { return }
+        editor.presentingViewController?.presentingViewController?.view.accessibilityIdentifier = "paper.retired"
+    }
+
+    // Run against a second, unpresented UIKit detail, never the user's active draft.
+    @MainActor static func paperCommentChecks(entry: Entry) -> Bool {
+        guard isSeedEnabled, entry.authorId == seedUserId, entry.id == "seed-entry-1" else { return false }
+        let detail = BearyDetailViewController(entry: entry)
+        guard BearyDetailEditPaper.commentsIdle(detail) else { return false }
+        detail.commentPendingImage = UIImage()
+        guard !BearyDetailEditPaper.commentsIdle(detail) else { return false }
+        detail.commentPendingImage = nil
+        detail.commentSending = true
+        guard !BearyDetailEditPaper.commentsIdle(detail) else { return false }
+        detail.commentSending = false
+        detail.commentInputTextView.text = "test"
+        return !BearyDetailEditPaper.commentsIdle(detail)
+    }
+
     static func makeEntries() -> [Entry] {
         let now = nowMs()
         let hour = 3_600_000
@@ -307,6 +438,12 @@ enum BearyScreenshotSeed {
         e1.isPublic = true
         e1.visibility = "public"
         e1.tzName = "Asia/Shanghai"
+        // Keep this test row in seedAll's local-day bucket across midnight and simulator zones.
+        if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe") {
+            e1.isMine = true
+            e1.createdAt = now
+            e1.tzName = TimeZone.current.identifier
+        }
         var e2 = Entry()
         e2.id = "seed-entry-2"
         e2.authorId = seedUserId
@@ -368,6 +505,17 @@ enum BearyScreenshotSeed {
         NSLog("[ScreenshotSeed] seedAll save=\(saved) restoredUser=\(restored?.id ?? -1) currentUser=\(SessionManager.shared.currentUser?.id ?? -1) hasCachedSession=\(SessionManager.shared.hasCachedSession)")
         UserDefaults.standard.set(seedUserId, forKey: BearyLocalBucket.lastUserIdKey)
         let entries = makeEntries()
+        if let first = entries.first, let id = first.id, paperFault("-PaperRecovery", first),
+           SessionManager.shared.currentUser?.id == seedUserId {
+            let checkpoint = BearyDraftStore.BearyEditCheckpoint(
+                entryId: id, accountId: seedUserId, content: "合成检查点 62431", title: nil,
+                weather: nil, temperature: nil, tags: first.tags, locationName: nil,
+                locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [],
+                updatedAt: Date().timeIntervalSince1970)
+            BearyDraftStore.ioQueue.async {
+                _ = BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: seedUserId)
+            }
+        }
         let bucket = BearyLocalBucket.bucket(userId: seedUserId)
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,

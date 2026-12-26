@@ -868,3 +868,197 @@ final class BearyScreenshotTests: XCTestCase {
         print("[ScreenshotTests] \(name) APP EXITED at t=\(String(format: "%.1f", Date().timeIntervalSince(start)))s lastHeartbeat=\(lastHeartbeat)")
     }
 }
+
+extension BearyScreenshotTests {
+    /// Offline seed only. The probe marks actual animation endpoints, never a button tap.
+    func testDetailEditPaperCommitAndDiscard() throws {
+        try exerciseDetailEditPaper(interrupt: false)
+    }
+
+    func testDetailEditPaperForegroundBeforeSave() throws {
+        try exerciseDetailEditPaper(interrupt: true)
+    }
+
+    #if targetEnvironment(simulator)
+    private func paperFault(_ argument: String) throws -> XCUIApplication {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone || UIAccessibility.isReduceMotionEnabled
+                      || UIAccessibility.isVoiceOverRunning, "Requires an iPhone with motion enabled")
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearyDetailPaperProbe", argument])
+        let row = textContaining(app, "截图测试·时间线")
+        waitForHittable(app, row, name: "fault-row", timeout: 60)
+        row.tap()
+        let more = app.buttons["更多操作"]
+        waitForHittable(app, more, name: "fault-more", timeout: 30)
+        more.tap()
+        let edit = app.buttons["编辑内容"]
+        waitForHittable(app, edit, name: "fault-edit", timeout: 30)
+        edit.tap()
+        return app
+    }
+
+    func testDetailPaperCloudOnlyAndNonTextStayNative() throws {
+        for argument in ["-PaperCloudOnly", "-PaperRowOnly", "-PaperSidecar", "-PaperLegacyVoice", "-PaperUnknownVoice"] {
+            let app = try paperFault(argument)
+            let body = app.textViews["paper.native"]
+            waitForHittable(app, body, name: "native" + argument, timeout: 30)
+            XCTAssertTrue((body.value as? String)?.contains("截图测试") == true, argument)
+            XCTAssertFalse(app.textViews["paper.editor"].exists, argument)
+            body.tap()
+            body.typeText("73192")
+            app.buttons["返回"].tap()
+            let discard = app.buttons["丢弃修改"]
+            waitForHittable(app, discard, name: "native-dirty" + argument, timeout: 30)
+            discard.tap()
+            waitForHittable(app, textContaining(app, "截图测试·时间线"), name: "native-return" + argument, timeout: 30)
+            XCTAssertFalse(body.exists, argument)
+            XCTAssertFalse(textContaining(app, "73192").exists, argument)
+            app.terminate()
+        }
+    }
+
+    func testDetailPaperLateCloudEpochCannotClaimEndpointOrRetireEditor() throws {
+        let app = try paperFault("-PaperLateCloud")
+        let body = app.textViews["paper.expired"]
+        waitForHittable(app, body, name: "paper-expired", timeout: 30)
+        XCTAssertFalse(app.textViews["paper.editor"].exists)
+        XCTAssertFalse(app.textViews["paper.withdrawn"].exists)
+        body.tap()
+        body.typeText("82931")
+        XCTAssertTrue((body.value as? String)?.contains("82931") == true)
+        app.buttons["返回"].tap()
+        let discard = app.buttons["丢弃修改"]
+        waitForHittable(app, discard, name: "expired-dirty", timeout: 30)
+        discard.tap()
+        waitForHittable(app, app.buttons["paper.rechecked"], name: "expired-detail", timeout: 30)
+        XCTAssertFalse(textContaining(app, "82931").exists)
+        XCTAssertFalse(app.buttons["paper.saved"].exists)
+    }
+
+    func testDetailPaperRecoverySurvivesUnrelatedPublication() throws {
+        let app = try paperFault("-PaperRecovery")
+        let restore = app.buttons["恢复"]
+        waitForHittable(app, restore, name: "paper-receipt", timeout: 30)
+        restore.tap()
+        let body = app.textViews["paper.editor"]
+        waitForHittable(app, body, name: "paper-recovered", timeout: 30)
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", "62431"), object: body)
+        wait(for: [restored], timeout: 10)
+        body.tap()
+        body.typeText("72964")
+        let dirty = try XCTUnwrap(body.value as? String)
+        XCTAssertTrue(dirty.contains("72964"))
+        app.buttons["返回"].tap()
+        let discard = app.buttons["丢弃修改"]
+        waitForHittable(app, discard, name: "paper-still-dirty", timeout: 30)
+        discard.tap()
+        waitForHittable(app, app.buttons["更多操作"], name: "paper-restored-detail", timeout: 30)
+        XCTAssertFalse(textContaining(app, "72964").exists)
+    }
+
+    func testDetailPaperTimedOutReplyCannotCloseRetriedDetail() throws {
+        let app = try paperFault("-PaperTimeout")
+        let retry = app.buttons["重试"]
+        waitForHittable(app, retry, name: "paper-timeout", timeout: 30)
+        XCTAssertFalse(textContaining(app, "截图测试·时间线").exists)
+        XCTAssertFalse(app.buttons["更多操作"].exists)
+        retry.tap()
+        let more = app.buttons["更多操作"]
+        waitForHittable(app, more, name: "paper-retry", timeout: 30)
+        XCTAssertFalse(app.buttons["保存"].waitForExistence(timeout: 1))
+        XCTAssertTrue(more.isHittable)
+        more.tap()
+        app.buttons["编辑内容"].tap()
+        waitForHittable(app, app.textViews["paper.editor"], name: "paper-next-tap", timeout: 30)
+    }
+
+    func testDetailPaperMountedClearUsesDocumentRetirement() throws {
+        let app = try paperFault("-PaperMountedClear")
+        let retired = app.descendants(matching: .any)["paper.retired"]
+        waitFor(app, retired, name: "paper-retired", timeout: 30)
+        waitForHittable(app, textContaining(app, "截图测试·时间线"), name: "paper-cleared", timeout: 30)
+        XCTAssertFalse(app.buttons["保存"].exists)
+    }
+
+    func testDetailPaperStaleOwnerAndCompletedClearCannotReopen() throws {
+        for argument in ["-PaperOwnerABA", "-PaperClear"] {
+            let app = try paperFault(argument)
+            let row = textContaining(app, "截图测试·时间线")
+            waitForHittable(app, row, name: "paper-rejected", timeout: 30)
+            XCTAssertFalse(app.buttons["保存"].waitForExistence(timeout: 2))
+            XCTAssertFalse(app.textViews["paper.editor"].exists)
+            // It must actually be the list again. An old detail or an editor cannot open this row.
+            row.tap()
+            waitForHittable(app, app.buttons["更多操作"], name: "paper-fresh-detail", timeout: 30)
+            app.terminate()
+        }
+    }
+    #endif
+
+    private func exerciseDetailEditPaper(interrupt: Bool) throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone || UIAccessibility.isReduceMotionEnabled
+                      || UIAccessibility.isVoiceOverRunning, "Requires an iPhone with motion enabled")
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearyDetailPaperProbe"])
+        func tap(_ target: XCUIElement, _ name: String) {
+            waitForHittable(app, target, name: name, timeout: 30)
+            target.tap()
+        }
+        let row = textContaining(app, "截图测试·时间线")
+        waitFor(app, row, name: "paper-row", timeout: 60)
+        row.tap()
+        let more = app.buttons.matching(NSPredicate(format: "label == %@", "更多操作")).firstMatch
+        let body = app.textViews["paper.editor"]
+        func edit() {
+            tap(more, "paper-detail")
+            tap(app.buttons["编辑内容"], "paper-edit")
+            waitForHittable(app, body, name: "paper-editor", timeout: 30)
+        }
+        edit()
+        XCTAssertTrue((body.value as? String)?.contains("截图测试") == true)
+        body.tap()
+        body.typeText("71625")
+        let accepted = try XCTUnwrap(body.value as? String)
+        XCTAssertTrue(accepted.contains("71625"))
+        if interrupt {
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10)
+                          || app.state == .runningBackgroundSuspended)
+            app.activate()
+            let protected = app.textViews["paper.withdrawn"]
+            waitForHittable(app, protected, name: "paper-foreground", timeout: 30)
+            XCTAssertEqual(protected.value as? String, accepted)
+            XCTAssertFalse(body.exists)
+        }
+        let save = app.buttons["保存"]
+        tap(save, "paper-save")
+        let saved = app.buttons["paper.saved"]
+        if interrupt {
+            waitFor(app, textContaining(app, "71625"), name: "paper-interrupted-list", timeout: 60)
+            XCTAssertFalse(save.exists)
+            XCTAssertFalse(saved.exists)
+            XCTAssertFalse(app.textViews["paper.withdrawn"].exists)
+            return
+        }
+        waitForHittable(app, saved, name: "paper-return", timeout: 60)
+        XCTAssertFalse(save.exists)
+        XCTAssertEqual(saved.exists, !interrupt)
+        XCTAssertTrue(app.descendants(matching: .any).matching(
+            NSPredicate(format: "value == %@ OR label == %@", accepted, accepted)).firstMatch.exists)
+        captureImmediate(app, name: "paper-committed-detail")
+
+        edit()
+        XCTAssertEqual(body.value as? String, accepted)
+        body.tap()
+        body.typeText("92834")
+        tap(app.buttons["返回"], "paper-cancel")
+        tap(app.buttons["丢弃修改"], "paper-discard")
+        waitForHittable(app, saved, name: "paper-original", timeout: 30)
+        edit()
+        let value = try XCTUnwrap(body.value as? String)
+        XCTAssertEqual(value, accepted)
+        XCTAssertFalse(value.contains("92834"))
+        tap(app.buttons["返回"], "paper-clean-cancel")
+        waitForHittable(app, saved, name: "paper-clean-return", timeout: 30)
+        tap(app.buttons["返回"], "paper-close-detail")
+        waitFor(app, textContaining(app, "71625"), name: "paper-list", timeout: 30)
+    }
+}

@@ -119,6 +119,64 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    // Exercise the same #4542 reader as detail/edit. Capture a NEW fence after each
+    // mutation too: a current generation alone never proves that a row is exposable.
+    func testDetailPaperRejectsFreshTrashBlockedDuplicateAndStaleProof() throws {
+        let account = testAccountId
+        let id = "synthetic-paper"
+        let day = "2025-01-01"
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
+        entry.authorId = account
+        entry.tzName = "UTC"
+        entry.isMine = true
+        let original = entry
+        func check(_ allowed: Bool, file: StaticString = #filePath, line: UInt = #line) throws {
+            let row = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+            let done = expectation(description: "strict paper source")
+            DispatchQueue.global(qos: .userInitiated).async {
+                XCTAssertFalse(Thread.isMainThread)
+                XCTAssertEqual(BearyEntrySyncStore.matchesCommentSource(original, accountId: account, source: row),
+                               allowed, file: file, line: line)
+                done.fulfill()
+            }
+            wait(for: [done], timeout: 10)
+        }
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: day, entries: [original]))
+        try check(true)
+        let first = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        XCTAssertFalse(first.admitsCommentCallback { false })
+        var unrelated = BearySyncTestHelpers.makeEntry(id: "synthetic-other", createdAtMs: 1735776000000)
+        unrelated.authorId = account
+        unrelated.tzName = "UTC"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: "2025-01-02", entries: [unrelated]))
+        XCTAssertFalse(first.admitsCommentCallback { true })
+        try check(true)
+        let beforeTrash = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let trash = BearySyncTestHelpers.makeTrashItem(id: id, deletedAtMs: 1735689601000)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [trash]))
+        XCTAssertFalse(beforeTrash.admitsCommentCallback { true })
+        try check(false)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: []))
+        try check(true)
+        BearyTombstoneStore.record(.delete, entryId: id, accountId: account)
+        try check(false)
+        BearyTombstoneStore.record(.restore, entryId: id, accountId: account)
+        try check(true)
+        let other = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: "2025-01-02"))
+        try BearyJSON.encoder.encode([original]).write(to: other)
+        try check(false)
+        try Data([0xff]).write(to: other)
+        try check(false)
+        try BearyJSON.encoder.encode([Entry]()).write(to: other)
+        try check(true)
+        let beforeLock = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        entry.faceLocked = 1
+        entry.faceLockedAt = 1735689602000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: day, entries: [entry]))
+        XCTAssertFalse(beforeLock.admitsCommentCallback { true })
+        try check(false)
+    }
+
     func testPeoplePrivacyFenceRevokesWithoutRevisionMarkerWrite() throws {
         let day = "2025-01-01"
         let source = BearySyncTestHelpers.makeEntry(id: "synthetic-visible", createdAtMs: 1735689600000)
