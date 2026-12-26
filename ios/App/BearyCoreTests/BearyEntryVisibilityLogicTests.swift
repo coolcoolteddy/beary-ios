@@ -142,7 +142,7 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         return entry.emotes?.first(where: { $0.mine == true })?.emote
     }
 
-    func testHeatmapLockedAndResponseLessLatestAreDots() throws {
+    func testHeatmapLockedLatestFallsBackToEarlierExposableMood() throws {
         let first = heatmapEntry("a", response: "happy")
         let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: 1_700_000_000_000, tzName: first.tzName))
         let locked = heatmapEntry("b", ms: 1_700_000_000_000 + 1, response: "cry", locked: true)
@@ -150,7 +150,11 @@ final class BearyEntryVisibilityLogicTests: XCTestCase {
         let visible = BearyHeatmapProjection.make(from: [first], responseKey: heatmapResponse)
         XCTAssertEqual(visible.dayCounts, [day: 1])
         XCTAssertEqual(visible.dayEmoteKeys, [day: "happy"])
-        for (entries, count) in [([locked], 1), ([first, locked], 2), ([first, empty], 2)] {
+        // 11-N3：最新篇上锁不抹同日较早未锁篇心情，计数仍含上锁篇。
+        let lockedLatest = BearyHeatmapProjection.make(from: [first, locked], responseKey: heatmapResponse)
+        XCTAssertEqual(lockedLatest.dayCounts, [day: 2])
+        XCTAssertEqual(lockedLatest.dayEmoteKeys, [day: "happy"])
+        for (entries, count) in [([locked], 1), ([first, empty], 2)] {
             let projection = BearyHeatmapProjection.make(from: entries, responseKey: heatmapResponse)
             XCTAssertEqual(projection.dayCounts, [day: count])
             XCTAssertTrue(projection.dayEmoteKeys.isEmpty)

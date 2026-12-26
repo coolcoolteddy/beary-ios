@@ -40,7 +40,12 @@ enum BearyProfileStatsCache {
         var yearCounts: [String: Int]
         var thisDayYear: Int?
         /// 那年今日条目（最近一年，createdAt 降序；带 ID 与正文）。
+        /// 保留供旧版本回退读取；新渲染优先 thisDayHistoryEntries。
         var thisDayEntries: [Entry]
+        /// 那年今日全量条目（往年同日各年全部篇，11-N2）：冷开展开
+        /// 计数与年份与语料到齐后同口径，不再只存最近一年冒充全量。
+        /// Optional：旧快照无此字段为 nil，渲染按不完整降级（不露展开）。
+        var thisDayHistoryEntries: [Entry]? = nil
         /// 热力图：按北京日计数（键与 BearyHeatmapView.counts 同款 dayKey）
         /// 与最早一篇时间戳；旧文件无此键时为空，热力图按旧口径不画。
         var dayCounts: [String: Int] = [:]
@@ -58,6 +63,10 @@ enum BearyProfileStatsCache {
             // 滤掉，存下之后才上锁／进暗格的篇首帧不露（统计数字不动）。
             loaded.thisDayEntries = BearyDiaryLock.overlayLocalPrivacyState(loaded.thisDayEntries, accountId: accountId)
                 .filter { $0.isContentVisible }
+            if let historyEntries = loaded.thisDayHistoryEntries {
+                loaded.thisDayHistoryEntries = BearyDiaryLock.overlayLocalPrivacyState(historyEntries, accountId: accountId)
+                    .filter { $0.isContentVisible }
+            }
             return loaded
         }, completion: completion)
     }

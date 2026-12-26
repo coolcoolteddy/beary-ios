@@ -156,7 +156,9 @@ enum BearyProfilePersonalLogic {
         // 传全量也不把暗格／示例／占位算进统计；上锁仍计
         // 篇数／日期，内容派生分支仍判 isFaceLocked 只计不露。
         // 现调用方传 visible（计档子集），结果不变。
-        let entries = entries.filter { $0.isCountable }
+        // 未来篇不进统计（11-N1）：总篇数／字数／时段／心情／天气／
+        // 连续与本月同走 BearyReviewCutoff 一处判据。
+        let entries = BearyReviewCutoff.entries(entries.filter { $0.isCountable }, now: now)
         let total = entries.count
         let totalChars = entries.reduce(0) { $0 + ($1.isFaceLocked ? 0 : BearyText.plainTextWithoutInlineTokens($1.content ?? "").count) }
         // 2 小时桶。
@@ -353,11 +355,10 @@ enum BearyProfilePersonalLogic {
         } else {
             candidates = pool
         }
-        // 未来篇不进回访池（导入未来日不冒充旧篇，08 R13）。
-        let pastCandidates = candidates.filter {
-            guard let createdAt = $0.createdAt else { return false }
-            return Date(millisecondsSince1970: createdAt) <= now
-        }
+        // 未来篇不进回访池（导入未来日不冒充旧篇，08 R13）；
+        // 无日期篇同样不进（年龄无从算），故先要求有日期再走统一截断。
+        let pastCandidates = BearyReviewCutoff.entries(
+            candidates.filter { $0.createdAt != nil }, now: now)
         guard !pastCandidates.isEmpty else { return nil }
         func ageDays(_ entry: Entry) -> Double {
             guard let createdAt = entry.createdAt else { return 0 }
@@ -381,6 +382,9 @@ enum BearyProfilePersonalLogic {
     /// Shared live entrance projection. The latest countable diary selects the review
     /// calendar, while each diary retains its own calendar for year membership.
     static func yearReviewEntrance(countable: [Entry], isOwn: Bool, now: Date = Date()) -> AnnualReportFillLogic.Entrance? {
+        // 未来篇不点亮入口、不进计数（11-N1，与年报胶囊同判据）；
+        // 回顾日历也只看已发生篇，未来篇时区不平移季节判定。
+        let countable = BearyReviewCutoff.entries(countable, now: now)
         let calendar = reviewCalendar(entries: countable)
         return AnnualReportFillLogic.seasonalEntrance(now: now, calendar: calendar, isOwn: isOwn) { year in
             yearEntries(entries: countable, year: year, calendar: calendar).count
@@ -457,9 +461,11 @@ enum BearyProfilePersonalLogic {
     /// 有词条目的年份（降序）：只取年份数字，不算任何一年的词表——
     /// 看当年不触发旧年重算；切到旧年时只算旧年那一张。
     /// 年份按各篇自身时区算（2026-11-21 v20 §二）；传入 calendar 不再用于归属。
-    static func availableYears(entries: [Entry], isOwn: Bool, calendar: Calendar) -> [Int] {
+    static func availableYears(entries: [Entry], isOwn: Bool, calendar: Calendar, now: Date = Date()) -> [Int] {
         var years = Set<Int>()
-        for entry in countableEntries(entries, isOwn: isOwn) {
+        // 未来年不进年份切换器（11-N1）：只有未来篇的年份不出现，
+        // 今年只有未来篇时今年也不出现，与入口计数同口径。
+        for entry in BearyReviewCutoff.entries(countableEntries(entries, isOwn: isOwn), now: now) {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             years.insert(entry.diaryCalendar.component(.year, from: date))
@@ -678,13 +684,16 @@ enum BearyProfilePersonalLogic {
     /// 字段不喂入（见上）。时区也喂入，设备时区变化导致时段桶／连续天数
     /// 归属变化时同样换键。调用方传入的已是可见语料（renderStats 的 visible），
     /// 故此处不再重复 visibleEntries 过滤。
-    static func writingStatsFingerprint(entries: [Entry], calendar: Calendar) -> Int {
+    static func writingStatsFingerprint(entries: [Entry], calendar: Calendar, now: Date = Date()) -> Int {
         var hasher = Hasher()
         hasher.combine(calendar.timeZone.identifier)
         hasher.combine(entries.count)
         for entry in entries {
             hasher.combine(entry.id)
             hasher.combine(entry.createdAt)
+            // 未来截断态进指纹（11-N1）：未来篇跨过 now 后换键，
+            // 不被同日缓存挡住继续少算。
+            hasher.combine(BearyReviewCutoff.includes(entry, now: now))
             hasher.combine(entry.content)
             hasher.combine(entry.weather)
             hasher.combine(entry.isPublic)
@@ -715,7 +724,7 @@ enum BearyProfilePersonalLogic {
                 accountKey: accountKey,
                 isOwn: isOwn,
                 dayStart: calendar.startOfDay(for: now),
-                fingerprint: writingStatsFingerprint(entries: entries, calendar: calendar)
+                fingerprint: writingStatsFingerprint(entries: entries, calendar: calendar, now: now)
             )
             writingStatsCacheLock.lock()
             let cached = writingStatsCache[key]
@@ -1303,7 +1312,9 @@ final class BearyYearReviewViewController: UIViewController {
         }
 
         let calendar = reviewCalendar
-        let yearEntriesValue = BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: selectedYear, calendar: calendar)
+        // 未来篇不进简版年报聚合（11-N1，与 Fancy 长页同判据）。
+        let yearEntriesValue = BearyReviewCutoff.entries(
+            BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: selectedYear, calendar: calendar))
         guard !yearEntriesValue.isEmpty else {
             dynamicStack.addArrangedSubview(bearyMakeWordprintScopeBadge())
             let emptyStateView = BearyStateView()
@@ -1368,7 +1379,7 @@ final class BearyYearReviewViewController: UIViewController {
         let year = selectedYear
         BearyProfilePersonalLogic.wordprintAsync(
             accountKey: wordprintAccountKey,
-            entries: filteredEntries,
+            entries: BearyReviewCutoff.entries(filteredEntries),
             year: year,
             isOwn: isOwnFlag,
             calendar: calendar
