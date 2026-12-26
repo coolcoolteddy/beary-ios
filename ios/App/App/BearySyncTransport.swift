@@ -1466,6 +1466,13 @@ enum BearyTombstoneStore {
     /// Unknown values, damaged recovery evidence or a backup-only table
     /// are not permission to show a diary that may already be deleted.
     static func strictPeopleBlockedIds(accountId: Int, defaults: UserDefaults = .standard) -> Set<String>? {
+        guard let records = strictBackupVoiceTombstones(accountId: accountId, defaults: defaults) else { return nil }
+        return Set(records.filter { $0.value != .restore }.keys)
+    }
+
+    /// Strict current table: distinct deletion and purge are not interchangeable
+    /// for a backup voice owner. Never heal a table during this proof.
+    static func strictBackupVoiceTombstones(accountId: Int, defaults: UserDefaults = .standard) -> [String: Kind]? {
         lock.lock()
         defer { lock.unlock() }
         let storeKey = key(accountId: accountId)
@@ -1480,13 +1487,13 @@ enum BearyTombstoneStore {
         }) else { return nil }
         guard let raw = defaults.object(forKey: storeKey) else {
             guard defaults.object(forKey: backupKey) == nil else { return nil }
-            return []
+            return [:]
         }
         guard let primary = raw as? [String: String], valid(primary) else { return nil }
         if let rawBackup = defaults.object(forKey: backupKey) {
             guard let backup = rawBackup as? [String: String], valid(backup), backup == primary else { return nil }
         }
-        return Set(primary.filter { kind(of: $0.value) != .restore }.keys)
+        return primary.compactMapValues { kind(of: $0) }
     }
 
     static func records(accountId: Int) -> [String: Kind] {

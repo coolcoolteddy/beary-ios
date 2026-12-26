@@ -122,6 +122,225 @@ struct BearySong: Codable, Equatable {
     var appleMusicURL: String?
 }
 
+/// The v2 envelope is the only current published-song authority. The
+/// version combines a clear epoch with a monotonically increasing revision.
+struct BearySongVersion: Codable, Equatable {
+    let epoch: String
+    let revision: UInt64
+}
+
+struct BearySongReceipt: Equatable {
+    let song: BearySong?
+    let version: BearySongVersion
+    let operationID: String?
+}
+
+/// Missing checkpoint intent means legacy/no change. Within a present
+/// intent, explicit null differs from missing/corrupt data. A retry owns
+/// only its exact operation receipt, not any coincidentally equal song.
+struct BearyEditSongIntent: Codable, Equatable {
+    let original: BearySong?
+    let desired: BearySong?
+    let expectedVersion: BearySongVersion
+    let mutationID: UUID
+
+    init(original: BearySong?, desired: BearySong?, expectedVersion: BearySongVersion,
+         mutationID: UUID = UUID()) {
+        self.original = original
+        self.desired = desired
+        self.expectedVersion = expectedVersion
+        self.mutationID = mutationID
+    }
+
+    var operationID: String { "edit:" + mutationID.uuidString }
+
+    func isCompleted(by receipt: BearySongReceipt) -> Bool {
+        receipt.version.epoch == expectedVersion.epoch
+            && receipt.version.revision > expectedVersion.revision
+            && receipt.operationID == operationID && receipt.song == desired
+    }
+
+    func admits(_ receipt: BearySongReceipt) -> Bool {
+        (receipt.version == expectedVersion && receipt.song == original) || isCompleted(by: receipt)
+    }
+
+    private enum CodingKeys: String, CodingKey { case original, desired, expectedVersion, mutationID }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        original = try values.decode(BearySong?.self, forKey: .original)
+        desired = try values.decode(BearySong?.self, forKey: .desired)
+        expectedVersion = try values.decode(BearySongVersion.self, forKey: .expectedVersion)
+        mutationID = try values.decode(UUID.self, forKey: .mutationID)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(original, forKey: .original)
+        try values.encode(desired, forKey: .desired)
+        try values.encode(expectedVersion, forKey: .expectedVersion)
+        try values.encode(mutationID, forKey: .mutationID)
+    }
+}
+
+/// v1 is only a legacy import/compatibility projection. It never overrides
+/// an existing v2 envelope, including malformed v2 or a post-clear envelope.
+/// Each change atomically encodes all values, counters and receipt together.
+enum BearyPublishedSongStore {
+    private struct Record: Codable, Equatable {
+        let song: BearySong?
+        let revision: UInt64
+        let operationID: String?
+        private enum CodingKeys: String, CodingKey { case song, revision, operationID }
+        init(song: BearySong?, revision: UInt64, operationID: String?) {
+            self.song = song
+            self.revision = revision
+            self.operationID = operationID
+        }
+        init(from decoder: Decoder) throws {
+            let box = try decoder.container(keyedBy: CodingKeys.self)
+            song = try box.decode(BearySong?.self, forKey: .song)
+            revision = try box.decode(UInt64.self, forKey: .revision)
+            operationID = try box.decode(String?.self, forKey: .operationID)
+        }
+        func encode(to encoder: Encoder) throws {
+            var box = encoder.container(keyedBy: CodingKeys.self)
+            try box.encode(song, forKey: .song)
+            try box.encode(revision, forKey: .revision)
+            try box.encode(operationID, forKey: .operationID)
+        }
+    }
+    private struct State: Codable, Equatable {
+        var epoch: String
+        var sequence: UInt64
+        var records: [String: Record]
+
+        var isValid: Bool {
+            guard epoch == "legacy-v1" || UUID(uuidString: epoch) != nil else { return false }
+            var usedRevisions = Set<UInt64>()
+            for (id, record) in records {
+                guard !id.isEmpty, record.revision <= sequence else { return false }
+                if record.revision == 0 {
+                    guard epoch == "legacy-v1", record.operationID == nil,
+                          record.song != nil else { return false }
+                } else {
+                    guard let operation = record.operationID, !operation.isEmpty,
+                          usedRevisions.insert(record.revision).inserted else { return false }
+                }
+            }
+            return true
+        }
+        func receipt(_ id: String) -> BearySongReceipt {
+            let record = records[id]
+            return BearySongReceipt(song: record?.song,
+                version: BearySongVersion(epoch: epoch, revision: record?.revision ?? 0),
+                operationID: record?.operationID)
+        }
+        mutating func apply(_ song: BearySong?, operation: String, to id: String) -> Bool {
+            guard sequence < UInt64.max else { return false }
+            sequence += 1
+            // Keep tombstones with revision even after an explicit removal.
+            records[id] = Record(song: song, revision: sequence, operationID: operation)
+            return true
+        }
+        var legacyProjection: [String: BearySong] {
+            records.compactMapValues { $0.song }
+        }
+    }
+
+    private static let legacyKey = "beary.song.byEntry.v1"
+    private static let authorityKey = "beary.song.byEntry.v2"
+    private static let lock = NSLock()
+
+    private static func state(_ defaults: UserDefaults) -> State? {
+        if let object = defaults.object(forKey: authorityKey) {
+            guard let data = object as? Data, let decoded = try? JSONDecoder().decode(State.self, from: data),
+                  decoded.isValid else { return nil }
+            return decoded
+        }
+        let legacy: [String: BearySong]
+        if let object = defaults.object(forKey: legacyKey) {
+            guard let data = object as? Data,
+                  let decoded = try? JSONDecoder().decode([String: BearySong].self, from: data),
+                  !decoded.keys.contains("") else { return nil }
+            legacy = decoded
+        } else { legacy = [:] }
+        return State(epoch: "legacy-v1", sequence: 0,
+                     records: legacy.mapValues { Record(song: $0, revision: 0, operationID: nil) })
+    }
+
+    /// V2 is written/read back first; the legacy projection is for rollback
+    /// display only. A downgraded writer cannot replace v2 on upgrade.
+    private static func persist(_ value: State, defaults: UserDefaults) -> Bool {
+        guard value.isValid, let data = try? JSONEncoder().encode(value),
+              let legacyData = try? JSONEncoder().encode(value.legacyProjection) else { return false }
+        defaults.set(data, forKey: authorityKey)
+        guard state(defaults) == value else { return false }
+        defaults.set(legacyData, forKey: legacyKey)
+        guard let mirrored = defaults.data(forKey: legacyKey),
+              let decoded = try? JSONDecoder().decode([String: BearySong].self, from: mirrored)
+        else { return false }
+        return decoded == value.legacyProjection
+    }
+
+    static func read(entryID: String?, defaults: UserDefaults = .standard) -> BearySongReceipt? {
+        guard let entryID, !entryID.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return state(defaults)?.receipt(entryID)
+    }
+
+    static func canCommit(_ intent: BearyEditSongIntent, entryID: String,
+                          defaults: UserDefaults = .standard) -> Bool {
+        guard let current = read(entryID: entryID, defaults: defaults) else { return false }
+        return intent.admits(current)
+    }
+
+    /// Caller owns original clear admission and actual primary success.
+    static func commit(_ intent: BearyEditSongIntent, entryID: String,
+                       defaults: UserDefaults = .standard, isCurrent: () -> Bool = { true }) -> BearySongReceipt? {
+        guard !entryID.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard isCurrent(), var value = state(defaults), intent.admits(value.receipt(entryID)) else { return nil }
+        if !intent.isCompleted(by: value.receipt(entryID)) {
+            guard value.apply(intent.desired, operation: intent.operationID, to: entryID) else { return nil }
+        }
+        guard isCurrent(), persist(value, defaults: defaults) else { return nil }
+        return value.receipt(entryID)
+    }
+
+    /// Preserve the existing new-publication assignment behavior, but
+    /// every write now advances the same revision as edits. This is NOT a
+    /// primary publication receipt: late ACK/orphan resolution belongs to
+    /// the existing cross-writer publication transaction work.
+    @discardableResult
+    static func setPublished(_ song: BearySong?, entryID: String,
+                             defaults: UserDefaults = .standard,
+                             isCurrent: () -> Bool = { true }) -> Bool {
+        guard !entryID.isEmpty else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        // No overwrite of a malformed authority, even if legacy bytes read.
+        guard isCurrent(), var value = state(defaults),
+              value.apply(song, operation: "publish:" + UUID().uuidString, to: entryID)
+        else { return false }
+        return isCurrent() && persist(value, defaults: defaults)
+    }
+
+    /// Only the existing explicit diary-clear worker invokes this after its
+    /// shared admission drain. Keep a new empty authority epoch; old receipts
+    /// and retained v1 bytes cannot resurrect songs on a retry or restart.
+    static func clearDiarySongs(defaults: UserDefaults = .standard) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let generation = State(epoch: UUID().uuidString, sequence: 0, records: [:])
+        guard persist(generation, defaults: defaults) else { return false }
+        defaults.removeObject(forKey: legacyKey)
+        return state(defaults) == generation && defaults.object(forKey: legacyKey) == nil
+    }
+}
+
 /// In-memory control intent only. A pending preview may be stopped; this does
 /// not claim that audio has started. Old end/failure events cannot clear a newer request.
 struct BearySongPlaybackState {
@@ -159,24 +378,41 @@ struct BearySongPlaybackState {
 /// 旧全局 pending 无可证实的归属，不自动绑定或删除。
 enum BearyDraftSongStore {
     // 草稿库已是单一本机桶；同一草稿 id 在游客登录切换后仍代表同一篇。
-    private static func key(draftId: String) -> String {
-        "beary.song.draft.v1.\(draftId)"
-    }
+    private static let prefix = "beary.song.draft.v1."
+    private static let lock = NSLock()
+    private static func key(draftId: String) -> String { prefix + draftId }
 
     static func song(draftId: String, defaults: UserDefaults = .standard) -> BearySong? {
-        guard let data = defaults.data(forKey: key(draftId: draftId)) else {
-            return nil
-        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = defaults.data(forKey: key(draftId: draftId)) else { return nil }
         return try? JSONDecoder().decode(BearySong.self, from: data)
     }
 
-    static func set(_ song: BearySong?, draftId: String, defaults: UserDefaults = .standard) {
+    @discardableResult
+    static func set(_ song: BearySong?, draftId: String, defaults: UserDefaults = .standard) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         let storageKey = key(draftId: draftId)
-        if let song, let data = try? JSONEncoder().encode(song) {
-            defaults.set(data, forKey: storageKey)
-        } else if song == nil {
+        guard let song else {
             defaults.removeObject(forKey: storageKey)
+            return defaults.object(forKey: storageKey) == nil
         }
+        guard let data = try? JSONEncoder().encode(song) else { return false }
+        defaults.set(data, forKey: storageKey)
+        guard let actual = defaults.data(forKey: storageKey),
+              let decoded = try? JSONDecoder().decode(BearySong.self, from: actual) else { return false }
+        return decoded == song
+    }
+
+    /// Called only by the explicit diary-clear worker after admissions drain.
+    static func clearDiarySongs(defaults: UserDefaults = .standard) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
+        return !defaults.dictionaryRepresentation().keys.contains(where: { $0.hasPrefix(prefix) })
     }
 }
 
@@ -292,6 +528,8 @@ struct BearyDraftVoiceItem: Codable {
     var transcriptState: String? = nil
     /// 是否已插入正文镜像（老草稿缺键按 false）。
     var transcriptInserted: Bool = false
+    /// Digest of audio for the last confirmed transcript; old drafts lack proof.
+    var transcriptSourceHash: String? = nil
 }
 
 /// Local proof of a proposed or acknowledged primary transaction. For a
@@ -308,6 +546,7 @@ struct BearyPublishReceipt: Codable, Equatable {
     let updatedAt: Int?
     let deviceOnly: Bool
     let voiceKey: String?
+    let transcriptText: String?
 
     init(entryId: String, clientReq: String, accountId: Int,
          draftFingerprint: String?, expectedEntry: Entry?) {
@@ -320,6 +559,7 @@ struct BearyPublishReceipt: Codable, Equatable {
         updatedAt = expectedEntry?.updatedAt ?? expectedEntry?.createdAt
         deviceOnly = expectedEntry?.isDeviceOnly ?? false
         voiceKey = expectedEntry?.voiceKey
+        transcriptText = expectedEntry?.transcriptText
     }
 
     func permitsInitialLocalWrite(accountId: Int, clientReq: String, draftFingerprint: String?,
@@ -339,7 +579,8 @@ struct BearyPublishReceipt: Codable, Equatable {
               !current.isPlaceholder, !trashed, !purged,
               current.createdAt == createdAt,
               (current.updatedAt ?? current.createdAt) == updatedAt,
-              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey else { return false }
+              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey,
+              current.transcriptText == transcriptText else { return false }
         return BearyEntrySyncStore.contentFingerprint(current) == expected
     }
 }

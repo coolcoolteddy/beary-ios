@@ -1070,6 +1070,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let identity = BearyGuestPublishPolicy.snapshotIdentity(
             isLoggedIn: SessionManager.shared.isLoggedIn,
             currentAccountId: currentAccountIdForPublish())
+        let transcript: BearyTranscriptRecord?
+        if voiceItem != nil {
+            guard let confirmed = transcriptRowView.snapshotForCommit(stopOperation: true) else {
+                showToast(message: NSLocalizedString("transcript.failed_toast", comment: ""))
+                return nil
+            }
+            transcript = confirmed
+        } else { transcript = nil }
         var snapshot = PublishSnapshot(
             content: trimmed,
             weather: selectedWeather,
@@ -1105,9 +1113,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             attachments: attachmentItems,
             voice: voiceItem.map {
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
-                                    fileExtension: $0.fileExtension)
+                                    fileExtension: $0.fileExtension,
+                                    transcriptText: transcript?.transcriptText,
+                                    transcriptState: transcript?.state.rawValue,
+                                    transcriptInserted: transcript?.inserted ?? false,
+                                    transcriptSourceHash: transcript?.sourceHash)
             },
             bookId: selectedBookId,
+            songClearTicket: editDocumentClearTicket,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: duration,
@@ -1457,7 +1470,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// @ 人钮：工具栏末位，icon_at，点按插入 @ 弹人物浮条。
     let mentionToolButton = BearyComposerToolButton(type: .system)
     var selectedSong: BearySong?
-    let songMetaButton = BearyHit44Button(type: .system)
+    // Edit-only baseline: unavailable does not mean empty.
+    var originalEditSong: BearySongReceipt?
+    var editSongIntent: BearyEditSongIntent?
+    let songMetaButton = BearyComposerSongSelectionControl(frame: .zero)
+    let metaSectionStack = UIStackView()
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
     let draftPillButton = BearyHit44Button(type: .custom)

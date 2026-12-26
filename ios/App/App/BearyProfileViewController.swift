@@ -181,7 +181,7 @@ class BearyProfileViewController: UIViewController {
     /// 每次重建时整批 clear（见 renderThisDayWithEntries），行被摘掉
     /// 不留 overlay、不漏播。
     var thisDayRowGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
-    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」/「查看各年」；
+    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」，仅多篇时出现；
     /// 展开栈里既有年份小标题又有篇行，行数 ≠ 篇数，收起文案须由渲染时记下、
     /// 不再由 thisDayExpandTapped 现算）。
     var thisDayExpandCollapsedTitle = ""
@@ -380,7 +380,7 @@ class BearyProfileViewController: UIViewController {
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
-    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
+    /// 没写整卡隐藏（Li 2026-12-17 定版，展开入口随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
@@ -475,6 +475,23 @@ class BearyProfileViewController: UIViewController {
     /// 洗牌图标官方包缺失，见本批缺图标清单，不用 icon_refresh 顶替）。
     let randomCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("profile.random_walk_title", comment: ""))
     let randomMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
+    let randomPersonMemoryLabel: UILabel = {
+        let label = BearyProfilePersonalModulesCard.metaLabel()
+        label.textAlignment = .right
+        label.lineBreakMode = .byTruncatingTail
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.isAccessibilityElement = false
+        label.isHidden = true
+        return label
+    }()
+    // The whole card remains one accessibility element. Hold its original
+    // date/title/body separately so an invalidated relation can be withdrawn.
+    var randomMemoryAccessibilityParts: [String] = []
+    var randomMemoryAXRevoked = false
+    var randomMemoryDisplayedEntry: Entry?
+    var randomMemoryDisplayRevision = 0
+    var randomMemoryRequestKey: BearyRandomPersonMemoryKey?
+    var randomMemoryWork: BearyRandomPersonMemoryWork?
     let randomBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
     var bookmarkPresentationProjection: BearyBookmarkProjection?
     var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
@@ -680,6 +697,7 @@ class BearyProfileViewController: UIViewController {
     /// 重算，卡片缩到最宽一行内容的宽度、右侧被压窄。
     /// 修法：脚部每次重建容器时用这组约束把模块组宽度锚死在内容列宽上，
     /// 不再只靠 frame（容器每轮新建，旧约束随旧容器失效，激活前先关掉上一轮的）。
+    var modulesEmptyLayoutConstraints: [NSLayoutConstraint] = []
     var modulesFooterTopConstraint: NSLayoutConstraint?
     var modulesFooterLeadingConstraint: NSLayoutConstraint?
     var modulesFooterWidthConstraint: NSLayoutConstraint?
@@ -689,6 +707,7 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
+        randomMemoryWork?.cancel()
         BearyFaceScanner.cancel(owner: peopleRecognitionScanOwner)
         yearReviewBoundaryTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
@@ -697,6 +716,10 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeopleNamesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyPeoplePrivacySourcesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyLocalEntriesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyLocalClearDurableState.didBeginNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
@@ -721,6 +744,18 @@ class BearyProfileViewController: UIViewController {
             name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
             name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshRandomPersonMemory),
+            name: .bearyPeopleNamesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshRandomPersonMemory),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
+            name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
+            name: .bearyPeoplePrivacySourcesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
+            name: .bearyLocalEntriesDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearRandomPersonMemory),
+            name: BearyLocalClearDurableState.didBeginNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(startPeopleRecognitionIfNeeded),
             name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(resetPeopleRecognitionVisit),
@@ -772,6 +807,7 @@ class BearyProfileViewController: UIViewController {
 
     @objc private func handlePeopleExposureChanged() {
         guard isViewLoaded else { return }
+        refreshRandomPersonMemory()
         refreshFooter()
         startPeopleRecognitionIfNeeded()
     }
@@ -822,6 +858,7 @@ class BearyProfileViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         yearReviewPageActive = true
+        refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
@@ -835,12 +872,14 @@ class BearyProfileViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         yearReviewPageActive = false
+        clearRandomPersonMemory()
         resetPeopleRecognitionVisit()
         cancelYearReviewBoundary()
     }

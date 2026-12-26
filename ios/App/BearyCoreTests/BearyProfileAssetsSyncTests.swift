@@ -973,6 +973,504 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(after.liveCommentCounts(visibleEntryIDs: checked).isEmpty)
     }
 
+    func testSharedCommentProjectionMatchesDetailForBlankImagesConflictsAndDeletion() {
+        let id = "synthetic-entry"
+        let a = comment("a", id, "  \n ")
+        let b = comment("b", id, "", imageHash: " ")
+        var assets = BearyProfileAssetsSet(avatar: .empty, comments: [a, b])
+        XCTAssertEqual(assets.liveComments(entryId: id).count, 2) // retain stored records
+        XCTAssertTrue(assets.displayableComments(entryId: id).isEmpty)
+        XCTAssertTrue(assets.liveCommentCounts(visibleEntryIDs: [id]).isEmpty)
+
+        var text = comment("text", id, "fictional text", createdAt: 2)
+        text.anchor = BearyAnnotationAnchor(
+            paragraphFingerprint: "synthetic", paragraphIndex: 0, startOffset: 0,
+            selectedText: "fictional", prefix: "", suffix: " text")
+        let image = comment("image", id, "", imageHash: "test-hash", createdAt: 1)
+        let conflicting = comment("cross", id, "fictional")
+        let other = comment("cross", "other", "fictional")
+        let duplicate = text
+        let tombstone = comment("gone", id, "", deleted: true)
+        assets.comments += [text, image, conflicting, other, duplicate, tombstone,
+                            comment("gone", id, "old")]
+        XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["image", "text"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id, "other"]), [id: 2])
+        assets.comments.append(comment("image", id, "", deleted: true))
+        XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["text"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 1])
+        XCTAssertTrue(assets.displayableComments(entryId: "other").isEmpty)
+    }
+
+    func testSharedCommentProjectionInvisibleOnlyBodyAndBlankHash() {
+        let id = "synthetic-invisible"
+        var anchored = comment("anchored", id, "fictional", imageHash: "", createdAt: 3)
+        anchored.anchor = BearyAnnotationAnchor(
+            paragraphFingerprint: "synthetic", paragraphIndex: 0, startOffset: 0,
+            selectedText: "fictional", prefix: "", suffix: "")
+        let assets = BearyProfileAssetsSet(avatar: .empty, comments: [
+            comment("zwsp", id, "\u{200B}\u{200D}", createdAt: 1),
+            comment("object", id, "\u{FFFC}", createdAt: 2),
+            anchored,
+            comment("text-blank-hash", id, "fictional", imageHash: " ", createdAt: 4),
+            comment("padded-hash", id, "", imageHash: " test-hash ", createdAt: 5),
+        ])
+        let projected = assets.displayableComments(entryId: id)
+        XCTAssertEqual(projected.map { $0.uuid },
+                       ["anchored", "text-blank-hash", "padded-hash"])
+        // Blank hashes normalize to nil so no broken image slot renders
+        // and the anchored record stays eligible for inline display.
+        XCTAssertNil(projected[0].imageHash)
+        XCTAssertNil(projected[1].imageHash)
+        XCTAssertEqual(projected[2].imageHash, "test-hash")
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 3])
+        // Stored records keep their original values.
+        XCTAssertEqual(assets.comments.first { $0.uuid == "anchored" }?.imageHash, "")
+    }
+
+    func testSharedCommentProjectionSingleBucketAndStaleSnapshot() {
+        // Single local bucket (settled 2026-12-22): comments ignore the
+        // account, exactly like diaries, so an account switch must not
+        // hide them. Owner authorization lives in the detail layer
+        // (isAuthor/currentOwner), not in store bucketing; key(accountId:)
+        // always resolves to the -1 bucket and legacy sets merge into it.
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "synthetic-owner-" + UUID().uuidString
+        let a = 987_219
+        let b = 987_218
+        let record = BearyProfileAssetsStore.addComment(entryId: id, content: "fictional", imageHash: nil, accountId: a)
+        XCTAssertNotNil(record)
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "  ", imageHash: nil, accountId: a))
+        let old = BearyProfileAssetsStore.readOnlyCardCounts(accountId: a, visibleEntryIDs: [id])
+        XCTAssertEqual(old?.counts[id], 1)
+        XCTAssertTrue(old?.isCurrent() == true)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: a).count, 1)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: b).count, 1)
+        XCTAssertEqual(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: b, visibleEntryIDs: [id]), [id: 1])
+        guard let uuid = record?.uuid else { return }
+        BearyProfileAssetsStore.removeComment(uuid: uuid, entryId: id, accountId: a)
+        XCTAssertFalse(old?.isCurrent() == true)
+        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: a).isEmpty)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: a, visibleEntryIDs: [id]).isEmpty)
+    }
+
+    func testInlinePlacementUsesAppliedRangeNotAnchorResolutionAlone() {
+        let id = "synthetic-inline-placement"
+        let anchor = BearyAnnotationAnchor(paragraphFingerprint: "test", paragraphIndex: 0,
+            startOffset: 0, selectedText: "fictional", prefix: "", suffix: "")
+        var inline = comment("inline", id, "placed")
+        inline.anchor = anchor
+        var orphan = comment("orphan", id, "unplaced")
+        orphan.anchor = anchor
+        let footer = comment("footer", id, "ordinary")
+        let records = [inline, orphan, footer]
+        let ranges = [(uuid: "inline", range: NSRange(location: 10, length: 6)),
+                      (uuid: "orphan", range: NSRange(location: 30, length: 9)),
+                      (uuid: "footer", range: NSRange(location: 0, length: 8))]
+        let placed = BearyCommentPlacement(records: records, appliedRanges: ranges, appliedTextLength: 20)
+        XCTAssertEqual(placed.inlineIDs, ["inline"])
+        XCTAssertEqual(placed.footerRecords.map(\.uuid), ["orphan", "footer"])
+        let hidden = BearyCommentPlacement(records: records, appliedRanges: ranges, appliedTextLength: nil)
+        XCTAssertTrue(hidden.inlineIDs.isEmpty)
+        XCTAssertEqual(hidden.footerRecords.map(\.uuid), ["inline", "orphan", "footer"])
+    }
+
+    func testConfirmedCommentRemovalUsesSelectedIdentityNotLaterRowPosition() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-confirm-delete"
+        let first = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "first",
+            imageHash: nil, accountId: -1, uuid: "first", createdAtMs: 100))
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected", createdAtMs: 200))
+        let inserted = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "inserted",
+            imageHash: nil, accountId: -1, uuid: "inserted", createdAtMs: 150))
+        let reordered = BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1)
+        XCTAssertEqual(reordered.map(\.uuid), [first.uuid, inserted.uuid, selected.uuid])
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(receipt.original, selected)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).map(\.uuid),
+                       [first.uuid, inserted.uuid])
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        // Unrelated save preserves the active deletion receipt.
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: "unrelated", content: "new",
+                                                          imageHash: nil, accountId: -1))
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        let later = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(later, accountId: -1, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).map(\.uuid),
+                       [first.uuid, inserted.uuid, selected.uuid])
+        // Existing non-UI save/restore paths also invalidate an old token.
+        let third = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        BearyProfileAssetsStore.restoreComment(third.original, accountId: -1)
+        BearyProfileAssetsStore.removeComment(uuid: selected.uuid, entryId: id, accountId: -1)
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(third, accountId: -1, isAuthorized: { true }))
+    }
+
+    func testConfirmedCommentUndoKeepsRawNormalizedHash() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-normalized-delete"
+        let raw = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "fictional",
+            imageHash: " ", accountId: -1))
+        let projected = try XCTUnwrap(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).first)
+        XCTAssertNil(projected.imageHash)
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(projected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(receipt.original, raw)
+        XCTAssertTrue(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.liveComments(entryId: id, accountId: -1).first?.imageHash, " ")
+    }
+
+    func testConfirmedCommentMutationRejectsChangedOrUnprovedSourceAndAbsentUndo() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let defaults = UserDefaults.standard
+        let id = "synthetic-confirm-source"
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected"))
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let originalData = try XCTUnwrap(defaults.data(forKey: key))
+        var wrong = selected
+        wrong.entryId = "different"
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(wrong, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        wrong = selected
+        wrong.content = "changed"
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(wrong, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { false }))
+        XCTAssertEqual(defaults.data(forKey: key), originalData)
+
+        let corrupt = Data("{broken".utf8)
+        defaults.set(corrupt, forKey: key)
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        XCTAssertEqual(defaults.data(forKey: key), corrupt)
+        defaults.set(originalData, forKey: key)
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: ticket, isAuthorized: { true }))
+        purgeProfileKeys()
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertNil(defaults.object(forKey: key))
+    }
+
+    func testConfirmedCommentTicketRetiresDeleteAndUndoAcrossClear() throws {
+        purgeProfileKeys()
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            purgeProfileKeys()
+        }
+        let old = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let id = "synthetic-clear-confirm"
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "selected",
+            imageHash: nil, accountId: -1, uuid: "selected"))
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertNil(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: old, isAuthorized: { true }))
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1), [selected])
+        let current = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let receipt = try XCTUnwrap(BearyProfileAssetsStore.removeConfirmedComment(selected, accountId: -1,
+            clearTicket: current, isAuthorized: { true }))
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markCompleted()
+        // Even if a matching synthetic tombstone still exists, the original
+        // admission is retired. Do not re-capture a ticket just to undo.
+        XCTAssertFalse(BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: -1, isAuthorized: { true }))
+        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: -1).isEmpty)
+    }
+
+    func testDetailCommentReadSeparatesConfirmedEmptyFromUnavailableSource() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "synthetic-detail-source"
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let empty = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertTrue(empty.isComplete)
+        XCTAssertTrue(empty.records.isEmpty)
+
+        let corrupt = Data("{broken".utf8)
+        defaults.set(corrupt, forKey: key)
+        let failed = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertFalse(failed.isComplete)
+        XCTAssertTrue(failed.records.isEmpty)
+        XCTAssertNil(defaults.object(forKey: key))
+        let quarantineKey = try XCTUnwrap(defaults.dictionaryRepresentation().keys.first {
+            $0.hasPrefix(key + ".corrupt-")
+        })
+        XCTAssertEqual(defaults.data(forKey: quarantineKey), corrupt)
+        // The next read must not treat the absent primary as a clean empty.
+        XCTAssertFalse(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        XCTAssertEqual(defaults.data(forKey: quarantineKey), corrupt)
+
+        // Existing product policy permits a deliberate fresh write after
+        // quarantine. Historical evidence alone cannot poison a valid set.
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "new",
+                                                             imageHash: nil, accountId: -1))
+        let new = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertTrue(new.isComplete)
+        XCTAssertEqual(new.records.map(\.content), ["new"])
+        XCTAssertEqual(defaults.data(forKey: quarantineKey), corrupt)
+        if let record = new.records.first {
+            BearyProfileAssetsStore.removeComment(uuid: record.uuid, entryId: id, accountId: -1)
+        }
+        let nowEmpty = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertTrue(nowEmpty.isComplete)
+        XCTAssertTrue(nowEmpty.records.isEmpty)
+    }
+
+    func testDetailCommentReadKeepsObservedRecoveryUncertainUntilNewSave() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let id = "synthetic-detail-recovery"
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let saved = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id,
+            content: "old", imageHash: nil, accountId: -1))
+        let original = try XCTUnwrap(defaults.data(forKey: key))
+        defaults.set(Data("{broken".utf8), forKey: key)
+        // Recovery can happen before detail (e.g. the existing guest merge).
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: -1).comments.map(\.uuid), [saved.uuid])
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".commentRecovery")?["state"] as? String, "pending")
+        for _ in 0..<2 {
+            let result = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+            XCTAssertFalse(result.isComplete)
+            XCTAssertEqual(result.records.map(\.uuid), [saved.uuid])
+        }
+        XCTAssertEqual(defaults.data(forKey: key), original)
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "new",
+                                                             imageHash: nil, accountId: -1))
+        let result = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertTrue(result.isComplete)
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".commentRecovery")?["state"] as? String, "confirmed")
+        XCTAssertEqual(Set(result.records.map(\.content)), ["old", "new"])
+    }
+
+    func testRecoveredEmptyNeverImmediatelyBecomesConfirmedEmpty() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let emptyBytes = try JSONEncoder().encode(BearyProfileAssetsSet.empty)
+        defaults.set(emptyBytes, forKey: backup)
+        defaults.set(Data("{broken".utf8), forKey: key)
+        for _ in 0..<2 {
+            let result = BearyProfileAssetsStore.detailCommentRead(entryId: "synthetic-empty-recovered",
+                                                                  accountId: -1)
+            XCTAssertFalse(result.isComplete)
+            XCTAssertTrue(result.records.isEmpty)
+        }
+        XCTAssertEqual(defaults.data(forKey: key), emptyBytes)
+        XCTAssertEqual(defaults.data(forKey: backup), emptyBytes)
+    }
+
+    func testDetailCommentReadRejectsFutureSchemaWithoutRewriting() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeObject(BearyProfileAssetsSet.empty,
+                                                               encoder: JSONEncoder()))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let future = try JSONSerialization.data(withJSONObject: object)
+        defaults.set(future, forKey: key)
+        let result = BearyProfileAssetsStore.detailCommentRead(entryId: "synthetic-future", accountId: -1)
+        XCTAssertFalse(result.isComplete)
+        XCTAssertTrue(result.records.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: key), future)
+    }
+
+    func testDetailDurableRecoveryProofWorksWithoutPriorObservedCache() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let emptyBytes = try JSONEncoder().encode(BearyProfileAssetsSet.empty)
+        // Simulate a recovered primary persisted by a previous process;
+        // no recovery read in this process may be needed to label it.
+        defaults.set(["version": 1, "state": "pending"] as [String: Any],
+                     forKey: key + ".commentRecovery")
+        defaults.set(emptyBytes, forKey: key)
+        defaults.set(emptyBytes, forKey: backup)
+        let result = BearyProfileAssetsStore.detailCommentRead(entryId: "synthetic-durable", accountId: -1)
+        XCTAssertFalse(result.isComplete)
+        XCTAssertTrue(result.records.isEmpty)
+        XCTAssertEqual(defaults.data(forKey: key), emptyBytes)
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".commentRecovery")?["state"] as? String, "pending")
+
+        // A legitimate normal save establishes a confirmed baseline.
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: "synthetic-durable", content: "new",
+                                                             imageHash: nil, accountId: -1))
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".commentRecovery")?["state"] as? String, "confirmed")
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: "synthetic-durable", accountId: -1).isComplete)
+    }
+
+    func testHistoricalRecoveryEvidenceBeforeNewConfirmedSaveAndAfterClear() throws {
+        purgeProfileKeys()
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            purgeProfileKeys()
+        }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let id = "synthetic-historical"
+        let raw = try JSONEncoder().encode(BearyProfileAssetsSet(avatar: .empty,
+            comments: [comment("historical", id, "fictional")]))
+        // Historical versions had no durable marker.
+        defaults.set(raw, forKey: key)
+        defaults.set(raw, forKey: backup)
+        defaults.set(Data("{historical-bad".utf8), forKey: key + ".corrupt-synthetic")
+        let historical = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertFalse(historical.isComplete)
+        XCTAssertEqual(historical.records.map(\.content), ["fictional"])
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "new",
+                                                             imageHash: nil, accountId: -1))
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        XCTAssertNotNil(defaults.object(forKey: key + ".corrupt-synthetic"))
+        BearyLocalClearDurableState.markUnresolved()
+        purgeProfileKeys()
+        BearyLocalClearDurableState.markCompleted()
+        let cleared = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertTrue(cleared.isComplete)
+        XCTAssertTrue(cleared.records.isEmpty)
+    }
+
+    func testDetailFingerprintRejectsOldMarkerDifferentBytesAndNewQuarantineGeneration() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let backup = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let proofKey = key + ".commentRecovery"
+        let id = "synthetic-proof-fingerprint"
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "one",
+                                                             imageHash: nil, accountId: -1))
+        let original = try XCTUnwrap(defaults.data(forKey: key))
+        let proof = try XCTUnwrap(defaults.dictionary(forKey: proofKey))
+        XCTAssertEqual(proof["sourceSHA256"] as? String, BearyCrypto.sha256Hex(original))
+        // Historical app changed both values without updating this proof.
+        let different = try JSONEncoder().encode(BearyProfileAssetsSet(avatar: .empty,
+            comments: [comment("different", id, "fictional")]))
+        defaults.set(different, forKey: key)
+        defaults.set(different, forKey: backup)
+        let changed = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+        XCTAssertFalse(changed.isComplete)
+        XCTAssertEqual(changed.records.map(\.content), ["fictional"])
+
+        defaults.set("confirmed", forKey: proofKey)
+        XCTAssertFalse(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "two",
+                                                             imageHash: nil, accountId: -1))
+        // Warm the exact primary, backup and proof. Real guard isolation
+        // of the backup changes the shared canonical evidence revision.
+        // Restore only its exact synthetic previous bytes: the primary,
+        // backup and marker are now identical to the warm read, while the
+        // quarantine key generation is not.
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        let samePrimary = try XCTUnwrap(defaults.data(forKey: key))
+        let sameBackup = try XCTUnwrap(defaults.data(forKey: backup))
+        let sameMarker = try XCTUnwrap(defaults.dictionary(forKey: proofKey))
+        let beforeRevision = BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: key)
+        XCTAssertTrue(BearyAuxStoreGuard.quarantineDefaultsValue(forKey: backup))
+        defaults.set(sameBackup, forKey: backup)
+        XCTAssertEqual(defaults.data(forKey: key), samePrimary)
+        XCTAssertEqual(defaults.data(forKey: backup), sameBackup)
+        XCTAssertEqual(defaults.dictionary(forKey: proofKey)?["quarantineSHA256"] as? String,
+                       sameMarker["quarantineSHA256"] as? String)
+        XCTAssertNotEqual(BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: key), beforeRevision)
+        XCTAssertFalse(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "three",
+                                                             imageHash: nil, accountId: -1))
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+    }
+
+    func testDetailFutureSchemaIndependentOfWarmGeneralDecodeCache() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let id = "synthetic-future-warm"
+        let encoded = try JSONEncoder().encode(BearyProfileAssetsSet(avatar: .empty,
+            comments: [comment("future", id, "fictional")]))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        object["schemaVersion"] = BearyStoreSchema.currentVersion + 1
+        let future = try JSONSerialization.data(withJSONObject: object)
+        defaults.set(future, forKey: key)
+        _ = BearyProfileAssetsStore.set(accountId: -1) // additive schema can decode here
+        for _ in 0..<2 {
+            let result = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+            XCTAssertFalse(result.isComplete)
+            XCTAssertTrue(result.records.isEmpty)
+        }
+        XCTAssertEqual(defaults.data(forKey: key), future)
+    }
+
+    func testProfileWriteAdmissionDeniesActiveClearBeforeReading() throws {
+        purgeProfileKeys()
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            purgeProfileKeys()
+        }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let selected = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: "synthetic-clear-write",
+            content: "fictional", imageHash: nil, accountId: -1))
+        let before = try XCTUnwrap(defaults.data(forKey: key))
+        let proof = defaults.dictionary(forKey: key + ".commentRecovery")
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertNil(BearyProfileAssetsStore.addComment(entryId: selected.entryId, content: "rejected",
+                                                         imageHash: nil, accountId: -1))
+        BearyProfileAssetsStore.removeComment(uuid: selected.uuid, entryId: selected.entryId, accountId: -1)
+        XCTAssertEqual(defaults.data(forKey: key), before)
+        XCTAssertEqual(defaults.dictionary(forKey: key + ".commentRecovery")?["sourceSHA256"] as? String,
+                       proof?["sourceSHA256"] as? String)
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: selected.entryId, content: "new",
+                                                            imageHash: nil, accountId: -1))
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: selected.entryId, accountId: -1).isComplete)
+    }
+
+    func testDetailDirectStablePrimaryReplacementAfterWarmDecode() throws {
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        let id = "synthetic-cache-replacement"
+        let old = try XCTUnwrap(BearyProfileAssetsStore.addComment(entryId: id, content: "old",
+            imageHash: nil, accountId: -1, uuid: "old"))
+        XCTAssertEqual(BearyProfileAssetsStore.set(accountId: -1).comments.map(\.uuid), [old.uuid])
+        XCTAssertTrue(BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1).isComplete)
+        let new = comment("new", id, "fictional")
+        let bytes = try JSONEncoder().encode(BearyProfileAssetsSet(avatar: .empty, comments: [new]))
+        defaults.set(bytes, forKey: key)
+        defaults.set(bytes, forKey: BearyAuxStoreGuard.lastGoodKey(forKey: key))
+        // Existing proof belongs to old bytes, but both the strict and detail
+        // reader should adopt the same actual new source, including on repeat.
+        for _ in 0..<2 {
+            let result = BearyProfileAssetsStore.detailCommentRead(entryId: id, accountId: -1)
+            XCTAssertEqual(result.records.map(\.uuid), [new.uuid])
+            XCTAssertFalse(result.isComplete)
+            XCTAssertEqual(BearyProfileAssetsStore.set(accountId: -1).comments.map(\.uuid), [new.uuid])
+        }
+        XCTAssertEqual(defaults.data(forKey: key), bytes)
+    }
+
     func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }

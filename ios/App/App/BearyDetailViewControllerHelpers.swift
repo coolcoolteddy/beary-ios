@@ -47,8 +47,13 @@ extension BearyDetailViewController {
     /// 回应行原位替换，不重开页面、不跳滚动。补拉失败走既有失败态
     /// （旧内容＋横幅重试）。
     @objc func handleUserChangedNotification() {
-        guard isViewLoaded, view.window != nil else { return }
+        guard isViewLoaded else { return }
+        localBucketAuthorCache.removeAll()
         refreshAuthorActions()
+        updateCommentsSection()
+        // An offscreen detail must also withdraw its old comment projection.
+        // Preserve the existing visible-page-only supplement request.
+        guard view.window != nil else { return }
         // 游客本地日记：只在本地 −1 桶、服务端无此 id，登录后不补拉——
         // 否则 fetch 本地 id 必 404，走 showBecameInvisible 撤下全文。
         guard entry.authorId != BearySampleDiaries.guestAccountId else { return }

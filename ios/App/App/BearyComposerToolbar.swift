@@ -8,13 +8,13 @@ import CoreText
 // O-2 拆分：编辑器工具栏／底部元信息行／状态行（自 BearyComposerViewController.swift 纯搬移，零行为变化）
 
 /// 编辑器 meta 单行容器（2026-12-23 Li 定横滚版）：日期固定最左
-/// 不随滚，其余（地点/天气/标签/歌曲）单行横向滚动，地点取全文宽
+/// 不随滚，其余（地点/天气/标签）单行横向滚动，地点取全文宽
 /// 完整不截断，内容超宽横滚看全；天气/标签无底灰字同级占宽小，
 /// 常规地址一屏全见。AX 大字号回退换行完整显示。高度走显式约束
 /// 按实宽写入（#4162 定根：intrinsic 读 bounds 循环依赖冻高）。
 final class BearyComposerMetaFlowView: UIView {
 
-    /// 顺序即排布顺序（日期/地点/天气/标签/歌曲）；首项日期固定，
+    /// 顺序即排布顺序（日期/地点/天气/标签）；首项日期固定，
     /// 其余进横滚区。赋值即入树重排。
     var items: [UIView] = [] {
         didSet {
@@ -568,7 +568,7 @@ extension BearyComposerViewController {
     /// 日期（无框首项）＋定位钮（图钉＋地名）＋天气 pill＋标签 pill，
     /// 日期钉左、天气/标签钉右、地点中间封顶（2026-12-22 153 根修，AX 回退换行，
     /// 见 BearyComposerMetaFlowView）。内容刷新见 refreshMetaRow。
-    /// meta 行轻量项样式（天气/标签/歌曲）：与日期/地点同字号同灰色、
+    /// meta 行轻量项样式（天气/标签）：与日期/地点同字号同灰色、
     /// 无底无框无内边距，热区由 meta 容器扩区承接（44）。
     func configureMetaLight(_ button: UIButton) {
         button.titleLabel?.font = BearyDynamicType.secondaryFont()
@@ -638,7 +638,7 @@ extension BearyComposerViewController {
         locationMetaButton.bearyAddPressFeedback()
         locationMetaButton.setContentHuggingPriority(.required, for: .horizontal)
         locationMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
-        // 天气/标签/歌曲与日期/地点同级（2026-12-23 Li 定）：灰字
+        // 天气/标签与日期/地点同级（2026-12-23 Li 定）：灰字
         // 灰图标、无底色无框，不再 surface2 灰底 pill 突出成方块；
         // 无内边距占宽只剩文字，地点封顶段变宽不截断。
         configureMetaLight(weatherChipButton)
@@ -721,17 +721,13 @@ extension BearyComposerViewController {
             return CGSize(width: width,
                           height: max(32, ceil(fitted.height), ceil(intrinsic.height))) // beary-lint: allow（chip 最小高 32 同值）
         }
-        configureMetaLight(songMetaButton)
+        // Li 2026-12-24 定版：选中的歌独立于日期/地址/天气/标签横滚行。
+        // 仍为原换歌/删除入口，不新增播放或自动播放路径。
         songMetaButton.addTarget(self, action: #selector(didTapSongMeta), for: .touchUpInside)
         songMetaButton.bearyAddPressFeedback()
-        songMetaButton.setContentHuggingPriority(.required, for: .horizontal)
-        songMetaButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        songMetaButton.setContentHuggingPriority(.required, for: .vertical)
-        songMetaButton.setContentCompressionResistancePriority(.required, for: .vertical)
-        if selectedSong == nil {
-            selectedSong = BearySongStore.song(entryId: editingEntry?.id)
-        }
-        metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton, songMetaButton]
+        // Read the edit baseline once after the composer owner is bound.
+        // A user-selected nil is never refilled here.
+        metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
         metaFlowView.setContentHuggingPriority(.required, for: .vertical)
         metaFlowView.setContentCompressionResistancePriority(.required, for: .vertical)
         // meta 行移出滚动内容、固定在工具栏上方常显（2026-12-17 Li 真机
@@ -740,16 +736,24 @@ extension BearyComposerViewController {
         // 键盘升起更甚；前两轮 alpha/压缩/最小尺寸硬保证救不回位置。
         // 左右跟滚动区同列（iPad 600 居中随 scrollView 走），底贴选择条
         // 上方，滚动区底锚改到 meta 行顶，正文高自动让出这一行。
-        view.addSubview(metaFlowView)
-        view.bringSubviewToFront(metaFlowView)
+        // 唯一底部元信息栈接管原有锚点。无歌时隐藏 arranged 子项，
+        // 其高度和相邻间距均由 UIStackView 折叠，正文不留空白行。
+        metaSectionStack.axis = .vertical
+        metaSectionStack.alignment = .fill
+        metaSectionStack.spacing = BearySpace.xs
+        metaSectionStack.translatesAutoresizingMaskIntoConstraints = false
+        metaSectionStack.addArrangedSubview(songMetaButton)
+        metaSectionStack.addArrangedSubview(metaFlowView)
+        view.addSubview(metaSectionStack)
+        view.bringSubviewToFront(metaSectionStack)
         view.bringSubviewToFront(transientBarContainer)
         NSLayoutConstraint.activate([
-            metaFlowView.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: BearySpace.lg),
-            metaFlowView.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -BearySpace.lg),
-            metaFlowView.bottomAnchor.constraint(equalTo: toolStripStack.topAnchor, constant: -BearySpace.sm),
+            metaSectionStack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: BearySpace.lg),
+            metaSectionStack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -BearySpace.lg),
+            metaSectionStack.bottomAnchor.constraint(equalTo: toolStripStack.topAnchor, constant: -BearySpace.sm),
         ])
         scrollBottomToStripConstraint?.isActive = false
-        scrollBottomToStripConstraint = scrollView.bottomAnchor.constraint(equalTo: metaFlowView.topAnchor, constant: -BearySpace.sm)
+        scrollBottomToStripConstraint = scrollView.bottomAnchor.constraint(equalTo: metaSectionStack.topAnchor, constant: -BearySpace.sm)
         scrollBottomToStripConstraint?.isActive = true
         refreshMetaRow()
     }

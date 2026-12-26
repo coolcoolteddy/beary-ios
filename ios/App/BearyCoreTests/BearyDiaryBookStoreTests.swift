@@ -321,6 +321,26 @@ final class BearyDiaryBookStoreTests: XCTestCase {
         XCTAssertNil(BearyExportCollections.collectExport(accountId: testAccountId, requireComplete: true))
     }
 
+    func testSampleExportProjectionUsesReservedIDsNotContentOrCompleteness() throws {
+        BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
+        defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }
+        let sample = BearySyncTestHelpers.makeEntry(id: "sample-1", createdAtMs: 1735689600000, content: "fictional same text")
+        let genuine = BearySyncTestHelpers.makeEntry(id: "fixture-real-entry", createdAtMs: 1735689600000, content: sample.content)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [sample, genuine]))
+        XCTAssertTrue(BearyEntrySyncStore.writeCompletion(accountId: testAccountId, entryCount: 2))
+        let complete = BearyDiaryBookStore.localExportEntries(accountId: testAccountId)
+        XCTAssertTrue(complete.complete)
+        XCTAssertEqual(complete.entries.compactMap { $0.id }, [genuine.id].compactMap { $0 })
+        XCTAssertEqual(BearyDiaryBookStore.completeExportEntries(accountId: testAccountId)?.count, 2)
+        BearyEntrySyncStore.removeCompletion(accountId: testAccountId)
+        let partial = BearyDiaryBookStore.localExportEntries(accountId: testAccountId)
+        XCTAssertFalse(partial.complete)
+        XCTAssertEqual(partial.entries.compactMap { $0.id }, [genuine.id].compactMap { $0 })
+        let merged = BearyDiaryBookStore.mergedExportEntries(serverEntries: [sample, genuine], localEntries: [sample])
+        XCTAssertEqual(merged.compactMap { $0.id }, [genuine.id].compactMap { $0 })
+        XCTAssertEqual(BearyDiaryBookStore.jsonShareEntries([sample, genuine]).compactMap { $0.id }, [genuine.id].compactMap { $0 })
+    }
+
     func testLocalExportEntriesEmptyBucketIsComplete() {
         BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId)
         defer { BearySyncTestHelpers.purgeSyncStores(accountId: testAccountId) }

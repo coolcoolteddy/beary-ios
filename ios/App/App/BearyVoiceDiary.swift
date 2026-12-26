@@ -542,11 +542,29 @@ enum BearyVoiceStore {
         let ext = (entry.voiceFileExtension ?? "m4a").lowercased()
         guard supportedExtensions.contains(ext) else { return nil }
         let dest = dir.appendingPathComponent("\(sanitizedId(entryId)).\(ext)")
+        // A hash-backed playback (including restored backups) must not
+        // remove a recording that appeared after the initial stem lookup.
+        // Copy to a unique temporary sibling, verify, then link without
+        // clobbering an existing target. Do not touch a competing file.
+        let staged = dir.appendingPathComponent(".voice-materialize-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
         do {
-            try FileManager.copyItemReplacing(at: cached, to: dest)
+            try FileManager.default.copyItem(at: cached, to: staged)
+            guard BearyDiaryAttachmentStore.fileHash(at: staged) == voiceKey else { return nil }
+            if let competing = audioURL(forEntryId: entryId, accountId: accountId) {
+                return competing.pathExtension.lowercased() == ext
+                    && BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey ? competing : nil
+            }
+            try FileManager.default.linkItem(at: staged, to: dest)
             return dest
         } catch {
-            return nil
+            // Atomic link refuses an existing path; only a matching winner
+            // is equivalent to our staged bytes. A newer recording is never
+            // overwritten or deleted by this lazy materialization.
+            guard let competing = audioURL(forEntryId: entryId, accountId: accountId),
+                  competing.pathExtension.lowercased() == ext,
+                  BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey else { return nil }
+            return competing
         }
     }
 
@@ -933,7 +951,6 @@ final class BearyVoiceCurveView: UIView {
     enum Mode {
         case idle
         case recording
-        case playback
     }
 
     private(set) var mode: Mode = .idle
@@ -943,8 +960,8 @@ final class BearyVoiceCurveView: UIView {
     private var phase: CGFloat = 0
     private var lastTick: CFTimeInterval = 0
     private var displayLink: CADisplayLink?
-    private var playedFraction: CGFloat = 0
-    private var playbackSeed: UInt64 = 1
+    private var frozen = false
+    private var lastRenderedPoints: [CGPoint] = []
     /// 手绘抖动：固定种子逐点偏移，音量越大略放大，线不机械。
     private let jitter: [CGFloat] = {
         var seed: UInt64 = 0x9E3779B97F4A7C15
@@ -975,7 +992,7 @@ final class BearyVoiceCurveView: UIView {
         super.didMoveToWindow()
         if window == nil {
             stopLink()
-        } else if mode != .playback {
+        } else {
             startLink()
         }
     }
@@ -992,19 +1009,21 @@ final class BearyVoiceCurveView: UIView {
 
     /// 未录态：线静止极轻呼吸（减动效完全静止）。
     func setIdle() {
+        frozen = false
+        lastRenderedPoints = []
         mode = .idle
         targetAmplitude = 0
-        playedFraction = 0
         startLink()
         setNeedsDisplay()
     }
 
     /// 录音态：同一条线开始波动，振幅由 pushLevel 喂。
     func setRecording() {
+        frozen = false
+        lastRenderedPoints = []
         mode = .recording
         amplitude = 0
         targetAmplitude = 0
-        playedFraction = 0
         startLink()
         setNeedsDisplay()
     }
@@ -1012,30 +1031,28 @@ final class BearyVoiceCurveView: UIView {
     /// 实时电平 0...1（录音器每帧喂，已门限＋平滑）：只改目标
     /// 振幅，displayLink 里直达显示，不再叠第二层平滑。
     func pushLevel(_ level: Float) {
-        guard mode == .recording else { return }
+        guard mode == .recording, !frozen else { return }
         targetAmplitude = CGFloat(max(0, min(1, level)))
     }
 
-    /// 播放态静置曲线：包络以时长为种子，同一录音每次一致。
-    func configurePlayback(duration: TimeInterval) {
-        mode = .playback
+    /// Freeze the actual last rendered normalized points, not a new idle curve.
+    func freezeForRecordedMorph() -> [CGPoint] {
+        if lastRenderedPoints.isEmpty { lastRenderedPoints = curvePoints() }
+        frozen = true
         stopLink()
-        playedFraction = 0
-        playbackSeed = UInt64(max(1, Int(duration * 10))) &* 2654435761
-        amplitude = 1
-        targetAmplitude = 1
         setNeedsDisplay()
+        return lastRenderedPoints
     }
 
-    func setPlayedFraction(_ fraction: Float) {
-        let clamped = CGFloat(max(0, min(1, fraction)))
-        guard abs(clamped - playedFraction) > 0.001 else { return }
-        playedFraction = clamped
+    func discardFrozenCurve() {
+        frozen = true
+        lastRenderedPoints = []
+        stopLink()
         setNeedsDisplay()
     }
 
     private func startLink() {
-        guard displayLink == nil, window != nil else { return }
+        guard !frozen, displayLink == nil, window != nil else { return }
         let link = CADisplayLink(target: WeakTarget(self), selector: #selector(WeakTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
         displayLink = link
@@ -1078,81 +1095,38 @@ final class BearyVoiceCurveView: UIView {
             // 相位随电平：有声才流动，静音冻结；减动效相位不动、
             // 只剩振幅跟音量（指示功能保留，装饰流动停掉）。
             phase += reduceMotion ? 0 : CGFloat(dt) * 7 * amplitude
-        case .playback:
-            break
         }
         setNeedsDisplay()
     }
 
-    /// 播放包络：种子平滑伪随机，逐点振幅 0.25...1。
-    private func playbackEnvelope(at t: CGFloat) -> CGFloat {
-        var seed = playbackSeed
-        var values: [CGFloat] = []
-        for _ in 0..<24 {
-            seed = seed &* 6364136223846793005 &+ 1442695040888963407
-            values.append(0.25 + CGFloat(Float((seed >> 33) % 1000) / 1000) * 0.75)
-        }
-        let pos = t * CGFloat(values.count - 1)
-        let index = min(values.count - 2, max(0, Int(pos)))
-        let frac = pos - CGFloat(index)
-        let smooth = frac * frac * (3 - 2 * frac)
-        return values[index] + (values[index + 1] - values[index]) * smooth
-    }
-
-    private func curvePath() -> UIBezierPath {
-        let path = UIBezierPath()
-        guard bounds.width > 0, bounds.height > 0 else { return path }
+    private func curvePoints() -> [CGPoint] {
+        guard bounds.width > 0, bounds.height > 0 else { return [] }
         let midY = bounds.height / 2
         let maxAmp = max(2, bounds.height / 2 - 3)
         let count = jitter.count - 1
-        for i in 0...count {
+        return (0...count).map { i in
             let t = CGFloat(i) / CGFloat(count)
-            let x = t * bounds.width
-            // 两端收束：线头线尾锚在中线上。
             let taper = pow(sin(.pi * t), 0.7)
-            let wave: CGFloat
-            let amp: CGFloat
-            switch mode {
-            case .idle, .recording:
-                wave = sin(t * 12.6 + phase) * 0.55
-                    + sin(t * 25.1 - phase * 1.35) * 0.3
-                    + sin(t * 44.0 + phase * 2.1) * 0.15
-                amp = amplitude
-            case .playback:
-                wave = sin(t * 12.6) * 0.55 + sin(t * 25.1) * 0.3 + sin(t * 44.0) * 0.15
-                amp = playbackEnvelope(at: t)
-            }
-            // 录音/idle 抖动随振幅、静音去基线拉平；播放卡保留
-            // 原手绘基线，不被录音修复误伤。
-            let jitterAmp = jitter[i] * (mode == .playback ? 0.6 + amp * 1.6 : amp * 1.6)
-            let y = midY + (wave * amp * maxAmp + jitterAmp) * taper
-            if i == 0 {
-                path.move(to: CGPoint(x: x, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
-            }
+            let wave = sin(t * 12.6 + phase) * 0.55
+                + sin(t * 25.1 - phase * 1.35) * 0.3
+                + sin(t * 44.0 + phase * 2.1) * 0.15
+            let y = midY + (wave * amplitude * maxAmp + jitter[i] * amplitude * 1.6) * taper
+            return CGPoint(x: t, y: y / bounds.height)
         }
-        return path
     }
 
     override func draw(_ rect: CGRect) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let path = curvePath()
+        let points = frozen ? lastRenderedPoints : curvePoints()
+        guard let first = points.first else { return }
+        lastRenderedPoints = points
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: first.x * bounds.width, y: first.y * bounds.height))
+        for point in points.dropFirst() {
+            path.addLine(to: CGPoint(x: point.x * bounds.width, y: point.y * bounds.height))
+        }
         path.lineCapStyle = .round
         path.lineJoinStyle = .round
-        if mode == .playback {
-            path.lineWidth = 2
-            BearyColors.alpha(BearyColors.gray, 0.45).setStroke()
-            path.stroke()
-            if playedFraction > 0, let ctx = UIGraphicsGetCurrentContext() {
-                ctx.saveGState()
-                ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width * playedFraction, height: bounds.height))
-                BearyColors.orange.setStroke()
-                path.stroke()
-                ctx.restoreGState()
-            }
-            return
-        }
         path.lineWidth = 2.5
         BearyColors.orange.setStroke()
         path.stroke()
@@ -1283,6 +1257,27 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     /// 量高缓存：viewDidLayoutSubviews 每轮都调量高，进场动画／
     /// 录音中每帧计时都会触发布局，无缓存即每轮整树 fitting。
     private let heightCache = BearySystemSheet.HeightCache()
+    private struct FrozenRecording {
+        let points: [CGPoint]
+        let frame: CGRect
+        let owner: Int?
+        let auth: Int
+        let session: Int
+        let clear: Int
+
+        func isCurrent() -> Bool {
+            owner == BearyDraftStore.currentAccountId
+                && auth == SessionManager.shared.currentAuthEpoch
+                && session == SessionManager.shared.currentSessionGeneration
+                && clear == BearyCloudKitCheckpointStore.currentClearEpoch
+                && !BearySettingsViewController.hasUnresolvedLocalClear
+        }
+    }
+    private var frozenRecording: FrozenRecording?
+    private var voiceMorph: BearyVoiceMorphOverlay?
+    private weak var morphPlayer: BearyVoicePlayerView?
+    private var morphTimeout: DispatchWorkItem?
+    private var morphDestination: CGRect?
     /// 本段已录时长（updateElapsed 每帧记）：超 10 秒取消先弹确认。
     private var recordingElapsed: TimeInterval = 0
     /// error 态钮是否跳系统设置（麦克风被拒）：重试永远过不了，
@@ -1295,6 +1290,11 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         // 录音中途开减动效：脉冲停、红点常亮（UI133 N14）。
         NotificationCenter.default.addObserver(self, selector: #selector(reduceMotionChangedForDotPulse), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
+        for notice in [UIApplication.willResignActiveNotification, .bearyUserDidChange,
+                       .bearyLocalDataDidClear, BearyAPI.authEpochDidChange,
+                       BearyLocalClearDurableState.didBeginNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(cancelVoiceMorphForSafety), name: notice, object: nil)
+        }
 
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.font = BearyDynamicType.secondaryFont()
@@ -1433,8 +1433,14 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         retryButton.bearyApplyUnifiedButtonRules(minimumHeight: 52)
 
         spinner.translatesAutoresizingMaskIntoConstraints = false
-        spinner.color = BearyColors.ink
+        spinner.color = BearyColors.onBrand
         spinner.hidesWhenStopped = true
+        spinner.isUserInteractionEnabled = false
+        doneButton.addSubview(spinner)
+        NSLayoutConstraint.activate([
+            spinner.centerXAnchor.constraint(equalTo: doneButton.centerXAnchor),
+            spinner.centerYAnchor.constraint(equalTo: doneButton.centerYAnchor),
+        ])
 
         contentStack.translatesAutoresizingMaskIntoConstraints = false
         contentStack.axis = .vertical
@@ -1446,7 +1452,6 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         contentStack.addArrangedSubview(curveView)
         contentStack.addArrangedSubview(recordedStack)
         contentStack.addArrangedSubview(errorLabel)
-        contentStack.addArrangedSubview(spinner)
         contentStack.addArrangedSubview(startButton)
         contentStack.addArrangedSubview(recordingButtonsRow)
         contentStack.addArrangedSubview(retryButton)
@@ -1458,7 +1463,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         stackSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
         stackSpacer.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         contentStack.addArrangedSubview(stackSpacer)
-        for lastInState in [spinner, startButton, recordingButtonsRow, recordedStack, retryButton] {
+        for lastInState in [startButton, recordingButtonsRow, recordedStack, retryButton] {
             contentStack.setCustomSpacing(0, after: lastInState)
         }
         view.addSubview(contentStack)
@@ -1511,6 +1516,13 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             // 裁空同族），瞬态尺寸异常时钮也不消失。
             button.layer.cornerRadius = min(button.bounds.height, button.bounds.width) / 2
         }
+        if let destination = morphDestination, let player = morphPlayer {
+            let current = player.waveformPlotFrame(in: view)
+            if abs(current.minX - destination.minX) > 1 || abs(current.minY - destination.minY) > 1
+                || abs(current.width - destination.width) > 1 || abs(current.height - destination.height) > 1 {
+                cancelVoiceMorph()
+            }
+        }
         updatePreferredContentSize()
     }
 
@@ -1559,6 +1571,28 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         state = newState
         // processing 短暂锁关闭，防停表回调还没到就被滑掉丢录音。
         isModalInPresentation = newState == .processing
+        if newState == .processing {
+            // Stop does not first flatten the hand-drawn curve or reflow the
+            // recording buttons. The final layout follows the actual callback.
+            frozenRecording = FrozenRecording(points: curveView.freezeForRecordedMorph(),
+                frame: curveView.convert(curveView.bounds, to: view),
+                owner: BearyDraftStore.currentAccountId, auth: SessionManager.shared.currentAuthEpoch,
+                session: SessionManager.shared.currentSessionGeneration,
+                clear: BearyCloudKitCheckpointStore.currentClearEpoch)
+            cancelButton.isEnabled = false
+            doneButton.isEnabled = false
+            doneButton.imageView?.alpha = 0
+            spinner.startAnimating()
+            updateDotPulse()
+            return
+        }
+        cancelButton.isEnabled = true
+        doneButton.isEnabled = true
+        doneButton.imageView?.alpha = 1
+        spinner.stopAnimating()
+        cancelVoiceMorph()
+        // Avoid a second collapse animation fighting the geometric morph.
+        curveHeightConstraint?.constant = newState == .recorded ? 0 : 72
         switch newState {
         case .idle:
             curveView.setIdle()
@@ -1572,10 +1606,9 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
                                      argument: NSLocalizedString("composer.voice.recording_in_progress", comment: ""))
             }
         case .processing:
-            curveView.setIdle()
-            spinner.startAnimating()
+            break
         case .recorded:
-            curveView.setIdle()
+            curveView.discardFrozenCurve()
             titleLabel.text = NSLocalizedString("composer.voice.recorded", comment: "")
             UIAccessibility.post(notification: .announcement,
                                  argument: NSLocalizedString("composer.voice.recorded", comment: ""))
@@ -1588,10 +1621,9 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
             (statusRow, newState == .recording),
             (titleLabel, newState == .idle || newState == .recorded),
             (elapsedLabel, newState == .recording || newState == .processing),
-            (curveView, true),
+            (curveView, newState != .recorded),
             (recordedStack, newState == .recorded),
             (errorLabel, newState == .error),
-            (spinner, newState == .processing),
             (startButton, newState == .idle),
             (recordingButtonsRow, newState == .recording),
             (retryButton, newState == .error),
@@ -1634,35 +1666,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
                 self.updatePreferredContentSize()
             })
         } else {
+            for (view, _) in visibility { view.transform = .identity }
             apply()
-        }
-        // 录好了：同一条线收平塌进播放卡（高度塌到 0＋淡出），
-        // 卡里的静置曲线接棒；其余状态线高恢复 72。
-        if newState == .recorded {
-            if animated, !UIAccessibility.isReduceMotionEnabled, view.window != nil {
-                curveView.isHidden = false
-                curveView.alpha = 1
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.beginFromCurrentState, .curveEaseOut], animations: {
-                    self.curveHeightConstraint?.constant = 0
-                    self.curveView.alpha = 0
-                    self.view.layoutIfNeeded()
-                }, completion: { _ in
-                    if self.state == .recorded {
-                        self.curveView.isHidden = true
-                        // 曲线塌完＋播放卡装好后再量一次高，detent
-                        // 不停在过渡值（录好了塌陷自锁的一源）。
-                        self.updatePreferredContentSize()
-                    }
-                })
-            } else {
-                curveHeightConstraint?.constant = 0
-                curveView.isHidden = true
-            }
-        } else {
-            curveHeightConstraint?.constant = 72
-            curveView.isHidden = false
-            curveView.alpha = 1
         }
         updateDotPulse()
         // 显隐动画的 apply() 里 layout 已按旧曲线高量过一遍并
@@ -1685,8 +1690,8 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     }
 
     /// 录好了：播放卡（编辑器将要装进录音行的同一个视图）塞进
-    /// 弹窗，曲线收平由播放卡里的静置曲线接棒——同一条线压缩
-    /// 落进卡里，关闭时整卡飞进编辑器。
+    /// 弹窗，真实 PCM 到齐后由最后一帧手绘曲线分段形变；
+    /// 关闭时仍按原逻辑整卡飞进编辑器。
     func showRecorded(playerView: BearyVoicePlayerView, duration: Int) {
         for subview in playerCardContainer.subviews {
             subview.removeFromSuperview()
@@ -1702,7 +1707,61 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
         let title = String(format: NSLocalizedString("transcript.convert_format", comment: ""), minutes)
         transcribeButton.setTitle(title, for: .normal)
         transcribeButton.accessibilityLabel = title
-        applyState(.recorded)
+        let frozen = state == .processing ? frozenRecording : nil
+        applyState(.recorded, animated: false)
+        view.layoutIfNeeded()
+        // No effect can hold a save, disable the recorded controls or
+        // fabricate bars. Only a successful manual recording can morph.
+        guard let frozen, frozen.isCurrent(), !frozen.points.isEmpty, !frozen.frame.isEmpty,
+              view.window != nil, playerView.canPresentWaveform(),
+              !UIAccessibility.isReduceMotionEnabled else { return }
+        let overlay = BearyVoiceMorphOverlay(frame: view.bounds)
+        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        overlay.hold(points: frozen.points, source: frozen.frame)
+        view.addSubview(overlay)
+        self.voiceMorph = overlay
+        self.morphPlayer = playerView
+        overlay.onFinished = { [weak self] in self?.cancelVoiceMorph() }
+        playerView.prepareRecordingMorph(onCancel: { [weak self] in self?.cancelVoiceMorph() },
+            onPeaks: { [weak self, weak playerView] peaks in
+                guard let self, let playerView, self.state == .recorded,
+                      frozen.isCurrent(), playerView.canPresentWaveform(),
+                      self.voiceMorph === overlay else { return }
+                let destination = playerView.waveformPlotFrame(in: self.view)
+                guard overlay.begin(peaks: peaks, destination: destination) else { return }
+                self.morphDestination = destination
+                self.morphTimeout?.cancel()
+                self.morphTimeout = nil
+            })
+        // Slow/unreadable PCM must not leave the old recording line on top.
+        // The actual player remains immediately interactive underneath it.
+        guard voiceMorph === overlay else { return }
+        if morphDestination == nil {
+            let timeout = DispatchWorkItem { [weak self, weak overlay] in
+                guard let self, self.voiceMorph === overlay,
+                      self.morphDestination == nil else { return }
+                self.cancelVoiceMorph()
+            }
+            morphTimeout = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + BearyMotion.normal, execute: timeout)
+        }
+    }
+
+    private func cancelVoiceMorph() {
+        frozenRecording = nil
+        morphTimeout?.cancel()
+        morphTimeout = nil
+        voiceMorph?.cancel()
+        voiceMorph = nil
+        morphDestination = nil
+        let player = morphPlayer
+        morphPlayer = nil
+        player?.endRecordingMorph()
+    }
+
+    @objc private func cancelVoiceMorphForSafety() {
+        cancelVoiceMorph()
+        if state == .processing || state == .recorded { curveView.discardFrozenCurve() }
     }
 
     /// 失败／太短：线拉平，原因摆明，重试或下滑关闭。
@@ -1734,6 +1793,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
     }
 
     @objc private func reduceMotionChangedForDotPulse() {
+        if UIAccessibility.isReduceMotionEnabled { cancelVoiceMorph() }
         updateDotPulse()
     }
 
@@ -1803,6 +1863,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        cancelVoiceMorph()
         guard isBeingDismissed else { return }
         if state == .recording {
             // 录音中下滑关闭＝取消，不留半截录音。
@@ -1815,7 +1876,7 @@ final class BearyVoiceRecordSheetViewController: UIViewController, BearySystemSh
 
 /// 语音播放行（编辑器附件行与详情页共用，Audio Player 结构，见文件头注释；
 /// Li 2026-12-08 定按干净预览做，2026-12-14 补动态图标与波形进度）：
-/// 轻底圆形播放钮（播放/暂停动态形变切换）＋静置曲线（已播段变橙）
+/// 轻底圆形播放钮（原播放／暂停切换）＋真实采样波形（已播段墨色）
 /// ＋左右时长（当前在左、总时长在右，均 00:12）；播本地文件
 /// （AVAudioPlayer）。播放态（播／停、进度、时长）集中在本行内部
 /// 管理，编辑器与详情页共用同一组件、不各自管态。
@@ -1826,7 +1887,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     // 与 999 圆角背景在真机都不渲染，2026-12-13/14 两次实证）。
     private let playButton = UIButton(type: .custom)
     private let playBadge = BearyVoiceIconBadgeView(fillColor: BearyColors.hov, iconTint: BearyColors.ink, iconName: "icon_play")
-    private let curveView = BearyVoiceCurveView()
+    private let track = BearyVoiceSeekTrack(frame: .zero)
     private let currentLabel = UILabel()
     private let durationLabel = UILabel()
     private var player: AVAudioPlayer?
@@ -1877,19 +1938,32 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                 && BearyDraftImageStore.VideoFileFingerprint.read(url) == identity
         }
 
-        /// Only on a user's actual playback action, off-main. The current
+        /// All worker authority reads use synchronized existing generations.
+        /// Main additionally checks actual draft bucket, guest credential,
+        /// original caller access and UIWindow/scroll ancestry.
+        func workerAuthorityCurrent() -> Bool {
+            let manager = SessionManager.shared
+            return (manager.currentUser?.id ?? SessionManager.localAccountId) == owner
+                && manager.currentAuthEpoch == auth
+                && manager.currentSessionGeneration == session
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: owner) == purge
+        }
+
+        /// Only on a user's actual playback or seek action, off-main. The current
         /// unique primary must still own these bytes and the original
         /// privacy context. A missing/corrupt/trashed record grants nothing.
-        func proveSaved() -> SavedPlaybackProof? {
-            guard let expected = savedEntry, let id = expected.id, !id.isEmpty,
+        func proveSaved(cancelled: () -> Bool = { false },
+                        verifyHash: ((URL) -> String?)? = nil) -> SavedPlaybackProof? {
+            guard !cancelled(), let expected = savedEntry, let id = expected.id, !id.isEmpty,
                   let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
             let proof = SavedPlaybackProof(publication: publication,
                 trash: BearyTrashSyncStore.currentWriteSequence(),
                 tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
             guard proof.current(), let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: owner),
-                  let trashed = BearyTrashSyncStore.strictPeopleTrashIds(accountId: owner,
+                  !cancelled(), let trashed = BearyTrashSyncStore.strictPeopleTrashIds(accountId: owner,
                     expectedSequence: proof.trash, expectedPublication: publication),
-                  !blocked.contains(id), !trashed.contains(id),
+                  !blocked.contains(id), !trashed.contains(id), !cancelled(),
                   let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: owner, matching: [id]),
                   rows.count == 1, let actual = rows.first,
                   actual.isMine != false, !actual.isPlaceholder,
@@ -1903,15 +1977,39 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                   actual.isFaceLocked == expected.isFaceLocked,
                   actual.faceLockedAt == expected.faceLockedAt,
                   BearyDraftImageStore.VideoFileFingerprint.read(url) == identity else { return nil }
+            guard !cancelled() else { return nil }
             if let hash = actual.voiceKey, BearyCloudKitSync.isContentHash(hash) {
-                guard BearyDiaryAttachmentStore.fileHash(at: url) == hash else { return nil }
+                if let verifyHash {
+                    guard verifyHash(url) == hash else { return nil }
+                } else {
+                    guard BearyDiaryAttachmentStore.fileHash(at: url) == hash else { return nil }
+                }
             }
-            guard proof.current(), BearyDraftImageStore.VideoFileFingerprint.read(url) == identity else { return nil }
+            guard !cancelled(), proof.current(), BearyDraftImageStore.VideoFileFingerprint.read(url) == identity else { return nil }
             return proof
         }
     }
     private var playbackSource: PlaybackSource?
     private var activeSavedProof: SavedPlaybackProof?
+    private var waveformProof: SavedPlaybackProof?
+    private var waveformTask: BlockOperation?
+    private var waveformAttempted = false
+    private var waveformVisibilityTimer: Timer?
+    private var waveformSuspended = false
+    private var waveformGeneration = 0
+    private var waveformObservers: [NSObjectProtocol] = []
+    private var attachmentGeneration = 0
+    private var durationVerified = false
+    private var pendingSeekFraction: CGFloat?
+    private var morphCancel: (() -> Void)?
+    private var morphPeaks: (([CGFloat]) -> Void)?
+    private static let waveformQueue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "beary.voice.display-samples"
+        queue.maxConcurrentOperationCount = 2
+        queue.qualityOfService = .utility
+        return queue
+    }()
     private var bindingGeneration = 0
     private var pendingPlayback: Int?
     private var playbackOperation = 0
@@ -1965,15 +2063,17 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         timeStack.axis = .horizontal
         timeStack.alignment = .center
         timeStack.spacing = BearySpace.xs
-        curveView.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        curveView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let middleStack = UIStackView(arrangedSubviews: [curveView, timeStack])
-        middleStack.translatesAutoresizingMaskIntoConstraints = false
-        middleStack.axis = .vertical
-        middleStack.spacing = BearySpace.xs
-        middleStack.alignment = .fill
+        // The same existing plot and times now form one full-height seek
+        // hit region, with a separate real 44-point play/pause button.
+        track.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        track.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        timeStack.isUserInteractionEnabled = false
+        timeStack.accessibilityElementsHidden = true
+        track.addSubview(timeStack)
+        track.addTarget(self, action: #selector(seekChanged), for: .valueChanged)
+        track.shouldSeek = { [weak self] in self?.canSeek() == true }
         addSubview(playButton)
-        addSubview(middleStack)
+        addSubview(track)
         NSLayoutConstraint.activate([
             playButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: BearySpace.md),
             playButton.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -1983,18 +2083,22 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             playBadge.trailingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: -4),
             playBadge.topAnchor.constraint(equalTo: playButton.topAnchor, constant: 4),
             playBadge.bottomAnchor.constraint(equalTo: playButton.bottomAnchor, constant: -4),
-            curveView.heightAnchor.constraint(equalToConstant: 24),
-            middleStack.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: BearySpace.md),
-            middleStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
-            middleStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            // 第 29 项：播放条同口径最小 56，时间行大字号时随字长高。
-            middleStack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
-            middleStack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
+            timeStack.topAnchor.constraint(equalTo: track.topAnchor, constant: track.plotHeight + BearySpace.xs),
+            timeStack.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+            timeStack.trailingAnchor.constraint(equalTo: track.trailingAnchor),
+            timeStack.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+            track.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            track.leadingAnchor.constraint(equalTo: playButton.trailingAnchor, constant: BearySpace.md),
+            track.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -BearySpace.md),
+            track.centerYAnchor.constraint(equalTo: centerYAnchor),
+            // 播放条同口径最小 56，时间行大字号时随字长高。
+            track.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.tightGap),
+            track.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.tightGap),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 56),
         ])
-        isAccessibilityElement = true
-        accessibilityTraits = .button
-        accessibilityLabel = NSLocalizedString("composer.voice.play", comment: "")
+        isAccessibilityElement = false
+        playButton.isAccessibilityElement = true
+        accessibilityElements = [playButton, track]
         // 默认隐藏：调用方 configure 时才显现；无录音时不占位。
         isHidden = true
     }
@@ -2021,6 +2125,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                     // A different archive write may revoke the proof but
                     // must not permanently disable an otherwise valid row.
                     if ownerOrBytesInvalid { self.playbackSource = nil }
+                    self.invalidateWaveform()
                 }
             })
         }
@@ -2036,7 +2141,276 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     }
 
     deinit {
+        waveformTask?.cancel()
+        waveformVisibilityTimer?.invalidate()
+        waveformObservers.forEach { NotificationCenter.default.removeObserver($0) }
         stopPlayback()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        attachmentGeneration &+= 1
+        let attachment = attachmentGeneration
+        if window != nil {
+            if waveformObservers.isEmpty || (window?.windowScene?.activationState == .foregroundActive
+                && UIApplication.shared.applicationState == .active) { waveformSuspended = false }
+            if waveformTask != nil || waveformProof != nil || !track.peaks.isEmpty || track.suppressPlot {
+                if !hasLiveWaveformContext() || waveformProof?.current() == false { invalidateWaveform() }
+            }
+            if let source = playbackSource, source.savedEntry == nil { ensureWaveformObservers() }
+            setNeedsLayout()
+        } else {
+            // The existing same-view editor fly moves through a detached view
+            // synchronously. No detached callback may deliver; a later attach
+            // rechecks the original proof before showing retained samples.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window == nil, self.attachmentGeneration == attachment else { return }
+                self.invalidateWaveform()
+                self.waveformObservers.forEach { NotificationCenter.default.removeObserver($0) }
+                self.waveformObservers.removeAll()
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if waveformProof?.current() == false { invalidateWaveform() }
+        requestWaveformIfNeeded()
+    }
+
+    /// UI visibility is main-thread only. Intersect the actual plot with
+    /// every clipped ancestor including scroll viewports, not just window.
+    private func isWaveformVisible() -> Bool {
+        guard let window, !window.isHidden, window.alpha > 0.01,
+              !track.plotRect.isEmpty else { return false }
+        var visible = track.convert(track.plotRect, to: window).intersection(window.bounds)
+        var ancestor: UIView? = track
+        while let view = ancestor {
+            guard !view.isHidden, view.alpha > 0.01 else { return false }
+            if view.clipsToBounds || view is UIScrollView {
+                visible = visible.intersection(view.convert(view.bounds, to: window))
+            }
+            guard !visible.isNull, !visible.isEmpty else { return false }
+            if view === window { return true }
+            ancestor = view.superview
+        }
+        return false
+    }
+
+    private func hasLiveWaveformContext(verifyGuestCredential: Bool = true) -> Bool {
+        guard !waveformSuspended, UIApplication.shared.applicationState == .active,
+              window?.windowScene?.activationState == .foregroundActive,
+              isWaveformVisible(), let source = playbackSource else { return false }
+        return source.current(verifyGuestCredential: verifyGuestCredential) && mayAccessSource?() != false
+    }
+
+    private func monitorWaveformVisibility() {
+        waveformVisibilityTimer?.invalidate()
+        // Only during actual sampling. Common modes cover scroll tracking
+        // when the row still has a window despite leaving its viewport.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            if !self.hasLiveWaveformContext(verifyGuestCredential: false)
+                || self.waveformProof?.current() == false {
+                self.invalidateWaveform()
+            }
+        }
+        waveformVisibilityTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    private func stopWaveformVisibilityMonitor() {
+        waveformVisibilityTimer?.invalidate()
+        waveformVisibilityTimer = nil
+    }
+
+    func canPresentWaveform() -> Bool {
+        hasLiveWaveformContext()
+            && (playbackSource?.savedEntry == nil || waveformProof?.current() == true)
+    }
+
+    private func ensureWaveformObservers() {
+        guard window != nil, waveformObservers.isEmpty else { return }
+        let center = NotificationCenter.default
+        for name in [Notification.Name.bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification,
+                     .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification,
+                     UIApplication.willResignActiveNotification] {
+            waveformObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                if name == UIApplication.willResignActiveNotification { self.waveformSuspended = true }
+                self.invalidateWaveform()
+                if !self.waveformSuspended { self.setNeedsLayout() }
+            })
+        }
+        waveformObservers.append(center.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, UIAccessibility.isReduceMotionEnabled else { return }
+            self.track.layer.removeAnimation(forKey: "beary.voice.waveform.fade")
+            self.cancelRecordingMorph()
+        })
+        waveformObservers.append(center.addObserver(forName: UIScene.willDeactivateNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let scene = note.object as? UIScene,
+                  scene === self.window?.windowScene else { return }
+            self.waveformSuspended = true
+            self.invalidateWaveform()
+        })
+        waveformObservers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.waveformSuspended = self.window?.windowScene?.activationState != .foregroundActive
+            self.setNeedsLayout()
+        })
+        waveformObservers.append(center.addObserver(forName: UIScene.didActivateNotification, object: nil, queue: .main) { [weak self] note in
+            guard let self, let scene = note.object as? UIScene,
+                  scene === self.window?.windowScene else { return }
+            self.waveformSuspended = UIApplication.shared.applicationState != .active
+            self.setNeedsLayout()
+        })
+    }
+
+    private func invalidateWaveform() {
+        waveformGeneration &+= 1
+        waveformTask?.cancel()
+        waveformTask = nil
+        stopWaveformVisibilityMonitor()
+        // Revoked/failed work may retry on explicit intent but not layout.
+        waveformAttempted = true
+        resetPendingSeekDisplay()
+        waveformProof = nil
+        let hadPlot = !track.peaks.isEmpty || track.suppressPlot
+        track.layer.removeAnimation(forKey: "beary.voice.waveform.fade")
+        if !track.peaks.isEmpty { track.peaks = [] }
+        cancelRecordingMorph()
+        if hadPlot { track.layer.displayIfNeeded() }
+    }
+
+    private func resetPendingSeekDisplay() {
+        guard pendingSeekFraction != nil else { return }
+        pendingSeekFraction = nil
+        let validPlayer = playbackSource?.current() == true
+            && mayAccessSource?() != false
+            && (playbackSource?.savedEntry == nil || activeSavedProof?.current() == true
+                || waveformProof?.current() == true)
+        updateProgress(seconds: validPlayer ? (player?.currentTime ?? 0) : 0)
+    }
+
+    private func requestWaveformIfNeeded(explicit: Bool = false) {
+        // Strict saved-entry proof currently scans every actual day file.
+        // Do not turn list appearance into repeated archive scans. An existing
+        // recording gets the real seek line until deliberate play/seek grants
+        // the same proof as actual playback. Newly recorded drafts can show
+        // samples immediately under their original document binding.
+        guard (!waveformAttempted || explicit), waveformTask == nil, track.peaks.isEmpty,
+              let source = playbackSource, source.savedEntry == nil || explicit,
+              hasLiveWaveformContext(),
+              let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        waveformAttempted = true
+        ensureWaveformObservers()
+        let generation = waveformGeneration
+        let binding = bindingGeneration
+        let operation = BlockOperation()
+        waveformTask = operation
+        monitorWaveformVisibility()
+        let confirmed = waveformProof?.current() == true ? waveformProof : nil
+        operation.addExecutionBlock { [weak self, weak operation] in
+            guard let operation else { return }
+            let authorityCurrent = {
+                !operation.isCancelled && source.workerAuthorityCurrent()
+                    && BearyLocalClearDurableState.acceptsLocalMutation(readTicket)
+            }
+            guard authorityCurrent() else {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.waveformGeneration == generation,
+                          self.bindingGeneration == binding else { return }
+                    self.invalidateWaveform()
+                }
+                return
+            }
+            // Saved rows require the exact existing strict primary and
+            // privacy/byte proof; uncommitted recordings use their original
+            // local owner/file binding. No new storage or unlock authority.
+            let proof: SavedPlaybackProof?
+            if source.savedEntry == nil {
+                proof = nil
+            } else if let confirmed, confirmed.current() {
+                proof = confirmed
+            } else {
+                proof = source.proveSaved(cancelled: {
+                    !authorityCurrent()
+                }, verifyHash: { url in
+                    BearyVoiceWaveform.hashFile(url) {
+                        authorityCurrent()
+                            && BearyDraftImageStore.VideoFileFingerprint.read(url) == source.identity
+                    }
+                })
+            }
+            let isCurrent = {
+                authorityCurrent()
+                    && (source.savedEntry == nil || proof?.current() == true)
+                    && BearyDraftImageStore.VideoFileFingerprint.read(source.url) == source.identity
+            }
+            if isCurrent() {
+                // The pending seek line can apply the moment real duration
+                // and saved ownership have been proved, even before samples.
+                DispatchQueue.main.async { [weak self, weak operation] in
+                    guard let self, let operation, !operation.isCancelled,
+                          self.waveformGeneration == generation, self.bindingGeneration == binding,
+                          BearyLocalClearDurableState.acceptsLocalMutation(readTicket),
+                          self.hasLiveWaveformContext(),
+                          source.savedEntry == nil || proof?.current() == true else { return }
+                    self.waveformProof = proof
+                    self.applyPendingSeekIfAdmitted()
+                }
+            }
+            let peaks = BearyVoiceWaveform.samplePCM(source.url, isCurrent: isCurrent)
+            DispatchQueue.main.async { [weak self, weak operation] in
+                guard let self, let operation, self.waveformGeneration == generation,
+                      self.bindingGeneration == binding else { return }
+                self.waveformTask = nil
+                self.stopWaveformVisibilityMonitor()
+                guard !operation.isCancelled, self.hasLiveWaveformContext(), isCurrent() else {
+                    self.invalidateWaveform()
+                    return
+                }
+                self.waveformProof = proof
+                if !peaks.isEmpty, self.track.peaks.isEmpty, self.morphPeaks == nil {
+                    let fade = CATransition()
+                    fade.type = .fade
+                    // Reduce Motion: the approved short crossfade stays below 0.15s;
+                    // ordinary delivery keeps micro, and a recording morph owns its own transition.
+                    fade.duration = BearyMotion.animated(true) ? BearyMotion.micro : BearyMotion.fast
+                    self.track.layer.add(fade, forKey: "beary.voice.waveform.fade")
+                }
+                self.track.peaks = peaks
+                if !peaks.isEmpty { self.morphPeaks?(peaks) }
+                self.applyPendingSeekIfAdmitted()
+            }
+        }
+        Self.waveformQueue.addOperation(operation)
+    }
+
+    func waveformPlotFrame(in host: UIView) -> CGRect {
+        track.convert(track.plotRect, to: host)
+    }
+
+    func prepareRecordingMorph(onCancel: @escaping () -> Void, onPeaks: @escaping ([CGFloat]) -> Void) {
+        guard canPresentWaveform() else { onCancel(); return }
+        morphCancel = onCancel
+        morphPeaks = onPeaks
+        track.suppressPlot = true
+        if !track.peaks.isEmpty { onPeaks(track.peaks) }
+        else { requestWaveformIfNeeded() }
+    }
+
+    func endRecordingMorph() {
+        morphCancel = nil
+        morphPeaks = nil
+        track.suppressPlot = false
+    }
+
+    private func cancelRecordingMorph() {
+        let callback = morphCancel
+        endRecordingMorph()
+        callback?()
     }
 
     /// 配本地录音文件＋录音名：成功返回 true 并显示；文件坏了返回 false
@@ -2064,9 +2438,15 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         duration = hint ?? 0
         durationLabel.text = hint.map { BearyVoiceStore.formattedRecordingTime($0) } ?? "--:--"
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
-        curveView.configurePlayback(duration: duration)
+        durationVerified = false
+        track.setProgress(0)
+        track.setTimeValue(currentLabel.text ?? "", duration: durationLabel.text ?? "")
         setPlaying(false, animated: false)
         isHidden = false
+        waveformSuspended = false
+        waveformAttempted = false
+        if source.savedEntry == nil { ensureWaveformObservers() }
+        requestWaveformIfNeeded()
         let generation = bindingGeneration
         if let cached = BearyVoiceStore.cachedPlaybackDuration(of: fileURL, identity: identity) {
             applyDuration(cached)
@@ -2088,18 +2468,21 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     /// Playback display only. Header estimates must not initialize a
     /// transcript or alter its existing fingerprint/quota/recognition state.
     private func applyDuration(_ seconds: TimeInterval) {
-        let previousDuration = duration
         duration = seconds
+        durationVerified = true
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
-        if previousDuration != seconds { curveView.configurePlayback(duration: seconds) }
+        updateProgress(seconds: player?.currentTime ?? 0)
+        applyPendingSeekIfAdmitted()
     }
 
     /// 停播并回到开头（复用／离页时调；已弹出的播放不受影响，
     /// 本视图只播本地文件，不弹系统播放器）。
     func stopPlayback() {
         pendingPlayback = nil
+        pendingSeekFraction = nil
         activeSavedProof = nil
         stopObservingPlaybackScope()
+        cancelRecordingMorph()
         progressTimer?.invalidate()
         progressTimer = nil
         let wasPlaying = isPlaying
@@ -2108,8 +2491,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         if isPlaying {
             setPlaying(false, animated: false)
         }
-        curveView.setPlayedFraction(0)
-        currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
+        updateProgress(seconds: 0)
         // 播放中被停（离页／复用）：会话类别还原 .ambient，不留
         // .playback 让后续音效不跟静音键；没在播不碰会话。
         if wasPlaying { BearySoundPlayer.restoreAmbientSession() }
@@ -2119,11 +2501,15 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     func clear() {
         stopPlayback()
         bindingGeneration &+= 1
+        invalidateWaveform()
+        waveformObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        waveformObservers.removeAll()
         player?.delegate = nil
         player = nil
         playbackSource = nil
         mayAccessSource = nil
         duration = 0
+        durationVerified = false
         isHidden = true
     }
 
@@ -2136,9 +2522,11 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     }
 
     private func attemptPlayback() -> Bool {
+        cancelRecordingMorph()
         guard let source = playbackSource, shouldPlay?() != false else { return false }
         guard source.current(), mayAccessSource?() != false else {
             stopPlayback()
+            invalidateWaveform()
             return false
         }
         if isPlaying, let player {
@@ -2218,6 +2606,10 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         if selectedPlayer.currentTime >= duration {
             selectedPlayer.currentTime = 0
         }
+        if let requested = pendingSeekFraction {
+            selectedPlayer.currentTime = requested >= 1 ? 0 : Double(requested) * selectedPlayer.duration
+            pendingSeekFraction = nil
+        }
         guard source.current(), proof?.current() != false, mayAccessSource?() != false,
               (!needsPreparation || selectedPlayer.prepareToPlay()),
               source.current(), proof?.current() != false, mayAccessSource?() != false,
@@ -2231,23 +2623,59 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
             return false
         }
         activeSavedProof = proof
+        if let proof { waveformProof = proof }
         setPlaying(true, animated: true)
+        updateProgress(seconds: selectedPlayer.currentTime)
+        requestWaveformIfNeeded(explicit: true)
         observePlaybackScope()
         progressTimer?.invalidate()
         progressTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
             guard let self = self, let player = self.player, self.isPlaying else { return }
             // Avoid per-frame disk checks. Account/clear and reuse stop the
             // active player synchronously, checked below through observers.
-            self.currentLabel.text = BearyVoiceStore.formattedRecordingTime(player.currentTime)
-            if self.duration > 0 {
-                self.curveView.setPlayedFraction(Float(player.currentTime / self.duration))
-            }
+            self.updateProgress(seconds: player.currentTime)
         }
         return true
     }
 
     private func showPlaybackFailure() {
         BearyToast.show(in: window ?? self, message: NSLocalizedString("composer.voice.play_failed", comment: ""))
+    }
+
+    private func canSeek() -> Bool {
+        shouldPlay?() != false && hasLiveWaveformContext()
+    }
+
+    @objc private func seekChanged() {
+        cancelRecordingMorph()
+        guard canSeek() else { return }
+        pendingSeekFraction = track.requestedFraction
+        applyPendingSeekIfAdmitted()
+        requestWaveformIfNeeded(explicit: true)
+    }
+
+    private func applyPendingSeekIfAdmitted() {
+        guard let fraction = pendingSeekFraction, durationVerified, duration > 0,
+              canSeek(), let source = playbackSource,
+              source.savedEntry == nil || waveformProof?.current() == true || activeSavedProof?.current() == true else { return }
+        let seconds = Double(fraction) * duration
+        if let player {
+            player.currentTime = seconds
+            pendingSeekFraction = nil
+            updateProgress(seconds: player.currentTime)
+        } else {
+            // Retain the selected position for actual decoder admission; no
+            // seek gesture constructs a player or starts audio.
+            updateProgress(seconds: seconds)
+        }
+    }
+
+    private func updateProgress(seconds: TimeInterval) {
+        guard seconds.isFinite else { return }
+        let time = BearyVoiceStore.formattedRecordingTime(seconds)
+        if currentLabel.text != time { currentLabel.text = time }
+        track.setProgress(duration > 0 ? CGFloat(seconds / duration) : 0)
+        track.setTimeValue(time, duration: durationLabel.text ?? "")
     }
 
     private func setPlaying(_ playing: Bool, animated: Bool) {
@@ -2267,8 +2695,7 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         progressTimer?.invalidate()
         progressTimer = nil
         player.currentTime = 0
-        curveView.setPlayedFraction(0)
-        currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
+        updateProgress(seconds: 0)
         BearySoundPlayer.restoreAmbientSession()
     }
 }
@@ -2354,6 +2781,15 @@ enum BearyVoiceRecovery {
     private static func recoverAccount(accountId: Int) {
         guard let dir = BearyVoiceStore.directory(forAccount: accountId),
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        // 普通启动时语音库通常只有已归属音频。先从同一目录快照
+        // 取出待处理引用；没有孤儿恢复入口就不读取草稿和全部历史。
+        let voiceIds: [String] = names.compactMap { name in
+            let suffix = BearyVoiceStore.recordingReferenceSuffix
+            guard name.hasSuffix(suffix) else { return nil }
+            let voiceId = String(name.dropLast(suffix.count))
+            return voiceId.isEmpty ? nil : voiceId
+        }
+        guard !voiceIds.isEmpty else { return }
         let referenced = Set(BearyDraftStore.loadAll(forAccount: accountId)
             .compactMap { $0.voice?.voiceId })
         // 已发布篇的 voiceKey 哈希集合：发布成功但 adopt 前被杀时
@@ -2361,9 +2797,7 @@ enum BearyVoiceRecovery {
         let publishedVoiceKeys = Set(
             (BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
                 .compactMap { $0.voiceKey })
-        for name in names where name.hasSuffix(BearyVoiceStore.recordingReferenceSuffix) {
-            let voiceId = String(name.dropLast(BearyVoiceStore.recordingReferenceSuffix.count))
-            guard !voiceId.isEmpty else { continue }
+        for voiceId in voiceIds {
             if referenced.contains(voiceId) {
                 BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
                 continue

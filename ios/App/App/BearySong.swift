@@ -5,24 +5,19 @@ import UIKit
 /// 这一天的歌（2026-12-23 Li 定）：发布后按 entryId 存于本地 sidecar。
 /// 新建期按草稿身份保存（BearyDraftSongStore），绝不借用全局 pending。
 enum BearySongStore {
-    private static let key = "beary.song.byEntry.v1"
-
-    private static func loadAll() -> [String: BearySong] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let dict = try? JSONDecoder().decode([String: BearySong].self, from: data) else { return [:] }
-        return dict
-    }
-
     static func song(entryId: String?) -> BearySong? {
-        guard let entryId, !entryId.isEmpty else { return nil }
-        return loadAll()[entryId]
+        BearyPublishedSongStore.read(entryID: entryId)?.song
     }
 
-    static func set(_ song: BearySong?, entryId: String) {
-        var dict = loadAll()
-        dict[entryId] = song
-        if let data = try? JSONEncoder().encode(dict) {
-            UserDefaults.standard.set(data, forKey: key)
+    /// Existing success callback semantics, with only the original explicit
+    /// local-clear admission. A late callback after actual clear cannot
+    /// recreate a song; no new owner/route/primary gate is added here.
+    static func set(_ song: BearySong?, entryId: String,
+                    clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
+        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            BearyPublishedSongStore.setPublished(song, entryID: entryId, isCurrent: {
+                BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+            })
         }
     }
 
@@ -197,6 +192,138 @@ extension UIImageView {
 }
 
 
+/// 编辑器已选歌曲单独一行（Li 2026-12-24 定版）。整行仍是原换歌/
+/// 删除入口；封面不决定行高，不替代原播放器，也不自行播放。
+final class BearyComposerSongSelectionControl: UIControl {
+    private let artworkView = UIImageView()
+    private let titleLabel = UILabel()
+    private let artistLabel = UILabel()
+    private var representedSong: BearySong?
+    private var representedGeneration: Int?
+    private var artworkRequestID = UUID()
+    private var artworkTask: URLSessionDataTask?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isHidden = true
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        artworkView.contentMode = .scaleAspectFit
+        artworkView.clipsToBounds = true
+        artworkView.layer.cornerRadius = BearyCorners.small
+        artworkView.backgroundColor = BearyColors.surface2
+        artworkView.tintColor = BearyColors.gray
+        artworkView.translatesAutoresizingMaskIntoConstraints = false
+        artworkView.isUserInteractionEnabled = false
+        titleLabel.font = BearyDynamicType.secondaryFont()
+        titleLabel.textColor = BearyColors.ink
+        artistLabel.font = BearyDynamicType.captionFont()
+        artistLabel.textColor = BearyColors.gray
+        for label in [titleLabel, artistLabel] {
+            label.adjustsFontForContentSizeCategory = true
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            // Artist can be hidden independently; do not fight the stack's
+            // required zero-height hiding constraint.
+            label.setContentCompressionResistancePriority(.defaultHigh, for: .vertical)
+        }
+        let labels = UIStackView(arrangedSubviews: [titleLabel, artistLabel])
+        labels.axis = .vertical
+        labels.spacing = BearySpace.xs
+        labels.translatesAutoresizingMaskIntoConstraints = false
+        labels.isUserInteractionEnabled = false
+        addSubview(artworkView)
+        addSubview(labels)
+        let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize)
+        let top = labels.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: BearySpace.xs)
+        let bottom = labels.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -BearySpace.xs)
+        // UIStackView hides the arranged control with a required zero-height
+        // constraint; its internal fitting margins yield only while hidden.
+        for constraint in [minHeight, top, bottom] {
+            constraint.priority = UILayoutPriority(999)
+        }
+        NSLayoutConstraint.activate([
+            minHeight, top, bottom,
+            artworkView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            artworkView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            artworkView.widthAnchor.constraint(equalToConstant: BearySpace.xxxl),
+            artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor),
+            labels.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: BearySpace.sm),
+            labels.trailingAnchor.constraint(equalTo: trailingAnchor),
+            labels.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        updateTextLayout()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    deinit { artworkTask?.cancel() }
+
+    private func updateTextLayout() {
+        let isAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        for label in [titleLabel, artistLabel] {
+            label.numberOfLines = isAX ? 0 : 1
+            label.lineBreakMode = isAX ? .byCharWrapping : .byTruncatingTail
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        updateTextLayout()
+    }
+
+    func fittingHeight(forWidth width: CGFloat) -> CGFloat {
+        guard !isHidden else { return 0 }
+        guard width > BearySpace.xxxl + BearySpace.sm else { return BearyHit44.minSize }
+        return max(BearyHit44.minSize, systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel).height)
+    }
+
+    func bind(song: BearySong?, generation: Int, isCurrent: @escaping (BearySong, Int) -> Bool) {
+        updateTextLayout()
+        guard representedSong != song || representedGeneration != generation else { return }
+        artworkTask?.cancel()
+        artworkTask = nil
+        artworkRequestID = UUID()
+        representedSong = song
+        representedGeneration = generation
+        guard let song else {
+            isHidden = true
+            titleLabel.text = nil
+            artistLabel.text = nil
+            artistLabel.isHidden = true
+            artworkView.image = nil
+            accessibilityLabel = nil
+            return
+        }
+        // Bind complete text before revealing the row (including VoiceOver).
+        titleLabel.text = song.title
+        artistLabel.text = song.artist
+        artistLabel.isHidden = song.artist.nonBlank == nil
+        accessibilityLabel = song.artist.nonBlank == nil ? song.title
+            : String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
+        artworkView.contentMode = .scaleAspectFit
+        artworkView.image = BearyIconImages.image(named: "icon_music", pointSize: 24)
+        isHidden = false
+        let requestID = artworkRequestID
+        if let raw = song.artworkURL, let url = URL(string: raw) {
+            // Same existing artwork route; no requests on metadata-only redraw.
+            artworkTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in // local-first: allow song search/artwork
+                guard let data, let img = UIImage(data: data) else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.artworkRequestID == requestID,
+                          self.representedSong == song, self.representedGeneration == generation,
+                          isCurrent(song, generation) else { return }
+                    self.artworkView.contentMode = .scaleAspectFill
+                    self.artworkView.image = img.withRenderingMode(.alwaysOriginal)
+                }
+            }
+            artworkTask?.resume()
+        }
+    }
+}
+
+
 /// 选歌行：封面（右下播放标，点封面播）＋歌名＋歌手，点行选歌。
 final class BearySongCell: UITableViewCell {
     let artworkView = UIImageView()
@@ -255,7 +382,7 @@ final class BearySongCell: UITableViewCell {
 }
 
 /// 选歌页：搜歌列表（封面＋歌名＋播放钮，点播、点行选歌）＋
-/// ShazamKit 听周围的歌。选中回编辑器挂 meta 行。
+/// ShazamKit 听周围的歌。选中回编辑器的独立歌曲行。
 final class BearySongPickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, SHSessionDelegate, BearySystemSheetSizing {
     var onPick: ((BearySong) -> Void)?
     private var songs: [BearySong] = []
@@ -265,6 +392,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     private let dividerView = UIView()
     private var heightRatio: CGFloat = 0.6
     private let listenButton = UIButton(type: .system)
+    private let searchRow = UIStackView()
+    private var listenWidthLimit: NSLayoutConstraint?
     private var searchTask: Task<Void, Never>?
     private let statusLabel = UILabel()
     private let emptyView = BearyStateView()
@@ -280,6 +409,9 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         searchField.placeholder = NSLocalizedString("song.search_placeholder", comment: "")
         searchField.font = BearyDynamicType.secondaryFont()
+        searchField.adjustsFontForContentSizeCategory = true
+        searchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        searchField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         searchField.textColor = BearyColors.ink
         searchField.tintColor = BearyColors.ink
         searchField.backgroundColor = BearyColors.surface2
@@ -299,6 +431,9 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         listenButton.tintColor = BearyColors.ink
         listenButton.setTitleColor(BearyColors.ink, for: .normal)
         listenButton.titleLabel?.font = BearyDynamicType.secondaryFont()
+        listenButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        listenButton.setContentHuggingPriority(.required, for: .horizontal)
+        listenButton.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         listenButton.contentHorizontalAlignment = .leading
         listenButton.configuration = nil
         listenButton.addTarget(self, action: #selector(listen), for: .touchUpInside)
@@ -318,8 +453,15 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
                             subtitle: nil, iconName: "icon_music", actionTitle: nil)
         emptyView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
-        view.addSubview(searchField)
-        view.addSubview(listenButton)
+        searchRow.axis = .horizontal
+        searchRow.alignment = .fill
+        searchRow.spacing = BearySpace.sm
+        searchRow.translatesAutoresizingMaskIntoConstraints = false
+        searchRow.addArrangedSubview(searchField)
+        searchRow.addArrangedSubview(listenButton)
+        let limit = listenButton.widthAnchor.constraint(lessThanOrEqualTo: searchRow.widthAnchor, multiplier: 0.48)
+        listenWidthLimit = limit
+        view.addSubview(searchRow)
         view.addSubview(dividerView)
         view.addSubview(statusLabel)
         view.addSubview(tableView)
@@ -327,15 +469,14 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         NSLayoutConstraint.activate([
             titleLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: BearySpace.sm),
             titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            searchField.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
-            searchField.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            searchField.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            searchField.heightAnchor.constraint(equalToConstant: 44),
-            listenButton.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: BearySpace.xs),
-            listenButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            listenButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            listenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            dividerView.topAnchor.constraint(equalTo: listenButton.bottomAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
+            searchRow.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: BearySpace.sm),
+            searchRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            searchRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            searchField.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            listenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            listenButton.widthAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            dividerView.topAnchor.constraint(equalTo: searchRow.bottomAnchor, constant: BearySpace.xs),
             dividerView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
             dividerView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
             dividerView.heightAnchor.constraint(equalToConstant: 1),
@@ -351,7 +492,25 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
             emptyView.leadingAnchor.constraint(greaterThanOrEqualTo: view.leadingAnchor, constant: BearySpace.lg),
             emptyView.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
         ])
+        updateSearchRowLayout()
         showRecent()
+    }
+
+    /// 普通字号搜索与识曲同行；辅助字号回退为两行，保持全文与44热区。
+    private func updateSearchRowLayout() {
+        let isAX = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        listenWidthLimit?.isActive = false
+        searchRow.axis = isAX ? .vertical : .horizontal
+        listenButton.titleLabel?.numberOfLines = isAX ? 0 : 1
+        listenButton.titleLabel?.lineBreakMode = isAX ? .byWordWrapping : .byTruncatingTail
+        listenWidthLimit?.isActive = !isAX
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if isViewLoaded, previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            updateSearchRowLayout()
+        }
     }
 
     /// 悬浮中高六成；开始搜索展开八成八（v4）。
@@ -553,29 +712,68 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 }
 
 extension BearyComposerViewController {
+    func loadOriginalEditSongIfNeeded() {
+        guard isEditMode, originalEditSong == nil, editDocumentClearIsCurrent,
+              !isEditOriginMismatch(), let entryID = editingEntry?.id,
+              let baseline = BearyPublishedSongStore.read(entryID: entryID) else { return }
+        originalEditSong = baseline
+        if editSongIntent == nil { selectedSong = baseline.song }
+    }
+
+    private func acceptsSongAction(_ scope: MetadataScope, generation: Int, entryID: String?) -> Bool {
+        metadataPickerGeneration == generation && acceptsMetadata(scope)
+            && editingEntry?.id == entryID && viewIfLoaded?.window != nil
+            && !isMovingFromParent && parent?.isBeingDismissed != true
+            && navigationController?.isBeingDismissed != true
+    }
+
     @objc func didTapSongTool() {
+        let scope = currentMetadataScope()
+        guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
+        metadataPickerGeneration &+= 1
+        let generation = metadataPickerGeneration
+        let entryID = editingEntry?.id
         let picker = BearySongPickerViewController()
-        let generation = draftDocumentIdentity.generation
         picker.onPick = { [weak self] song in
-            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+            guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
             self.setSelectedSong(song)
         }
         BearySystemSheet.present(picker, from: self)
     }
 
-    func setSelectedSong(_ song: BearySong?) {
-        selectedSong = song
-        if let entryId = editingEntry?.id {
-            BearySongStore.set(song, entryId: entryId)
-        } else {
-            editorEditVersion += 1
-            if hasEditorContent() { scheduleDraftSave() }
+    private func setSelectedSong(_ song: BearySong?) {
+        guard acceptsMetadata(currentMetadataScope()) else { return }
+        metadataPickerGeneration &+= 1
+        if isEditMode {
+            loadOriginalEditSongIfNeeded()
+            guard var baseline = originalEditSong else {
+                showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+                return
+            }
+            // Rebase only an exact previous operation, never a matching value
+            // produced by a different writer or an intervening ABA.
+            if let previous = editSongIntent,
+               let live = BearyPublishedSongStore.read(entryID: editingEntry?.id),
+               previous.isCompleted(by: live) {
+                baseline = live
+                originalEditSong = live
+            }
+            editSongIntent = song == baseline.song ? nil :
+                BearyEditSongIntent(original: baseline.song, desired: song, expectedVersion: baseline.version)
         }
+        selectedSong = song
+        editorEditVersion += 1
+        if isEditMode || hasEditorContent() { scheduleDraftSave() }
         refreshMetaRow()
+        updatePublishState()
     }
 
     @objc func didTapSongMeta() {
-        let generation = draftDocumentIdentity.generation
+        let scope = currentMetadataScope()
+        guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
+        metadataPickerGeneration &+= 1
+        let generation = metadataPickerGeneration
+        let entryID = editingEntry?.id
         // Unified bottom sheet: a bare actionSheet without a popover anchor
         // crashes on iPad regular width; BearyConfirmSheet needs no anchor.
         BearyConfirmSheet.show(
@@ -584,11 +782,11 @@ extension BearyComposerViewController {
             message: selectedSong?.artist,
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("song.change", comment: ""), style: .default, handler: { [weak self] in
-                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
                     self.didTapSongTool()
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.delete", comment: ""), style: .destructive, handler: { [weak self] in
-                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
                     self.setSelectedSong(nil)
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
@@ -596,26 +794,12 @@ extension BearyComposerViewController {
         )
     }
 
-    /// meta 行歌 pill 刷新：有歌显封面＋歌名，无歌隐藏不占位。
+    /// 独立歌曲行：不借用 meta 横滚空间；空选择不占位。
     func refreshSongMeta() {
-        guard let song = selectedSong else {
-            songMetaButton.isHidden = true
-            return
-        }
-        songMetaButton.isHidden = false
-        songMetaButton.setTitle(song.title, for: .normal)
-        songMetaButton.accessibilityLabel = String(format: NSLocalizedString("song.title_artist_format", comment: ""), song.title, song.artist)
-        songMetaButton.setImage(BearyIconImages.image(named: "icon_music", pointSize: 15), for: .normal)
-        let generation = draftDocumentIdentity.generation
-        if let raw = song.artworkURL, let url = URL(string: raw) {
-            URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in // local-first: allow song search/artwork
-                guard let data, let img = UIImage(data: data) else { return }
-                DispatchQueue.main.async {
-                    guard let self, self.draftDocumentIdentity.matches(generation),
-                          self.selectedSong == song else { return }
-                    self.songMetaButton.setImage(img.withRenderingMode(.alwaysOriginal), for: .normal)
-                }
-            }.resume()
+        guard songMetaButton.superview != nil else { return }
+        songMetaButton.bind(song: selectedSong, generation: draftDocumentIdentity.generation) { [weak self] song, generation in
+            guard let self else { return false }
+            return self.draftDocumentIdentity.matches(generation) && self.selectedSong == song
         }
     }
 }

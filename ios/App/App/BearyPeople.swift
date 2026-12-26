@@ -20,11 +20,39 @@ struct BearyPerson: Codable, Equatable {
 extension Notification.Name {
     static let bearyPeopleExposureDidChange = Notification.Name("bearyPeopleExposureDidChange")
     static let bearyPeopleGroupsDidChange = Notification.Name("bearyPeopleGroupsDidChange")
+    static let bearyPeopleNamesDidChange = Notification.Name("bearyPeopleNamesDidChange")
 }
 
 enum BearyPeopleStore {
     private static let peopleKey = "beary.people.v1"
     private static let queue = DispatchQueue(label: "beary.people.store")
+    // Runtime revision of the existing named-person payload. No new store.
+    // Snapshot decoding stays off main, and the revision never covers decode.
+    private static let peopleNameLock = NSLock()
+    private static var peopleNameRevision = 0
+
+    static var currentPeopleNameRevision: Int {
+        peopleNameLock.withLock { peopleNameRevision }
+    }
+
+    static func peopleForNamedMemory(expectedRevision: Int) -> [BearyPerson]? {
+        guard currentPeopleNameRevision == expectedRevision else { return nil }
+        let snapshot = UserDefaults.standard.data(forKey: peopleKey)
+        let decoded: [BearyPerson]?
+        if let snapshot {
+            decoded = try? JSONDecoder().decode([BearyPerson].self, from: snapshot)
+        } else {
+            decoded = []
+        }
+        guard currentPeopleNameRevision == expectedRevision else { return nil }
+        return decoded
+    }
+
+    // savePeople may be invoked inside the group lock. Always defer the
+    // notification to main so observers cannot reenter that locked mutation.
+    private static func notifyPeopleNamesChanged() {
+        DispatchQueue.main.async { BearyBroadcast.post(name: .bearyPeopleNamesDidChange) }
+    }
     /// 人脸组代次：关认人开关／全删时递增。在途扫描开扫时拍下
     /// 代次、写回时比对，过期写整笔丢弃——清除后在途扫描的
     /// saveGroups 不许把已清的组写回来（与检查点 clearEpoch
@@ -58,15 +86,22 @@ enum BearyPeopleStore {
         let publicationGeneration: Int
         let generation: Int
 
-        func isCurrent() -> Bool {
+        /// Covers primary/trash publications, including failed marker writes.
+        /// The UI may use this only after a worker verifies the full archive proof.
+        func isCurrentInProcess() -> Bool {
             (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId
                 && SessionManager.shared.currentAuthEpoch == authEpoch
                 && SessionManager.shared.currentSessionGeneration == sessionGeneration
-                && BearyEntrySyncStore.archiveRevision(accountId: accountId) == archiveRevision
                 && BearyTrashSyncStore.currentWriteSequence() == trashSequence
                 && BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision
                 && BearyPeoplePublicationFence.shared.current() == publicationGeneration
                 && BearyPeopleStore.generationLock.withLock { BearyPeopleStore.exposureGeneration == generation }
+        }
+
+        func isCurrent() -> Bool {
+            isCurrentInProcess()
+                && BearyEntrySyncStore.archiveRevision(accountId: accountId) == archiveRevision
+                && isCurrentInProcess()
         }
     }
 
@@ -95,6 +130,16 @@ enum BearyPeopleStore {
     static func currentExposure() -> Exposure? {
         _ = exposureObservers
         guard let cachedExposure, cachedExposure.scope.isCurrent() else { return nil }
+        return cachedExposure
+    }
+
+    /// Read the immutable cached exposure on main without another archive
+    /// marker read. A named-memory worker must verify the full proof twice;
+    /// only its final in-process fence may be checked again on publication.
+    static func currentNamedMemoryExposure() -> Exposure? {
+        _ = exposureObservers
+        guard let cachedExposure, cachedExposure.sourceVerified,
+              cachedExposure.scope.isCurrentInProcess() else { return nil }
         return cachedExposure
     }
 
@@ -192,7 +237,11 @@ enum BearyPeopleStore {
 
     static func savePeople(_ list: [BearyPerson]) {
         if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: peopleKey)
+            peopleNameLock.withLock {
+                UserDefaults.standard.set(data, forKey: peopleKey)
+                peopleNameRevision &+= 1
+            }
+            notifyPeopleNamesChanged()
         }
     }
 
@@ -356,8 +405,12 @@ enum BearyPeopleStore {
         }
         generationLock.withLock {
             groupsGeneration += 1
-            UserDefaults.standard.removeObject(forKey: peopleKey)
+            peopleNameLock.withLock {
+                UserDefaults.standard.removeObject(forKey: peopleKey)
+                peopleNameRevision &+= 1
+            }
         }
+        notifyPeopleNamesChanged()
         return clearGroups()
     }
 
@@ -394,11 +447,18 @@ enum BearyPeopleStore {
 
     /// 提及派生：正文含 @名字（编辑器插入）或姓名命中，均算提及；
     /// 只认内容可露档（暗格/上锁/示例/占位不进时间线与照片墙）。
+    static func mentionSourceText(for entry: Entry) -> String {
+        (entry.title ?? "") + "\n" + (entry.content ?? "")
+    }
+
+    static func mentions(_ name: String, inSourceText body: String) -> Bool {
+        body.contains("@" + name) || body.contains(name)
+    }
+
     static func mentions(of person: BearyPerson, in entries: [Entry]) -> [Entry] {
         entries.filter { entry in
             guard entry.isContentExposable else { return false }
-            let body = (entry.title ?? "") + "\n" + (entry.content ?? "")
-            return body.contains("@" + person.name) || body.contains(person.name)
+            return mentions(person.name, inSourceText: mentionSourceText(for: entry))
         }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
     }
 
