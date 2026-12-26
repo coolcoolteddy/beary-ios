@@ -61,6 +61,31 @@ final class BearyHeatmapScopeTouchTests: XCTestCase {
         XCTAssertTrue(empty.yearGrid.isEmpty)
     }
 
+    func testScopeChangeDefersContainerRefreshAndSyncsSegment() throws {
+        let heatmap = try source("App/BearyHeatmapView.swift")
+        // Container relayout must not run synchronously inside valueChanged
+        // while the segmented control is finishing tracking.
+        XCTAssertTrue(heatmap.contains("notifyScopeChangeDeferred()"))
+        XCTAssertTrue(heatmap.contains("DispatchQueue.main.async { [weak self] in"))
+        XCTAssertFalse(heatmap.contains("onScopeChange?(scope)"))
+        // Rendered scope and selected segment stay idempotently aligned.
+        XCTAssertTrue(heatmap.contains("let segmentIndex = scope == .month ? 0 : 1"))
+        XCTAssertTrue(heatmap.contains("scopeControl.selectedSegmentIndex = segmentIndex"))
+    }
+
+    func testMoodTraceUsesLongPressAndLocksScroll() throws {
+        let heatmap = try source("App/BearyHeatmapView.swift")
+        // Long-press-then-drag is the user gesture; a plain pan simultaneous
+        // with the page scroll never reliably began on device.
+        XCTAssertTrue(heatmap.contains("UILongPressGestureRecognizer(target: self, action: #selector(traceMood(_:)))"))
+        XCTAssertTrue(heatmap.contains("moodLongPress.minimumPressDuration = 0.35"))
+        XCTAssertFalse(heatmap.contains("moodPan"))
+        XCTAssertFalse(heatmap.contains("shouldRecognizeSimultaneouslyWith"))
+        XCTAssertTrue(heatmap.contains("moodLockedScrollView?.isScrollEnabled = false"))
+        XCTAssertTrue(heatmap.contains("moodLockedScrollView?.isScrollEnabled = true"))
+        XCTAssertTrue(heatmap.contains("scroll.panGestureRecognizer.state == .possible"))
+    }
+
     private func source(_ relative: String) throws -> String {
         let url = URL(fileURLWithPath: #file)
             .deletingLastPathComponent()
