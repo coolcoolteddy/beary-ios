@@ -409,6 +409,7 @@ enum BearyCloudKitCheckpointStore {
                           try FileManager.default.attributesOfItem(atPath: $0.path)
                       }) -> Bool {
         lock.withLock {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
             clearEpoch += 1
             guard let dir = directory(override) else { return false }
             // 两个独立回执都要结算，不因第一项失败短路第二项。

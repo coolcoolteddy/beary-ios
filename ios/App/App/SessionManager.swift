@@ -51,6 +51,9 @@ final class SessionManager {
         set {
             currentUserLock.lock()
             defer { currentUserLock.unlock() }
+            if _currentUser?.id != newValue?.id {
+                BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
+            }
             _currentUser = newValue
         }
     }
@@ -137,6 +140,7 @@ final class SessionManager {
         set {
             sessionGenerationLock.lock()
             defer { sessionGenerationLock.unlock() }
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
             _sessionGeneration = newValue
         }
     }
@@ -979,6 +983,7 @@ final class SessionManager {
             properties[.expires] = expiresDate
         }
         if let cookie = HTTPCookie(properties: properties) {
+            BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
             HTTPCookieStorage.shared.setCookie(cookie)
         }
     }
@@ -1005,6 +1010,9 @@ final class SessionManager {
     func clearLocalCookies() {
         let store = HTTPCookieStorage.shared
         for c in (store.cookies ?? []) where isBearyCookie(c) {
+            if c.name == "teddy_session" {
+                BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
+            }
             store.deleteCookie(c)
         }
     }

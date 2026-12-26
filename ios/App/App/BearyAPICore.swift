@@ -10,7 +10,10 @@ extension BearyAPI {
     }
 
     func bumpAuthEpoch() {
-        authStateQueue.sync { _authEpoch += 1 }
+        authStateQueue.sync {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
+            _authEpoch += 1
+        }
         // Even the same account can lose its credential authority. Notify
         // existing player owners after invalidation and outside the auth lock.
         DispatchQueue.main.async {

@@ -2787,3 +2787,145 @@ final class BearyPrivacySubmissionFenceTests: XCTestCase {
         XCTAssertEqual(calls, 2)
     }
 }
+
+#if DEBUG
+/// No account directory, user defaults, credential or media fixtures. Only
+/// the tombstone store's in-memory revision and try-lock are shared.
+final class BearyArchiveRowInstallTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var primary: URL { root.appendingPathComponent("2025-01-01.json") }
+    private let fence = BearyPeoplePublicationFence()
+    private var displayed: Entry {
+        var entry = BearySyncTestHelpers.makeEntry(id: "synthetic-row", createdAtMs: 1735689600000)
+        entry.tzName = "UTC"
+        entry.isMine = true
+        entry.authorId = 77
+        entry.faceLocked = 1
+        entry.faceLockedAt = 92
+        entry.archived = 1
+        entry.archivedAt = 93
+        return entry
+    }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        var raw = displayed
+        raw.isMine = false
+        let sibling = BearySyncTestHelpers.makeEntry(id: "sibling", createdAtMs: 1735689600000)
+        var items = try XCTUnwrap(JSONSerialization.jsonObject(with: BearyJSON.encoder.encode([raw, sibling])) as? [[String: Any]])
+        items[0]["unknown"] = ["keep": 9]
+        items[1]["unknown"] = "untouched"
+        try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "items": items]).writeAtomically(to: primary)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    private func install(_ input: Entry? = nil, authorize: () -> Bool = { true },
+                         didInstall: () -> Void = {}) throws -> BearyEntrySyncStore.RowReceipt? {
+        let source = BearyEntrySyncStore.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+            tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        return BearyEntrySyncStore.testUnarchive(in: root, original: input ?? displayed, source: source,
+            fence: fence, authorized: authorize, didInstall: didInstall)
+    }
+
+    func testVerifiedReadbackPreservesLockLegacyAuthorUnknownFieldsAndSibling() throws {
+        let receipt = try XCTUnwrap(install())
+        XCTAssertEqual(receipt.publication, fence.current())
+        XCTAssertEqual(receipt.entry.archived, 0)
+        XCTAssertNil(receipt.entry.archivedAt)
+        XCTAssertEqual(receipt.entry.faceLockedAt, 92)
+        XCTAssertTrue(receipt.entry.isFaceLocked)
+        XCTAssertEqual(receipt.entry.authorId, 77)
+        XCTAssertGreaterThan(try XCTUnwrap(receipt.entry.updatedAt), 1735689600000)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: primary)) as? [String: Any])
+        let items = try XCTUnwrap(object["items"] as? [[String: Any]])
+        XCTAssertEqual(items[0]["unknown"] as? [String: Int], ["keep": 9])
+        XCTAssertEqual(items[0]["is_mine"] as? Bool, false)
+        XCTAssertEqual(items[1]["unknown"] as? String, "untouched")
+        XCTAssertNil(try install())
+    }
+
+    func testLastCheckInvalidationAndWriterABAThenRetry() throws {
+        let bytes = try Data(contentsOf: primary)
+        XCTAssertNil(try install(authorize: { false }))
+        XCTAssertNil(try install(authorize: {
+            self.fence.retirePreparedRow(ownerChanged: true)
+            return true
+        }))
+        XCTAssertEqual(fence.rowOwnerGeneration, 1)
+        XCTAssertNil(try install(authorize: {
+            self.fence.retirePreparedRow()
+            return true
+        }))
+        XCTAssertNil(try install(authorize: {
+            self.fence.begin()
+            self.fence.end()
+            return true
+        }))
+        XCTAssertEqual(try Data(contentsOf: primary), bytes)
+        XCTAssertNotNil(try install())
+    }
+
+    func testWriterEnteringDuringAuthorizationCannotBeOverwritten() throws {
+        let entered = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let fence = self.fence
+        let file = primary
+        let winner = Data("[]".utf8)
+        let result = try install(authorize: {
+            DispatchQueue.global().async {
+                fence.begin()
+                defer { fence.end(); finished.signal() }
+                do { try winner.writeAtomically(to: file) } catch { XCTFail(String(describing: error)) }
+                entered.signal()
+                _ = resume.wait(timeout: .now() + 5)
+            }
+            XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+            return true
+        })
+        resume.signal()
+        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+        XCTAssertNil(result)
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+    }
+
+    func testSameRevisionDifferentBodyOrLockAndDuplicateDayFailClosed() throws {
+        let bytes = try Data(contentsOf: primary)
+        var changed = displayed
+        changed.content = "different body"
+        XCTAssertNil(try install(changed))
+        changed = displayed
+        changed.faceLockedAt = 94
+        XCTAssertNil(try install(changed))
+        try bytes.writeAtomically(to: root.appendingPathComponent("2025-01-02.json"))
+        XCTAssertNil(try install())
+        XCTAssertEqual(try Data(contentsOf: primary), bytes)
+    }
+
+    func testNoRecoveryFromBackupFutureOrDamagedPrimary() throws {
+        let bytes = try Data(contentsOf: primary)
+        let backup = root.appendingPathComponent("synthetic.bak")
+        try FileManager.default.moveItem(at: primary, to: backup)
+        XCTAssertNil(try install())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: primary.path))
+        for raw in ["{", "{\"schemaVersion\":99,\"items\":[]}", "[false]"] {
+            let data = Data(raw.utf8)
+            try data.writeAtomically(to: primary)
+            XCTAssertNil(try install())
+            XCTAssertEqual(try Data(contentsOf: primary), data)
+        }
+        XCTAssertEqual(try Data(contentsOf: backup), bytes)
+    }
+
+    func testPostInstallReceiptLossNeverRollsBackWinner() throws {
+        let winner = Data("[]".utf8)
+        XCTAssertNil(try install(didInstall: {
+            do { try winner.writeAtomically(to: self.primary) } catch { XCTFail(String(describing: error)) }
+        }))
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+    }
+}
+#endif

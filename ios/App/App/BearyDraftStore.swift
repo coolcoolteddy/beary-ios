@@ -69,6 +69,7 @@ enum BearyLocalClearDurableState {
     static func markUnresolved() {
         localMutationLock.lock()
         defer { localMutationLock.unlock() }
+        BearyPeoplePublicationFence.shared.retirePreparedRow()
         localMutationGeneration &+= 1
         localClearRunning = true
         UserDefaults.standard.set(true, forKey: inflightKey)

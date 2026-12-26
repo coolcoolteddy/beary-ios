@@ -17,6 +17,7 @@ extension BearyEntrySync {
     /// （调用方 SessionManager.purgeLocalSnapshots，须在删文件前调）。
     func bumpPurgeGeneration(forAccountId accountId: Int) {
         purgeGenerationLock.lock()
+        BearyPeoplePublicationFence.shared.retirePreparedRow()
         purgeGenerationByAccount[accountId, default: 0] += 1
         purgeGenerationLock.unlock()
     }
