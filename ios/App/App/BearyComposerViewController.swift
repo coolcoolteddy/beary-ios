@@ -1547,6 +1547,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let mentionStackView = UIStackView()
     var mentionQueryRange: NSRange?
     var mentionNames: [String] = []
+    var mentionEdit: BearyPeopleStore.Edit?
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     /// 记账横幅（2026-12-17）：记账区间收支实时汇总，点按写入文末。
@@ -1661,6 +1662,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // （定位行下方），顺序即栈顺序（2026-11-27 Li 定：与发布后卡片顺序一致）。
         buildMetaRow()
         buildSelectedChipsRow()
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow Invalidate local chips only.
+                     BearyLocalClearDurableState.didBeginNotification, UIApplication.didEnterBackgroundNotification,
+                     .bearyPeoplePrivacySourcesDidChange, .bearyLocalEntriesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(hideMentionBar), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleExposureDidChange, object: nil)
         // 第三轮审计第 5 项：打开编辑器即绑定原账号（先于 setupEditContent /
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import UIKit
 
 // O-2 拆分：日记／标签／搜索／账户等数据模型（自 BearyAPI.swift 纯搬移，零行为变化）
@@ -496,6 +497,143 @@ struct BearyFaceGroup: Codable {
     /// Exact source of the stored feature. Legacy groups without this
     /// proof retain their photos/names but must not participate in matching.
     var featureSource: BearyFacePhotoRef? = nil
+}
+
+struct BearyPerson: Codable, Equatable {
+    var id: String
+    var name: String
+    var birthdayMonth: Int?
+    var birthdayDay: Int?
+    var birthdayYear: Int?
+    var reminderOn: Bool
+    var createdAt: Int
+    var isDerived: Bool { id.hasPrefix("mention.") }
+}
+
+/// One record per local owner. Never infer ownership of the old unscoped array.
+struct BearyPeopleDirectory: Equatable {
+    static let prefix = "beary.people.owner.v2."
+    let owner: Int
+    var people: [BearyPerson] = []
+    var dismissed: Set<String> = []
+    var hidden: Set<String> = []
+    var visible: [BearyPerson] { people.filter { !hidden.contains($0.id) } }
+    var key: String { Self.prefix + String(owner) }
+    var idPrefix: String { "local.\(owner)." }
+
+    private struct Record: Codable {
+        let owner: Int
+        let snapshot: Data
+        let dismissed: Set<String>
+        let hidden: Set<String>
+    }
+
+    private var valid: Bool {
+        let ids = Set(people.map(\.id))
+        return ids.count == people.count && hidden.isSubset(of: ids)
+            && people.allSatisfy { $0.id.hasPrefix(idPrefix) && !$0.name.isEmpty }
+    }
+
+    static func read(_ owner: Int, defaults: UserDefaults = .standard,
+                     decode: (Data) throws -> [BearyPerson] = { try JSONDecoder().decode([BearyPerson].self, from: $0) }) -> Self? {
+        let empty = Self(owner: owner)
+        guard let raw = defaults.object(forKey: empty.key) else { return empty }
+        guard let data = raw as? Data, let record = try? JSONDecoder().decode(Record.self, from: data),
+              record.owner == owner, let people = try? decode(record.snapshot) else { return nil }
+        let result = Self(owner: owner, people: people, dismissed: record.dismissed, hidden: record.hidden)
+        return result.valid ? result : nil
+    }
+
+    static func clearOwners(defaults: UserDefaults) -> Bool {
+        let keys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(prefix) }
+        keys.forEach { defaults.removeObject(forKey: $0) }
+        return keys.allSatisfy { defaults.object(forKey: $0) == nil }
+    }
+
+    /// Caller serializes under the existing names lock and clear admission.
+    func install(replacing old: Self, defaults: UserDefaults = .standard,
+                 admitted: () -> Bool, write: (Data, String) -> Void) -> Bool {
+        guard valid, old.owner == owner, self != old, Self.read(owner, defaults: defaults) == old,
+              let snapshot = try? JSONEncoder().encode(people),
+              let data = try? JSONEncoder().encode(Record(owner: owner, snapshot: snapshot,
+                                                         dismissed: dismissed, hidden: hidden)),
+              admitted() else { return false }
+        write(data, key)
+        return Self.read(owner, defaults: defaults) == self
+    }
+
+    mutating func add(_ name: String, now: Int) -> BearyPerson? {
+        guard !name.isEmpty else { return nil }
+        let matches = visible.filter { $0.name == name }
+        if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
+        let person = BearyPerson(id: idPrefix + UUID().uuidString, name: name, reminderOn: true, createdAt: now)
+        people.append(person)
+        return person
+    }
+
+    /// Hide and suppress re-derivation in one write. Group and avatar references
+    /// keep their immutable IDs. A later new person never inherits those IDs.
+    mutating func hide(_ person: BearyPerson) -> Bool {
+        let key = BearyMentionIndex.key(person.name, owner: owner)
+        if person.isDerived {
+            guard person.id == key, !visible.contains(where: { $0.name == person.name }),
+                  !dismissed.contains(key) else { return false }
+        } else {
+            guard visible.contains(person) else { return false }
+            hidden.insert(person.id)
+        }
+        dismissed.insert(key)
+        return true
+    }
+}
+
+/// An in-memory index over the already verified, newest-first People snapshot.
+/// A spelling is evidence for a mention, never a face match or a person merge.
+struct BearyMentionIndex {
+    struct Evidence {
+        let id: String
+        let name: String
+        var entries: [Entry]
+    }
+    private(set) var byName: [String: Evidence] = [:]
+
+    static func key(_ name: String, owner: Int) -> String {
+        let normalized = name.precomposedStringWithCanonicalMapping
+        return "mention." + Data(SHA256.hash(data: Data("\(owner):\(normalized)".utf8))).base64EncodedString()
+    }
+
+    /// Same start, UTF-16 limit and punctuation boundary as currentMentionQuery.
+    /// Reject a whole malformed token, including mail, handles inside URLs,
+    /// repeated @ and overlong names, rather than taking a plausible prefix.
+    static func names(in text: String) -> Set<String> {
+        guard text.contains("@") else { return [] }
+        var result = Set<String>()
+        for word in text.split(whereSeparator: { $0.isWhitespace }) where word.first == "@" {
+            let tail = word.dropFirst()
+            let name = tail.prefix { !$0.isPunctuation && $0 != "\u{FFFC}" }
+            guard !name.isEmpty, name.utf16.count <= 20,
+                  name.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) }),
+                  !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
+                  tail.dropFirst(name.count).allSatisfy({ $0.isPunctuation && $0 != "@" }) else { continue }
+            result.insert(String(name))
+        }
+        return result
+    }
+
+    init(entries: [Entry], owner: Int) {
+        for entry in entries where entry.isContentExposable && entry.id?.isEmpty == false
+            && entry.authorId == owner && entry.isMine != false {
+            let names = Self.names(in: entry.title ?? "").union(Self.names(in: entry.content ?? ""))
+            for name in names {
+                byName[name, default: Evidence(id: Self.key(name, owner: owner),
+                                               name: name, entries: [])].entries.append(entry)
+            }
+        }
+    }
+
+    func candidates(manualNames: Set<String>, dismissed: Set<String>) -> [Evidence] {
+        byName.values.filter { !manualNames.contains($0.name) && !dismissed.contains($0.id) }
+    }
 }
 
 enum BearyPeopleExposurePolicy {

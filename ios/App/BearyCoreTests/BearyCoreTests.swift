@@ -2640,6 +2640,119 @@ final class BearyResourceWriteSinkTests: XCTestCase {
     }
 }
 
+final class BearyMentionIndexTests: XCTestCase {
+    private func row(_ id: String, _ body: String, owner: Int = 7, date: Int = 1) -> Entry {
+        var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: date, updatedAtMs: date)
+        entry.authorId = owner
+        entry.content = body
+        return entry
+    }
+
+    func testOnlyExplicitEditorTokensAndExactNames() {
+        XCTAssertEqual(BearyMentionIndex.names(in: "x@y.net @A @Alex @禾禾，\n@禾禾 @é @e\u{301}"),
+                       ["A", "Alex", "禾禾", "é"])
+        XCTAssertTrue(BearyMentionIndex.names(in: "Alex @@A @ @a@b @a.b @\u{FFFC} @a/b @123").isEmpty)
+        XCTAssertTrue(BearyMentionIndex.names(in: "@" + String(repeating: "a", count: 21)).isEmpty)
+        var newer = row("new", "@禾禾 @禾禾", date: 2)
+        newer.title = "@禾禾 @禾"
+        let index = BearyMentionIndex(entries: [newer, row("old", "@禾禾 禾")], owner: 7)
+        XCTAssertEqual(index.byName["禾"]?.entries.compactMap(\.id), ["new"])
+        XCTAssertEqual(index.byName["禾禾"]?.entries.compactMap(\.id), ["new", "old"])
+    }
+
+    func testLatestLockTiesTrashForeignAndLostEvidence() {
+        var locked = row("a", "@Locked", date: 2)
+        locked.faceLocked = 1
+        var vault = row("b", "@Vault")
+        vault.archived = 1
+        var other = row("c", "@Other")
+        other.isMine = false
+        let raw = [row("a", "@Old"), locked, vault, other, row("d", "@Foreign", owner: 8),
+                   row("e", "@Trash"), row("f", "@Tie"), row("f", "@Tie"), row("g", "@Gone"),
+                   row("g", "removed", date: 2)]
+        let rows = BearyPeopleExposurePolicy.visibleEntries(raw, blockedIds: ["e"])
+        XCTAssertTrue(BearyMentionIndex(entries: rows, owner: 7).byName.isEmpty)
+    }
+
+    func testDismissUndoManualPrecedenceAndGuestIsolation() throws {
+        let guest = BearyMentionIndex(entries: [row("g", "@禾", owner: -1)], owner: -1)
+        let id = try XCTUnwrap(guest.byName["禾"]?.id)
+        XCTAssertNotEqual(id, BearyMentionIndex.key("禾", owner: 7))
+        XCTAssertTrue(guest.candidates(manualNames: ["禾"], dismissed: []).isEmpty)
+        XCTAssertTrue(guest.candidates(manualNames: [], dismissed: [id]).isEmpty)
+        XCTAssertEqual(guest.candidates(manualNames: [], dismissed: []).first?.id, id)
+        XCTAssertEqual(BearyMentionIndex.key("é", owner: 7), BearyMentionIndex.key("e\u{301}", owner: 7))
+    }
+}
+
+final class BearyPeopleOwnerDirectoryTests: XCTestCase {
+    private typealias Directory = BearyPeopleDirectory
+
+    private func save(_ candidate: Directory, over old: Directory, in defaults: UserDefaults) -> Bool {
+        candidate.install(replacing: old, defaults: defaults, admitted: { true }) { defaults.set($0, forKey: $1) }
+    }
+
+    func testExplicitBirthdayDoesNotMigrateOrSuppressForeignNames() throws {
+        let suite = UUID().uuidString
+        let db = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { db.removePersistentDomain(forName: suite) }
+        let legacy = try JSONEncoder().encode([BearyPerson(id: "old", name: "禾", reminderOn: false, createdAt: 0)])
+        db.set(legacy, forKey: "beary.people.v1")
+        var ids = Set<String>()
+        for owner in [7, 8, -1] {
+            let old = try XCTUnwrap(Directory.read(owner, defaults: db))
+            XCTAssertTrue(old.visible.isEmpty)
+            var row = BearySyncTestHelpers.makeEntry(id: "synthetic", createdAtMs: 1, updatedAtMs: 2)
+            row.authorId = owner
+            row.isMine = true
+            row.content = "@禾"
+            let evidence = BearyMentionIndex(entries: [row], owner: owner)
+            XCTAssertEqual(evidence.candidates(manualNames: Set(old.visible.map(\.name)), dismissed: old.dismissed).count, 1)
+            var next = old
+            let person = try XCTUnwrap(next.add("禾", now: 1))
+            XCTAssertTrue(ids.insert(person.id).inserted)
+            XCTAssertEqual(next.add("禾", now: 2), person)
+            XCTAssertEqual(next.people.count, 1)
+            if owner == 7 { next.people[0].birthdayMonth = 5; next.people[0].birthdayDay = 1 }
+            XCTAssertTrue(save(next, over: old, in: db))
+            XCTAssertEqual(Directory.read(owner, defaults: db)?.visible.first?.birthdayMonth, owner == 7 ? 5 : nil)
+        }
+        XCTAssertEqual(db.data(forKey: "beary.people.v1"), legacy)
+        let foreign = Directory(owner: 8)
+        db.set(db.data(forKey: Directory(owner: 7).key), forKey: foreign.key)
+        XCTAssertNil(Directory.read(8, defaults: db))
+        XCTAssertTrue(Directory.clearOwners(defaults: db))
+        for owner in [7, 8, -1] { XCTAssertEqual(Directory.read(owner, defaults: db), Directory(owner: owner)) }
+        XCTAssertEqual(db.data(forKey: "beary.people.v1"), legacy)
+    }
+
+    func testHideUndoRejectionCorruptionAndStaleReceipt() throws {
+        let suite = UUID().uuidString
+        let db = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { db.removePersistentDomain(forName: suite) }
+        let empty = Directory(owner: 7)
+        var manual = empty
+        let person = try XCTUnwrap(manual.add("禾", now: 1))
+        XCTAssertTrue(save(manual, over: empty, in: db))
+        var hidden = manual
+        XCTAssertTrue(hidden.hide(person))
+        XCTAssertFalse(hidden.install(replacing: manual, defaults: db, admitted: { false }) { _, _ in XCTFail() })
+        XCTAssertFalse(hidden.install(replacing: manual, defaults: db, admitted: { true }) { _, _ in })
+        XCTAssertEqual(Directory.read(7, defaults: db), manual)
+        XCTAssertTrue(save(hidden, over: manual, in: db))
+        XCTAssertTrue(hidden.visible.isEmpty)
+        XCTAssertTrue(hidden.dismissed.contains(BearyMentionIndex.key(person.name, owner: 7)))
+        XCTAssertTrue(save(manual, over: hidden, in: db))
+        XCTAssertFalse(save(empty, over: hidden, in: db))
+        XCTAssertEqual(Directory.read(7, defaults: db)?.visible, [person])
+        var replacement = hidden
+        XCTAssertNotEqual(replacement.add(person.name, now: 2)?.id, person.id)
+        db.set("broken", forKey: manual.key)
+        XCTAssertFalse(save(hidden, over: manual, in: db))
+        XCTAssertEqual(db.string(forKey: manual.key), "broken")
+    }
+}
+
 final class BearyPeopleExposurePolicyTests: XCTestCase {
     private func entry(_ id: String, updated: Int, images: [String]) -> Entry {
         var value = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1, updatedAtMs: updated)

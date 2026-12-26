@@ -2273,13 +2273,25 @@ extension BearyComposerViewController {
         return nil
     }
 
+    @objc func refreshMentionProof() {
+        hideMentionBar()
+        if textView.isFirstResponder, BearyPeopleStore.currentExposure() != nil { updateMentionBar() }
+    }
+
     func updateMentionBar() {
         guard let query = currentMentionQuery() else {
             hideMentionBar()
             return
         }
         let q = query.text
-        var names = BearyPeopleStore.people().map { $0.name }
+        guard let proof = BearyPeopleStore.currentExposure(), let edit = BearyPeopleStore.Edit(proof),
+              composerOriginAccountId == edit.scope.accountId else {
+            hideMentionBar()
+            BearyPeopleStore.requestExposure()
+            return
+        }
+        mentionEdit = edit
+        var names = BearyPeopleStore.displayedPeople(in: proof).map { $0.name }
             .filter { q.isEmpty || $0.hasPrefix(q) }
         names = Array(names.prefix(5))
         // 没建档的名字也能 @：最后一枚新建并关联。
@@ -2313,8 +2325,14 @@ extension BearyComposerViewController {
         }
     }
 
-    func hideMentionBar() {
+    @objc func hideMentionBar() {
         mentionQueryRange = nil
+        mentionEdit = nil
+        mentionNames = []
+        for sub in mentionStackView.arrangedSubviews {
+            mentionStackView.removeArrangedSubview(sub)
+            sub.removeFromSuperview()
+        }
         guard !mentionBar.isHidden else { return }
         mentionBar.isHidden = true
         refreshTransientBarContainer()
@@ -2350,7 +2368,14 @@ extension BearyComposerViewController {
             hideMentionBar()
             return
         }
-        BearyPeopleStore.addPerson(name: name)
+        guard let edit = mentionEdit, edit.active, edit.revision == BearyPeopleStore.currentPeopleNameRevision,
+              mentionStackView.arrangedSubviews.contains(where: { $0 === sender }),
+              currentMentionQuery()?.range == range, composerOriginAccountId == edit.scope.accountId else {
+            hideMentionBar()
+            return
+        }
+        if !BearyPeopleStore.displayedPeople(in: BearyPeopleStore.currentExposure()).contains(where: { $0.name == name }),
+           BearyPeopleStore.addPerson(name: name, edit: edit) == nil { hideMentionBar(); return }
         hideMentionBar()
         textView.becomeFirstResponder()
         textView.selectedRange = range
