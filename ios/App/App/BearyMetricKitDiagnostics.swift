@@ -328,6 +328,17 @@ enum BearyFeedbackPackage {
         return lines.joined(separator: "\n") + "\n"
     }
 
+    /// 普通反馈正文末尾的一行非敏感上下文（21-20261226-1）：与
+    /// diagnostics.txt 同口径，只给版本+构建／系统／机型类别，
+    /// 不带权益、篇数、标识符与日记内容；邮件与无邮箱分享共用。
+    static func contextLine() -> String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"
+        let device = UIDevice.current
+        return String(format: NSLocalizedString("feedback.context_line_format", comment: ""),
+                      version, build, device.systemName, device.systemVersion, device.model)
+    }
+
     /// 组装反馈包文件清单。同步读盘（完整性标记只读篇数、不解正文；
     /// MetricKit 只读本地记录），调用方须在后台队列。
     /// isPlus 由调用方在主线程定格传入。
