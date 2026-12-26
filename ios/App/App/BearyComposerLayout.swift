@@ -205,7 +205,9 @@ extension BearyComposerViewController {
                 ? metaFlowView.bounds.width
                 : max(0, (BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: fittingWidth)
                     ? BearyDesktop.columnWidth : fittingWidth) - BearySpace.lg * 2)
-            metaHeight = metaFlowView.fittingHeight(forWidth: metaWidth) + BearySpace.sm * 2
+            let songHeight = songMetaButton.isHidden ? 0
+                : songMetaButton.fittingHeight(forWidth: metaWidth) + metaSectionStack.spacing
+            metaHeight = metaFlowView.fittingHeight(forWidth: metaWidth) + songHeight + BearySpace.sm * 2
         }
         let total = fitted.height + BearyTopBar.defaultHeight + toolbarHeight + metaHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {

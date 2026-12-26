@@ -1,5 +1,71 @@
 import UIKit
 
+/// A key contains no diary body, only the display/owner/proof/name revisions.
+struct BearyRandomPersonMemoryKey: Equatable {
+    let displayRevision: Int
+    let owner: BearyBookmarkProjection.Owner
+    let scope: BearyPeopleStore.ExposureScope
+    let peopleRevision: Int
+}
+
+/// Rapid swaps cancel queued work and old projections cannot publish.
+final class BearyRandomPersonMemoryWork {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool { lock.withLock { cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+}
+
+private struct BearyRandomPersonMemoryResult {
+    let text: String?
+
+    /// Run only on the existing People presentation queue. Search the strict
+    /// exposure once for the displayed ID, construct its canonical mention
+    /// source once, and read and format the names off the UI thread.
+    static func resolve(entry: Entry, proof: BearyPeopleStore.Exposure,
+                        key: BearyRandomPersonMemoryKey,
+                        template: String, locale: Locale,
+                        work: BearyRandomPersonMemoryWork) -> Self? {
+        guard !work.isCancelled, proof.sourceVerified, proof.scope == key.scope,
+              proof.scope.isCurrent(),
+              !BearyLocalClearDurableState.hasUnresolved,
+              let id = entry.id, !id.isEmpty, entry.isContentExposable,
+              entry.authorId == key.owner.accountId, entry.isMine != false,
+              let fresh = proof.entries.first(where: { $0.id == id }),
+              fresh.isContentExposable, fresh.authorId == key.owner.accountId, fresh.isMine != false,
+              fresh.updatedAt == entry.updatedAt, fresh.title == entry.title,
+              fresh.content == entry.content, !work.isCancelled else { return nil }
+
+        let people = BearyPeopleStore.peopleForNamedMemory(expectedRevision: key.peopleRevision) ?? []
+        let body = BearyPeopleStore.mentionSourceText(for: fresh)
+        var seen = Set<String>()
+        var names: [String] = []
+        for person in people {
+            guard !work.isCancelled else { return nil }
+            let name = person.name.trimmed
+            guard !name.isEmpty, BearyPeopleStore.mentions(person.name, inSourceText: body),
+                  seen.insert(name).inserted else { continue }
+            names.append(name)
+        }
+        var text: String?
+        if !names.isEmpty {
+            let formatter = ListFormatter()
+            formatter.locale = locale
+            if let joined = formatter.string(from: names) {
+                text = String(format: template, joined)
+            }
+        }
+        // Last full archive check deliberately happens on the worker. Main
+        // verifies the exact same in-process publication fence, owner and
+        // name revision before rendering, with no repeated archive I/O.
+        guard !work.isCancelled, proof.scope.isCurrent(),
+              key.peopleRevision == BearyPeopleStore.currentPeopleNameRevision,
+              !BearyLocalClearDurableState.hasUnresolved else { return nil }
+        return Self(text: text)
+    }
+}
+
 // O-2 拆分：记忆回访（原随机漫步）＋标签行＋年度回顾渲染（自 BearyProfileViewController.swift 纯搬移）
 
 extension BearyProfileViewController {
@@ -17,6 +83,7 @@ extension BearyProfileViewController {
               entry.placeholder != true else {
             currentWalkEntry = nil
             randomBookmarkEntrySourceOwner = nil
+            resetRandomPersonMemoryPresentation()
             return
         }
         let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
@@ -34,6 +101,7 @@ extension BearyProfileViewController {
             } else {
                 currentWalkEntry = nil
                 randomBookmarkEntrySourceOwner = nil
+                resetRandomPersonMemoryPresentation()
                 BearyMotion.setHidden(true, on: randomCard)
                 refreshModulesLayoutPreservingInputFocus()
                 BearyToast.show(in: view, message: NSLocalizedString("profile.random.entry_gone", comment: ""))
@@ -84,7 +152,9 @@ extension BearyProfileViewController {
             randomThumbView.alpha = 1
             refreshModulesLayoutPreservingInputFocus()
             randomWalkSwapEntryId = nil
-            UIAccessibility.post(notification: .announcement, argument: randomContentStack.accessibilityLabel)
+            if !randomMemoryAXRevoked, let announcement = randomContentStack.accessibilityLabel {
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            }
             return
         }
         applyRandomEntryContent(entry)
@@ -99,7 +169,9 @@ extension BearyProfileViewController {
         }, completion: { [weak self] _ in
             guard let self = self, self.randomWalkSwapEntryId == entryId else { return }
             self.randomWalkSwapEntryId = nil
-            UIAccessibility.post(notification: .announcement, argument: self.randomContentStack.accessibilityLabel)
+            if !self.randomMemoryAXRevoked, let announcement = self.randomContentStack.accessibilityLabel {
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            }
         })
     }
 
@@ -145,8 +217,145 @@ extension BearyProfileViewController {
         onOpenTag?(tag)
     }
 
+    private var randomMemoryPageIsActive: Bool {
+        yearReviewPageActive && isViewLoaded && !view.isHidden && view.window != nil
+            && UIApplication.shared.applicationState == .active
+    }
+
+    /// The actual source owner is captured with the displayed card. This
+    /// path reads no journal file and scans neither the corpus nor names.
+    private func randomMemoryCurrentOwner(for entry: Entry) -> BearyBookmarkProjection.Owner? {
+        guard !BearyLocalClearDurableState.hasUnresolved, isOwnProfile, randomMemoryPageIsActive,
+              let id = entry.id, !id.isEmpty, entry.isContentExposable,
+              currentWalkEntry?.id == id,
+              let owner = randomBookmarkEntrySourceOwner,
+              owner == reviewBookmarkCorpusOwner, owner == BearyBookmarkStore.currentOwner(),
+              owner.accountId == viewerUserIdValue, owner.accountId == modulesProfileId,
+              entry.authorId == owner.accountId, entry.isMine != false else { return nil }
+        if isGuestProfile, !SessionManager.shared.isConfirmedLocalGuest { return nil }
+        return owner
+    }
+
+    private func setRandomPersonMemory(_ text: String?) {
+        let shown = randomMemoryAXRevoked ? nil : text
+        if randomPersonMemoryLabel.text != shown { randomPersonMemoryLabel.text = shown }
+        if randomPersonMemoryLabel.isHidden != (shown == nil) { randomPersonMemoryLabel.isHidden = shown == nil }
+        // A privacy withdrawal must not reconstruct an older title/body from
+        // these parts. Only a validated current source may lift the gate.
+        if randomMemoryAXRevoked {
+            // An explicit non-content label prevents UIKit/VoiceOver from
+            // falling back to stale label text within this grouped element.
+            randomContentStack.accessibilityLabel = NSLocalizedString("profile.random_walk_title", comment: "")
+            return
+        }
+        var parts = randomMemoryAccessibilityParts
+        if let shown, !parts.isEmpty { parts.insert(shown, at: 1) }
+        let joined = parts.filter { !$0.isEmpty }.joined(separator: "，")
+        let accessibility = joined.isEmpty ? nil
+            : String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), joined)
+        if randomContentStack.accessibilityLabel != accessibility {
+            randomContentStack.accessibilityLabel = accessibility
+        }
+    }
+
+    private var hasRandomMemoryProjection: Bool {
+        randomMemoryRequestKey != nil || randomMemoryWork != nil || randomPersonMemoryLabel.text != nil
+    }
+
+    private func cancelRandomPersonMemoryWork() {
+        randomMemoryWork?.cancel()
+        randomMemoryWork = nil
+        randomMemoryRequestKey = nil
+    }
+
+    @objc func clearRandomPersonMemory() {
+        cancelRandomPersonMemoryWork()
+        randomMemoryAXRevoked = true
+        randomWalkSwapEntryId = nil
+        setRandomPersonMemory(nil)
+    }
+
+    func resetRandomPersonMemoryPresentation(privacyInvalidation: Bool = false) {
+        cancelRandomPersonMemoryWork()
+        randomMemoryAccessibilityParts = []
+        randomMemoryDisplayedEntry = nil
+        randomMemoryDisplayRevision &+= 1
+        if privacyInvalidation { clearRandomPersonMemory() }
+        else { setRandomPersonMemory(nil) }
+    }
+
+    @objc func refreshRandomPersonMemory() {
+        guard randomMemoryPageIsActive else {
+            // Initial rendering can precede attachment to a window. It is
+            // not an exposure revocation; real disappearance/resign events
+            // have already set the fail-closed AX gate.
+            if hasRandomMemoryProjection {
+                clearRandomPersonMemory()
+            } else {
+                cancelRandomPersonMemoryWork()
+                setRandomPersonMemory(nil)
+            }
+            return
+        }
+        guard !randomCard.isHidden, let entry = randomMemoryDisplayedEntry else {
+            cancelRandomPersonMemoryWork()
+            setRandomPersonMemory(nil)
+            return
+        }
+        guard let owner = randomMemoryCurrentOwner(for: entry) else {
+            clearRandomPersonMemory()
+            return
+        }
+        guard let proof = BearyPeopleStore.currentNamedMemoryExposure(),
+              proof.scope.accountId == owner.accountId, proof.scope.authEpoch == owner.authEpoch,
+              proof.scope.sessionGeneration == owner.sessionGeneration else {
+            // A proven no-person result has no visual label but its key
+            // still authorizes the current body. A lost proof revokes that
+            // body as well; only an initial, never-proven card may keep its
+            // ordinary baseline accessibility.
+            if hasRandomMemoryProjection { clearRandomPersonMemory() }
+            else {
+                cancelRandomPersonMemoryWork()
+                setRandomPersonMemory(nil)
+            }
+            return
+        }
+        let key = BearyRandomPersonMemoryKey(displayRevision: randomMemoryDisplayRevision,
+            owner: owner, scope: proof.scope, peopleRevision: BearyPeopleStore.currentPeopleNameRevision)
+        // Group-only updates have no effect on this named-person projection.
+        // A completed or in-flight identical key is never rescheduled.
+        guard randomMemoryRequestKey != key else { return }
+        cancelRandomPersonMemoryWork()
+        setRandomPersonMemory(nil)
+        let work = BearyRandomPersonMemoryWork()
+        randomMemoryRequestKey = key
+        randomMemoryWork = work
+        let template = NSLocalizedString("profile.random.person_memory", comment: "")
+        let locale = BearyLocalizedDate.locale
+        BearyPeopleStore.presentationQueue.async { [weak self] in
+            guard !work.isCancelled else { return }
+            let result = BearyRandomPersonMemoryResult.resolve(entry: entry, proof: proof,
+                key: key, template: template, locale: locale, work: work)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !work.isCancelled, self.randomMemoryWork === work,
+                      self.randomMemoryRequestKey == key else { return }
+                self.randomMemoryWork = nil
+                guard let result, self.randomMemoryDisplayRevision == key.displayRevision,
+                      self.randomMemoryPageIsActive, !self.randomCard.isHidden,
+                      self.randomMemoryCurrentOwner(for: entry) == key.owner,
+                      key.scope.isCurrentInProcess(),
+                      key.peopleRevision == BearyPeopleStore.currentPeopleNameRevision else {
+                    self.clearRandomPersonMemory()
+                    return
+                }
+                self.randomMemoryAXRevoked = false
+                self.setRandomPersonMemory(result.text)
+            }
+        }
+    }
+
     func applyRandomEntryContent(_ entry: Entry) {
-        var meta = personalDateString(timestampMs: entry.createdAt)
+        let meta = personalDateString(timestampMs: entry.createdAt)
         randomMetaLabel.text = meta
         bindReviewBookmarkMarker(randomBookmarkMarker, entryId: entry.id, sourceOwner: randomBookmarkEntrySourceOwner, row: randomContentStack)
         // 空标题时整行标题不渲染（同那年今日主卡；不再用摘要回退充当标题）。
@@ -166,7 +375,21 @@ extension BearyProfileViewController {
         let duplicateBody = !randomTitle.isEmpty && (entry.content ?? "").trimmed == randomTitle
         randomBodyLabel.attributedText = duplicateBody ? nil : body
         randomContentStack.accessibilityTraits = .button
-        randomContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.random.accessibility_label", comment: ""), [meta, randomTitle, duplicateBody ? "" : body.string].filter { !$0.isEmpty }.joined(separator: "，"))
+        // Do not erase evidence of an already-authorized presentation before
+        // noticing that its source was withdrawn. A new render can arrive
+        // before the queued privacy notification, including a no-person card.
+        if let previous = randomMemoryRequestKey,
+           BearyPeopleStore.currentNamedMemoryExposure()?.scope != previous.scope
+            || !previous.scope.isCurrentInProcess()
+            || previous.owner != BearyBookmarkStore.currentOwner()
+            || BearyLocalClearDurableState.hasUnresolved {
+            clearRandomPersonMemory()
+        }
+        cancelRandomPersonMemoryWork()
+        randomMemoryDisplayedEntry = entry
+        randomMemoryDisplayRevision &+= 1
+        randomMemoryAccessibilityParts = [meta, randomTitle, duplicateBody ? "" : body.string]
+        refreshRandomPersonMemory()
         randomBodyLabel.isHidden = duplicateBody || body.length == 0
         if randomBodyLabel.isHidden {
             randomBodyGIFOverlay.clear()
@@ -214,12 +437,15 @@ extension BearyProfileViewController {
             // 隐藏后的旧篇仍留在 currentWalkEntry 里，可被点按传进详情。
             currentWalkEntry = nil
             randomBookmarkEntrySourceOwner = nil
+            resetRandomPersonMemoryPresentation()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
         BearyMotion.setHidden(false, on: randomCard)
-        if let current = currentWalkEntry, visible.contains(where: { $0.id == current.id }) {
-            // 语料刷新后当前卡仍在池内：保留，不在用户眼皮底下换卡。
+        if let current = currentWalkEntry, let fresh = visible.first(where: { $0.id == current.id }) {
+            // 保留同篇，不保留旧模型：新语料到达后正文、人物和来源一起更新。
+            currentWalkEntry = fresh
+            randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         } else if let next = BearyProfilePersonalLogic.memoryEntry(pool: visible, excludingId: lastWalkId) ?? visible.first {
             currentWalkEntry = next
             randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
@@ -228,10 +454,12 @@ extension BearyProfileViewController {
             // 同上：隐藏分支必须清空当前条目，防旧篇残留后被点按。
             currentWalkEntry = nil
             randomBookmarkEntrySourceOwner = nil
+            resetRandomPersonMemoryPresentation()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }
         guard let entry = currentWalkEntry else {
+            resetRandomPersonMemoryPresentation()
             BearyMotion.setHidden(true, on: randomCard)
             return
         }

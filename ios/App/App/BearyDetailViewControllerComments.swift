@@ -337,6 +337,9 @@ extension BearyDetailViewController {
         commentInputTextView.layer.cornerRadius = 0
         commentInputTextView.clipsToBounds = true
         commentCapsuleBackgroundView.translatesAutoresizingMaskIntoConstraints = false
+        // 本处是真正承载控件的玻璃，不是不可交互的纯背景。只有宿主启用命中，
+        // 其它通过 BearyGlass 创建的顶栏等独立背景仍保留不拦触摸的旧约定。
+        commentCapsuleBackgroundView.isUserInteractionEnabled = true
         // 玻璃形状走 cornerConfiguration（layer 圆角只作低版本回退）；
         // maximumRadius 封顶半高：带图/多行长高后圆角仍是 22，不随高涨成大药丸。
         commentCapsuleBackgroundView.layer.cornerRadius = Self.commentInputSingleLineHeight / 2
@@ -366,14 +369,12 @@ extension BearyDetailViewController {
         commentSendButton.tintColor = BearyColors.ink
         commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
         commentSendButton.addTarget(self, action: #selector(commentSendTapped), for: .touchUpInside)
-        commentSendButton.bearyAddPressFeedback()
-        // 发图钮：编辑器图片钮同款 icon_image 24pt＋Hit44＋按压反馈，钉输入框左侧。
+        // 发图钮：编辑器图片钮同款 icon_image 24pt＋Hit44，钉输入框左侧。
         commentImageButton.translatesAutoresizingMaskIntoConstraints = false
         commentImageButton.setImage(BearyFeedIconCache.image(named: "icon_image", pointSize: 24), for: .normal)
         commentImageButton.tintColor = BearyColors.ink
         commentImageButton.accessibilityLabel = NSLocalizedString("detail.comments.add_image", comment: "")
         commentImageButton.addTarget(self, action: #selector(commentImageTapped), for: .touchUpInside)
-        commentImageButton.bearyAddPressFeedback()
         // 待发配图预览区：胶囊内左上 56 缩略图＋压图角的移除小圆；无图时
         // 高 0 不占位（见 updateCommentImagePreview）。
         commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -392,19 +393,20 @@ extension BearyDetailViewController {
         commentImageRemoveButton.accessibilityLabel = NSLocalizedString("detail.comments.remove_image", comment: "")
         commentImageRemoveButton.isHidden = true
         commentImageRemoveButton.addTarget(self, action: #selector(commentImageRemoveTapped), for: .touchUpInside)
-        commentImageRemoveButton.bearyAddPressFeedback()
         commentImagePreviewContainer.addSubview(commentImagePreviewImageView)
         // 移除钮挂回复条层（不挂预览区）：压图角时 Hit44 热区上半截伸出
         // 预览区顶边，挂区内会被父视图 hitTest 截掉。
         commentImagePreviewHeightConstraint = commentImagePreviewContainer.heightAnchor.constraint(equalToConstant: 0)
         commentReplyBar.addSubview(commentCapsuleBackgroundView)
-        commentReplyBar.addSubview(commentImagePreviewContainer)
-        commentReplyBar.addSubview(commentImageButton)
-        commentReplyBar.addSubview(commentInputTextView)
-        commentReplyBar.addSubview(commentSendButton)
+        // Apple UIKit 的 UIGlassEffect 交互附着在真正的 contentView 上。
+        // UITextView 仍直接接收系统文本触摸，不能用覆层拦截或模拟选字手势。
+        let capsuleContentView = commentCapsuleBackgroundView.contentView
+        capsuleContentView.addSubview(commentImagePreviewContainer)
+        capsuleContentView.addSubview(commentInputTextView)
+        capsuleContentView.addSubview(commentSendButton)
+        capsuleContentView.addSubview(commentImageButton)
+        // 移除钮保留在外层，避免胶囊上缘截掉既有 44pt 热区。
         commentReplyBar.addSubview(commentImageRemoveButton)
-        // 发图钮叠在输入框上层：输入框后加，框会盖住收进胶囊里的图标。
-        commentReplyBar.bringSubviewToFront(commentImageButton)
         view.addSubview(commentReplyBar)
         commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         // 胶囊左右留边加大（2026-12-15）：条边距 16→20，胶囊总
@@ -457,13 +459,29 @@ extension BearyDetailViewController {
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
-        // 按压放大已删（2026-12-20 Li 选 A 版原生口径）：玻璃是独立
-        // 背景层、触摸落在输入框／钮上，interactive 形变到不了背板，
-        // 不再自写触摸跟踪放大冒充官方形变。
+        // 按压/回弹交给官方 UIGlassEffect；不添加 transform 或触摸跟踪手势。
+        // 保留原生文本选字、长按放大镜和键盘，以及低版本的系统毛玻璃。
         BearyMotion.setHidden(true, on: commentReplyBar)
         restoreCommentDraft()
         updateCommentSendButton()
         updateCommentInputHeight()
+    }
+
+    /// 辅助功能设置变化只更新现有宿主材质：不重建层级、不丢正在
+    /// 输入的文字/选区/首响应者；透明度降级用同一工厂既有配方。
+    @objc func commentGlassAccessibilityChanged() {
+        let appearance = BearyGlass.effectView(
+            interactive: !UIAccessibility.isReduceMotionEnabled,
+            capsule: true,
+            fallbackFill: .secondarySystemFill)
+        // 清除旧回退填色，再复用工厂的系统材质/实色口径。
+        commentCapsuleBackgroundView.effect = appearance.effect
+        commentCapsuleBackgroundView.backgroundColor = appearance.backgroundColor
+        commentCapsuleBackgroundView.contentView.backgroundColor = appearance.contentView.backgroundColor
+        commentCapsuleBackgroundView.clipsToBounds = appearance.clipsToBounds
+        if #available(iOS 26.0, *) {
+            commentCapsuleBackgroundView.cornerConfiguration = .capsule(maximumRadius: Double(Self.commentInputSingleLineHeight / 2))
+        }
     }
 
     // MARK: - 评论草稿（opt-A19：离开详情再回来，输入条文字还在）
@@ -497,6 +515,11 @@ extension BearyDetailViewController {
     /// fallback 显示并迁移。加载键含看者 id，账号切换后同一篇重拉。
     func updateCommentsSection() {
         guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
+            comments = []
+            legacyComments = []
+            commentsLoadedKey = nil
+            commentProjectionProof = nil
+            renderComments()
             BearyMotion.setHidden(true, on: commentsSectionStack)
             BearyMotion.setHidden(true, on: commentSectionDividerView)
             BearyMotion.setHidden(true, on: commentReplyBar)
@@ -513,7 +536,6 @@ extension BearyDetailViewController {
             _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(
                 accountId: BearyCommentLocal.accountId)
         }
-        reloadLocalComments(entryId: entryId)
         let viewerId = BearyCommentLocal.accountId
         let loadKey = entryId + "|" + String(viewerId)
         if commentsLoadedKey != loadKey {
@@ -521,6 +543,7 @@ extension BearyDetailViewController {
             legacyComments = []
             commentsLoadFailed = false
         }
+        reloadLocalComments(entryId: entryId)
         renderComments()
         applyCommentBottomInsets()
     }
@@ -528,8 +551,26 @@ extension BearyDetailViewController {
     /// 本地评论重读＋旧 fallback 去重（已映射的旧行不再显示，
     /// 本地行已接替）。同步到达／迁移进度／本地增删后都走这里。
     func reloadLocalComments(entryId: String) {
-        let accountId = BearyCommentLocal.accountId
-        comments = BearyProfileAssetsStore.liveComments(entryId: entryId, accountId: accountId)
+        let owner = BearyBookmarkStore.currentOwner()
+        let accountId = owner.accountId
+        if commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId {
+            legacyComments = []
+        }
+        guard isAuthor, entry.id == entryId else {
+            comments = []
+            legacyComments = []
+            commentProjectionProof = nil
+            return
+        }
+        let projected = BearyProfileAssetsStore.displayableComments(entryId: entryId, accountId: accountId)
+        guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
+            comments = []
+            legacyComments = []
+            commentProjectionProof = nil
+            return
+        }
+        comments = projected
+        commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)
         if accountId > 0, !legacyComments.isEmpty {
             let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
             legacyComments.removeAll { mapping[String($0.id)] != nil }
@@ -540,7 +581,10 @@ extension BearyDetailViewController {
     /// 刚到、占位可换真图），重读本地并渲染；渲染签名幂等，
     /// 无变化不重建行。
     @objc func handleProfileAssetsChanged() {
-        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else { return }
+        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
+            updateCommentsSection()
+            return
+        }
         reloadLocalComments(entryId: entryId)
         renderComments()
     }
@@ -548,16 +592,27 @@ extension BearyDetailViewController {
     /// 文末评论行：旧评论与无锚直写就是评论、留文末评论区，不迁移
     /// 成批注；段下批注已插进正文不重复列，唯锚点失效的批注降级
     /// 到这里并留原句引用。旧到新排序。
+    var hasCurrentCommentProjection: Bool {
+        guard isAuthor, let proof = commentProjectionProof else { return false }
+        return proof.entryId == entry.id && proof.owner == BearyBookmarkStore.currentOwner()
+    }
+
+    private var commentPlacement: BearyCommentPlacement {
+        BearyCommentPlacement(
+            records: comments,
+            appliedRanges: annotationLayoutItems.map { ($0.uuid, $0.annotationRange) },
+            appliedTextLength: bodyLabel.isHidden ? nil : bodyLabel.attributedText?.length)
+    }
+
     private var commentDisplayItems: [BearyCommentDisplayItem] {
+        guard hasCurrentCommentProjection else { return [] }
         let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
-        var items = comments.compactMap { record -> BearyCommentDisplayItem? in
-            // N103：空白正文且无图不渲染空白行（存储/墓碑不动）。
-            if record.content.nonBlank == nil, record.imageHash.nonBlank == nil { return nil }
-            if inlineAnnotationRange(for: record, baseText: baseText) != nil {
-                return nil
-            }
+        var items = commentPlacement.footerRecords.map { record -> BearyCommentDisplayItem in
+            // Suppress a footer row only when its annotation is present in
+            // the applied body. A resolved but unplaced note keeps its quote.
             let quote = record.anchor.flatMap { anchor -> String? in
-                anchor.resolve(in: baseText) == nil ? anchor.selectedText : nil
+                if record.imageHash == nil { return anchor.selectedText }
+                return anchor.resolve(in: baseText) == nil ? anchor.selectedText : nil
             }
             return BearyCommentDisplayItem(
                 key: record.uuid, content: record.content,
@@ -593,6 +648,19 @@ extension BearyDetailViewController {
     }
 
     func renderComments() {
+        // Body-only and trait updates can run after the projected owner
+        // retires. Refresh from a current authorized entry before publishing.
+        if !hasCurrentCommentProjection, isAuthor, let id = entry.id, !id.isEmpty {
+            reloadLocalComments(entryId: id)
+        }
+        if !hasCurrentCommentProjection {
+            comments = []
+            legacyComments = []
+            commentProjectionProof = nil
+        }
+        // Commit the inline body before deriving which records remain in
+        // the footer. Both surfaces now use the same actual placement.
+        refreshBodyAnnotations()
         // polish-p2-15: reuse rows by key when signature unchanged; only
         // added/changed rows are built, removed rows leave the stack.
         let items = commentDisplayItems
@@ -683,12 +751,12 @@ extension BearyDetailViewController {
         // 全部是段下批注时文末无行：不显评论空态误读，
         // 标题与输入栏保留（评论区定版保留）。
         BearyMotion.setHidden(
-            !items.isEmpty || commentsLoadFailed || !comments.isEmpty,
+            !items.isEmpty || commentsLoadFailed || !hasCurrentCommentProjection
+                || !commentPlacement.inlineIDs.isEmpty,
             on: commentsEmptyView)
         commentsEmptyView.refreshFloatingAnimation()
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
-        refreshBodyAnnotations()
     }
 
     @objc func commentsRetryTapped() {
@@ -995,27 +1063,27 @@ extension BearyDetailViewController {
 
     /// 左滑露出的红桶点按：同样先进删除确认。
     @objc func commentDeleteButtonTapped(_ sender: UIButton) {
-        let items = commentDisplayItems
-        guard items.indices.contains(sender.tag) else { return }
-        confirmDeleteComment(key: items[sender.tag].key)
+        guard let row = sender.superview as? BearyCommentRowView,
+              row.deleteButton === sender else { return }
+        confirmDeleteComment(key: row.commentKey)
     }
 
     /// 删除确认（2026-12-15 Li 定长按／左滑出删除＋确认）：确认后
     /// 走既有删除逻辑（本地墓碑＋撤销 toast），取消不动数据。
     func confirmDeleteComment(key: String) {
-        let items = commentDisplayItems
-        guard let index = items.firstIndex(where: { $0.key == key }) else { return }
-        let summary = items[index].content.trimmed
+        let owner = BearyBookmarkStore.currentOwner()
+        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
+              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
+              commentDisplayItems.contains(where: { $0.key == key }),
+              let selected = comments.first(where: { $0.uuid == key && $0.entryId == entryId }) else { return }
+        let summary = selected.content.trimmed
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.comments.delete", comment: ""),
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.comments.delete", comment: ""), style: .destructive) { [weak self] in
-                    guard let self = self else { return }
-                    let button = UIButton()
-                    button.tag = index
-                    self.commentDeleteTapped(button)
+                    self?.deleteLocalComment(selected, expectedOwner: owner, clearTicket: clearTicket)
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ]
@@ -1288,22 +1356,6 @@ extension BearyDetailViewController {
                 viewer.focusReturnElement = imageView
             }
         }
-    }
-
-    /// 删除（polish-p2-17 撤销保留）：本地行写墓碑立即生效，
-    /// 撤销窗口内恢复原记录；同步腿延迟到窗口后才踢，墓碑
-    /// 外发前撤销才是真撤销（已外发的墓碑合并恒胜、撤销失效，
-    /// 见 BearyProfileAssetsStore.restoreComment）。旧 fallback
-    /// 行先迁入本地再写墓碑（不调服务端删除口，服务端副本靠
-    /// 映射抑制＋墓碑同步收口，切片 4 统一清）；迁移失败行
-    /// 插回＋toast。删评论不删图字节。
-    @objc func commentDeleteTapped(_ sender: UIButton) {
-        let items = commentDisplayItems
-        guard items.indices.contains(sender.tag), let entryId = entry.id else { return }
-        let item = items[sender.tag]
-        let accountId = BearyCommentLocal.accountId
-        guard let removed = comments.first(where: { $0.uuid == item.key }) else { return }
-        deleteLocalComment(removed)
     }
 
     /// 墓碑外发延迟：撤销 toast 动作档 4 秒、VoiceOver 8 秒，
@@ -1751,16 +1803,16 @@ extension BearyDetailViewController {
     /// 同步到达／增删／正文变化／深浅切换都走这里，删批注即恢复原色。
     func refreshBodyAnnotations() {
         let base = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        let signature = [
-            base.string,
-            String(traitCollection.userInterfaceStyle.rawValue),
-            traitCollection.preferredContentSizeCategory.rawValue,
-            comments.map {
-                $0.uuid + "|" + $0.content + "|"
-                    + ($0.anchor?.selectedText ?? "") + "|"
-                    + ($0.imageHash ?? "")
-            }.joined(separator: "\u{1}"),
-        ].joined(separator: "\u{2}")
+        // Full record equality includes changed anchor position/context,
+        // order, media and owner authorization; a selectedText-only key
+        // can incorrectly reuse the previous invisible annotation layout.
+        let author = isAuthor && hasCurrentCommentProjection
+        let signature = AnnotationRenderSignature(
+            body: base.string,
+            style: traitCollection.userInterfaceStyle.rawValue,
+            contentSizeCategory: traitCollection.preferredContentSizeCategory.rawValue,
+            isAuthor: author,
+            comments: comments)
         if signature == annotationRenderSignature,
            bodyLabel.attributedText != nil {
             return
@@ -1768,7 +1820,7 @@ extension BearyDetailViewController {
         annotationRenderSignature = signature
         annotationBaseText = base.string
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
-        guard isAuthor, !comments.isEmpty, !base.string.isEmpty else {
+        guard author, !comments.isEmpty, !base.string.isEmpty else {
             bodyLabel.attributedText = base
             annotationLayoutItems = []
             annotationInsertedRanges = []
@@ -2011,7 +2063,10 @@ extension BearyDetailViewController {
     /// 批注删除确认与评论删除同口径：站内底 sheet、红色删除钮，
     /// 说明带批注原文摘要；无底部「取消」，抓手下滑／遮罩点按即取消。
     func confirmDeleteAnnotation(uuid: String) {
-        guard let record = comments.first(where: { $0.uuid == uuid }) else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
+              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
+              let record = comments.first(where: { $0.uuid == uuid && $0.entryId == entryId }) else { return }
         let summary = record.content.trimmed
         BearyConfirmSheet.show(
             from: self,
@@ -2019,7 +2074,7 @@ extension BearyDetailViewController {
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.annotation.delete", comment: ""), style: .destructive) { [weak self] in
-                    self?.deleteLocalComment(record)
+                    self?.deleteLocalComment(record, expectedOwner: owner, clearTicket: clearTicket)
                 },
             ]
         )
@@ -2027,11 +2082,27 @@ extension BearyDetailViewController {
 
     /// 本地批注／评论删除共用：写墓碑立即生效、撤销窗口内恢复、
     /// 同步腿延迟踢（与原文末删除同口径）；重渲染后选中字恢复原色。
-    func deleteLocalComment(_ removed: BearyCommentSyncRecord) {
-        guard let entryId = entry.id else { return }
-        let accountId = BearyCommentLocal.accountId
-        BearyProfileAssetsStore.removeComment(
-            uuid: removed.uuid, entryId: entryId, accountId: accountId)
+    func deleteLocalComment(_ removed: BearyCommentSyncRecord,
+                            expectedOwner: BearyBookmarkProjection.Owner,
+                            clearTicket: BearyLocalClearDurableState.LocalMutationTicket) {
+        let entryId = removed.entryId
+        let isAuthorized = { [weak self] in
+            guard let self = self else { return false }
+            return self.isAuthor && self.hasCurrentCommentProjection && self.entry.id == entryId
+                && expectedOwner == BearyBookmarkStore.currentOwner()
+                && BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+        }
+        guard isAuthorized() else { return }
+        let accountId = expectedOwner.accountId
+        let receipt = BearyProfileAssetsStore.removeConfirmedComment(
+            removed, accountId: accountId, clearTicket: clearTicket, isAuthorized: isAuthorized)
+        guard isAuthorized() else { return }
+        guard let receipt else {
+            reloadLocalComments(entryId: entryId)
+            renderComments()
+            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
+        }
         reloadLocalComments(entryId: entryId)
         renderComments()
         scheduleCommentDeleteKick()
@@ -2041,11 +2112,17 @@ extension BearyDetailViewController {
                                 ? "detail.annotation.deleted"
                                 : "detail.comments.deleted", comment: ""),
                         actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
-            guard let self = self else { return }
-            BearyProfileAssetsStore.restoreComment(removed, accountId: accountId)
+            guard let self = self, isAuthorized() else { return }
+            let restored = BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: accountId,
+                                                                           isAuthorized: isAuthorized)
+            guard isAuthorized() else { return }
             self.reloadLocalComments(entryId: entryId)
             self.renderComments()
-            self.scheduleCommentDeleteKick()
+            if restored {
+                self.scheduleCommentDeleteKick()
+            } else {
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
         }
     }
 }

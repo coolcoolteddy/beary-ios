@@ -508,6 +508,32 @@ struct BearyCommentSyncRecord: Codable, Equatable {
     }
 }
 
+/// Partition only by ranges actually published into the current body text.
+/// A failed or unavailable inline placement remains a normal footer row.
+struct BearyCommentPlacement {
+    let inlineIDs: Set<String>
+    let footerRecords: [BearyCommentSyncRecord]
+
+    init(records: [BearyCommentSyncRecord], appliedRanges: [(uuid: String, range: NSRange)],
+         appliedTextLength: Int?) {
+        let candidates = Set(records.filter { $0.anchor != nil && $0.imageHash == nil }.map(\.uuid))
+        let placed: Set<String>
+        if let length = appliedTextLength, length > 0 {
+            placed = Set(appliedRanges.compactMap { item in
+                let range = item.range
+                guard candidates.contains(item.uuid), range.location >= 0,
+                      range.length > 0, range.location <= length,
+                      range.length <= length - range.location else { return nil }
+                return item.uuid
+            })
+        } else {
+            placed = []
+        }
+        inlineIDs = placed
+        footerRecords = records.filter { !placed.contains($0.uuid) }
+    }
+}
+
 /// profile-assets 全集：一条腿交换的完整集合。解码容缺字段——旧版本
 /// 发来的集合缺评论字段时按空集解，头像缺失按空记录解，
 /// 不因字段增减整包失败。旧版本带回的自定义表情字段（emojis）
@@ -577,19 +603,56 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         })
     }
 
-    /// A single aggregation for the visible-card projection; never carry
-    /// comment bodies, images, or tombstones into a card view.
-    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
-        // Tombstones win for each UUID. Reject cross-entry conflicts instead
-        // of counting one ambiguous old comment on two cards. No repair/write.
+    /// Characters that render as nothing on their own: whitespace plus
+    /// zero-width/format marks and the object replacement character. A
+    /// body made only of these has no visible row, exactly like a blank
+    /// body; marks inside visible text (e.g. ZWJ in an emoji sequence)
+    /// are untouched because only an all-invisible body is rejected.
+    private static let invisibleOnlyCharacters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn:
+            "\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{2060}\u{FEFF}\u{FFFC}"))
+
+    /// Shared presentation projection for cards and detail, not a store repair.
+    /// Tombstones win for each UUID; reject cross-entry conflicts rather than
+    /// displaying one ambiguous record twice or under the wrong entry.
+    func displayableComments(visibleEntryIDs: Set<String>) -> [BearyCommentSyncRecord] {
         let byUUID = Dictionary(grouping: comments.filter { !$0.uuid.isEmpty }, by: { $0.uuid })
-        var counts: [String: Int] = [:]
-        for records in byUUID.values {
+        return byUUID.values.compactMap { records in
             guard let first = records.first,
                   records.allSatisfy({ $0.entryId == first.entryId }),
-                  visibleEntryIDs.contains(first.entryId) else { continue }
-            let winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
-            if !winner.deleted { counts[first.entryId, default: 0] += 1 }
+                  visibleEntryIDs.contains(first.entryId) else { return nil }
+            var winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
+            // Normalize a blank image hash in the projection copy only:
+            // the detail row treats any non-nil hash as an image slot and
+            // inline annotations require a nil hash, so "" / " " would
+            // render a broken image slot or demote an annotation to the
+            // footer. Stored records are never rewritten.
+            let hash = (winner.imageHash ?? "")
+                .trimmingCharacters(in: Self.invisibleOnlyCharacters)
+            winner.imageHash = hash.isEmpty ? nil : hash
+            // Match the detail's established N103 rule: an empty body with
+            // no image has no visible row. Image-only and inline annotations
+            // are still visible records. Never modify the original records.
+            guard !winner.deleted,
+                  !winner.content.trimmingCharacters(in: Self.invisibleOnlyCharacters).isEmpty
+                    || winner.imageHash != nil
+            else { return nil }
+            return winner
+        }
+    }
+
+    func displayableComments(entryId: String) -> [BearyCommentSyncRecord] {
+        displayableComments(visibleEntryIDs: [entryId]).sorted { a, b in
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.uuid < b.uuid
+        }
+    }
+
+    /// The card receives only counts, never comment bodies/images.
+    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for record in displayableComments(visibleEntryIDs: visibleEntryIDs) {
+            counts[record.entryId, default: 0] += 1
         }
         return counts
     }
@@ -610,9 +673,10 @@ struct BearyProfileAssetsSet: Codable, Equatable {
 
 // MARK: - 本地 store
 
-/// profile-assets 本地状态：记录集按账号分桶存 UserDefaults（游客 -1
-/// 桶，与收藏／日记本地桶同口径）；小资产字节存 Application Support
-/// 持久目录（按哈希寻址，跨账号同字节只存一份，与媒体缓存同口径）。
+/// profile-assets local state: one single local bucket in
+/// UserDefaults (the -1 bucket for every account; legacy
+/// per-account sets merge into it). Small asset bytes live in
+/// Application Support, addressed by hash (one copy per byte set).
 enum BearyProfileAssetsStore {
 
     /// 记录集变更广播名（与收藏腿同款：原始字符串，App 侧观察者按名订阅）。
@@ -625,6 +689,20 @@ enum BearyProfileAssetsStore {
     /// 主线程，锁内调用不死锁。
     private static let mutationLock = NSLock()
 
+    // UI undo receipts are finite and process-local (the toast is, too).
+    // Every successful save drops receipts when their exact tombstone
+    // changes; a restore/delete ABA cannot reuse an old token.
+    private struct ActiveCommentDeletion {
+        let token: UUID
+        let tombstone: BearyCommentSyncRecord
+        let order: UInt64
+    }
+    private static var activeCommentDeletions: [String: ActiveCommentDeletion] = [:]
+    private static var commentDeletionOrder: UInt64 = 0
+
+    /// Single local bucket (settled 2026-12-22): diaries and comments
+    /// ignore the account, so accountId never selects a different set.
+    /// Owner authorization is enforced by callers, not by bucketing.
     static func key(accountId: Int) -> String {
         "beary.v2.profileAssets.-1"
     }
@@ -758,6 +836,13 @@ enum BearyProfileAssetsStore {
         }) else { return false }
         UserDefaults.standard.set(data, forKey: storeKey)
         BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
+        if !activeCommentDeletions.isEmpty {
+            let tracked = set.comments.filter { activeCommentDeletions[$0.uuid] != nil }
+            let byUUID = Dictionary(grouping: tracked, by: { $0.uuid })
+            activeCommentDeletions = activeCommentDeletions.filter { pair in
+                byUUID[pair.key] == [pair.value.tombstone]
+            }
+        }
         cacheLock.lock()
         cachedSetData = data
         cachedSet = set
@@ -851,6 +936,16 @@ enum BearyProfileAssetsStore {
         set(accountId: accountId).liveComments(entryId: entryId)
     }
 
+    /// Detail rendering uses the same presentation semantics as card counts.
+    /// Keep its existing local recovery read, without weakening the card's
+    /// stricter read-only privacy/source proof for off-detail exposure.
+    /// Single local bucket: accountId does not isolate storage (see
+    /// key(accountId:)); callers gate on owner/author before exposing.
+    static func displayableComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
+        guard !entryId.isEmpty else { return [] }
+        return set(accountId: accountId).displayableComments(entryId: entryId)
+    }
+
     /// Read-only numeric card snapshot using the same byte-keyed cache as
     /// normal display reads. Never heal/overwrite an uncertain store in a
     /// footer render; no positive count for missing/corrupt/newer data.
@@ -917,9 +1012,7 @@ enum BearyProfileAssetsStore {
     /// 集已解码缓存，逐行调用不重解码。
     static func liveCommentCount(entryId: String, accountId: Int) -> Int {
         guard !entryId.isEmpty else { return 0 }
-        return set(accountId: accountId).comments.reduce(0) {
-            $0 + (!$1.deleted && $1.entryId == entryId ? 1 : 0)
-        }
+        return set(accountId: accountId).liveCommentCounts(visibleEntryIDs: [entryId])[entryId] ?? 0
     }
 
     /// 新增评论：带图时调用方须先经 storeAssetData 落盘校验字节
@@ -980,6 +1073,99 @@ enum BearyProfileAssetsStore {
         }
         save(current, accountId: accountId)
         postChanged()
+    }
+
+    /// Receipt for a confirmed local deletion. The original admission
+    /// ticket is retained for undo; neither a cleared table nor a later
+    /// deletion of the same UUID authorizes an old toast.
+    struct ConfirmedCommentDeletion {
+        let original: BearyCommentSyncRecord
+        fileprivate let token: UUID
+        fileprivate let clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+    }
+
+    /// A confirmed UI deletion must still identify exactly the record that
+    /// was selected. Admitting the finite mutation under the original
+    /// clear ticket lets local clear drain it before deleting destinations.
+    static func removeConfirmedComment(
+        _ expected: BearyCommentSyncRecord, accountId: Int,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        isAuthorized: () -> Bool
+    ) -> ConfirmedCommentDeletion? {
+        guard !expected.deleted, !expected.entryId.isEmpty else { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> ConfirmedCommentDeletion? in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            guard isAuthorized(), var current = completeExportSet(accountId: accountId) else { return nil }
+            let matches = current.comments.indices.filter { current.comments[$0].uuid == expected.uuid }
+            guard matches.count == 1, let index = matches.first,
+                  current.comments[index].entryId == expected.entryId,
+                  current.displayableComments(entryId: expected.entryId).first(where: {
+                      $0.uuid == expected.uuid
+                  }) == expected else { return nil }
+            // Keep the original raw record for undo, not its normalized UI copy.
+            let original = current.comments[index]
+            let tombstone = confirmedCommentTombstone(original)
+            current.comments[index] = tombstone
+            guard isAuthorized(), save(current, accountId: accountId) else { return nil }
+            postChanged()
+            guard confirmsCommentMutationSave(current, accountId: accountId) else { return nil }
+            let token = UUID()
+            if activeCommentDeletions.count >= 64,
+               let oldest = activeCommentDeletions.min(by: { $0.value.order < $1.value.order }) {
+                activeCommentDeletions.removeValue(forKey: oldest.key)
+            }
+            commentDeletionOrder &+= 1
+            activeCommentDeletions[original.uuid] = ActiveCommentDeletion(
+                token: token, tombstone: tombstone, order: commentDeletionOrder)
+            return ConfirmedCommentDeletion(original: original, token: token, clearTicket: clearTicket)
+        } ?? nil
+    }
+
+    /// The UI success/undo receipt follows actual primary and last-good
+    /// readback, not merely the write attempt. Caller holds mutationLock.
+    private static func confirmsCommentMutationSave(_ expected: BearyProfileAssetsSet,
+                                                     accountId: Int) -> Bool {
+        let storeKey = key(accountId: accountId)
+        let defaults = UserDefaults.standard
+        guard let bytes = defaults.data(forKey: storeKey),
+              bytes == defaults.data(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)),
+              !BearyStoreSchema.isNewerThanSupported(bytes),
+              let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes)
+        else { return false }
+        return decoded == expected
+    }
+
+    private static func confirmedCommentTombstone(_ record: BearyCommentSyncRecord) -> BearyCommentSyncRecord {
+        var tombstone = record
+        tombstone.deleted = true
+        tombstone.content = ""
+        tombstone.imageHash = nil
+        tombstone.anchor = nil
+        return tombstone
+    }
+
+    /// Undo only the active receipt and its exact present tombstone.
+    @discardableResult
+    static func restoreConfirmedComment(_ receipt: ConfirmedCommentDeletion, accountId: Int,
+                                        isAuthorized: () -> Bool) -> Bool {
+        let original = receipt.original
+        return BearyLocalClearDurableState.withLocalMutation(receipt.clearTicket) { () -> Bool in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            guard isAuthorized(),
+                  activeCommentDeletions[original.uuid]?.token == receipt.token,
+                  var current = completeExportSet(accountId: accountId) else { return false }
+            let matches = current.comments.indices.filter { current.comments[$0].uuid == original.uuid }
+            guard matches.count == 1, let index = matches.first,
+                  current.comments[index] == confirmedCommentTombstone(original) else { return false }
+            current.comments[index] = original
+            guard isAuthorized(), save(current, accountId: accountId) else { return false }
+            postChanged()
+            guard confirmsCommentMutationSave(current, accountId: accountId) else { return false }
+            activeCommentDeletions.removeValue(forKey: original.uuid)
+            return true
+        } ?? false
     }
 
     /// 撤销删除（窗口内）：把 UI 持有的原记录写回活态。墓碑若已
@@ -1472,7 +1658,7 @@ enum BearyExportCollections {
                 && (entryIds == nil || entryIds!.contains(entryId))
         }
         var payload = Payload()
-        payload.entryFiles = entryFiles
+        payload.entryFiles = entryFiles.filter { included($0.entryId) }
 
         let comments = assets.comments
             .filter { included($0.entryId) }
