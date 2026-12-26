@@ -155,14 +155,16 @@ extension BearyDraftStore {
     }
 
     /// 单桶迁移：存量账号草稿整库并入单桶（mergedDrafts 并集＋冲突副本），
-    /// 草稿图目录逐文件拷入（目标同名优先），源不删。调用方须已持 writeLock
+    /// 草稿图目录仅在字节相同或无覆盖复制成功时接纳，源不删。调用方须已持 writeLock
     /// 或在启动迁移串行上下文调用。
     @discardableResult
-    static func mergeLegacyDraftBucket(from sourceAccountId: Int) -> Bool {
+    static func mergeLegacyDraftBucket(from sourceAccountId: Int,
+                                       mediaPhase: BearyLegacyMediaProof.Phase = .publish) -> Bool {
         if sourceAccountId == SessionManager.localAccountId { return true }
-        guard let base = BearyPaths.appSupport else { return false }
+        guard let base = BearyPaths.appSupport,
+              mergeLegacyDraftImages(from: sourceAccountId, phase: .prepare),
+              mergeLegacyDraftImages(from: sourceAccountId, phase: mediaPhase) else { return false }
         let sourceURL = base.appendingPathComponent("beary_draft_v3_\(sourceAccountId).json")
-        var ok = true
         if FileManager.default.fileExists(atPath: sourceURL.path) {
             guard let sourceData = try? Data(contentsOf: sourceURL),
                   let sourceDrafts = BearyStoreSchema.decodeArrayStrict(BearyDraft.self, from: sourceData, decoder: JSONDecoder()) else { return false }
@@ -179,23 +181,17 @@ extension BearyDraftStore {
                 noteCommittedWrite()
             }
         }
-        let sourceImageDir = base.appendingPathComponent("beary_draft_images_\(sourceAccountId)", isDirectory: true)
-        if FileManager.default.fileExists(atPath: sourceImageDir.path),
-           let targetImageDir = BearyDraftImageStore.directory(forAccount: SessionManager.localAccountId) {
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: sourceImageDir.path) else { return false }
-            for name in names {
-                let destination = targetImageDir.appendingPathComponent(name)
-                if FileManager.default.fileExists(atPath: destination.path) { continue }
-                do {
-                    try FileManager.ensureDirectory(at: targetImageDir)
-                    try FileManager.default.copyItem(at: sourceImageDir.appendingPathComponent(name), to: destination)
-                } catch {
-                    try? FileManager.default.removeItem(at: destination)
-                    ok = false
-                }
-            }
-        }
-        return ok
+        return mergeLegacyDraftImages(from: sourceAccountId, phase: .receipt)
+    }
+
+    static func mergeLegacyDraftImages(from sourceAccountId: Int, phase: BearyLegacyMediaProof.Phase) -> Bool {
+        let targetId = SessionManager.localAccountId
+        if sourceAccountId == targetId { return true }
+        guard let base = BearyPaths.appSupport else { return false }
+        return BearyLegacyMediaProof.transferChildren(
+            from: base.appendingPathComponent("beary_draft_images_\(sourceAccountId)", isDirectory: true),
+            to: base.appendingPathComponent("beary_draft_images_\(targetId)", isDirectory: true),
+            kind: .regular, phase: phase)
     }
 
     /// 本地免登：未登录本地桶（localAccountId）的草稿并入本号桶。

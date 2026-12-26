@@ -867,9 +867,11 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         let sessionGeneration: Int
         let clearEpoch: Int
         let purge: Int
+        let editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket?
 
         func isCurrent() -> Bool {
-            accountId == BearyDraftStore.currentAccountId
+            (editorClearTicket.map { BearyLocalClearDurableState.acceptsLocalMutation($0) } ?? true)
+                && accountId == BearyDraftStore.currentAccountId
                 && authEpoch == SessionManager.shared.currentAuthEpoch
                 && sessionGeneration == SessionManager.shared.currentSessionGeneration
                 && clearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch
@@ -1002,8 +1004,10 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     /// 配一段录音：key 为 voiceId（草稿）或 entryId（详情）；
     /// presenter 用于首次同意框。杀进程时转录中的记录在此自动续跑
     /// （同幂等键、只补未成功段，不重复扣）。
-    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?) {
-        guard accountId == BearyDraftStore.currentAccountId,
+    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?,
+                   editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil) {
+        guard editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) }) ?? true,
+              accountId == BearyDraftStore.currentAccountId,
               let identity = BearyDraftImageStore.VideoFileFingerprint.read(audioURL),
               BearyVoiceStore.sanitizedId(key) == key,
               let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId),
@@ -1016,7 +1020,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             authEpoch: SessionManager.shared.currentAuthEpoch,
             sessionGeneration: SessionManager.shared.currentSessionGeneration,
             clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch,
-            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId ?? SessionManager.localAccountId))
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId ?? SessionManager.localAccountId),
+            editorClearTicket: editorClearTicket)
         let same = binding == next
         if !same {
             flushPendingText()
@@ -1281,9 +1286,18 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
 
     @discardableResult
     private func persist(_ proposed: BearyTranscriptRecord) -> Bool {
-        guard let binding, let receipt,
-              let saved = BearyTranscriptStore.saveChecked(proposed, expected: receipt,
-                  accountId: accountId, authorized: { binding.isCurrent() }) else { return false }
+        guard let binding, binding.isCurrent(), let receipt else { return false }
+        let save = {
+            BearyTranscriptStore.saveChecked(proposed, expected: receipt,
+                accountId: binding.accountId, authorized: { binding.isCurrent() })
+        }
+        let result: BearyTranscriptStore.Snapshot?
+        if let editorClearTicket = binding.editorClearTicket {
+            result = BearyLocalClearDurableState.withLocalMutation(editorClearTicket, save) ?? nil
+        } else {
+            result = save()
+        }
+        guard let saved = result, binding.isCurrent() else { return false }
         self.receipt = saved.receipt
         confirmedRecord = saved.record
         record = saved.record

@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import Darwin
 
 // ===== 语音日记 App 端（录音＋播放，不转录）=====
 // 口径（Li 2026-12-08 定）：只需要一个录音功能，不要搞复杂。
@@ -36,17 +37,236 @@ import AVFoundation
 /// 语音库：本地只存（Application Support/beary_voice_<uid>/），
 /// 与草稿图片目录同款分桶口径；文件只由本文件与编辑器读写，
 /// 草稿清扫与发布中心都不碰这里（发布成功后改名，不删除）。
+/// Receipt for one prepared local editor recording, not an admission
+/// authority. The original document ticket remains the sole clear fence.
+/// Only the existing archive writer can confirm actual primary publication.
+final class BearyEditorVoiceMarkerReceipt {
+    let voiceId: String
+    let sourceStamp: BearyEditorPreparedFile.Stamp
+    let url: URL
+    let stamp: BearyEditorPreparedFile.Stamp
+    let entryId: String
+    let hash: String
+
+    private let lock = NSLock()
+    private var retired = false
+    private var inPrimary = false
+    private var writeAttempted = false
+    private var verified = false
+    private var verifiedMatches = false
+    // Sticky after exact V publication or ambiguous post-write failure;
+    // a later preflight failure cannot clear that existing obligation.
+    private enum Obligation { case none, confirmed, uncertain }
+    private var obligation = Obligation.none
+
+    init(voiceId: String, sourceStamp: BearyEditorPreparedFile.Stamp,
+         url: URL, stamp: BearyEditorPreparedFile.Stamp, entryId: String, hash: String) {
+        self.voiceId = voiceId
+        self.sourceStamp = sourceStamp
+        self.url = url
+        self.stamp = stamp
+        self.entryId = entryId
+        self.hash = hash
+    }
+
+    var isRetired: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return retired
+    }
+
+    /// A prepared receipt with no actual primary effect may be retired even
+    /// while its ordinary recording-recovery marker exists. In-flight or
+    /// potentially published evidence must not be overwritten by a new intent.
+    func retireForChangedIntent(markerAbsent: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !inPrimary, obligation == .none || markerAbsent else { return false }
+        retired = true
+        return true
+    }
+
+    func beginPrimaryAttempt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !retired, !inPrimary else { return false }
+        inPrimary = true
+        writeAttempted = false
+        verified = false
+        verifiedMatches = false
+        return true
+    }
+
+    func noteWriteAttempt() {
+        lock.lock()
+        defer { lock.unlock() }
+        if inPrimary { writeAttempted = true }
+    }
+
+    func noteVerifiedRows(_ rows: [Entry]) {
+        let matches = rows.filter { $0.id == entryId }
+        lock.lock()
+        defer { lock.unlock() }
+        guard inPrimary else { return }
+        verified = true
+        verifiedMatches = matches.count == 1 && matches[0].voiceKey?.lowercased() == hash.lowercased()
+        if verifiedMatches { obligation = .confirmed }
+    }
+
+    func finishPrimaryAttempt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard inPrimary else { return false }
+        if writeAttempted && !verified, obligation == .none { obligation = .uncertain }
+        inPrimary = false
+        return verified && verifiedMatches
+    }
+}
+
+/// Exact same-day editor replacement. Keep the old recording bytes in the
+/// existing content cache before atomic replacement. Never sweep a stem.
+struct BearyEditorVoiceReplacementPlan {
+    let audio: BearyEditorPreparedFile
+    let oldAudio: [URL: BearyEditorPreparedFile.Stamp]
+    let transcript: BearyEditorPreparedFile?
+    let transcriptSource: URL?
+    let transcriptSourceStamp: BearyEditorPreparedFile.Stamp?
+    let oldTranscript: URL?
+    let oldTranscriptStamp: BearyEditorPreparedFile.Stamp?
+
+    static func prepare(audio: BearyEditorPreparedFile, voiceId: String, entryId: String,
+                        originalVoiceKey: String?, originalVoiceDuration: Int?, accountId: Int?,
+                        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+                        isCurrent: () -> Bool) -> BearyEditorVoiceReplacementPlan? {
+        guard isCurrent(), audio.isUnchanged(),
+              let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId) else { return nil }
+        let stem = BearyVoiceStore.sanitizedId(entryId)
+        guard audio.target.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
+              audio.target.deletingPathExtension().lastPathComponent == stem,
+              audio.source.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
+              audio.source.deletingPathExtension().lastPathComponent == voiceId,
+              BearyVoiceStore.supportedExtensions.contains(audio.target.pathExtension.lowercased()),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+              audio.targetStamp == .absent || names.contains(audio.target.lastPathComponent) else { return nil }
+        var oldFingerprints = Set<String>()
+        var oldAudio: [URL: BearyEditorPreparedFile.Stamp] = [:]
+        for name in names where name.hasPrefix(stem + ".")
+            && BearyVoiceStore.supportedExtensions.contains((name as NSString).pathExtension.lowercased()) {
+            let url = dir.appendingPathComponent(name)
+            if url == audio.source || (url == audio.target && audio.temporary == nil) { continue }
+            guard isCurrent(), let stamp = BearyEditorPreparedFile.stamp(url),
+                  case .present(_, _, let mode, let bytes, _, _, _, _) = stamp,
+                  mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+                  let expected = originalVoiceKey, BearyCloudKitSync.isContentHash(expected),
+                  BearyEditorPreparedFile.hashFile(url, isCurrent: isCurrent) == expected.lowercased(),
+                  BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+            if !BearyCloudKitSync.editorEnsurePersistentMedia(forKey: expected, clearTicket: clearTicket) {
+                guard (try? BearyCloudKitSync.cacheMediaFile(at: url, totalBytes: bytes, progress: nil,
+                    isCancelled: { !isCurrent() }, editorClearTicket: clearTicket,
+                    expectedEditorHash: expected)) == expected else { return nil }
+            }
+            guard isCurrent(), BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+            if let originalVoiceDuration { oldFingerprints.insert("\(bytes)-\(originalVoiceDuration)") }
+            if url != audio.target { oldAudio[url] = stamp }
+        }
+        // Source == target: metadata drift may not delete the actual source
+        // or its existing transcript. No new transcript adoption here.
+        if audio.source == audio.target {
+            return BearyEditorVoiceReplacementPlan(audio: audio, oldAudio: oldAudio, transcript: nil,
+                transcriptSource: nil, transcriptSourceStamp: nil, oldTranscript: nil, oldTranscriptStamp: nil)
+        }
+        let transcriptSource = dir.appendingPathComponent("\(BearyVoiceStore.sanitizedId(voiceId)).transcript.json")
+        let transcriptTarget = dir.appendingPathComponent("\(stem).transcript.json")
+        guard let sourceStamp = BearyEditorPreparedFile.stamp(transcriptSource),
+              let targetStamp = BearyEditorPreparedFile.stamp(transcriptTarget) else { return nil }
+        func readable(_ url: URL, stamp: BearyEditorPreparedFile.Stamp) -> Bool {
+            if stamp == .absent { return true }
+            guard isCurrent(), case .present(_, _, let mode, _, _, _, _, _) = stamp,
+                  mode & UInt16(S_IFMT) == UInt16(S_IFREG), url.isFileURL,
+                  let data = try? Data(contentsOf: url), // local-first: allow local transcript sidecar file only
+                  (try? JSONDecoder().decode(BearyTranscriptRecord.self, from: data)) != nil else { return false }
+            return BearyEditorPreparedFile.stamp(url) == stamp
+        }
+        guard readable(transcriptSource, stamp: sourceStamp), readable(transcriptTarget, stamp: targetStamp) else { return nil }
+        let transcript: BearyEditorPreparedFile?
+        if sourceStamp != .absent {
+            guard let prepared = BearyEditorPreparedFile.prepare(source: transcriptSource, target: transcriptTarget,
+                    allowReplacement: true, isCurrent: isCurrent),
+                  prepared.sourceStamp == sourceStamp, prepared.targetStamp == targetStamp else { return nil }
+            transcript = prepared
+        } else {
+            transcript = nil
+        }
+        if targetStamp != .absent, transcript?.temporary != nil || transcript == nil {
+            // On a retry, the new audio may already occupy the old extension.
+            // Reconstruct only the old fingerprint from the independently
+            // verified, previously preserved content-addressed old bytes.
+            if oldFingerprints.isEmpty, let originalVoiceKey, let originalVoiceDuration,
+               BearyCloudKitSync.editorEnsurePersistentMedia(forKey: originalVoiceKey, clearTicket: clearTicket),
+               let oldURL = BearyCloudKitSync.editorLocalMediaURL(forKey: originalVoiceKey, clearTicket: clearTicket),
+               let oldStamp = BearyEditorPreparedFile.stamp(oldURL),
+               case .present(_, _, let mode, let bytes, _, _, _, _) = oldStamp,
+               mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+               BearyEditorPreparedFile.hashFile(oldURL, isCurrent: isCurrent) == originalVoiceKey.lowercased(),
+               BearyEditorPreparedFile.stamp(oldURL) == oldStamp {
+                oldFingerprints.insert("\(bytes)-\(originalVoiceDuration)")
+            }
+            // The old target must actually describe the proven old audio;
+            // a readable but unrelated/legacy unknown sidecar is not deletion
+            // authority. A retry with the new exact transcript already there
+            // is instead recognized by the prepared equality receipt.
+            guard transcriptTarget.isFileURL,
+                  let bytes = try? Data(contentsOf: transcriptTarget), // local-first: allow local transcript sidecar only
+                  let record = try? JSONDecoder().decode(BearyTranscriptRecord.self, from: bytes),
+                  let fingerprint = record.sourceFingerprint, oldFingerprints.contains(fingerprint),
+                  BearyEditorPreparedFile.stamp(transcriptTarget) == targetStamp else { return nil }
+        }
+        return BearyEditorVoiceReplacementPlan(audio: audio, oldAudio: oldAudio, transcript: transcript,
+            transcriptSource: transcriptSource, transcriptSourceStamp: sourceStamp,
+            oldTranscript: transcriptTarget, oldTranscriptStamp: targetStamp)
+    }
+
+    func isUnchanged() -> Bool {
+        audio.isUnchanged() && oldAudio.allSatisfy { BearyEditorPreparedFile.stamp($0.key) == $0.value }
+            && transcript?.isUnchanged() != false
+            && transcriptSource.map { BearyEditorPreparedFile.stamp($0) == transcriptSourceStamp } != false
+            && oldTranscript.map { BearyEditorPreparedFile.stamp($0) == oldTranscriptStamp } != false
+    }
+
+    /// Called only after exact primary receipt and original clear admission.
+    /// No hashing/streaming or stem-wide deletion under the short claim.
+    func commit() -> Bool {
+        guard isUnchanged(), audio.install() else { return false }
+        if let transcript {
+            guard BearyStoreSchema.mayWrite(to: transcript.target), transcript.install() else { return false }
+        } else if let oldTranscript, let oldTranscriptStamp, oldTranscriptStamp != .absent {
+            guard BearyEditorPreparedFile.stamp(oldTranscript) == oldTranscriptStamp,
+                  BearyStoreSchema.mayWrite(to: oldTranscript) else { return false }
+            do { try FileManager.default.removeItem(at: oldTranscript) }
+            catch { return false }
+            guard BearyEditorPreparedFile.stamp(oldTranscript) == .absent else { return false }
+        }
+        for (url, stamp) in oldAudio {
+            guard BearyEditorPreparedFile.stamp(url) == stamp else { return false }
+            do { try FileManager.default.removeItem(at: url) }
+            catch { return false }
+            guard BearyEditorPreparedFile.stamp(url) == .absent else { return false }
+        }
+        return true
+    }
+}
+
 enum BearyVoiceStore {
     /// 导入支持的扩展名（AVAudioPlayer 能播的常见音频格式；
     /// 文件选择器另有 UTType.audio 一道关）。
-    static let supportedExtensions: Set<String> = ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
+    static let supportedExtensions = BearyVoiceFileNaming.supportedExtensions
 
     /// 语音库目录（不存在即建；单桶恒 beary_voice_-1，nil 账号
     /// 同归本地桶——151 反馈游客导入录音恒失败即此守卫，与草稿
     /// 保存失败同根，见 #4154 对草稿／图片目录的同款归一）。
     static func readOnlyDirectory(forAccount accountId: Int?) -> URL? {
         _ = accountId
-        return BearyPaths.appSupport?.appendingPathComponent("beary_voice_-1", isDirectory: true)
+        return BearyVoiceFileNaming.directory
     }
 
     static func directory(forAccount accountId: Int?) -> URL? {
@@ -60,7 +280,7 @@ enum BearyVoiceStore {
     /// entryId 只留字母／数字／-／_，其余字符换成 -（与
     /// BearyDraftStore.editCheckpointFileURL 同款口径，防路径穿越）。
     static func sanitizedId(_ id: String) -> String {
-        id.sanitizedFileStem(replacingWith: "-")
+        BearyVoiceFileNaming.sanitizedId(id)
     }
 
     /// 草稿期录音文件 URL：<voiceId>.<ext>。
@@ -101,20 +321,22 @@ enum BearyVoiceStore {
 
     /// 导入音频落库：源文件拷进语音库，文件名 <voiceId>.<源扩展名>；
     /// 成功返回 (voiceId, ext)，失败返回 nil。
-    static func importAudio(from sourceURL: URL, accountId: Int?) -> (voiceId: String, fileExtension: String)? {
+    static func importAudio(from sourceURL: URL, accountId: Int?,
+                            clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> (voiceId: String, fileExtension: String)? {
         let ext = sourceURL.pathExtension.lowercased()
-        guard supportedExtensions.contains(ext) else { return nil }
+        guard supportedExtensions.contains(ext), BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
         let voiceId = UUID().uuidString
-        guard let url = fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId) else { return nil }
-        do {
-            try FileManager.copyItemReplacing(at: sourceURL, to: url)
-            // 引用先落：草稿保存前被杀，启动清扫凭 sidecar 恢复。
-            writeRecordingReference(voiceId: voiceId, accountId: accountId)
-            return (voiceId, ext)
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        do { try FileManager.default.copyItem(at: sourceURL, to: staged) } catch { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            guard let url = fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId) else { return nil }
+            do {
+                try FileManager.default.moveItem(at: staged, to: url)
+                writeRecordingReference(voiceId: voiceId, accountId: accountId)
+                return (voiceId, ext)
+            } catch { return nil }
+        } ?? nil
     }
 
     /// 发布成功后改名：<voiceId>.<ext> → <entryId>.<ext>（目标已存在先删，
@@ -209,6 +431,66 @@ enum BearyVoiceStore {
         guard let player = try? AVAudioPlayer(contentsOf: url),
               player.duration.isFinite, player.duration > 0 else { return nil }
         return player.duration
+    }
+
+    /// Playback-row metadata only. No AVAudioPlayer or audio-session
+    /// preparation while a card is merely being configured. Existing import
+    /// and recovery validation still uses duration(of:) unchanged.
+    private final class PlaybackMetadataBox {
+        let identity: BearyDraftImageStore.VideoFileFingerprint
+        let duration: TimeInterval
+        init(identity: BearyDraftImageStore.VideoFileFingerprint, duration: TimeInterval) {
+            self.identity = identity
+            self.duration = duration
+        }
+    }
+
+    private static let playbackMetadataCache: NSCache<NSString, PlaybackMetadataBox> = {
+        let cache = NSCache<NSString, PlaybackMetadataBox>()
+        cache.countLimit = 128
+        return cache
+    }()
+
+    private static let playbackMetadataQueue = DispatchQueue(label: "beary.voice.playback.metadata", qos: .utility)
+    static func requestPlaybackMetadata(of url: URL,
+        completion: @escaping ((identity: BearyDraftImageStore.VideoFileFingerprint, duration: TimeInterval)?) -> Void) {
+        playbackMetadataQueue.async { completion(playbackMetadata(of: url)) }
+    }
+
+    static func cachedPlaybackDuration(of url: URL, identity: BearyDraftImageStore.VideoFileFingerprint) -> TimeInterval? {
+        let key = url.standardizedFileURL.path as NSString
+        guard let cached = playbackMetadataCache.object(forKey: key), cached.identity == identity else { return nil }
+        return cached.duration
+    }
+
+    /// Called on a background queue. AVAudioFile and AVURLAsset metadata
+    /// are hints, not equivalent to AVAudioPlayer's actual ability to play.
+    static func playbackMetadata(of url: URL) -> (identity: BearyDraftImageStore.VideoFileFingerprint, duration: TimeInterval)? {
+        guard url.isFileURL, supportedExtensions.contains(url.pathExtension.lowercased()),
+              let before = BearyDraftImageStore.VideoFileFingerprint.read(url) else { return nil }
+        let key = url.standardizedFileURL.path as NSString
+        if let cached = playbackMetadataCache.object(forKey: key), cached.identity == before {
+            return (before, cached.duration)
+        }
+        func usable(_ value: TimeInterval) -> Bool {
+            value.isFinite && value > 0 && value < Double(Int.max / 10)
+        }
+        let seconds: TimeInterval
+        if let file = try? AVAudioFile(forReading: url), file.processingFormat.sampleRate > 0,
+           usable(Double(file.length) / file.processingFormat.sampleRate) {
+            seconds = Double(file.length) / file.processingFormat.sampleRate
+        } else {
+            // Some imported containers are readable by AVFoundation's asset
+            // metadata even when AVAudioFile cannot open the packet format.
+            // Do not create a player as an eager fallback.
+            let asset = AVURLAsset(url: url)
+            let duration = CMTimeGetSeconds(asset.duration)
+            guard !asset.tracks(withMediaType: .audio).isEmpty, usable(duration) else { return nil }
+            seconds = duration
+        }
+        guard BearyDraftImageStore.VideoFileFingerprint.read(url) == before else { return nil }
+        playbackMetadataCache.setObject(PlaybackMetadataBox(identity: before, duration: seconds), forKey: key)
+        return (before, seconds)
     }
 
     /// 引用 sidecar 文件名后缀：起录／导入落库时先写，草稿引用
@@ -315,11 +597,19 @@ final class BearyVoiceRecorder: NSObject {
     private var smoothedLevel: Float = 0
     private var lastTick: CFTimeInterval = 0
     private var interruptionObserver: NSObjectProtocol?
+    private var clearObserver: NSObjectProtocol?
+    // Constructed for one explicit start action, before permission can
+    // suspend that action. Never acquire a fresh ticket on a late callback.
+    private let localClearTicket = BearyLocalClearDurableState.captureLocalMutation()
+    private var recordingGeneration: UInt64 = 0
     private var finished = false
 
     deinit {
         displayLink?.invalidate()
         if let observer = interruptionObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = clearObserver {
             NotificationCenter.default.removeObserver(observer)
         }
         // 析构即停录（编辑器中途退出时麦克风不一直开着）；不调 onFinish。
@@ -335,49 +625,83 @@ final class BearyVoiceRecorder: NSObject {
     /// 开始录音：先要麦克风权限（被拒即 permissionDenied），再配会话起录。
     /// 回调在主线程。
     func start(accountId: Int?) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.start(accountId: accountId) }
+            return
+        }
         guard !isRecording else { return }
+        stopObservingClear()
+        recordingGeneration &+= 1
+        let generation = recordingGeneration
         self.accountId = accountId
         finished = false
         reachedMaxDuration = false
+        guard BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket) else {
+            queueFinish(.failure(.saveFailed), generation: generation)
+            return
+        }
+        // The explicit clear posts this event synchronously on main after
+        // retiring admission and before starting its sweep worker.
+        clearObserver = NotificationCenter.default.addObserver(
+            forName: BearyLocalClearDurableState.didBeginNotification,
+            object: nil, queue: nil
+        ) { [weak self] _ in
+            self?.retireForClear()
+        }
         let session = AVAudioSession.sharedInstance()
         switch session.recordPermission {
         case .denied:
-            DispatchQueue.main.async { self.onFinish?(.failure(.permissionDenied)) }
+            queueFinish(.failure(.permissionDenied), generation: generation)
             return
         case .undetermined:
             session.requestRecordPermission { [weak self] granted in
                 guard let self = self else { return }
                 DispatchQueue.main.async {
-                    guard !self.finished else { return }
+                    guard self.recordingGeneration == generation, !self.finished else { return }
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(self.localClearTicket) else {
+                        self.retireForClear()
+                        return
+                    }
                     if granted {
-                        self.beginRecording()
+                        self.beginRecording(generation: generation)
                     } else {
-                        self.onFinish?(.failure(.permissionDenied))
+                        self.queueFinish(.failure(.permissionDenied), generation: generation)
                     }
                 }
             }
             return
         case .granted:
-            beginRecording()
+            beginRecording(generation: generation)
         @unknown default:
-            beginRecording()
+            beginRecording(generation: generation)
         }
     }
 
-    private func beginRecording() {
-        guard !finished else { return }
+    private func beginRecording(generation: UInt64) {
+        guard recordingGeneration == generation, !finished else { return }
+        // Only startup's finite sidecar / file creation is admitted. The
+        // live recording never holds a claim across frames: clear stops it
+        // synchronously before the worker and invalidates its receipt.
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            beginRecordingAdmitted(generation: generation)
+            return true
+        }
+        if admitted != true { retireForClear() }
+    }
+
+    private func beginRecordingAdmitted(generation: UInt64) {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .default, options: [])
             try session.setActive(true)
         } catch {
-            DispatchQueue.main.async { self.onFinish?(.failure(.sessionFailed)) }
+            queueFinish(.failure(.sessionFailed), generation: generation)
             return
         }
         // 直接写语音库：先落引用 sidecar 再起录，杀 App 也能恢复。
         guard let (voiceId, recordURL) = BearyVoiceStore.beginRecordingFile(accountId: accountId) else {
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         recordingVoiceId = voiceId
@@ -391,14 +715,14 @@ final class BearyVoiceRecorder: NSObject {
         guard let recorder = try? AVAudioRecorder(url: recordURL, settings: settings) else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
+            queueFinish(.failure(.startFailed), generation: generation)
             return
         }
         recorder.isMeteringEnabled = true
         guard recorder.record() else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
             BearySoundPlayer.restoreAmbientSession()
-            DispatchQueue.main.async { self.onFinish?(.failure(.startFailed)) }
+            queueFinish(.failure(.startFailed), generation: generation)
             return
         }
         self.recorder = recorder
@@ -433,6 +757,10 @@ final class BearyVoiceRecorder: NSObject {
 
     fileprivate func meterTick(_ link: CADisplayLink) {
         guard isRecording, let start = startDate, let recorder = recorder else { return }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket) else {
+            retireForClear()
+            return
+        }
         recorder.updateMeters()
         let power = recorder.averagePower(forChannel: 0)
         let normalized = max(0, min(1, Float((power + 45) / 39)))
@@ -455,7 +783,20 @@ final class BearyVoiceRecorder: NSObject {
     /// 停表：<1 秒即丢弃（tooShort），否则拷进语音库回 voiceId 与时长。
     /// 重复调只认第一次（打断与点停止撞上时不重复回调）。
     func stop() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.stop() }
+            return
+        }
         guard isRecording, !finished else { return }
+        let generation = recordingGeneration
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            stopAdmitted(generation: generation)
+            return true
+        }
+        if admitted != true { retireForClear() }
+    }
+
+    private func stopAdmitted(generation: UInt64) {
         finished = true
         displayLink?.invalidate()
         displayLink = nil
@@ -464,7 +805,7 @@ final class BearyVoiceRecorder: NSObject {
             interruptionObserver = nil
         }
         guard let recorder = recorder else {
-            finishFailed(.startFailed)
+            finishFailed(.startFailed, generation: generation)
             return
         }
         let elapsed = recorder.currentTime
@@ -474,12 +815,12 @@ final class BearyVoiceRecorder: NSObject {
         isRecording = false
         BearySoundPlayer.restoreAmbientSession()
         guard let voiceId = recordingVoiceId else {
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         guard elapsed >= 1 else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            DispatchQueue.main.async { self.onFinish?(.failure(.tooShort)) }
+            queueFinish(.failure(.tooShort), generation: generation)
             return
         }
         // 文件已在语音库；验可读时长才算成稿，引用 sidecar 留着
@@ -487,40 +828,96 @@ final class BearyVoiceRecorder: NSObject {
         guard FileManager.default.fileExists(atPath: recordURL.path),
               BearyVoiceStore.duration(of: recordURL) != nil else {
             BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            DispatchQueue.main.async { self.onFinish?(.failure(.saveFailed)) }
+            queueFinish(.failure(.saveFailed), generation: generation)
             return
         }
         let duration = Int(elapsed.rounded())
-        DispatchQueue.main.async { self.onFinish?(.success((voiceId: voiceId, duration: duration))) }
+        queueFinish(.success((voiceId: voiceId, duration: duration)), generation: generation)
     }
 
     /// 取消录音：停表并删文件，不调 onFinish（调用方直接撤行）。
     func cancel() {
-        // 权限未回时取消也要生效：finished 先置位，权限回调回来
-        // beginRecording 见 finished 直接放弃，不 resurrect 录音。
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { self.cancel() }
+            return
+        }
+        // Cancel retires the permission and already queued terminal result.
+        recordingGeneration &+= 1
         finished = true
-        guard isRecording else { return }
+        stopObservingClear()
+        stopRecorderObservers()
+        let activeRecorder = recorder
+        let voiceId = recordingVoiceId
+        recorder = nil
+        recordingVoiceId = nil
+        isRecording = false
+        guard let activeRecorder else { return }
+        let admitted = BearyLocalClearDurableState.withLocalMutation(localClearTicket) {
+            activeRecorder.stop()
+            // Preserve ordinary explicit cancellation's original cleanup,
+            // but never delete a file from a retired local-clear generation.
+            if let voiceId {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            }
+            return true
+        }
+        if admitted != true { activeRecorder.stop() }
+        BearySoundPlayer.restoreAmbientSession()
+    }
+
+    private func stopObservingClear() {
+        if let observer = clearObserver {
+            NotificationCenter.default.removeObserver(observer)
+            clearObserver = nil
+        }
+    }
+
+    private func stopRecorderObservers() {
         displayLink?.invalidate()
         displayLink = nil
         if let observer = interruptionObserver {
             NotificationCenter.default.removeObserver(observer)
             interruptionObserver = nil
         }
-        if let recorder = recorder {
-            recorder.stop()
-            if let voiceId = recordingVoiceId {
-                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            }
-        }
-        recorder = nil
-        isRecording = false
-        BearySoundPlayer.restoreAmbientSession()
     }
 
-    private func finishFailed(_ failure: Failure) {
+    private func retireForClear() {
+        // Invalidate permission and terminal callbacks before stopping the
+        // recorder. A native stop may enqueue callbacks. Leave the actual
+        // archived recording/sidecar to the one confirmed clear worker.
+        recordingGeneration &+= 1
+        let generation = recordingGeneration
+        finished = true
+        stopObservingClear()
+        stopRecorderObservers()
+        let activeRecorder = recorder
+        recorder = nil
+        recordingVoiceId = nil
+        isRecording = false
+        if let activeRecorder {
+            activeRecorder.stop()
+            BearySoundPlayer.restoreAmbientSession()
+        }
+        queueFinish(.failure(.saveFailed), generation: generation)
+    }
+
+    private func queueFinish(_ result: Result<(voiceId: String, duration: Int), Failure>, generation: UInt64) {
+        guard recordingGeneration == generation else { return }
+        finished = true
+        DispatchQueue.main.async {
+            guard self.recordingGeneration == generation else { return }
+            self.stopObservingClear()
+            let admitted = BearyLocalClearDurableState.acceptsLocalMutation(self.localClearTicket)
+            // The recording may have stopped and been verified just before
+            // clear began. That is not a valid success after clear starts.
+            self.onFinish?(admitted ? result : .failure(.saveFailed))
+        }
+    }
+
+    private func finishFailed(_ failure: Failure, generation: UInt64) {
         isRecording = false
         BearySoundPlayer.restoreAmbientSession()
-        DispatchQueue.main.async { self.onFinish?(.failure(failure)) }
+        queueFinish(.failure(failure), generation: generation)
     }
 }
 
@@ -1433,11 +1830,100 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     private let currentLabel = UILabel()
     private let durationLabel = UILabel()
     private var player: AVAudioPlayer?
+    private struct SavedPlaybackProof {
+        let publication: Int
+        let trash: Int
+        let tombstones: Int
+        func current() -> Bool {
+            !BearySettingsViewController.hasUnresolvedLocalClear
+                && BearyPeoplePublicationFence.shared.current() == publication
+                && BearyTrashSyncStore.currentWriteSequence() == trash
+                && BearyTombstoneStore.currentPeopleExposureRevision() == tombstones
+        }
+    }
+
+    private struct PlaybackSource {
+        let url: URL
+        let identity: BearyDraftImageStore.VideoFileFingerprint
+        let owner: Int
+        let auth: Int
+        let session: Int
+        let clear: Int
+        let purge: Int
+        let savedEntry: Entry?
+
+        static func confirmedOwner(verifyGuestCredential: Bool = true) -> Int? {
+            let session = SessionManager.shared
+            if let id = session.currentUser?.id {
+                // Confirmed local profile may be offline; never turn local
+                // playback into a remote authentication request.
+                return BearyDraftStore.currentAccountId == id ? id : nil
+            }
+            // A resolved guest is already a confirmed display owner. Only
+            // explicit playback (and unresolved onboarding) needs the full
+            // Keychain/cookie guest proof, not every idle card.
+            guard (verifyGuestCredential || !session.identityResolved || session.authUnknown)
+                    ? session.isConfirmedLocalGuest : true else { return nil }
+            return BearyDraftStore.currentAccountId == SessionManager.localAccountId ? SessionManager.localAccountId : nil
+        }
+
+        func current(verifyGuestCredential: Bool = true, requireClear: Bool = true) -> Bool {
+            (!requireClear || !BearySettingsViewController.hasUnresolvedLocalClear)
+                && Self.confirmedOwner(verifyGuestCredential: verifyGuestCredential) == owner
+                && auth == SessionManager.shared.currentAuthEpoch
+                && session == SessionManager.shared.currentSessionGeneration
+                && clear == BearyCloudKitCheckpointStore.currentClearEpoch
+                && purge == BearyEntrySync.shared.purgeGeneration(forAccountId: owner)
+                && BearyDraftImageStore.VideoFileFingerprint.read(url) == identity
+        }
+
+        /// Only on a user's actual playback action, off-main. The current
+        /// unique primary must still own these bytes and the original
+        /// privacy context. A missing/corrupt/trashed record grants nothing.
+        func proveSaved() -> SavedPlaybackProof? {
+            guard let expected = savedEntry, let id = expected.id, !id.isEmpty,
+                  let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+            let proof = SavedPlaybackProof(publication: publication,
+                trash: BearyTrashSyncStore.currentWriteSequence(),
+                tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+            guard proof.current(), let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: owner),
+                  let trashed = BearyTrashSyncStore.strictPeopleTrashIds(accountId: owner,
+                    expectedSequence: proof.trash, expectedPublication: publication),
+                  !blocked.contains(id), !trashed.contains(id),
+                  let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: owner, matching: [id]),
+                  rows.count == 1, let actual = rows.first,
+                  actual.isMine != false, !actual.isPlaceholder,
+                  actual.authorId == nil || actual.authorId == owner,
+                  actual.voiceKey == expected.voiceKey,
+                  actual.voiceDuration == expected.voiceDuration,
+                  actual.voiceFileExtension == expected.voiceFileExtension,
+                  actual.archived == nil || actual.archived == 0 || actual.archived == 1,
+                  actual.faceLocked == nil || actual.faceLocked == 0 || actual.faceLocked == 1,
+                  actual.isArchived == expected.isArchived,
+                  actual.isFaceLocked == expected.isFaceLocked,
+                  actual.faceLockedAt == expected.faceLockedAt,
+                  BearyDraftImageStore.VideoFileFingerprint.read(url) == identity else { return nil }
+            if let hash = actual.voiceKey, BearyCloudKitSync.isContentHash(hash) {
+                guard BearyDiaryAttachmentStore.fileHash(at: url) == hash else { return nil }
+            }
+            guard proof.current(), BearyDraftImageStore.VideoFileFingerprint.read(url) == identity else { return nil }
+            return proof
+        }
+    }
+    private var playbackSource: PlaybackSource?
+    private var activeSavedProof: SavedPlaybackProof?
+    private var bindingGeneration = 0
+    private var pendingPlayback: Int?
+    private var playbackOperation = 0
+    /// Recheck the callers' existing diary-lock policy before playback. No
+    /// new access grant is created by preparing a decoder.
+    private var mayAccessSource: (() -> Bool)?
     /// 多选态点按只点选不播放（卡片 configure 注入，与视频 shouldPlay 同口径）。
     var shouldPlay: (() -> Bool)?
     private var duration: TimeInterval = 0
     private var progressTimer: Timer?
     private var isPlaying = false
+    private var ownerObservers: [NSObjectProtocol] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1462,6 +1948,9 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         durationLabel.adjustsFontForContentSizeCategory = true
         durationLabel.textColor = BearyColors.gray
         durationLabel.text = BearyVoiceStore.formattedRecordingTime(0)
+        let reservedTimeFont = durationLabel.font ?? UIFont.preferredFont(forTextStyle: .caption1)
+        durationLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: ceil(
+            (BearyVoiceStore.formattedRecordingTime(0) as NSString).size(withAttributes: [.font: reservedTimeFont]).width)).isActive = true
         // 两时间不贴：spacer 是唯一弹性项（低 hugging 吃余宽），
         // 两 label required 抗压/抗拉，窄宽时先塌 spacer、再保间距。
         let timeSpacer = UIView()
@@ -1510,6 +1999,38 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
         isHidden = true
     }
 
+    private func observePlaybackScope() {
+        stopObservingPlaybackScope()
+        // Only the actively playing row listens. Idle cards incur neither
+        // observers nor player objects, and ordinary unlock state changes
+        // do not hide or stop unrelated recordings.
+        for name in [Notification.Name.bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyLocalClearDurableState.didBeginNotification,
+                     .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
+            ownerObservers.append(NotificationCenter.default.addObserver(forName: name,
+                object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.isPlaying else { return }
+                let ownerOrBytesInvalid = name == .bearyLocalDataDidClear
+                    || name == BearyLocalClearDurableState.didBeginNotification
+                    || self.playbackSource?.current() != true
+                if ownerOrBytesInvalid || self.activeSavedProof?.current() == false
+                    || self.mayAccessSource?() == false {
+                    self.stopPlayback()
+                    self.player?.delegate = nil
+                    self.player = nil
+                    // A different archive write may revoke the proof but
+                    // must not permanently disable an otherwise valid row.
+                    if ownerOrBytesInvalid { self.playbackSource = nil }
+                }
+            })
+        }
+    }
+
+    private func stopObservingPlaybackScope() {
+        ownerObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        ownerObservers.removeAll()
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -1522,25 +2043,63 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     /// （调用方按无录音处理，不留空行）。录音名只进无障碍文案，
     /// 行面按预览只留播放钮＋曲线＋时长，不再单占一行。
     @discardableResult
-    func configure(fileURL: URL, name: String) -> Bool {
-        stopPlayback()
-        guard let player = try? AVAudioPlayer(contentsOf: fileURL),
-              player.duration.isFinite, player.duration > 0 else { return false }
-        player.delegate = self
-        player.prepareToPlay()
-        self.player = player
-        duration = player.duration
-        durationLabel.text = BearyVoiceStore.formattedRecordingTime(duration)
+    func configure(fileURL: URL, name: String, ownerAccountId: Int? = BearyDraftStore.currentAccountId,
+                   durationHint: TimeInterval? = nil, savedEntry: Entry? = nil,
+                   mayAccess: (() -> Bool)? = nil) -> Bool {
+        clear()
+        guard let owner = PlaybackSource.confirmedOwner(verifyGuestCredential: false), ownerAccountId == owner,
+              fileURL.isFileURL, BearyVoiceStore.supportedExtensions.contains(fileURL.pathExtension.lowercased()),
+              let identity = BearyDraftImageStore.VideoFileFingerprint.read(fileURL) else { return false }
+        let source = PlaybackSource(url: fileURL, identity: identity, owner: owner,
+            auth: SessionManager.shared.currentAuthEpoch,
+            session: SessionManager.shared.currentSessionGeneration,
+            clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner), savedEntry: savedEntry)
+        // Keep the bound local audio row even when a prior clear remains
+        // unresolved; user playback and decoder creation remain denied.
+        guard source.current(verifyGuestCredential: false, requireClear: false) else { return false }
+        playbackSource = source
+        mayAccessSource = mayAccess
+        let hint = durationHint.flatMap { $0.isFinite && $0 > 0 && $0 < Double(Int.max / 10) ? $0 : nil }
+        duration = hint ?? 0
+        durationLabel.text = hint.map { BearyVoiceStore.formattedRecordingTime($0) } ?? "--:--"
         currentLabel.text = BearyVoiceStore.formattedRecordingTime(0)
         curveView.configurePlayback(duration: duration)
         setPlaying(false, animated: false)
         isHidden = false
+        let generation = bindingGeneration
+        if let cached = BearyVoiceStore.cachedPlaybackDuration(of: fileURL, identity: identity) {
+            applyDuration(cached)
+        } else {
+            BearyVoiceStore.requestPlaybackMetadata(of: fileURL) { [weak self] result in
+                DispatchQueue.main.async {
+                    guard let self, self.bindingGeneration == generation,
+                          self.playbackSource?.current(verifyGuestCredential: false) == true, self.player == nil,
+                          let result, result.identity == identity else { return }
+                    self.applyDuration(result.duration)
+                }
+            }
+        }
+        // A valid regular file is retained even if metadata cannot be read.
+        // Only actual playback can determine whether a codec plays.
         return true
+    }
+
+    /// Playback display only. Header estimates must not initialize a
+    /// transcript or alter its existing fingerprint/quota/recognition state.
+    private func applyDuration(_ seconds: TimeInterval) {
+        let previousDuration = duration
+        duration = seconds
+        durationLabel.text = BearyVoiceStore.formattedRecordingTime(seconds)
+        if previousDuration != seconds { curveView.configurePlayback(duration: seconds) }
     }
 
     /// 停播并回到开头（复用／离页时调；已弹出的播放不受影响，
     /// 本视图只播本地文件，不弹系统播放器）。
     func stopPlayback() {
+        pendingPlayback = nil
+        activeSavedProof = nil
+        stopObservingPlaybackScope()
         progressTimer?.invalidate()
         progressTimer = nil
         let wasPlaying = isPlaying
@@ -1559,50 +2118,136 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     /// 复用清理：停播＋隐藏，调用方再配新文件。
     func clear() {
         stopPlayback()
+        bindingGeneration &+= 1
+        player?.delegate = nil
         player = nil
+        playbackSource = nil
+        mayAccessSource = nil
         duration = 0
         isHidden = true
     }
 
     override func accessibilityActivate() -> Bool {
-        guard player != nil, shouldPlay?() != false else { return false }
-        didTapPlay()
-        return true
+        attemptPlayback()
     }
 
     @objc private func didTapPlay() {
-        guard let player = player, shouldPlay?() != false else { return }
-        if isPlaying {
+        _ = attemptPlayback()
+    }
+
+    private func attemptPlayback() -> Bool {
+        guard let source = playbackSource, shouldPlay?() != false else { return false }
+        guard source.current(), mayAccessSource?() != false else {
+            stopPlayback()
+            return false
+        }
+        if isPlaying, let player {
             player.pause()
+            stopObservingPlaybackScope()
             BearySoundPlayer.restoreAmbientSession()
             setPlaying(false, animated: true)
             progressTimer?.invalidate()
             progressTimer = nil
-        } else {
-            do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
-                try AVAudioSession.sharedInstance().setActive(true)
-            } catch {
-                // 会话配不起来仍尝试播（AVAudioPlayer 不强制要求会话激活）。
-            }
-            if player.currentTime >= duration {
-                player.currentTime = 0
-            }
-            guard player.play() else {
-                BearySoundPlayer.restoreAmbientSession()
-                setPlaying(false, animated: true)
-                return
-            }
-            setPlaying(true, animated: true)
-            progressTimer?.invalidate()
-            progressTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
-                guard let self = self, let player = self.player, self.isPlaying else { return }
-                self.currentLabel.text = BearyVoiceStore.formattedRecordingTime(player.currentTime)
-                if self.duration > 0 {
-                    self.curveView.setPlayedFraction(Float(player.currentTime / self.duration))
+            return true
+        }
+        if pendingPlayback != nil {
+            // A second tap cancels the still-pending user action instead of
+            // letting its late proof start an unwanted playback.
+            pendingPlayback = nil
+            playbackOperation &+= 1
+            return true
+        }
+        if source.savedEntry != nil {
+            let generation = bindingGeneration
+            playbackOperation &+= 1
+            let operation = playbackOperation
+            pendingPlayback = operation
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let proof = source.proveSaved()
+                DispatchQueue.main.async {
+                    guard let self, self.bindingGeneration == generation,
+                          self.pendingPlayback == operation else { return }
+                    self.pendingPlayback = nil
+                    guard self.window != nil, source.current(), self.shouldPlay?() != false,
+                          self.mayAccessSource?() != false,
+                          let proof, proof.current() else {
+                        self.showPlaybackFailure()
+                        return
+                    }
+                    _ = self.startPlayback(source, proof: proof)
                 }
             }
+            return true
         }
+        return startPlayback(source, proof: nil)
+    }
+
+    private func startPlayback(_ source: PlaybackSource, proof: SavedPlaybackProof?) -> Bool {
+        guard source.current(), proof?.current() != false, mayAccessSource?() != false else { return false }
+        // Construct/prepare only on the first admitted playback action for
+        // this bound source. No delayed callback can start a recycled row.
+        let selectedPlayer: AVAudioPlayer
+        let needsPreparation: Bool
+        if let player {
+            selectedPlayer = player
+            needsPreparation = false
+        } else {
+            guard let created = try? AVAudioPlayer(contentsOf: source.url),
+                  created.duration.isFinite, created.duration > 0,
+                  created.duration < Double(Int.max / 10),
+                  source.current(), mayAccessSource?() != false else {
+                showPlaybackFailure()
+                return false
+            }
+            applyDuration(created.duration)
+            created.delegate = self
+            selectedPlayer = created
+            player = created
+            needsPreparation = true
+        }
+        guard source.current(), proof?.current() != false, mayAccessSource?() != false else {
+            stopPlayback()
+            return false
+        }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            // Keep existing fallback: a local AVAudioPlayer may still play.
+        }
+        if selectedPlayer.currentTime >= duration {
+            selectedPlayer.currentTime = 0
+        }
+        guard source.current(), proof?.current() != false, mayAccessSource?() != false,
+              (!needsPreparation || selectedPlayer.prepareToPlay()),
+              source.current(), proof?.current() != false, mayAccessSource?() != false,
+              selectedPlayer.play() else {
+            selectedPlayer.stop()
+            selectedPlayer.delegate = nil
+            player = nil
+            BearySoundPlayer.restoreAmbientSession()
+            setPlaying(false, animated: true)
+            showPlaybackFailure()
+            return false
+        }
+        activeSavedProof = proof
+        setPlaying(true, animated: true)
+        observePlaybackScope()
+        progressTimer?.invalidate()
+        progressTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self = self, let player = self.player, self.isPlaying else { return }
+            // Avoid per-frame disk checks. Account/clear and reuse stop the
+            // active player synchronously, checked below through observers.
+            self.currentLabel.text = BearyVoiceStore.formattedRecordingTime(player.currentTime)
+            if self.duration > 0 {
+                self.curveView.setPlayedFraction(Float(player.currentTime / self.duration))
+            }
+        }
+        return true
+    }
+
+    private func showPlaybackFailure() {
+        BearyToast.show(in: window ?? self, message: NSLocalizedString("composer.voice.play_failed", comment: ""))
     }
 
     private func setPlaying(_ playing: Bool, animated: Bool) {
@@ -1616,6 +2261,8 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
     // MARK: - AVAudioPlayerDelegate
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        guard self.player === player, isPlaying else { return }
+        stopObservingPlaybackScope()
         setPlaying(false, animated: true)
         progressTimer?.invalidate()
         progressTimer = nil
@@ -1647,7 +2294,10 @@ func bearyRenderVoice(entry: Entry, into view: BearyVoicePlayerView) {
     let name = (entry.title?.isEmpty == false)
         ? (entry.title ?? "")
         : NSLocalizedString("composer.voice.default_name", comment: "")
-    if !view.configure(fileURL: url, name: name) {
+    if !view.configure(fileURL: url, name: name,
+        durationHint: entry.voiceDuration.map { TimeInterval($0) }, savedEntry: entry, mayAccess: {
+            !entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: entry)
+        }) {
         view.clear()
     }
 }

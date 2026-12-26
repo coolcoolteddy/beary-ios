@@ -232,10 +232,17 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         let titleLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.destructiveText, lines: 0)
         titleLabel.text = title
         var arranged: [UIView] = [titleLabel, BearySettingsUI.makeRowSpacer()]
+        var rowAccessibility = title
         if isDeletingData {
             let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
             detailLabel.text = NSLocalizedString("settings.delete_data.deleting", comment: "")
             arranged.append(detailLabel)
+            rowAccessibility += "，" + (detailLabel.text ?? "")
+        } else if BearySettingsViewController.hasUnresolvedLocalClear {
+            let detailLabel = makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, lines: 0)
+            detailLabel.text = NSLocalizedString("settings.clear_local_data.failed", comment: "")
+            arranged.append(detailLabel)
+            rowAccessibility += "，" + (detailLabel.text ?? "")
         }
         arranged.append(BearySettingsUI.makeRowChevron())
         let content = UIStackView(arrangedSubviews: arranged)
@@ -244,7 +251,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         content.alignment = .center
         let row = BearySettingsUI.makeTappableRow(
             content: content,
-            accessibilityLabel: title,
+            accessibilityLabel: rowAccessibility,
             target: self, action: #selector(deleteDataRowTapped), pressStyle: .buttonAlpha
         )
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [row]))
@@ -252,41 +259,76 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     @objc func deleteDataRowTapped() {
         guard !isDeletingData else { return }
-        let sheet = BearyDeleteDataSheetViewController { [weak self] scope in
-            self?.verifyThenPerformDeleteData(scope: scope)
-        }
+        let intent = BearySettingsViewController.prepareLocalClearIntent()
+        let sheet = BearyDeleteDataSheetViewController(onDelete: { [weak self] scope in
+            self?.requestDeleteData(scope: scope, intent: intent)
+        }, onCancel: {
+            if let intent = intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
+        })
         BearySystemSheet.present(sheet, from: self)
     }
 
-    /// 含本机删除的范围保留原清除本机口径：先设备验证（生物识别
-    /// 或设备密码）再删；仅删云端沿原删除云端口径不验证。弹窗
-    /// 三选后果已写清且默认不选，不再叠二次确认。
-    private func verifyThenPerformDeleteData(scope: BearyDeleteDataScope) {
+    /// 所有包含本机的选择共用此门：旧未完成标记必须再明示新范围，
+    /// 即使用户不是从失败 toast 进入。三选已退场后才呈现确认。
+    private func requestDeleteData(scope: BearyDeleteDataScope,
+                                   intent: BearyLocalClearIntent?,
+                                   forceConfirmation: Bool = false) {
         guard scope != .cloud else {
+            if let intent = intent { BearySettingsViewController.cancelLocalClearIntent(intent) }
             performDeleteData(scope: scope)
+            return
+        }
+        guard let intent = intent, BearySettingsViewController.isCurrentLocalClearIntent(intent) else {
+            showDeleteDataFailed(key: "settings.clear_local_data.verify_failed", retryScope: scope)
+            return
+        }
+        if intent.requiresFreshConfirmation || forceConfirmation {
+            confirmNewLocalDeleteAfterFailure(scope: scope, intent: intent)
+        } else {
+            verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: false)
+        }
+    }
+
+    /// 明确选择后再做设备验证，核账号代次/操作代次，旧回包不启动新清除。
+    private func verifyThenPerformDeleteData(scope: BearyDeleteDataScope,
+                                             intent: BearyLocalClearIntent,
+                                             acknowledgedUnresolved: Bool) {
+        guard BearySettingsViewController.isCurrentLocalClearIntent(intent),
+              !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
+            showDeleteDataFailed(key: "settings.clear_local_data.verify_failed", retryScope: scope)
             return
         }
         let reason = String(format: NSLocalizedString("settings.clear_local_data.verify_reason", comment: ""), BearyAppLockSettings.biometryName)
         BearyAppLockSettings.evaluate(reason: reason) { [weak self] success in
             guard let self else { return }
-            guard success else {
+            guard success, BearySettingsViewController.isCurrentLocalClearIntent(intent) else {
+                BearySettingsViewController.cancelLocalClearIntent(intent)
                 BearyToast.show(in: self.view, message: NSLocalizedString("settings.clear_local_data.verify_failed", comment: ""))
                 return
             }
-            self.performDeleteData(scope: scope)
+            self.performDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: acknowledgedUnresolved)
         }
     }
 
     /// 执行顺序：都删先云端后本机——云端失败停在原地（本机未动）
     /// 给重试，不假装成功；云端成功本机失败只重试本机。任一步
     /// 失败都不继续下一步。
-    private func performDeleteData(scope: BearyDeleteDataScope) {
+    private func performDeleteData(scope: BearyDeleteDataScope,
+                                   intent: BearyLocalClearIntent? = nil,
+                                   acknowledgedUnresolved: Bool = false) {
         guard !isDeletingData else { return }
+        if scope != .cloud {
+            guard let intent = intent, BearySettingsViewController.isCurrentLocalClearIntent(intent),
+                  !intent.requiresFreshConfirmation || acknowledgedUnresolved else {
+                showDeleteDataFailed(key: "settings.clear_local_data.verify_failed", retryScope: scope)
+                return
+            }
+        }
         isDeletingData = true
         render()
         switch scope {
         case .local:
-            clearLocalData { [weak self] failures in
+            clearLocalData(intent: intent, acknowledgedUnresolved: acknowledgedUnresolved) { [weak self] failures in
                 guard let self else { return }
                 self.finishDeletingData()
                 if failures == 0 {
@@ -318,7 +360,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
                     self.showCloudDeleteError(error, retryScope: .both)
                     return
                 }
-                self.clearLocalData { [weak self] failures in
+                self.clearLocalData(intent: intent, acknowledgedUnresolved: acknowledgedUnresolved) { [weak self] failures in
                     guard let self else { return }
                     self.finishDeletingData()
                     if failures == 0 {
@@ -345,8 +387,43 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             in: view,
             message: NSLocalizedString(key, comment: ""),
             actionTitle: NSLocalizedString("common.retry", comment: ""),
-            action: { [weak self] in self?.performDeleteData(scope: retryScope) }
+            action: { [weak self] in
+                guard let self = self else { return }
+                switch retryScope {
+                case .local:
+                    // 旧失败目标身份不明：这次是新的本机清除授权，必须再次
+                    // 明示范围并设备验证；取消不会触发清除或移走未完成标记。
+                    self.requestDeleteData(scope: .local, intent: BearySettingsViewController.prepareLocalClearIntent(),
+                                           forceConfirmation: true)
+                case .both:
+                    // 云端未成功、原本机授权也已过时，重新选择范围与验证。
+                    self.deleteDataRowTapped()
+                case .cloud:
+                    self.performDeleteData(scope: .cloud)
+                }
+            }
         )
+    }
+
+    private func confirmNewLocalDeleteAfterFailure(scope: BearyDeleteDataScope,
+                                                   intent: BearyLocalClearIntent) {
+        guard !isDeletingData else { return }
+        let title = scope == .both
+            ? NSLocalizedString("settings.delete_data.option.both.title", comment: "")
+            : NSLocalizedString("settings.delete_data.option.local.title", comment: "")
+        let message = scope == .both
+            ? NSLocalizedString("settings.clear_local_data.retry_both_message", comment: "")
+            : NSLocalizedString("settings.clear_local_data.retry_new_message", comment: "")
+        BearyConfirmSheet.show(from: self, title: title, message: message, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive) { [weak self] in
+                self?.verifyThenPerformDeleteData(scope: scope, intent: intent, acknowledgedUnresolved: true)
+            },
+            BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel) {
+                BearySettingsViewController.cancelLocalClearIntent(intent)
+            },
+        ], onDismissWithoutAction: {
+            BearySettingsViewController.cancelLocalClearIntent(intent)
+        })
     }
 
     private func showCloudDeleteError(_ error: Error, retryScope: BearyDeleteDataScope) {
@@ -379,8 +456,16 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     /// 删本机：走设置页原清除口径共享实现（防重入／持久标记／
     /// 清后广播都在那边），本页只收失败数给结果提示。
-    private func clearLocalData(completion: @escaping (Int) -> Void) {
-        BearySettingsViewController.performClearLocalDataShared(completion: completion)
+    private func clearLocalData(intent: BearyLocalClearIntent?,
+                                acknowledgedUnresolved: Bool,
+                                completion: @escaping (Int) -> Void) {
+        guard let intent = intent else {
+            completion(1)
+            return
+        }
+        BearySettingsViewController.performClearLocalDataShared(intent: intent,
+                                                               acknowledgedUnresolved: acknowledgedUnresolved,
+                                                               completion: completion)
     }
 
     @objc private func iCloudSwitchChanged(_ sender: UISwitch) {
@@ -413,14 +498,17 @@ enum BearyDeleteDataScope {
 /// 每项后果直接写在选项下；局域网已配对设备不在删除范围，脚注写清。
 final class BearyDeleteDataSheetViewController: UIViewController, BearySystemSheetSizing {
     private let onDelete: (BearyDeleteDataScope) -> Void
+    private let onCancel: () -> Void
+    private var resolved = false
     private var selectedScope: BearyDeleteDataScope?
     private var optionButtons: [UIButton] = []
     private let deleteButton = BearyHit44Button(type: .system)
     private let heightCache = BearySystemSheet.HeightCache()
     private let contentStack = UIStackView()
 
-    init(onDelete: @escaping (BearyDeleteDataScope) -> Void) {
+    init(onDelete: @escaping (BearyDeleteDataScope) -> Void, onCancel: @escaping () -> Void) {
         self.onDelete = onDelete
+        self.onCancel = onCancel
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -612,9 +700,19 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
     }
 
     @objc private func deleteTapped() {
-        guard let selectedScope else { return }
+        guard !resolved, let selectedScope else { return }
+        resolved = true
         dismiss(animated: BearyMotion.animated(true)) { [onDelete] in
             onDelete(selectedScope)
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // 与确认 sheet 同一退场规则；下滑/点遮罩只撤销这次选择，不动数据。
+        if isBeingDismissed && !resolved {
+            resolved = true
+            onCancel()
         }
     }
 }

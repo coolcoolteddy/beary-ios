@@ -14,7 +14,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 第三轮审计 ④：注册 BGAppRefreshTask 后台刷新（此前全仓 0 命中，
         // 系统从不会在后台唤醒 App）；标识须在 Info.plist 的
         // BGTaskSchedulerPermittedIdentifiers 里，否则注册返回 false。
-        // 上次清除本机数据中途杀进程的补清（持久标记在才跑）。
+        // 上次清除本机数据中途失败/退出只保留未完成提示，禁止冷启动补扫活动库。
         BearySettingsViewController.resumeClearLocalDataIfNeeded()
         BearyLegacyThirdPartySyncCleanup.runOnce()
         BearyLegacyPastSelfCleanup.run()
@@ -45,8 +45,6 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             BearyHistoricalMediaMigration.run(accountId: accountId)
             // 头像本地化切片 1：旧服务端头像下回本地（失败下次重试）。
             BearyAvatarMigration.run(accountId: accountId)
-            // 评论本地化切片 3：旧服务端评论逐篇下回本地（失败下次重试）。
-            BearyCommentMigration.run(accountId: accountId)
         }
         // 审计动效组：启动时后台预热全部 11 音，首次播放不走主线程文件 IO。
         // 第三轮审计 14：音效关闭时不预热（门控在 BearySoundPlayer.prewarmAll 内）。

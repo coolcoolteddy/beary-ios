@@ -27,9 +27,6 @@ final class BearyLANConnection {
     /// Fires on .failed / .cancelled (pending requests fail with .cancelled).
     var onFailed: (() -> Void)?
 
-    /// Bytes moved, for the 1s throughput sampler.
-    var onThroughputSample: ((Int64, Int64) -> Void)?
-
     private let queue = BearyLANSync.queue
     private var decoder = BearyLANFrameDecoder()
     private var pendingRequests: [String: (completion: (Result<BearyLANMessage, APIError>) -> Void, timeout: DispatchWorkItem)] = [:]
@@ -38,11 +35,9 @@ final class BearyLANConnection {
     private var closed = false
     private var readyFired = false
     private var failedFired = false
+    /// Only the metrics lifecycle; network callbacks keep their old order.
+    private var metricsTerminalClaimed = false
     private var sampler: DispatchSourceTimer?
-    private var lastSampleSent: Int64 = 0
-    private var lastSampleReceived: Int64 = 0
-    private var bytesSent: Int64 = 0
-    private var bytesReceived: Int64 = 0
     private let metrics = BearyLANMetrics()
 
     var currentInterfaceDescription: String? {
@@ -115,6 +110,11 @@ final class BearyLANConnection {
     /// Shared failure path for .failed / .cancelled / fatal .waiting.
     /// Idempotent: whichever terminal state arrives first wins.
     private func failConnection(with error: APIError = .cancelled) {
+        // A pending business completion can reenter close. Claim the log
+        // terminal first, without moving any external callback under lock.
+        lock.lock()
+        claimMetricsTerminalLocked(reason: "peer disconnected")
+        lock.unlock()
         failAllPending(with: error)
         lock.lock()
         let fire = !failedFired
@@ -217,9 +217,8 @@ final class BearyLANConnection {
     private func sendFrame(_ frame: BearyLANFrame, completion: ((Bool) -> Void)?) {
         let data = BearyLANFrameCodec.encode(frame)
         lock.lock()
-        bytesSent += Int64(data.count)
-        lock.unlock()
         metrics.noteBytesSent(data.count)
+        lock.unlock()
         nwConnection.send(content: data, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 self?.failAllPending(with: .network(URLError(.notConnectedToInternet)))
@@ -235,9 +234,8 @@ final class BearyLANConnection {
             guard let self else { return }
             if let data, !data.isEmpty {
                 self.lock.lock()
-                self.bytesReceived += Int64(data.count)
-                self.lock.unlock()
                 self.metrics.noteBytesReceived(data.count)
+                self.lock.unlock()
                 let frames = self.decoder.append(data)
                 for frame in frames {
                     self.dispatchFrame(frame)
@@ -323,33 +321,64 @@ final class BearyLANConnection {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             self.lock.lock()
-            let sentDelta = self.bytesSent - self.lastSampleSent
-            let receivedDelta = self.bytesReceived - self.lastSampleReceived
-            self.lastSampleSent = self.bytesSent
-            self.lastSampleReceived = self.bytesReceived
-            self.lock.unlock()
-            guard sentDelta > 0 || receivedDelta > 0 else { return }
-            self.metrics.noteThroughputSample(sentBytes: sentDelta, receivedBytes: receivedDelta)
-            self.onThroughputSample?(sentDelta, receivedDelta)
+            defer { self.lock.unlock() }
+            // The terminal claim, exact byte snapshot and log admission
+            // share this lock. A late timer cannot publish after terminal.
+            guard !self.metricsTerminalClaimed,
+                  let sample = self.metrics.takeThroughputSample(),
+                  sample.sent > 0 || sample.received > 0 else { return }
+            self.metrics.noteThroughputSample(sentBytes: sample.sent, receivedBytes: sample.received)
         }
-        timer.resume()
+        lock.lock()
+        guard !metricsTerminalClaimed, sampler == nil else {
+            lock.unlock()
+            // Balance the still-suspended source before releasing it.
+            timer.cancel()
+            timer.resume()
+            return
+        }
         sampler = timer
+        timer.resume()
+        lock.unlock()
     }
 
     private func stopSampler() {
-        sampler?.cancel()
+        lock.lock()
+        let timer = sampler
         sampler = nil
+        lock.unlock()
+        timer?.cancel()
     }
 
     // MARK: Teardown
 
-    func close() {
+    func noteAdoptedSession(direction: String, peerID: String, peerName: String?, interfaceDescription: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        // Finish/close marks the connection terminal under this same lock;
+        // a delayed adoption cannot mint a session in the intervening gap.
+        guard !closed, !failedFired, !metricsTerminalClaimed else { return }
+        metrics.noteSessionStarted(direction: direction, peerID: peerID, peerName: peerName,
+                                   interfaceDescription: interfaceDescription)
+    }
+
+    /// Called only with the connection lock. All metric operations take
+    /// connection -> metrics, never the reverse. Logging is the existing
+    /// non-callback os.Logger path; pending business callbacks stay outside.
+    private func claimMetricsTerminalLocked(reason: String) {
+        guard !metricsTerminalClaimed else { return }
+        metricsTerminalClaimed = true
+        metrics.noteSessionEnded(reason: reason)
+    }
+
+    func close(metricsReason: String = "peer disconnected") {
         lock.lock()
         guard !closed else {
             lock.unlock()
             return
         }
         closed = true
+        claimMetricsTerminalLocked(reason: metricsReason)
         lock.unlock()
         stopSampler()
         failAllPending(with: .cancelled)

@@ -58,6 +58,10 @@ struct BearyBookSyncSet: Codable, Equatable {
     var books: [BearyBookSyncRecord] = []
     var assignments: [BearyBookAssignmentRecord] = []
     var coverDataByHash: [String: Data] = [:]
+    /// Only a modern transport's observed durable remote tombstone may
+    /// acknowledge a pending local deletion. Merged/local echoes leave nil.
+    var confirmedDeleteStamps: [String: Int64]? = nil
+    var confirmedLiveStamps: [String: Int64]? = nil
 }
 
 /// GET /beary/api/books 回包（hasMore 只针对 assignments 翻页；books 不翻页、上限 200 行）。
@@ -116,13 +120,112 @@ final class BearyBookSync {
     /// 组合态汇报的轮次号（只在自家队列上递增）：收尾凭它对账。
     private var runCounter = 0
     private var currentRunId = 0
+    private struct Owner: Equatable {
+        let accountId: Int
+        let sessionGeneration: Int
+        let authEpoch: Int
+        let purgeGeneration: Int
+        let clearEpoch: Int
+        let admittedAtCapture: Bool
+
+        static func capture(_ accountId: Int) -> Self {
+            Self(accountId: accountId, sessionGeneration: SessionManager.shared.currentSessionGeneration,
+                 authEpoch: BearyAPI.shared.authEpoch,
+                 purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                 clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch,
+                 admittedAtCapture: !BearyLocalClearDurableState.hasUnresolved)
+        }
+
+        var isCurrent: Bool {
+            let account = SessionManager.shared.currentUser?.id
+                ?? (SessionManager.shared.isConfirmedLocalGuest ? SessionManager.localAccountId : nil)
+            return admittedAtCapture && account == accountId
+                && !BearyLocalClearDurableState.hasUnresolved
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && BearyAPI.shared.authEpoch == authEpoch
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+        }
+    }
+    private var lastUnconfirmedOwner: Owner?
+    private var lastUnconfirmedDeletes: [String: Int64] = [:]
+    private var lastUnconfirmedTime: Date?
 
     /// 同步水位（只在同步串行队列上读写，不另加锁）。
-    private struct SyncState: Codable {
+    private struct SyncState: Codable, Equatable {
         var lastPullMs: Int64 = 0
         var lastPushMs: Int64 = 0
-        /// 待删本：bookId → 删本毫秒（本地删本即记，下轮先推墓碑再拉取）。
+        /// Local requests still requiring real per-version remote evidence.
         var pendingDeletes: [String: Int64] = [:]
+        /// Retained tombstones relay to later peers even after a true ACK.
+        /// Optional for old files; pending v1 values are included on read.
+        var retainedDeletes: [String: Int64]? = nil
+        // Dormant unversioned DELETE may be attempted once for a stamp; its
+        // ambiguous Void response never settles the retained request.
+        var legacyAttemptedDeletes: [String: Int64]? = nil
+
+        var allDeletes: [String: Int64] {
+            BearyBookSync.mergeDeletionStamps(retainedDeletes ?? [:], pendingDeletes)
+        }
+        var valid: Bool {
+            pendingDeletes.allSatisfy { !$0.key.isEmpty && $0.value > 0 }
+                && (retainedDeletes ?? [:]).allSatisfy { !$0.key.isEmpty && $0.value > 0 }
+                && (legacyAttemptedDeletes ?? [:]).allSatisfy { !$0.key.isEmpty && $0.value > 0 }
+        }
+    }
+
+    static func mergeDeletionStamps(_ first: [String: Int64], _ second: [String: Int64]) -> [String: Int64] {
+        first.merging(second, uniquingKeysWith: max)
+    }
+
+    static func deletionSet(_ stamps: [String: Int64]) -> BearyBookSyncSet {
+        BearyBookSyncSet(books: stamps.map { id, ms in
+            BearyBookSyncRecord(bookId: id, name: "", coverTheme: "", sortOrder: 0, updatedAt: ms, deleted: 1)
+        })
+    }
+
+    static func sentDeletionStamps(pending: [String: Int64], exported: BearyBookSyncSet) -> [String: Int64] {
+        let records = Dictionary(grouping: exported.books, by: \.bookId)
+        return pending.filter { id, stamp in
+            records[id]?.count == 1 && records[id]?.first?.deleted == 1
+                && records[id]?.first?.updatedAt == stamp
+        }
+    }
+
+    static func persistedLiveMatches(_ book: BearyDiaryBook, record: BearyBookSyncRecord) -> Bool {
+        record.deleted == 0 && book.id == record.bookId
+            && updatedAtMs(of: book) == record.updatedAt && tieKey(of: book) == tieKey(of: record)
+    }
+
+    /// A truly newer live winner can supersede a pending deletion, but a
+    /// merged local live echo is not remote evidence. Keep the tombstone
+    /// for relay even after a newer remote live version is proven.
+    static func supersededDeletionIds(current: [String: Int64], pendingAtStart: [String: Int64],
+                                      returned: BearyBookSyncSet, live: [BearyDiaryBook]) -> Set<String> {
+        let remote = Dictionary(grouping: returned.books, by: \.bookId)
+        let persisted = Dictionary(grouping: live, by: \.id)
+        return Set(current.compactMap { id, stamp -> String? in
+            guard pendingAtStart[id] == stamp, let confirmed = returned.confirmedLiveStamps?[id],
+                  confirmed > stamp, let records = remote[id], records.count == 1,
+                  records[0].deleted == 0, records[0].updatedAt == confirmed,
+                  let books = persisted[id], books.count == 1,
+                  persistedLiveMatches(books[0], record: records[0]) else { return nil }
+            return id
+        })
+    }
+
+    /// A current pending stamp is settled only against the exact outgoing
+    /// operation, a distinct real remote proof, and a verified local absence.
+    static func settledDeletionIds(current: [String: Int64], sent: [String: Int64],
+                                   returned: BearyBookSyncSet, absent: Set<String>) -> Set<String> {
+        let grouped = Dictionary(grouping: returned.books, by: \.bookId)
+        return Set(current.compactMap { id, stamp -> String? in
+            guard sent[id] == stamp, absent.contains(id),
+                  let confirmed = returned.confirmedDeleteStamps?[id], confirmed >= stamp,
+                  let records = grouped[id], records.count == 1,
+                  records[0].deleted == 1, records[0].updatedAt == confirmed else { return nil }
+            return id
+        })
     }
 
     private static func stateFileURL(accountId: Int) -> URL? {
@@ -130,41 +233,38 @@ final class BearyBookSync {
         return base.appendingPathComponent("beary_book_sync_\(accountId).json")
     }
 
-    private func loadState(accountId: Int) -> SyncState {
-        // 损坏守卫（专家审计 20 主要9）：状态文件在却解不出与
-        // 真没有严格区分——此前回空状态，pendingDeletes 墓碑
-        // 丢失且下一次 saveState 整表覆盖坏文件。损坏先隔离、
-        // last-good 自愈；双坏回空，原文件已隔离保留。
-        guard let url = BearyBookSync.stateFileURL(accountId: accountId),
-              FileManager.default.fileExists(atPath: url.path) else {
-            return SyncState()
-        }
-        if let data = try? Data(contentsOf: url),
-           let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) {
+    private func loadState(accountId: Int) -> SyncState? {
+        guard let url = BearyBookSync.stateFileURL(accountId: accountId) else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            guard !BearyStoreSchema.isNewerThanSupported(data),
+                  let state = try? BearyJSON.decoder.decode(SyncState.self, from: data),
+                  state.valid else { return nil }
             return state
-        }
-        BearyAuxStoreGuard.quarantineFile(at: url)
-        if BearyAuxStoreGuard.restoreLastGood(for: url, validate: {
-            (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
-        }), let data = try? Data(contentsOf: url),
-           let state = try? BearyJSON.decoder.decode(SyncState.self, from: data) {
-            return state
-        }
-        return SyncState()
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // No primary plus recovery evidence is not an empty deletion ledger.
+            return BearyAuxStoreGuard.completeExportFile(SyncState.self, at: url, empty: SyncState())
+        } catch { return nil }
     }
 
-    private func saveState(_ state: SyncState, accountId: Int) {
+    @discardableResult
+    private func saveState(_ state: SyncState, accountId: Int) -> Bool {
         guard let url = BearyBookSync.stateFileURL(accountId: accountId),
-              // D23 高版本只读先判，免得把高版本当损坏隔离；再走
-              // 损坏守卫：现有文件损坏时隔离并中止覆盖（20 主要9）。
-              // 对象信封只并入 schemaVersion 键，SyncState 解码照常。
-              BearyStoreSchema.mayWrite(to: url),
-              BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
-                  (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
-              }),
-              let data = BearyStoreSchema.encodeObject(state, encoder: BearyJSON.encoder) else { return }
-        try? data.writeAtomically(to: url)
+              let current = loadState(accountId: accountId), state.valid,
+              BearyStoreSchema.mayWrite(to: url) else { return false }
+        var next = state
+        // A watermark update or stale legacy callback must not discard the
+        // last tombstone, even if it intentionally settled a pending request.
+        next.retainedDeletes = Self.mergeDeletionStamps(current.allDeletes, state.allDeletes)
+        guard let data = BearyStoreSchema.encodeObject(next, encoder: BearyJSON.encoder) else { return false }
+        do {
+            try data.writeAtomically(to: url)
+            let stored = try Data(contentsOf: url)
+            guard try BearyJSON.decoder.decode(SyncState.self, from: stored) == next else { return false }
+        } catch { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: url)
+        return true
     }
 
     // MARK: - 纯函数：时间换算 / 编解码 / 合并（可单测）
@@ -249,6 +349,13 @@ final class BearyBookSync {
                     } else {
                         outcome.deletedBookIds.append(record.bookId)
                     }
+                } else if record.deleted == 1,
+                          (record.bookId == BearyDiaryBookStore.defaultLifeBookId ||
+                           record.bookId == BearyDiaryBookStore.defaultWorkBookId) {
+                    // A valid default-book tombstone must reach the store even
+                    // when the book was never seeded on this device. The store uses
+                    // this existing deletion outcome to persist defaultsSeeded.
+                    outcome.deletedBookIds.append(record.bookId)
                 }
                 continue
             }
@@ -304,6 +411,49 @@ final class BearyBookSync {
         return outcome
     }
 
+    struct CoverApplication {
+        let record: BearyBookSyncRecord
+        let bytes: Data
+        let isRepair: Bool
+    }
+
+    /// The metadata LWW result, not the remotes' ID alone, controls cover
+    /// application. Equal metadata with a different hash is unresolved;
+    /// it cannot overwrite a valid local cover. Only an explicitly named
+    /// content-addressed pointer may be repaired at the same version.
+    static func coverApplications(set: BearyBookSyncSet, outcome: BearyBookSyncMergeOutcome,
+                                  baseline: BearyDiaryBookStore.State,
+                                  readCover: (String) -> Data?) -> [CoverApplication]? {
+        let localById = Dictionary(grouping: baseline.books, by: \.id)
+        let winners = Dictionary(grouping: outcome.bookUpserts, by: \.id)
+        var applications: [CoverApplication] = []
+        for record in set.books where record.deleted == 0 {
+            guard let hash = record.coverHash else { continue }
+            if outcome.deletedBookIds.contains(record.bookId) { continue }
+            guard (localById[record.bookId]?.count ?? 0) <= 1 else { return nil }
+            let current = localById[record.bookId]?.first
+            let remoteWins = winners[record.bookId]?.count == 1
+                && winners[record.bookId]?.first == book(from: record)
+            // The loser is never even admitted to byte staging.
+            if !remoteWins && outcome.forcePushBookIds.contains(record.bookId) { continue }
+            let localData = current?.customCoverImageFileName.flatMap(readCover)
+            if !remoteWins {
+                guard let current, persistedLiveMatches(current, record: record) else { continue }
+                if let localData, !localData.isEmpty, BearyCrypto.sha256Hex(localData) == hash { continue }
+                guard current.customCoverImageFileName == BearyDiaryBookStore.versionedCoverFileName(bookId: record.bookId, hash: hash)
+                else { return nil }
+            }
+            if let localData, !localData.isEmpty, BearyCrypto.sha256Hex(localData) == hash {
+                applications.append(CoverApplication(record: record, bytes: localData, isRepair: !remoteWins))
+            } else {
+                guard let bytes = set.coverDataByHash[hash], !bytes.isEmpty,
+                      BearyCrypto.sha256Hex(bytes) == hash else { return nil }
+                applications.append(CoverApplication(record: record, bytes: bytes, isRepair: !remoteWins))
+            }
+        }
+        return applications
+    }
+
     /// 全集交换合并（transport 腿用）：本与归属各自 per-id LWW
     /// 按 updatedAt 毫秒，同毫秒墓碑胜、活记录同毫秒内容键字典
     /// 序大者胜（不看本地／远端位置）；封面字节取并集、只留合并后活本引用
@@ -357,9 +507,9 @@ final class BearyBookSync {
     /// 本地全集快照：全部本（sortOrder 取列表下标，封面文件算
     /// 哈希带字节）+ 待删墓碑 + 归属（只留本机篇的归属不出境，
     /// 与旧推映射口径一致；解绑墓碑照带）。
-    func localSnapshot(accountId: Int) -> BearyBookSyncSet {
-        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
-        let state = loadState(accountId: accountId)
+    func localSnapshot(accountId: Int) -> BearyBookSyncSet? {
+        guard let localState = BearyDiaryBookStore.completeExportState(accountId: accountId),
+              let state = loadState(accountId: accountId) else { return nil }
         var coverData: [String: Data] = [:]
         var books: [BearyBookSyncRecord] = localState.books.enumerated().map { offset, book in
             var coverHash: String? = nil
@@ -376,13 +526,10 @@ final class BearyBookSync {
                 coverHash: coverHash, sortOrder: offset,
                 updatedAt: Self.updatedAtMs(of: book), deleted: 0)
         }
-        let tombstoneIds = Set(state.pendingDeletes.keys)
-        books.removeAll { tombstoneIds.contains($0.bookId) }
-        for (bookId, ms) in state.pendingDeletes {
-            books.append(BearyBookSyncRecord(
-                bookId: bookId, name: "", coverTheme: "", sortOrder: 0,
-                updatedAt: ms, deleted: 1))
-        }
+        // Equal-time deletion wins; a genuinely newer live book stays live
+        // under the existing LWW policy. The old proof remains retained.
+        books = Self.mergedSet(local: Self.deletionSet(state.allDeletes),
+                               remote: BearyBookSyncSet(books: books)).books
         let deviceOnlyIds = Entry.deviceOnlyIds(
             in: BearyDiaryBookStore.localEntries(accountId: accountId))
         let assignments: [BearyBookAssignmentRecord] = localState.assignmentUpdatedAt
@@ -393,55 +540,89 @@ final class BearyBookSync {
                     entryId: entryId, bookId: bookId, updatedAt: ms,
                     deleted: bookId == nil ? 1 : 0)
             }
-        return BearyBookSyncSet(books: books, assignments: assignments, coverDataByHash: coverData)
+        let referenced = Set(books.compactMap(\.coverHash))
+        return BearyBookSyncSet(books: books, assignments: assignments,
+                                coverDataByHash: coverData.filter { referenced.contains($0.key) })
     }
 
-    /// LAN peer 日记本交换：同队列串行合并落盘，回合并集。
+    /// A LAN peer response proves only this peer's actual durable local
+    /// tombstones. Never reflect an incoming caller-provided proof.
     func serveExchange(remote: BearyBookSyncSet, accountId: Int) -> BearyBookSyncSet? {
-        queue.sync {
-            // D24：交换前钳未来时间戳，水位不被推到未来。
-            let merged = BearyClockClamp.bookSet(Self.mergedSet(
-                local: localSnapshot(accountId: accountId),
-                remote: BearyClockClamp.bookSet(remote)))
-            guard applyExchangeResult(merged, accountId: accountId) else { return nil }
-            return merged
+        let owner = Owner.capture(accountId)
+        let authority = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        return queue.sync {
+            guard owner.isCurrent, authority.isCurrentLANPeer(), Self.validBookRecords(remote.books),
+                  let local = localSnapshot(accountId: accountId) else { return nil }
+            let clampedRemote = BearyClockClamp.bookSet(remote)
+            let merged = BearyClockClamp.bookSet(Self.mergedSet(local: local, remote: clampedRemote))
+            let observedDeletes = Dictionary(uniqueKeysWithValues: clampedRemote.books.filter { $0.deleted == 1 }.map { ($0.bookId, $0.updatedAt) })
+            guard applyExchangeResult(merged, accountId: accountId, owner: owner, sentPending: [:],
+                                      pendingAtStart: [:], observedDeletes: observedDeletes),
+                  owner.isCurrent, authority.isCurrentLANPeer(),
+                  let state = loadState(accountId: accountId),
+                  let actual = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return nil }
+            var response = merged
+            let live = Set(actual.books.map(\.id))
+            response.confirmedDeleteStamps = Dictionary(uniqueKeysWithValues: merged.books.compactMap { record -> (String, Int64)? in
+                guard record.deleted == 1, !live.contains(record.bookId),
+                      state.allDeletes[record.bookId] == record.updatedAt else { return nil }
+                return (record.bookId, record.updatedAt)
+            })
+            let persisted = Dictionary(grouping: actual.books, by: \.id)
+            response.confirmedLiveStamps = Dictionary(uniqueKeysWithValues: merged.books.compactMap { record -> (String, Int64)? in
+                guard record.deleted == 0, let rows = persisted[record.bookId], rows.count == 1,
+                      Self.persistedLiveMatches(rows[0], record: record) else { return nil }
+                return (record.bookId, record.updatedAt)
+            })
+            return response
         }
     }
 
-    /// 交换结果落盘：经现行 merge() 合并本与归属；封面字节验
-    /// 哈希后落 cover 目录并补 fileName（applySyncedBooks 可能
-    /// 因 key 变化清掉旧文件指针，字节落盘在其后）；清已被
-    /// 合并集确认的待删，水位推到集内最大毫秒。
+    private static func validBookRecords(_ books: [BearyBookSyncRecord]) -> Bool {
+        Set(books.map(\.bookId)).count == books.count
+            && books.allSatisfy { !$0.bookId.isEmpty && $0.updatedAt > 0 && (0...1).contains($0.deleted) }
+    }
+
+    /// Apply the current retained deletion fence again at commit time, not
+    /// just the snapshot sent earlier. Remote deletion proof is persisted
+    /// before local live rows are removed; never lose the only relay copy.
     @discardableResult
-    func applyExchangeResult(_ set: BearyBookSyncSet, accountId: Int) -> Bool {
-        // D24：落盘前钳未来时间戳（合并算法不动）。
-        let set = BearyClockClamp.bookSet(set)
-        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
-        let outcome = Self.merge(books: set.books, assignments: set.assignments, localState: localState)
-        guard BearyDiaryBookStore.applySyncedBooks(
-            bookUpserts: outcome.bookUpserts,
-            deletedBookIds: outcome.deletedBookIds,
-            assignmentChanges: outcome.assignmentChanges,
-            forAccount: accountId) else {
-            return false
-        }
-        let liveBookIds = Set(BearyDiaryBookStore.loadBooks(accountId: accountId).map { $0.id })
-        for record in set.books where record.deleted == 0 && liveBookIds.contains(record.bookId) {
-            guard let hash = record.coverHash,
-                  let data = set.coverDataByHash[hash],
-                  BearyCrypto.sha256Hex(data) == hash,
-                  let fileName = BearyDiaryBookStore.saveCoverImage(
-                    accountId: accountId, bookId: record.bookId, data: data) else { continue }
-            _ = BearyDiaryBookStore.setCoverImageFileName(
-                accountId: accountId, bookId: record.bookId, fileName: fileName)
-        }
-        var state = loadState(accountId: accountId)
-        let mergedIds = Set(set.books.map { $0.bookId })
-        state.pendingDeletes = state.pendingDeletes.filter { !mergedIds.contains($0.key) }
+    private func applyExchangeResult(_ returned: BearyBookSyncSet, accountId: Int,
+                                     owner: Owner, sentPending: [String: Int64],
+                                     pendingAtStart: [String: Int64],
+                                     observedDeletes: [String: Int64] = [:]) -> Bool {
+        guard owner.isCurrent, Self.validBookRecords(returned.books),
+              let admission = BearyDiaryBookStore.editorAdmission(),
+              var state = loadState(accountId: accountId),
+              let localState = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
+        let set = BearyClockClamp.bookSet(returned)
+        let incomingDeletes = Dictionary(uniqueKeysWithValues: set.books.filter { $0.deleted == 1 }.map { ($0.bookId, $0.updatedAt) })
+        let retained = Self.mergeDeletionStamps(state.allDeletes,
+            Self.mergeDeletionStamps(incomingDeletes, observedDeletes))
+        state.retainedDeletes = retained
+        guard owner.isCurrent, saveState(state, accountId: accountId), owner.isCurrent else { return false }
+        let fenced = Self.mergedSet(local: Self.deletionSet(retained), remote: set)
+        let outcome = Self.merge(books: fenced.books, assignments: fenced.assignments, localState: localState)
+        guard let covers = Self.coverApplications(set: fenced, outcome: outcome, baseline: localState,
+            readCover: { BearyDiaryBookStore.loadCoverImageData(accountId: accountId, fileName: $0) }),
+            owner.isCurrent, BearyDiaryBookStore.applySyncedBooks(
+                bookUpserts: outcome.bookUpserts,
+                deletedBookIds: outcome.deletedBookIds,
+                assignmentChanges: outcome.assignmentChanges,
+                forAccount: accountId, expectedBaseline: localState, verifiedCovers: covers,
+                admission: admission, ownerIsCurrent: { owner.isCurrent }), owner.isCurrent else { return false }
+        guard owner.isCurrent, var latest = loadState(accountId: accountId),
+              let actual = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return false }
+        let absent = Set(latest.pendingDeletes.keys).subtracting(actual.books.map(\.id))
+        let settled = Self.settledDeletionIds(current: latest.pendingDeletes, sent: sentPending,
+                                              returned: returned, absent: absent)
+        let newerLive = Self.supersededDeletionIds(current: latest.pendingDeletes,
+            pendingAtStart: pendingAtStart, returned: returned, live: actual.books)
+        latest.pendingDeletes = latest.pendingDeletes.filter { !settled.contains($0.key) && !newerLive.contains($0.key) }
         let maxMs = (set.books.map { $0.updatedAt } + set.assignments.map { $0.updatedAt }).max() ?? 0
-        state.lastPullMs = max(state.lastPullMs, maxMs)
-        state.lastPushMs = max(state.lastPushMs, maxMs)
-        saveState(state, accountId: accountId)
+        latest.lastPullMs = max(latest.lastPullMs, maxMs)
+        latest.lastPushMs = max(latest.lastPushMs, maxMs)
+        guard owner.isCurrent, saveState(latest, accountId: accountId), owner.isCurrent else { return false }
         return true
     }
 
@@ -478,8 +659,9 @@ final class BearyBookSync {
             return
         }
         let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
+        let owner = Owner.capture(userId)
         queue.async { [weak self] in
-            guard let self = self else { return }
+            guard let self = self, owner.isCurrent else { return }
             if self.syncingAccountId == userId {
                 self.needsKick = true
                 if force { self.needsForceKick = true }
@@ -488,6 +670,11 @@ final class BearyBookSync {
             if self.syncedAccountIdThisLaunch == userId && !self.needsKick && !force && !bypassLaunchDedupe {
                 return
             }
+            if !force, !bypassLaunchDedupe, !self.needsKick,
+               let state = self.loadState(accountId: userId), !state.pendingDeletes.isEmpty,
+               self.lastUnconfirmedOwner == owner, self.lastUnconfirmedDeletes == state.pendingDeletes,
+               let last = self.lastUnconfirmedTime, Date().timeIntervalSince(last) >= 0,
+               Date().timeIntervalSince(last) < 30 { return }
             self.syncingAccountId = userId
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
@@ -498,9 +685,9 @@ final class BearyBookSync {
             BearyEntrySync.shared.reportLegStarted(.books, accountId: userId, runId: runId, roadKind: road.kind)
             // 路在 kick 时已定死，队列上不再选第二次。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
+                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity, owner: owner)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
-                self.run(accountId: userId, runId: runId)
+                self.run(accountId: userId, runId: runId, owner: owner)
             } else {
                 self.finishRun(accountId: userId, runId: runId, synced: false, abandoned: true)
             }
@@ -524,16 +711,25 @@ final class BearyBookSync {
 
     /// 本地删了一本：记入待删队（落盘，带删本毫秒），下轮先推墓碑再拉取。
     func noteLocalDelete(bookId: String, accountId: Int?) {
-        guard let accountId = accountId else { return }
+        guard let accountId, !bookId.isEmpty else { return }
+        let owner = Owner.capture(accountId)
+        let requestedMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
         queue.async { [weak self] in
-            guard let self = self else { return }
-            var state = self.loadState(accountId: accountId)
-            if state.pendingDeletes[bookId] == nil {
-                state.pendingDeletes[bookId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
-                self.saveState(state, accountId: accountId)
-            }
+            // The caller already committed the local book deletion. Record
+            // its intent in the captured account ledger even if that user
+            // signed out before this queue ran. This is not a remote write
+            // or acknowledgement. A full clear/local-delete transaction is
+            // still a separate authority and must own both files.
+            guard let self, var state = self.loadState(accountId: accountId) else { return }
+            let old = state.allDeletes[bookId] ?? 0
+            let stamp = max(requestedMs, old == Int64.max ? old : old + 1)
+            state.pendingDeletes[bookId] = stamp
+            guard self.saveState(state, accountId: accountId) else { return }
+            // A stale account/clear/route must not start transport work.
+            guard owner.isCurrent else { return }
+            self.lastUnconfirmedOwner = nil
+            self.kickIfNeeded(userId: accountId, bypassLaunchDedupe: true)
         }
-        kickIfNeeded(userId: accountId)
     }
 
     func noteLoggedOut() {
@@ -542,6 +738,9 @@ final class BearyBookSync {
             self.syncingAccountId = nil
             self.syncedAccountIdThisLaunch = nil
             self.needsKick = false
+            self.lastUnconfirmedOwner = nil
+            self.lastUnconfirmedDeletes = [:]
+            self.lastUnconfirmedTime = nil
             self.pendingChangeWorkItem?.cancel()
             self.pendingChangeWorkItem = nil
         }
@@ -552,47 +751,70 @@ final class BearyBookSync {
     /// transport 交换一轮：本地全集交 transport 合并存回，
     /// 合并集落盘；失败静默，下次 kick 重试。
     private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
-                              identity: BearyTransportCommitIdentity?) {
-        guard let identity, identity.isCurrent(transport: transport) else {
+                              identity: BearyTransportCommitIdentity?, owner: Owner) {
+        guard let identity, identity.isCurrent(transport: transport), owner.isCurrent,
+              let state = loadState(accountId: accountId), let local = localSnapshot(accountId: accountId) else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        let local = localSnapshot(accountId: accountId)
-        guard identity.isCurrent(transport: transport) else {
+        let pendingAtStart = state.pendingDeletes
+        let sentPending = Self.sentDeletionStamps(pending: pendingAtStart, exported: local)
+        guard identity.isCurrent(transport: transport), owner.isCurrent else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
         transport.syncBooks(local) { [weak self] result in
             guard let self else { return }
             self.queue.async {
-                switch result {
-                case .success(let merged):
-                    let applied = identity.commit(transport: transport) {
-                        self.applyExchangeResult(merged, accountId: accountId)
-                    }
-                    self.finishRun(accountId: accountId, runId: runId, synced: applied)
-                case .failure:
+                guard owner.isCurrent, self.currentRunId == runId,
+                      self.syncingAccountId == accountId else {
                     self.finishRun(accountId: accountId, runId: runId, synced: false)
+                    return
                 }
+                var applied = false
+                if case .success(let merged) = result {
+                    applied = identity.commit(transport: transport) {
+                        self.applyExchangeResult(merged, accountId: accountId, owner: owner, sentPending: sentPending,
+                                                 pendingAtStart: pendingAtStart)
+                    }
+                }
+                let current = self.loadState(accountId: accountId)
+                let unconfirmed = current?.pendingDeletes ?? pendingAtStart
+                if owner.isCurrent, !unconfirmed.isEmpty {
+                    self.lastUnconfirmedOwner = owner
+                    self.lastUnconfirmedDeletes = unconfirmed
+                    self.lastUnconfirmedTime = Date()
+                }
+                // No launch-success dedupe or false green when a required
+                // deletion version is still without a real remote receipt.
+                self.finishRun(accountId: accountId, runId: runId,
+                               synced: applied && current != nil && unconfirmed.isEmpty)
             }
         }
     }
 
-    private func run(accountId: Int, runId: Int) {
-        drainPendingDeletes(accountId: accountId) { [weak self] in
-            guard let self = self else { return }
-            self.pull(accountId: accountId) { [weak self] outcome in
-                guard let self = self else { return }
+    private func run(accountId: Int, runId: Int, owner: Owner) {
+        drainPendingDeletes(accountId: accountId, owner: owner) { [weak self] in
+            guard let self, owner.isCurrent else { return }
+            self.pull(accountId: accountId, owner: owner) { [weak self] outcome in
+                guard let self, owner.isCurrent else { return }
                 self.pushBooks(accountId: accountId, forcePushIds: outcome?.forcePushBookIds ?? []) { [weak self] booksPushed in
-                    guard let self = self else { return }
+                    guard let self, owner.isCurrent else { return }
                     guard booksPushed else {
                         self.queue.async { self.finishRun(accountId: accountId, runId: runId, synced: false) }
                         return
                     }
                     self.pushAssignments(accountId: accountId, forcePushIds: outcome?.forcePushAssignmentIds ?? []) { [weak self] assignmentsPushed in
-                        guard let self = self else { return }
+                        guard let self else { return }
                         self.queue.async {
-                            self.finishRun(accountId: accountId, runId: runId, synced: outcome != nil && assignmentsPushed)
+                            let unresolved = self.loadState(accountId: accountId)?.pendingDeletes
+                            if owner.isCurrent, let unresolved, !unresolved.isEmpty {
+                                self.lastUnconfirmedOwner = owner
+                                self.lastUnconfirmedDeletes = unresolved
+                                self.lastUnconfirmedTime = Date()
+                            }
+                            self.finishRun(accountId: accountId, runId: runId,
+                                           synced: owner.isCurrent && outcome != nil && assignmentsPushed && unresolved?.isEmpty == true)
                         }
                     }
                 }
@@ -654,48 +876,55 @@ final class BearyBookSync {
         }
     }
 
-    private func drainPendingDeletes(accountId: Int, completion: @escaping () -> Void) {
-        let state = loadState(accountId: accountId)
-        drainPendingDeleteList(Array(state.pendingDeletes.keys), index: 0, accountId: accountId, completion: completion)
+    private func drainPendingDeletes(accountId: Int, owner: Owner, completion: @escaping () -> Void) {
+        guard owner.isCurrent, let state = loadState(accountId: accountId) else { completion(); return }
+        drainPendingDeleteList(Array(state.pendingDeletes.keys), index: 0,
+                               accountId: accountId, owner: owner, completion: completion)
     }
 
-    private func drainPendingDeleteList(_ ids: [String], index: Int, accountId: Int, completion: @escaping () -> Void) {
-        guard index < ids.count else {
-            completion()
+    private func drainPendingDeleteList(_ ids: [String], index: Int, accountId: Int,
+                                        owner: Owner, completion: @escaping () -> Void) {
+        guard owner.isCurrent, index < ids.count else { completion(); return }
+        let bookId = ids[index]
+        guard var state = loadState(accountId: accountId), let stamp = state.pendingDeletes[bookId],
+              state.legacyAttemptedDeletes?[bookId] != stamp,
+              let primary = BearyDiaryBookStore.completeExportState(accountId: accountId),
+              !primary.books.contains(where: { $0.id == bookId }) else {
+            drainPendingDeleteList(ids, index: index + 1, accountId: accountId, owner: owner, completion: completion)
             return
         }
-        let bookId = ids[index]
-        BearyAPI.shared.deleteBook(bookId: bookId) { [weak self] result in
-            guard let self = self else { return }
+        // Legacy DELETE sends no stamp and returns only Void. Record the
+        // attempted version before invoking it, not a claimed remote ACK.
+        var attempted = state.legacyAttemptedDeletes ?? [:]
+        attempted[bookId] = stamp
+        state.legacyAttemptedDeletes = attempted
+        guard owner.isCurrent, saveState(state, accountId: accountId), owner.isCurrent else { completion(); return }
+        BearyAPI.shared.deleteBook(bookId: bookId) { [weak self] _ in
+            guard let self else { return }
             self.queue.async {
-                switch result {
-                case .success:
-                    var state = self.loadState(accountId: accountId)
-                    state.pendingDeletes.removeValue(forKey: bookId)
-                    self.saveState(state, accountId: accountId)
-                case .failure:
-                    break
-                }
-                self.drainPendingDeleteList(ids, index: index + 1, accountId: accountId, completion: completion)
+                self.drainPendingDeleteList(ids, index: index + 1, accountId: accountId, owner: owner, completion: completion)
             }
         }
     }
 
-    private func pull(accountId: Int, completion: @escaping (BearyBookSyncMergeOutcome?) -> Void) {
-        let state = loadState(accountId: accountId)
-        pullPage(accountId: accountId, since: state.lastPullMs, sinceId: nil, collectedBooks: [], collectedAssignments: [], completion: completion)
+    private func pull(accountId: Int, owner: Owner, completion: @escaping (BearyBookSyncMergeOutcome?) -> Void) {
+        guard owner.isCurrent, let state = loadState(accountId: accountId) else { completion(nil); return }
+        pullPage(accountId: accountId, owner: owner, since: state.lastPullMs, sinceId: nil,
+                 collectedBooks: [], collectedAssignments: [], completion: completion)
     }
 
     private func pullPage(
         accountId: Int,
+        owner: Owner,
         since: Int64,
         sinceId: String?,
         collectedBooks: [BearyBookSyncRecord],
         collectedAssignments: [BearyBookAssignmentRecord],
         completion: @escaping (BearyBookSyncMergeOutcome?) -> Void
     ) {
+        guard owner.isCurrent else { completion(nil); return }
         BearyAPI.shared.fetchBooks(since: since, sinceId: sinceId, limit: BearyBookSync.pageLimit) { [weak self] result in
-            guard let self = self else { return }
+            guard let self = self, owner.isCurrent else { completion(nil); return }
             switch result {
             case .failure:
                 completion(nil)
@@ -705,10 +934,10 @@ final class BearyBookSync {
                 let allBooks = collectedBooks + batchBooks
                 let allAssignments = collectedAssignments + batchAssignments
                 if list.hasMore == true, let last = batchAssignments.last {
-                    self.pullPage(accountId: accountId, since: last.updatedAt, sinceId: last.entryId, collectedBooks: allBooks, collectedAssignments: allAssignments, completion: completion)
+                    self.pullPage(accountId: accountId, owner: owner, since: last.updatedAt, sinceId: last.entryId, collectedBooks: allBooks, collectedAssignments: allAssignments, completion: completion)
                 } else {
                     self.queue.async {
-                        completion(self.applyPulledRecords(allBooks, assignments: allAssignments, accountId: accountId))
+                        completion(self.applyPulledRecords(allBooks, assignments: allAssignments, accountId: accountId, owner: owner))
                     }
                 }
             }
@@ -717,26 +946,22 @@ final class BearyBookSync {
 
     /// 拉取结果落盘：本合并且 + 映射合并且一次写盘；成功才推水位。
     /// 本地库写盘失败时返回 nil（整轮记不成功，下次 kick 重试）。
-    private func applyPulledRecords(_ books: [BearyBookSyncRecord], assignments: [BearyBookAssignmentRecord], accountId: Int) -> BearyBookSyncMergeOutcome? {
-        // D24：落盘前钳未来时间戳，水位不被推到未来。
-        let books = books.map { BearyClockClamp.bookRecord($0) }
-        let assignments = assignments.map {
-            BearyClockClamp.assignmentRecord($0)
-        }
-        let localState = BearyDiaryBookStore.loadState(accountId: accountId)
-        let outcome = BearyBookSync.merge(books: books, assignments: assignments, localState: localState)
-        let applied = BearyDiaryBookStore.applySyncedBooks(
-            bookUpserts: outcome.bookUpserts,
-            deletedBookIds: outcome.deletedBookIds,
-            assignmentChanges: outcome.assignmentChanges,
-            forAccount: accountId)
-        guard applied else { return nil }
-        var state = loadState(accountId: accountId)
-        let maxMs = (books.map { $0.updatedAt } + assignments.map { $0.updatedAt }).max() ?? state.lastPullMs
-        if maxMs > state.lastPullMs {
-            state.lastPullMs = maxMs
-            saveState(state, accountId: accountId)
-        }
+    private func applyPulledRecords(_ books: [BearyBookSyncRecord], assignments: [BearyBookAssignmentRecord],
+                                    accountId: Int, owner: Owner) -> BearyBookSyncMergeOutcome? {
+        guard owner.isCurrent, let state = loadState(accountId: accountId),
+              let local = BearyDiaryBookStore.completeExportState(accountId: accountId) else { return nil }
+        // Every page can repeat the same books. Coalesce exact repeats, not
+        // conflicting variants. Legacy payload contains no remote ACK proof.
+        let groups = Dictionary(grouping: books, by: \.bookId)
+        guard groups.values.allSatisfy({ group in
+            guard let first = group.first else { return false }
+            return group.allSatisfy { $0 == first }
+        }) else { return nil }
+        let unique = groups.values.compactMap(\.first)
+        let set = BearyClockClamp.bookSet(BearyBookSyncSet(books: unique, assignments: assignments))
+        let fenced = Self.mergedSet(local: Self.deletionSet(state.allDeletes), remote: set)
+        let outcome = Self.merge(books: fenced.books, assignments: fenced.assignments, localState: local)
+        guard applyExchangeResult(set, accountId: accountId, owner: owner, sentPending: [:], pendingAtStart: [:]) else { return nil }
         return outcome
     }
 
@@ -744,12 +969,13 @@ final class BearyBookSync {
         queue.async { [weak self] in
             guard let self = self else { return }
             let localState = BearyDiaryBookStore.loadState(accountId: accountId)
-            let state = self.loadState(accountId: accountId)
+            guard let state = self.loadState(accountId: accountId) else { completion(false); return }
             // 顺序取本在完整本地列表里的下标（不是脏列表里的下标），推上服务端。
             let dirty = localState.books.enumerated().compactMap { (offset, book) -> BearyDiaryBook? in
                 // 脏 = 时间戳比水位新／强制推／本地有封面图文件但无 R2 key
                 // （离线保存或旧客户端封面：推本时先上传拿 key 再推）。
                 let needsCoverUpload = book.customCoverImageFileName != nil && book.customCoverImageKey == nil
+                if let deletedAt = state.allDeletes[book.id], deletedAt >= Self.updatedAtMs(of: book) { return nil }
                 guard BearyBookSync.updatedAtMs(of: book) > state.lastPushMs || forcePushIds.contains(book.id) || needsCoverUpload else { return nil }
                 var ordered = book
                 ordered.sortOrder = offset
@@ -763,7 +989,7 @@ final class BearyBookSync {
         guard index < books.count else {
             queue.async { [weak self] in
                 guard let self = self else { return }
-                var state = self.loadState(accountId: accountId)
+                guard var state = self.loadState(accountId: accountId) else { return }
                 if pushedMaxMs > state.lastPushMs {
                     state.lastPushMs = pushedMaxMs
                     self.saveState(state, accountId: accountId)
@@ -814,7 +1040,7 @@ final class BearyBookSync {
         queue.async { [weak self] in
             guard let self = self else { return }
             let localState = BearyDiaryBookStore.loadState(accountId: accountId)
-            let state = self.loadState(accountId: accountId)
+            guard let state = self.loadState(accountId: accountId) else { completion(false); return }
             var dirtyIds = localState.assignmentUpdatedAt.keys.filter { entryId in
                 (localState.assignmentUpdatedAt[entryId] ?? 0) > state.lastPushMs || forcePushIds.contains(entryId)
             }
@@ -836,7 +1062,7 @@ final class BearyBookSync {
         guard index < entryIds.count else {
             queue.async { [weak self] in
                 guard let self = self else { return }
-                var state = self.loadState(accountId: accountId)
+                guard var state = self.loadState(accountId: accountId) else { return }
                 if pushedMaxMs > state.lastPushMs {
                     state.lastPushMs = pushedMaxMs
                     self.saveState(state, accountId: accountId)

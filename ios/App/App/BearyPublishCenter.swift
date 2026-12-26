@@ -1371,26 +1371,32 @@ final class BearyPublishCenter {
     /// B-P0-3：指纹比对的现盘读走 loadAllAsync，主线程不再同步解码整库；
     /// 判定结果经 completion 回主线程（调用方三处：草稿箱重试钮、失败 toast、
     /// 状态表）。无 draftId 的快照（老任务）仍不读盘、直接重跑。
-    func retryPublish(draftId: String, completion: @escaping (PublishRetryResult) -> Void) {
+    func retryPublish(draftId: String, localClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil,
+                      isStillAdmitted: @escaping () -> Bool = { true },
+                      completion: @escaping (PublishRetryResult) -> Void) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                self.retryPublish(draftId: draftId, completion: completion)
+                self.retryPublish(draftId: draftId, localClearTicket: localClearTicket,
+                                  isStillAdmitted: isStillAdmitted, completion: completion)
             }
             return
         }
+        guard isStillAdmitted() else { completion(.needsEditor); return }
         guard let failed = failedJobs[draftId] else { completion(.needsEditor); return }
         let key = failed.job.snapshot.draftId ?? failed.job.snapshot.clientReq
         guard running[key] == nil else { completion(.alreadyRunning); return }
         // 草稿指纹：失败后被改过（正文／标题／图片等任一动过）即不原样重跑，
         // 改走编辑器——编辑器读草稿持久标记后仍只发新篇。草稿已不在同样走编辑器。
         guard let draftIdValue = failed.job.snapshot.draftId else {
+            guard isStillAdmitted() else { completion(.needsEditor); return }
             completion(startRetryJob(failed: failed, draftId: draftId, key: key))
             return
         }
         let failedAt = failed.failedAt
-        BearyDraftStore.loadAllAsync(forAccount: failed.job.snapshot.accountId) { [weak self] result in
+        let onLoaded: (Result<[BearyDraft], BearyDraftStore.LoadError>?) -> Void = { [weak self] result in
             guard let self = self else { return }
+            guard isStillAdmitted(), let result else { completion(.needsEditor); return }
             // 回包时复核：记录已被新失败替换（failedAt 不同）或已有在途任务时，
             // 不用旧快照重跑，调用方按结果走编辑器／提示发布中。
             guard let current = self.failedJobs[draftId], current.failedAt == failedAt else {
@@ -1407,7 +1413,14 @@ final class BearyPublishCenter {
                 completion(.needsEditor)
                 return
             }
+            guard isStillAdmitted() else { completion(.needsEditor); return }
             completion(self.startRetryJob(failed: failed, draftId: draftId, key: key))
+        }
+        if let localClearTicket {
+            BearyDraftStore.loadAllAsync(forAccount: failed.job.snapshot.accountId,
+                                         admittedTicket: localClearTicket, completion: onLoaded)
+        } else {
+            BearyDraftStore.loadAllAsync(forAccount: failed.job.snapshot.accountId) { onLoaded($0) }
         }
     }
 

@@ -8,6 +8,226 @@ import CloudKit
 final class BearyDraftSyncTests: XCTestCase {
     private let testAccountId = 987654
 
+    func testQueuedDraftClearAdmissionRejectsOldSaveAndDeleteButAllowsNewLocalWrite() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let oldSave = BearyLocalClearDurableState.captureLocalMutation()
+        let oldDelete = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNotNil(oldSave)
+        XCTAssertNotNil(oldDelete)
+        var rows = ["same-id": "old"]
+        BearyLocalClearDurableState.markUnresolved()
+        let during = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNil(during)
+        // The fixture models the actual clear boundary; no real store data
+        // is created, read, or deleted by this test.
+        rows.removeAll()
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+        let fresh = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertNotNil(fresh)
+        XCTAssertTrue(BearyDraftStore.performAdmittedAsyncMutation(ticket: fresh) {
+            rows["same-id"] = "new"
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: oldSave) {
+            rows["same-id"] = "old"
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: oldDelete) {
+            rows.removeValue(forKey: "same-id")
+            return true
+        })
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: during) {
+            XCTFail("A during-clear ticket must never become current")
+            return true
+        })
+        XCTAssertEqual(rows, ["same-id": "new"])
+        let completedThenCleared = BearyLocalClearDurableState.captureLocalMutation()
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: completedThenCleared) {
+            // A clear starting after admission invalidates the success
+            // receipt. In production its draft phase drains this write lock.
+            BearyLocalClearDurableState.markUnresolved()
+            return true
+        })
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertFalse(BearyLocalClearDurableState.acceptsLocalMutation(completedThenCleared))
+        XCTAssertTrue(BearyLocalClearDurableState.acceptsLocalMutation(BearyLocalClearDurableState.captureLocalMutation()))
+    }
+
+    func testShortLocalClaimDrainsBeforeClearAndRetiresOriginalTicket() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        BearyLocalClearDurableState.markCompleted()
+        let claimEntered = DispatchSemaphore(value: 0)
+        let releaseClaim = DispatchSemaphore(value: 0)
+        let claimFinished = DispatchSemaphore(value: 0)
+        let drainStarted = DispatchSemaphore(value: 0)
+        let drainFinished = DispatchSemaphore(value: 0)
+        let workers = DispatchGroup()
+        defer {
+            releaseClaim.signal()
+            XCTAssertTrue(workers.wait(timeout: .now() + 5) == .success)
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        guard let old = BearyLocalClearDurableState.captureLocalMutation() else {
+            XCTFail("Expected original local admission")
+            return
+        }
+        // Pure synthetic work. No directory or diary accesses, no real clear.
+        DispatchQueue.global().async(group: workers) {
+            _ = BearyLocalClearDurableState.withLocalMutation(old) {
+                claimEntered.signal()
+                // The defer above always releases this isolated worker.
+                releaseClaim.wait()
+                return true
+            }
+            claimFinished.signal()
+        }
+        guard claimEntered.wait(timeout: .now() + 5) == .success else {
+            XCTFail("The short claim did not enter")
+            return
+        }
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertFalse(BearyLocalClearDurableState.acceptsLocalMutation(old))
+        XCTAssertNil(BearyLocalClearDurableState.captureLocalMutation())
+        XCTAssertNil(BearyLocalClearDurableState.withLocalMutation(old) {
+            XCTFail("Retired ticket admitted new work")
+            return true
+        })
+        DispatchQueue.global().async(group: workers) {
+            drainStarted.signal()
+            BearyLocalClearDurableState.drainAdmittedLocalMutations()
+            drainFinished.signal()
+        }
+        XCTAssertTrue(drainStarted.wait(timeout: .now() + 5) == .success)
+        XCTAssertTrue(drainFinished.wait(timeout: .now() + .milliseconds(50)) == .timedOut)
+        releaseClaim.signal()
+        XCTAssertTrue(claimFinished.wait(timeout: .now() + 5) == .success)
+        XCTAssertTrue(drainFinished.wait(timeout: .now() + 5) == .success)
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+        XCTAssertNil(BearyLocalClearDurableState.withLocalMutation(old) { true })
+        XCTAssertEqual(BearyLocalClearDurableState.withLocalMutation(
+            BearyLocalClearDurableState.captureLocalMutation()) { true }, true)
+    }
+
+    private func deletionFixture(_ id: String, _ stamp: Int64, _ deleted: Int) -> BearyDraftSyncRecord {
+        BearyDraftSyncRecord(draftId: id, title: nil, content: "", payload: "{}",
+                             updatedAt: stamp, deleted: deleted)
+    }
+
+    func testQuarantinedLocalEchoCannotSettlePendingDeletion() {
+        let tombstone = deletionFixture("fixture", 20, 1)
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: .unproven([tombstone]), pending: ["fixture": 20],
+            persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+        let mismatch = BearyDraftExchangeReceipt(records: [tombstone],
+            confirmedRemoteRecords: [deletionFixture("fixture", 19, 1)])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: mismatch, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+    }
+
+    func testRealReceiptRequiresCurrentStampAndPersistedLocalResult() {
+        let tombstone = deletionFixture("fixture", 20, 1)
+        let proof = BearyDraftExchangeReceipt(records: [tombstone], confirmedRemoteRecords: [tombstone])
+        XCTAssertEqual(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []), ["fixture"])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 21], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: ["fixture": 20], persistedAbsent: [], persistedLive: []).isEmpty)
+        let duplicate = BearyDraftExchangeReceipt(records: [tombstone, tombstone], confirmedRemoteRecords: [tombstone])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: duplicate, pending: ["fixture": 20], persistedAbsent: ["fixture"], persistedLive: []).isEmpty)
+    }
+
+    func testOldAndEqualLiveNeverRevivePendingDeletion() {
+        let older = deletionFixture("a", 9, 0)
+        let equal = deletionFixture("b", 10, 0)
+        let newer = deletionFixture("c", 11, 0)
+        let pending = ["a": Int64(10), "b": Int64(10), "c": Int64(10)]
+        XCTAssertEqual(BearyDraftDeletionSettlement.recordsForApply([older, equal, newer], pending: pending), [newer])
+        let proof = BearyDraftExchangeReceipt(records: [newer], confirmedRemoteRecords: [newer])
+        XCTAssertTrue(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: pending, persistedAbsent: [], persistedLive: []).isEmpty)
+        XCTAssertEqual(BearyDraftDeletionSettlement.confirmedDeletionIDs(
+            receipt: proof, pending: pending, persistedAbsent: [], persistedLive: ["c"]), ["c"])
+    }
+
+    /// 不访问任何文件：真实清除失效口径必须递增版本，撤掉旧损坏诊断。
+    func testLocalClearInvalidatesDraftVersionAndDiagnosisWithoutDisk() {
+        BearyDraftStore.writeLock.lock()
+        defer { BearyDraftStore.writeLock.unlock() }
+        let before = BearyDraftStore.currentCommittedVersion()
+        BearyDraftStore.lastLoadError = .legacyCorrupt(backupURL: nil)
+        BearyDraftStore.lastEditCheckpointError = .corrupt(backupURL: nil, accountId: nil,
+                                                           fileURL: URL(fileURLWithPath: "/synthetic/checkpoint"),
+                                                           entryId: "synthetic")
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        XCTAssertGreaterThan(BearyDraftStore.currentCommittedVersion(), before)
+        XCTAssertNil(BearyDraftStore.lastLoadError)
+        XCTAssertNil(BearyDraftStore.lastPartialRecovery)
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
+    /// Uses only a UUID temporary fixture; the production read/backup core is shared.
+    func testCheckpointReadAcrossClearDoesNotCreateBackupOrDiagnosis() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("beary-checkpoint-fixture-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("synthetic.json")
+        try Data("invalid synthetic checkpoint".utf8).write(to: url)
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let started = expectation(description: "queued read")
+        let finished = expectation(description: "stale read rejected")
+        BearyDraftStore.writeLock.lock()
+        DispatchQueue.global().async {
+            started.fulfill()
+            let result = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+                accountId: nil, admission: admission)
+            if case .superseded = result {} else { XCTFail("old read must not reach backup") }
+            finished.fulfill()
+        }
+        wait(for: [started], timeout: 3)
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        BearyDraftStore.writeLock.unlock()
+        wait(for: [finished], timeout: 3)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["synthetic.json"])
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
+    func testCheckpointReceiptRejectsReplacedBytesAndClearWithTempFixture() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("beary-checkpoint-receipt-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("synthetic.json")
+        try Data("first invalid synthetic checkpoint".utf8).write(to: url)
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let result = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+            accountId: nil, admission: admission)
+        guard case .damaged(let error, let receipt) = result else { return XCTFail("expected actual corrupt fixture result") }
+        XCTAssertEqual(error.entryId, "synthetic")
+        XCTAssertTrue(BearyDraftStore.isReadCheckpointReceiptCurrent(receipt, at: url))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+        try Data("new invalid synthetic checkpoint".utf8).write(to: url)
+        XCTAssertFalse(BearyDraftStore.isReadCheckpointReceiptCurrent(receipt, at: url))
+        BearyDraftStore.writeLock.lock()
+        BearyDraftStore.invalidateDraftClearStateUnderWriteLock()
+        BearyDraftStore.writeLock.unlock()
+        let stale = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "synthetic",
+            accountId: nil, admission: admission)
+        if case .superseded = stale {} else { XCTFail("clear admission must be checked before any backup") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).count, 2)
+        XCTAssertNil(BearyDraftStore.lastEditCheckpointError)
+    }
+
     func testSongPlaybackActionAndLateTerminalRequests() {
         let a = BearySong(id: "a", title: "A", artist: "Example", artworkURL: nil,
                           previewURL: "https://example.invalid/preview-a", appleMusicURL: nil)
@@ -456,6 +676,35 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.first?.draftId, "export-raw")
         XCTAssertEqual(try Data(contentsOf: legacy), legacyData)
         XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
+    func testDeletionSettlementRefusesPhysicalAmbiguityAndRepairEvidence() throws {
+        // Uses the existing isolated XCTest runner store, never CloudKit/LAN.
+        let current = try XCTUnwrap(BearyDraftStore.fileURL(for: testAccountId))
+        let legacy = try XCTUnwrap(BearyDraftStore.legacyGlobalFileURL())
+        let v2 = try XCTUnwrap(BearyDraftStore.legacyV2FileURL())
+        let damage = URL(fileURLWithPath: current.path + ".bad-test-" + UUID().uuidString)
+        let defaults = UserDefaults.standard
+        for url in [current, legacy, v2] { try? FileManager.default.removeItem(at: url) }
+        defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        defer {
+            _ = BearyDraftStore.saveAll([], forAccount: testAccountId)
+            for url in [current, legacy, v2, damage] { try? FileManager.default.removeItem(at: url) }
+            defaults.removeObject(forKey: BearyDraftStore.v1Key)
+        }
+        let draft = makeDraft(id: "physical-proof", content: "synthetic", updatedAt: 1000)
+        try JSONEncoder().encode([draft]).writeAtomically(to: legacy)
+        // The legacy-only source must not be interpreted as an empty store.
+        if let proof = BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId) {
+            XCTAssertEqual(proof.map(\.draftId), ["physical-proof"])
+        }
+        try JSONEncoder().encode([BearyDraft]()).writeAtomically(to: current)
+        XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+        try FileManager.default.removeItem(at: legacy)
+        try Data("synthetic partial repair evidence".utf8).writeAtomically(to: damage)
+        XCTAssertNil(BearyDraftStore.strictDeletionSettlementDrafts(forAccount: testAccountId))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: damage.path))
+        XCTAssertEqual(BearyDraftStore.completeExportDrafts(forAccount: testAccountId)?.count, 0)
     }
 
     func testMergeLegacyDraftBucketUnion() {

@@ -25,7 +25,7 @@ enum BearyBackgroundRefresh {
 
     /// lastRun 埋点（C3）：上次跑完的一轮记三键 UserDefaults（轻量、无新依赖，
     /// 与 BearyLocalNotifications 的 beary.localNotifications.* 同口径）。
-    /// 只在“跑完一轮有定论”时记：拉取失败记失败，拉取成功记成功＋有无新头条；
+    /// 只在本地提醒重算有定论时记：以系统待发送回执为准（已删头条功能，旧键保留兼容）；
     /// 切号放弃与超时取消不记——前者根本没跑，后者没跑完，旧记录仍代表
     /// “上次跑完的一轮”，不拿未完成的结果覆盖它。
     private static let lastRunAtKey = "beary.backgroundRefresh.lastRunAt"
@@ -93,18 +93,26 @@ enum BearyBackgroundRefresh {
         let lock = NSLock()
         var finished = false
         var cancelled = false
-        let finish: (Bool) -> Void = { success in
+        let finish: (BearyLocalNotifications.RefreshResult) -> Void = { result in
             lock.lock()
-            defer { lock.unlock() }
-            guard !finished else { return }
+            guard !finished else { lock.unlock(); return }
             finished = true
+            let success = !cancelled && result == .succeeded
+            // A cancelled/superseded task must not replace the last
+            // completed result. A determined failure does replace it.
+            if !cancelled && result != .abandoned {
+                recordLastRun(succeeded: success, hadNewHeadline: false)
+            }
+            lock.unlock()
+            refreshTask.expirationHandler = nil
             refreshTask.setTaskCompleted(success: success)
         }
         let cancel: () -> Void = {
             lock.lock()
+            guard !finished else { lock.unlock(); return }
             cancelled = true
             lock.unlock()
-            finish(false)
+            finish(.abandoned)
         }
         let isCancelled: () -> Bool = {
             lock.lock()
@@ -112,25 +120,23 @@ enum BearyBackgroundRefresh {
             return cancelled
         }
         refreshTask.expirationHandler = { cancel() }
-        // 看门狗：网络挂起时不等系统过期，先收尾。
+        // 看门狗：通知中心回调挂起时不等系统过期，先收尾。
         let watchdog = DispatchWorkItem { cancel() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + watchdogInterval, execute: watchdog)
-        runOnce(isCancelled: isCancelled) { success in
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + watchdogInterval, execute: watchdog)
+        runOnce(isCancelled: isCancelled) { result in
             watchdog.cancel()
-            finish(success)
+            finish(result)
         }
     }
 
     /// 本地版：广场与私信已删，后台刷新只剩一件事——重算已有本地提醒
     /// （21:00 写日记提醒等，见 BearyLocalNotifications.refreshAll）。
     /// 取消态（系统过期回调或 25 秒看门狗）已置位时只收尾、不做副作用。
-    private static func runOnce(isCancelled: @escaping () -> Bool, completion: @escaping (Bool) -> Void) {
+    private static func runOnce(isCancelled: @escaping () -> Bool, completion: @escaping (BearyLocalNotifications.RefreshResult) -> Void) {
         guard !isCancelled() else {
-            completion(false)
+            completion(.abandoned)
             return
         }
-        BearyLocalNotifications.shared.refreshAll(force: true)
-        recordLastRun(succeeded: true, hadNewHeadline: false)
-        completion(true)
+        BearyLocalNotifications.shared.refreshAll(force: true, isCancelled: isCancelled, completion: completion)
     }
 }

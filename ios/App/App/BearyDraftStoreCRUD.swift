@@ -53,6 +53,65 @@ extension BearyDraftStore {
         return ok
     }
 
+    /// The phone's undo proof is never an identifier-only permission. It
+    /// is derived from a strict, current disk read under the same draft lock.
+    struct WatchDraftProof: Equatable {
+        let fingerprint: String
+        let updatedAt: TimeInterval
+    }
+
+    enum WatchDraftSaveResult {
+        case confirmed(WatchDraftProof)
+        case notStarted
+        case uncertain
+    }
+
+    static func saveWatchDraft(_ draft: BearyDraft, forAccount accountId: Int,
+                               expected: WatchDraftProof, mayCreate: Bool,
+                               isCurrent: () -> Bool) -> WatchDraftSaveResult {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCurrent(), let before = completeExportDrafts(forAccount: accountId),
+              draft.publicationFingerprint == expected.fingerprint,
+              draft.updatedAt == expected.updatedAt else { return .notStarted }
+        let matching = before.filter { $0.draftId == draft.draftId }
+        if !matching.isEmpty {
+            // A retry may repair the receipt only from the exact frozen
+            // version, never from a same-ID phone-edited draft.
+            guard !mayCreate, matching.count == 1, let current = matching.first,
+                  current.publicationFingerprint == expected.fingerprint,
+                  current.updatedAt == expected.updatedAt, current.committedReceipt == nil,
+                  !current.sourcePublished, isCurrent() else { return .uncertain }
+            return .confirmed(expected)
+        }
+        // Once a write was attempted, absence may mean a user deleted or
+        // published it. An uncertain retry must never recreate the draft.
+        guard mayCreate else { return .uncertain }
+        guard isCurrent() else { return .notStarted }
+        guard save(draft, forAccount: accountId),
+              let after = completeExportDrafts(forAccount: accountId),
+              after.filter({ $0.draftId == draft.draftId }).count == 1,
+              let saved = after.first(where: { $0.draftId == draft.draftId }),
+              saved.publicationFingerprint == expected.fingerprint, saved.updatedAt == expected.updatedAt,
+              saved.committedReceipt == nil, !saved.sourcePublished, isCurrent() else { return .uncertain }
+        return .confirmed(expected)
+    }
+
+    static func deleteWatchDraft(id: String, forAccount accountId: Int,
+                                 matching proof: WatchDraftProof, isCurrent: () -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCurrent(), let before = completeExportDrafts(forAccount: accountId),
+              before.filter({ $0.draftId == id }).count == 1,
+              let saved = before.first(where: { $0.draftId == id }),
+              saved.publicationFingerprint == proof.fingerprint, saved.updatedAt == proof.updatedAt,
+              saved.committedReceipt == nil, !saved.sourcePublished, isCurrent(),
+              delete(draftId: id, forAccount: accountId, matchingFingerprint: proof.fingerprint),
+              let after = completeExportDrafts(forAccount: accountId),
+              !after.contains(where: { $0.draftId == id }), isCurrent() else { return false }
+        return true
+    }
+
     static func recordCommittedEntry(draftId: String, receipt: BearyPublishReceipt, forAccount accountId: Int?) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
@@ -210,9 +269,10 @@ extension BearyDraftStore {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let url = fileURL(), BearyStoreSchema.mayWrite(to: url) else { return }
+        // 重新判断磁盘真值；即使清除失败也不能用旧缓存掩盖。
+        invalidateDraftClearStateUnderWriteLock()
+        defer { invalidateDraftClearStateUnderWriteLock() }
         try? FileManager.default.removeItem(at: url)
-        // B5：整库文件已删即一次提交，旧快照失效。
-        noteCommittedWrite()
     }
 
     /// The physical media directory and checkpoint files are always shared

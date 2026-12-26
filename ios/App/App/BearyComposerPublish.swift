@@ -90,6 +90,7 @@ extension BearyComposerViewController {
                                     fileExtension: $0.fileExtension)
             },
             voiceRemoved: editVoiceRemoved,
+            voiceRefillUnknown: editVoiceRefillUnknown ? true : nil,
             attachments: attachmentItems,
             attachmentOriginals: originalAttachments,
             bookSelectionChanged: bookSelectionChanged,
@@ -100,6 +101,7 @@ extension BearyComposerViewController {
     /// 立即写检查点（主线程只拍快照，写盘走 BearyDraftStore.ioQueue，主线程回传
     /// 真实成败）。与原文一致时不写盘、清掉旧检查点并回传成功。
     func saveEditCheckpointNow(completion: ((Bool) -> Void)? = nil) {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); completion?(false); return }
         guard let entryId = editingEntry?.id, !entryId.isEmpty else {
             completion?(false)
             return
@@ -112,8 +114,7 @@ extension BearyComposerViewController {
             return
         }
         guard isEditDirtyVsOriginal() else {
-            BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: editCheckpointAccountId())
-            completion?(true)
+            clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
             return
         }
         guard let accountId = editCheckpointAccountId() else {
@@ -124,16 +125,35 @@ extension BearyComposerViewController {
         // 空检查点（标题正文双空）不存盘：正文空时发布被禁、提交不到 PUT，
         // 快照无可恢复的修改；有旧检查点一并清掉，防它留到下次打开误弹恢复框。
         guard !checkpoint.isEmptyText else {
-            BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: editCheckpointAccountId())
-            completion?(true)
+            clearCurrentEditCheckpointAsync(entryId: entryId, completion: completion)
             return
         }
         let videoLease = videoItem?.draftMediaLease
+        let ticket = editDocumentClearTicket
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
         BearyDraftStore.ioQueue.async {
             defer { withExtendedLifetime(videoLease) {} }
-            let ok = BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
+            let ok = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket) {
+                guard SessionManager.shared.currentSessionGeneration == sessionGeneration,
+                      SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
+                return BearyDraftStore.saveEditCheckpoint(checkpoint, forAccount: accountId)
+            }
             DispatchQueue.main.async {
-                completion?(ok)
+                completion?(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
+            }
+        }
+    }
+
+    func clearCurrentEditCheckpointAsync(entryId: String, completion: ((Bool) -> Void)? = nil) {
+        let ticket = editDocumentClearTicket
+        let accountId = editCheckpointAccountId()
+        BearyDraftStore.ioQueue.async {
+            let ok = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket) {
+                BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: accountId)
+            }
+            DispatchQueue.main.async {
+                completion?(ok && BearyLocalClearDurableState.acceptsLocalMutation(ticket))
             }
         }
     }
@@ -143,44 +163,75 @@ extension BearyComposerViewController {
     /// 一致时不提示、直接清掉；不一致才挂起提示（viewDidAppear 后弹）。
     /// 回包时若用户已开始改（editorEditVersion 已变），不再提示——新改动
     /// 已由防抖检查点接管，旧检查点已被覆盖，提示只会问用户自己的新输入。
+    func retireCheckpointPrompt() {
+        // 关闭/发布/退出保存已经启动，即使之后失败或取消留页，也不再复用旧提示。
+        checkpointPresentationGeneration &+= 1
+        pendingEditCheckpoint = nil
+    }
+
     func maybeOfferEditCheckpointRestore() {
-        guard isEditMode, !editCheckpointPromptShown, pendingEditCheckpoint == nil,
+        guard editDocumentClearIsCurrent, isEditMode, !editCheckpointPromptShown, pendingEditCheckpoint == nil,
+              !isClosing, !isPublishing, !isDraftExitSaving,
               let entryId = editingEntry?.id, !entryId.isEmpty else { return }
-        // 第三轮审计第 5 项：恢复读盘认打开时绑定的原账号，不随重登改读新号桶。
         let accountId = editCheckpointAccountId()
-        let baselineVersion = editorEditVersion
+        let scope = EditCheckpointPresentationScope(editorVersion: editorEditVersion,
+            authEpoch: SessionManager.shared.currentAuthEpoch, documentGeneration: draftDocumentIdentity.generation,
+            presentationGeneration: checkpointPresentationGeneration, metadataScope: currentMetadataScope())
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let ticket = editDocumentClearTicket
         BearyDraftStore.ioQueue.async { [weak self] in
-            let checkpoint = BearyDraftStore.loadEditCheckpoint(entryId: entryId, forAccount: accountId)
-            let checkpointError = BearyDraftStore.lastEditCheckpointError
+            let outcome = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                BearyDraftStore.readEditCheckpointResult(entryId: entryId, forAccount: accountId, admission: admission)
+            } ?? .superseded
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
-                guard let checkpoint = checkpoint else {
-                    // 审计三轮 03：检查点已损坏——原始文件与备份都保留，告诉用户，
-                    // 只有明确放弃才清掉，不自动删、不静默丢。
-                    if let error = checkpointError, error.entryId == entryId {
-                        self.editCheckpointPromptRetries = 0
-                        self.maybePresentCorruptCheckpointPrompt(error: error, entryId: entryId)
+                guard let self = self, self.checkpointScopeIsCurrent(entryId: entryId, scope: scope,
+                    admission: admission, requireVisible: false), self.pendingEditCheckpoint == nil else { return }
+                switch outcome {
+                case .superseded, .unavailable:
+                    return
+                case .damaged(let error, let receipt):
+                    self.editCheckpointPromptRetries = 0
+                    self.maybePresentCorruptCheckpointPrompt(error: error, receipt: receipt, scope: scope)
+                case .loaded(let snapshot):
+                    if snapshot.checkpoint.isEmptyText || !self.editCheckpointDiffersFromOriginal(snapshot.checkpoint) {
+                        BearyDraftStore.discardReadCheckpointAsync(snapshot.receipt)
+                        return
                     }
-                    return
+                    self.editCheckpointPromptRetries = 0
+                    self.pendingEditCheckpoint = (snapshot, scope)
+                    self.maybePresentEditCheckpointPrompt()
                 }
-                guard self.isEditMode, self.editingEntry?.id == entryId,
-                      self.editorEditVersion == baselineVersion,
-                      self.pendingEditCheckpoint == nil else { return }
-                // 空检查点（标题正文双空）直接丢弃、不弹恢复框：它是更早一次
-                // 删光正文后防抖存下的快照，恢复只会把原文盖空；正文空本就发不出去。
-                if checkpoint.isEmptyText {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: accountId)
-                    return
-                }
-                guard self.editCheckpointDiffersFromOriginal(checkpoint) else {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: accountId)
-                    return
-                }
-                self.editCheckpointPromptRetries = 0
-                self.pendingEditCheckpoint = checkpoint
-                self.maybePresentEditCheckpointPrompt()
             }
         }
+    }
+
+    private func checkpointScopeIsCurrent(entryId: String, scope: EditCheckpointPresentationScope,
+                                          admission: UInt64, requireVisible: Bool) -> Bool {
+        let current = currentMetadataScope()
+        guard editDocumentClearIsCurrent, current.owner == scope.metadataScope.owner,
+              current.document == scope.metadataScope.document, acceptsMetadata(current),
+              isEditMode, editingEntry?.id == entryId,
+              editorEditVersion == scope.editorVersion, !isEditOriginMismatch(),
+              SessionManager.shared.currentAuthEpoch == scope.authEpoch,
+              draftDocumentIdentity.matches(scope.documentGeneration),
+              checkpointPresentationGeneration == scope.presentationGeneration,
+              !isClosing, !isPublishing, !isDraftExitSaving,
+              !isBeingDismissed, !isMovingFromParent, parent?.isBeingDismissed != true,
+              navigationController?.isBeingDismissed != true,
+              BearyDraftStore.isCheckpointClearAdmissionCurrent(admission) else { return false }
+        if requireVisible {
+            return composerDidAppear && viewIfLoaded?.window != nil && presentedViewController == nil
+                && UIApplication.shared.applicationState == .active
+        }
+        // 初次查盘可早于 viewDidAppear；仅挂起提示，真实操作另核可见状态。
+        return true
+    }
+
+    private func checkpointPromptIsCurrent(_ receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                           scope: EditCheckpointPresentationScope, requireVisible: Bool) -> Bool {
+        receipt.accountId == editCheckpointAccountId()
+            && checkpointScopeIsCurrent(entryId: receipt.entryId, scope: scope,
+                                        admission: receipt.clearAdmission, requireVisible: requireVisible)
     }
 
     /// 检查点与当前服务端原文是否不一致（与 isEditDirtyVsOriginal 同口径，
@@ -221,47 +272,54 @@ extension BearyComposerViewController {
     /// 弹恢复提示（viewDidAppear 后；存量引用提示在上时等 1 秒重试、最多 3 次，
     /// 仍被挡时放弃本次提示、检查点留盘，下次进编辑器再问）。
     func maybePresentEditCheckpointPrompt() {
-        guard isEditMode, !editCheckpointPromptShown, let checkpoint = pendingEditCheckpoint else { return }
-        guard composerDidAppear else { return }
+        guard isEditMode, !editCheckpointPromptShown, let pending = pendingEditCheckpoint else { return }
+        let snapshot = pending.snapshot
+        guard checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: false) else {
+            pendingEditCheckpoint = nil
+            return
+        }
+        guard composerDidAppear, viewIfLoaded?.window != nil,
+              UIApplication.shared.applicationState == .active else { return }
         guard presentedViewController == nil else {
             guard editCheckpointPromptRetries < 3 else { return }
             editCheckpointPromptRetries += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self = self else { return }
-                self.maybePresentEditCheckpointPrompt()
+                self?.maybePresentEditCheckpointPrompt()
             }
             return
         }
         editCheckpointPromptShown = true
         pendingEditCheckpoint = nil
         let message = NSLocalizedString("composer.edit_checkpoint.restore_message", comment: "")
-        // 底部弹窗口径（#932）：新弹窗一律走通用确认底 sheet，不再新写居中 Alert。
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.action", comment: ""), style: .default, handler: { [weak self] in
-                guard let self = self else { return }
-                self.applyEditCheckpoint(checkpoint)
+                guard let self = self, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                // 回执复核在后台，不让主线程读盘；回包再核关闭/切篇/清除代次。
+                BearyDraftStore.validateReadCheckpointAsync(snapshot.receipt) { [weak self] valid in
+                    guard let self = self, valid, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                    self.applyEditCheckpoint(snapshot.checkpoint)
+                }
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard", comment: ""), style: .destructive, handler: { [weak self] in
-                guard let self = self else { return }
-                if let entryId = self.editingEntry?.id, !entryId.isEmpty {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: self.editCheckpointAccountId())
-                }
+                guard let self = self, self.checkpointPromptIsCurrent(snapshot.receipt, scope: pending.scope, requireVisible: true) else { return }
+                BearyDraftStore.discardReadCheckpointAsync(snapshot.receipt)
             }),
         ])
     }
 
-    /// 损坏检查点提示（审计三轮 03）：解码失败或身份不符时弹一次——原始文件与
-    /// 损坏备份都保留在盘上，用户明确点“放弃并清除”才清掉；点“暂不处理”则留盘，
-    /// 下次进编辑器再问。弹层被挡时与恢复提示同款 1 秒重试、最多 3 次。
-    func maybePresentCorruptCheckpointPrompt(error: BearyDraftStore.EditCheckpointLoadError, entryId: String) {
-        guard isEditMode, !editCheckpointPromptShown else { return }
-        guard composerDidAppear else { return }
+    /// 损坏提示只消费一次读取自己的诊断/字节回执，旧提示不能清掉新版本。
+    func maybePresentCorruptCheckpointPrompt(error: BearyDraftStore.EditCheckpointLoadError,
+                                             receipt: BearyDraftStore.EditCheckpointReadReceipt,
+                                             scope: EditCheckpointPresentationScope) {
+        guard !editCheckpointPromptShown,
+              checkpointPromptIsCurrent(receipt, scope: scope, requireVisible: false) else { return }
+        guard composerDidAppear, viewIfLoaded?.window != nil,
+              UIApplication.shared.applicationState == .active else { return }
         guard presentedViewController == nil else {
             guard editCheckpointPromptRetries < 3 else { return }
             editCheckpointPromptRetries += 1
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                guard let self = self else { return }
-                self.maybePresentCorruptCheckpointPrompt(error: error, entryId: entryId)
+                self?.maybePresentCorruptCheckpointPrompt(error: error, receipt: receipt, scope: scope)
             }
             return
         }
@@ -275,8 +333,8 @@ extension BearyComposerViewController {
         }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.recover.failed_title", comment: ""), message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.discard_and_clear", comment: ""), style: .destructive, handler: { [weak self] in
-                guard let self = self else { return }
-                BearyDraftStore.clearEditCheckpointAsync(entryId: entryId)
+                guard let self = self, self.checkpointPromptIsCurrent(receipt, scope: scope, requireVisible: true) else { return }
+                BearyDraftStore.discardReadCheckpointAsync(receipt)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("composer.recover.not_now", comment: ""), style: .cancel, handler: nil),
         ])
@@ -286,6 +344,10 @@ extension BearyComposerViewController {
     /// 编辑永久可改，不再按期限冻结；检查点本身不清——仍是未提交的修改，
     /// 再崩溃仍可恢复；提交成功（performUpdate）或取消时才清。
     func applyEditCheckpoint(_ checkpoint: BearyDraftStore.BearyEditCheckpoint) {
+        guard isEditMode, editingEntry?.id == checkpoint.entryId,
+              checkpoint.accountId == editCheckpointAccountId(),
+              acceptsMetadata(currentMetadataScope()) else { return }
+        resetMetadataForDocumentReplacement()
         setBodyAttributedText(checkpoint.content)
         setHeadlineText(checkpoint.title)
         selectedWeather = checkpoint.weather
@@ -317,11 +379,21 @@ extension BearyComposerViewController {
             if let old = videoItem { cancelVideoUpload(for: old, abortServerSession: true) }
             setVideoItem(nil)
         }
-        if checkpoint.voiceRemoved {
-            editVoiceRemoved = true
+        if checkpoint.needsUnknownVoiceRefill {
+            // The original identity is unknown. A stale Entry could point
+            // to an old cached recording and materialize it under the current
+            // entry ID, so suppress subsequent original auto-refill as well.
+            // Only an independently staged recording can be restored here.
+            editVoiceRemoved = false
+            editVoiceRefillUnknown = true
             setVoiceItem(nil)
+            if let voice = checkpoint.stagedVoiceAfterUnknownRefill,
+               BearyVoiceStore.supportedExtensions.contains(voice.fileExtension.lowercased()) {
+                restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
+            }
         } else if let voice = checkpoint.voice {
             editVoiceRemoved = false
+            editVoiceRefillUnknown = false
             restoreVoiceItem(from: voice, accountId: checkpoint.accountId)
         }
         if checkpoint.bookSelectionChanged == true {
@@ -340,8 +412,7 @@ extension BearyComposerViewController {
         refreshImageStripVisibility()
         updateTextViewHeight()
         updatePublishState()
-        // 检查点无已存天气时自动取当地天气（见 autoFillWeatherIfNeeded；有已存天气不重取）。
-        autoFillWeatherIfNeeded()
+        // A restored checkpoint keeps its recorded metadata, including explicitly absent values.
     }
 
     /// 检查点引用换篇恢复：先查本机桶（媒体迁移片4／补审
@@ -456,6 +527,7 @@ extension BearyComposerViewController {
     /// 审计 M2：三道即时拒绝门控另见 canBeginEdgeCancel（手势 .began 预检同口径）。
     /// B2：关闭进行中守卫（isClosing）与 canBeginEdgeCancel 同口径。
     @objc func didTapCancel() -> Bool {
+        if !editDocumentClearIsCurrent { retireClearedEditDocument(); return true }
         // B2：关闭进行中守卫（取消钮与边缘关闭共用同一入口）：快速连点
         // 只接一次关闭流程；在途关闭再次点按直接忽略，不重走保存、
         // 不重复调 onCancelled。成功关闭随编辑器消失，不复位；失败或
@@ -506,7 +578,7 @@ extension BearyComposerViewController {
                 commitPendingRemoval()
                 deleteEditLocalFiles()
                 if let entryId = editingEntry?.id, !entryId.isEmpty {
-                    BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: editCheckpointAccountId())
+                    clearCurrentEditCheckpointAsync(entryId: entryId)
                 }
                 onCancelled?()
                 return true
@@ -516,10 +588,11 @@ extension BearyComposerViewController {
             BearyConfirmSheet.show(from: self, title: NSLocalizedString("composer.discard.title", comment: ""), message: NSLocalizedString("composer.discard.message", comment: ""), actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.discard.action", comment: ""), style: .destructive, handler: { [weak self] in
                     guard let self = self else { return }
+                    guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
                     self.commitPendingRemoval()
                     self.deleteEditLocalFiles()
                     if let entryId = self.editingEntry?.id, !entryId.isEmpty {
-                        BearyDraftStore.clearEditCheckpointAsync(entryId: entryId, forAccount: self.editCheckpointAccountId())
+                        self.clearCurrentEditCheckpointAsync(entryId: entryId)
                     }
                     self.onCancelled?()
                 }),
@@ -661,6 +734,7 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapPublish() {
+        if !editDocumentClearIsCurrent { retireClearedEditDocument(); return }
         cancelImageReorderPreview()
         if isPublishing {
             return
@@ -966,7 +1040,7 @@ extension BearyComposerViewController {
     /// 交接失败（同一草稿已有在途任务）时留页、解冻并 toast「发布中…」，
     /// 不退出编辑器。
     func handOverToPublishCenter(snapshot: PublishSnapshot, generation: Int) {
-        guard generation == publishGeneration else { return }
+        guard editDocumentClearIsCurrent, generation == publishGeneration else { return }
         // 交接即冻结发布钮（防交接窗口内二次点按），编辑器随即退出，
         // 不再复位 isPublishing（编辑器析构即清态）。
         isPublishing = true
@@ -1103,6 +1177,7 @@ extension BearyComposerViewController {
     }
 
     func performUpdate(trimmed: String) {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         guard currentEditVideoIntent() != .unresolved else {
             showToast(message: NSLocalizedString("composer.video.failed_block_publish", comment: ""))
             return
@@ -1122,6 +1197,11 @@ extension BearyComposerViewController {
         let deviceOnly = editingEntry?.isDeviceOnly == true || composerDeviceOnly
         let guestLocal = isGuestLocalEdit
         let pendingLocal = isPendingLocalEdit
+        // The same immutable edit policy controls byte collection and route
+        // selection. An ordinary synced entry may still acquire a transport
+        // after assembly; only explicitly local edits skip collecting uploads.
+        let collectTransportUploads = BearyGuestPublishPolicy.shouldUploadEditMedia(
+            deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
         // 落盘桶：游客本地篇落 -1 桶，其余落发起账号桶；账号
         // 缺失停单保留，不误落游客桶与游客篇混桶。
         let bucketAccountId = guestLocal ? SessionManager.localAccountId : requestOriginAccountId
@@ -1137,41 +1217,153 @@ extension BearyComposerViewController {
         // 已随 isPublishing 冻结，快照后条目不再变。
         let mediaSnapshot = makeEditMediaSnapshot()
         let gifKeys = referencedGifKeys()
+        let ticket = editDocumentClearTicket
+        let currentAttachments = attachmentItems
+        let beforeAttachments = originalAttachments
+        let voice = voiceItem.map {
+            BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension)
+        }
+        let voiceAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        let originalVoiceKey = editingEntry?.voiceKey
+        let originalVoiceDuration = editingEntry?.voiceDuration
+        let sameDayEdit = selectedDiaryDate == nil
+        let priorMarkerReceipt = editVoiceMarkerReceipt
+        // Do not silently overwrite an unresolved recovery receipt when the
+        // user changes voice intent after a partial save. The original marker
+        // must be settled or verifiably already absent first.
+        if let priorMarkerReceipt, voice?.voiceId != priorMarkerReceipt.voiceId,
+           !priorMarkerReceipt.retireForChangedIntent(
+                markerAbsent: BearyEditorPreparedFile.stamp(priorMarkerReceipt.url) == .absent) {
+            failEditSave()
+            return
+        }
+        let attachmentEffects = editAttachmentEffects
+        guard let effectSnapshot = attachmentEffects.snapshot(entryId: entryId, original: beforeAttachments) else {
+            failEditSave()
+            return
+        }
+        let priorRemovalReceipt = editAttachmentRemovalReceipt.flatMap { receipt in
+            receipt.entryId == entryId && receipt.original == beforeAttachments && receipt.current == currentAttachments
+                ? receipt.removed : nil
+        } ?? []
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
+        let attemptIsCurrent = {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == authEpoch
+        }
+        let dateMoveGate: (() -> Bool)?
+        if let selectedDiaryDate, voiceItem == nil, !editVoiceRemoved, let original = editingEntry {
+            let moved = Self.diaryDateMovedMs(dayKey: selectedDiaryDate, originalMs: original.createdAt, tzName: original.tzName)
+            let recoveredUnknown = editVoiceRefillUnknown
+            dateMoveGate = {
+                guard let moved else { return false }
+                return BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(
+                    accountId: bucketAccountId, original: original, destinationMs: moved, recoveredUnknown: recoveredUnknown)
+            }
+        } else {
+            dateMoveGate = nil
+        }
         saveEditCheckpointNow { [weak self] saved in
             guard let self, self.editSaveGeneration == generation else { return }
-            guard saved else {
+            guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
+            guard saved, attemptIsCurrent() else {
                 self.failEditSave()
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 guard let self = self else { return }
-                let assembled = Self.assembleEditMedia(
-                    snapshot: mediaSnapshot,
-                    gifKeys: gifKeys,
-                    accountId: requestOriginAccountId,
-                    includePendingMedia: pendingLocal)
+                let assembled: EditMediaAssembly?
+                if let ticket, attemptIsCurrent(), dateMoveGate?() != false {
+                    assembled = Self.assembleEditMedia(snapshot: mediaSnapshot,
+                        gifKeys: gifKeys, accountId: requestOriginAccountId,
+                        includePendingMedia: pendingLocal, collectTransportUploads: collectTransportUploads,
+                        editorClearTicket: ticket, editorAttemptIsCurrent: attemptIsCurrent)
+                } else {
+                    assembled = nil
+                }
+                let attachments = assembled.flatMap { _ in
+                    BearyDiaryAttachmentStore.prepareEditAttachments(current: currentAttachments,
+                        original: beforeAttachments, entryId: entryId, accountId: bucketAccountId,
+                        priorRemoved: priorRemovalReceipt, effects: attachmentEffects,
+                        effectSnapshot: effectSnapshot, isCurrent: attemptIsCurrent)
+                }
+                var recordingReference: BearyEditorVoiceMarkerReceipt?
+                let preparedVoice: BearyEditorPreparedFile? = {
+                    guard let voice, let ticket, assembled != nil, attachments != nil,
+                          attemptIsCurrent(),
+                          let sourceDirectory = BearyVoiceStore.readOnlyDirectory(forAccount: voiceAccountId),
+                          let destinationDirectory = BearyVoiceStore.readOnlyDirectory(forAccount: bucketAccountId),
+                          !voice.voiceId.isEmpty, BearyVoiceStore.sanitizedId(voice.voiceId) == voice.voiceId,
+                          BearyVoiceStore.supportedExtensions.contains(voice.fileExtension) else { return nil }
+                    let source = sourceDirectory.appendingPathComponent("\(voice.voiceId).\(voice.fileExtension)")
+                    let target = destinationDirectory.appendingPathComponent("\(BearyVoiceStore.sanitizedId(entryId)).\(voice.fileExtension)")
+                    guard let proof = BearyEditorPreparedFile.prepare(source: source, target: target,
+                              allowReplacement: true, isCurrent: attemptIsCurrent) else { return nil }
+                    if source != target {
+                        let marker = sourceDirectory.appendingPathComponent(voice.voiceId + BearyVoiceStore.recordingReferenceSuffix)
+                        guard let stamp = BearyEditorPreparedFile.stamp(marker) else { return nil }
+                        if let priorMarkerReceipt, priorMarkerReceipt.voiceId == voice.voiceId,
+                           !priorMarkerReceipt.isRetired {
+                            guard priorMarkerReceipt.sourceStamp == proof.sourceStamp,
+                                  priorMarkerReceipt.url == marker, priorMarkerReceipt.entryId == entryId,
+                                  priorMarkerReceipt.hash == proof.hash,
+                                  stamp == .absent || stamp == priorMarkerReceipt.stamp else { return nil }
+                            recordingReference = priorMarkerReceipt
+                        } else {
+                            recordingReference = BearyEditorVoiceMarkerReceipt(voiceId: voice.voiceId,
+                                sourceStamp: proof.sourceStamp, url: marker, stamp: stamp, entryId: entryId, hash: proof.hash)
+                        }
+                    }
+                    let bytes = proof.temporary ?? proof.source
+                    guard let size = (try? FileManager.default.attributesOfItem(atPath: bytes.path))?[.size] as? NSNumber,
+                          (try? BearyCloudKitSync.cacheMediaFile(at: bytes, totalBytes: size.int64Value,
+                            progress: nil, isCancelled: { !attemptIsCurrent() }, editorClearTicket: ticket)) == proof.hash,
+                          attemptIsCurrent(), proof.isUnchanged() else { return nil }
+                    return proof
+                }()
+                let replacementRequired = sameDayEdit && (preparedVoice.map {
+                    $0.source != $0.target || originalVoiceKey?.lowercased() != $0.hash
+                } == true)
+                let voiceReplacement: BearyEditorVoiceReplacementPlan? = {
+                    guard replacementRequired, let voice, let preparedVoice, let ticket else { return nil }
+                    return BearyEditorVoiceReplacementPlan.prepare(audio: preparedVoice,
+                        voiceId: voice.voiceId, entryId: entryId, originalVoiceKey: originalVoiceKey,
+                        originalVoiceDuration: originalVoiceDuration, accountId: bucketAccountId,
+                        clearTicket: ticket, isCurrent: attemptIsCurrent)
+                }()
+                let committedRecordingReference = recordingReference
                 DispatchQueue.main.async {
                     guard self.editSaveGeneration == generation else { return }
-                    guard let assembled = assembled else {
+                    guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
+                    guard attemptIsCurrent(), let assembled = assembled, let attachments,
+                          voice == nil || preparedVoice != nil,
+                          !replacementRequired || voiceReplacement != nil else {
                         self.failEditSave()
                         return
                     }
+                    self.editVoiceMarkerReceipt = committedRecordingReference
+                    self.editAttachmentRemovalReceipt = (entryId, beforeAttachments, currentAttachments, attachments.removed)
                     // 选路只定一次：只留本机／游客不选（不为本地
                     // 保存起 LAN 监听等副作用），其余 WebDAV>
                     // iCloud>LAN（与发布中心同口径）。
-                    let transport = BearyGuestPublishPolicy.shouldUploadEditMedia(
-                        deviceOnly: deviceOnly, guestLocalEdit: guestLocal, hasTransport: true)
+                    let transport = collectTransportUploads
                         ? BearyPublishCenter.selectTransport(accountId: requestOriginAccountId).transport
                         : nil
-                    self.uploadEditMedia(assembled.uploads, transport: transport) { [weak self] in
+                    self.uploadEditMedia(assembled.uploads, transport: transport, isCurrent: attemptIsCurrent) { [weak self] in
                         guard let self = self, self.editSaveGeneration == generation else { return }
+                        guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
+                        guard attemptIsCurrent() else { self.failEditSave(); return }
                         self.commitEditSave(
                             entryId: entryId, trimmed: trimmed,
                             assembled: assembled,
                             bucketAccountId: bucketAccountId,
                             requestOriginAccountId: requestOriginAccountId,
                             deviceOnly: deviceOnly, guestLocal: guestLocal,
-                            generation: generation)
+                            generation: generation, attemptIsCurrent: attemptIsCurrent, dateMoveGate: dateMoveGate,
+                            attachments: attachments, voice: voice, preparedVoice: preparedVoice,
+                            voiceReplacement: voiceReplacement, recordingReference: committedRecordingReference)
                     }
                 }
             }
@@ -1182,7 +1374,9 @@ extension BearyComposerViewController {
     /// 编辑保存失败收尾：解冻、提示、检查点立即落盘保留，
     /// 本地文件与编辑内容原样留着可重试（失败保留不丢）。
     private func failEditSave() {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         isPublishing = false
+        if isEditOriginMismatch() { refreshEditOriginFreeze(); return }
         updatePublishState()
         saveEditCheckpointNow()
         showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
@@ -1191,15 +1385,15 @@ extension BearyComposerViewController {
     /// 顺序上传新媒体字节（transport 缺失／无新媒体直接
     /// 完成）。单件失败不中断整单：条目照常本地落盘待同步，
     /// 媒体字节在本机内容缓存里，下一轮同步再推。
-    private func uploadEditMedia(_ uploads: [EditMediaUpload], transport: BearySyncTransport?, completion: @escaping () -> Void) {
-        guard let transport = transport, let first = uploads.first else {
+    private func uploadEditMedia(_ uploads: [EditMediaUpload], transport: BearySyncTransport?, isCurrent: @escaping () -> Bool, completion: @escaping () -> Void) {
+        guard isCurrent(), let transport = transport, let first = uploads.first else {
             completion()
             return
         }
         let rest = Array(uploads.dropFirst())
         let next: () -> Void = { [weak self] in
             guard let self = self else { completion(); return }
-            self.uploadEditMedia(rest, transport: transport, completion: completion)
+            self.uploadEditMedia(rest, transport: transport, isCurrent: isCurrent, completion: completion)
         }
         switch first {
         case .image(let data, let mimeType, let width, let height, let liveVideoData):
@@ -1207,7 +1401,7 @@ extension BearyComposerViewController {
                 DispatchQueue.main.async { next() }
             }
         case .video(let fileURL, let mimeType, let duration, let width, let height, let fileSize, let posterData):
-            transport.uploadMediaFile(fileURL: fileURL, mimeType: mimeType, duration: duration, width: width, height: height, fileSize: fileSize, posterData: posterData, resume: BearyMediaResumeState(), progress: { _, _ in }, onResumeState: { _ in }, isCancelled: { false }) { _ in
+            transport.uploadMediaFile(fileURL: fileURL, mimeType: mimeType, duration: duration, width: width, height: height, fileSize: fileSize, posterData: posterData, resume: BearyMediaResumeState(), progress: { _, _ in }, onResumeState: { _ in }, isCancelled: { !isCurrent() }) { _ in
                 DispatchQueue.main.async { next() }
             }
         }
@@ -1249,7 +1443,12 @@ extension BearyComposerViewController {
     /// 同步；落盘失败保留编辑器与检查点重试。落盘走
     /// runDiaryDiskWrite 与同步收尾同队互斥并记写盘代际，
     /// 在途同步轮次的旧快照不会盖掉本次编辑。
-    private func commitEditSave(entryId: String, trimmed: String, assembled: EditMediaAssembly, bucketAccountId: Int, requestOriginAccountId: Int?, deviceOnly: Bool, guestLocal: Bool, generation: Int) {
+    private func commitEditSave(entryId: String, trimmed: String, assembled: EditMediaAssembly, bucketAccountId: Int, requestOriginAccountId: Int?, deviceOnly: Bool, guestLocal: Bool, generation: Int, attemptIsCurrent: @escaping () -> Bool, dateMoveGate: (() -> Bool)?,
+                                attachments: BearyDiaryAttachmentStore.PreparedEditAttachments,
+                                voice: BearyDraftVoiceItem?, preparedVoice: BearyEditorPreparedFile?,
+                                voiceReplacement: BearyEditorVoiceReplacementPlan?,
+                                recordingReference: BearyEditorVoiceMarkerReceipt?) {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         // 上传期间切号：不把原账号编辑落进新账号桶，保留
         // 编辑器与检查点，冻结提示切回原账号。
         if isEditOriginMismatch() {
@@ -1329,28 +1528,15 @@ extension BearyComposerViewController {
             failEditSave()
             return
         }
-        // 语音终态（本地化批4支16）：有语音项即音频字节进媒体
-        // 缓存、voiceKey 哈希引用随条目同步；无项（移除／本无）
-        // 清引用，对端拉到严格更新版后删本地语音文件。哈希失败
-        // 时保留旧引用不静默丢录音（文件还在语音库，下轮再试）。
-        if let voiceItem {
-            let voiceAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-            if let voiceURL = BearyVoiceStore.fileURL(
-                    forVoiceId: voiceItem.voiceId, fileExtension: voiceItem.fileExtension,
-                    accountId: voiceAccountId),
-               let voiceSize = (try? FileManager.default.attributesOfItem(
-                    atPath: voiceURL.path))?[.size] as? NSNumber,
-               let voiceHash = try? BearyCloudKitSync.cacheMediaFile(
-                    at: voiceURL, totalBytes: voiceSize.int64Value, progress: nil,
-                    isCancelled: { false }) {
-                updated.voiceKey = voiceHash
-                updated.voiceDuration = voiceItem.duration
-                updated.voiceFileExtension = voiceItem.fileExtension
-            } else {
-                failEditSave()
-                return
-            }
-        } else {
+        // Missing refill differs from explicit removal. Preserve the
+        // actual primary for same-day edits only; date migration and explicit
+        // replacement/removal keep their existing writer behavior.
+        if let voice {
+            guard let preparedVoice else { failEditSave(); return }
+            updated.voiceKey = preparedVoice.hash
+            updated.voiceDuration = voice.duration
+            updated.voiceFileExtension = voice.fileExtension
+        } else if editVoiceRemoved || selectedDiaryDate != nil {
             updated.voiceKey = nil
             updated.voiceDuration = nil
             updated.voiceFileExtension = nil
@@ -1387,39 +1573,104 @@ extension BearyComposerViewController {
             self.failEditSave()
         }
         let dateMoved = selectedDiaryDate != nil
+        let writerVoiceReplacement: BearyEntrySyncStore.EditorVoiceReplacement?
+        if let voiceReplacement {
+            guard !dateMoved, let createdAt = updated.createdAt,
+                  let day = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: updated.tzName),
+                  updated.voiceKey == voiceReplacement.audio.hash else { failEditSave(); return }
+            writerVoiceReplacement = .init(entryId: entryId, dayKey: day, voiceHash: voiceReplacement.audio.hash)
+        } else {
+            writerVoiceReplacement = nil
+        }
         let writeBook = bookSelectionChanged
         let bookId = selectedBookId
-        let currentAttachments = attachmentItems
-        let beforeAttachments = originalAttachments
-        let voice = voiceItem.map {
-            BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration, fileExtension: $0.fileExtension)
-        }
         let removeVoice = editVoiceRemoved
+        let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
+        let ticket = editDocumentClearTicket
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
-            let complete = BearyCommitCompletion.run(primary: {
-                BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
-            }, sidecars: [
-                { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
-                { BearyDiaryAttachmentStore.commitEditAttachments(current: currentAttachments, original: beforeAttachments, entryId: entryId, accountId: bucketAccountId).isEmpty },
-                {
-                    if let voice {
-                        return BearyVoiceStore.copyForCommit(voiceId: voice.voiceId, fileExtension: voice.fileExtension, toEntryId: entryId, accountId: bucketAccountId)
-                            && BearyTranscriptStore.copyForCommit(voiceId: voice.voiceId, toEntryId: entryId, accountId: bucketAccountId)
+            var savedEntry = updated
+            // Wait for the existing metadata lock before admitting the short
+            // clear claim. No large byte preparation or waiting on that lock
+            // contributes to the clear drain.
+            let complete = BearyDiaryAttachmentStore.withPreparedEditAttachments(attachments) {
+                BearyLocalClearDurableState.withLocalMutation(ticket) {
+                    guard attemptIsCurrent(), dateMoveGate?() != false,
+                          preparedVoice?.isUnchanged() != false,
+                          voiceReplacement?.isUnchanged() != false else { return false }
+                    let committed = BearyCommitCompletion.run(primary: {
+                    if preserveUnknownVoice {
+                        guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
+                            accountId: bucketAccountId, proposal: updated) else { return false }
+                        savedEntry = actual
+                        return true
                     }
-                    guard removeVoice else { return true }
-                    BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: bucketAccountId)
-                    BearyTranscriptStore.delete(forKey: entryId, accountId: bucketAccountId)
-                    return BearyVoiceStore.audioURL(forEntryId: entryId, accountId: bucketAccountId) == nil
-                        && BearyTranscriptStore.existingSidecarURL(forKey: entryId, accountId: bucketAccountId) == nil
-                }
-            ])
+                    if let recordingReference {
+                        guard recordingReference.beginPrimaryAttempt() else { return false }
+                        let result = BearyEntrySyncStore.upsertEntry(
+                            accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved,
+                            primaryWriteAttempt: { recordingReference.noteWriteAttempt() },
+                            primaryVerifiedRows: { recordingReference.noteVerifiedRows($0) },
+                            editorVoiceReplacement: writerVoiceReplacement)
+                        let verifiedRecording = recordingReference.finishPrimaryAttempt()
+                        return result && verifiedRecording
+                    }
+                    if let writerVoiceReplacement {
+                        var verified = false
+                        let result = BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated,
+                            primaryVerifiedRows: { rows in
+                                let matching = rows.filter { $0.id == entryId }
+                                verified = matching.count == 1
+                                    && writerVoiceReplacement.matches(matching[0], dayKey: writerVoiceReplacement.dayKey)
+                            }, editorVoiceReplacement: writerVoiceReplacement)
+                        return result && verified
+                    }
+                    return BearyEntrySyncStore.upsertEntry(accountId: bucketAccountId, entry: updated, removeFromOtherDays: dateMoved)
+                }, sidecars: [
+                    { !writeBook || BearyDiaryBookStore.assign(accountId: bucketAccountId, entryId: entryId, bookId: bookId) },
+                    { BearyDiaryAttachmentStore.commitPreparedEditAttachments(attachments) },
+                    {
+                        if let voice {
+                            if let voiceReplacement { return voiceReplacement.commit() }
+                            return preparedVoice?.install() == true
+                                && BearyTranscriptStore.copyForCommit(voiceId: voice.voiceId, toEntryId: entryId, accountId: bucketAccountId)
+                        }
+                        guard removeVoice else { return true }
+                        BearyVoiceStore.deleteVoice(forEntryId: entryId, accountId: bucketAccountId)
+                        BearyTranscriptStore.delete(forKey: entryId, accountId: bucketAccountId)
+                        return BearyVoiceStore.audioURL(forEntryId: entryId, accountId: bucketAccountId) == nil
+                            && BearyTranscriptStore.existingSidecarURL(forKey: entryId, accountId: bucketAccountId) == nil
+                    }
+                    ])
+                    // The exact draft source was published, so its old crash
+                    // recovery marker must not later revive it. Retain the
+                    // source bytes: a complete unreferenced proof across all
+                    // draft/trash/entry writers is not available here.
+                    guard committed else { return false }
+                    if let preparedVoice, let recordingReference {
+                        guard BearyEditorPreparedFile.stamp(preparedVoice.source) == recordingReference.sourceStamp,
+                              let actualStamp = BearyEditorPreparedFile.stamp(recordingReference.url) else { return false }
+                        if actualStamp != .absent {
+                            guard actualStamp == recordingReference.stamp else { return false }
+                            do { try FileManager.default.removeItem(at: recordingReference.url) }
+                            catch { return false }
+                        }
+                        guard BearyEditorPreparedFile.stamp(recordingReference.url) == .absent else { return false }
+                    }
+                    return true
+                } ?? false
+            } ?? false
+            let committedEntry = savedEntry
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
-                guard complete else {
+                guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
+                guard complete, attemptIsCurrent() else {
                     self.failEditSave()
                     return
                 }
-                let voiceSource = self.finishCommittedVoiceEdit(entryId: entryId)
+                self.editVoiceMarkerReceipt = nil
+                self.editAttachmentRemovalReceipt = nil
+                self.editAttachmentEffects.reset()
+                _ = self.finishCommittedVoiceEdit(entryId: entryId)
                 self.isPublishing = false
                 self.updatePublishState()
                 // 本地快照生成（本地化批3 C）：编辑落盘成功后把
@@ -1427,10 +1678,10 @@ extension BearyComposerViewController {
                 // 同版去重在 recordLocalSnapshot 内。Plus 门在
                 // 快照入口/星标处，本地已生成不因权益过期被扣。
                 if let old = self.editingEntry,
-                   (old.content ?? "") != trimmed || (old.title ?? "") != (updated.title ?? "") {
+                   (old.content ?? "") != trimmed || (old.title ?? "") != (committedEntry.title ?? "") {
                     BearySnapshotCache.recordLocalSnapshot(
                         accountId: bucketAccountId, entryId: entryId,
-                        title: old.title, content: old.content ?? "")
+                        title: old.title, content: old.content ?? "", editClearTicket: ticket)
                 }
                 self.deleteEditLocalFiles()
                 // 归属改选落盘：只在用户亲手改过时 assign（含 nil 解绑），
@@ -1439,15 +1690,12 @@ extension BearyComposerViewController {
                 self.finishCommittedEditAttachments()
                 self.commitPendingRemoval()
                 BearyDraftStore.ioQueue.async {
-                    guard BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: requestOriginAccountId),
-                          let voiceSource else { return }
-                    _ = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: bucketAccountId) {
-                        BearyVoiceStore.deleteCommittedDraftSourceIfUnreferenced(voiceSource, entryId: entryId, accountId: bucketAccountId)
-                        return true
-                    }
+                    _ = BearyDraftStore.performAdmittedAsyncMutation(ticket: ticket, mutation: {
+                        BearyDraftStore.clearEditCheckpoint(entryId: entryId, forAccount: requestOriginAccountId)
+                    })
                 }
-                self.editingEntry = updated
-                self.editBaselineUpdatedAt = updated.updatedAt
+                self.editingEntry = committedEntry
+                self.editBaselineUpdatedAt = committedEntry.updatedAt
                 // 日期改选已落盘：清改选值（原篇日期即新日期，
                 // 不再判脏）；提醒按新归档日重算（挪离今天要把
                 // 今晚提醒排回来、挪到今天要撤掉，refreshAll
@@ -1461,7 +1709,7 @@ extension BearyComposerViewController {
                     self.refreshEditOriginFreeze()
                     return
                 }
-                self.onUpdated?(updated)
+                self.onUpdated?(committedEntry)
                 // 非只留本机／非游客：kick 同步轮次推本次编辑
                 // （无路时轮次自拦，条目待同步保留）。
                 if BearyGuestPublishPolicy.shouldMarkEditPendingSync(deviceOnly: deviceOnly, guestLocalEdit: guestLocal) {
@@ -1557,14 +1805,41 @@ extension BearyComposerViewController {
     /// 文件进不了缓存／读不到字节／视频缺封面即返回 nil
     /// 整单失败，调用方保留编辑器与检查点，不写缺件条目、
     /// 不静默丢图。内联 GIF key 照常附在末尾。
-    static func assembleEditMedia(snapshot: EditMediaSnapshot, gifKeys: [String], accountId: Int?, includePendingMedia: Bool) -> EditMediaAssembly? {
+    static func assembleEditMedia(snapshot: EditMediaSnapshot, gifKeys: [String], accountId: Int?, includePendingMedia: Bool, collectTransportUploads: Bool, editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil, editorAttemptIsCurrent: () -> Bool = { true }) -> EditMediaAssembly? {
         guard snapshot.videoIntent != .unresolved else { return nil }
+        let scoped = editorClearTicket != nil
+        func stillCurrent() -> Bool {
+            !scoped || (BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) && editorAttemptIsCurrent())
+        }
+        func mediaURL(_ key: String) -> URL? {
+            scoped ? BearyCloudKitSync.editorLocalMediaURL(forKey: key, clearTicket: editorClearTicket)
+                : BearyCloudKitSync.localMediaFileURL(forKey: key)
+        }
+        func mediaData(_ key: String) -> Data? {
+            if scoped {
+                guard let url = mediaURL(key), url.isFileURL else { return nil }
+                return try? Data(contentsOf: url) // local-first: allow scoped local media file only
+            }
+            return BearyCloudKitSync.localMediaData(forKey: key)
+        }
+        func ensure(_ key: String) -> Bool {
+            scoped ? BearyCloudKitSync.editorEnsurePersistentMedia(forKey: key, clearTicket: editorClearTicket)
+                : BearyCloudKitSync.ensurePersistentMedia(forKey: key)
+        }
+        guard stillCurrent() else { return nil }
         var images: [String] = []
         var liveVideos: [String: String] = [:]
         var imgDims: [String: [Int]] = [:]
         var uploads: [EditMediaUpload] = []
+        // Do not retain a batch of transport-only Data for a definitely local
+        // edit. All existing per-item preparation/validation still runs before
+        // the committed hash references and dimensions are returned.
+        func collectUpload(_ upload: @autoclosure () -> EditMediaUpload) {
+            if collectTransportUploads { uploads.append(upload()) }
+        }
         var seen = Set<String>()
         for item in snapshot.images {
+            guard stillCurrent() else { return nil }
             var imageKey = item.key
             var uploadData: Data?
             var uploadMimeType = "image/jpeg"
@@ -1578,14 +1853,14 @@ extension BearyComposerViewController {
                 // 绝不回落下方压缩本地文件；省空间档才走下方。
                 var assembledOriginal = false
                 if item.uploadMode == .original, let originalFile = item.originalFile,
-                   let rawData = BearyDraftImageStore.originalData(for: originalFile),
+                   let rawData = BearyDraftImageStore.originalData(for: originalFile, accountId: accountId),
                    let stripped = BearyImagePrep.strippedGPSData(rawData),
                    let mime = BearyImagePrep.mimeType(of: stripped),
                    BearyImagePrep.originalUploadMimeTypes.contains(mime),
                    let pixelSize = BearyImagePrep.pixelSize(of: stripped),
                    pixelSize.width > 0, pixelSize.height > 0 {
-                    let hashKey = BearyCloudKitSync.cacheMediaData(stripped)
-                    if BearyCloudKitSync.localMediaFileURL(forKey: hashKey) != nil {
+                    let hashKey = BearyCloudKitSync.cacheMediaData(stripped, editorClearTicket: editorClearTicket)
+                    if mediaURL(hashKey) != nil {
                         imageKey = hashKey
                         uploadData = stripped
                         uploadMimeType = mime
@@ -1602,10 +1877,10 @@ extension BearyComposerViewController {
                     // 省空间档新图：本地文件必须在且进得了
                     // 缓存，否则整单失败保留，不丢图假成功。
                     guard let name = item.localFile,
-                          let fileURL = BearyDraftImageStore.fileURL(for: name, accountId: accountId),
+                          let fileURL = BearyDraftImageStore.fileURL(for: name, accountId: accountId, createDirectory: false),
                           let size = fileSize(of: fileURL),
-                          let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { false }),
-                          BearyCloudKitSync.localMediaFileURL(forKey: hashKey) != nil,
+                          let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { !stillCurrent() }, editorClearTicket: editorClearTicket),
+                          mediaURL(hashKey) != nil,
                           let data = try? Data(contentsOf: fileURL), !data.isEmpty else {
                         return nil
                     }
@@ -1617,7 +1892,7 @@ extension BearyComposerViewController {
                 }
             } else if includePendingMedia, let key = imageKey,
                       BearyCloudKitSync.isContentHash(key),
-                      let data = BearyCloudKitSync.localMediaData(forKey: key) {
+                      let data = mediaData(key) {
                 uploadData = data
                 // 缓存里可能是原图字节（DNG/HEIC/PNG，片5）：mime 按实测，
                 // 不写死 jpeg 错标。
@@ -1631,15 +1906,15 @@ extension BearyComposerViewController {
             if liveKey == nil || liveKey?.isEmpty == true {
                 liveKey = nil
                 if let liveData = item.liveVideoData, !liveData.isEmpty {
-                    let hash = BearyCloudKitSync.cacheMediaData(liveData)
-                    guard BearyCloudKitSync.localMediaFileURL(forKey: hash) != nil else { return nil }
+                    let hash = BearyCloudKitSync.cacheMediaData(liveData, editorClearTicket: editorClearTicket)
+                    guard mediaURL(hash) != nil else { return nil }
                     liveKey = hash
                     liveUploadData = liveData
                 } else if let liveFile = item.liveVideoFile {
-                    guard let liveURL = BearyDraftImageStore.fileURL(for: liveFile, accountId: accountId),
+                    guard let liveURL = BearyDraftImageStore.fileURL(for: liveFile, accountId: accountId, createDirectory: false),
                           let liveSize = fileSize(of: liveURL),
-                          let liveHash = try? BearyCloudKitSync.cacheMediaFile(at: liveURL, totalBytes: liveSize, progress: nil, isCancelled: { false }),
-                          BearyCloudKitSync.localMediaFileURL(forKey: liveHash) != nil,
+                          let liveHash = try? BearyCloudKitSync.cacheMediaFile(at: liveURL, totalBytes: liveSize, progress: nil, isCancelled: { !stillCurrent() }, editorClearTicket: editorClearTicket),
+                          mediaURL(liveHash) != nil,
                           let liveData = try? Data(contentsOf: liveURL), !liveData.isEmpty else {
                         return nil
                     }
@@ -1648,7 +1923,7 @@ extension BearyComposerViewController {
                 }
             } else if includePendingMedia, let key = liveKey,
                       BearyCloudKitSync.isContentHash(key) {
-                liveUploadData = BearyCloudKitSync.localMediaData(forKey: key)
+                liveUploadData = mediaData(key)
             }
             if !seen.contains(imageKey) {
                 seen.insert(imageKey)
@@ -1657,12 +1932,12 @@ extension BearyComposerViewController {
                     liveVideos[imageKey] = liveKey
                 }
                 if let uploadData = uploadData {
-                    uploads.append(.image(data: uploadData, mimeType: uploadMimeType, width: uploadWidth, height: uploadHeight, liveVideoData: liveUploadData))
+                    collectUpload(.image(data: uploadData, mimeType: uploadMimeType, width: uploadWidth, height: uploadHeight, liveVideoData: liveUploadData))
                 } else if let liveUploadData = liveUploadData,
-                          let data = BearyCloudKitSync.localMediaData(forKey: imageKey) {
+                          let data = mediaData(imageKey) {
                     // 图本身已在路上、只有新实况要传：图字节随
                     // 同一次 uploadMedia 带上（内容寻址去重）。
-                    uploads.append(.image(data: data, mimeType: BearyImagePrep.mimeType(of: data) ?? "image/jpeg", width: item.width, height: item.height, liveVideoData: liveUploadData))
+                    collectUpload(.image(data: data, mimeType: BearyImagePrep.mimeType(of: data) ?? "image/jpeg", width: item.width, height: item.height, liveVideoData: liveUploadData))
                 }
             }
         }
@@ -1687,18 +1962,18 @@ extension BearyComposerViewController {
                 videoKey = serverKey
                 videoPosterKey = video.posterKey
                 if includePendingMedia, BearyCloudKitSync.isContentHash(serverKey),
-                   let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: serverKey),
+                   let fileURL = mediaURL(serverKey),
                    let size = fileSize(of: fileURL),
                    let posterKey = video.posterKey,
-                   let posterData = BearyCloudKitSync.localMediaData(forKey: posterKey) {
-                    uploads.append(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4", duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
+                   let posterData = mediaData(posterKey) {
+                    collectUpload(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4", duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
                 }
             } else {
                 guard let name = video.localFile,
                       let fileURL = BearyDraftImageStore.diaryVideoFileURL(for: name, accountId: accountId),
                       let size = fileSize(of: fileURL), size > 0,
-                      let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { false }),
-                      BearyCloudKitSync.localMediaFileURL(forKey: hashKey) != nil else {
+                      let hashKey = try? BearyCloudKitSync.cacheMediaFile(at: fileURL, totalBytes: size, progress: nil, isCancelled: { !stillCurrent() }, editorClearTicket: editorClearTicket),
+                      mediaURL(hashKey) != nil else {
                     return nil
                 }
                 videoKey = hashKey
@@ -1706,10 +1981,10 @@ extension BearyComposerViewController {
                 if let posterName = video.posterFile {
                     // 新封面文件在但进不了缓存／读不到：整单
                     // 失败保留，不回退旧封面拼新视频假成功。
-                    guard let posterURL = BearyDraftImageStore.fileURL(for: posterName, accountId: accountId),
+                    guard let posterURL = BearyDraftImageStore.fileURL(for: posterName, accountId: accountId, createDirectory: false),
                           let posterSize = fileSize(of: posterURL),
-                          let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { false }),
-                          BearyCloudKitSync.localMediaFileURL(forKey: posterHash) != nil,
+                          let posterHash = try? BearyCloudKitSync.cacheMediaFile(at: posterURL, totalBytes: posterSize, progress: nil, isCancelled: { !stillCurrent() }, editorClearTicket: editorClearTicket),
+                          mediaURL(posterHash) != nil,
                           let data = try? Data(contentsOf: posterURL), !data.isEmpty else {
                         return nil
                     }
@@ -1717,26 +1992,26 @@ extension BearyComposerViewController {
                     posterData = data
                 } else if let posterKey = video.posterKey, !posterKey.isEmpty {
                     videoPosterKey = posterKey
-                    posterData = BearyCloudKitSync.localMediaData(forKey: posterKey)
+                    posterData = mediaData(posterKey)
                 }
                 guard let videoPosterKey = videoPosterKey, !videoPosterKey.isEmpty,
                       let posterData = posterData, !posterData.isEmpty else {
                     return nil
                 }
                 let mimeType = video.mimeType ?? (name.lowercased().hasSuffix(".mov") ? "video/quicktime" : "video/mp4")
-                uploads.append(.video(fileURL: fileURL, mimeType: mimeType, duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
+                collectUpload(.video(fileURL: fileURL, mimeType: mimeType, duration: video.duration, width: video.width, height: video.height, fileSize: Int(size), posterData: posterData))
             }
             guard let videoKey = videoKey, !videoKey.isEmpty else { return nil }
         }
         if snapshot.videoIntent == .unchanged, includePendingMedia, let video = snapshot.video,
            let serverKey = video.serverKey, BearyCloudKitSync.isContentHash(serverKey),
-           let fileURL = BearyCloudKitSync.localMediaFileURL(forKey: serverKey),
+           let fileURL = mediaURL(serverKey),
            let size = fileSize(of: fileURL), size > 0,
            let posterKey = video.posterKey,
-           let posterData = BearyCloudKitSync.localMediaData(forKey: posterKey) {
+           let posterData = mediaData(posterKey) {
             // Keep opportunistic upload of intact pending original video,
             // without making its current availability a condition of text edits.
-            uploads.append(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4",
+            collectUpload(.video(fileURL: fileURL, mimeType: video.mimeType ?? "video/mp4",
                 duration: video.duration, width: video.width, height: video.height,
                 fileSize: Int(size), posterData: posterData))
         }
@@ -1750,7 +2025,7 @@ extension BearyComposerViewController {
         if let videoKey { hashKeys.append(videoKey) }
         if let videoPosterKey { hashKeys.append(videoPosterKey) }
         for key in hashKeys where BearyCloudKitSync.isContentHash(key) {
-            guard BearyCloudKitSync.ensurePersistentMedia(forKey: key) else { return nil }
+            guard ensure(key) else { return nil }
         }
         // 入库 dims 补齐（补修组C）：已有 key 的存量图／省空间档
         // 快照尺寸为 0／内联 GIF 上面没记 dims 的，落盘前先认快照
@@ -1760,12 +2035,13 @@ extension BearyComposerViewController {
             if let item = snapshot.images.first(where: { $0.key == key }),
                item.width > 0, item.height > 0 {
                 imgDims[key] = [item.width, item.height]
-            } else if let url = BearyCloudKitSync.localMediaFileURL(forKey: key),
+            } else if let url = mediaURL(key),
                       let size = BearyImagePrep.pixelSize(ofFileAt: url),
                       size.width > 0, size.height > 0 {
                 imgDims[key] = [size.width, size.height]
             }
         }
+        guard stillCurrent() else { return nil }
         return EditMediaAssembly(
             images: images, liveVideos: liveVideos, imgDims: imgDims,
             videoKey: videoKey, videoPosterKey: videoPosterKey,

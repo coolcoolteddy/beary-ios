@@ -8,7 +8,7 @@ catalog = json.loads((root / "Localizable.xcstrings").read_text())["strings"]
 all_plural = {key for key, entry in catalog.items()
               if any("plural" in item.get("variations", {}) for item in entry.get("localizations", {}).values())}
 expected = {
-    "people.mentions_format": ("mentions.count", "Mentioned %d time", "Mentioned %d times", "提到 %d 次"),
+    "people.mentions_format": ("row.mentionsCount", "Mentioned %d time", "Mentioned %d times", "提到 %d 次"),
     "people.unnamed.photos_format": ("group.photos.count", "%d photo", "%d photos", "%d 张照片"),
     "people.detail.photos_format": ("photoRefs.count", "%d photo", "%d photos", "%d 张照片"),
 }
@@ -24,6 +24,7 @@ for key, (argument, one, other, zh) in expected.items():
     assert local["zh-Hans"]["stringUnit"]["value"] == zh
     assert f'NSString.localizedStringWithFormat(NSLocalizedString("{key}",comment:"")asNSString,{argument})asString' in normalized
     assert f'String(format:NSLocalizedString("{key}"' not in normalized
-assert 'mentions.isEmpty?NSLocalizedString("people.no_mentions",comment:"")' in normalized
+assert 'row.mentionsCount==0?""' in normalized
+assert 'countLabel.isHidden=countText.isEmpty' in normalized
 assert 'ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString("people.detail.no_photos",comment:"")' in normalized
 print("all three existing People plural count keys use localized formatting; catalog and empty labels preserved")

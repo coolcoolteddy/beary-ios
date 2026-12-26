@@ -40,13 +40,6 @@ extension BearyAPI {
         request("/api/account/settings", method: "POST", jsonBody: ["settings": body], maxRetries: BearyRetryPolicy.readMaxRetries, completion: completion)
     }
 
-    /// 旧服务端评论列表（切片 3 迁移专用，只读下回）：评论本体
-    /// 已本地化，创建／删除不再走服务端；本口留给迁移扫与详情页
-    /// 单篇 fallback，服务端清理与下口留切片 4。
-    func fetchDiaryNotes(entryId: String, completion: @escaping (Result<DiaryNotesResponse, APIError>) -> Void) {
-        let safe = entryId.urlPathEscaped
-        request("/beary/api/entries/\(safe)/notes", completion: completion)
-    }
 
     /// 行为事件：POST /beary/api/events {event_type, target_id?, duration_ms?}。
     /// 仅 app_open / dwell 由客户端上报（阅读、翻转、搜索计数由后端记）。

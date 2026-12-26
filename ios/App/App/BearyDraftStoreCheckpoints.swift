@@ -46,26 +46,113 @@ extension BearyDraftStore {
         }
     }
 
-    /// 同步读检查点（调用方在 ioQueue 上调）。无文件时返 nil；解码失败或身份
-    /// 不符时也不再删文件——检查点是未提交修改的唯一持久化副本，服务端只有
-    /// 提交前的旧原文。原始文件保留，复制一份损坏备份并登记损坏状态；清理
-    /// 只走用户明确放弃或提交成功（见 clearEditCheckpoint）。
-    static func loadEditCheckpoint(entryId: String, forAccount accountId: Int?) -> BearyEditCheckpoint? {
-        guard let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId),
-              let data = try? Data(contentsOf: url) else { return nil }
+    /// 读取回执绑定清除代次和当时确切文件字节；不是共享 writer 的写权限。
+    struct EditCheckpointReadReceipt {
+        let entryId: String
+        let accountId: Int?
+        let clearAdmission: UInt64
+        fileprivate let fingerprint: String
+        fileprivate let path: String
+    }
+
+    struct EditCheckpointReadSnapshot {
+        let checkpoint: BearyEditCheckpoint
+        let receipt: EditCheckpointReadReceipt
+    }
+
+    enum EditCheckpointReadOutcome {
+        case superseded
+        case unavailable
+        case loaded(EditCheckpointReadSnapshot)
+        case damaged(EditCheckpointLoadError, EditCheckpointReadReceipt)
+    }
+
+    /// 入口先捕获清除代次，再入真正的草稿写锁；旧请求不得创建目录或损坏备份。
+    static func readEditCheckpointResult(entryId: String, forAccount accountId: Int?,
+                                         admission: UInt64) -> EditCheckpointReadOutcome {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCheckpointClearAdmissionCurrent(admission) else { return .superseded }
+        guard let url = editCheckpointFileURL(entryId: entryId, forAccount: accountId) else { return .unavailable }
+        return readEditCheckpointAtURL(url, entryId: entryId, accountId: accountId, admission: admission)
+    }
+
+    /// 生产入口和隔离测试的同一读取核。递归锁由 DraftStore 已有 NSRecursiveLock
+    /// 支持；读、复制备份、记录诊断与本机清除处在同一临界区。
+    static func readEditCheckpointAtURL(_ url: URL, entryId: String, accountId: Int?,
+                                        admission: UInt64) -> EditCheckpointReadOutcome {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCheckpointClearAdmissionCurrent(admission) else { return .superseded }
+        guard url.isFileURL, let data = FileManager.default.contents(atPath: url.path) else { return .unavailable }
+        let receipt = EditCheckpointReadReceipt(entryId: entryId, accountId: accountId,
+                                                clearAdmission: admission, fingerprint: BearyCrypto.sha256Hex(data),
+                                                path: url.standardizedFileURL.path)
         let checkpoint = try? JSONDecoder().decode(BearyEditCheckpoint.self, from: data)
-        if let checkpoint = checkpoint, checkpoint.entryId == entryId, (checkpoint.accountId == -1 || checkpoint.accountId == (accountId ?? -1)) {
-            lastEditCheckpointError = nil
-            return checkpoint
+        if let checkpoint = checkpoint, checkpoint.entryId == entryId,
+           (checkpoint.accountId == -1 || checkpoint.accountId == (accountId ?? -1)) {
+            if lastEditCheckpointError?.entryId == entryId { lastEditCheckpointError = nil }
+            return .loaded(EditCheckpointReadSnapshot(checkpoint: checkpoint, receipt: receipt))
         }
         let backup = backupCorruptFile(at: url)
-        BearyLog.debug(tag: "BearyDraft", message: "corrupt edit checkpoint, original kept, backup=\(backup?.path ?? "nil")")
+        let error: EditCheckpointLoadError
         if checkpoint == nil {
-            lastEditCheckpointError = .corrupt(backupURL: backup, accountId: accountId, fileURL: url, entryId: entryId)
+            error = .corrupt(backupURL: backup, accountId: accountId, fileURL: url, entryId: entryId)
         } else {
-            lastEditCheckpointError = .identityMismatch(backupURL: backup, accountId: accountId, fileURL: url, entryId: entryId)
+            error = .identityMismatch(backupURL: backup, accountId: accountId, fileURL: url, entryId: entryId)
+        }
+        lastEditCheckpointError = error
+        return .damaged(error, receipt)
+    }
+
+    /// 其他同步只读调用保留原返回形态；编辑器使用有明确读取结果的入口，
+    /// 不再从共享诊断反查这次错误。旧 sync 载荷的全域准入仍属独立问题。
+    static func loadEditCheckpoint(entryId: String, forAccount accountId: Int?) -> BearyEditCheckpoint? {
+        let admission = currentCheckpointClearAdmission()
+        if case .loaded(let snapshot) = readEditCheckpointResult(entryId: entryId, forAccount: accountId,
+                                                                  admission: admission) {
+            return snapshot.checkpoint
         }
         return nil
+    }
+
+    /// 当前文件必须仍为读取的版本，且未跨清除。此核只读，允许隔离夹具验证。
+    static func isReadCheckpointReceiptCurrent(_ receipt: EditCheckpointReadReceipt, at url: URL) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+              url.isFileURL, receipt.path == url.standardizedFileURL.path,
+              let data = FileManager.default.contents(atPath: url.path) else { return false }
+        return BearyCrypto.sha256Hex(data) == receipt.fingerprint
+    }
+
+    static func validateReadCheckpointAsync(_ receipt: EditCheckpointReadReceipt,
+                                             completion: @escaping (Bool) -> Void) {
+        ioQueue.async {
+            writeLock.lock()
+            let valid: Bool
+            if isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+               let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId) {
+                valid = isReadCheckpointReceiptCurrent(receipt, at: url)
+            } else {
+                valid = false
+            }
+            writeLock.unlock()
+            DispatchQueue.main.async { completion(valid) }
+        }
+    }
+
+    /// 已明确放弃的一次读取只能清其确切版本。验证与删除同锁，
+    /// 旧提示在清除/同 ID 重新写入后不可能清掉新的检查点。
+    static func discardReadCheckpointAsync(_ receipt: EditCheckpointReadReceipt) {
+        ioQueue.async {
+            writeLock.lock()
+            defer { writeLock.unlock() }
+            guard isCheckpointClearAdmissionCurrent(receipt.clearAdmission),
+                  let url = editCheckpointFileURL(entryId: receipt.entryId, forAccount: receipt.accountId),
+                  isReadCheckpointReceiptCurrent(receipt, at: url) else { return }
+            clearEditCheckpoint(entryId: receipt.entryId, forAccount: receipt.accountId)
+        }
     }
 
     /// 同步清检查点（文件不存在也算成功）。清掉的同时清掉该篇的损坏诊断。
