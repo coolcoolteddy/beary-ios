@@ -24,10 +24,10 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// 1.6/6 行封顶不同口径，见 configure 内 2026-12-10 注释）。正文列宽按约束取：左 16 + 右 16，共 32。
     /// 引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            return BearyDiaryLock.maskedHeight(for: entry)
-        }
         let contentWidth = max(0, tableWidth - 32)
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            return BearyDiaryLock.maskedHeight(for: entry, contentWidth: contentWidth)
+        }
         let text = entry.content ?? ""
         let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)
         let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: bodyFont), font: bodyFont)
@@ -134,13 +134,17 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
-        cell.onMoreEntry = { [weak self] entry, _ in self?.presentTimelineMoreMenu(entry: entry) }
+        cell.onMoreEntry = { [weak self] entry, _ in
+            guard let self, let source = self.sourceForCard(entry) else { return }
+            self.presentTimelineMoreMenu(entry: source)
+        }
         cell.responsePicker = responsePicker
         cell.onResponseTapped = { [weak self] intent in self?.presentTimelineResponsePicker(intent) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
-        let viewerEntry = sections[indexPath.section].entries[entryRow]
+        let viewerBinding = sections[indexPath.section].entries[entryRow].cardCallbackBinding
         cell.onTapImages = { [weak self, weak cell] keys, index, originFrame, thumbnail, originCornerRadius in
-            guard let self, let cell, self.presentedViewController == nil else { return }
+            guard let self, let cell, self.presentedViewController == nil,
+                  let viewerEntry = self.sourceForCard(viewerBinding) else { return }
             // 日记上锁容器层双保险：cell 层已验，这里再核日文件最新锁态，
             // 防复用串篇／锁态刚变更时灯箱直达（揭示期内免验）。
             BearyDiaryLock.openAfterVerification(entry: viewerEntry, sourceView: cell.lockBlurView) { [weak self, weak cell] in
@@ -153,7 +157,17 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         return cell
     }
 
-    /// 时间线灯箱呈现本体（上锁门通过后落点；原 onTapImages 函数体搬移）。
+    private func sourceForCard(_ binding: Entry) -> Entry? {
+        guard binding.isFaceLocked else { return binding }
+        guard let id = binding.id else { return nil }
+        for section in currentSections() {
+            if let entry = section.entries.first(where: {
+                $0.id == id && $0.isFaceLocked && $0.faceLockedAt == binding.faceLockedAt
+            }) { return entry }
+        }
+        return nil
+    }
+
     private func presentTimelineImageViewer(entry viewerEntry: Entry, cell: BearyTimelineCell, keys: [String], index: Int,
                                             originFrame: CGRect?, thumbnail: UIImage?,
                                             originCornerRadius: CGFloat) {

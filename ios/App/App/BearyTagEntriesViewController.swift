@@ -792,14 +792,26 @@ final class BearyTagEntriesViewController: UIViewController {
     private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
         // 2026-12-06 本地优先收窄：作者行点按不再跳他人页（只剩本人页，
         // 详情页 authorTapped 的本人分支本就直接 return）；本页不接 onAuthorTapped。
+        // Resolve against the controller's current model. Never capture a
+        // locked diary in a callback owned by a reusable cell.
+        let binding = entry.cardCallbackBinding
+        let resolve: () -> Entry? = { [weak self] in
+            guard binding.isFaceLocked else { return binding }
+            guard let id = binding.id else { return nil }
+            return self?.entries.first {
+                $0.id == id && $0.isFaceLocked && $0.faceLockedAt == binding.faceLockedAt
+            }
+        }
         cell.onQuoteSelected = { [weak self] quoteId in
             self?.openQuotedEntry(quoteId: quoteId)
         }
         cell.onImageTapped = { [weak self] _, _, _ in
+            guard let entry = resolve(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
             self?.onOpenEntry?(entry)
         }
         cell.onMoreRequested = { [weak self] _, _ in
             guard let self = self else { return }
+            guard let entry = resolve() else { return }
             let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
@@ -1288,7 +1300,10 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
         tableView.deselectRow(at: indexPath, animated: true)
         // 骨架行点按不进详情（此时 entries 为空，越界会崩）。
         guard !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }
-        onOpenEntry?(entries[indexPath.row])
+        let cell = tableView.cellForRow(at: indexPath) as? BearyDiaryCardCell
+        BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
+            onOpenEntry?(entries[indexPath.row])
+        }
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {

@@ -531,9 +531,7 @@ class BearyDiaryCardCell: UITableViewCell {
         return v
     }()
 
-    /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文区，重模糊＋底色纱；
-    /// build() 里挂 contentView、configure 按锁态显隐，layoutSubviews 里把
-    /// ••• 提到最前（遮罩不拦截菜单点按）。
+    /// 固定锁态图位。真实正文和媒体只在授权后按原列表布局。
     let lockBlurView = BearyDiaryLockBlurView()
 
     let contentLabel: BearyActivateLabel = {
@@ -782,11 +780,9 @@ class BearyDiaryCardCell: UITableViewCell {
         super.layoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
-        // 日记上锁泡沫：区域贴合随布局刷新（两模式都走，profile 不被
-        // 下方 feed 专属早退挡住）；••• 提到最前不被遮罩盖。
-        if !lockBlurView.isHidden {
-            updateLockFoamRegions()
+        if isLockFoamActive {
             contentView.bringSubviewToFront(moreButton)
+            return
         }
         // 回应行高随 flow 实测走（两模式）；折叠判定以实测行宽为准，初次
         // configure 时 cell 宽可能尚未落位（用屏宽估算），布局落位后若溢出
@@ -822,11 +818,6 @@ class BearyDiaryCardCell: UITableViewCell {
         }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
-        // 日记上锁：遮罩显隐时 ••• 须一直在最前（遮罩挂 contentView，默认会
-        // 盖住后加的 moreButton）；未上锁时不做事。
-        if !lockBlurView.isHidden {
-            contentView.bringSubviewToFront(moreButton)
-        }
     }
 
     override func didMoveToWindow() {
@@ -843,6 +834,7 @@ class BearyDiaryCardCell: UITableViewCell {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        guard !isLockFoamActive else { return }
         // 首页模式：心情与公开行边框需重刷（chip 边框已由 BearyEmoteChipView
         // 自带 trait 重刷，此处不再调 renderEmotes——两套并存已摘掉一套）。
         // 主题切换时正文内联心情附件需换深浅变体，故两模式
@@ -865,13 +857,6 @@ class BearyDiaryCardCell: UITableViewCell {
             updateEntryTitle(e.title)
             if cardMode == .feed {
                 updateContentAndFold()
-            } else if BearyDiaryLock.isLockedUnrevealed(entry: e) {
-                let rows = BearyDiaryLock.bubbleBodyFractions(content: e.content, seed: 1).count
-                contentLabel.attributedText = NSAttributedString(
-                    string: (e.content ?? "").trimmed.isEmpty
-                        ? "" : BearyDiaryLock.blankLines(max(1, rows)),
-                    attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
-                contentLabel.numberOfLines = 0
             } else {
                 contentLabel.attributedText = attributedBody(e.content ?? "", fontSize: currentBodyFontSize)
                 if foldApplies {
@@ -1093,7 +1078,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 回应点按门（2026-12-06 本地优先收窄）：回应只给自己的日记贴，
     /// 卡片上全是自己的日记——有 id 即可贴，不再按公开／仅好友／互关设门。
     var canPostEmoteForCurrentEntry: Bool {
-        guard currentEntry != nil, let entryId = cellEntryId, !entryId.isEmpty else { return false }
+        guard currentEntry != nil, !isLockFoamActive, let entryId = cellEntryId, !entryId.isEmpty else { return false }
         return true
     }
 }
@@ -1132,7 +1117,7 @@ extension BearyDiaryCardCell: BearyBatchShiftable {
     /// 多选右移落内层：contentView 直属子视图全列（与旧整 cell
     /// 右移同视觉），表格重写 cell.frame 不再抵消。
     var batchShiftViews: [UIView] {
-        [avatarContainer, headerStack, bodyStack, lockBlurView, separatorView, moreButton]
+        [avatarContainer, headerStack, bodyStack, separatorView, moreButton]
     }
 }
 
@@ -1270,10 +1255,10 @@ extension BearyDiaryCardCell {
     /// 无头像昵称行、左 16，列宽 tableWidth − 32；行距与卡片一致
     /// （lineSpacing 口径）。
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            return BearyDiaryLock.maskedHeight(for: entry)
-        }
         let contentWidth = max(0, tableWidth - 32)
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            return BearyDiaryLock.maskedHeight(for: entry, contentWidth: contentWidth) + (firstRow && mode == .profile ? 14 : 0)
+        }
         let text = entry.content ?? ""
         // 正文字号 16pt 与仅表情放大（×2）叠加，
         // 与显示（currentBodyFontSize 同口径）同字号量。

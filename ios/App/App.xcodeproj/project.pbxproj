@@ -59,6 +59,9 @@
 		C8765B25A98F46A188B093B1 /* BearyDiaryTemplateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B95A0EF3489D4663853C84E3 /* BearyDiaryTemplateStoreTests.swift */; };
 		C5D2358365954C24A2093AC2 /* BearyAccountingParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17279961B5DC4C6E92051E69 /* BearyAccountingParserTests.swift */; };
 		8B132872700D423198568B7C /* BearyWidgetPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA2145202C9D4AC0B60A0438 /* BearyWidgetPrivacyTests.swift */; };
+		B3A2AF322C0A412CB7CAAB03 /* BearySealArtworkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A2AF322C0A412CB7CAAB04 /* BearySealArtworkTests.swift */; };
+		B3A2AF322C0A412CB7CAAB05 /* BearySealArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A2AF322C0A412CB7CAAB02 /* BearySealArtwork.swift */; };
+		B3A2AF322C0A412CB7CAAC05 /* BearySealRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A2AF322C0A412CB7CAAC02 /* BearySealRows.swift */; };
 		A759611E2EB0AC94270585D9 /* BearySpotlightPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F03F9E553653576504B154AB /* BearySpotlightPrivacyTests.swift */; };
 		148CD3011991392D8EA1CCD3 /* BearyMapPrivacyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5500521FA763A0E4F786B9BC /* BearyMapPrivacyTests.swift */; };
 		63BEF02E460245128EECF9DE /* DiaryMapPinGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F77DED1F42D45F09D952145 /* DiaryMapPinGlyph.swift */; };
@@ -312,6 +315,8 @@
 		B42A40C0F8884785B0BCCE5C /* BearyConflictSnapshotsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E999D8B6948402584018A59 /* BearyConflictSnapshotsViewController.swift */; };
 		48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */; };
 		71FDD4B42DADB46080656C72 /* BearyDiaryLock.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */; };
+		B3A2AF322C0A412CB7CAAB01 /* BearySealArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A2AF322C0A412CB7CAAB02 /* BearySealArtwork.swift */; };
+		B3A2AF322C0A412CB7CAAC01 /* BearySealRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3A2AF322C0A412CB7CAAC02 /* BearySealRows.swift */; };
 		FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */; };
 		D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */; };
 		3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */; };
@@ -749,6 +754,46 @@
 		217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */; };
 		86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */ = {isa = PBXBuildFile; fileRef = DDC075B758BAC6D599D38699 /* christmaswreath.json */; };
 		EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */; };
+		301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */ = {isa = PBXBuildFile; fileRef = 2503DA200370B916C8115817 /* evecouplet.json */; };
+		E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */; };
+		67567966AF790FD74F49A646 /* evepapercut.json in Resources */ = {isa = PBXBuildFile; fileRef = 83FF88EE45FC735352760A0E /* evepapercut.json */; };
+		47EAAF2C4F0D1B1A7257D207 /* evepapercut_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 38F76D9555D5EE7C2A8A09D7 /* evepapercut_dark.json */; };
+		F3BD7955F630DCA6A631484A /* evehomecoming.json in Resources */ = {isa = PBXBuildFile; fileRef = 5CD3A0435A85AB4CAF4937EC /* evehomecoming.json */; };
+		50E6000FFBB24C5C10BD354F /* evehomecoming_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1190D962AB14975C2E273384 /* evehomecoming_dark.json */; };
+		86CB9ACE199EA06C4F1C7CCB /* everedlantern.json in Resources */ = {isa = PBXBuildFile; fileRef = 56201643AC2F76EF46C3B864 /* everedlantern.json */; };
+		0D67903473D466F1B0EE48B5 /* everedlantern_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 8425013F51FDD43C4737BF7C /* everedlantern_dark.json */; };
+		00B1A0247371F98FE2E227B9 /* evehiddensteam.json in Resources */ = {isa = PBXBuildFile; fileRef = 511724A36A0B190178570682 /* evehiddensteam.json */; };
+		4BAE6F8A0FC40310D0DC22BE /* evehiddensteam_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = B68921891FAF9EF519579C98 /* evehiddensteam_dark.json */; };
+		4E8F392E0B2EF6BDF9DBD7F4 /* evedumplingblessing.json in Resources */ = {isa = PBXBuildFile; fileRef = 35F22FF8C64060F9013316A0 /* evedumplingblessing.json */; };
+		5C4757A8E9042EB94D1B3738 /* evedumplingblessing_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = C1BF664976C6767A34737244 /* evedumplingblessing_dark.json */; };
+		68C7F1670AC1CD9CD16B800B /* evegroceries.json in Resources */ = {isa = PBXBuildFile; fileRef = 7BDF9E3A96BD994AD4883604 /* evegroceries.json */; };
+		85EB081B64AE184B4AFAC25E /* evegroceries_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 44B1664999445DF99306B8EA /* evegroceries_dark.json */; };
+		7D2F66A106B92F1766B67FB4 /* evespiritjar.json in Resources */ = {isa = PBXBuildFile; fileRef = D4DC1F48B7CE013451D1B835 /* evespiritjar.json */; };
+		FE1DD844D692CBD018C5648C /* evespiritjar_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 3EAFB93C3C5F4139BF2CD2A9 /* evespiritjar_dark.json */; };
+		F059029C1E8B95CFE0FCAE4F /* evereunionseat.json in Resources */ = {isa = PBXBuildFile; fileRef = 7521AD8D91887A82D53888B3 /* evereunionseat.json */; };
+		A58889FC384863EF3FF16354 /* evereunionseat_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = F301E26C9E864B8DBE6B34DD /* evereunionseat_dark.json */; };
+		A5585104E1EC8A52E31F5BD0 /* evefish.json in Resources */ = {isa = PBXBuildFile; fileRef = D460E2ADCEB4192C74CCBBB8 /* evefish.json */; };
+		6F0EDB17E5345F7891E9D6F0 /* evefish_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 560BFA69C26EFC90C3B8EF95 /* evefish_dark.json */; };
+		D58430D34A70A382C13096AF /* evericecake.json in Resources */ = {isa = PBXBuildFile; fileRef = DCDF3EBB8DB386B03D2CC639 /* evericecake.json */; };
+		17E93974D3F96CA010DDD641 /* evericecake_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A794267082910854D9BA2884 /* evericecake_dark.json */; };
+		7DB09181B42BDAF831FE0B8D /* evejacket.json in Resources */ = {isa = PBXBuildFile; fileRef = 280348BC1CB2AE79C69266D8 /* evejacket.json */; };
+		679B78E3DA5C2D2562D88ECD /* evejacket_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = F5C0FA3C6E46C3FCC41EEB61 /* evejacket_dark.json */; };
+		0432FBBB956161B3222BE22C /* evepillowsecret.json in Resources */ = {isa = PBXBuildFile; fileRef = A7FEF762848F9A15CA277CF5 /* evepillowsecret.json */; };
+		80DD8CA65934672459B94AFD /* evepillowsecret_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 14CB35A337E79019CE9EC96C /* evepillowsecret_dark.json */; };
+		8B1D628FEEEFCE83E238DF5E /* evetangerinepeel.json in Resources */ = {isa = PBXBuildFile; fileRef = 1A4D8B0DC98173C5CE2F9799 /* evetangerinepeel.json */; };
+		9B13297C02A98DE09741C569 /* evetangerinepeel_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A1CA82F1429AD0A41FCBF39F /* evetangerinepeel_dark.json */; };
+		F3E347B04E777416555BD14E /* evetearefill.json in Resources */ = {isa = PBXBuildFile; fileRef = 2DF67D1071C2A0F615FB95B0 /* evetearefill.json */; };
+		780E5DA7FB7C275E26884FA0 /* evetearefill_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 07B6210499E63209D1850C1D /* evetearefill_dark.json */; };
+		92E23CA74753F7C083000ABA /* everedcandle.json in Resources */ = {isa = PBXBuildFile; fileRef = C525BB0ACD0532EBBD679C8E /* everedcandle.json */; };
+		6A1ED3836C04351ACF54CEB0 /* everedcandle_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E5B43BB2949C29114FA87342 /* everedcandle_dark.json */; };
+		884F54ABE0C18902E0DFB312 /* evefirecrackers.json in Resources */ = {isa = PBXBuildFile; fileRef = E07C274984B7B2152700BD0E /* evefirecrackers.json */; };
+		6DD6B4C86499238C7ADBFBC9 /* evefirecrackers_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = FFD22741164F86951922BB52 /* evefirecrackers_dark.json */; };
+		DB6FB9BE91C3E9BBDF8C8D1B /* evebell.json in Resources */ = {isa = PBXBuildFile; fileRef = 2946CF90D28E7C878B98CC4B /* evebell.json */; };
+		FAE81AF256AA28C391422C10 /* evebell_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = CF8F57CF67399DD36F86B6D7 /* evebell_dark.json */; };
+		3EE7221072EA9FAC7B541965 /* eveseeds.json in Resources */ = {isa = PBXBuildFile; fileRef = 33D097A674386F052846BB6A /* eveseeds.json */; };
+		019184DFAC7E70B44FE57A04 /* eveseeds_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 5422EE1293D0CA64DE6AA4A0 /* eveseeds_dark.json */; };
+		E4FEC91A47C9208FACF3D10B /* evelitwindow.json in Resources */ = {isa = PBXBuildFile; fileRef = DEAABE94A7875F73F3F3A766 /* evelitwindow.json */; };
+		9C105E5F867B8F92ECE13D53 /* evelitwindow_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 87AD03CAA234939A829FEECB /* evelitwindow_dark.json */; };
 		8EC455B52D058DDC65ADA64C /* christmastree.json in Resources */ = {isa = PBXBuildFile; fileRef = FD82FC646809EAA1F08D9083 /* christmastree.json */; };
 		9F3D923CB2273441DCFE1A96 /* christmasstocking_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E8972C3A1C6D49C21E73130F /* christmasstocking_dark.json */; };
 		2676073AAB866DE01D656519 /* christmasstocking.json in Resources */ = {isa = PBXBuildFile; fileRef = 67FEC5844850B430CF2A50E7 /* christmasstocking.json */; };
@@ -1489,6 +1534,7 @@
 		B95A0EF3489D4663853C84E3 /* BearyDiaryTemplateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryTemplateStoreTests.swift; sourceTree = "<group>"; };
 		17279961B5DC4C6E92051E69 /* BearyAccountingParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAccountingParserTests.swift; sourceTree = "<group>"; };
 		EA2145202C9D4AC0B60A0438 /* BearyWidgetPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWidgetPrivacyTests.swift; sourceTree = "<group>"; };
+		B3A2AF322C0A412CB7CAAB04 /* BearySealArtworkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySealArtworkTests.swift; sourceTree = "<group>"; };
 		F03F9E553653576504B154AB /* BearySpotlightPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySpotlightPrivacyTests.swift; sourceTree = "<group>"; };
 		5500521FA763A0E4F786B9BC /* BearyMapPrivacyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMapPrivacyTests.swift; sourceTree = "<group>"; };
 		ED8009D265A248CFA25F8DCE /* DiaryMapPinGlyphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiaryMapPinGlyphTests.swift; sourceTree = "<group>"; };
@@ -1594,6 +1640,8 @@
 		7E999D8B6948402584018A59 /* BearyConflictSnapshotsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyConflictSnapshotsViewController.swift; sourceTree = "<group>"; };
 		4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultGate.swift; sourceTree = "<group>"; };
 		E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryLock.swift; sourceTree = "<group>"; };
+		B3A2AF322C0A412CB7CAAB02 /* BearySealArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySealArtwork.swift; sourceTree = "<group>"; };
+		B3A2AF322C0A412CB7CAAC02 /* BearySealRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySealRows.swift; sourceTree = "<group>"; };
 		9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryVaultSheetViewController.swift; sourceTree = "<group>"; };
 		E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRowButtonLookup.swift; sourceTree = "<group>"; };
 		13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditProfileViewController.swift; sourceTree = "<group>"; };
@@ -1969,6 +2017,46 @@
 		2489D099F2F8832D0A50B2BE /* christmaspostbox_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmaspostbox_dark.json; sourceTree = "<group>"; };
 		67FEC5844850B430CF2A50E7 /* christmasstocking.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking.json; sourceTree = "<group>"; };
 		E8972C3A1C6D49C21E73130F /* christmasstocking_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking_dark.json; sourceTree = "<group>"; };
+		2503DA200370B916C8115817 /* evecouplet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet.json; sourceTree = "<group>"; };
+		D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet_dark.json; sourceTree = "<group>"; };
+		83FF88EE45FC735352760A0E /* evepapercut.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepapercut.json; sourceTree = "<group>"; };
+		38F76D9555D5EE7C2A8A09D7 /* evepapercut_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepapercut_dark.json; sourceTree = "<group>"; };
+		5CD3A0435A85AB4CAF4937EC /* evehomecoming.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evehomecoming.json; sourceTree = "<group>"; };
+		1190D962AB14975C2E273384 /* evehomecoming_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evehomecoming_dark.json; sourceTree = "<group>"; };
+		56201643AC2F76EF46C3B864 /* everedlantern.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/everedlantern.json; sourceTree = "<group>"; };
+		8425013F51FDD43C4737BF7C /* everedlantern_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/everedlantern_dark.json; sourceTree = "<group>"; };
+		511724A36A0B190178570682 /* evehiddensteam.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evehiddensteam.json; sourceTree = "<group>"; };
+		B68921891FAF9EF519579C98 /* evehiddensteam_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evehiddensteam_dark.json; sourceTree = "<group>"; };
+		35F22FF8C64060F9013316A0 /* evedumplingblessing.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evedumplingblessing.json; sourceTree = "<group>"; };
+		C1BF664976C6767A34737244 /* evedumplingblessing_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evedumplingblessing_dark.json; sourceTree = "<group>"; };
+		7BDF9E3A96BD994AD4883604 /* evegroceries.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evegroceries.json; sourceTree = "<group>"; };
+		44B1664999445DF99306B8EA /* evegroceries_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evegroceries_dark.json; sourceTree = "<group>"; };
+		D4DC1F48B7CE013451D1B835 /* evespiritjar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evespiritjar.json; sourceTree = "<group>"; };
+		3EAFB93C3C5F4139BF2CD2A9 /* evespiritjar_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evespiritjar_dark.json; sourceTree = "<group>"; };
+		7521AD8D91887A82D53888B3 /* evereunionseat.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evereunionseat.json; sourceTree = "<group>"; };
+		F301E26C9E864B8DBE6B34DD /* evereunionseat_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evereunionseat_dark.json; sourceTree = "<group>"; };
+		D460E2ADCEB4192C74CCBBB8 /* evefish.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evefish.json; sourceTree = "<group>"; };
+		560BFA69C26EFC90C3B8EF95 /* evefish_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evefish_dark.json; sourceTree = "<group>"; };
+		DCDF3EBB8DB386B03D2CC639 /* evericecake.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evericecake.json; sourceTree = "<group>"; };
+		A794267082910854D9BA2884 /* evericecake_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evericecake_dark.json; sourceTree = "<group>"; };
+		280348BC1CB2AE79C69266D8 /* evejacket.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evejacket.json; sourceTree = "<group>"; };
+		F5C0FA3C6E46C3FCC41EEB61 /* evejacket_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evejacket_dark.json; sourceTree = "<group>"; };
+		A7FEF762848F9A15CA277CF5 /* evepillowsecret.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepillowsecret.json; sourceTree = "<group>"; };
+		14CB35A337E79019CE9EC96C /* evepillowsecret_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepillowsecret_dark.json; sourceTree = "<group>"; };
+		1A4D8B0DC98173C5CE2F9799 /* evetangerinepeel.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evetangerinepeel.json; sourceTree = "<group>"; };
+		A1CA82F1429AD0A41FCBF39F /* evetangerinepeel_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evetangerinepeel_dark.json; sourceTree = "<group>"; };
+		2DF67D1071C2A0F615FB95B0 /* evetearefill.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evetearefill.json; sourceTree = "<group>"; };
+		07B6210499E63209D1850C1D /* evetearefill_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evetearefill_dark.json; sourceTree = "<group>"; };
+		C525BB0ACD0532EBBD679C8E /* everedcandle.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/everedcandle.json; sourceTree = "<group>"; };
+		E5B43BB2949C29114FA87342 /* everedcandle_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/everedcandle_dark.json; sourceTree = "<group>"; };
+		E07C274984B7B2152700BD0E /* evefirecrackers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evefirecrackers.json; sourceTree = "<group>"; };
+		FFD22741164F86951922BB52 /* evefirecrackers_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evefirecrackers_dark.json; sourceTree = "<group>"; };
+		2946CF90D28E7C878B98CC4B /* evebell.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evebell.json; sourceTree = "<group>"; };
+		CF8F57CF67399DD36F86B6D7 /* evebell_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evebell_dark.json; sourceTree = "<group>"; };
+		33D097A674386F052846BB6A /* eveseeds.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/eveseeds.json; sourceTree = "<group>"; };
+		5422EE1293D0CA64DE6AA4A0 /* eveseeds_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/eveseeds_dark.json; sourceTree = "<group>"; };
+		DEAABE94A7875F73F3F3A766 /* evelitwindow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evelitwindow.json; sourceTree = "<group>"; };
+		87AD03CAA234939A829FEECB /* evelitwindow_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evelitwindow_dark.json; sourceTree = "<group>"; };
 		FD82FC646809EAA1F08D9083 /* christmastree.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmastree.json; sourceTree = "<group>"; };
 		E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmastree_dark.json; sourceTree = "<group>"; };
 		DDC075B758BAC6D599D38699 /* christmaswreath.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmaswreath.json; sourceTree = "<group>"; };
@@ -2768,6 +2856,8 @@
 				7E999D8B6948402584018A59 /* BearyConflictSnapshotsViewController.swift */,
 				4575954796492018AA4DDEFB /* BearyDiaryVaultGate.swift */,
 				E2B2E9F5A74684F74A51B8F5 /* BearyDiaryLock.swift */,
+				B3A2AF322C0A412CB7CAAB02 /* BearySealArtwork.swift */,
+				B3A2AF322C0A412CB7CAAC02 /* BearySealRows.swift */,
 				9BD01ECC21AEFE0465538971 /* BearyDiaryVaultSheetViewController.swift */,
 				E8FE08194D26021B188A3C2A /* BearyRowButtonLookup.swift */,
 				13DFF27B056E1598E555E5A2 /* BearyEditProfileViewController.swift */,
@@ -3091,6 +3181,46 @@
 				9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */,
 				DDC075B758BAC6D599D38699 /* christmaswreath.json */,
 				E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */,
+				2503DA200370B916C8115817 /* evecouplet.json */,
+				D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */,
+				83FF88EE45FC735352760A0E /* evepapercut.json */,
+				38F76D9555D5EE7C2A8A09D7 /* evepapercut_dark.json */,
+				5CD3A0435A85AB4CAF4937EC /* evehomecoming.json */,
+				1190D962AB14975C2E273384 /* evehomecoming_dark.json */,
+				56201643AC2F76EF46C3B864 /* everedlantern.json */,
+				8425013F51FDD43C4737BF7C /* everedlantern_dark.json */,
+				511724A36A0B190178570682 /* evehiddensteam.json */,
+				B68921891FAF9EF519579C98 /* evehiddensteam_dark.json */,
+				35F22FF8C64060F9013316A0 /* evedumplingblessing.json */,
+				C1BF664976C6767A34737244 /* evedumplingblessing_dark.json */,
+				7BDF9E3A96BD994AD4883604 /* evegroceries.json */,
+				44B1664999445DF99306B8EA /* evegroceries_dark.json */,
+				D4DC1F48B7CE013451D1B835 /* evespiritjar.json */,
+				3EAFB93C3C5F4139BF2CD2A9 /* evespiritjar_dark.json */,
+				7521AD8D91887A82D53888B3 /* evereunionseat.json */,
+				F301E26C9E864B8DBE6B34DD /* evereunionseat_dark.json */,
+				D460E2ADCEB4192C74CCBBB8 /* evefish.json */,
+				560BFA69C26EFC90C3B8EF95 /* evefish_dark.json */,
+				DCDF3EBB8DB386B03D2CC639 /* evericecake.json */,
+				A794267082910854D9BA2884 /* evericecake_dark.json */,
+				280348BC1CB2AE79C69266D8 /* evejacket.json */,
+				F5C0FA3C6E46C3FCC41EEB61 /* evejacket_dark.json */,
+				A7FEF762848F9A15CA277CF5 /* evepillowsecret.json */,
+				14CB35A337E79019CE9EC96C /* evepillowsecret_dark.json */,
+				1A4D8B0DC98173C5CE2F9799 /* evetangerinepeel.json */,
+				A1CA82F1429AD0A41FCBF39F /* evetangerinepeel_dark.json */,
+				2DF67D1071C2A0F615FB95B0 /* evetearefill.json */,
+				07B6210499E63209D1850C1D /* evetearefill_dark.json */,
+				C525BB0ACD0532EBBD679C8E /* everedcandle.json */,
+				E5B43BB2949C29114FA87342 /* everedcandle_dark.json */,
+				E07C274984B7B2152700BD0E /* evefirecrackers.json */,
+				FFD22741164F86951922BB52 /* evefirecrackers_dark.json */,
+				2946CF90D28E7C878B98CC4B /* evebell.json */,
+				CF8F57CF67399DD36F86B6D7 /* evebell_dark.json */,
+				33D097A674386F052846BB6A /* eveseeds.json */,
+				5422EE1293D0CA64DE6AA4A0 /* eveseeds_dark.json */,
+				DEAABE94A7875F73F3F3A766 /* evelitwindow.json */,
+				87AD03CAA234939A829FEECB /* evelitwindow_dark.json */,
 				FD82FC646809EAA1F08D9083 /* christmastree.json */,
 				E8972C3A1C6D49C21E73130F /* christmasstocking_dark.json */,
 				67FEC5844850B430CF2A50E7 /* christmasstocking.json */,
@@ -3619,6 +3749,7 @@
 				D91519DB92409F1AAB48ECF9 /* BearyBackupPackageTests.swift */,
 				17279961B5DC4C6E92051E69 /* BearyAccountingParserTests.swift */,
 				EA2145202C9D4AC0B60A0438 /* BearyWidgetPrivacyTests.swift */,
+				B3A2AF322C0A412CB7CAAB04 /* BearySealArtworkTests.swift */,
 				F03F9E553653576504B154AB /* BearySpotlightPrivacyTests.swift */,
 				C12212230000000000000020 /* BearyCaptureQueueTests.swift */,
 				A12207050000000000000001 /* legacy-entries-2025.json */,
@@ -3991,6 +4122,46 @@
 				217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */,
 				86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */,
 				EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */,
+				301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */,
+				E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */,
+				67567966AF790FD74F49A646 /* evepapercut.json in Resources */,
+				47EAAF2C4F0D1B1A7257D207 /* evepapercut_dark.json in Resources */,
+				F3BD7955F630DCA6A631484A /* evehomecoming.json in Resources */,
+				50E6000FFBB24C5C10BD354F /* evehomecoming_dark.json in Resources */,
+				86CB9ACE199EA06C4F1C7CCB /* everedlantern.json in Resources */,
+				0D67903473D466F1B0EE48B5 /* everedlantern_dark.json in Resources */,
+				00B1A0247371F98FE2E227B9 /* evehiddensteam.json in Resources */,
+				4BAE6F8A0FC40310D0DC22BE /* evehiddensteam_dark.json in Resources */,
+				4E8F392E0B2EF6BDF9DBD7F4 /* evedumplingblessing.json in Resources */,
+				5C4757A8E9042EB94D1B3738 /* evedumplingblessing_dark.json in Resources */,
+				68C7F1670AC1CD9CD16B800B /* evegroceries.json in Resources */,
+				85EB081B64AE184B4AFAC25E /* evegroceries_dark.json in Resources */,
+				7D2F66A106B92F1766B67FB4 /* evespiritjar.json in Resources */,
+				FE1DD844D692CBD018C5648C /* evespiritjar_dark.json in Resources */,
+				F059029C1E8B95CFE0FCAE4F /* evereunionseat.json in Resources */,
+				A58889FC384863EF3FF16354 /* evereunionseat_dark.json in Resources */,
+				A5585104E1EC8A52E31F5BD0 /* evefish.json in Resources */,
+				6F0EDB17E5345F7891E9D6F0 /* evefish_dark.json in Resources */,
+				D58430D34A70A382C13096AF /* evericecake.json in Resources */,
+				17E93974D3F96CA010DDD641 /* evericecake_dark.json in Resources */,
+				7DB09181B42BDAF831FE0B8D /* evejacket.json in Resources */,
+				679B78E3DA5C2D2562D88ECD /* evejacket_dark.json in Resources */,
+				0432FBBB956161B3222BE22C /* evepillowsecret.json in Resources */,
+				80DD8CA65934672459B94AFD /* evepillowsecret_dark.json in Resources */,
+				8B1D628FEEEFCE83E238DF5E /* evetangerinepeel.json in Resources */,
+				9B13297C02A98DE09741C569 /* evetangerinepeel_dark.json in Resources */,
+				F3E347B04E777416555BD14E /* evetearefill.json in Resources */,
+				780E5DA7FB7C275E26884FA0 /* evetearefill_dark.json in Resources */,
+				92E23CA74753F7C083000ABA /* everedcandle.json in Resources */,
+				6A1ED3836C04351ACF54CEB0 /* everedcandle_dark.json in Resources */,
+				884F54ABE0C18902E0DFB312 /* evefirecrackers.json in Resources */,
+				6DD6B4C86499238C7ADBFBC9 /* evefirecrackers_dark.json in Resources */,
+				DB6FB9BE91C3E9BBDF8C8D1B /* evebell.json in Resources */,
+				FAE81AF256AA28C391422C10 /* evebell_dark.json in Resources */,
+				3EE7221072EA9FAC7B541965 /* eveseeds.json in Resources */,
+				019184DFAC7E70B44FE57A04 /* eveseeds_dark.json in Resources */,
+				E4FEC91A47C9208FACF3D10B /* evelitwindow.json in Resources */,
+				9C105E5F867B8F92ECE13D53 /* evelitwindow_dark.json in Resources */,
 				8EC455B52D058DDC65ADA64C /* christmastree.json in Resources */,
 				9F3D923CB2273441DCFE1A96 /* christmasstocking_dark.json in Resources */,
 				2676073AAB866DE01D656519 /* christmasstocking.json in Resources */,
@@ -4764,6 +4935,8 @@
 				B42A40C0F8884785B0BCCE5C /* BearyConflictSnapshotsViewController.swift in Sources */,
 				48BE0B74CF74C026E6A75585 /* BearyDiaryVaultGate.swift in Sources */,
 				71FDD4B42DADB46080656C72 /* BearyDiaryLock.swift in Sources */,
+				B3A2AF322C0A412CB7CAAB01 /* BearySealArtwork.swift in Sources */,
+				B3A2AF322C0A412CB7CAAC01 /* BearySealRows.swift in Sources */,
 				FA8325CF740CFD546B4B8144 /* BearyDiaryVaultSheetViewController.swift in Sources */,
 				D7AE6A4F95C29198DC6174A5 /* BearyRowButtonLookup.swift in Sources */,
 				3843F17FBF0D34C698F51780 /* BearyEditProfileViewController.swift in Sources */,
@@ -5059,6 +5232,9 @@
 				93A2A3043F88CA615375CB04 /* BearyBackupPackageTests.swift in Sources */,
 				C5D2358365954C24A2093AC2 /* BearyAccountingParserTests.swift in Sources */,
 				8B132872700D423198568B7C /* BearyWidgetPrivacyTests.swift in Sources */,
+				B3A2AF322C0A412CB7CAAB03 /* BearySealArtworkTests.swift in Sources */,
+				B3A2AF322C0A412CB7CAAB05 /* BearySealArtwork.swift in Sources */,
+				B3A2AF322C0A412CB7CAAC05 /* BearySealRows.swift in Sources */,
 				A1221221000000000000001A /* BearyWatchShared.swift in Sources */,
 				A759611E2EB0AC94270585D9 /* BearySpotlightPrivacyTests.swift in Sources */,
 				C12212230000000000000021 /* BearyCaptureQueueTests.swift in Sources */,

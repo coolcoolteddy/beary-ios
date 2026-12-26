@@ -12,9 +12,16 @@ extension BearyDiaryCardCell {
         // 换篇时回应提交器硬复位（旧篇在途回包凭代次丢弃）；同篇重配时只在
         // 空闲时同步确认态，在途意图不动。
         let previousEntryId = cellEntryId
-        currentEntry = entry
         cellEntryId = entry.id
-        lockBlurView.setLocked(isLockFoamActive, entryId: entry.id, revision: entry.faceLockedAt)
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
+            return
+        }
+        currentEntry = entry
+        lockBlurView.bind(entry.cardCallbackBinding, host: contentView, fading: [entryTitleLabel, bodyStack])
+        contentLabel.isHidden = false
+        emoteFlowView.isHidden = false
+        lockIconView.isAccessibilityElement = false
         if previousEntryId != entry.id {
             emoteSubmitter.reset(baseline: entry.emotes ?? [])
             emoteStagedRemovals.removeAll()
@@ -155,9 +162,18 @@ extension BearyDiaryCardCell {
         stopWeatherLottie()
         // 回应提交器：换篇硬复位（旧篇在途回包凭代次丢弃），同篇重配只在空闲时同步确认态。
         let previousEntryId = cellEntryId
-        currentEntry = entry
         cellEntryId = entry.id
-        lockBlurView.setLocked(isLockFoamActive, entryId: entry.id, revision: entry.faceLockedAt)
+        profileDisabled = interactionDisabled
+        self.isExpanded = isExpanded
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
+            return
+        }
+        currentEntry = entry
+        lockBlurView.bind(entry.cardCallbackBinding, host: contentView, fading: [entryTitleLabel, bodyStack])
+        contentLabel.isHidden = false
+        emoteFlowView.isHidden = false
+        lockIconView.isAccessibilityElement = false
         if previousEntryId != entry.id {
             emoteSubmitter.reset(baseline: entry.emotes ?? [])
             emoteStagedRemovals.removeAll()
@@ -165,8 +181,6 @@ extension BearyDiaryCardCell {
         } else {
             emoteSubmitter.sync(baseline: entry.emotes ?? [])
         }
-        profileDisabled = interactionDisabled
-        self.isExpanded = isExpanded
         // 作者行删整行（第 12 项）：profile 也不写作者名、不加载头像
         // （build 期已藏头像与名字、头行左缘钉 16）；只留时间行。
         // 我的页时间走绝对口径（2026-11-30 Li 定：一律“/”绝对日期；
@@ -229,32 +243,16 @@ extension BearyDiaryCardCell {
         // 与首页同口径——超 6 行才折叠＋展开全文；宽度未落位时用列宽估算，
         // 与 updateContentAndFold 同款回落）。
         let bodyText = entry.content ?? ""
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            let rows = BearyDiaryLock.bubbleBodyFractions(content: bodyText, seed: 1).count
-            contentLabel.attributedText = NSAttributedString(
-                string: bodyText.trimmed.isEmpty
-                    ? "" : BearyDiaryLock.blankLines(max(1, rows)),
-                attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
-            foldApplies = false
-            foldButton.isHidden = true
+        contentLabel.attributedText = attributedBody(bodyText, fontSize: currentBodyFontSize)
+        let foldWidth = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
+        foldApplies = measuredFoldOverflow(contentWidth: foldWidth)
+        foldButton.isHidden = !foldApplies
+        if foldApplies {
+            setFoldDisplay(expanded: isExpanded, animated: false)
+        } else {
             contentLabel.numberOfLines = 0
-        } else {
-            contentLabel.attributedText = attributedBody(bodyText, fontSize: currentBodyFontSize)
-            let foldWidth = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
-            foldApplies = measuredFoldOverflow(contentWidth: foldWidth)
-            foldButton.isHidden = !foldApplies
-            if foldApplies {
-                setFoldDisplay(expanded: isExpanded, animated: false)
-            } else {
-                contentLabel.numberOfLines = 0
-            }
         }
-        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            quoteView.clear()
-            quoteView.isHidden = true
-        } else {
-            configureQuoteProfile(entry: entry)
-        }
+        configureQuoteProfile(entry: entry)
         // 图片条 216 高、按宽高比定宽（原 stripW 口径；94 包槽位复用 + 合并后补重试）。
         renderImages(keys: entry.images ?? [], dims: entry.imgDims, liveVideos: entry.liveVideos)
         // 视频／录音日记：个人页此前两区都没接（与 feed 同序补齐）。
@@ -287,13 +285,14 @@ extension BearyDiaryCardCell {
     /// 泡沫是否正盖着：已上锁且未揭示。揭示期内卡片原地露出，
     /// 进详情／灯箱免验（退后台清揭示态后重新糊上）。
     @objc func lockRevealCleared() {
-        guard let entry = currentEntry, entry.isFaceLocked else { return }
+        guard let entry = currentEntry, entry.isFaceLocked, !lockBlurView.isSealed(entry) else { return }
         // 已揭示的卡可能持有原图和正文。重新走锁态分支，不能只盖回半透层。
         if cardMode == .feed {
             configure(with: entry)
         } else {
             configure(entry: entry, isExpanded: isExpanded, interactionDisabled: profileDisabled)
         }
+        BearyLockRowUpdate.scheduleRelockLayout(for: self)
         refreshGIFOverlays()
     }
 
@@ -337,17 +336,11 @@ extension BearyDiaryCardCell {
         // 各自的停靠。上锁时清掉合并文案（标题／正文已随上面隐藏，
         // 不漏读），时间／天气恢复各自停靠（露在泡沫外，与视觉一致）。
         if locked {
-            entryTitleLabel.accessibilityLabel = nil
-            contentLabel.accessibilityLabel = nil
-            timeLabel.accessibilityLabel = nil
-            for label in [entryTitleLabel, contentLabel, timeLabel] {
-                label.accessibilityTraits = []
-                label.accessibilityHint = nil
-                label.onActivate = nil
-            }
+            timeLabel.isAccessibilityElement = true
             timeLabel.accessibilityElementsHidden = false
-            weatherNameLabel.accessibilityElementsHidden = false
-            weatherTempLabel.accessibilityElementsHidden = false
+            timeLabel.accessibilityTraits = .button
+            timeLabel.accessibilityLabel = [timeLabel.text, NSLocalizedString("diary.locked.accessibility_label", comment: "")].compactMap { $0 }.joined(separator: "，")
+            timeLabel.onActivate = { [weak self] in self?.timeLabel.bearyActivateEnclosingRow() ?? false }
         } else {
             let titleText = (entry.title ?? "").trimmed
             let bodyText = (entry.content ?? "").trimmed
@@ -380,57 +373,99 @@ extension BearyDiaryCardCell {
         }
     }
 
-    /// 圆点遮罩区域贴合（2026-12-14 Li 定）：文字块（标题＋正文）／图片区
-    /// （视频／图片条／九宫格）／引用卡／位置标签小片各一层，区域间
-    /// 留白与回应行清晰。layout 时按子视图实际 frame 换算；隐藏或
-    /// 零高的行不产区域。
-    func updateLockFoamRegions() {
-        guard lockBlurView.bounds.width > 1 else { return }
-        var rects: [BearyDiaryLockBlurView.Region] = []
-        func frameInFoam(_ view: UIView) -> CGRect? {
-            guard !view.isHidden, view.bounds.height > 1 else { return nil }
-            return view.convert(view.bounds, to: lockBlurView)
+    private func configureSealedCard(_ entry: Entry, hasMedia: Bool) {
+        currentEntry = entry
+        // UITableView.reconfigureRows does not call prepareForReuse.
+        pinRow.isHidden = true
+        recipientLabel.text = nil
+        recipientRow.isHidden = true
+        nameLabel.text = nil
+        locationWeatherSpacer.isHidden = true
+        timeLabel.text = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: entry.createdAt, timeZone: entry.diaryTimeZone)
+        refreshMoreAccessibility()
+        refreshMoreRow()
+        refreshSeparator()
+        for label in [entryTitleLabel, contentLabel] {
+            label.attributedText = nil
+            label.text = nil
+            label.isHidden = true
+            label.accessibilityLabel = nil
+            label.accessibilityHint = nil
+            label.onActivate = nil
         }
-        guard let entry = currentEntry else { return }
-        let seed = BearyDiaryLock.bubbleSeed(entryId: entry.id, salt: 23)
-        // 文字块：标题行＋正文行，行长按字数分档。
-        let textTop = frameInFoam(entryTitleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
-        if let textTop, let contentFrame = frameInFoam(contentLabel) {
-            let y = max(0, textTop - 2)
-            let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
-            let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
-            rects.append(.init(rect: CGRect(x: 8, y: y, width: lockBlurView.bounds.width - 16,
-                                height: contentFrame.maxY + 6 - y),
-                               kind: .text, fractions: titleRows + bodyRows,
-                               titleFirstRow: !titleRows.isEmpty, seed: seed))
+        foldButton.isHidden = true
+        foldApplies = false
+        foldOverflow = nil
+        refreshGIFOverlays()
+        quoteAwaitingId = nil
+        quoteTapId = nil
+        quoteView.clear()
+        quoteView.isHidden = true
+        refreshLocationRow(entry: entry)
+        refreshTagsRow(entry: entry)
+        videoPlayerView.clear()
+        voicePlayerView.clear()
+        voicePlayerView.accessibilityLabel = nil
+        voicePlayerView.accessibilityValue = nil
+        voicePlayerView.shouldPlay = nil
+        resetImageStripPinch()
+        imageCarousel.deactivate(scrollView: imagesScrollView)
+        currentImageKeys = []
+        for (index, slot) in imageSlots.enumerated() {
+            slot.bearySetImage(url: nil)
+            imageSlotWidthConstraints[index].constant = 280
+            imageSlotHeightConstraints[index].constant = BearyImageStrip.height
+            slot.accessibilityLabel = nil
+            slot.isHidden = true
+            imageSlotRetryButtons[index].retryURL = nil
+            imageSlotRetryButtons[index].retryOnSuccess = nil
+            imageSlotRetryButtons[index].targetImageView = nil
+            imageSlotRetryButtons[index].retryBlurUp = false
+            imageSlotRetryButtons[index].isHidden = true
+            imageSlotLiveViews[index].clear()
         }
-        // 图片区：逐张图实际 frame（不按滚动条全宽算，图外不撒点），
-        // 与滚动条可见区求交、带图片圆角裁剪，不加载原图。
-        if let gridFrame = frameInFoam(inlineGridView) {
-            rects.append(.init(rect: gridFrame, kind: .image, seed: seed &+ 202))
-        } else if let stripFrame = frameInFoam(imagesScrollView) {
-            for slot in imageSlots where !slot.isHidden {
-                guard let slotFrame = frameInFoam(slot) else { continue }
-                let visible = slotFrame.intersection(stripFrame)
-                guard visible.width > 1, visible.height > 1 else { continue }
-                rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
-                                   cornerRadius: slot.layer.cornerRadius))
+        imagesScrollView.isHidden = true
+        imageHeightConstraint?.constant = 0
+        inlineGridView.configure(imageKeys: [])
+        inlineGridView.isHidden = true
+        carouselDotsView.configure(count: 0, current: 0)
+        carouselDotsView.isHidden = true
+        currentEmoteList = []
+        cellEmoteSignatureValid = false
+        cellEmoteSignature = ""
+        emoteSubmitter.reset(baseline: [])
+        emoteStagedRemovals.removeAll()
+        emoteDeferredFailure = nil
+        chipKeys = []
+        for chip in emoteChipPoolByKey.values { chip.stopPlayer() }
+        emoteChipPoolByKey.removeAll()
+        for view in emoteFlowView.subviews { view.removeFromSuperview() }
+        emoteFlowView.isHidden = true
+        emotePickLocked = false
+        emotePickLockedKey = nil
+        emoteRowHeightConstraint?.constant = 0
+        updateDiaryStackSpacing()
+        lockIconView.isAccessibilityElement = false
+        lockBlurView.bind(entry, sealedMedia: hasMedia)
+        applyLockAppearance(entry: entry)
+        timeLabel.accessibilityHint = nil
+        lockBlurView.onMedia = { [weak self] in
+            self?.guardLockAccessThen { [weak self] in
+                guard let self, let current = self.currentEntry else { return }
+                let keys = current.sealedViewerKeys
+                guard !keys.isEmpty else { _ = self.timeLabel.bearyActivateEnclosingRow(); return }
+                let origin = self.imageSlotOrigin(at: 0)
+                let frame = origin?.frame
+                let image = (origin?.element as? UIImageView)?.image
+                if self.cardMode == .feed {
+                    self.onImageTapped?(0, frame, image)
+                } else {
+                    self.onTapImages?(keys, 0, frame, image)
+                }
             }
         }
-        // 地址／天气／标签小片：短档一截，绝不一整排。
-        if let footFrame = frameInFoam(locationStack) {
-            let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
-                + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
-                + ((entry.weather ?? "").isEmpty ? 0 : 3)
-            rects.append(.init(rect: CGRect(x: 8, y: footFrame.minY - 2,
-                                width: lockBlurView.bounds.width - 16,
-                                height: footFrame.height + 4),
-                               kind: .meta,
-                               fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],
-                               seed: seed &+ 303))
-        }
-        lockBlurView.setRegions(rects)
     }
+
 
     /// 上锁入口统一门：已上锁未揭示先验 Face ID，通过后泡沫逐行消散、
     /// 卡片同步揭示终值，再执行动作（开灯箱／实况播放）；验失败不动。

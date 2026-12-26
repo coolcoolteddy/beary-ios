@@ -125,6 +125,7 @@ extension BearyDiaryCardCell {
     /// animatedLayout：用户动作（先行贴/摘、回滚）时 + 钮与已存 chip 随新布局平滑移位
     /// （flow 帧动画，只动位置，不重播已有 chip）；服务端对齐与初始渲染走瞬时。
     func renderEmotes(animatedLayout: Bool = false) {
+        guard !isLockFoamActive else { return }
         // 单贴口径（2026-12-15 Li 定，与时间线卡／详情一致）：没贴只
         // 显示 +，贴好只显示熊脸 chip（无 +），点按开弹窗换一个或点
         // 已贴的取消。旧多 chip 渲染（2026-12-11 砍回应时入口 return

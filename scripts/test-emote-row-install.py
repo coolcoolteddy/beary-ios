@@ -77,15 +77,33 @@ class ResponseTests(unittest.TestCase):
 
     def test_issuance_and_original_claim(self):
         lock = read("DiaryLock")
-        self.ordered(lock, "func markRevealed", "retirePreparedRow()", "revealedEntryIds[key] = UUID()",
+        self.ordered(lock, "func markRevealed", "retirePreparedRow()", "revealedEntryIds.insert(key)", "revealInstances[key] = UUID()",
                      "class ResponseIntent", "MutationIdentity()", "RowSnapshot.capture()",
                      "class ResponsePage", "intent.priorReveal == issued", "func invalidate()", "retirePreparedRow()",
-                     "live = false", "intent.owner.active", "revealedEntryIds[reveal] == issuance",
+                     "live = false", "intent.owner.active", "revealedEntryIds.contains(reveal)", "revealInstances[reveal] == issuance",
                      "func commit(mine:", "intent.source.current()", "runDiaryDiskWriteResult",
                      "withLocalMutation(owner.clear)", "commitResponse(", "original: self.intent.entry",
                      "source: self.intent.source", "authorized: { self.active }", "self.active",
                      "self.intent.source.current(at: receipt.publication)", "completion(receipt.entry)")
-        self.ordered(lock, "func setLocked(", "retirePreparedRow()", "revealedEntryIds.filter")
+        self.ordered(lock, "func setLocked(", "retirePreparedRow()", "revealInstances = revealInstances.filter", "revealedEntryIds.filter")
+
+    def test_reconciled_comment_and_response_use_same_reveal_lifetime(self):
+        lock = read("DiaryLock")
+        self.assertEqual(lock.count("private static var revealInstances:"), 1)
+        self.ordered(lock, "class CommentAccess", "revealInstances[captured]", "source.admitsCommentCallback",
+                     "revealedEntryIds.contains(key)", "revealInstances[key] == instance")
+        self.ordered(lock, "class ResponseIntent", "revealInstances[key]", "class ResponsePage",
+                     "revealInstances[key]", "intent.priorReveal == issued",
+                     "revealedEntryIds.contains(reveal)", "revealInstances[reveal] == issuance")
+        self.ordered(lock, "func invalidateReveals()", "retirePreparedRow()", "revealedEntryIds.removeAll()",
+                     "revealInstances.removeAll()")
+        table = read("TimelineTableView")
+        self.ordered(table, "cell.onMoreEntry =", "sourceForCard(entry)", "presentTimelineMoreMenu(entry: source)",
+                     "cell.responsePicker = responsePicker", "cell.onResponseTapped")
+        timeline = read("TimelineCell").split("private func configureSealedCard(", 1)[1].split("func guardLockAccessThen", 1)[0]
+        self.assertIn("footStack.isHidden = true", timeline)
+        diary = read("DiaryCardCellConfigure").split("private func configureSealedCard(", 1)[1]
+        self.assertIn("emoteFlowView.isHidden = true", diary)
 
     def test_existing_primary_only(self):
         store = read("EntrySyncStore")

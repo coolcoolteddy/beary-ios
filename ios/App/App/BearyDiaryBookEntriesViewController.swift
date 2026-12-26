@@ -332,14 +332,25 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     /// 卡片 ⋯ 菜单：共用 BearyDiaryMoreMenu，与时间线／详情同一份
     /// 8 行带图标菜单（暗格走隐私页，不再一键直达）。
     private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
+        // Resolve against the controller's current model. Never capture a
+        // locked diary in a callback owned by a reusable cell.
+        let binding = entry.cardCallbackBinding
+        let resolve: () -> Entry? = { [weak self] in
+            guard binding.isFaceLocked else { return binding }
+            guard let id = binding.id else { return nil }
+            return self?.entries.first {
+                $0.id == id && $0.isFaceLocked && $0.faceLockedAt == binding.faceLockedAt
+            }
+        }
         cell.onQuoteSelected = { [weak self] quoteId in
             self?.onOpenEntryById?(quoteId)
         }
         cell.onImageTapped = { [weak self] _, _, _ in
+            guard let entry = resolve(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
             self?.onOpenEntry?(entry)
         }
         cell.onMoreRequested = { [weak self] _, _ in
-            guard let self = self else { return }
+            guard let self = self, let entry = resolve() else { return }
             let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
@@ -759,6 +770,9 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
         if batchSelect?.isActive == true { tableView.deselectRow(at: indexPath, animated: false); return }
         tableView.deselectRow(at: indexPath, animated: true)
         guard indexPath.row >= 0, indexPath.row < entries.count else { return }
-        onOpenEntry?(entries[indexPath.row])
+        let cell = tableView.cellForRow(at: indexPath) as? BearyDiaryCardCell
+        BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
+            onOpenEntry?(entries[indexPath.row])
+        }
     }
 }

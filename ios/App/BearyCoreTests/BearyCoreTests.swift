@@ -3830,3 +3830,42 @@ final class BearySearchSQLiteInodeTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), targetBytes)
     }
 }
+
+
+final class BearyLunarNewYearsEveTests: XCTestCase {
+    func testShortAndLongLunarDecemberInBeijing() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let civil = BearyBeijingDay.calendar(timeZone: zone)
+        for (year, month, day) in [(2024, 2, 9), (2025, 1, 28)] {
+            let start = try XCTUnwrap(civil.date(from: DateComponents(year: year, month: month, day: day)))
+            for hour in [0, 12, 23] {
+                let date = try XCTUnwrap(civil.date(byAdding: .hour, value: hour, to: start))
+                XCTAssertEqual(BearyBeijingDay.lunarNewYearHoliday(on: date, timeZone: zone), .eve)
+            }
+            XCTAssertNil(BearyBeijingDay.lunarNewYearHoliday(on: try XCTUnwrap(civil.date(byAdding: .day, value: -1, to: start)), timeZone: zone))
+            let first = try XCTUnwrap(civil.date(byAdding: .day, value: 1, to: start))
+            XCTAssertEqual(BearyBeijingDay.lunarNewYearHoliday(on: first, timeZone: zone), .firstDay)
+            XCTAssertEqual(BearyBeijingDay.lunarNewYearDate(year: year, timeZone: zone), first)
+        }
+    }
+
+    func testOfficial2027BoundaryAndExistingSevenDaySpringWindowAcrossCivilZones() throws {
+        for id in ["Asia/Shanghai", "America/Los_Angeles", "Pacific/Kiritimati", "Etc/GMT+12"] {
+            let zone = try XCTUnwrap(TimeZone(identifier: id))
+            let civil = BearyBeijingDay.calendar(timeZone: zone)
+            let eve = try XCTUnwrap(civil.date(from: DateComponents(year: 2027, month: 2, day: 5)))
+            let first = try XCTUnwrap(civil.date(byAdding: .day, value: 1, to: eve))
+            XCTAssertEqual(BearyBeijingDay.lunarNewYearDate(year: 2027, timeZone: zone), first)
+            for hour in [0, 12, 23] {
+                XCTAssertEqual(BearyBeijingDay.lunarNewYearHoliday(on: try XCTUnwrap(civil.date(byAdding: .hour, value: hour, to: eve)), timeZone: zone), .eve)
+                XCTAssertEqual(BearyBeijingDay.lunarNewYearHoliday(on: try XCTUnwrap(civil.date(byAdding: .hour, value: hour, to: first)), timeZone: zone), .firstDay)
+            }
+            for offset in [-1, 2, 3, 4, 5, 6, 7, 8] {
+                XCTAssertNil(BearyBeijingDay.lunarNewYearHoliday(on: try XCTUnwrap(civil.date(byAdding: .day, value: offset, to: eve)), timeZone: zone))
+            }
+            let start = try XCTUnwrap(BearyBeijingDay.lunarNewYearDate(year: 2027, timeZone: zone))
+            XCTAssertEqual(civil.component(.day, from: start), 6)
+            XCTAssertEqual(civil.component(.day, from: try XCTUnwrap(civil.date(byAdding: .day, value: 6, to: start))), 12)
+        }
+    }
+}
