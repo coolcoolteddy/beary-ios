@@ -508,6 +508,32 @@ struct BearyCommentSyncRecord: Codable, Equatable {
     }
 }
 
+/// Partition only by ranges actually published into the current body text.
+/// A failed or unavailable inline placement remains a normal footer row.
+struct BearyCommentPlacement {
+    let inlineIDs: Set<String>
+    let footerRecords: [BearyCommentSyncRecord]
+
+    init(records: [BearyCommentSyncRecord], appliedRanges: [(uuid: String, range: NSRange)],
+         appliedTextLength: Int?) {
+        let candidates = Set(records.filter { $0.anchor != nil && $0.imageHash == nil }.map(\.uuid))
+        let placed: Set<String>
+        if let length = appliedTextLength, length > 0 {
+            placed = Set(appliedRanges.compactMap { item in
+                let range = item.range
+                guard candidates.contains(item.uuid), range.location >= 0,
+                      range.length > 0, range.location <= length,
+                      range.length <= length - range.location else { return nil }
+                return item.uuid
+            })
+        } else {
+            placed = []
+        }
+        inlineIDs = placed
+        footerRecords = records.filter { !placed.contains($0.uuid) }
+    }
+}
+
 /// profile-assets 全集：一条腿交换的完整集合。解码容缺字段——旧版本
 /// 发来的集合缺评论字段时按空集解，头像缺失按空记录解，
 /// 不因字段增减整包失败。旧版本带回的自定义表情字段（emojis）

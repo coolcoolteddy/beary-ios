@@ -500,6 +500,7 @@ extension BearyDetailViewController {
             comments = []
             legacyComments = []
             commentsLoadedKey = nil
+            commentProjectionProof = nil
             renderComments()
             BearyMotion.setHidden(true, on: commentsSectionStack)
             BearyMotion.setHidden(true, on: commentSectionDividerView)
@@ -534,14 +535,24 @@ extension BearyDetailViewController {
     func reloadLocalComments(entryId: String) {
         let owner = BearyBookmarkStore.currentOwner()
         let accountId = owner.accountId
-        guard isAuthor, entry.id == entryId else { comments = []; return }
+        if commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId {
+            legacyComments = []
+        }
+        guard isAuthor, entry.id == entryId else {
+            comments = []
+            legacyComments = []
+            commentProjectionProof = nil
+            return
+        }
         let projected = BearyProfileAssetsStore.displayableComments(entryId: entryId, accountId: accountId)
         guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
             comments = []
             legacyComments = []
+            commentProjectionProof = nil
             return
         }
         comments = projected
+        commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)
         if accountId > 0, !legacyComments.isEmpty {
             let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
             legacyComments.removeAll { mapping[String($0.id)] != nil }
@@ -563,16 +574,27 @@ extension BearyDetailViewController {
     /// 文末评论行：旧评论与无锚直写就是评论、留文末评论区，不迁移
     /// 成批注；段下批注已插进正文不重复列，唯锚点失效的批注降级
     /// 到这里并留原句引用。旧到新排序。
+    var hasCurrentCommentProjection: Bool {
+        guard isAuthor, let proof = commentProjectionProof else { return false }
+        return proof.entryId == entry.id && proof.owner == BearyBookmarkStore.currentOwner()
+    }
+
+    private var commentPlacement: BearyCommentPlacement {
+        BearyCommentPlacement(
+            records: comments,
+            appliedRanges: annotationLayoutItems.map { ($0.uuid, $0.annotationRange) },
+            appliedTextLength: bodyLabel.isHidden ? nil : bodyLabel.attributedText?.length)
+    }
+
     private var commentDisplayItems: [BearyCommentDisplayItem] {
+        guard hasCurrentCommentProjection else { return [] }
         let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
-        var items = comments.compactMap { record -> BearyCommentDisplayItem? in
-            // Blank records and conflicting/deleted UUIDs were already
-            // filtered by the shared card/detail presentation projection.
-            if inlineAnnotationRange(for: record, baseText: baseText) != nil {
-                return nil
-            }
+        var items = commentPlacement.footerRecords.map { record -> BearyCommentDisplayItem in
+            // Suppress a footer row only when its annotation is present in
+            // the applied body. A resolved but unplaced note keeps its quote.
             let quote = record.anchor.flatMap { anchor -> String? in
-                anchor.resolve(in: baseText) == nil ? anchor.selectedText : nil
+                if record.imageHash == nil { return anchor.selectedText }
+                return anchor.resolve(in: baseText) == nil ? anchor.selectedText : nil
             }
             return BearyCommentDisplayItem(
                 key: record.uuid, content: record.content,
@@ -608,6 +630,19 @@ extension BearyDetailViewController {
     }
 
     func renderComments() {
+        // Body-only and trait updates can run after the projected owner
+        // retires. Refresh from a current authorized entry before publishing.
+        if !hasCurrentCommentProjection, isAuthor, let id = entry.id, !id.isEmpty {
+            reloadLocalComments(entryId: id)
+        }
+        if !hasCurrentCommentProjection {
+            comments = []
+            legacyComments = []
+            commentProjectionProof = nil
+        }
+        // Commit the inline body before deriving which records remain in
+        // the footer. Both surfaces now use the same actual placement.
+        refreshBodyAnnotations()
         // polish-p2-15: reuse rows by key when signature unchanged; only
         // added/changed rows are built, removed rows leave the stack.
         let items = commentDisplayItems
@@ -698,12 +733,12 @@ extension BearyDetailViewController {
         // 全部是段下批注时文末无行：不显评论空态误读，
         // 标题与输入栏保留（评论区定版保留）。
         BearyMotion.setHidden(
-            !items.isEmpty || commentsLoadFailed || !comments.isEmpty,
+            !items.isEmpty || commentsLoadFailed || !hasCurrentCommentProjection
+                || !commentPlacement.inlineIDs.isEmpty,
             on: commentsEmptyView)
         commentsEmptyView.refreshFloatingAnimation()
         BearyMotion.setHidden(!commentsLoadFailed, on: commentsRetryButton)
         commentsRetryButton.isEnabled = !commentsLoading
-        refreshBodyAnnotations()
     }
 
     @objc func commentsRetryTapped() {
@@ -1769,7 +1804,7 @@ extension BearyDetailViewController {
         // Full record equality includes changed anchor position/context,
         // order, media and owner authorization; a selectedText-only key
         // can incorrectly reuse the previous invisible annotation layout.
-        let author = isAuthor
+        let author = isAuthor && hasCurrentCommentProjection
         let signature = AnnotationRenderSignature(
             body: base.string,
             style: traitCollection.userInterfaceStyle.rawValue,

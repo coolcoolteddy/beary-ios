@@ -594,6 +594,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 删除钮与配图点按凭 tag 下标回查。
     var commentRowKeys: [String] = []
     var commentsLoadedKey: String?
+    // The applied comment rows belong to this exact diary and session.
+    // A later body/theme render may not republish a retired owner.
+    struct CommentProjectionProof {
+        let owner: BearyBookmarkProjection.Owner
+        let entryId: String
+    }
+    var commentProjectionProof: CommentProjectionProof?
     /// 旧评论拉取失败（本地行照常显示，重试行只重试旧拉取）。
     var commentsLoadFailed = false
     /// 评论加载代次（opt-A16）：每次旧拉取自增，回包只认最新代次，
@@ -801,8 +808,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 不在此重排（会丢滚动位）。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            refreshBodyAnnotations()
+        if isViewLoaded, commentsSectionStack.superview != nil,
+           traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            if hasCurrentCommentProjection {
+                renderComments()
+            } else {
+                updateCommentsSection()
+            }
         }
     }
 
