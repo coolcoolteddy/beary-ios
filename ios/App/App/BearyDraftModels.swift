@@ -292,6 +292,8 @@ struct BearyDraftVoiceItem: Codable {
     var transcriptState: String? = nil
     /// 是否已插入正文镜像（老草稿缺键按 false）。
     var transcriptInserted: Bool = false
+    /// Digest of audio for the last confirmed transcript; old drafts lack proof.
+    var transcriptSourceHash: String? = nil
 }
 
 /// Local proof of a proposed or acknowledged primary transaction. For a
@@ -308,6 +310,7 @@ struct BearyPublishReceipt: Codable, Equatable {
     let updatedAt: Int?
     let deviceOnly: Bool
     let voiceKey: String?
+    let transcriptText: String?
 
     init(entryId: String, clientReq: String, accountId: Int,
          draftFingerprint: String?, expectedEntry: Entry?) {
@@ -320,6 +323,7 @@ struct BearyPublishReceipt: Codable, Equatable {
         updatedAt = expectedEntry?.updatedAt ?? expectedEntry?.createdAt
         deviceOnly = expectedEntry?.isDeviceOnly ?? false
         voiceKey = expectedEntry?.voiceKey
+        transcriptText = expectedEntry?.transcriptText
     }
 
     func permitsInitialLocalWrite(accountId: Int, clientReq: String, draftFingerprint: String?,
@@ -339,7 +343,8 @@ struct BearyPublishReceipt: Codable, Equatable {
               !current.isPlaceholder, !trashed, !purged,
               current.createdAt == createdAt,
               (current.updatedAt ?? current.createdAt) == updatedAt,
-              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey else { return false }
+              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey,
+              current.transcriptText == transcriptText else { return false }
         return BearyEntrySyncStore.contentFingerprint(current) == expected
     }
 }

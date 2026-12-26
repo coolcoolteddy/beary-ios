@@ -577,19 +577,56 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         })
     }
 
-    /// A single aggregation for the visible-card projection; never carry
-    /// comment bodies, images, or tombstones into a card view.
-    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
-        // Tombstones win for each UUID. Reject cross-entry conflicts instead
-        // of counting one ambiguous old comment on two cards. No repair/write.
+    /// Characters that render as nothing on their own: whitespace plus
+    /// zero-width/format marks and the object replacement character. A
+    /// body made only of these has no visible row, exactly like a blank
+    /// body; marks inside visible text (e.g. ZWJ in an emoji sequence)
+    /// are untouched because only an all-invisible body is rejected.
+    private static let invisibleOnlyCharacters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn:
+            "\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{2060}\u{FEFF}\u{FFFC}"))
+
+    /// Shared presentation projection for cards and detail, not a store repair.
+    /// Tombstones win for each UUID; reject cross-entry conflicts rather than
+    /// displaying one ambiguous record twice or under the wrong entry.
+    func displayableComments(visibleEntryIDs: Set<String>) -> [BearyCommentSyncRecord] {
         let byUUID = Dictionary(grouping: comments.filter { !$0.uuid.isEmpty }, by: { $0.uuid })
-        var counts: [String: Int] = [:]
-        for records in byUUID.values {
+        return byUUID.values.compactMap { records in
             guard let first = records.first,
                   records.allSatisfy({ $0.entryId == first.entryId }),
-                  visibleEntryIDs.contains(first.entryId) else { continue }
-            let winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
-            if !winner.deleted { counts[first.entryId, default: 0] += 1 }
+                  visibleEntryIDs.contains(first.entryId) else { return nil }
+            var winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
+            // Normalize a blank image hash in the projection copy only:
+            // the detail row treats any non-nil hash as an image slot and
+            // inline annotations require a nil hash, so "" / " " would
+            // render a broken image slot or demote an annotation to the
+            // footer. Stored records are never rewritten.
+            let hash = (winner.imageHash ?? "")
+                .trimmingCharacters(in: Self.invisibleOnlyCharacters)
+            winner.imageHash = hash.isEmpty ? nil : hash
+            // Match the detail's established N103 rule: an empty body with
+            // no image has no visible row. Image-only and inline annotations
+            // are still visible records. Never modify the original records.
+            guard !winner.deleted,
+                  !winner.content.trimmingCharacters(in: Self.invisibleOnlyCharacters).isEmpty
+                    || winner.imageHash != nil
+            else { return nil }
+            return winner
+        }
+    }
+
+    func displayableComments(entryId: String) -> [BearyCommentSyncRecord] {
+        displayableComments(visibleEntryIDs: [entryId]).sorted { a, b in
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.uuid < b.uuid
+        }
+    }
+
+    /// The card receives only counts, never comment bodies/images.
+    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for record in displayableComments(visibleEntryIDs: visibleEntryIDs) {
+            counts[record.entryId, default: 0] += 1
         }
         return counts
     }
@@ -610,9 +647,10 @@ struct BearyProfileAssetsSet: Codable, Equatable {
 
 // MARK: - 本地 store
 
-/// profile-assets 本地状态：记录集按账号分桶存 UserDefaults（游客 -1
-/// 桶，与收藏／日记本地桶同口径）；小资产字节存 Application Support
-/// 持久目录（按哈希寻址，跨账号同字节只存一份，与媒体缓存同口径）。
+/// profile-assets local state: one single local bucket in
+/// UserDefaults (the -1 bucket for every account; legacy
+/// per-account sets merge into it). Small asset bytes live in
+/// Application Support, addressed by hash (one copy per byte set).
 enum BearyProfileAssetsStore {
 
     /// 记录集变更广播名（与收藏腿同款：原始字符串，App 侧观察者按名订阅）。
@@ -625,6 +663,9 @@ enum BearyProfileAssetsStore {
     /// 主线程，锁内调用不死锁。
     private static let mutationLock = NSLock()
 
+    /// Single local bucket (settled 2026-12-22): diaries and comments
+    /// ignore the account, so accountId never selects a different set.
+    /// Owner authorization is enforced by callers, not by bucketing.
     static func key(accountId: Int) -> String {
         "beary.v2.profileAssets.-1"
     }
@@ -851,6 +892,16 @@ enum BearyProfileAssetsStore {
         set(accountId: accountId).liveComments(entryId: entryId)
     }
 
+    /// Detail rendering uses the same presentation semantics as card counts.
+    /// Keep its existing local recovery read, without weakening the card's
+    /// stricter read-only privacy/source proof for off-detail exposure.
+    /// Single local bucket: accountId does not isolate storage (see
+    /// key(accountId:)); callers gate on owner/author before exposing.
+    static func displayableComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
+        guard !entryId.isEmpty else { return [] }
+        return set(accountId: accountId).displayableComments(entryId: entryId)
+    }
+
     /// Read-only numeric card snapshot using the same byte-keyed cache as
     /// normal display reads. Never heal/overwrite an uncertain store in a
     /// footer render; no positive count for missing/corrupt/newer data.
@@ -917,9 +968,7 @@ enum BearyProfileAssetsStore {
     /// 集已解码缓存，逐行调用不重解码。
     static func liveCommentCount(entryId: String, accountId: Int) -> Int {
         guard !entryId.isEmpty else { return 0 }
-        return set(accountId: accountId).comments.reduce(0) {
-            $0 + (!$1.deleted && $1.entryId == entryId ? 1 : 0)
-        }
+        return set(accountId: accountId).liveCommentCounts(visibleEntryIDs: [entryId])[entryId] ?? 0
     }
 
     /// 新增评论：带图时调用方须先经 storeAssetData 落盘校验字节
@@ -1472,7 +1521,7 @@ enum BearyExportCollections {
                 && (entryIds == nil || entryIds!.contains(entryId))
         }
         var payload = Payload()
-        payload.entryFiles = entryFiles
+        payload.entryFiles = entryFiles.filter { included($0.entryId) }
 
         let comments = assets.comments
             .filter { included($0.entryId) }

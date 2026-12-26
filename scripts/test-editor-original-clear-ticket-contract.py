@@ -324,7 +324,14 @@ class OriginalTicket(unittest.TestCase):
         self.assertIn("editorClearTicket: editDocumentClearTicket",editor)
         self.assertIn("withLocalMutation(editorClearTicket",row)
         self.assertIn("transcriptRowView.clear()",src("BearyComposerViewController.swift"))
-        self.assertGreaterEqual(row.count("self.editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) })"),2)
+        binding = row.split("private struct Binding: Equatable", 1)[1].split("private var binding: Binding?", 1)[0]
+        self.assertIn("let editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket?", binding)
+        self.assertIn("editorClearTicket.map { BearyLocalClearDurableState.acceptsLocalMutation($0) }", binding)
+        operation = row.split("private func acceptsOperation", 1)[1].split("// MARK:", 1)[0]
+        self.assertIn("binding.isCurrent()", operation)
+        self.assertIn("self.acceptsOperation(bindingGeneration:", row)
+        self.assertIn("editorClearTicket: editorClearTicket", row)
+        self.assertIn("if let editorClearTicket = binding.editorClearTicket", row)
     def test_date_gate(self):
         publish = src("BearyComposerPublish.swift")
         self.assertEqual(publish.count("dateMoveGate?() != false"), 2)
