@@ -591,6 +591,31 @@ extension BearyComposerViewController {
         textView.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_body", comment: "")]
         textView.delegate = self
         textView.textStorage.delegate = self
+        let fusion = textView.fusion
+        let session = SessionManager.shared.currentSessionGeneration
+        let epoch = SessionManager.shared.currentAuthEpoch
+        fusion.permitted = { [weak self] in
+            guard let self else { return false }
+            return session == SessionManager.shared.currentSessionGeneration
+                && epoch == SessionManager.shared.currentAuthEpoch
+                && !self.isPublishOriginMismatch() && !self.editOriginFrozen
+                && !self.editDocumentRetiredByClear && !self.writingToolsSessionActive
+        }
+        fusion.didReflow = { [weak self] in
+            guard let self, self.textView.window != nil, UIApplication.shared.applicationState == .active,
+                  !self.editOriginFrozen, !self.editDocumentRetiredByClear, !self.isPublishOriginMismatch() else { return }
+            self.bodyGIFOverlay.clear()
+            self.bodyMoodOverlay.clear()
+            self.refreshEditorGIFOverlays()
+            self.updateTextViewHeight()
+            self.updatePreferredContentSize()
+        }
+        for name in [Notification.Name.bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyLocalClearDurableState.didBeginNotification, BearyAPI.authEpochDidChange, // local-first: allow Observe local invalidation only.
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(fusion, selector: #selector(BearyBodyFusion.cancelFromNotification(_:)),
+                                                   name: name, object: nil)
+        }
         textView.font = bodyFont
         textView.textColor = BearyColors.ink
         // 无框正文：透明底。正式修法（2026-10-26，微信输入法×编辑器隔离结论）：

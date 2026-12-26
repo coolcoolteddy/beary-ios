@@ -62,7 +62,10 @@ extension BearyDiaryCardCell {
         // 内联心情：正文里的记号转回熊脸附件（与编辑器同一中间层），
         // 附件字号跟随正文字号。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
-        return BearyText.inlineAttributedText(from: text, font: bodyFont, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: currentEntry?.images)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let source = BearyText.inlineAttributedText(from: text, font: bodyFont, color: BearyColors.ink,
+            paragraphStyle: paragraph, dark: dark, gifImageKeys: currentEntry?.images)
+        return isLockFoamActive ? source : BearyFusionLayout.label(source, font: bodyFont, dark: dark)
     }
 
 

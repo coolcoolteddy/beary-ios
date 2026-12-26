@@ -1974,6 +1974,7 @@ extension BearyComposerViewController {
     /// 正文失焦：收浮条并提交重算（删半个字在此刻定局解绑）。
     func textViewDidEndEditing(_ textView: UITextView) {
         guard textView === self.textView else { return }
+        self.textView.fusion.cancel()
         if textView.markedTextRange != nil { textView.unmarkText() }
         hideTagHashBar()
         recomputeHashTokenTags(commit: true)
