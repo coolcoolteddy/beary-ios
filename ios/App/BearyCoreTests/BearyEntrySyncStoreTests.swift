@@ -2987,4 +2987,99 @@ final class BearyCommentSourceTests: XCTestCase {
         })
     }
 }
+
+extension BearyArchiveRowInstallTests {
+    private func respond(_ input: Entry, mine: String?, authorize: () -> Bool = { true },
+                         didInstall: () -> Void = {}) throws -> BearyEntrySyncStore.RowReceipt? {
+        let source = BearyEntrySyncStore.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+            tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        return BearyEntrySyncStore.testResponse(in: root, original: input, source: source, mine: mine,
+            fence: fence, authorized: authorize, didInstall: didInstall)
+    }
+
+    func testResponseReplacesOnlyMineAndCanToggleAgainFromReceipt() throws {
+        var envelope = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: primary)) as? [String: Any])
+        var rows = try XCTUnwrap(envelope["items"] as? [[String: Any]])
+        rows[0]["emotes"] = [
+            ["emote": "other", "count": 4, "mine": false, "unknown": "retain"],
+            ["emote": "first", "count": 1, "mine": true],
+            ["emote": "second", "count": 1, "mine": true]
+        ] as [[String: Any]]
+        envelope["items"] = rows
+        try JSONSerialization.data(withJSONObject: envelope).writeAtomically(to: primary)
+        var original = displayed
+        original.emotes = [EmoteCount(emote: "other", count: 4, mine: false),
+                           EmoteCount(emote: "first", count: 1, mine: true),
+                           EmoteCount(emote: "second", count: 1, mine: true)]
+        let saved = try XCTUnwrap(respond(original, mine: "choice"))
+        XCTAssertEqual(saved.publication, fence.current())
+        XCTAssertEqual(saved.entry.emotes?.compactMap { $0.emote }, ["other", "choice"])
+        XCTAssertEqual(saved.entry.emotes?.last?.mine, true)
+        XCTAssertEqual(saved.entry.faceLockedAt, 92)
+        XCTAssertEqual(saved.entry.archivedAt, 93)
+        XCTAssertEqual(saved.entry.authorId, 77)
+        XCTAssertNil(try respond(original, mine: nil))
+        let removed = try XCTUnwrap(respond(saved.entry, mine: nil))
+        XCTAssertGreaterThan(try XCTUnwrap(removed.entry.updatedAt), try XCTUnwrap(saved.entry.updatedAt))
+        XCTAssertEqual(removed.entry.emotes?.compactMap { $0.emote }, ["other"])
+        let result = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: primary)) as? [String: Any])
+        let items = try XCTUnwrap(result["items"] as? [[String: Any]])
+        let retained = try XCTUnwrap(items[0]["emotes"] as? [[String: Any]])
+        XCTAssertEqual(retained.first?["unknown"] as? String, "retain")
+        XCTAssertEqual(items[0]["is_mine"] as? Bool, false)
+        XCTAssertEqual(items[0]["unknown"] as? [String: Int], ["keep": 9])
+        XCTAssertEqual(items[1]["unknown"] as? String, "untouched")
+    }
+
+    func testResponseRejectsStaleLockOrSameRevisionEditAndNeverSeedsMissingRow() throws {
+        let bytes = try Data(contentsOf: primary)
+        var stale = displayed
+        stale.faceLockedAt = 123
+        XCTAssertNil(try respond(stale, mine: "a"))
+        stale = displayed
+        stale.content = "same time but edited"
+        XCTAssertNil(try respond(stale, mine: "a"))
+        XCTAssertNil(try respond(displayed, mine: ""))
+        XCTAssertEqual(try Data(contentsOf: primary), bytes)
+        let previous = root.appendingPathComponent("previous.bak")
+        try FileManager.default.moveItem(at: primary, to: previous)
+        XCTAssertNil(try respond(displayed, mine: "a"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: primary.path))
+        XCTAssertEqual(try Data(contentsOf: previous), bytes)
+    }
+
+    func testResponseCloseOrOwnerRetirementBetweenAuthorizationAndRename() throws {
+        let bytes = try Data(contentsOf: primary)
+        XCTAssertNil(try respond(displayed, mine: "a", authorize: { false }))
+        for changeOwner in [false, true] {
+            let signal = DispatchSemaphore(value: 0)
+            let publication = self.fence
+            XCTAssertNil(try respond(displayed, mine: "a", authorize: {
+                DispatchQueue.global().async {
+                    publication.retirePreparedRow(ownerChanged: changeOwner)
+                    signal.signal()
+                }
+                XCTAssertEqual(signal.wait(timeout: .now() + 5), .success)
+                return true
+            }))
+        }
+        XCTAssertEqual(try Data(contentsOf: primary), bytes)
+        XCTAssertNotNil(try respond(displayed, mine: "retry"))
+    }
+
+    func testResponseNewerWriteBeforeRenameOrDuringReadbackWins() throws {
+        let winner = Data("[]".utf8)
+        let original = try Data(contentsOf: primary)
+        func replace() {
+            fence.begin()
+            defer { fence.end() }
+            do { try winner.writeAtomically(to: primary) } catch { XCTFail(String(describing: error)) }
+        }
+        XCTAssertNil(try respond(displayed, mine: "a", authorize: { replace(); return true }))
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+        try original.writeAtomically(to: primary)
+        XCTAssertNil(try respond(displayed, mine: "b", didInstall: replace))
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+    }
+}
 #endif

@@ -439,7 +439,8 @@ final class BearyTimelineCell: UITableViewCell {
     /// 标签 chip 点按：容器接线（统一标签路由 presentTagPage）。
     var onTagTapped: ((String) -> Void)?
     /// 小熊回应行点按（+ 或已贴 chip）：容器开回应弹窗。
-    var onResponseTapped: ((Entry) -> Void)?
+    weak var responsePicker: BearyBearResponse.Picker?
+    var onResponseTapped: ((BearyDiaryLock.ResponseIntent) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -820,6 +821,7 @@ final class BearyTimelineCell: UITableViewCell {
         onQuoteEntry = nil
         onMoreEntry = nil
         onTagTapped = nil
+        responsePicker = nil
         onResponseTapped = nil
         pinIconView.layer.removeAnimation(forKey: "pinTwist")
         pinIconView.transform = .identity
@@ -1504,16 +1506,17 @@ final class BearyTimelineCell: UITableViewCell {
 
     @objc private func responseTapped() {
         guard !BearyBatchSelectController.isAnyActive else { return }
-        guard let entry = currentEntry else { return }
-        // 上锁未揭示时先验锁，揭示后才开回应弹窗。
+        guard let entry = currentEntry,
+              footerRenderedOwner == nil || footerRenderedOwner == BearyBookmarkStore.currentOwner(),
+              let intent = responsePicker?.begin(entry) else { return }
         if isLockFoamActive {
             guardLockAccessThen { [weak self] in
-                guard let self = self, let entry = self.currentEntry else { return }
-                self.onResponseTapped?(entry)
+                guard let self, let current = self.currentEntry, intent.matches(current) else { return }
+                self.onResponseTapped?(intent)
             }
             return
         }
-        onResponseTapped?(entry)
+        onResponseTapped?(intent)
     }
 
     /// 日记上锁（2026-12-11）：遮罩显隐＋VoiceOver 隐藏。遮罩盖住标题／正文／

@@ -189,58 +189,37 @@ extension BearyDiaryCardCell {
     }
 
     @objc func emoteChipTapped(_ sender: UIButton) {
-        guard canPostEmoteForCurrentEntry else { return }
+        guard canPostEmoteForCurrentEntry, let entry = currentEntry else { return }
+        let intent = cardMode == .profile ? nil : responsePicker?.begin(entry)
         // 上锁未揭示先验锁，揭示后才开回应弹窗（时间线卡同口径）。
         guardLockAccessThen { [weak self] in
             guard let self = self else { return }
             if self.cardMode == .profile, let key = self.chipKeys.first {
                 self.onEmoteTap?(key)
             } else {
-                self.onEmoteAddRequested?()
+                guard let intent, let current = self.currentEntry, intent.matches(current) else {
+                    self.onEmoteFailed?()
+                    return
+                }
+                self.onEmoteAddRequested?(intent)
             }
         }
     }
 
     @objc func emoteAddTapped() {
-        guard canPostEmoteForCurrentEntry else { return }
+        guard canPostEmoteForCurrentEntry, let entry = currentEntry else { return }
+        let intent = cardMode == .profile ? nil : responsePicker?.begin(entry)
         guardLockAccessThen { [weak self] in
             guard let self = self else { return }
             if self.cardMode == .profile {
                 self.onEmoteAdd?()
             } else {
-                self.onEmoteAddRequested?()
+                guard let intent, let current = self.currentEntry, intent.matches(current) else {
+                    self.onEmoteFailed?()
+                    return
+                }
+                self.onEmoteAddRequested?(intent)
             }
-        }
-    }
-
-    /// 弹窗选定入口（日记本／标签页开 BearyEmotePickerSheet 后回调用）：
-    /// 复用换篇守卫（弹窗期间 cell 已复用到别篇则丢弃）。
-    func handleEmoteSheetPick(entryIdValue: String, key: String) {
-        guard cellEntryId == entryIdValue, !key.isEmpty else { return }
-        chooseEmote(key: key)
-    }
-
-    /// 单贴选定（与详情 chooseEmote 同口径）：点新替换、点已贴的
-    /// 同一个取消；先行渲染＋本地落盘，服务端切换后台串行发，
-    /// 失败回滚到选之前。游客／只留本机篇只落本地（submit 内分流）。
-    func chooseEmote(key: String) {
-        guard !key.isEmpty, canPostEmoteForCurrentEntry,
-              let previous = currentEntry, let entryIdValue = cellEntryId else { return }
-        let updated = BearyBearResponse.applying(key: key, to: previous)
-        currentEntry = updated
-        renderEmotes(animatedLayout: true)
-        BearyBearResponse.persist(entry: updated)
-        // 小熊回应选定/取消 selection（时间线/详情同口径）：本地落地后震一次。
-        BearyHaptics.selection()
-        onEmoteChanged?(entryIdValue, updated.emotes)
-        BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
-            guard let self = self, let rollback = rollback,
-                  self.cellEntryId == entryIdValue, !self.isLockFoamActive else { return }
-            self.currentEntry?.emotes = rollback.emotes
-            self.renderEmotes(animatedLayout: true)
-            BearyBearResponse.persist(entry: rollback)
-            self.onEmoteChanged?(entryIdValue, rollback.emotes)
-            self.onEmoteFailed?()
         }
     }
 }

@@ -26,6 +26,7 @@ import UIKit
 // MARK: - 时间线页
 
 class BearyTimelineViewController: UIViewController {
+    private(set) var responsePicker = BearyBearResponse.Picker()
 
     /// 时间线空态“写一篇”点按（容器接线：打开编辑器；本文件只定义回调，
     /// 不直接 present 编辑器——编辑器的 centered/sheet
@@ -734,6 +735,7 @@ class BearyTimelineViewController: UIViewController {
     func registerFooterCorpus(entries: [Entry], owner: BearyBookmarkProjection.Owner, replacing: Bool = false) {
         guard owner == BearyBookmarkStore.currentOwner() else { return }
         if replacing || footerCorpusIdentity != owner { footerCorpusRows.removeAll() }
+        responsePicker = responsePicker.bound(to: owner)
         footerCorpusIdentity = owner
         footerCorpusRows.formUnion(entries.compactMap(BearyBookmarkStore.CardRowSource.init))
         scheduleCardFooterProjection()
@@ -941,6 +943,7 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
     }
 
 
@@ -1047,6 +1050,7 @@ class BearyTimelineViewController: UIViewController {
 
 
     func pageDidLeave() {
+        responsePicker.leave()
         // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，
         // 正常节日当天已记已飘、不会重复）。
         festivalFallOverlay?.dismiss()

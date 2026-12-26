@@ -138,7 +138,8 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
             guard let self, let source = self.sourceForCard(entry) else { return }
             self.presentTimelineMoreMenu(entry: source)
         }
-        cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
+        cell.responsePicker = responsePicker
+        cell.onResponseTapped = { [weak self] intent in self?.presentTimelineResponsePicker(intent) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
         let viewerBinding = sections[indexPath.section].entries[entryRow].cardCallbackBinding
         cell.onTapImages = { [weak self, weak cell] keys, index, originFrame, thumbnail, originCornerRadius in
@@ -410,62 +411,48 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 时间线小熊回应：开弹窗选一个（单贴，点已贴的取消），
-    /// 先行改模型＋本地落盘，服务端失败回滚。
-    func presentTimelineResponsePicker(entry: Entry) {
-        guard presentedViewController == nil else { return }
-        let sheet = BearyEmotePickerSheetViewController()
-        sheet.selectedKey = BearyBearResponse.currentKey(entry: entry)
-        sheet.onPick = { [weak self] pickedKey in
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                guard let self = self else { return }
-                let updated = BearyBearResponse.applying(key: pickedKey, to: entry)
-                self.applyTimelineResponse(entry: updated)
-                BearyBearResponse.persist(entry: updated)
-                // 小熊回应选定/取消 selection（2026-12-20 Li 批准）：本地落地后震，
-                // 服务端失败回滚不补震，一动作一震。
-                BearyHaptics.selection()
-                BearyBearResponse.submit(previous: entry, updated: updated) { [weak self] rollback in
-                    // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
-                    // 回滚到服务端确认态（见 BearyBearResponse.submit）。
-                    guard let self = self, let rollback = rollback else { return }
-                    self.applyTimelineResponse(entry: rollback)
-                    BearyBearResponse.persist(entry: rollback)
-                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                }
+    private func presentTimelineResponsePicker(_ intent: BearyDiaryLock.ResponseIntent) {
+        responsePicker.present(intent, from: self, matches: { [weak self] in
+            self?.currentSections().contains(where: { section in
+                section.entries.contains(where: { intent.matches($0) })
+            }) == true
+        }, apply: { [weak self] saved in
+            guard let self else { return }
+            if let owner = self.footerCorpusOwner(for: intent.entry) {
+                self.registerFooterCorpus(entries: [saved], owner: owner)
             }
-        }
-        BearySystemSheet.present(sheet, from: self)
+            self.applyTimelineResponse(original: intent.entry, entry: saved)
+        })
     }
 
     /// 把回应结果写回时间线三处模型，只重刷该篇所在行（置顶区与
     /// 日期区可能各有一行，全刷），chip 0.14s 淡入＋0.92→1，
     /// 不再整表 reloadData（审计 1215 动效缺口：回应 chip 整表刷新）。
-    private func applyTimelineResponse(entry: Entry) {
+    private func applyTimelineResponse(original: Entry, entry: Entry) {
         guard let entryId = entry.id else { return }
-        for index in timelineEntries.indices where timelineEntries[index].id == entryId {
-            timelineEntries[index].emotes = entry.emotes
+        // Mutating any backing collection invalidates cachedSections.
+        // Retain the rendered snapshot before its rows acquire the new revision.
+        var sections = currentSections()
+        for index in timelineEntries.indices where timelineEntries[index].id == entryId && BearyEntrySyncStore.sameDisplayedRow(timelineEntries[index], original) {
+            timelineEntries[index] = entry
         }
-        for index in dayEntries.indices where dayEntries[index].id == entryId {
-            dayEntries[index].emotes = entry.emotes
+        for index in dayEntries.indices where dayEntries[index].id == entryId && BearyEntrySyncStore.sameDisplayedRow(dayEntries[index], original) {
+            dayEntries[index] = entry
         }
         for key in dayEntriesCache.keys {
             var list = dayEntriesCache[key] ?? []
             var changed = false
-            for index in list.indices where list[index].id == entryId {
-                list[index].emotes = entry.emotes
+            for index in list.indices where list[index].id == entryId && BearyEntrySyncStore.sameDisplayedRow(list[index], original) {
+                list[index] = entry
                 changed = true
             }
             if changed { dayEntriesCache[key] = list }
         }
-        // 分区快照就地补丁 emotes（标签筛选态的分区来自盘上数据，
-        // 落盘未到时重建会读回旧回应）；行位不因回应变化而变。
-        var sections = currentSections()
         var indexPaths: [IndexPath] = []
         for sectionIndex in sections.indices {
             for row in sections[sectionIndex].entries.indices
-            where sections[sectionIndex].entries[row].id == entryId {
-                sections[sectionIndex].entries[row].emotes = entry.emotes
+            where sections[sectionIndex].entries[row].id == entryId && BearyEntrySyncStore.sameDisplayedRow(sections[sectionIndex].entries[row], original) {
+                sections[sectionIndex].entries[row] = entry
                 indexPaths.append(IndexPath(row: row, section: sectionIndex))
             }
         }
