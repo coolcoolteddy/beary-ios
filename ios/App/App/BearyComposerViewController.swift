@@ -1469,7 +1469,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// @ 人钮：工具栏末位，icon_at，点按插入 @ 弹人物浮条。
     let mentionToolButton = BearyComposerToolButton(type: .system)
     var selectedSong: BearySong?
-    let songMetaButton = BearyHit44Button(type: .system)
+    let songMetaButton = BearyComposerSongSelectionControl(frame: .zero)
+    let metaSectionStack = UIStackView()
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
     let draftPillButton = BearyHit44Button(type: .custom)
