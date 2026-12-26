@@ -121,6 +121,8 @@ extension BearyComposerViewController: NSTextStorageDelegate {
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
+        // 组词、粘贴、占位填入与程序化回填也先撤掉天气，不等高度或保存回调。
+        if textStorage.length > 0 { stopWeatherIntro() }
         indentationEdits.recordCharacters(in: editedRange)
     }
 }
@@ -147,6 +149,7 @@ extension BearyComposerViewController {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        stopWeatherIntro()
         // 审计二轮 08：组词落字后补执行被跳过的主题换色（两处 marked 都空才补；
         // refresh 内已清标记，程序化重建不触发本回调，不会重入）。
         if inlineMoodRefreshPending, textView.markedTextRange == nil, headlineField.markedTextRange == nil,
