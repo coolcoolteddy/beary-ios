@@ -379,8 +379,10 @@ enum BearyBatchOperations {
                                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         guard exit.isCurrent else { return }
         let days = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
-        let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.delete_confirm_format", comment: "") as NSString,
-                             entries.count, days) as String
+        let format = entries.count == 1
+            ? NSLocalizedString("batch.delete_confirm_one_format", comment: "")
+            : NSLocalizedString("batch.delete_confirm_format", comment: "")
+        let message = NSString.localizedStringWithFormat(format as NSString, entries.count, days) as String
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.delete_title", comment: ""),
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""),
