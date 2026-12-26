@@ -1294,6 +1294,10 @@ extension BearyComposerViewController {
         transcriptRowView.onRecordChanged = { [weak self] _ in
             self?.scheduleDraftSave()
         }
+        transcriptRowView.onAudioProofUpdated = { [weak self] in
+            guard let self, self.voiceItem != nil, !self.isPublishOriginMismatch() else { return }
+            self.scheduleDraftSave()
+        }
         transcriptRowView.onRequireLogin = { [weak self] in
             self?.showToast(message: NSLocalizedString("transcript.need_login", comment: ""))
         }
@@ -1383,7 +1387,7 @@ extension BearyComposerViewController {
         voiceRecorder = nil
     }
 
-    /// 停表：弹窗已切 processing（线收平＋转圈），录音器停表
+    /// 停表：弹窗已切 processing（冻结最后手绘曲线＋完成钮转圈），录音器停表
     /// 回调后再切录好了／error（见 handleVoiceRecordFinish）。
     func stopVoiceRecording() {
         voiceRecorder?.stop()
@@ -1559,9 +1563,13 @@ extension BearyComposerViewController {
         let saved = editingEntry.flatMap { entry in
             entry.id.map { BearyVoiceStore.sanitizedId($0) == voiceId } == true ? entry : nil
         }
+        let voiceDocumentGeneration = draftDocumentIdentity.generation
+        let voiceClearTicket = editDocumentClearTicket
         guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: ""), ownerAccountId: accountId,
             durationHint: TimeInterval(duration), savedEntry: saved, mayAccess: { [weak self] in
-                guard let self, !self.isPublishOriginMismatch() else { return false }
+                guard let self, self.draftDocumentIdentity.matches(voiceDocumentGeneration),
+                      self.editDocumentClearTicket == voiceClearTicket, self.editDocumentClearIsCurrent,
+                      !self.isPublishOriginMismatch() else { return false }
                 guard let saved else { return true }
                 return self.editingEntry?.id == saved.id && self.editingEntry?.voiceKey == saved.voiceKey
                     && (!saved.isFaceLocked || BearyDiaryLock.isRevealed(entry: saved))
@@ -1669,7 +1677,7 @@ extension BearyComposerViewController {
         voiceRecorder = nil
         guard let item = createVoiceItem(voiceId: draftVoice.voiceId, duration: draftVoice.duration, fileExtension: draftVoice.fileExtension) else { return }
         setVoiceItem(item)
-        transcriptRowView.seedIfNeeded(transcriptText: draftVoice.transcriptText, inserted: draftVoice.transcriptInserted)
+        transcriptRowView.seedIfNeeded(transcriptText: draftVoice.transcriptText, inserted: draftVoice.transcriptInserted, sourceHash: draftVoice.transcriptSourceHash)
     }
 
     /// 编辑回填录音：原篇在语音库里有文件即建项（voiceId 记 sanitized
@@ -1680,7 +1688,7 @@ extension BearyComposerViewController {
               let duration = BearyVoiceStore.duration(of: url) else { return }
         guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
         setVoiceItem(item)
-        transcriptRowView.seedIfNeeded(transcriptText: entry.transcriptText, inserted: false)
+        transcriptRowView.seedIfNeeded(transcriptText: entry.transcriptText, inserted: false, sourceHash: entry.voiceKey)
     }
 
     /// 编辑态录音落盘（PUT 成功后调）：新录音改名 entryId、移除即删文件；
