@@ -647,9 +647,10 @@ struct BearyProfileAssetsSet: Codable, Equatable {
 
 // MARK: - 本地 store
 
-/// profile-assets 本地状态：记录集按账号分桶存 UserDefaults（游客 -1
-/// 桶，与收藏／日记本地桶同口径）；小资产字节存 Application Support
-/// 持久目录（按哈希寻址，跨账号同字节只存一份，与媒体缓存同口径）。
+/// profile-assets local state: one single local bucket in
+/// UserDefaults (the -1 bucket for every account; legacy
+/// per-account sets merge into it). Small asset bytes live in
+/// Application Support, addressed by hash (one copy per byte set).
 enum BearyProfileAssetsStore {
 
     /// 记录集变更广播名（与收藏腿同款：原始字符串，App 侧观察者按名订阅）。
@@ -662,6 +663,9 @@ enum BearyProfileAssetsStore {
     /// 主线程，锁内调用不死锁。
     private static let mutationLock = NSLock()
 
+    /// Single local bucket (settled 2026-12-22): diaries and comments
+    /// ignore the account, so accountId never selects a different set.
+    /// Owner authorization is enforced by callers, not by bucketing.
     static func key(accountId: Int) -> String {
         "beary.v2.profileAssets.-1"
     }
@@ -891,6 +895,8 @@ enum BearyProfileAssetsStore {
     /// Detail rendering uses the same presentation semantics as card counts.
     /// Keep its existing local recovery read, without weakening the card's
     /// stricter read-only privacy/source proof for off-detail exposure.
+    /// Single local bucket: accountId does not isolate storage (see
+    /// key(accountId:)); callers gate on owner/author before exposing.
     static func displayableComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
         guard !entryId.isEmpty else { return [] }
         return set(accountId: accountId).displayableComments(entryId: entryId)

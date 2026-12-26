@@ -1027,25 +1027,26 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertEqual(assets.comments.first { $0.uuid == "anchored" }?.imageHash, "")
     }
 
-    func testSharedCommentProjectionOwnerAndStaleSnapshot() {
+    func testSharedCommentProjectionSingleBucketAndStaleSnapshot() {
+        // Single local bucket (settled 2026-12-22): comments ignore the
+        // account, exactly like diaries, so an account switch must not
+        // hide them. Owner authorization lives in the detail layer
+        // (isAuthor/currentOwner), not in store bucketing; key(accountId:)
+        // always resolves to the -1 bucket and legacy sets merge into it.
+        purgeProfileKeys()
+        defer { purgeProfileKeys() }
         let id = "synthetic-owner-" + UUID().uuidString
         let a = 987_219
         let b = 987_218
-        defer {
-            for account in [a, b] {
-                let key = BearyProfileAssetsStore.key(accountId: account)
-                UserDefaults.standard.removeObject(forKey: key)
-                UserDefaults.standard.removeObject(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: key))
-            }
-        }
         let record = BearyProfileAssetsStore.addComment(entryId: id, content: "fictional", imageHash: nil, accountId: a)
         XCTAssertNotNil(record)
         XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "  ", imageHash: nil, accountId: a))
         let old = BearyProfileAssetsStore.readOnlyCardCounts(accountId: a, visibleEntryIDs: [id])
         XCTAssertEqual(old?.counts[id], 1)
+        XCTAssertTrue(old?.isCurrent() == true)
         XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: a).count, 1)
-        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: b).isEmpty)
-        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: b, visibleEntryIDs: [id]).isEmpty)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: b).count, 1)
+        XCTAssertEqual(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: b, visibleEntryIDs: [id]), [id: 1])
         guard let uuid = record?.uuid else { return }
         BearyProfileAssetsStore.removeComment(uuid: uuid, entryId: id, accountId: a)
         XCTAssertFalse(old?.isCurrent() == true)
