@@ -569,6 +569,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
         // An owned fullscreen picker temporarily covers this page.
         if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true
             || activeCommentPicker == nil || presentedViewController !== activeCommentPicker {
@@ -815,11 +816,6 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         if dwellStart == nil && !dwellReported {
             dwellStart = Date()
         }
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        responsePicker.presenterWillDisappear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
