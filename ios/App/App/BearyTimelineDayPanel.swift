@@ -879,8 +879,8 @@ extension BearyTimelineViewController {
     /// 两处所指可能不同月；此时 head 带年份写全（“2026 年 11 月 18 日”），
     /// 让正在看的那天自带年月，与日历标题一眼分清；在当前日历视图内时仍
     /// 写短式（“11 月 18 日”），不加噪音。
-    func dayPanelTitleParts(key: String) -> (head: String, suffix: String, failed: Bool) {
-        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return (key, "", false) }
+    func dayPanelDateParts(key: String) -> (head: String, weekday: String) {
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return (key, "") }
         var weekdayText = ""
         var head = key
         if let date = BearyBeijingDay.date(year: year, month: month, day: day) {
@@ -890,6 +890,12 @@ extension BearyTimelineViewController {
                 ? BearyLocalizedDate.formatter(template: "yMMMMd", zhFormat: "yyyy年M月d日", timeZone: beijing).string(from: date)
                 : BearyLocalizedDate.formatter(template: "MMMMd", zhFormat: "M月d日", timeZone: beijing).string(from: date)
         }
+        return (head, weekdayText)
+    }
+
+    func dayPanelTitleParts(key: String, includeWeekday: Bool = true) -> (head: String, suffix: String, failed: Bool) {
+        guard BearyBeijingDay.parseDayKey(key) != nil else { return (key, "", false) }
+        let (head, weekdayText) = dayPanelDateParts(key: key)
         if dayState == .failed {
             return (head, NSLocalizedString("timeline.day_panel.load_failed_suffix", comment: ""), true)
         }
@@ -897,7 +903,7 @@ extension BearyTimelineViewController {
             return (head, "", false)
         }
         var suffix = ""
-        if weekdayText.isEmpty {
+        if !includeWeekday || weekdayText.isEmpty {
             suffix = NSString.localizedStringWithFormat(NSLocalizedString("timeline.day_panel.count_suffix", comment: "") as NSString, dayEntries.count) as String
         } else {
             suffix = String(format: NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: ""), weekdayText, dayEntries.count)

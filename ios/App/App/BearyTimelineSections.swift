@@ -149,6 +149,16 @@ extension BearyTimelineViewController {
         return sections
     }
 
+    func datePosition(section: Int, row: Int, in sections: [DaySection]) -> BearyTimelineCell.DatePosition {
+        if isPinnedSection(section, in: sections) { return .pinned(first: row == 0) }
+        guard row == 0 else { return .timeOnly }
+        if isDayPanelSection(section, in: sections) {
+            let parts = dayPanelDateParts(key: sections[section].dayKey)
+            return .panelFirst(parts.head, parts.weekday)
+        }
+        return .day(sections[section].title)
+    }
+
     /// 审计 r18 第 37 项：按 entry id 取 dayKey——命中缓存即不跑日历换算；
     /// 未命中时现算并记入缓存；无 id 的条目不缓存、每次现算。
     /// 日记时区：按 entry 自身时区换算（entry 时区固定，按 id 缓存安全）。
@@ -346,10 +356,7 @@ extension BearyTimelineViewController {
             guard indexPath.section < sections.count,
                   let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
                   entryRow < sections[indexPath.section].entries.count else { continue }
-            timelineCell.setTimelineRowPosition(
-                isFirstInDay: entryRow == 0,
-                isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
-            )
+            timelineCell.updateDatePosition(datePosition(section: indexPath.section, row: entryRow, in: sections))
         }
         // 追加项二：数据重载后重算悬浮头（滚动事件未必触发时仍跟随）。
         updateStickyHeader()
@@ -495,7 +502,9 @@ extension BearyTimelineViewController {
                     let newEntry = newRows[newRow]
                     // 签名不含暗格／上锁／只留本机，单列比对，免得
                     // 锁态翻转被判无变化、行恒显旧遮罩。
-                    if entrySignature(oldEntry) != entrySignature(newEntry)
+                    if datePosition(section: oldSection, row: oldRow, in: oldSections)
+                        != datePosition(section: newSection, row: newRow, in: newSections)
+                        || entrySignature(oldEntry) != entrySignature(newEntry)
                         || oldEntry.isArchived != newEntry.isArchived
                         || oldEntry.isFaceLocked != newEntry.isFaceLocked
                         || oldEntry.isDeviceOnly != newEntry.isDeviceOnly {
