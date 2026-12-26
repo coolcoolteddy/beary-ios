@@ -11,6 +11,7 @@ extension BearyDiaryCardCell {
     /// 旧 300 字前置门槛已去掉，短文超 6 行也折叠（规范：超 6 行折叠＋展开全文）。
     /// 行高取实测（17pt、正文统一行距段落样式），不硬编码 pitch，避免字体度量偏差。
     func measuredFoldOverflow(contentWidth: CGFloat) -> Bool {
+        guard !isLockFoamActive else { return false }
         let fullText = currentEntry?.content ?? ""
         if fullText.isEmpty || contentWidth <= 0 { return false }
         // 折叠量算与显示同字号（仅表情放大时也用放大字号量，缓存键带字号）。

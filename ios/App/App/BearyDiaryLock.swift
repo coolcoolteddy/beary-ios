@@ -28,11 +28,15 @@ enum BearyDiaryLock {
     /// 日文件直读锁态：无 id／无 createdAt／读不到日文件／该日文件里没这篇时
     /// 返回 nil，调用方回退到传入的 flag（残差见 SUMMARY）。
     static func isLockedInStore(entry: Entry) -> Bool? {
+        storedLockEntry(entry: entry)?.isFaceLocked
+    }
+
+    private static func storedLockEntry(entry: Entry) -> Entry? {
         guard let id = entry.id, !id.isEmpty,
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return nil }
         guard let dayEntries = BearyEntrySyncStore.loadDay(accountId: currentAccountId, dayKey: dayKey) else { return nil }
-        return dayEntries.first(where: { $0.id == id })?.isFaceLocked
+        return dayEntries.first(where: { $0.id == id })
     }
 
     /// 按 id 查本机锁态（引用卡占位用：宿主篇只带 quoteId，没有被引篇的 flag）。
@@ -230,26 +234,35 @@ enum BearyDiaryLock {
     private static func ensureRevealResetObserver() {
         guard !revealResetObserverInstalled else { return }
         revealResetObserverInstalled = true
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didEnterBackgroundNotification,
-            object: nil, queue: .main) { _ in
-            let hadReveal = revealLock.withLock {
-                backgroundGeneration &+= 1
-                let hadReveal = !revealedEntryIds.isEmpty
-                revealedEntryIds.removeAll()
-                return hadReveal
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+                                               object: nil, queue: .main) { _ in
+            let resume = pendingOpen?.resume
+            pendingOpen?.resume = nil
+            resume?()
+        }
+        for name in [UIApplication.didEnterBackgroundNotification, BearyAPI.authEpochDidChange, // local-first: allow Observe local invalidation only.
+                     BearyLocalClearDurableState.didBeginNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+                invalidateReveals()
             }
-            if hadReveal { BearyBroadcast.post(name: revealClearedNotification, object: nil) }
         }
     }
 
-    /// 看内容前验锁：未上锁直接放行；已上锁弹 Face ID，通过调 completion(true)，
-    /// 取消／失败调 completion(false)、不跳页。allowRevealed=true 的看内容入口
-    /// （进详情／灯箱／分享图）在揭示期内免验；编辑／删除／快照传默认 false，
-    /// 揭示了也照样每次验。验通过即记揭示态（泡沫消散由调用方接
-    /// dissolveFoamIfVisible 播）。
+    private static func invalidateReveals() {
+        let hadReveal = revealLock.withLock {
+            backgroundGeneration &+= 1
+            let hadReveal = !revealedEntryIds.isEmpty
+            revealedEntryIds.removeAll()
+            return hadReveal
+        }
+        cancelPendingOpen()
+        if hadReveal { BearyBroadcast.post(name: revealClearedNotification, object: nil) }
+    }
+
+    /// 查看卡片由 openAfterVerification 在消散后提交。其他调用保留原有验锁语义。
     static func requestAccessIfLocked(entry: Entry, allowRevealed: Bool = false,
                                       verifiedLockState: Bool? = nil,
+                                      revealOnSuccess: Bool = true,
                                       completion: @escaping (Bool) -> Void) {
         guard verifiedLockState ?? isLocked(entry: entry) else {
             completion(true)
@@ -261,11 +274,17 @@ enum BearyDiaryLock {
         }
         // Coalesce only the very same owner/session/entry and background
         // generation. A stale authorization must not reveal another account.
-        guard let key = revealKey(entry: entry) else { completion(false); return }
+        guard let key = revealKey(entry: entry),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              !revealOnSuccess || pendingOpen?.key != key,
+              revealOnSuccess || accessInFlight[key] == nil else { completion(false); return }
         ensureRevealResetObserver()
         let queued = revealLock.withLock { () -> Bool in
             if accessInFlight[key] != nil {
-                accessInFlight[key]?.append(completion)
+                accessInFlight[key]?.append { granted in
+                    let valid = granted && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                    completion(valid)
+                }
                 return true
             }
             accessInFlight[key] = []
@@ -275,61 +294,177 @@ enum BearyDiaryLock {
         BearyAppLockSettings.evaluateOutcome(
             reason: NSLocalizedString("diary.lock.view_reason", comment: "")) { outcome in
             let granted = outcome == .granted && revealKey(entry: entry) == key
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
             // 真失败轻提示、主动取消静默（批3 6B，与暗格同口径）。
             if outcome == .failed {
                 BearyAppLockSettings.showVerificationFailedToast()
             }
-            if granted { markRevealed(key: key) }
+            if granted && revealOnSuccess { markRevealed(key: key) }
             let pending = revealLock.withLock { accessInFlight.removeValue(forKey: key) ?? [] }
             completion(granted)
             pending.forEach { $0(granted && revealKey(entry: entry) == key) }
         }
     }
 
+    // 认证、回到活跃态、消散共用一次用户意图。期间仍按锁态渲染。
+    private final class OpenRequest {
+        let key: RevealKey
+        weak var source: BearyDiaryLockBlurView?
+        var resume: (() -> Void)?
+
+        init(key: RevealKey, source: BearyDiaryLockBlurView?) {
+            self.key = key
+            self.source = source
+        }
+    }
+    private static var pendingOpen: OpenRequest?
+
+    static func cancelPendingOpen(from source: BearyDiaryLockBlurView? = nil) {
+        guard let request = pendingOpen, source == nil || request.source === source else { return }
+        pendingOpen = nil
+        request.resume = nil
+        request.source?.abortReveal()
+    }
+
+    // Only the synchronous row tap supplies a preferred occurrence. A later
+    // deep link must not inherit an earlier tap on a pinned copy.
+    private static weak var tappedFoam: BearyDiaryLockBlurView?
+    static func withTappedFoam(_ view: BearyDiaryLockBlurView?, perform: () -> Void) {
+        let previous = tappedFoam
+        tappedFoam = view
+        defer { tappedFoam = previous }
+        perform()
+    }
+
+    static func openAfterVerification(entry: Entry, sourceView: BearyDiaryLockBlurView? = nil,
+                                      action: @escaping () -> Void) {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        let stored = storedLockEntry(entry: entry)
+        guard stored?.isArchived != true, BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+        guard stored?.isFaceLocked ?? entry.isFaceLocked else { action(); return }
+        // Server results can omit local flags. A stale locked card, however,
+        // cannot authorize a newer lock revision.
+        if let stored, entry.isFaceLocked, stored.faceLockedAt != entry.faceLockedAt { return }
+        let entry = stored ?? entry
+        let hadLocalCopy = stored != nil
+        if isRevealed(entry: entry) { action(); return }
+        guard pendingOpen == nil, let key = revealKey(entry: entry),
+              let chrome = SceneDelegate.chrome else { return }
+        let page = chrome.currentPage
+        let presenter = chrome.topmostViewController()
+        let detail = chrome.splitDetailVC.map { ObjectIdentifier($0) }
+        let composer = chrome.splitComposerVC.map { ObjectIdentifier($0) }
+        let candidates = visibleFoams(for: entry)
+        let visible = sourceView ?? tappedFoam ?? candidates.first
+        if let visible, !candidates.contains(where: { $0 === visible }) { return }
+        let needsSource = visible != nil
+        let binding = visible?.bindingGeneration
+        let request = OpenRequest(key: key, source: visible)
+        pendingOpen = request
+        let valid = { [weak chrome, weak presenter] in
+            guard pendingOpen === request, let chrome, SceneDelegate.chrome === chrome,
+                  chrome.currentPage == page,
+                  chrome.splitDetailVC.map({ ObjectIdentifier($0) }) == detail,
+                  chrome.splitComposerVC.map({ ObjectIdentifier($0) }) == composer,
+                  let presenter, presenter === chrome.topmostViewController(),
+                  !presenter.isBeingDismissed, !presenter.isMovingFromParent,
+                  presenter.viewIfLoaded?.window != nil,
+                  BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  revealKey(entry: entry) == key else { return false }
+            let view = request.source
+            return !needsSource || (view?.bindingGeneration == binding && view?.matches(entry) == true
+                && view?.visibleRow != nil)
+        }
+        requestAccessIfLocked(entry: entry, verifiedLockState: true, revealOnSuccess: false) { [weak visible] granted in
+            guard pendingOpen === request else { return }
+            guard granted else { pendingOpen = nil; return }
+            func whenActive(_ body: @escaping () -> Void) {
+                guard pendingOpen === request else { return }
+                if UIApplication.shared.applicationState == .active {
+                    body()
+                } else {
+                    request.resume = body
+                }
+            }
+            whenActive { [weak visible] in
+                guard valid() else {
+                    pendingOpen = nil
+                    return
+                }
+                if let visible {
+                    visible.playDissolve { [weak visible] finished in
+                        guard pendingOpen === request else { return }
+                        guard finished else { pendingOpen = nil; return }
+                        whenActive { [weak visible] in commit(visible) }
+                    }
+                } else {
+                    commit(nil)
+                }
+            }
+            func commit(_ view: BearyDiaryLockBlurView?) {
+                guard pendingOpen === request else { return }
+                defer { if pendingOpen === request { pendingOpen = nil } }
+                guard valid() else { return }
+                let latest = storedLockEntry(entry: entry)
+                if hadLocalCopy || latest != nil {
+                    guard let latest, latest.isFaceLocked, latest.faceLockedAt == key.lockRevision,
+                          !latest.isArchived else { return }
+                }
+                guard valid() else { return }
+                let foams = visibleFoams(for: entry)
+                guard foams.allSatisfy({ $0.visibleRow?.table.hasUncommittedUpdates == false }) else { return }
+                markRevealed(key: key)
+                commitReveal(foams, anchoredAt: view)
+                guard pendingOpen === request, isRevealed(entry: entry),
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+                action()
+            }
+        }
+    }
+
     // MARK: - 泡沫消散注册表
 
-    /// 在屏圆点遮罩弱注册表（entryId → 遮罩）：验锁通过后按 id 找到可见
-    /// 那张卡播逐行消散；同篇多卡同屏（时间线＋个人页）取在 window 里的
-    /// 一张播，其余靠揭示态在下次 configure 时直接露。复用／离屏即注销，
-    /// 防串篇。
-    private static var foamViewsByEntryId: [String: WeakFoamBox] = [:]
-
-    private final class WeakFoamBox {
-        weak var view: BearyDiaryLockBlurView?
-        init(_ view: BearyDiaryLockBlurView) { self.view = view }
-    }
+    private static let foamViews = NSHashTable<BearyDiaryLockBlurView>.weakObjects()
 
     static func registerFoamView(_ view: BearyDiaryLockBlurView, entryId: String?) {
         guard let entryId, !entryId.isEmpty else { return }
-        foamViewsByEntryId[entryId] = WeakFoamBox(view)
+        foamViews.add(view)
     }
 
     static func unregisterFoamView(_ view: BearyDiaryLockBlurView, entryId: String?) {
-        guard let entryId, foamViewsByEntryId[entryId]?.view === view else { return }
-        foamViewsByEntryId.removeValue(forKey: entryId)
+        foamViews.remove(view)
     }
 
-    /// 验锁通过后播圆点逐行消散，播完调 completion（调用方再进详情／
-    /// 灯箱）；找不到在屏遮罩（深链／搜索直达）或减动效时立即 completion，
-    /// 不拖慢导航。
-    static func dissolveFoamIfVisible(entry: Entry, completion: @escaping () -> Void) {
-        guard let id = entry.id, let view = foamViewsByEntryId[id]?.view,
-              view.window != nil, !view.isHidden else {
-            completion()
-            return
+    private static func visibleFoams(for entry: Entry) -> [BearyDiaryLockBlurView] {
+        foamViews.allObjects.filter { $0.matches(entry) && $0.visibleRow != nil }
+    }
+
+    private static func commitReveal(_ foams: [BearyDiaryLockBlurView], anchoredAt source: BearyDiaryLockBlurView?) {
+        let anchor = source?.visibleRow
+        let rows = foams.compactMap { $0.visibleRow }
+        foams.forEach { $0.finishReveal() }
+        for (table, group) in Dictionary(grouping: rows, by: { $0.table }) {
+            BearyLockRowUpdate.reconfigure(table, paths: group.map { $0.path },
+                preferred: table === anchor?.table ? anchor?.path : nil)
         }
-        view.playDissolve(completion: completion)
     }
 
     /// 改锁态前验锁：上锁与取消上锁都要验（应用锁开关同款：防别人在已解锁
     /// 的手机上改状态），通过调 completion(true)，取消／失败调 completion(false)。
     static func requestAccessToChange(entry: Entry, completion: @escaping (Bool) -> Void) {
+        guard let key = revealKey(entry: entry),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { completion(false); return }
+        ensureRevealResetObserver()
+        let initial = storedLockEntry(entry: entry)
         BearyAppLockSettings.evaluateOutcome(
             reason: NSLocalizedString("diary.lock.change_reason", comment: "")) { outcome in
             if outcome == .failed {
                 BearyAppLockSettings.showVerificationFailedToast()
             }
-            completion(outcome == .granted)
+            let latest = storedLockEntry(entry: entry)
+            completion(outcome == .granted && revealKey(entry: entry) == key
+                && BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && latest?.isFaceLocked == initial?.isFaceLocked && latest?.faceLockedAt == initial?.faceLockedAt)
         }
     }
 
@@ -360,6 +495,7 @@ enum BearyDiaryLock {
         revealLock.withLock {
             revealedEntryIds = Set(revealedEntryIds.filter { $0.entryId != id || $0.accountId != accountId })
         }
+        if pendingOpen?.key.entryId == id { cancelPendingOpen() }
         // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在
         // 主屏／锁屏等下次回前台才撤。同步踢一轮让锁态尽快传播。
         BearyWidgetSnapshotWriter.refresh()
@@ -406,6 +542,29 @@ enum BearyDiaryLock {
             return copy
         }
     }
+    // Retry only the signed URLs. Replacing the entire card with a remote
+    // response can discard local privacy fields and start another layout.
+    static func refreshVideoURLs(for entry: Entry, completion: @escaping (Entry) -> Void) {
+        guard let key = revealKey(entry: entry), !isLockedUnrevealed(entry: entry),
+              BearySyncRouter.allowsBearyServerSync(accountId: key.accountId),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
+        ensureRevealResetObserver()
+        BearyAPI.shared.fetchEntry(id: key.entryId) { result in
+            DispatchQueue.main.async {
+                guard case .success(let fetched) = result, fetched.id == entry.id,
+                      fetched.videoKey == entry.videoKey, !fetched.isArchived,
+                      !fetched.isFaceLocked || fetched.faceLockedAt == entry.faceLockedAt,
+                      let url = fetched.videoUrl, !url.isEmpty,
+                      revealKey(entry: entry) == key, !isLockedUnrevealed(entry: entry),
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+                var refreshed = entry
+                refreshed.videoUrl = url
+                refreshed.videoPosterUrl = fetched.videoPosterUrl
+                completion(refreshed)
+            }
+        }
+    }
+
     // MARK: - 泡泡遮罩规格（2026-12-17 Li 定：泡泡很密档、长度按内容分档）
 
     /// 上锁未揭示判定（卡片各入口共用，免各写一份）。
@@ -413,6 +572,15 @@ enum BearyDiaryLock {
         entry.isFaceLocked && !isRevealed(entry: entry)
     }
 
+    // Model only the masked rows. Never lay out the actual attributed text
+    // or consult original image dimensions for a locked height estimate.
+    static func maskedHeight(for entry: Entry) -> CGFloat {
+        let font = BearyDynamicType.diaryBodyFont()
+        let lines = bubbleBodyFractions(content: entry.content, seed: 1).count
+        let title: CGFloat = (entry.title ?? "").trimmed.isEmpty ? 0 : BearyDynamicType.cardTitleFont().lineHeight + 12
+        let strip: CGFloat = (entry.images ?? []).isEmpty ? 0 : 228
+        return ceil(96 + title + CGFloat(lines) * (font.lineHeight + BearyDynamicType.bodyLineSpacing(for: font)) + strip)
+    }
     /// 稳定种子：同篇恒同泡泡排布（FNV，不用每进程随机的 hashValue）。
     static func bubbleSeed(entryId: String?, salt: UInt64) -> UInt64 {
         var hash: UInt64 = 1469598103934665603 ^ salt
@@ -475,7 +643,7 @@ enum BearyDiaryLock {
 /// 原图不进视图、地址天气标签不赋文本），遮住靠不渲染、不靠密度。
 /// 文字满行约 38 点，大小错落、透明度分层、词间留空、
 /// 基线微抖；行长按内容字数分档（见 bubbleFraction），地址单独
-/// 短档只给短截；图片只显示本地强模糊派生图，本机无图时保留彩点。
+/// Short text uses short rows. Media stays masked without decoding the original.
 /// 2026-12-17 三方打磨：大小三角分布、透明度大小负相关、词簇预排
 /// 等比落点、基线平滑起伏、图片区更疏更淡、呼吸去缩放。
 /// 泡泡离屏画成 3 张静态图错相位微呼吸，只动 transform／opacity；
@@ -501,7 +669,6 @@ final class BearyDiaryLockBlurView: UIView {
         var seed: UInt64 = 1
         /// 区域圆角（图片区传图片圆角，泡泡裁在圆角内不溢出）。
         var cornerRadius: CGFloat = 0
-        var photoKey: String?
     }
 
     /// 单个遮罩区域：无底条无模糊，只有泡泡静态图层落页面底色；
@@ -524,33 +691,6 @@ final class BearyDiaryLockBlurView: UIView {
         private var dark: Bool?
         private var drifting = false
         private var driftPhase: TimeInterval = 0
-        private var photoKey: String?
-        private var photoGeneration = 0
-        private let preview = CALayer()
-
-        func setPhotoKey(_ key: String?) {
-            guard key != photoKey else { return }
-            photoKey = key
-            photoGeneration &+= 1
-            let generation = photoGeneration
-            preview.removeFromSuperlayer()
-            preview.contents = nil
-            for layer in dotLayers { layer.isHidden = false }
-            highlightContainer.isHidden = false
-            guard let key else { return }
-            BearyImageLoader.shared.lockedPreview(for: key) { [weak self] image in
-                guard let self, self.photoGeneration == generation else { return }
-                self.stopDrift()
-                for layer in self.dotLayers { layer.isHidden = true }
-                self.highlightContainer.isHidden = true
-                self.preview.contents = image
-                self.preview.contentsGravity = .resizeAspectFill
-                self.preview.opacity = self.dark == true ? 0.52 : 0.58
-                self.preview.frame = self.bounds
-                self.layer.addSublayer(self.preview)
-            }
-        }
-
         override init(frame: CGRect) {
             super.init(frame: frame)
             isUserInteractionEnabled = false
@@ -589,7 +729,6 @@ final class BearyDiaryLockBlurView: UIView {
         /// transform／opacity，静态图不重绘。停时摘动画回终值，
         /// 圆点原地静止不消失。
         func startDrift(phase: TimeInterval) {
-            guard preview.contents == nil else { return }
             driftPhase = phase
             guard !drifting else { return }
             drifting = true
@@ -674,7 +813,6 @@ final class BearyDiaryLockBlurView: UIView {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            preview.frame = bounds
             for layer in dotLayers + highlightLayers { layer.frame = bounds }
             highlightContainer.frame = bounds
             renderDotsIfNeeded()
@@ -685,7 +823,6 @@ final class BearyDiaryLockBlurView: UIView {
         }
 
         func applyAppearance(dark: Bool) {
-            preview.opacity = dark ? 0.52 : 0.58
             if self.dark != dark {
                 self.dark = dark
                 renderedKey = nil
@@ -751,6 +888,10 @@ final class BearyDiaryLockBlurView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil {
+            bindingGeneration &+= 1
+            BearyDiaryLock.cancelPendingOpen(from: self)
+        }
         // 离屏 cell 被移出层级 window 变 nil，微动随之停；
         // 滚回屏上 window 恢复再起。只在可见卡上跑。
         refreshDrift()
@@ -993,7 +1134,6 @@ final class BearyDiaryLockBlurView: UIView {
         }
         for (index, region) in regionViews.enumerated() {
             if index < cleaned.count {
-                region.setPhotoKey(cleaned[index].photoKey)
                 region.kind = cleaned[index].kind
                 region.fractions = cleaned[index].fractions
                 region.titleFirstRow = cleaned[index].titleFirstRow
@@ -1003,7 +1143,6 @@ final class BearyDiaryLockBlurView: UIView {
                 region.isHidden = false
                 region.setNeedsLayout()
             } else {
-                region.setPhotoKey(nil)
                 region.isHidden = true
             }
         }
@@ -1030,28 +1169,69 @@ final class BearyDiaryLockBlurView: UIView {
     /// 防把新篇的遮罩误藏或误推导航。
     private var blurGeneration = 0
     private var dissolving = false
-    /// 消散完成回调队列：复用／反向切换打断消散时也要逐个调到，
-    /// 否则调用方（进详情／开灯箱）悬挂不跳转（Muse 核对指出）。
-    private var dissolveCompletions: [() -> Void] = []
+    /// 仅自然结束返回 true。换篇和复用只撤销本轮意图。
+    private var dissolveCompletion: ((Bool) -> Void)?
+    private(set) var bindingGeneration = 0
+    private var revision: Int?
 
-    private func flushDissolveCompletions() {
-        let pending = dissolveCompletions
-        dissolveCompletions = []
-        pending.forEach { $0() }
+    private func cancelDissolve() {
+        let callback = dissolveCompletion
+        dissolveCompletion = nil
+        dissolving = false
+        clearDissolveMask()
+        callback?(false)
     }
 
-    /// 同步锁态。加遮罩淡入、去遮罩（取消上锁）淡出，BearyMotion.normal；
-    /// 上锁／解锁都刚验过 Face ID、内容本就可见，渐糊不泄漏新信息；
-    /// 减动效、未上屏、首配与换篇直接定终值。验锁揭示的逐行消散走
-    /// playDissolve，不走这里（揭示后 configure 以 locked=false 同步终值）。
-    func setLocked(_ locked: Bool, entryId: String?) {
+    func matches(_ entry: Entry) -> Bool {
+        lockedState == true && lockedEntryId == entry.id && revision == entry.faceLockedAt
+    }
+
+    var visibleRow: (table: UITableView, path: IndexPath)? {
+        guard window != nil else { return nil }
+        var ancestor: UIView? = self
+        var cell: UITableViewCell?
+        var row: (UITableView, IndexPath)?
+        while let view = ancestor {
+            guard !view.isHidden, view.alpha > 0.01 else { return nil }
+            if let current = view as? UITableViewCell, cell == nil { cell = current }
+            if let table = view as? UITableView, let cell, row == nil {
+                guard let path = table.indexPath(for: cell),
+                      table.indexPathsForVisibleRows?.contains(path) == true else { return nil }
+                row = (table, path)
+            }
+            ancestor = view.superview
+        }
+        return row
+    }
+
+    func abortReveal() {
+        guard dissolving else { return }
+        blurGeneration &+= 1
+        cancelDissolve()
+        applyFinalLocked(true)
+    }
+
+    func finishReveal() {
+        BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
+        blurGeneration &+= 1
+        blurAnimator?.stopAnimation(true)
+        blurAnimator = nil
+        regions = []
+        lockedState = false
+        applyFinalLocked(false)
+    }
+
+    func setLocked(_ locked: Bool, entryId: String?, revision: Int?) {
         let sameEntry = lockedEntryId != nil && lockedEntryId == entryId
+        if sameEntry, lockedState == locked, self.revision == revision { return }
+        if !sameEntry || self.revision != revision || lockedState != locked {
+            bindingGeneration &+= 1
+            BearyDiaryLock.cancelPendingOpen(from: self)
+        }
+        self.revision = revision
         let changed = lockedState != nil && lockedState != locked
         if !sameEntry || !locked {
             regions = []
-            for region in regionViews { region.setPhotoKey(nil) }
-        }
-        if !sameEntry {
             BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         }
         lockedState = locked
@@ -1063,9 +1243,7 @@ final class BearyDiaryLockBlurView: UIView {
         let generation = blurGeneration
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil
-        dissolving = false
-        clearDissolveMask()
-        flushDissolveCompletions()
+        cancelDissolve()
         guard changed, sameEntry, window != nil,
               !UIAccessibility.isReduceMotionEnabled else {
             applyFinalLocked(locked)
@@ -1087,22 +1265,15 @@ final class BearyDiaryLockBlurView: UIView {
         refreshDrift()
     }
 
-    /// 验锁通过后逐行消散：每区域 mask 分带（约 24pt 一带），自上而下
-    /// 依次淡掉，整卡约 0.75 秒扫完；播完遮罩藏起、调 completion。
-    /// 减动效／无区域／已在消散时直接 completion，不拖慢导航。
-    /// 消散只露这一张卡，锁态本身不变；揭示态由 BearyDiaryLock 记账，
-    /// 退后台清账后下次 configure 重新糊上。
-    func playDissolve(completion: @escaping () -> Void) {
+    /// 保持占位直到提交。复用／换篇取消时不能执行成功动作。
+    func playDissolve(completion: @escaping (Bool) -> Void) {
         let visibleRegions = regionViews.filter { !$0.isHidden }
-        guard !visibleRegions.isEmpty, window != nil,
-              !UIAccessibility.isReduceMotionEnabled else {
-            applyFinalLocked(false)
-            completion()
+        guard !dissolving else { completion(false); return }
+        guard !visibleRegions.isEmpty, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+            completion(true)
             return
         }
-        // 已在消散：completion 入队等同一轮播完，不重复起动画、不双跳转。
-        dissolveCompletions.append(completion)
-        guard !dissolving else { return }
+        dissolveCompletion = completion
         dissolving = true
         // 微动不提前停：冻结会让圆点定格，消散照常分带淡掉，
         // 播完 applyFinalLocked 藏起时一并停。
@@ -1149,11 +1320,13 @@ final class BearyDiaryLockBlurView: UIView {
         }
         CATransaction.commit()
         DispatchQueue.main.asyncAfter(deadline: .now() + maxEnd) { [weak self] in
-            guard let self, self.blurGeneration == generation else { return }
+            guard let self else { completion(false); return }
+            guard self.blurGeneration == generation else { return }
             self.dissolving = false
             self.clearDissolveMask()
-            self.applyFinalLocked(false)
-            self.flushDissolveCompletions()
+            let callback = self.dissolveCompletion
+            self.dissolveCompletion = nil
+            callback?(true)
         }
     }
 
@@ -1166,16 +1339,16 @@ final class BearyDiaryLockBlurView: UIView {
     /// 复用复位：停动画、清 mask 与锁态记忆、注销注册表、遮罩藏起，
     /// 下一篇首配直接定终值、不串动画不串篇。
     func resetForReuse() {
+        BearyDiaryLock.cancelPendingOpen(from: self)
+        bindingGeneration &+= 1
+        revision = nil
         for region in regionViews {
-            region.setPhotoKey(nil)
             region.stopDrift()
         }
         blurGeneration += 1
         blurAnimator?.stopAnimation(true)
         blurAnimator = nil
-        dissolving = false
-        clearDissolveMask()
-        flushDissolveCompletions()
+        cancelDissolve()
         BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         lockedState = nil
         lockedEntryId = nil
@@ -1192,5 +1365,56 @@ final class BearyDiaryLockBlurView: UIView {
             isHidden = !locked
         }
         refreshDrift()
+    }
+}
+
+// The row can grow from a masked strip to a grid. Preserve its position in
+// the viewport, not UIKit's estimated absolute offset. Never fight a gesture.
+enum BearyLockRowUpdate {
+    private(set) static var isReconfiguring = false
+
+    static func reconfigure(_ table: UITableView, paths: [IndexPath], preferred: IndexPath? = nil) {
+        guard !paths.isEmpty, paths.allSatisfy({
+            $0.section < table.numberOfSections && $0.row < table.numberOfRows(inSection: $0.section)
+        }) else { return }
+        let visible = Set(table.indexPathsForVisibleRows ?? [])
+        let changed = paths.filter { visible.contains($0) }
+        let path = preferred.flatMap { changed.contains($0) ? $0 : nil } ?? changed.min() ?? visible.min()
+        preservingPosition(table, at: path) {
+            table.reconfigureRows(at: paths)
+        }
+    }
+
+    // An asynchronously resolved quote can resize the revealed row a second time.
+    static func remeasure(_ table: UITableView, cell: UITableViewCell) {
+        guard !isReconfiguring, !table.hasUncommittedUpdates,
+              let path = table.indexPath(for: cell) else { return }
+        preservingPosition(table, at: path) {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+    }
+
+    private static func preservingPosition(_ table: UITableView, at path: IndexPath?, changes: () -> Void) {
+        let cell = path.flatMap { table.cellForRow(at: $0) }
+        let offset = cell.map { $0.frame.minY - table.contentOffset.y }
+        UIView.performWithoutAnimation {
+            let previous = isReconfiguring
+            isReconfiguring = true
+            defer { isReconfiguring = previous }
+            changes()
+            table.layoutIfNeeded()
+            guard let path, let offset, path.section < table.numberOfSections,
+                  path.row < table.numberOfRows(inSection: path.section),
+                  !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
+            // These synchronous changes preserve row order. A growing pinned
+            // copy can push the tapped occurrence outside the reusable cells.
+            let rowTop = table.rectForRow(at: path).minY
+            let target = BearyScrollAnchor.clampedOffsetY(in: table, rowTop: rowTop,
+                viewportOffset: offset, contentInset: table.adjustedContentInset)
+            if abs(target - table.contentOffset.y) > 0.5 {
+                table.setContentOffset(CGPoint(x: table.contentOffset.x, y: target), animated: false)
+            }
+        }
     }
 }

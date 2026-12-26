@@ -196,7 +196,7 @@ extension BearyDiaryCardCell {
                   imageIndex < imageSlotWidthConstraints.count else { continue }
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
-            let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
+            let strip = locked ? BearyImageStrip.height : bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
             // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
@@ -206,7 +206,7 @@ extension BearyDiaryCardCell {
             // 真要下载的旧图在低数据模式／离线才走缩略图，
             // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
-            // 锁态槽位留空撑高，仅由遮罩绘制脱敏预览。
+            // Locked slots use only placeholder geometry.
             if locked {
                 slot.bearySetImage(url: nil)
                 slot.image = nil
@@ -271,14 +271,14 @@ extension BearyDiaryCardCell {
     /// 视频日记区：与时间线／详情共用 bearyRenderVideo 同一口径。
     func renderVideo(entry: Entry) {
         bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
-            BearyAPI.shared.fetchEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentEntry?.id == entryId,
-                          case .success(let fetched) = result else { return }
-                    self.currentEntry = fetched
-                    self.renderVideo(entry: fetched)
-                    self.videoPlayerView.playNow()
-                }
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            let binding = self.lockBlurView.bindingGeneration
+            BearyDiaryLock.refreshVideoURLs(for: entry) { [weak self] refreshed in
+                guard let self, self.window != nil, self.lockBlurView.bindingGeneration == binding,
+                      self.currentEntry?.id == entryId, self.currentEntry?.videoKey == refreshed.videoKey,
+                      self.currentEntry?.faceLockedAt == refreshed.faceLockedAt, !self.isLockFoamActive else { return }
+                self.renderVideo(entry: refreshed)
+                self.videoPlayerView.playNow()
             }
         }
     }

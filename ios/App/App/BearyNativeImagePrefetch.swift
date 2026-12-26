@@ -202,7 +202,7 @@ final class BearyImagePrefetcher {
         guard start < entries.count else { return }
         for entry in entries[start..<min(entries.count, start + budget.maxEntries)] {
             if items.count >= budget.maxURLs { break }
-            if entry.placeholder == true { continue }
+            guard !entry.isFaceLocked, entry.placeholder != true else { continue }
             let mine = entry.isMine == true || entry.authorId == SessionManager.localAccountId || (viewerId != nil && entry.authorId == viewerId)
             if entry.isPublic != true && !mine { continue }
             guard let keys = entry.images else { continue }

@@ -305,7 +305,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
     /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
-    private let lockBlurView = BearyDiaryLockBlurView()
+    let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
 
@@ -362,7 +362,6 @@ final class BearyTimelineCell: UITableViewCell {
     private var thumbHeightConstraints: [NSLayoutConstraint] = []
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
-    private var lockedPhotoKeys: [String] = []
     /// 缩略图实况覆盖层（与 thumbImageViews 同下标；无实况的槽为 nil）。
     /// 时间线此前没挂覆盖层，长按实况图只会进多选（2026-12-15 Li 定：
     /// 实况图上长按播实况，图片外长按才进多选）。
@@ -814,7 +813,6 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     private func clearPhotoStrip() {
-        lockedPhotoKeys = []
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
@@ -938,8 +936,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         // 复用守卫以 currentEntry 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, self.currentEntry?.id == entryId else { return }
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            guard self.lockBlurView.bindingGeneration == binding else { return }
             guard let resolved = resolved else {
                 BearyBottomRow.retainLocationPlaceholder(locationLabel: self.timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() })
                 return
@@ -1059,7 +1059,8 @@ final class BearyTimelineCell: UITableViewCell {
         footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图不渲染。原地重配也要撤掉上一轮的照片。
         let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
-        if locked || !lockedPhotoKeys.isEmpty {
+        lockBlurView.setLocked(locked, entryId: entry.id, revision: entry.faceLockedAt)
+        if locked || !thumbImageViews.isEmpty || !inlineGridView.isHidden {
             clearPhotoStrip()
             inlineGridView.configure(imageKeys: [])
         }
@@ -1166,7 +1167,8 @@ final class BearyTimelineCell: UITableViewCell {
         // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let body = entry.content ?? ""
-        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
+        let bodyFont = locked ? BearyDynamicType.diaryBodyFont()
+            : BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
@@ -1209,18 +1211,7 @@ final class BearyTimelineCell: UITableViewCell {
         renderTimelineQuote(entry: entry, locked: locked)
         // 视频日记区：共用渲染（上锁整区藏、多选态点按只点选不播放，
         // 与图片条 didTapThumb 同口径）；显隐定其后间距，隐藏归零。
-        let showsPinnedDate = !pinDateLabel.isHidden
-        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
-            BearyAPI.shared.fetchEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentEntry?.id == entryId,
-                          case .success(let fetched) = result else { return }
-                    self.currentEntry = fetched
-                    self.configure(entry: fetched, showsPinnedDate: showsPinnedDate)
-                    self.videoPlayerView.playNow()
-                }
-            }
-        }
+        renderVideo(entry: entry)
         if !videoPlayerView.isHidden {
             videoPlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
         }
@@ -1234,7 +1225,6 @@ final class BearyTimelineCell: UITableViewCell {
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = Array((entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }.prefix(9))
-        lockedPhotoKeys = locked ? imageKeys : []
         resetImageStripPinch()
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
@@ -1289,7 +1279,7 @@ final class BearyTimelineCell: UITableViewCell {
             thumbsStack.addArrangedSubview(imageView)
             // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216；
             // 轮播档槽宽＝条宽（未落位先按条宽估，layoutSubviews 里同步）。
-            let strip = bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
+            let strip = locked ? BearyImageStrip.height : bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
             let pageWidth = thumbsScrollView.bounds.width
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
@@ -1525,6 +1515,20 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBearResponse.popIn(chip)
     }
 
+    private func renderVideo(entry: Entry) {
+        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            let binding = self.lockBlurView.bindingGeneration
+            BearyDiaryLock.refreshVideoURLs(for: entry) { [weak self] refreshed in
+                guard let self, self.window != nil, self.lockBlurView.bindingGeneration == binding,
+                      self.currentEntry?.id == entryId, self.currentEntry?.videoKey == refreshed.videoKey,
+                      self.currentEntry?.faceLockedAt == refreshed.faceLockedAt, !self.isLockFoamActive else { return }
+                self.renderVideo(entry: refreshed)
+                self.videoPlayerView.playNow()
+            }
+        }
+    }
+
     @objc private func responseTapped() {
         guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry else { return }
@@ -1559,7 +1563,11 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func applyLockAppearance(entry: Entry) {
         let locked = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
-        lockBlurView.setLocked(locked, entryId: entry.id)
+        let visible = window != nil && !locked
+        bodyGIFOverlay.setVisible(visible)
+        titleGIFOverlay.setVisible(visible)
+        bodyMoodOverlay.setVisible(visible)
+        titleMoodOverlay.setVisible(visible)
         if locked {
             cardView.bringSubviewToFront(lockBlurView)
             setNeedsLayout()
@@ -1652,9 +1660,8 @@ final class BearyTimelineCell: UITableViewCell {
                 guard let thumbFrame = frameInFoam(thumb) else { continue }
                 let visible = thumbFrame.intersection(stripFrame)
                 guard visible.width > 1, visible.height > 1 else { continue }
-                let key = lockedPhotoKeys.indices.contains(thumb.tag) ? lockedPhotoKeys[thumb.tag] : nil
                 rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
-                                   cornerRadius: thumb.layer.cornerRadius, photoKey: key))
+                                   cornerRadius: thumb.layer.cornerRadius))
             }
         }
         // 地址／标签小片：短档一截，绝不一整排。
@@ -1676,18 +1683,12 @@ final class BearyTimelineCell: UITableViewCell {
     /// 未上锁或已揭示直接执行。复用换篇后旧回调作废，防串篇。
     func guardLockAccessThen(_ action: @escaping () -> Void) {
         guard let entry = currentEntry else { return }
-        let wasFoamActive = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
-        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
-            guard granted, let self = self, self.currentEntry?.id == entry.id else { return }
-            guard wasFoamActive else {
-                action()
-                return
-            }
-            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
-                guard let self = self, self.currentEntry?.id == entry.id else { return }
-                self.applyLockAppearance(entry: entry)
-                action()
-            }
+        let binding = lockBlurView.bindingGeneration
+        BearyDiaryLock.openAfterVerification(entry: entry, sourceView: lockBlurView) { [weak self] in
+            guard let self, self.currentEntry?.id == entry.id,
+                  self.currentEntry?.faceLockedAt == entry.faceLockedAt,
+                  self.lockBlurView.bindingGeneration == binding else { return }
+            action()
         }
     }
 
@@ -1894,10 +1895,15 @@ final class BearyTimelineCell: UITableViewCell {
         let keys = (entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         guard index >= 0 && index < keys.count else { return }
         // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
-        let frame = sourceView.convert(sourceView.bounds, to: nil)
-        let thumbnail = sourceView.image
         guardLockAccessThen { [weak self] in
-            self?.onTapImages?(keys, index, frame, thumbnail, sourceView.layer.cornerRadius)
+            guard let self, let current = self.currentEntry else { return }
+            let latest = (current.images ?? []).filter {
+                $0.nonBlank != nil && !BearyGIF.isInlineImageKey($0, content: current.content ?? "", title: current.title ?? "")
+            }
+            guard latest.indices.contains(index), latest[index] == keys[index] else { return }
+            let origin = self.thumbOrigin(at: index)
+            self.onTapImages?(latest, index, origin?.frame, (origin?.element as? UIImageView)?.image,
+                              origin?.element?.layer.cornerRadius ?? sourceView.layer.cornerRadius)
         }
     }
 
@@ -1941,7 +1947,7 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderTimelineQuote(entry: Entry, locked: Bool) {
         quoteCard.clear()
         quoteCard.isHidden = true
-        resolvedQuote = entry.quote
+        resolvedQuote = locked ? nil : entry.quote
         if locked {
             return
         }
@@ -1960,8 +1966,10 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
         quoteCard.isHidden = false
         let hostId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
             guard let self = self, !self.isLockFoamActive, self.currentEntry?.id == hostId,
+                  self.lockBlurView.bindingGeneration == binding,
                   self.currentEntry?.quoteId == quoteId else { return }
             if case .found(let local) = result, let filled = Quote(localEntry: local) {
                 self.resolvedQuote = filled
@@ -2026,6 +2034,10 @@ final class BearyTimelineCell: UITableViewCell {
             view = current.superview
         }
         guard let tableView = tableView else { return }
+        if !animated, currentEntry?.isFaceLocked == true {
+            BearyLockRowUpdate.remeasure(tableView, cell: self)
+            return
+        }
         if animated, BearyMotion.animated(true) {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 tableView.beginUpdates()

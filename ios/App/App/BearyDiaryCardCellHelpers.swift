@@ -247,13 +247,15 @@ extension BearyDiaryCardCell {
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         // 复用守卫以 cellEntryId 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, self.cellEntryId == entryId else { return }
+            guard let self, self.cellEntryId == entryId, !self.isLockFoamActive else { return }
+            guard self.lockBlurView.bindingGeneration == binding else { return }
             guard let resolved = resolved else {
                 BearyBottomRow.retainLocationPlaceholder(locationLabel: self.locationLabel, updateVisibility: { self.updateBottomRowVisibility() })
                 return
             }
-            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() })
+            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() }, animateTransition: !entry.isFaceLocked)
         }
     }
 
