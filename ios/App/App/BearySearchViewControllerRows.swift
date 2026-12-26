@@ -307,6 +307,11 @@ extension BearySearchViewController {
     // MARK: - 账号切换
 
     @objc func handleUserChanged() {
+        needsMineSourceRefresh = false
+        mineSourceRefreshLease = nil
+        awaitingMineIndexSequence = nil
+        awaitingMineIndexGeneration = nil
+        mineIndexCatchUpCompletion = nil
         retainedSearchDisplayOwner = nil
         searchBookmarkDataOwner = nil
         searchDebouncer.cancel()
@@ -331,12 +336,17 @@ extension BearySearchViewController {
     /// 行已不在结果里时返回 nil（调用方不跳页）。
     func entryForRowId(_ entryId: String) -> Entry? {
         guard retainedSearchDisplayOwner == currentSearchPresentationOwner(),
+              retainedMineSearchSource?.isCurrentForPresentation() == true,
               let data = lastRenderedData else { return nil }
         return data.mine?.first(where: { $0.id == entryId })
     }
 
     @objc func entryRowTapped(_ sender: UIButton) {
         clearRetainedSearchDisplayIfOwnerChanged()
+        if discardInvalidMineSearchSource() {
+            _ = refreshInvalidMineSearchIfNeeded(allowNewOwner: true)
+            return
+        }
         if batchSelect?.isActive == true { return }
         for index in 0..<entryButtons.count {
             if index < rowEntryIds.count && entryButtons[index] == sender {

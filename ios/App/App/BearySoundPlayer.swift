@@ -30,6 +30,11 @@ enum BearySoundPlayer {
     }
 
     static func setEnabled(_ enabled: Bool) {
+        if isEnabled != enabled {
+            poolLock.lock()
+            playbackGeneration &+= 1
+            poolLock.unlock()
+        }
         UserDefaults.standard.set(enabled, forKey: enabledDefaultsKey)
         BearySettingsSync.shared.noteLocalChange(key: enabledDefaultsKey)
     }
@@ -84,33 +89,82 @@ enum BearySoundPlayer {
     /// 上述事件的延迟音，听着像导航音。转场开始时开窗，窗内 play 直接
     /// 丢弃（不排队补播），有意义事件在窗外照常响。
     private static var navigationSuppressUntil: TimeInterval = 0
+    private static var navigationGeneration: UInt64 = 0
+    private static var playbackGeneration: UInt64 = 0
+    private static var foregroundAllowsPlayback = true
+
+    /// Only short bookkeeping is protected by poolLock; no audio preparation or IO.
+    private struct PlaybackRequest {
+        let tappedAt: TimeInterval
+        let navigationGeneration: UInt64
+        let playbackGeneration: UInt64
+    }
+
+    // Register before admitting the first playback request. An inactive→active
+    // round trip must not make an old asynchronous buffer eligible again.
+    private static let playbackLifecycleObservers: [NSObjectProtocol] = [
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { _ in
+            poolLock.lock()
+            foregroundAllowsPlayback = false
+            playbackGeneration &+= 1
+            poolLock.unlock()
+        },
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in
+            poolLock.lock()
+            foregroundAllowsPlayback = true
+            poolLock.unlock()
+        }
+    ]
+
     static func suppressNavigationSounds(duration: TimeInterval = 0.6) {
         poolLock.lock()
         navigationSuppressUntil = max(navigationSuppressUntil, ProcessInfo.processInfo.systemUptime + duration)
+        navigationGeneration &+= 1
         poolLock.unlock()
     }
 
-    static func play(_ sound: BearySound) {
-        guard isEnabled else { return }
-        poolLock.lock()
-        let suppressed = ProcessInfo.processInfo.systemUptime < navigationSuppressUntil
-        poolLock.unlock()
-        // 有意义成功事件不被导航抑制窗吞（R3-06-M03）：发布成功/删除/
-        // 登录是明确操作结果，不是转场重入的延迟音。
-        let exempt: Set<BearySound> = [.publishSuccess, .deleteSwoosh, .loginChime]
-        guard !suppressed || exempt.contains(sound) else { return }
-        // 审计动效组：后台/锁屏不播音效（此前无此守卫；前台用户操作触发时恒为 active）。
-        guard UIApplication.shared.applicationState == .active else { return }
-        // 审计动效组：高频短音 0.1s 节流——同音 0.1s 内重复触发直接丢弃
-        // （震动不节流；池复用仍负责同音 burst 的播放器复用）。
-        poolLock.lock()
-        let now = ProcessInfo.processInfo.systemUptime
-        if let last = lastPlayAt[sound], now - last < 0.1 {
-            poolLock.unlock()
-            return
+    /// Caller holds poolLock. Success sounds retain their existing exemption.
+    private static func allowsNavigationSound(_ sound: BearySound, now: TimeInterval,
+                                              request: PlaybackRequest? = nil) -> Bool {
+        switch sound {
+        case .publishSuccess, .deleteSwoosh, .loginChime:
+            return true
+        default:
+            return now >= navigationSuppressUntil
+                && (request == nil || request?.navigationGeneration == navigationGeneration)
         }
+    }
+
+    private static func admitPlayback(_ sound: BearySound) -> PlaybackRequest? {
+        poolLock.lock()
+        defer { poolLock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard foregroundAllowsPlayback, allowsNavigationSound(sound, now: now) else { return nil }
+        // Preserve the existing same-sound 0.1s throttle.
+        if let last = lastPlayAt[sound], now - last < 0.1 { return nil }
         lastPlayAt[sound] = now
-        poolLock.unlock()
+        return PlaybackRequest(tappedAt: now, navigationGeneration: navigationGeneration,
+                               playbackGeneration: playbackGeneration)
+    }
+
+    private static func isCurrentPlayback(_ request: PlaybackRequest, for sound: BearySound) -> Bool {
+        guard isEnabled, UIApplication.shared.applicationState == .active else { return false }
+        poolLock.lock()
+        defer { poolLock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        return foregroundAllowsPlayback && playbackGeneration == request.playbackGeneration
+            && now - request.tappedAt < 0.5 && lastPlayAt[sound] == request.tappedAt
+            && allowsNavigationSound(sound, now: now, request: request)
+    }
+
+    static func play(_ sound: BearySound) {
+        _ = playbackLifecycleObservers
+        guard isEnabled, UIApplication.shared.applicationState == .active,
+              let request = admitPlayback(sound) else { return }
         // 首次播放时顺带触发全部音效后台预热（只调度一次，本身极轻）。
         schedulePrewarmIfNeeded()
         do {
@@ -124,18 +178,22 @@ enum BearySoundPlayer {
             // 审计第 21 项残留缺口：未命中（预热未完成 / 同音 burst 超池）
             // 时不再主线程同步 buildPlayer——点按主线程只调度后台建播放器
             // 就立即返回；建好后回主线程、符合新鲜度才播放，过期不播只回池。
-            scheduleMissedSoundBuild(sound, tappedAt: now)
+            scheduleMissedSoundBuild(sound, request: request)
             return
         }
         pooled.currentTime = 0
         // 已解码数据仍在内存，prepareToPlay 只是内存侧就绪，不读文件。
         pooled.prepareToPlay()
         refillPoolIfEmpty(for: sound)
-        startPlaying(pooled, for: sound)
+        startPlaying(pooled, for: sound, request: request)
     }
 
     /// 主线程播放已就绪播放器：强持有到播完，播完回池（池满丢弃）。
-    private static func startPlaying(_ player: AVAudioPlayer, for sound: BearySound) {
+    private static func startPlaying(_ player: AVAudioPlayer, for sound: BearySound, request: PlaybackRequest) {
+        guard isCurrentPlayback(request, for: sound) else {
+            returnPlayerToPool(player, for: sound)
+            return
+        }
         poolLock.lock()
         activePlayers.append(player)
         poolLock.unlock()
@@ -152,27 +210,14 @@ enum BearySoundPlayer {
     /// 未命中路径：后台取播放器，建好后回主线程播放；过期交互音不排队延迟播放。
     /// 未命中任务排在整批预热后面：真正执行时预热可能已把该音放进池，
     /// 先重取池、池里有就直接用，不再重复建播放器；池仍空才建。
-    /// 新鲜度三条（任一不满足即不播、播放器回池供下次命中）：
-    /// 1) 仍在前台 active（与 play 入口守卫一致，锁屏/后台不补播）；
-    /// 2) 距点按 < 0.5s（正常后台建播放器远低于此值，阈值只截断磁盘卡顿等
-    ///    病态延迟，避免用户已翻页/做下一步后旧音效才突然响起）；
-    /// 3) 仍是该音效最近一次点按（其后若已有更新点按走池播出，本次旧请求
-    ///    不再叠播，只回池）。
-    /// 设置开关在建好后复核：关了就不播（回池无害，下次开时可命中）。
-    private static func scheduleMissedSoundBuild(_ sound: BearySound, tappedAt: TimeInterval) {
+    /// Both cached and newly built players use the same admission receipt:
+    /// current foreground/settings generation, fresh/latest tap, and navigation gate.
+    /// An invalid request only returns its decoded player to the existing pool.
+    private static func scheduleMissedSoundBuild(_ sound: BearySound, request: PlaybackRequest) {
         poolQueue.async {
             guard let player = takePooledPlayer(for: sound) ?? buildPlayer(for: sound) else { return }
             DispatchQueue.main.async {
-                let isFresh: Bool = {
-                    guard isEnabled else { return false }
-                    guard UIApplication.shared.applicationState == .active else { return false }
-                    guard ProcessInfo.processInfo.systemUptime - tappedAt < 0.5 else { return false }
-                    poolLock.lock()
-                    let latest = lastPlayAt[sound]
-                    poolLock.unlock()
-                    return latest == tappedAt
-                }()
-                guard isFresh else {
+                guard isCurrentPlayback(request, for: sound) else {
                     returnPlayerToPool(player, for: sound)
                     return
                 }
@@ -182,7 +227,7 @@ enum BearySoundPlayer {
                     returnPlayerToPool(player, for: sound)
                     return
                 }
-                startPlaying(player, for: sound)
+                startPlaying(player, for: sound, request: request)
             }
         }
     }

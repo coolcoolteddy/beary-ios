@@ -97,8 +97,15 @@ extension BearyTimelineViewController {
         // 已按完整性整月纠正；不完整才后台合并补旧月历。
         let gateUid = SessionManager.shared.currentUser?.id
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let localComplete = BearyEntrySyncStore.loadAllEntries(
-                accountId: SessionManager.localAccountId) != nil
+            // 这次全档读取只判断旧服务器补月历的必要性，路由不放行时无需读。
+            // 本地统计仍由 fetchLocalCalendarMonth 读取并发布；不把未读当完整。
+            let needsServerRefresh: Bool
+            if let gateUid, BearySyncRouter.allowsBearyServerSync(accountId: gateUid) {
+                needsServerRefresh = BearyEntrySyncStore.loadAllEntries(
+                    accountId: SessionManager.localAccountId) == nil
+            } else {
+                needsServerRefresh = false
+            }
             DispatchQueue.main.async {
                 guard let self = self,
                       SessionManager.shared.currentUser?.id == gateUid else {
@@ -110,7 +117,7 @@ extension BearyTimelineViewController {
                 // 路线门（16 主要1）：本地不完整也不直连 Beary
                 // 服务器补月历——现行 iCloud/LAN/仅本机路恒拦，
                 // 本地现算即终态，旧服务器月历不再回填。
-                guard !localComplete,
+                guard needsServerRefresh,
                       let gateUid,
                       BearySyncRouter.allowsBearyServerSync(accountId: gateUid)
                 else {
