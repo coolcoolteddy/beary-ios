@@ -1,6 +1,57 @@
 import SwiftUI
 import UIKit
 
+/// Explicit keys for the separate BearyTwilight strings table.
+enum BearyTwilightCopy {
+    private static let keys: [String: String] = [
+        "crown": "plus.twilight.crown",
+        "more": "plus.twilight.more",
+        "free": "plus.twilight.free",
+        "pin": "plus.twilight.pin",
+        "count": "plus.twilight.count",
+        "unlimited": "plus.twilight.unlimited",
+        "cover": "plus.twilight.cover",
+        "annual": "plus.twilight.annual",
+        "pages": "plus.twilight.pages",
+        "full": "plus.twilight.full",
+        "snapshot": "plus.twilight.snapshot",
+        "yes": "plus.twilight.yes",
+        "no": "plus.twilight.no",
+        "loading": "plus.twilight.loading",
+        "monthly": "plus.twilight.monthly",
+        "yearly": "plus.twilight.yearly",
+        "lifetime": "plus.twilight.lifetime",
+        "unitUnlimited": "plus.twilight.unitUnlimited",
+        "videoLimit": "plus.twilight.videoLimit",
+        "imageDefault": "plus.twilight.imageDefault",
+        "imageAll": "plus.twilight.imageAll",
+        "minutes": "plus.twilight.minutes",
+        "days": "plus.twilight.days",
+        "small": "plus.twilight.small",
+        "allSizes": "plus.twilight.allSizes",
+        "iconsFree": "plus.twilight.iconsFree",
+        "iconsPlus": "plus.twilight.iconsPlus",
+        "extraBooks": "plus.twilight.extraBooks",
+        "moreCount": "plus.twilight.moreCount",
+    ]
+
+    static func localized(_ shortKey: String) -> String {
+        guard let key = keys[shortKey] else {
+            assertionFailure("Unknown Twilight localization key")
+            return shortKey
+        }
+        return NSLocalizedString(key, tableName: "BearyTwilight", comment: "")
+    }
+
+    static func planTitle(_ plan: BearyPlusProduct) -> String {
+        switch plan {
+        case .monthly: return localized("monthly")
+        case .yearly: return localized("yearly")
+        case .lifetime: return localized("lifetime")
+        }
+    }
+}
+
 /// A value projection of the existing host. No SDK, account or transaction objects.
 @MainActor struct BearyTwilightPaywall: View {
     enum Intent {
@@ -37,7 +88,7 @@ import UIKit
     let send: @MainActor (Intent) -> Void
     private func l(_ key: String) -> String {
         if key.contains(".") { return NSLocalizedString(key, comment: "") }
-        return NSLocalizedString("plus.twilight." + key, tableName: "BearyTwilight", comment: "")
+        return BearyTwilightCopy.localized(key)
     }
     // The store already resolves the local catalog, visibility, ordering and offline fallback.
     private func benefitRow(_ benefit: PlusBenefit) -> Row {
@@ -334,7 +385,7 @@ import UIKit
         }
         let quotes = BearyPlusProduct.allCases.map { plan in
             BearyTwilightPaywall.Quote(id: plan,
-                title: NSLocalizedString("plus.twilight." + plan.rawValue, tableName: "BearyTwilight", comment: ""),
+                title: BearyTwilightCopy.planTitle(plan),
                 price: nil)
         }
         let title = member ? NSLocalizedString("plus.cta.subscribed_manage", comment: "")

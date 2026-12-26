@@ -120,7 +120,7 @@ final class BearyPlusPageViewController: UIViewController {
         let busy = isPurchasing || isRestoring
         let confirming = isConfirmingEntitlement && !isPlusValue
         let quotes = BearyPlusProduct.allCases.map { plan in
-            BearyTwilightPaywall.Quote(id: plan, title: NSLocalizedString("plus.twilight." + plan.rawValue, tableName: "BearyTwilight", comment: ""),
+            BearyTwilightPaywall.Quote(id: plan, title: BearyTwilightCopy.planTitle(plan),
                                       price: effectivePrice(for: plan)?.display)
         }
         let benefits = BearyPlusBenefitsStore.shared.visibleBenefits
