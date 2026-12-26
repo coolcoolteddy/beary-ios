@@ -48,8 +48,28 @@ assert "view.clipsToBounds || view is UIScrollView" in visible
 assert "visible.intersection(view.convert(view.bounds, to: window))" in visible
 assert "RunLoop.main.add(timer, forMode: .common)" in player and "monitorWaveformVisibility()" in request
 assert "stopWaveformVisibilityMonitor()" in request and "self.invalidateWaveform()" in request
-assert "!UIAccessibility.isReduceMotionEnabled" in request
-assert "UIAccessibility.reduceMotionStatusDidChangeNotification" in player
+# An admitted line-to-real-peaks delivery uses one crossfade in either
+# motion mode, unless the ordinary recording morph already owns the plot.
+fade_guard = "if !peaks.isEmpty, self.track.peaks.isEmpty, self.morphPeaks == nil {"
+assert fade_guard in request
+fade = request.split(fade_guard, 1)[1].split("self.track.peaks = peaks", 1)[0]
+assert "CATransition()" in fade and "fade.type = .fade" in fade
+assert "fade.duration = BearyMotion.animated(true) ? BearyMotion.micro : BearyMotion.fast" in fade
+assert fade.count("self.track.layer.add(fade,") == 1
+assert not any(token in fade for token in ("transform", ".scale", ".position", "overlay"))
+assert "!UIAccessibility.isReduceMotionEnabled" not in request
+motion = (app / "BearyNativeDesign.swift").read_text()
+assert "static func animated(_ animated: Bool) -> Bool { UIAccessibility.isReduceMotionEnabled ? false : animated }" in motion
+micro = float(re.search(r"static let micro: TimeInterval = ([0-9.]+)", motion)[1])
+fast = float(re.search(r"static let fast: TimeInterval = ([0-9.]+)", motion)[1])
+assert micro == 0.16 and 0 < fast <= 0.15
+observer = player.split("UIAccessibility.reduceMotionStatusDidChangeNotification", 1)[1].split("UIScene.willDeactivateNotification", 1)[0]
+assert "UIAccessibility.isReduceMotionEnabled" in observer
+assert 'removeAnimation(forKey: "beary.voice.waveform.fade")' in observer
+assert "self.cancelRecordingMorph()" in observer
+invalidator = player.split("private func invalidateWaveform()", 1)[1].split("private func resetPendingSeekDisplay()", 1)[0]
+assert 'removeAnimation(forKey: "beary.voice.waveform.fade")' in invalidator
+assert "track.peaks = []" in invalidator and "cancelRecordingMorph()" in invalidator
 reset = player.split("private func resetPendingSeekDisplay()", 1)[1].split("private func requestWaveformIfNeeded", 1)[0]
 assert "pendingSeekFraction = nil" in reset and "validPlayer ? (player?.currentTime ?? 0) : 0" in reset
 assert "activeSavedProof?.current() == true" in reset and "waveformProof?.current() == true" in reset
