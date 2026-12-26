@@ -64,3 +64,20 @@ proof=privacy.split('func isCurrent() -> Bool',1)[1]
 assert proof.count('BearyPeoplePublicationFence.shared.current() == publication') == 2
 assert proof.rindex('BearyPeoplePublicationFence.shared.current() == publication') > proof.index('BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision')
 print('privacy proof fences revision check at both ends')
+
+detail=(r/"BearyDetailViewControllerComments.swift").read_text()
+helpers=(r/"BearyDetailViewControllerHelpers.swift").read_text()
+update=(r/"BearyDetailViewControllerUpdate.swift").read_text()
+shared=assets.split("func displayableComments(visibleEntryIDs:",1)[1].split("/// 活评论引用",1)[0]
+assert "BearyCommentSyncRecord.merge" in shared and "!winner.deleted" in shared
+assert "winner.content.trimmingCharacters" in shared and "winner.imageHash" in shared
+assert "for record in displayableComments(visibleEntryIDs:" in shared
+assert "displayableComments(visibleEntryIDs: [entryId]).sorted" in shared
+reload=detail.split("func reloadLocalComments(",1)[1].split("/// profile-assets",1)[0]
+assert "BearyProfileAssetsStore.displayableComments" in reload
+assert "owner == BearyBookmarkStore.currentOwner()" in reload and "isAuthor" in reload
+assert "comments = projected" in reload
+assert "updateCommentsSection()" in helpers.split("func handleUserChangedNotification()",1)[1]
+assert "renderComments()" in update.split("if old.content != merged.content",1)[1].split("if !bodyLabel.isHidden",1)[0]
+assert "if inlineAnnotationRange(for: record, baseText: baseText) != nil" in detail
+print("shared renderable comment projection and refreshed placement/identity source contracts passed")

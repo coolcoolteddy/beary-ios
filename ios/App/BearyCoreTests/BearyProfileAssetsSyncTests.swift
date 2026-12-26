@@ -973,6 +973,60 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(after.liveCommentCounts(visibleEntryIDs: checked).isEmpty)
     }
 
+    func testSharedCommentProjectionMatchesDetailForBlankImagesConflictsAndDeletion() {
+        let id = "synthetic-entry"
+        let a = comment("a", id, "  \n ")
+        let b = comment("b", id, "", imageHash: " ")
+        var assets = BearyProfileAssetsSet(avatar: .empty, comments: [a, b])
+        XCTAssertEqual(assets.liveComments(entryId: id).count, 2) // retain stored records
+        XCTAssertTrue(assets.displayableComments(entryId: id).isEmpty)
+        XCTAssertTrue(assets.liveCommentCounts(visibleEntryIDs: [id]).isEmpty)
+
+        var text = comment("text", id, "fictional text", createdAt: 2)
+        text.anchor = BearyAnnotationAnchor(
+            paragraphFingerprint: "synthetic", paragraphIndex: 0, startOffset: 0,
+            selectedText: "fictional", prefix: "", suffix: " text")
+        let image = comment("image", id, "", imageHash: "test-hash", createdAt: 1)
+        let conflicting = comment("cross", id, "fictional")
+        let other = comment("cross", "other", "fictional")
+        let duplicate = text
+        let tombstone = comment("gone", id, "", deleted: true)
+        assets.comments += [text, image, conflicting, other, duplicate, tombstone,
+                            comment("gone", id, "old")]
+        XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["image", "text"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id, "other"]), [id: 2])
+        assets.comments.append(comment("image", id, "", deleted: true))
+        XCTAssertEqual(assets.displayableComments(entryId: id).map { $0.uuid }, ["text"])
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 1])
+        XCTAssertTrue(assets.displayableComments(entryId: "other").isEmpty)
+    }
+
+    func testSharedCommentProjectionOwnerAndStaleSnapshot() {
+        let id = "synthetic-owner-" + UUID().uuidString
+        let a = 987_219
+        let b = 987_218
+        defer {
+            for account in [a, b] {
+                let key = BearyProfileAssetsStore.key(accountId: account)
+                UserDefaults.standard.removeObject(forKey: key)
+                UserDefaults.standard.removeObject(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: key))
+            }
+        }
+        let record = BearyProfileAssetsStore.addComment(entryId: id, content: "fictional", imageHash: nil, accountId: a)
+        XCTAssertNotNil(record)
+        XCTAssertNotNil(BearyProfileAssetsStore.addComment(entryId: id, content: "  ", imageHash: nil, accountId: a))
+        let old = BearyProfileAssetsStore.readOnlyCardCounts(accountId: a, visibleEntryIDs: [id])
+        XCTAssertEqual(old?.counts[id], 1)
+        XCTAssertEqual(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: a).count, 1)
+        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: b).isEmpty)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: b, visibleEntryIDs: [id]).isEmpty)
+        guard let uuid = record?.uuid else { return }
+        BearyProfileAssetsStore.removeComment(uuid: uuid, entryId: id, accountId: a)
+        XCTAssertFalse(old?.isCurrent() == true)
+        XCTAssertTrue(BearyProfileAssetsStore.displayableComments(entryId: id, accountId: a).isEmpty)
+        XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: a, visibleEntryIDs: [id]).isEmpty)
+    }
+
     func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }

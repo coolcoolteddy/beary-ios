@@ -577,19 +577,39 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         })
     }
 
-    /// A single aggregation for the visible-card projection; never carry
-    /// comment bodies, images, or tombstones into a card view.
-    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
-        // Tombstones win for each UUID. Reject cross-entry conflicts instead
-        // of counting one ambiguous old comment on two cards. No repair/write.
+    /// Shared presentation projection for cards and detail, not a store repair.
+    /// Tombstones win for each UUID; reject cross-entry conflicts rather than
+    /// displaying one ambiguous record twice or under the wrong entry.
+    func displayableComments(visibleEntryIDs: Set<String>) -> [BearyCommentSyncRecord] {
         let byUUID = Dictionary(grouping: comments.filter { !$0.uuid.isEmpty }, by: { $0.uuid })
-        var counts: [String: Int] = [:]
-        for records in byUUID.values {
+        return byUUID.values.compactMap { records in
             guard let first = records.first,
                   records.allSatisfy({ $0.entryId == first.entryId }),
-                  visibleEntryIDs.contains(first.entryId) else { continue }
+                  visibleEntryIDs.contains(first.entryId) else { return nil }
             let winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
-            if !winner.deleted { counts[first.entryId, default: 0] += 1 }
+            // Match the detail's established N103 rule: an empty body with
+            // no image has no visible row. Image-only and inline annotations
+            // are still visible records. Never modify the original records.
+            guard !winner.deleted,
+                  !winner.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    || !(winner.imageHash ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            else { return nil }
+            return winner
+        }
+    }
+
+    func displayableComments(entryId: String) -> [BearyCommentSyncRecord] {
+        displayableComments(visibleEntryIDs: [entryId]).sorted { a, b in
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.uuid < b.uuid
+        }
+    }
+
+    /// The card receives only counts, never comment bodies/images.
+    func liveCommentCounts(visibleEntryIDs: Set<String>) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for record in displayableComments(visibleEntryIDs: visibleEntryIDs) {
+            counts[record.entryId, default: 0] += 1
         }
         return counts
     }
@@ -851,6 +871,14 @@ enum BearyProfileAssetsStore {
         set(accountId: accountId).liveComments(entryId: entryId)
     }
 
+    /// Detail rendering uses the same presentation semantics as card counts.
+    /// Keep its existing local recovery read, without weakening the card's
+    /// stricter read-only privacy/source proof for off-detail exposure.
+    static func displayableComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
+        guard !entryId.isEmpty else { return [] }
+        return set(accountId: accountId).displayableComments(entryId: entryId)
+    }
+
     /// Read-only numeric card snapshot using the same byte-keyed cache as
     /// normal display reads. Never heal/overwrite an uncertain store in a
     /// footer render; no positive count for missing/corrupt/newer data.
@@ -917,9 +945,7 @@ enum BearyProfileAssetsStore {
     /// 集已解码缓存，逐行调用不重解码。
     static func liveCommentCount(entryId: String, accountId: Int) -> Int {
         guard !entryId.isEmpty else { return 0 }
-        return set(accountId: accountId).comments.reduce(0) {
-            $0 + (!$1.deleted && $1.entryId == entryId ? 1 : 0)
-        }
+        return set(accountId: accountId).liveCommentCounts(visibleEntryIDs: [entryId])[entryId] ?? 0
     }
 
     /// 新增评论：带图时调用方须先经 storeAssetData 落盘校验字节

@@ -326,7 +326,14 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 未插入批注行的基础渲染纯文本（锚点坐标系）。
     var annotationBaseText: String = ""
     /// 上次正文批注渲染签名：无变化不重设富文本，保住选字状态。
-    var annotationRenderSignature: String?
+    struct AnnotationRenderSignature: Equatable {
+        let body: String
+        let style: Int
+        let contentSizeCategory: String
+        let isAuthor: Bool
+        let comments: [BearyCommentSyncRecord]
+    }
+    var annotationRenderSignature: AnnotationRenderSignature?
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
