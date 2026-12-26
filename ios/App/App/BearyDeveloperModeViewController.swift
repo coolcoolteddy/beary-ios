@@ -280,9 +280,14 @@ final class BearyDeveloperModeViewController: BearySettingsSubpageViewController
 
         contentStack.addArrangedSubview(makeGroupCard(title: NSLocalizedString("devmode.diag.sample_section", comment: ""), rows: [
             actionRow(title: NSLocalizedString("devmode.diag.sample_seed", comment: "")) { [weak self] in
-                BearySampleDiaries.devSeedSamples()
-                BearyDeveloperMode.shared.postChange(kind: "preview")
-                self?.triggerToast(key: "devmode.diag.sample_seeded")
+                BearySampleDiaries.devSeedSamples { [weak self] success in
+                    guard success else {
+                        if let self { BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry) }
+                        return
+                    }
+                    BearyDeveloperMode.shared.postChange(kind: "preview")
+                    self?.triggerToast(key: "devmode.diag.sample_seeded")
+                }
             },
             actionRow(title: NSLocalizedString("devmode.diag.sample_clear", comment: "")) { [weak self] in
                 self?.confirmClearSamples()

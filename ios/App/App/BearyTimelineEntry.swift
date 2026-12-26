@@ -192,10 +192,19 @@ extension BearyTimelineViewController {
         loadTimelineCachedOrRefresh()
     }
 
+    private func timelineReadContext(_ bucket: String) -> BearyEntrySyncStore.TimelineRead.Context {
+        let owner = BearyBookmarkStore.currentOwner()
+        return .init(owner: owner, load: timelineCacheLoad, firstPage: timelineFirstPageSeq,
+                     cache: BearyTimelineCache.generation(for: bucket),
+                     purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner.accountId),
+                     cloudClear: BearyCloudKitCheckpointStore.currentClearEpoch,
+                     rowOwner: BearyPeoplePublicationFence.shared.rowOwnerGeneration)
+    }
+
     func loadTimelineCachedOrRefresh() {
-        // 账号隔离：身份未确认时绝不渲染 lastKnownUserId 桶（冷启动登 demo 号
-        // 却看到自己号数据的根因）；显骨架加载态，等 /me 回包后容器重调。
-        guard let bucket = BearyLocalBucket.confirmedBucket() else {
+        timelineCacheLoad &+= 1
+        guard let bucket = BearyLocalBucket.confirmedBucket(),
+              let request = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)) else {
             identityPendingFirstLoad = true
             updateChrome()
             // 截图测试诊断（种子模式才写，生产不动）：桶算不出时记一笔。
@@ -207,17 +216,19 @@ extension BearyTimelineViewController {
         identityPendingFirstLoad = false
         // 默认示例日记：首次打开的游客在读缓存前播种一次（幂等；
         // 已登录／已播种／−1 桶非空时直接返回），随后空快照分支落本地日记。
-        BearySampleDiaries.ensureSeededIfNeeded()
         // 秒开-启动瘦身：自己的首载若与预取撞车，待发预取取消（自己的首拉
         // 已覆盖，不再重复发一份）；已发出的预取由首拉接手复用（见
         // fetchTimelineFirstPageFull 的 adoptFirstPageIfInFlight）。
         // 账号翻转/冷启动即 fresh entry：不另发请求（本函数随后即重拉）。
         BearyTimelinePrefetch.cancelPendingPrefetch()
-        // 审计 13：读盘 + 解码在缓存 IO 队列，界面先不阻塞；回包到主线程
-        // 后再应用。桶已换（账号切换）时旧回包直接丢弃，不覆盖新桶内容。
-        BearyTimelineCache.load(bucket: bucket) { [weak self] snap in
-            guard let self = self else { return }
-            self.applyTimelineCacheSnapshot(snap, bucket: bucket)
+        // Both callbacks must still belong to the original request, even
+        // when an empty snapshot would otherwise start a fresh reload.
+        BearySampleDiaries.ensureSeededIfNeeded { [weak self] in
+            guard let self, request.admits(self.timelineReadContext(bucket)) else { return }
+            BearyTimelineCache.load(bucket: bucket) { [weak self] snap in
+                guard let self, request.admits(self.timelineReadContext(bucket)) else { return }
+                self.applyTimelineCacheSnapshot(snap, bucket: bucket)
+            }
         }
     }
 
@@ -653,6 +664,7 @@ extension BearyTimelineViewController {
     /// 进时间线分组即可见，圆点口径另片处理。
     func refreshGuestLocalAfterPublish() {
         guard SessionManager.shared.currentUser == nil else { return }
+        timelineCacheLoad &+= 1
         // 动效 A2：变前拍旧分区，新篇（含首篇新分区）走局部插入，
         // 不再整表 reloadData 硬出现；diff 前提不成立回落整表。
         let oldSections = currentSections()
@@ -1145,6 +1157,7 @@ extension BearyTimelineViewController {
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
     func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?,
                                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+        timelineCacheLoad &+= 1
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
         if let owner = footerSourceOwner {

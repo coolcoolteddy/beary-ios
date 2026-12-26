@@ -146,6 +146,8 @@ class BearyTimelineViewController: UIViewController {
     // 无参调用），故陈旧回包不调 completion 是安全的；日后若有调用方传
     // completion，需自行处理陈旧语义。
     var timelineFirstPageSeq = 0
+    // Cache requests may overlap before either starts the first-page fetch.
+    var timelineCacheLoad: UInt64 = 0
     /// 112 分段去重：首屏在途标记（seq 只丢弃旧回包，不阻止重复发请求；
     /// 下拉/重拍/详情回写/静默对齐重叠时曾并发多份同样的 12 条首拉）。
     /// 在途时新调用直接跳过（不 bump seq，否则在途回包会被 seq 守卫丢弃、
@@ -415,6 +417,7 @@ class BearyTimelineViewController: UIViewController {
     /// reloadTimeline 之前调用，登录与退出两个方向都覆盖。时间线 VC 换账号
     /// 不重建，故必须显式清，否则新账号当日面板会先闪出旧账号的日缓存。
     func clearDayCacheForAccountChange() {
+        timelineCacheLoad &+= 1
         dayEntriesCache.removeAll()
         dayCacheVersions.removeAll()
         dayPrefetchInFlight.removeAll()
