@@ -24,7 +24,9 @@ final class BearyFavoritesViewController: UIViewController {
 
     // MARK: - 状态
 
-    private var favoriteEntries: [Entry] = []
+    private var favoriteEntries: [Entry] = [] {
+        didSet { batchSelect?.scheduleSourceChange() }
+    }
     private var batchSelect: BearyBatchSelectController?
     private var bookmarkProjectionObservation: BearyBookmarkStore.Observation?
     private var favoriteLoadGate = BearyBookmarkProjectionLoadGate()

@@ -90,7 +90,9 @@ class BearyTimelineViewController: UIViewController {
     /// （dayEntries/timelineEntries/selectedDayKey）任一变化都经 didSet
     /// 同步清掉快照，下一次读取时重建一次——失效与改写同一步完成，
     /// 故任何一次读取都不可能读到过期快照。
-    var cachedSections: [DaySection]?
+    var cachedSections: [DaySection]? {
+        didSet { if cachedSections == nil { batchSelect?.scheduleSourceChange() } }
+    }
 
     /// 审计 r18 第 37 项：dayKey／组标题缓存——dayKey 只由 createdAt 决定
     /// (创建后不变)，按 entry id／dayKey 缓存后 buildSections 重建时

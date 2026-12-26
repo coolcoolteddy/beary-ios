@@ -506,6 +506,29 @@ final class BearyScreenshotTests: XCTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [exp], timeout: 15), .completed, "点关闭后活动页未消失")
     }
 
+    func testBatchTimelineEntrySelectAllCancelAndReenter() {
+        let app = launch(page: "timeline", seeded: true)
+        let row = textContaining(app, "截图测试·时间线")
+        XCTAssertTrue(row.waitForExistence(timeout: 60))
+        let done = app.buttons["batch.done"]
+        let all = app.buttons["batch.all"]
+        let count = app.staticTexts["batch.count"]
+        for _ in 0..<2 {
+            row.press(forDuration: 0.65)
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            func number() -> Int? { Int(count.label.filter { $0.isNumber }) }
+            XCTAssertEqual(number(), 1)
+            all.tap()
+            if number() != 0 { all.tap() }
+            let cleared = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in number() == 0 }, object: count)
+            XCTAssertEqual(XCTWaiter.wait(for: [cleared], timeout: 3), .completed)
+            XCTAssertFalse(app.buttons["batch.delete"].isEnabled)
+            done.tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 3), .completed)
+        }
+    }
+
     func test01Timeline() {
         let app = launch(page: "timeline", seeded: true)
         waitFor(app, textContaining(app, "截图测试·时间线"), name: "01-timeline")

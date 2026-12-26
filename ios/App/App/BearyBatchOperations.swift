@@ -777,6 +777,7 @@ extension BearyBatchOperations {
                     return (entryId, entry)
                 }, uniquingKeysWith: { first, _ in first })
                 let picked = ids.compactMap { byId[$0] }
+                guard picked.count == ids.count else { done(false); return }
                 perform(key: key, entries: picked, host: host,
                         contextTag: contextTag, presentation: presentation,
                         visibleRows: visibleRows, reload: reload, done: done)
@@ -793,6 +794,10 @@ extension BearyBatchOperations {
         (tableView.indexPathsForVisibleRows ?? []).compactMap { indexPath in
             guard let entryId = entryIdAt(indexPath), !entryId.isEmpty,
                   let cell = tableView.cellForRow(at: indexPath) else { return nil }
+            // Between a data publish and the next layout, an index may
+            // already resolve to B while the physical cell still displays A.
+            if let row = cell as? BearyTimelineCell, row.displayedEntryId != entryId { return nil }
+            if let row = cell as? BearyDiaryCardCell, row.currentEntry?.id != entryId { return nil }
             return (entryId, cell.convert(cell.bounds, to: hostView), cell)
         }
     }

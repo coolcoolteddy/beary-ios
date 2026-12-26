@@ -3982,3 +3982,28 @@ final class BearyLunarNewYearsEveTests: XCTestCase {
         }
     }
 }
+
+final class BearyBatchSelectionTests: XCTestCase {
+    func testSameCountReplacementAndDuplicates() {
+        var selection = BearyBatchSelection()
+        selection.toggleAll(["a", "b", "a", ""])
+        XCTAssertEqual(selection.ids, ["a", "b"])
+        selection.toggleAll(["c", "b", "c"])
+        XCTAssertEqual(selection.ids, ["c", "b"])
+        selection.toggleAll(["b", "c"])
+        XCTAssertTrue(selection.isEmpty)
+    }
+
+    func testSortAndPartialFailureDoNotReselectRemovedRows() {
+        var selection = BearyBatchSelection()
+        for id in ["c", "a", "b", "c"] { selection.insert(id) }
+        selection.retain(["a", "b", "c"])
+        XCTAssertEqual(selection.ids, ["c", "a", "b"])
+        selection.retain(["b", "c"])
+        selection.retain(["a", "b", "c"])
+        XCTAssertEqual(selection.ids, ["c", "b"])
+        selection.remove("c")
+        selection.insert("c")
+        XCTAssertEqual(selection.ids, ["b", "c"])
+    }
+}

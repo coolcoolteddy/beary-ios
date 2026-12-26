@@ -35,7 +35,9 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 与时间线 onVaultChanged 同款；本页列表先就地对齐）。
     var onVaultChanged: ((Entry) -> Void)?
 
-    private var entries: [Entry] = []
+    private var entries: [Entry] = [] {
+        didSet { batchSelect?.scheduleSourceChange() }
+    }
     /// 置顶在途守卫（按篇记）。
     private var pinBusyIds = Set<String>()
     /// 本页置顶／归档成功过：页退出时通知容器刷新时间线（删除已由容器
