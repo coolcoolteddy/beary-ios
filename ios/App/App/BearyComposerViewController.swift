@@ -597,14 +597,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         didSet {
             editorEditVersion += 1
             guard selectedWeather != oldValue else { return }
-            stopWeatherIntro()
-            weatherIntroPending = selectedWeather != nil
+            // 初次显示前可以等布局，离开后迟到的回填只更新元数据。
+            weatherIntro.request(selectedWeather, offscreen: composerDidAppear && !weatherIntroVisible)
             playWeatherIntroIfReady()
         }
     }
-    private var weatherIntroPending = false
+    private let weatherIntro = BearyComposerWeatherIntro()
     private var weatherIntroVisible = false
-    private var weatherIntro: CALayer?
+    private var weatherIntroObservers: [NSObjectProtocol] = []
     /// 天气气温（摄氏度整数）：自动填后才有值；无天气类型时为空。
     var selectedTemperature: Int? {
         didSet { editorEditVersion += 1 }
@@ -1708,9 +1708,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计四轮 07：失活/入后台时冲刷未落盘的草稿——防抖只有 400ms 窗口，
         // 进程若在窗口内被终止，最后输入会丢。deinit 已统一 removeObserver。
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.willResignActiveNotification, object: nil)
-        for name in [UIApplication.willResignActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification,
-                     Notification.Name.NSProcessInfoPowerStateDidChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(stopWeatherIntro), name: name, object: nil)
+        let weatherStops = [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                            UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                            UIAccessibility.reduceMotionStatusDidChangeNotification] + BearyPowerState.changeNotificationNames
+        weatherIntroObservers = weatherStops.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stopWeatherIntro() }
+            }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -1735,6 +1739,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        if let previousTraitCollection,
+           previousTraitCollection.userInterfaceStyle != traitCollection.userInterfaceStyle ||
+           previousTraitCollection.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            stopWeatherIntro()
+        }
         // 深浅切换时 CGColor 只在赋值时解析一次，必须重赋：
         // 天气 chip 描边、草稿 pill 描边
         // 全走已有刷新函数重算。
@@ -1793,11 +1802,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let weatherIntro, weatherIntro.frame != weatherIntroFrame {
-            weatherIntro.frame = weatherIntroFrame
-            weatherIntro.mask?.frame = weatherIntro.bounds
+        if let scene = weatherIntro.scene,
+           scene.frame != weatherIntroFrame || !weatherPaperIsEmpty || textView.window == nil {
+            stopWeatherIntro()
         }
-        if weatherIntroPending { playWeatherIntroIfReady() }
+        if weatherIntro.pending != nil { playWeatherIntroIfReady() }
         // 草稿 pill 宽度兜底（2026-10-29，同上）：每次布局后按当前标题重算一次宽度
         // 约束常量，约束若在某次布局中被打破也能在下次布局恢复；同值重设不触发重排。
         refreshDraftPillWidth()
@@ -2206,119 +2215,34 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return frame
     }
 
-    @objc private func stopWeatherIntro() {
-        weatherIntro?.removeFromSuperlayer()
-        weatherIntro = nil
+    func stopWeatherIntro() {
+        weatherIntro.cancel()
+    }
+
+    private var weatherPaperIsEmpty: Bool {
+        textView.textStorage.length == 0 && headlineField.textStorage.length == 0 &&
+            textView.markedTextRange == nil && headlineField.markedTextRange == nil
     }
 
     private func playWeatherIntroIfReady() {
-        guard weatherIntroPending, weatherIntroVisible, textView.window != nil,
+        guard let key = weatherIntro.pending, weatherIntroVisible, textView.window != nil,
               weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
-        weatherIntroPending = false
-        guard let key = selectedWeather, BearyText.isValidWeatherKey(key),
-              currentDiaryDateKey() == diaryTodayKey(),
-              !UIAccessibility.isReduceMotionEnabled, !BearyPowerState.isConstrained,
-              UIApplication.shared.applicationState == .active else { return }
-
-        let scene = CALayer()
-        scene.frame = weatherIntroFrame
-        scene.masksToBounds = true
-        let mask = CAGradientLayer()
-        mask.frame = scene.bounds
-        mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        mask.locations = [0, 0.45, 1]
-        scene.mask = mask
-        contentStack.layer.insertSublayer(scene, below: textView.layer)
-        weatherIntro = scene
-
-        let duration: CFTimeInterval = 1.9
-        let width = scene.bounds.width
-        let height = scene.bounds.height
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let mist = dark ? UIColor.white : UIColor.systemGray
-        let sky = dark ? UIColor.systemTeal : UIColor.systemBlue
-        func drift(_ layer: CALayer, dx: CGFloat, dy: CGFloat) {
-            let move = CABasicAnimation(keyPath: "transform")
-            move.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-            move.toValue = NSValue(caTransform3D: CATransform3DMakeTranslation(dx, dy, 0))
-            move.duration = duration
-            layer.add(move, forKey: "drift")
+        guard key == selectedWeather, BearyText.isValidWeatherKey(key) else {
+            stopWeatherIntro()
+            return
         }
-
-        // 用两组路径模拟远近雨雪，不为每一滴创建视图或刷新定时器。
-        func particles(speed: CGFloat, length: CGFloat, count: Int, color: UIColor) {
-            for depth in [CGFloat(0.65), 1] {
-                let travel = speed * depth * CGFloat(duration)
-                let path = UIBezierPath()
-                for _ in 0..<count {
-                    let x = CGFloat.random(in: 0...(width + 50))
-                    let y = CGFloat.random(in: -travel...height)
-                    path.move(to: CGPoint(x: x, y: y))
-                    path.addLine(to: CGPoint(x: x - length * 0.17, y: y + length * depth))
-                }
-                let streaks = CAShapeLayer()
-                streaks.frame = scene.bounds
-                streaks.path = path.cgPath
-                streaks.fillColor = nil
-                streaks.lineCap = .round
-                streaks.lineWidth = (length > 2 ? 1 : 2.8) * depth
-                streaks.strokeColor = color.withAlphaComponent(0.34 * depth).cgColor
-                scene.addSublayer(streaks)
-                drift(streaks, dx: -max(8, travel * 0.17), dy: travel)
-            }
-        }
-
-        func glow(_ rect: CGRect, color: UIColor, dx: CGFloat) {
-            let light = CAGradientLayer()
-            light.frame = rect
-            light.type = .radial
-            light.startPoint = CGPoint(x: 0.5, y: 0.5)
-            light.endPoint = CGPoint(x: 1, y: 1)
-            light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
-            scene.addSublayer(light)
-            drift(light, dx: dx, dy: 0)
-        }
-
-        switch key {
-        case "rain", "drizzle", "thunder":
-            let light = key == "drizzle"
-            particles(speed: light ? 86 : 145, length: light ? 6 : 13,
-                      count: light ? 26 : 56, color: sky)
-            if key == "thunder" {
-                glow(CGRect(x: width * 0.4, y: -50, width: width * 0.7, height: 150),
-                     color: UIColor.systemIndigo.withAlphaComponent(0.22), dx: -28)
-            }
-        case "snow", "hail", "night":
-            let night = key == "night"
-            particles(speed: night ? 2 : (key == "hail" ? 96 : 26), length: 0.5,
-                      count: night ? 10 : 24, color: night ? .systemIndigo : (dark ? .white : .systemCyan))
-        case "sun":
-            glow(CGRect(x: width * 0.76 - 125, y: -90, width: 250, height: 210),
-                 color: UIColor.systemOrange.withAlphaComponent(0.24), dx: 32)
-        default:
-            let band: CGFloat = key == "wind" ? 10 : (key == "fog" ? 36 : 85)
-            let density: CGFloat = key == "cloud" ? 0.14 : 0.22
-            for i in 0..<4 {
-                glow(CGRect(x: width * (CGFloat(i) * 0.25 - 0.26), y: CGFloat(i) * 18 - 5,
-                            width: width * 0.68, height: band),
-                     color: mist.withAlphaComponent(density), dx: key == "wind" ? 125 : 25)
-            }
-        }
-
-        // 第 1.5 秒开始渐隐，结束时只移除本次动画，避免旧回调清掉新天气。
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0, 1, 1, 0]
-        fade.keyTimes = [0, 0.08, NSNumber(value: 1.5 / duration), 1]
-        fade.duration = duration
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self, weak scene] in
-            guard let self, self.weatherIntro === scene else { return }
-            self.stopWeatherIntro()
-        }
-        scene.opacity = 0
-        scene.add(fade, forKey: "fade")
-        CATransaction.commit()
+        // 占位句可能换行。用未折行的实测宽度保守预留，避免在提示文字背后作画。
+        let hintWidth = placeholderLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                                             height: CGFloat.greatestFiniteMagnitude)).width
+        weatherIntro.play(in: contentStack.layer, below: textView.layer, frame: weatherIntroFrame,
+                          hintWidth: max(hintWidth, placeholderLabel.frame.maxX),
+                          empty: weatherPaperIsEmpty, today: currentDiaryDateKey() == diaryTodayKey(),
+                          active: UIApplication.shared.applicationState == .active &&
+                              textView.window?.windowScene?.activationState == .foregroundActive,
+                          reduceMotion: UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled,
+                          constrained: BearyPowerState.isConstrained,
+                          rightToLeft: textView.effectiveUserInterfaceLayoutDirection == .rightToLeft,
+                          dark: traitCollection.userInterfaceStyle == .dark)
     }
 
     deinit {
@@ -2327,6 +2251,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         videoPreviewPlayer?.player = nil
         draftTimer?.invalidate()
         pendingUndoTimer?.invalidate()
+        for token in weatherIntroObservers { NotificationCenter.default.removeObserver(token) }
         NotificationCenter.default.removeObserver(self)
         BearyOneShotLocation.onReducedAccuracy = nil
     }
