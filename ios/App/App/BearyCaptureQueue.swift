@@ -195,6 +195,45 @@ enum BearyCaptureQueue {
     }
 }
 
+/// Process-lifetime Darwin registration shared by both capture wake paths.
+/// A CF observer pointer is not retained by CF; its stable static instance
+/// must survive every scene reconnect. All mutable handler state is main-only.
+final class BearyDarwinWakeObserver {
+    private let name: CFString
+    private var registered = false
+    private var handler: (token: UUID, onMark: () -> Void)?
+
+    init(name: CFString) { self.name = name }
+
+    func connect(onMark: @escaping () -> Void) -> UUID {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let token = UUID()
+        handler = (token, onMark)
+        guard !registered else { return token }
+        registered = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, pointer, _, _, _ in
+                guard let pointer else { return }
+                // Static process storage owns this observer for its entire
+                // registration. Never read or replace the handler on the
+                // Darwin delivery thread; resolve the latest handler on main.
+                let observer = Unmanaged<BearyDarwinWakeObserver>.fromOpaque(pointer).takeUnretainedValue()
+                DispatchQueue.main.async { observer.handler?.onMark() }
+            },
+            name, nil, .deliverImmediately)
+        return token
+    }
+
+    func disconnect(token: UUID) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        // An older scene disconnect/deinit must not clear a newer handler.
+        guard handler?.token == token else { return }
+        handler = nil
+    }
+}
+
 /// 捕捉落点请求标记（小组件点按／语音与照片意图写、App 消费；
 /// 同 BearyQuickWriteRequest 口径：App Group 落盘＋同进程广播＋
 /// Darwin 唤醒，锁未解时由深链排队等解锁，两分钟过期即弃）。
@@ -222,26 +261,15 @@ enum BearyCaptureRequest {
             CFNotificationName(darwinName), nil, nil, true)
     }
 
-    static func startObservingDarwin(onMark: @escaping () -> Void) {
-        let box = DarwinObserverBox(onMark)
-        darwinObserverBox = box
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(box).toOpaque(),
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let box = Unmanaged<DarwinObserverBox>.fromOpaque(observer)
-                    .takeUnretainedValue()
-                DispatchQueue.main.async { box.onMark() }
-            },
-            darwinName, nil, .deliverImmediately)
+    // Static storage retains the single CF observer until process exit.
+    private static let darwinObserver = BearyDarwinWakeObserver(name: darwinName)
+
+    static func startObservingDarwin(onMark: @escaping () -> Void) -> UUID {
+        darwinObserver.connect(onMark: onMark)
     }
 
-    private static var darwinObserverBox: DarwinObserverBox?
-
-    private final class DarwinObserverBox {
-        let onMark: () -> Void
-        init(_ onMark: @escaping () -> Void) { self.onMark = onMark }
+    static func stopObservingDarwin(token: UUID) {
+        darwinObserver.disconnect(token: token)
     }
 
     /// 消费一枚未过期标记（读到即清，过期也清）。

@@ -900,8 +900,9 @@ extension BearyChromeViewController {
     /// 全部编辑入口的唯一汇合点——日记上锁门（2026-12-11）：已上锁的篇编辑前
     /// 先过 Face ID（不然从菜单就能绕过锁）；取消／失败不开编辑器。
     func presentComposerForEdit(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
-            guard let self = self, granted else { return }
+            guard let self = self, granted, BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
             self.presentComposerForEditVerified(entry: entry, restoredSnapshot: restoredSnapshot)
         }
     }
@@ -927,19 +928,20 @@ extension BearyChromeViewController {
             c.restoredSnapshotText = (title: snapshot.title, content: snapshot.content ?? "")
         }
         c.onUpdated = { [weak self, weak c] updated in
-            guard let self = self else { return }
-            c?.dismiss(animated: BearyMotion.animated(true)) {
-                // C4：编辑保存按 id 定向同步各列表（时间线/个人页 + 子页），
-                // 不再整页重拉；落盘仍走下面的 upsertEdited。
+            guard let self = self, let c, c.editDocumentClearIsCurrent else { return }
+            let ticket = c.editDocumentClearTicket
+            let session = SessionManager.shared.currentSessionGeneration
+            let auth = SessionManager.shared.currentAuthEpoch
+            c.dismiss(animated: BearyMotion.animated(true)) {
+                guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      SessionManager.shared.currentSessionGeneration == session,
+                      SessionManager.shared.currentAuthEpoch == auth else { return }
+                // commitEditSave already persisted the complete entry. This
+                // callback only projects the accepted result into the UI.
                 self.timelineVC?.applyEditedEntry(updated)
                 self.profileVC?.applyEditedEntry(updated)
-                // 编辑成功落盘：完整 Entry 直接 upsert 到该北京日文件。
-                // 游客本地篇落 -1 桶（按篇的 authorId 认桶，不按当前登录态，
-                // 免得把登录篇写进 -1 桶或把游客篇写进账号桶）。
-                BearyEntrySync.shared.upsertEdited(entry: updated, accountId: SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId)
-                // 编辑保存后刷小组件摘要；upsertEdited 异步落盘，
-                // 延一拍再刷免得读到旧摘要（内容比对防无谓 reload）。
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                     BearyWidgetSnapshotWriter.refresh()
                 }
             }

@@ -437,18 +437,19 @@ final class BearyLANLocalStoreServer: BearyLANPeerServing {
         completion(.success(merged))
     }
 
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String],
+                         owner: BearyDraftExchangeOwner, completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         if phase == "negotiate" {
             guard let outcome = BearyDraftSync.shared.serveNegotiate(
                 remote: records, presentHashes: presentHashes,
-                accountId: accountId) else {
+                accountId: accountId, owner: owner) else {
                 completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft store unavailable"]))))
                 return
             }
             completion(.success(outcome))
             return
         }
-        guard let merged = BearyDraftSync.shared.serveExchange(remote: records, accountId: accountId) else {
+        guard let merged = BearyDraftSync.shared.serveExchange(remote: records, accountId: accountId, owner: owner) else {
             completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft store unavailable"]))))
             return
         }

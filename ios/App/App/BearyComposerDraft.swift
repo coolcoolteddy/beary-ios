@@ -44,7 +44,7 @@ extension BearyComposerViewController {
 
     /// 编辑回填：引用只按当前本地源实时显示，缺失或不可见保留 ID 占位。
     func setupEditContent() {
-        guard let entry = editingEntry else { return }
+        guard editDocumentClearIsCurrent, let entry = editingEntry else { return }
         // 面板现为通顶底 sheet，回填直接写编辑器（顶栏无标题，2026-12-14 删）。
         // 正文/标题/心情/天气只首次回填：补拉二次调用 setupEditContent 时用户可能已在
         // 加载期间改过，补拉在途输入未冻结（见 refreshPublishingInputFreeze），无条件重填
@@ -129,7 +129,7 @@ extension BearyComposerViewController {
         }
         // 编辑回填录音：原篇在语音库里有文件即建项；用户已移除时
         // 不再加回（editVoiceRemoved），重复回填也不多建一项。
-        if !editVoiceRemoved, voiceItem == nil {
+        if !editVoiceRemoved, !editVoiceRefillUnknown, voiceItem == nil {
             fillVoiceItemFromEntry(entry)
         }
         // 文件附件回填（只跑一次：setupEditContent 可能二次调用，二次回填会把
@@ -193,7 +193,7 @@ extension BearyComposerViewController {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 self.editQuoteFetchInFlight = false
-                guard !self.editQuoteClearedByUser,
+                guard self.editDocumentClearIsCurrent, !self.editQuoteClearedByUser,
                       self.lockedQuote?.entryId == placeholderQuoteId,
                       self.lockedQuote?.isUnavailable == true else { return }
                 if case .success(let fetched) = result {
@@ -243,8 +243,10 @@ extension BearyComposerViewController {
     /// 原日记的图 localFile 为 nil，不受影响。失败时不删，留着给重试用。
     /// P2-11：主线程只收文件名，删图走后台队列，不堵退场。
     func deleteEditLocalFiles() {
+        guard editDocumentClearIsCurrent else { return }
         let names = imageItems.compactMap { $0.localFile }
-        BearyDraftImageStore.deletePairsIfUnreferencedAsync(names, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        BearyDraftImageStore.deletePairsIfUnreferencedAsync(names, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId,
+                                                          clearTicket: editDocumentClearTicket)
     }
 
     // MARK: - 草稿
@@ -253,6 +255,7 @@ extension BearyComposerViewController {
 
 
     func scheduleDraftSave() {
+        if !editDocumentClearIsCurrent { retireClearedEditDocument(); return }
         // 自动保存安静化（2026-12-22 Li 定）：输入期不显“保存中”，
         // 写盘慢过 400ms 才显形（见 saveDraftNow），快存全程不闪。
         // 5 秒上限：首次变脏起算，连打重置 400ms 防抖但不重置 5 秒，
@@ -352,6 +355,7 @@ extension BearyComposerViewController {
     /// 编辑检查点入后台冲刷：取消防抖 timer、直接写一次检查点；版本未变
     /// 说明冲刷后无新输入，不重复写盘（与新建态 flush 同款守卫）。
     func flushEditCheckpointBeforeBackground() {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
         guard editorEditVersion != lastBackgroundFlushVersion, !backgroundFlushInFlight else { return }
         let flushedVersion = editorEditVersion
         backgroundFlushInFlight = true
@@ -375,7 +379,7 @@ extension BearyComposerViewController {
             } else {
                 // 失败时标记不动（下次切后台重试）；编辑模式没有状态行可置红，
                 // 记下来回前台时 toast 提示（见 presentBackgroundFlushFailureIfNeeded）。
-                self.backgroundFlushFailed = true
+                if self.editDocumentClearIsCurrent { self.backgroundFlushFailed = true }
             }
             if self.backgroundDraftTask != .invalid {
                 UIApplication.shared.endBackgroundTask(self.backgroundDraftTask)
@@ -536,6 +540,11 @@ extension BearyComposerViewController {
     /// 回调带 DraftSaveResult：关闭路径须按 succeeded 决定是否走 onCancelled，
     /// 失败时不关闭、留页提示重试（P0：此前无条件关闭，失败红字随页面消失）。
     func saveDraftNow(completion: ((DraftSaveResult) -> Void)? = nil) {
+        guard editDocumentClearIsCurrent else {
+            retireClearedEditDocument()
+            completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
+            return
+        }
         // 审计四轮增量 09：编辑模式不写草稿，但写独立检查点（防崩溃丢修改）。
         // 此处不再假装成功——回传检查点的真实成败，关闭/保留路径按它决定
         // 是否留页重试（新建态同款口径）；写盘按入队账号分桶（见 saveEditCheckpointNow）。
@@ -620,8 +629,9 @@ extension BearyComposerViewController {
             self.beginDraftSaveFlight()
             let deletingAccount = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             let deletingGeneration = draftDocumentIdentity.generation
-            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount) { [weak self] deleted in
-                if deleted {
+            let ticket = editDocumentClearTicket
+            BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount, ticket: ticket) { [weak self] deleted in
+                if deleted, BearyLocalClearDurableState.acceptsLocalMutation(ticket) {
                     BearyDraftSongStore.set(nil, draftId: deletingId)
                 }
                 guard let self = self else { return }
@@ -737,6 +747,9 @@ extension BearyComposerViewController {
         // 未绑定（老路径/游客）时退回全局当前账号；失配已在函数开头拦下，
         // 到这里的绑定账号与当前账号一致或当前账号未定。
         let saveAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        let ticket = editDocumentClearTicket
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
         let songSnapshot = selectedSong
         let saveDocumentGeneration = draftDocumentIdentity.generation
         // 审计二轮 05：保存发起时拍下编辑版本，落盘期间继续输入会使版本 +1；
@@ -755,27 +768,42 @@ extension BearyComposerViewController {
         BearyDraftStore.ioQueue.async { [weak self] in
             // Item may be removed before this queued snapshot commits.
             defer { withExtendedLifetime(videoLease) {} }
-            let writeSucceeded = BearyDraftStore.save(draft, forAccount: saveAccountId)
-            // 保存级别跟随图片状态：有失败/未上传的图 = 1（已保存，图片还没上传完），否则 2；
-            // 落盘失败 = 0（失败红字）。saveAll 是原子写，失败时旧库原样保留，
-            // 故已有草稿更新失败时回读仍命中旧版本——必须以 save 的 Bool 为准，
-            // 回读只作辅助确认（save 成功仍回读不到本篇同样判失败），不得以回读
-            // 命中掩盖写失败；多槽下必须按 draftId 查本篇，不能用“库非空”当成功信号。
-            // 审计第 25 项：回读循环只确认本篇是否存在（foundCurrentDraft），
-            // 不再计总数——总数此前只供已删除的 setDraftPillCount 使用。
             var foundCurrentDraft = false
-            for savedDraft in BearyDraftStore.loadAll(forAccount: saveAccountId) {
-                if savedDraft.draftId == draftIdValue {
-                    foundCurrentDraft = true
+            let savedCurrentDraft = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                guard SessionManager.shared.currentSessionGeneration == sessionGeneration,
+                      SessionManager.shared.currentAuthEpoch == authEpoch else { return false }
+                // The outer finite claim already owns admission. A second
+                // check after mark would split the admitted draft + song work.
+                BearyDraftStore.writeLock.lock()
+                defer { BearyDraftStore.writeLock.unlock() }
+                let writeSucceeded = BearyDraftStore.save(draft, forAccount: saveAccountId)
+                // 保存级别跟随图片状态：有失败/未上传的图 = 1（已保存，图片还没上传完），否则 2；
+                // 落盘失败 = 0（失败红字）。saveAll 是原子写，失败时旧库原样保留，
+                // 故已有草稿更新失败时回读仍命中旧版本——必须以 save 的 Bool 为准，
+                // 回读只作辅助确认（save 成功仍回读不到本篇同样判失败），不得以回读
+                // 命中掩盖写失败；多槽下必须按 draftId 查本篇，不能用“库非空”当成功信号。
+                // 审计第 25 项：回读循环只确认本篇是否存在（foundCurrentDraft），
+                // 不再计总数——总数此前只供已删除的 setDraftPillCount 使用。
+                for savedDraft in BearyDraftStore.loadAll(forAccount: saveAccountId) {
+                    if savedDraft.draftId == draftIdValue {
+                        foundCurrentDraft = true
+                    }
                 }
-            }
-            // 成功 = 写盘成功且回读确认本篇存在；任一不成立均为失败。
-            let savedCurrentDraft = writeSucceeded && foundCurrentDraft
-            if savedCurrentDraft {
-                BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
-            }
+                // 成功 = 写盘成功且回读确认本篇存在；任一不成立均为失败。
+                let savedCurrentDraft = writeSucceeded && foundCurrentDraft
+                if savedCurrentDraft {
+                    BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
+                }
+                return savedCurrentDraft
+            } ?? false
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                guard self.editDocumentClearIsCurrent else {
+                    self.endDraftSaveFlight()
+                    self.retireClearedEditDocument()
+                    completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
+                    return
+                }
                 // 状态只在三项全对时写：仍是本篇、仍是入队时的账号、入队后
                 // 无新输入（版本未变）。任一失配都说明这份回包已过期——
                 // 新一轮保存已入队/在途，或排队期间已切号；旧回包不碰状态行，
@@ -836,6 +864,7 @@ extension BearyComposerViewController {
         // 全局值，与 saveDraftNow 的捕获口径一致）；两次读都用同一捕获值，
         // 重登后不把新号桶的草稿恢复进旧编辑器。
         let restoreAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        let ticket = editDocumentClearTicket
         BearyDraftStore.ioQueue.async { [weak self] in
             // P2-10：一次 loadAll 同时取最新草稿与引用集合——旧代码先 load()
             // （内部又是一次完整 loadAll 再取首项）再 loadAll()，两次读盘
@@ -843,7 +872,9 @@ extension BearyComposerViewController {
             // 篇的图片、误删其他篇图片。恢复与清理现用同一份数据。
             // 第 11 轮审计 02：读失败时直接跳过恢复与清理（loadAllResult 的
             // failure 不得当成“无草稿”，见 loadAll 注释）。
-            guard case .success(let allDrafts) = BearyDraftStore.loadAllResult(forAccount: restoreAccountId) else {
+            guard let read = BearyLocalClearDurableState.withLocalMutation(ticket, {
+                BearyDraftStore.loadAllResult(forAccount: restoreAccountId)
+            }), case .success(let allDrafts) = read else {
                 // An unreadable draft store is not proof that the current document is new.
                 // Do not auto-fill, or enqueue a metadata save, from an unknown source.
                 return
@@ -865,14 +896,16 @@ extension BearyComposerViewController {
             // 回收无主文件（杀 App 后、首存前产生的孤文件）：多槽下必须保留全部草稿
             // 与全部编辑检查点的引用并集，只留本篇会误删其他篇与检查点的本地图片。
             // 检查点任一读失败时本轮跳过清理（宁留孤文件、不误删检查点图）。
-            BearyDraftStore.withStrictReferencedLocalFiles(forAccount: restoreAccountId) { referenced in
-                BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
+            _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                BearyDraftStore.withStrictReferencedLocalFiles(forAccount: restoreAccountId) { referenced in
+                    BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
+                }
+                BearyDiaryAttachmentStore.sweep(drafts: allDrafts, accountId: restoreAccountId)
             }
             // 文件附件同款回收（草稿附件目录里的无主文件）：只留全部草稿记录
             // 引用的 storedName；读库失败时上文已 return，本轮直接跳过清理。
-            BearyDiaryAttachmentStore.sweep(drafts: allDrafts, accountId: restoreAccountId)
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self = self, self.editDocumentClearIsCurrent else { return }
                 // 52 批补充：恢复竞态门——恢复是异步读盘，落地时用户可能已经打过字；
                 // 此时整段覆盖会抹掉刚打的字（拼音组词中还会被 attributedText 重设打散）。
                 // 用户已打字时整单跳过恢复（旧草稿仍在草稿箱，不丢），只字为空时才应用。
@@ -926,6 +959,8 @@ extension BearyComposerViewController {
     /// P2-11：图片删除同样走 ioQueue——确认记录已删后把删图入队（删前再核对引用），
     /// 退场不再等删图；无记录时同样走后台队列。
     func clearDraftAndFiles(notifyOnDeleteFailure: Bool = true) {
+        guard editDocumentClearIsCurrent else { retireClearedEditDocument(); return }
+        let ticket = editDocumentClearTicket
         // 本地文件名先快照：删库是异步的，回调时 imageItems 可能已被重置。
         let localNames = imageItems.compactMap { $0.localFile }
         // 视频本地文件（mp4＋封面）随丢弃一起清，但仍需核共享桶
@@ -948,14 +983,15 @@ extension BearyComposerViewController {
         draftStatusLevel = nil
         updateDraftStatusLabel()
         if let draftIdValue = draftIdValue {
-            BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: clearAccountId) { [weak self] deleted in
+            BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: clearAccountId, ticket: ticket) { [weak self] deleted in
+                guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                 if deleted {
                     BearyDraftSongStore.set(nil, draftId: draftIdValue)
                 }
                 guard let self = self else { return }
                 if deleted {
                     // P2-11：记录已确认删除，删图走 ioQueue（删前再核对引用），不在主线程同步删。
-                    BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
+                    BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId, clearTicket: ticket)
                     BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
                         [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
                 } else if notifyOnDeleteFailure {
@@ -965,7 +1001,7 @@ extension BearyComposerViewController {
             }
         } else {
             // 无草稿记录：只有未落盘的本地图，同样走后台队列清掉。
-            BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId)
+            BearyDraftImageStore.deletePairsIfUnreferencedAsync(localNames, excludingDraftId: nil, forAccount: clearAccountId, clearTicket: ticket)
             BearyDraftImageStore.deleteDiaryVideoIfUnreferencedAsync(
                 [discardVideoFile, discardVideoPosterFile].compactMap { $0 }, accountId: discardVideoAccountId)
             refreshDraftPillWidth()

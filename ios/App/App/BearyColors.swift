@@ -1,5 +1,6 @@
 import Security
 import UIKit
+import ImageIO
 
 // 动态色 token（与 SceneDelegate 原生栏、网页三色制同值）。
 // 本文件刻意只依赖 UIKit、不引用任何 App 内类型，以便同时编进 App target
@@ -363,6 +364,20 @@ extension String {
 /// 放本文件不放 BearyNativeCommon.swift：后者不在 BearyCoreTests
 /// 与 BearyWidget target 内，测试与小组件两处编不过（#790 同款处理）；
 /// 本文件三 target 共编，路径与原子写入口随之三处可用。
+/// Shared, read-only recording path and file naming contract. The UIKit
+/// recorder and Foundation diary-store checks must use identical names.
+enum BearyVoiceFileNaming {
+    static let supportedExtensions: Set<String> = ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
+
+    static var directory: URL? {
+        BearyPaths.appSupport?.appendingPathComponent("beary_voice_-1", isDirectory: true)
+    }
+
+    static func sanitizedId(_ id: String) -> String {
+        id.sanitizedFileStem(replacingWith: "-")
+    }
+}
+
 enum BearyPaths {
     /// Application Support：本地库、草稿、附件等用户数据根目录。
     static var appSupport: URL? {
@@ -400,6 +415,52 @@ extension Data {
     func writeAtomically(to url: URL) throws {
         try write(to: url, options: .atomic)
     }
+}
+
+/// Shared pixel budget for retained picker previews. Check actual backing
+/// pixels, not UIKit points; a 3x or rotated photo must not bypass the cap.
+enum BearyPickerPreviewBudget {
+    static let maxSide = 1600
+    static func accepts(_ image: UIImage) -> Bool {
+        if let cg = image.cgImage {
+            return cg.width > 0 && cg.height > 0 && max(cg.width, cg.height) <= maxSide
+        }
+        let width = image.size.width * image.scale
+        let height = image.size.height * image.scale
+        return width > 0 && height > 0 && max(width, height) <= CGFloat(maxSide)
+    }
+
+    /// Decode only the already prepared compressed JPEG, never keep the
+    /// original UIImage/CIImage/CGImage backing (even for small or cropped
+    /// inputs). Transform EXIF orientation and eagerly decode bounded pixels.
+    static func decodePreparedJPEG(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return decodePreparedJPEG(source: source)
+    }
+
+    static func decodePreparedJPEG(at url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
+        return decodePreparedJPEG(source: source)
+    }
+
+    static func decodePreparedPair(full: URL, thumb: URL) -> UIImage? {
+        decodePreparedJPEG(at: full) ?? decodePreparedJPEG(at: thumb)
+    }
+
+    private static func decodePreparedJPEG(source: CGImageSource) -> UIImage? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0, max(width, height) <= maxSide else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: maxSide,
+                       kCGImageSourceShouldCacheImmediately: true]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let image = UIImage(cgImage: cg, scale: 1, orientation: .up)
+        return accepts(image) ? image : nil
+    }
+
 }
 
 /// One verified temporary resource stream. A PhotoKit callback can deliver
