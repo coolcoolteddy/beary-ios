@@ -198,6 +198,98 @@ enum BearyDiaryLock {
     private static var backgroundGeneration = 0
     private static var revealedEntryIds: Set<RevealKey> = []
 
+    // Capture before asking for vault access. Offline local profiles and
+    // confirmed guests can mutate their shared local bucket without a token.
+    struct MutationIdentity {
+        let accountId: Int
+        let clear: BearyLocalClearDurableState.LocalMutationTicket
+        private let ownerGeneration: UInt64
+        private let credential: String?
+        private let session, auth, purge, cloud, background: Int
+
+        init?() {
+            guard Thread.isMainThread else { return nil }
+            ensureRevealResetObserver()
+            ownerGeneration = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+            let manager = SessionManager.shared
+            session = manager.currentSessionGeneration
+            auth = manager.currentAuthEpoch
+            let id = manager.currentUser?.id ?? SessionManager.localAccountId
+            // A replacement credential must not borrow the cached profile.
+            // A tokenless local profile may still work offline.
+            credential = manager.currentSessionToken().map { BearyCrypto.sha256Hex($0) }
+            guard credential == nil || manager.handoffLocalOwner() == id else { return nil }
+            accountId = id
+            purge = BearyEntrySync.shared.purgeGeneration(forAccountId: id)
+            cloud = BearyCloudKitCheckpointStore.currentClearEpoch
+            background = revealLock.withLock { backgroundGeneration }
+            guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
+            clear = ticket
+            guard active else { return nil }
+        }
+
+        var active: Bool {
+            let manager = SessionManager.shared
+            let matches = accountId == SessionManager.localAccountId
+                ? manager.isConfirmedLocalGuest : accountId > 0 && manager.currentUser?.id == accountId
+            return matches && manager.currentSessionGeneration == session && manager.currentAuthEpoch == auth
+                && manager.currentSessionToken().map({ BearyCrypto.sha256Hex($0) }) == credential
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge
+                && BearyCloudKitCheckpointStore.currentClearEpoch == cloud
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear)
+                && revealLock.withLock { backgroundGeneration == background }
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == ownerGeneration
+        }
+    }
+
+    final class MutationPage {
+        let owner: MutationIdentity
+        private let source: BearyEntrySyncStore.RowSnapshot
+        var publication: Int { source.publication }
+        private var live = true
+
+        init?(grant: BearyDiaryVaultGate.Grant) {
+            let owner = grant.owner
+            guard Thread.isMainThread, grant.live, owner.active, let captured = BearyEntrySyncStore.RowSnapshot.capture()
+            else { return nil }
+            self.owner = owner
+            source = captured
+        }
+
+        func invalidate() {
+            revealLock.withLock {
+                guard live else { return }
+                BearyPeoplePublicationFence.shared.retirePreparedRow()
+                live = false
+            }
+        }
+
+        var active: Bool { owner.active && revealLock.withLock { live } }
+        var snapshotCurrent: Bool { active && source.current() }
+
+        // A vault grant authorizes this metadata transition only. A locked
+        // diary stays locked, even if its content has never been revealed.
+        func unarchive(_ original: Entry, completion: @escaping (Entry?) -> Void) {
+            guard Thread.isMainThread, snapshotCurrent, original.isArchived else {
+                completion(nil)
+                return
+            }
+            BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId,
+                work: { [self] () -> BearyEntrySyncStore.RowReceipt? in
+                    BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                        BearyEntrySyncStore.commitUnarchive(accountId: owner.accountId, original: original,
+                            source: source, authorized: { self.active })
+                    } ?? nil
+                }, completion: { [self] result in
+                    DispatchQueue.main.async {
+                        guard let receipt = result ?? nil, self.active,
+                              self.source.current(at: receipt.publication) else { completion(nil); return }
+                        completion(receipt.entry)
+                    }
+                })
+        }
+    }
+
     private static func revealKey(entry: Entry) -> RevealKey? {
         guard let id = entry.id, !id.isEmpty,
               let account = SessionManager.shared.currentUser?.id
@@ -250,6 +342,7 @@ enum BearyDiaryLock {
 
     private static func invalidateReveals() {
         let hadReveal = revealLock.withLock {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
             backgroundGeneration &+= 1
             let hadReveal = !revealedEntryIds.isEmpty
             revealedEntryIds.removeAll()

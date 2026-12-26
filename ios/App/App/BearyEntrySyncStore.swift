@@ -581,6 +581,32 @@ final class BearyPeoplePublicationFence {
 
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
 
+    // Same lock as begin/end. A retirement races only the last permission
+    // check, never blocks on staging, and is not itself an authorization.
+    private var retirement: UInt64 = 0
+    private var ownerGeneration: UInt64 = 0
+
+    func retirePreparedRow(ownerChanged: Bool = false) {
+        lock.withLock {
+            retirement &+= 1
+            if ownerChanged { ownerGeneration &+= 1 }
+        }
+    }
+
+    var rowOwnerGeneration: UInt64 { lock.withLock { ownerGeneration } }
+    fileprivate var beforeRowCheck: UInt64 { lock.withLock { retirement } }
+
+    fileprivate func installRow(staged: URL, primary: URL, publication: Int, checked: UInt64) -> Int? {
+        lock.withLock {
+            guard writers == 0, generation == publication, retirement == checked,
+                  Darwin.rename(staged.path, primary.path) == 0 else { return nil }
+            generation &+= 1
+            return generation
+        }
+    }
+
+    fileprivate func notifyInstalledRow() { onChange() }
+
     /// Atomically admit a short, nonblocking external submission against
     /// the same fence used by primary/trash writers. Never perform disk
     /// work or wait for the external callback inside this closure.
@@ -1927,6 +1953,137 @@ enum BearyEntrySyncStore {
               attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
         return try? Data(contentsOf: url)
     }
+
+    /// Captured before reading the list. A stale page can be reloaded,
+    /// but a queued tap cannot acquire a new snapshot or a new clear ticket.
+    struct RowSnapshot {
+        let publication: Int
+        let trash: Int
+        let tombstones: Int
+
+        static func capture() -> Self? {
+            guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+            return Self(publication: publication, trash: BearyTrashSyncStore.currentWriteSequence(),
+                        tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        }
+
+        func current(at installed: Int? = nil) -> Bool {
+            BearyTrashSyncStore.currentWriteSequence() == trash
+                && BearyTombstoneStore.currentPeopleExposureRevision() == tombstones
+                && BearyPeoplePublicationFence.shared.current() == (installed ?? publication)
+        }
+    }
+
+    struct RowReceipt {
+        let entry: Entry
+        let publication: Int
+    }
+
+    // Called on the existing diary queue under the original local mutation claim.
+    static func commitUnarchive(accountId: Int, original: Entry, source: RowSnapshot,
+                                authorized: () -> Bool) -> RowReceipt? {
+        guard let directory = accountDir(accountId: accountId), let id = original.id, !id.isEmpty,
+              source.current(), authorized(),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              !blocked.contains(id),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: source.trash, expectedPublication: source.publication),
+              !trash.contains(id) else { return nil }
+        return installUnarchive(in: directory, original: original, source: source, fence: .shared,
+            authorized: { authorized() && source.current() },
+            didInstall: { bumpRevision(accountId: accountId) })
+    }
+
+    private static func sameModels(_ lhs: [Entry], _ rhs: [Entry]) -> Bool {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let left = try? encoder.encode(lhs), let right = try? encoder.encode(rhs) else { return false }
+        return left == right
+    }
+
+    // Preserve the envelope, unknown keys and sibling data. Verify the
+    // complete decoded day after editing just the three archive fields.
+    private static func unarchivedBytes(_ bytes: Data, index: Int, expected: [Entry]) -> Data? {
+        guard let object = try? JSONSerialization.jsonObject(with: bytes) else { return nil }
+        var envelope = object as? [String: Any]
+        guard var items = (envelope?["items"] ?? object) as? [[String: Any]],
+              items.count == expected.count, items[index]["updatedAt"] == nil,
+              items[index]["archivedAt"] == nil, let updated = expected[index].updatedAt else { return nil }
+        items[index]["archived"] = 0
+        items[index].removeValue(forKey: "archived_at")
+        items[index]["updated_at"] = updated
+        envelope?["items"] = items
+        let result: Any
+        if let envelope { result = envelope } else { result = items }
+        guard let data = try? JSONSerialization.data(withJSONObject: result),
+              let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: data, decoder: BearyJSON.decoder),
+              sameModels(rows, expected) else { return nil }
+        return data
+    }
+
+    private static func installUnarchive(in directory: URL, original: Entry, source: RowSnapshot,
+                                         fence: BearyPeoplePublicationFence, authorized: () -> Bool,
+                                         didInstall: () -> Void) -> RowReceipt? {
+        guard original.isArchived, !original.isPlaceholder, let id = original.id, !id.isEmpty,
+              let created = original.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: original.tzName), isDayKey(day),
+              fence.current() == source.publication,
+              strictReceiptEntries(in: directory, matching: [id], allowMissing: false)?.count == 1
+        else { return nil }
+        let primary = directory.appendingPathComponent(day + ".json")
+        guard let bytes = primaryDayBytes(at: primary), BearyStoreSchema.mayWrite(to: primary),
+              var rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: bytes, decoder: BearyJSON.decoder),
+              let index = rows.firstIndex(where: { $0.id == id }) else { return nil }
+        // Exactly the two viewer-only normalizations in loadDay. Persist
+        // neither normalization, including on legacy guest/offline rows.
+        var displayed = rows[index]
+        displayed.isMine = true
+        displayed.placeholder = nil
+        let revision = displayed.updatedAt ?? created
+        guard sameModels([displayed], [original]), revision < Int.max else { return nil }
+        rows[index].archived = 0
+        rows[index].archivedAt = nil
+        rows[index].updatedAt = max(Date.nowMs, revision + 1)
+        guard let intended = unarchivedBytes(bytes, index: index, expected: rows) else { return nil }
+        // The temp file is outside live, backup and sync staging. No
+        // directory creation, fallback reconstruction or quarantine.
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        do { try intended.writeAtomically(to: staged) } catch { return nil }
+        guard primaryDayBytes(at: staged) == intended, primaryDayBytes(at: primary) == bytes else { return nil }
+
+        // Store checks may take locks. Never run them under the publication
+        // lock. Each authority retires this comparison before changing state.
+        let checked = fence.beforeRowCheck
+        guard authorized() else { return nil }
+        var installed: Int?
+        _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+            installed = fence.installRow(staged: staged, primary: primary, publication: source.publication, checked: checked)
+        }
+        guard let installed else { return nil }
+        fence.notifyInstalledRow()
+        didInstall()
+        guard let actual = primaryDayBytes(at: primary), actual == intended,
+              let readback = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: actual, decoder: BearyJSON.decoder),
+              sameModels(readback, rows), fence.current() == installed else { return nil }
+        var result = readback[index]
+        result.isMine = true
+        result.placeholder = nil
+        return RowReceipt(entry: result, publication: installed)
+    }
+
+    #if DEBUG
+    // The core test target compiles this file directly, without the UI.
+    static func testUnarchive(in directory: URL, original: Entry, source: RowSnapshot,
+                              fence: BearyPeoplePublicationFence, authorized: () -> Bool,
+                              didInstall: () -> Void) -> RowReceipt? {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+              fence !== BearyPeoplePublicationFence.shared else { return nil }
+        return installUnarchive(in: directory, original: original, source: source, fence: fence,
+                                authorized: authorized, didInstall: didInstall)
+    }
+    #endif
 
     /// Single-file publication receipt, also used by the staging writer.
     /// The injected writer is restricted to synthetic tests; production
@@ -5146,6 +5303,7 @@ enum BearyTrashSyncStore {
     private static var writeSequence = 0
     static func noteTrashWrite() {
         writeSequenceLock.lock()
+        BearyPeoplePublicationFence.shared.retirePreparedRow()
         writeSequence += 1
         writeSequenceLock.unlock()
         DispatchQueue.main.async {

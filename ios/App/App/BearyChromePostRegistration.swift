@@ -52,9 +52,10 @@ extension BearyChromeViewController {
     /// 移出暗格成功后刷新时间线，让该篇重新出现（统计计数不变，不动个人页）。
     /// 行点按开详情走本地 Entry（离线可用）；详情页变化经 onVaultChanged 刷新时间线。
     func presentArchived() {
-        BearyDiaryVaultGate.requestAccess { [weak self] granted in
-            guard granted, let self = self else { return }
+        BearyDiaryVaultGate.requestArchiveList { [weak self] grant in
+            guard let grant, let self = self else { return }
             let vc = BearyArchivedViewController()
+            vc.vaultScope = grant
             self.archivedEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
             vc.onClose = { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) }
             vc.onUnarchived = { [weak self] _ in
