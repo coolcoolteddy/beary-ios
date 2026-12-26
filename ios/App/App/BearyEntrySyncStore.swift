@@ -241,6 +241,327 @@ enum BearyLegacyMediaProof {
     }
 }
 
+/// Durable retirement is distinct from importing records. A partial batch
+/// must never replay old records on the next launch. The receipt survives the
+/// backup's normal retention period and contains only fingerprints and paths.
+enum BearyLegacyRetirement {
+    struct Stamp: Codable, Equatable {
+        let kind: String
+        let device: UInt64
+        let inode: UInt64
+        let bytes: UInt64
+        let modified: Date
+        let digest: String?
+    }
+
+    struct Plan: Codable, Equatable {
+        let version: Int
+        let sourceId: Int
+        let backupName: String
+        var members: [String: [String: Stamp]]
+        let defaults: [String: String]
+        let expiryAllowed: Bool
+        var importStarted: Bool
+        var admittedForRetirement: Bool
+        var completedAtMs: Int64?
+        var backupRemoved: Bool
+    }
+
+    private static let fm = FileManager.default
+    static let receiptPrefix = "beary_legacy_retirement_receipt_"
+    static let backupPrefix = "beary_single_bucket_legacy_backup_"
+
+    // The Settings clear worker already persists this exact key before
+    // touching any local files. Unknown marker values also deny admission.
+    static func clearPending() -> Bool {
+        UserDefaults.standard.object(forKey: "beary_clear_local_data_inflight") != nil
+    }
+
+    private static func stamp(_ url: URL, digest: String? = nil) -> Stamp? {
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              let type = attrs[.type] as? FileAttributeType,
+              type == .typeDirectory || type == .typeRegular,
+              let device = attrs[.systemNumber] as? NSNumber,
+              let inode = attrs[.systemFileNumber] as? NSNumber,
+              let size = attrs[.size] as? NSNumber,
+              let date = attrs[.modificationDate] as? Date else { return nil }
+        return Stamp(kind: type.rawValue, device: device.uint64Value, inode: inode.uint64Value,
+                     bytes: size.uint64Value, modified: date, digest: digest)
+    }
+
+    static func absent(_ url: URL) -> Bool {
+        do {
+            _ = try fm.attributesOfItem(atPath: url.path)
+            return false
+        } catch let error as NSError {
+            return error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code)
+        }
+    }
+
+    private static func digest(_ url: URL) -> String? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        var sha = SHA256()
+        do {
+            while let bytes = try file.read(upToCount: 256 * 1024), !bytes.isEmpty {
+                sha.update(data: bytes)
+            }
+        } catch { return nil }
+        return sha.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func capture(_ url: URL, relative: String, hashBytes: Bool,
+                                into rows: inout [String: Stamp]) -> Bool {
+        guard let before = stamp(url) else { return false }
+        if before.kind == FileAttributeType.typeDirectory.rawValue {
+            guard let names = try? fm.contentsOfDirectory(atPath: url.path) else { return false }
+            for name in names {
+                let path = relative.isEmpty ? name : relative + "/" + name
+                guard capture(url.appendingPathComponent(name), relative: path, hashBytes: hashBytes, into: &rows) else { return false }
+            }
+            guard let after = try? fm.contentsOfDirectory(atPath: url.path), Set(names) == Set(after) else { return false }
+            rows[relative] = before
+        } else if hashBytes {
+            guard let hash = digest(url), let result = stamp(url, digest: hash) else { return false }
+            rows[relative] = result
+        } else {
+            rows[relative] = before
+        }
+        return stamp(url) == before
+    }
+
+    static func manifest(_ url: URL, hashBytes: Bool = true) -> [String: Stamp]? {
+        var rows: [String: Stamp] = [:]
+        return capture(url, relative: "", hashBytes: hashBytes, into: &rows) ? rows : nil
+    }
+
+    private static func metadataMatches(_ url: URL, proof: [String: Stamp]) -> Bool {
+        let identity = proof.mapValues { value in
+            Stamp(kind: value.kind, device: value.device, inode: value.inode, bytes: value.bytes,
+                  modified: value.modified, digest: nil)
+        }
+        return manifest(url, hashBytes: false) == identity
+    }
+
+    static func expirySafeInputs(sourceId: Int, members: [String: [String: Stamp]],
+                                 defaults: [String: String]) -> Bool {
+        guard defaults.values.allSatisfy({ $0 == "absent" }) else { return false }
+        // The original attachment migration excludes demo/sample entry dirs.
+        // An excluded legacy subtree was not copied; never delete it on age.
+        if let entries = members["beary_entry_attachments_\(sourceId)"] {
+            return !entries.keys.contains { relative in
+                guard let top = relative.split(separator: "/").first else { return false }
+                return Entry.sampleEntryIds.contains(String(top))
+            }
+        }
+        return true
+    }
+
+    static func exclusiveMove(_ source: URL, _ destination: URL) -> Bool {
+        source.withUnsafeFileSystemRepresentation { src in
+            destination.withUnsafeFileSystemRepresentation { dst in
+                guard let src, let dst else { return false }
+                return renamex_np(src, dst, UInt32(RENAME_EXCL)) == 0
+            }
+        }
+    }
+
+    static func receiptURL(base: URL, sourceId: Int) -> URL {
+        base.appendingPathComponent(receiptPrefix + String(sourceId) + ".json")
+    }
+
+    private static func safeName(_ name: String) -> Bool {
+        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains("\0")
+    }
+
+    static func load(base: URL, sourceId: Int) -> Plan? {
+        let url = receiptURL(base: base, sourceId: sourceId)
+        guard let before = stamp(url), before.kind == FileAttributeType.typeRegular.rawValue,
+              let bytes = try? Data(contentsOf: url), stamp(url) == before,
+              let plan = try? JSONDecoder().decode(Plan.self, from: bytes),
+              plan.version == 1, plan.sourceId == sourceId, safeName(plan.backupName),
+              plan.backupName.hasPrefix(backupPrefix + String(sourceId) + "_"),
+              plan.members.keys.allSatisfy(safeName) else { return nil }
+        return plan
+    }
+
+    private static func persist(_ plan: Plan, base: URL, previous: Plan?) -> Bool {
+        let url = receiptURL(base: base, sourceId: plan.sourceId)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let bytes = try? encoder.encode(plan), !clearPending() else { return false }
+        if let previous {
+            guard load(base: base, sourceId: plan.sourceId) == previous else { return false }
+            do { try bytes.writeAtomically(to: url) } catch { return false }
+        } else {
+            guard absent(url) else { return false }
+            let stageDir = base.appendingPathComponent(backupPrefix + String(plan.sourceId) + "_stage-" + UUID().uuidString,
+                                                       isDirectory: true)
+            do {
+                try fm.createDirectory(at: stageDir, withIntermediateDirectories: false,
+                                       attributes: [.posixPermissions: 0o700])
+            } catch { return false }
+            defer { try? fm.removeItem(at: stageDir) }
+            let stage = stageDir.appendingPathComponent("receipt")
+            do { try bytes.write(to: stage, options: .withoutOverwriting) } catch { return false }
+            guard (try? Data(contentsOf: stage)) == bytes, !clearPending(),
+                  exclusiveMove(stage, url) else { return false }
+        }
+        return load(base: base, sourceId: plan.sourceId) == plan
+    }
+
+    static func prepare(base: URL, sourceId: Int, names: Set<String>, defaults: [String: String],
+                        expiryAllowed: Bool, currentNames: () -> Set<String>?) -> Plan? {
+        guard !clearPending(), names.allSatisfy(safeName),
+              absent(receiptURL(base: base, sourceId: sourceId)) else { return nil }
+        var members: [String: [String: Stamp]] = [:]
+        for name in names {
+            guard let proof = manifest(base.appendingPathComponent(name)) else { return nil }
+            members[name] = proof
+        }
+        guard currentNames() == names else { return nil }
+        let backupName = backupPrefix + String(sourceId) + "_" + String(Int(Date().timeIntervalSince1970))
+            + "_" + UUID().uuidString
+        let plan = Plan(version: 1, sourceId: sourceId, backupName: backupName, members: members,
+                        defaults: defaults,
+                        expiryAllowed: expiryAllowed && expirySafeInputs(sourceId: sourceId, members: members, defaults: defaults),
+                        importStarted: false, admittedForRetirement: false, completedAtMs: nil, backupRemoved: false)
+        guard persist(plan, base: base, previous: nil) else { return nil }
+        return plan
+    }
+
+    /// A prepared plan has not started mutating the target. On restart it
+    /// may still begin if every source byte matches the original manifest.
+    /// The started phase is durable before calling any actual merge.
+    static func beginImport(base: URL, plan: Plan, currentNames: () -> Set<String>?,
+                            currentDefaults: () -> [String: String]?, freshlyPrepared: Bool = false) -> Plan? {
+        guard !clearPending(), !plan.importStarted, !plan.admittedForRetirement,
+              load(base: base, sourceId: plan.sourceId) == plan,
+              currentNames() == Set(plan.members.keys), currentDefaults() == plan.defaults else { return nil }
+        for (name, proof) in plan.members {
+            let source = base.appendingPathComponent(name)
+            let matches = freshlyPrepared ? metadataMatches(source, proof: proof) : manifest(source) == proof
+            guard matches else { return nil }
+        }
+        guard currentNames() == Set(plan.members.keys), currentDefaults() == plan.defaults else { return nil }
+        var started = plan
+        started.importStarted = true
+        return persist(started, base: base, previous: plan) ? started : nil
+    }
+
+    /// The plan is persisted before the old merge starts. If the process dies
+    /// during import, no automatic retry can prove that replay is harmless.
+    /// Keep the source and require the actual successful merge's admission.
+    static func admitVerifiedImport(base: URL, plan: Plan, currentNames: () -> Set<String>?,
+                                    currentDefaults: () -> [String: String]?) -> Plan? {
+        guard !clearPending(), plan.importStarted, !plan.admittedForRetirement,
+              currentNames() == Set(plan.members.keys), currentDefaults() == plan.defaults else { return nil }
+        for (name, proof) in plan.members {
+            guard manifest(base.appendingPathComponent(name)) == proof else { return nil }
+        }
+        guard currentNames() == Set(plan.members.keys), currentDefaults() == plan.defaults else { return nil }
+        var admitted = plan
+        admitted.admittedForRetirement = true
+        return persist(admitted, base: base, previous: plan) ? admitted : nil
+    }
+
+    /// Reconcile only this already admitted plan. No overwrite, no replay,
+    /// no guessing from an absent source or an existing target.
+    static func finish(base: URL, plan: Plan, currentNames: () -> Set<String>?,
+                       currentDefaults: () -> [String: String]?,
+                       move: (URL, URL) -> Bool = BearyLegacyRetirement.exclusiveMove) -> Bool {
+        let backup = base.appendingPathComponent(plan.backupName, isDirectory: true)
+        let expected = Set(plan.members.keys)
+        guard !clearPending(), plan.admittedForRetirement,
+              load(base: base, sourceId: plan.sourceId) == plan,
+              currentDefaults() == plan.defaults, let remaining = currentNames(),
+              remaining.isSubset(of: expected) else { return false }
+        if let _ = plan.completedAtMs {
+            // A previously verified completed receipt outlives normal expiry
+            // or an explicit user-authorized removal of the backup itself.
+            guard remaining.isEmpty else { return false }
+            // The completed receipt proves the historical rename. Rehash the
+            // backup only when evaluating expiry, not on every app launch.
+            if absent(backup), !plan.backupRemoved {
+                return compactMissingBackup(base: base, plan: plan,
+                    currentNames: currentNames, currentDefaults: currentDefaults)
+            }
+            return true
+        }
+        if absent(backup) {
+            do { try fm.createDirectory(at: backup, withIntermediateDirectories: false) }
+            catch { return false }
+        }
+        guard let backupType = stamp(backup), backupType.kind == FileAttributeType.typeDirectory.rawValue,
+              let names = try? fm.contentsOfDirectory(atPath: backup.path),
+              Set(names).isSubset(of: expected) else { return false }
+        // Prove the whole partition before moving a single remaining member.
+        for (name, proof) in plan.members {
+            let source = base.appendingPathComponent(name)
+            let destination = backup.appendingPathComponent(name)
+            if remaining.contains(name) {
+                guard absent(destination), manifest(source) == proof else { return false }
+            } else {
+                guard absent(source), manifest(destination) == proof else { return false }
+            }
+        }
+        for name in remaining.sorted() {
+            let source = base.appendingPathComponent(name)
+            let destination = backup.appendingPathComponent(name)
+            guard !clearPending(), currentDefaults() == plan.defaults, currentNames() != nil,
+                  let proof = plan.members[name], metadataMatches(source, proof: proof),
+                  absent(destination), move(source, destination),
+                  absent(source), manifest(destination) == proof else { return false }
+        }
+        guard !clearPending(), currentNames()?.isEmpty == true,
+              currentDefaults() == plan.defaults, backupMatches(base: base, plan: plan, hashBytes: false) else { return false }
+        var completed = plan
+        completed.completedAtMs = Int64(Date.nowMs)
+        return persist(completed, base: base, previous: plan)
+    }
+
+    static func backupMatches(base: URL, plan: Plan, hashBytes: Bool = true) -> Bool {
+        let backup = base.appendingPathComponent(plan.backupName, isDirectory: true)
+        guard let backupType = stamp(backup), backupType.kind == FileAttributeType.typeDirectory.rawValue,
+              let names = try? fm.contentsOfDirectory(atPath: backup.path),
+              Set(names) == Set(plan.members.keys) else { return false }
+        for (name, proof) in plan.members {
+            let item = backup.appendingPathComponent(name)
+            let matches = hashBytes ? manifest(item) == proof : metadataMatches(item, proof: proof)
+            guard matches else { return false }
+        }
+        return stamp(backup) == backupType
+    }
+
+    // After the actual completed backup is gone, keep only the necessary
+    // account/default fingerprints and completed deny receipt. Do not retain
+    // per-entry filenames or media hashes indefinitely.
+    @discardableResult
+    static func compactMissingBackup(base: URL, plan: Plan, currentNames: () -> Set<String>?,
+                                     currentDefaults: () -> [String: String]?) -> Bool {
+        guard !clearPending(), plan.admittedForRetirement, plan.completedAtMs != nil,
+              currentNames()?.isEmpty == true, currentDefaults() == plan.defaults,
+              absent(base.appendingPathComponent(plan.backupName)) else { return false }
+        if plan.backupRemoved { return true }
+        var compacted = plan
+        compacted.members = [:]
+        compacted.backupRemoved = true
+        return persist(compacted, base: base, previous: plan)
+    }
+
+    static func canExpire(base: URL, plan: Plan, cutoffMs: Int64, currentNames: () -> Set<String>?,
+                          currentDefaults: () -> [String: String]?) -> Bool {
+        guard !clearPending(), plan.admittedForRetirement, !plan.backupRemoved,
+              plan.expiryAllowed, expirySafeInputs(sourceId: plan.sourceId, members: plan.members, defaults: plan.defaults),
+              let completed = plan.completedAtMs, completed < cutoffMs,
+              load(base: base, sourceId: plan.sourceId) == plan,
+              currentNames()?.isEmpty == true, currentDefaults() == plan.defaults,
+              backupMatches(base: base, plan: plan) else { return false }
+        return !clearPending()
+    }
+}
+
 /// In-process exposure fence independent of persistent revision.marker and
 /// sync CAS counters. A privacy projection cannot observe a primary/trash
 /// publication in progress, even if its marker write subsequently fails.
@@ -3688,108 +4009,319 @@ enum BearyEntrySyncStore {
         var sourceAccountIds: [Int] = []
         var failedSourceAccountIds: [Int] = []
         var completedAtMs: Int64 = 0
+        var scanIncomplete: Bool?
+        var retiredAwaitingSemanticProof: [Int]?
+        var unverifiedHistoricalSources: [Int]?
+        var interruptedImportSources: [Int]?
     }
 
     private static let singleBucketDoneKey = "beary.singleBucket.migration.v1.done"
     private static let singleBucketReportKey = "beary.singleBucket.migration.v1.report"
-    static let singleBucketBackupPrefix = "beary_single_bucket_legacy_backup_"
+    static let singleBucketBackupPrefix = BearyLegacyRetirement.backupPrefix
 
     static func singleBucketMigrationReport() -> SingleBucketMigrationReport? {
         guard let data = UserDefaults.standard.data(forKey: singleBucketReportKey) else { return nil }
         return try? JSONDecoder().decode(SingleBucketMigrationReport.self, from: data)
     }
 
-    /// 存量账号 id 扫描：文件名前缀 + UserDefaults 键。只认正整数 id。
-    static func legacyAccountIds() -> [Int] {
+    private static let legacyScanPrefixes = [
+        "beary_entry_sync_", "beary_trash_sync_", "beary_sync_conflict_snapshots_", "beary_draft_v3_",
+        "beary_diary_books_", "beary_diary_templates_", "beary_voice_", "beary_entry_attachments_",
+        "beary_draft_attachments_", "beary_draft_images_", "beary_diary_book_covers_", "beary_own_media_",
+        "beary_edit_checkpoint_", "beary_snapshot_cache_"
+    ]
+    private static let legacyDefaultPrefixes = ["beary.v2.bookmarks.", "beary.v2.bookmarks.removed.",
+                                                 "beary.v2.profileAssets."]
+
+    private static func legacyId(_ name: String, prefix: String) -> Int? {
+        guard name.hasPrefix(prefix) else { return nil }
+        let digits = String(name.dropFirst(prefix.count).prefix { $0.isASCII && $0.isNumber })
+        guard let id = Int(digits), id > 0 else { return nil }
+        return id
+    }
+
+    private static let legacyControlFilePrefixes = ["beary_book_sync_", "beary_draft_sync_"]
+    private static let legacyControlDefaultPrefixes = ["beary.tombstone.pending."]
+
+    static func unresolvedLegacyControlIds(fileNames: [String], defaultKeys: [String]) -> Set<Int> {
         var ids = Set<Int>()
-        let filePrefixes = [
-            "beary_entry_sync_", "beary_trash_sync_", "beary_sync_conflict_snapshots_",
-            "beary_draft_v3_", "beary_diary_books_", "beary_diary_templates_",
-            "beary_voice_", "beary_entry_attachments_", "beary_draft_attachments_",
-            "beary_draft_images_", "beary_diary_book_covers_", "beary_own_media_",
-            "beary_edit_checkpoint_", "beary_snapshot_cache_",
-        ]
-        if let base = BearyPaths.appSupport,
-           let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            for name in names {
-                if name.hasPrefix(singleBucketBackupPrefix) { continue }
-                for prefix in filePrefixes where name.hasPrefix(prefix) {
-                    let rest = String(name.dropFirst(prefix.count))
-                    var digits = ""
-                    for ch in rest {
-                        if ch.isNumber { digits.append(ch) } else { break }
-                    }
-                    if let id = Int(digits), id > 0 { ids.insert(id) }
-                }
+        for name in fileNames {
+            for prefix in legacyControlFilePrefixes {
+                if let id = legacyId(name, prefix: prefix) { ids.insert(id) }
             }
         }
-        let keyPrefixes = ["beary.v2.bookmarks.", "beary.v2.bookmarks.removed.",
-                           "beary.v2.profileAssets."]
-        for key in UserDefaults.standard.dictionaryRepresentation().keys {
-            for prefix in keyPrefixes where key.hasPrefix(prefix) {
-                let rest = String(key.dropFirst(prefix.count))
-                var digits = ""
-                for ch in rest {
-                    if ch.isNumber { digits.append(ch) } else { break }
-                }
-                if let id = Int(digits), id > 0 { ids.insert(id) }
+        for key in defaultKeys {
+            for prefix in legacyControlDefaultPrefixes {
+                if let id = legacyId(key, prefix: prefix) { ids.insert(id) }
+            }
+        }
+        return ids
+    }
+
+    static func discoveredLegacyAccountIds(fileNames: [String], defaultKeys: [String]) -> [Int]? {
+        var ids = unresolvedLegacyControlIds(fileNames: fileNames, defaultKeys: defaultKeys)
+        for name in fileNames {
+            for prefix in [BearyLegacyRetirement.receiptPrefix, singleBucketBackupPrefix]
+                where name.hasPrefix(prefix) && legacyId(name, prefix: prefix) == nil {
+                return nil
+            }
+            for prefix in legacyScanPrefixes + [BearyLegacyRetirement.receiptPrefix, singleBucketBackupPrefix] {
+                if let id = legacyId(name, prefix: prefix) { ids.insert(id) }
+            }
+        }
+        for key in defaultKeys {
+            for prefix in legacyDefaultPrefixes {
+                if let id = legacyId(key, prefix: prefix) { ids.insert(id) }
             }
         }
         return ids.sorted()
     }
 
-    private static func cleanupExpiredSingleBucketBackups() {
-        guard let base = BearyPaths.appSupport,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return }
-        let cutoff = Date().addingTimeInterval(-30 * 24 * 3600)
-        for name in names where name.hasPrefix(singleBucketBackupPrefix) {
-            let url = base.appendingPathComponent(name)
-            let modified = FileManager.default.modificationDate(at: url)
-            if let modified = modified, modified < cutoff {
-                try? FileManager.default.removeItem(at: url)
+    private static func strictLegacyAccountIds(base: URL) -> [Int]? {
+        let names: [String]
+        if BearyLegacyRetirement.absent(base) { names = [] }
+        else if let listed = try? FileManager.default.contentsOfDirectory(atPath: base.path) { names = listed }
+        else { return nil }
+        return discoveredLegacyAccountIds(fileNames: names,
+            defaultKeys: Array(UserDefaults.standard.dictionaryRepresentation().keys))
+    }
+
+    static func legacyAccountIds() -> [Int] {
+        guard let base = BearyPaths.appSupport else { return [] }
+        return strictLegacyAccountIds(base: base) ?? []
+    }
+
+    /// Use the established retirement names only. An extra old file matching
+    /// the account scan is unresolved evidence, not permission to ignore it.
+    private static func retirementNames(base: URL, sourceId: Int) -> Set<String>? {
+        let names: [String]
+        if BearyLegacyRetirement.absent(base) { names = [] }
+        else if let listed = try? FileManager.default.contentsOfDirectory(atPath: base.path) { names = listed }
+        else { return nil }
+        guard !unresolvedLegacyControlIds(fileNames: names,
+            defaultKeys: Array(UserDefaults.standard.dictionaryRepresentation().keys)).contains(sourceId) else { return nil }
+        let fixed = Set([
+            "beary_entry_sync_\(sourceId)", "beary_entry_sync_\(sourceId).staging",
+            "beary_entry_sync_\(sourceId).bak", "beary_entry_sync_\(sourceId)_state.json",
+            "beary_entry_sync_\(sourceId)_outbox.json", "beary_trash_sync_\(sourceId)",
+            "beary_trash_sync_\(sourceId)_state.json", "beary_sync_conflict_snapshots_\(sourceId)",
+            "beary_draft_v3_\(sourceId).json", "beary_draft_images_\(sourceId)",
+            "beary_diary_books_\(sourceId).json", "beary_diary_book_covers_\(sourceId)",
+            "beary_diary_templates_\(sourceId).json", "beary_voice_\(sourceId)",
+            "beary_entry_attachments_\(sourceId)", "beary_draft_attachments_\(sourceId)",
+            "beary_own_media_\(sourceId)", "beary_mine_search_\(sourceId).sqlite3",
+            "beary_mine_search_\(sourceId).sqlite3-wal", "beary_mine_search_\(sourceId).sqlite3-shm",
+            "beary_mine_search_\(sourceId).sqlite3-journal"
+        ])
+        let prefixes = ["beary_edit_checkpoint_\(sourceId)_", "beary_snapshot_cache_\(sourceId)_"]
+        let selected = Set(names.filter { name in fixed.contains(name) || prefixes.contains(where: { name.hasPrefix($0) }) })
+        let discovered = Set(names.filter { name in legacyScanPrefixes.contains(where: { legacyId(name, prefix: $0) == sourceId }) })
+        guard discovered.isSubset(of: selected) else { return nil }
+        return selected
+    }
+
+    /// Old physical defaults remain read-only migration inputs. Fingerprint
+    /// them rather than repeatedly applying unchanged stale records at launch.
+    private static func retirementDefaults(sourceId: Int) -> [String: String]? {
+        let known = Set(legacyDefaultPrefixes.map { $0 + String(sourceId) })
+        let keys = Array(UserDefaults.standard.dictionaryRepresentation().keys)
+        guard !unresolvedLegacyControlIds(fileNames: [], defaultKeys: keys).contains(sourceId) else { return nil }
+        let matching = keys.filter { key in
+            legacyDefaultPrefixes.contains { legacyId(key, prefix: $0) == sourceId }
+        }
+        guard Set(matching).isSubset(of: known) else { return nil }
+        var result: [String: String] = [:]
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        for prefix in legacyDefaultPrefixes {
+            let key = prefix + String(sourceId)
+            guard let raw = UserDefaults.standard.object(forKey: key) else {
+                result[key] = "absent"
+                continue
             }
+            let data: Data
+            if prefix == "beary.v2.profileAssets." {
+                guard let stored = raw as? Data else { return nil }
+                data = stored
+            } else {
+                guard let table = raw as? [String: Int], let encoded = try? encoder.encode(table) else { return nil }
+                data = encoded
+            }
+            result[key] = "sha256:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        }
+        return result
+    }
+
+    private static func hasUnknownHistoricalBackup(base: URL, sourceId: Int, admitted: String?) -> Bool {
+        if BearyLegacyRetirement.absent(base) { return false }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return true }
+        return names.contains { name in
+            guard name != admitted, legacyId(name, prefix: singleBucketBackupPrefix) == sourceId else { return false }
+            // The exclusive receipt publication moves its only staged file
+            // out of the stage directory. A crash after that success may
+            // leave a truly empty stage. With an admitted receipt path, this
+            // empty directory is not a separate historical backup.
+            if admitted != nil, name.hasPrefix(singleBucketBackupPrefix + String(sourceId) + "_stage-") {
+                let url = base.appendingPathComponent(name)
+                if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                   attrs[.type] as? FileAttributeType == .typeDirectory,
+                   let children = try? FileManager.default.contentsOfDirectory(atPath: url.path), children.isEmpty {
+                    return false
+                }
+            }
+            return true
         }
     }
 
-    /// 启动迁移入口（同步执行，调用方在进主界面前调；幂等）。
+    /// Only the byte-proven media paths from the existing migration proof
+    /// qualify here. Other historical metadata/voice/book/outbox semantics
+    /// still lack independent preservation receipts; they remain recoverable.
+    private static func retirementExpiryAllowed(base: URL, sourceId: Int, names: Set<String>) -> Bool {
+        guard retirementNames(base: base, sourceId: sourceId) != nil,
+              let defaults = retirementDefaults(sourceId: sourceId),
+              defaults.values.allSatisfy({ $0 == "absent" }) else { return false }
+        let verified = Set(["beary_own_media_\(sourceId)", "beary_entry_attachments_\(sourceId)",
+                            "beary_draft_attachments_\(sourceId)", "beary_draft_images_\(sourceId)"])
+        guard names.allSatisfy({ verified.contains($0) || $0.hasPrefix("beary_snapshot_cache_\(sourceId)_") }),
+              BearyLegacyRetirement.absent(base.appendingPathComponent("beary_book_sync_\(sourceId).json")),
+              BearyLegacyRetirement.absent(base.appendingPathComponent("beary_draft_sync_\(sourceId).json")),
+              UserDefaults.standard.object(forKey: "beary.tombstone.pending.\(sourceId)") == nil else { return false }
+        return true
+    }
+
+    private static func cleanupExpiredSingleBucketBackups(base: URL, sourceIds: [Int]) {
+        let cutoff = Int64(Date().addingTimeInterval(-30 * 24 * 3600).timeIntervalSince1970 * 1000)
+        for id in sourceIds {
+            guard let plan = BearyLegacyRetirement.load(base: base, sourceId: id),
+                  !hasUnknownHistoricalBackup(base: base, sourceId: id, admitted: plan.backupName),
+                  retirementExpiryAllowed(base: base, sourceId: id, names: Set(plan.members.keys)),
+                  BearyLegacyRetirement.canExpire(base: base, plan: plan, cutoffMs: cutoff,
+                      currentNames: { retirementNames(base: base, sourceId: id) },
+                      currentDefaults: { retirementDefaults(sourceId: id) }) else { continue }
+            // Preserve the existing 30-day policy only for a proven complete
+            // backup. The separate receipt remains to block stale replay.
+            do {
+                try FileManager.default.removeItem(at: base.appendingPathComponent(plan.backupName))
+            } catch { continue }
+            _ = BearyLegacyRetirement.compactMissingBackup(base: base, plan: plan,
+                currentNames: { retirementNames(base: base, sourceId: id) },
+                currentDefaults: { retirementDefaults(sourceId: id) })
+        }
+    }
+
+    private static func runPreparedLegacyImport(base: URL, plan: BearyLegacyRetirement.Plan,
+                                                report: inout SingleBucketMigrationReport,
+                                                freshlyPrepared: Bool) -> Bool {
+        let sourceId = plan.sourceId
+        let currentNames = { retirementNames(base: base, sourceId: sourceId) }
+        let currentDefaults = { retirementDefaults(sourceId: sourceId) }
+        guard (freshlyPrepared || mergeLegacyProvedMedia(from: sourceId, phase: .prepare)),
+              let started = BearyLegacyRetirement.beginImport(base: base, plan: plan,
+                  currentNames: currentNames, currentDefaults: currentDefaults,
+                  freshlyPrepared: freshlyPrepared) else { return false }
+        let result = mergeLegacyBucket(from: sourceId)
+        report.mergedEntryCount += result.mergedEntryCount
+        guard result.fullySucceeded, let evidence = result.legacyMediaEvidence,
+              legacyMediaEvidence(from: sourceId) == evidence,
+              mergeLegacyProvedMedia(from: sourceId, phase: .receipt),
+              legacyMediaEvidence(from: sourceId) == evidence,
+              let admitted = BearyLegacyRetirement.admitVerifiedImport(base: base, plan: started,
+                  currentNames: currentNames, currentDefaults: currentDefaults) else { return false }
+        return BearyLegacyRetirement.finish(base: base, plan: admitted,
+            currentNames: currentNames, currentDefaults: currentDefaults)
+    }
+
+    /// Former backup names without a durable receipt are not proof of
+    /// retirement. Resume exact plans first; never reimport a partial batch.
     @discardableResult
     static func migrateLegacyBucketsToSingleBucket() -> SingleBucketMigrationReport {
-        cleanupExpiredSingleBucketBackups()
         var report = singleBucketMigrationReport() ?? SingleBucketMigrationReport()
-        let sourceIds = legacyAccountIds()
-        if sourceIds.isEmpty {
-            if !UserDefaults.standard.bool(forKey: singleBucketDoneKey) {
-                UserDefaults.standard.set(true, forKey: singleBucketDoneKey)
-                report.completedAtMs = Int64(Date.nowMs)
-                saveSingleBucketReport(report)
-            }
+        let oldDone = UserDefaults.standard.bool(forKey: singleBucketDoneKey)
+        let reportedBefore = Set(report.sourceAccountIds).union(report.unverifiedHistoricalSources ?? [])
+        guard !BearyLegacyRetirement.clearPending(),
+              let base = BearyPaths.appSupport, let sourceIds = strictLegacyAccountIds(base: base) else {
+            report.scanIncomplete = true
+            UserDefaults.standard.set(false, forKey: singleBucketDoneKey)
+            saveSingleBucketReport(report)
             return report
         }
+        if !sourceIds.isEmpty && BearyLegacyRetirement.absent(base) {
+            do { try FileManager.ensureDirectory(at: base) }
+            catch {
+                report.scanIncomplete = true
+                UserDefaults.standard.set(false, forKey: singleBucketDoneKey)
+                saveSingleBucketReport(report)
+                return report
+            }
+        }
+        report.scanIncomplete = false
         var failed: [Int] = []
+        var retained: [Int] = []
+        var interrupted: [Int] = []
+        var unverifiedHistory = Set(report.unverifiedHistoricalSources ?? [])
+        for priorId in reportedBefore where !sourceIds.contains(priorId) {
+            // A legacy success report without its old source or a durable
+            // receipt is historical evidence only, never a fresh success.
+            unverifiedHistory.insert(priorId)
+            report.sourceAccountIds.removeAll { $0 == priorId }
+            failed.append(priorId)
+        }
         for sourceId in sourceIds {
-            let result = mergeLegacyBucket(from: sourceId)
-            report.mergedEntryCount += result.mergedEntryCount
-            if result.fullySucceeded,
-               let evidence = result.legacyMediaEvidence,
-               legacyMediaEvidence(from: sourceId) == evidence,
-               mergeLegacyProvedMedia(from: sourceId, phase: .receipt),
-               legacyMediaEvidence(from: sourceId) == evidence {
-                if !report.sourceAccountIds.contains(sourceId) {
-                    report.sourceAccountIds.append(sourceId)
+            let receiptURL = BearyLegacyRetirement.receiptURL(base: base, sourceId: sourceId)
+            let currentNames = { retirementNames(base: base, sourceId: sourceId) }
+            let currentDefaults = { retirementDefaults(sourceId: sourceId) }
+            var verified = false
+            if !BearyLegacyRetirement.clearPending() {
+                if let prior = BearyLegacyRetirement.load(base: base, sourceId: sourceId) {
+                    if !hasUnknownHistoricalBackup(base: base, sourceId: sourceId, admitted: prior.backupName) {
+                        if !prior.importStarted {
+                            verified = runPreparedLegacyImport(base: base, plan: prior,
+                                report: &report, freshlyPrepared: false)
+                        } else if prior.admittedForRetirement {
+                            verified = BearyLegacyRetirement.finish(base: base, plan: prior,
+                                currentNames: currentNames, currentDefaults: currentDefaults)
+                        }
+                    }
+                } else if BearyLegacyRetirement.absent(receiptURL),
+                          oldDone || reportedBefore.contains(sourceId) {
+                    // Old builds could set done after a partial move. Never
+                    // manufacture a new receipt by replaying its old inputs.
+                    unverifiedHistory.insert(sourceId)
+                } else if BearyLegacyRetirement.absent(receiptURL),
+                          !hasUnknownHistoricalBackup(base: base, sourceId: sourceId, admitted: nil),
+                          let names = currentNames(), let defaults = currentDefaults(),
+                          mergeLegacyProvedMedia(from: sourceId, phase: .prepare),
+                          let plan = BearyLegacyRetirement.prepare(base: base, sourceId: sourceId, names: names,
+                              defaults: defaults, expiryAllowed: retirementExpiryAllowed(base: base,
+                                  sourceId: sourceId, names: names), currentNames: currentNames) {
+                    verified = runPreparedLegacyImport(base: base, plan: plan,
+                        report: &report, freshlyPrepared: true)
                 }
-                retireLegacyBucketFiles(sourceAccountId: sourceId)
+            }
+            if verified { unverifiedHistory.remove(sourceId) }
+            if let pending = BearyLegacyRetirement.load(base: base, sourceId: sourceId),
+               pending.importStarted && !pending.admittedForRetirement { interrupted.append(sourceId) }
+            if verified, let receipt = BearyLegacyRetirement.load(base: base, sourceId: sourceId),
+               receipt.expiryAllowed, retirementExpiryAllowed(base: base, sourceId: sourceId,
+                                                               names: Set(receipt.members.keys)) {
+                if !report.sourceAccountIds.contains(sourceId) { report.sourceAccountIds.append(sourceId) }
             } else {
-                // A previously reported source can remain after a partial
-                // retirement. Do not keep it labeled complete on failed proof.
+                if verified { retained.append(sourceId) }
                 report.sourceAccountIds.removeAll { $0 == sourceId }
                 failed.append(sourceId)
             }
         }
-        report.failedSourceAccountIds = failed
-        report.completedAtMs = Int64(Date.nowMs)
-        UserDefaults.standard.set(failed.isEmpty, forKey: singleBucketDoneKey)
+        report.interruptedImportSources = interrupted
+        report.retiredAwaitingSemanticProof = retained
+        report.unverifiedHistoricalSources = unverifiedHistory.sorted()
+        report.failedSourceAccountIds = Array(Set(failed).union(unverifiedHistory)).sorted()
+        if report.failedSourceAccountIds.isEmpty { report.completedAtMs = Int64(Date.nowMs) }
+        UserDefaults.standard.set(report.failedSourceAccountIds.isEmpty, forKey: singleBucketDoneKey)
         saveSingleBucketReport(report)
-        healLocalBucketCompletion(accountId: localBucketAccountId)
+        if !BearyLegacyRetirement.clearPending() {
+            cleanupExpiredSingleBucketBackups(base: base, sourceIds: sourceIds)
+            healLocalBucketCompletion(accountId: localBucketAccountId)
+        }
         return report
     }
 
@@ -3804,7 +4336,8 @@ enum BearyEntrySyncStore {
     static func mergeLegacyBucket(from sourceAccountId: Int) -> LocalBucketMergeOutcome {
         var outcome = LocalBucketMergeOutcome()
         if sourceAccountId == localBucketAccountId { return outcome }
-        guard let sourceDir = legacyAccountDir(accountId: sourceAccountId),
+        guard !BearyLegacyRetirement.clearPending(),
+              let sourceDir = legacyAccountDir(accountId: sourceAccountId),
               let targetDir = accountDir(accountId: localBucketAccountId) else {
             outcome.aborted = true
             return outcome
@@ -3843,6 +4376,10 @@ enum BearyEntrySyncStore {
         var failedSourceDays = Set<String>()
         var sourceEntryIds = Set<String>()
         for sourceDayKey in sourceDayKeys {
+            guard !BearyLegacyRetirement.clearPending() else {
+                outcome.aborted = true
+                return outcome
+            }
             guard let sourceEntries = loadDayFile(dayKey: sourceDayKey, directory: sourceDir)
                     ?? loadDayFile(dayKey: sourceDayKey, directory: legacyBackupDir(accountId: sourceAccountId)) else {
                 failedSourceDays.insert(sourceDayKey)
@@ -3940,6 +4477,10 @@ enum BearyEntrySyncStore {
                 if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
                 return (a.id ?? "") > (b.id ?? "")
             }
+            guard !BearyLegacyRetirement.clearPending() else {
+                outcome.aborted = true
+                return outcome
+            }
             if !saveDay(accountId: localBucketAccountId, dayKey: dayKey, entries: entries) {
                 failedSourceDays.formUnion(sourceDayKeys)
             }
@@ -3956,7 +4497,8 @@ enum BearyEntrySyncStore {
         }
         // Recheck at actual publication; a partial/failed copy cannot settle
         // the historical bucket, even if diary records were already merged.
-        guard legacyMediaEvidence(from: sourceAccountId) == mediaEvidence,
+        guard !BearyLegacyRetirement.clearPending(),
+              legacyMediaEvidence(from: sourceAccountId) == mediaEvidence,
               mergeLegacyProvedMedia(from: sourceAccountId, phase: .publish),
               legacyMediaEvidence(from: sourceAccountId) == mediaEvidence else {
             outcome.sidecarsFailed = true
@@ -4100,64 +4642,6 @@ enum BearyEntrySyncStore {
         return ok
     }
 
-    /// 迁移成功后源文件整组改名留存 30 天（防删掉的日记被旧桶复活，
-    /// 也给回滚留底）。改名失败不判负：下次启动幂等重并后重试改名。
-    private static func retireLegacyBucketFiles(sourceAccountId: Int) {
-        guard let base = BearyPaths.appSupport else { return }
-        let stamp = Int(Date().timeIntervalSince1970)
-        let backupDir = base.appendingPathComponent(
-            "\(singleBucketBackupPrefix)\(sourceAccountId)_\(stamp)", isDirectory: true)
-        let names = [
-            "beary_entry_sync_\(sourceAccountId)",
-            "beary_entry_sync_\(sourceAccountId).staging",
-            "beary_entry_sync_\(sourceAccountId).bak",
-            "beary_entry_sync_\(sourceAccountId)_state.json",
-            "beary_entry_sync_\(sourceAccountId)_outbox.json",
-            "beary_trash_sync_\(sourceAccountId)",
-            "beary_trash_sync_\(sourceAccountId)_state.json",
-            "beary_sync_conflict_snapshots_\(sourceAccountId)",
-            "beary_draft_v3_\(sourceAccountId).json",
-            "beary_draft_images_\(sourceAccountId)",
-            "beary_diary_books_\(sourceAccountId).json",
-            "beary_diary_book_covers_\(sourceAccountId)",
-            "beary_diary_templates_\(sourceAccountId).json",
-            "beary_voice_\(sourceAccountId)",
-            "beary_entry_attachments_\(sourceAccountId)",
-            "beary_draft_attachments_\(sourceAccountId)",
-            "beary_own_media_\(sourceAccountId)",
-            "beary_mine_search_\(sourceAccountId).sqlite3",
-            "beary_mine_search_\(sourceAccountId).sqlite3-wal",
-            "beary_mine_search_\(sourceAccountId).sqlite3-shm",
-            "beary_mine_search_\(sourceAccountId).sqlite3-journal",
-        ]
-        var movedAny = false
-        for name in names {
-            let source = base.appendingPathComponent(name)
-            guard FileManager.default.fileExists(atPath: source.path) else { continue }
-            do {
-                try FileManager.ensureDirectory(at: backupDir)
-                try FileManager.default.moveItem(at: source, to: backupDir.appendingPathComponent(name))
-                movedAny = true
-            } catch {
-                // 留在原地，下次启动重并（幂等）后重试。
-            }
-        }
-        // 前缀文件：编辑检查点、快照缓存。
-        let prefixes = ["beary_edit_checkpoint_\(sourceAccountId)_",
-                        "beary_snapshot_cache_\(sourceAccountId)_"]
-        if let existing = try? FileManager.default.contentsOfDirectory(atPath: base.path) {
-            for name in existing where prefixes.contains(where: { name.hasPrefix($0) }) {
-                do {
-                    try FileManager.ensureDirectory(at: backupDir)
-                    try FileManager.default.moveItem(
-                        at: base.appendingPathComponent(name),
-                        to: backupDir.appendingPathComponent(name))
-                    movedAny = true
-                } catch { }
-            }
-        }
-        _ = movedAny
-    }
 
 }
 
