@@ -620,7 +620,7 @@ extension BearyTimelineViewController {
     /// （上锁不离时间线，只换模糊＋小锁；解锁同理）。容器在详情页切换锁态时调。
     func applyLockChanged(_ updated: Entry) {
         guard let entryId = updated.id, !entryId.isEmpty else { return }
-        // 动效 A1：同 applyVaultChanged，单行 reloadRows 换遮罩。
+        // 锁态不改变分区或行序，保留置顶和当日面板中同篇的每个位置。
         let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
             timelineEntries[index].faceLocked = updated.faceLocked
@@ -647,9 +647,30 @@ extension BearyTimelineViewController {
             }
         }
         cachedSections = nil
-        if !applySectionDiff(oldSections: oldSections, completion: { [weak self] in
-            self?.updateChrome()
-        }) {
+        let sections = currentSections()
+        let stable = sections.count == oldSections.count && tableView.numberOfSections == sections.count
+            && sections.indices.allSatisfy { section in
+                let rows = sections[section].entries
+                return oldSections[section].dayKey == sections[section].dayKey
+                    && oldSections[section].entries.elementsEqual(rows, by: { $0.id == $1.id })
+                    && tableView.numberOfRows(inSection: section) == expectedRowCount(for: section, entriesCount: rows.count)
+            }
+        guard stable else {
+            // A concurrent structural change still needs normal reconciliation.
+            reconcileLockStructure(oldSections)
+            return
+        }
+        var paths: [IndexPath] = []
+        for (section, group) in sections.enumerated() {
+            for (row, item) in group.entries.enumerated() where item.id == entryId {
+                paths.append(tableIndexPath(forEntryRow: row, section: section))
+            }
+        }
+        BearyLockRowUpdate.reconfigure(tableView, paths: paths)
+    }
+
+    private func reconcileLockStructure(_ oldSections: [DaySection]) {
+        if !applySectionDiff(oldSections: oldSections, completion: { [weak self] in self?.updateChrome() }) {
             tableView.reloadData()
             updateChrome()
         }

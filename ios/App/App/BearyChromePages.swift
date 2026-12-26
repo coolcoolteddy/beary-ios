@@ -286,6 +286,7 @@ extension BearyChromeViewController {
         lastRetapPage = nil
         lastRetapDidScrollToTop = false
         let previousPage = currentPage
+        if previousPage != page { BearyDiaryLock.cancelPendingOpen() }
         // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
         // 期间右栏详情还压在入场页上；回时间线在下方
         // updateDesktopLayout 后 restore。编辑器切页已在入口拦截，

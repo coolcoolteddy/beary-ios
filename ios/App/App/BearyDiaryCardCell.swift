@@ -795,14 +795,16 @@ class BearyDiaryCardCell: UITableViewCell {
         // 行高会变一次；此前个人主页没有行高重算回调（首页有 onNeedsRowReload），
         // 行高停留在初算值、内容溢出或回缩即表现为滑动抽搐。异步通知一次，
         // 控制器走 begin/end 平滑重算该行（可见行才刷，见控制器接线）。
-        if cardMode == .profile, emoteHeightChanged,
+        if cardMode == .profile, emoteHeightChanged, !BearyLockRowUpdate.isReconfiguring,
            let entryIdValue = cellEntryId,
            let settledHeight = emoteRowHeightConstraint?.constant {
             let key = (entryId: entryIdValue, height: settledHeight)
             if lastEmoteHeightNotified?.entryId != key.entryId || lastEmoteHeightNotified?.height != key.height {
                 lastEmoteHeightNotified = key
+                let binding = lockBlurView.bindingGeneration
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, self.cellEntryId == entryIdValue,
+                          self.lockBlurView.bindingGeneration == binding,
                           self.emoteRowHeightConstraint?.constant == settledHeight else { return }
                     self.onNeedsRowReload?()
                 }
@@ -1076,7 +1078,7 @@ class BearyDiaryCardCell: UITableViewCell {
     /// 仅表情放大（2026-11-18 Li 定）叠加其上：1–3 个纯表情时基准字号 ×2，
     /// 显示与量算都走此处，行间距按字号×1.41 口径跟字号走。
     var currentBodyFontSize: CGFloat {
-        guard let entry = currentEntry else { return 17 }
+        guard let entry = currentEntry, !isLockFoamActive else { return 17 }
         let base: CGFloat = 17
         return BearyText.isEmojiOnlyBodyText(entry.content ?? "") ? base * BearyText.emojiOnlyFontScale : base
     }
@@ -1266,6 +1268,9 @@ extension BearyDiaryCardCell {
     /// 无头像昵称行、左 16，列宽 tableWidth − 32；行距与卡片一致
     /// （lineSpacing 口径）。
     static func estimatedCardHeight(for entry: Entry, mode: BearyDiaryCardMode, expanded: Bool, firstRow: Bool, tableWidth: CGFloat) -> CGFloat {
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            return BearyDiaryLock.maskedHeight(for: entry)
+        }
         let contentWidth = max(0, tableWidth - 32)
         let text = entry.content ?? ""
         // 正文字号 16pt 与仅表情放大（×2）叠加，

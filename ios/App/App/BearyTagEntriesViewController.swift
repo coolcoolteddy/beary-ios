@@ -1214,7 +1214,10 @@ final class BearyTagEntriesViewController: UIViewController {
                 self.entries[index].updatedAt = updated.updatedAt
             }
             self.didChangeEntries = true
-            self.reloadVisibleRow(entryId: entryId)
+            if let row = self.entries.firstIndex(where: { $0.id == entryId }),
+               row < self.tableView.numberOfRows(inSection: 0) {
+                BearyLockRowUpdate.reconfigure(self.tableView, paths: [IndexPath(row: row, section: 0)])
+            }
         }
     }
 

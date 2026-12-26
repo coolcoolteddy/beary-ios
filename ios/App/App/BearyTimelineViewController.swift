@@ -67,6 +67,9 @@ class BearyTimelineViewController: UIViewController {
         var title: String
         var entries: [Entry]
     }
+    // The pinned section has its own sentinel day key. Keep the occurrence
+    // across row inserts so closing detail returns to the same copy.
+    var detailOccurrence: (id: String, dayKey: String)?
 
     // 提速：翻页页大小 50 → 20（翻页 hasMore 判定 count >= pageLimit
     // 全走本常量；日历圆点走月份请求、当日面板走

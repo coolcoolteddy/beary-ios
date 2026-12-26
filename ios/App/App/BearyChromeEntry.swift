@@ -40,17 +40,8 @@ extension BearyChromeViewController {
         }
         // 剧透泡沫：已上锁未揭示先验锁，验过卡上泡沫逐行消散再进详情；
         // 揭示期内免验直进。找不到在屏卡（深链等）消散步自动跳过。
-        let wasFoamActive = BearyDiaryLock.isLocked(entry: entry)
-            && !BearyDiaryLock.isRevealed(entry: entry)
-        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
-            guard let self = self, granted else { return }
-            guard wasFoamActive else {
-                self.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
-                return
-            }
-            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
-                self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
-            }
+        BearyDiaryLock.openAfterVerification(entry: entry) { [weak self] in
+            self?.gotoEntryImmediatelyVerified(entry: entry, skipSupplement: skipSupplement, source: source)
         }
     }
 
@@ -214,17 +205,8 @@ extension BearyChromeViewController {
             }
             return
         }
-        let wasFoamActive = BearyDiaryLock.isLocked(entry: fetched)
-            && !BearyDiaryLock.isRevealed(entry: fetched)
-        BearyDiaryLock.requestAccessIfLocked(entry: fetched, allowRevealed: true) { [weak self] granted in
-            guard let self = self, granted else { return }
-            guard wasFoamActive else {
-                self.routeFetchedEntryVerified(fetched, request: request, source: source)
-                return
-            }
-            BearyDiaryLock.dissolveFoamIfVisible(entry: fetched) { [weak self] in
-                self?.routeFetchedEntryVerified(fetched, request: request, source: source)
-            }
+        BearyDiaryLock.openAfterVerification(entry: fetched) { [weak self] in
+            self?.routeFetchedEntryVerified(fetched, request: request, source: source)
         }
     }
 

@@ -300,27 +300,34 @@ extension BearyTimelineViewController {
         return false
     }
 
-    /// 详情打开时记下该篇相对视口的位置（行顶相对可见区顶）；不在已加载分区里时返回 nil。
-    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+    func detailRow(for entryId: String) -> IndexPath? {
         let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            tableView.layoutIfNeeded()
-            return tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y - tableView.contentOffset.y
+        let occurrence = detailOccurrence.flatMap { $0.id == entryId ? $0.dayKey : nil }
+        let visible = Set(tableView.indexPathsForVisibleRows ?? [])
+        var fallback: IndexPath?
+        for (section, group) in sections.enumerated() {
+            guard let row = group.entries.firstIndex(where: { $0.id == entryId }) else { continue }
+            let path = tableIndexPath(forEntryRow: row, section: section)
+            if group.dayKey == occurrence { return path }
+            if visible.contains(path), fallback == nil { fallback = path }
         }
-        return nil
+        return occurrence == nil ? fallback : nil
     }
 
+    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+        tableView.layoutIfNeeded()
+        guard let path = detailRow(for: entryId) else { return nil }
+        detailOccurrence = (entryId, currentSections()[path.section].dayKey)
+        return tableView.rectForRow(at: path).minY - tableView.contentOffset.y
+    }
 
-    /// 详情关闭时把该篇放回打开时的视口位置；已在原位（±1pt）或不在已加载分区里时不动。
     func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            tableView.layoutIfNeeded()
-            BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y, viewportOffset: viewportOffset)
-            return
-        }
+        defer { if detailOccurrence?.id == entryId { detailOccurrence = nil } }
+        guard !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating else { return }
+        tableView.layoutIfNeeded()
+        guard let path = detailRow(for: entryId) else { return }
+        BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: path).minY,
+                                              viewportOffset: viewportOffset)
     }
 
     /// 6A：滚动到指定行并闪一下。先等重载落定再滚；高亮等滚动动画
