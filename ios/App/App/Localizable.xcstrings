@@ -19,6 +19,8 @@
 "onboarding.plant.title_store_v2":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keep it here."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"留在这里。"}}}},
 "onboarding.plant.voice_preparing_v2":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Preparing to record…"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"准备录音…"}}}},
 "onboarding.plant.write_first_v2":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Write your first entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写第一篇"}}}},
+"live_photo.waiting":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Live Photo pending sync"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"实况待同步"}}}},
+"live_photo.waiting_hint":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Available after sync. Touch and hold to retry."}},"zh-Hans":{"stringUnit":{"state":"translated","value":"同步后可播放，长按重试"}}}},
 "year_review.fancy.cover_subtitle.one":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ diary entry in %@"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写了 %@ 篇日记的 %@"}}}},
 "year_review.fancy.rhythm_most_day.one":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Your biggest day was %@, with %@ entry"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"写得最多的一天是 %@，写了 %@ 篇"}}}},
 "year_review.fancy.chars_avg_label.one":{"localizations":{"en":{"stringUnit":{"state":"translated","value":"Average %@ per entry · shortest was just %@ character"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"平均每篇 %@ 个字 · 最短的一篇只有 %@ 个字"}}}},
