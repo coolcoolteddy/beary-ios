@@ -468,10 +468,12 @@ extension BearyComposerViewController {
         ])
     }
 
-    /// 套用模板正文：走 insertText（触发 textViewDidChange，计数／发布态／
-    /// 草稿保存／仅表情字号全走现有口径）；清空重套时先全选再插，光标落到
-    /// 第一小标题后的空行上、接着写；保留插入时前后缺换行自动补一个，免得
-    /// 模板小标题粘在旧文同一行。
+    /// 套用模板正文：模板按记号口径存（committedContent），套用必须把
+    /// [mood:]/[gif:] 转回附件再插，不能 insertText 纯文本让记号原文
+    /// 露在编辑器里。清空重套时先全选再插，光标落到第一小标题后的
+    /// 空行上、接着写；保留插入时前后缺换行自动补一个，免得模板
+    /// 小标题粘在旧文同一行。占位/落点按转换后的编辑器形态算
+    /// （记号转附件后只占 1 格），在富文本的 string 上找，不按原文长度。
     func applyTemplateBody(_ body: String, replacing: Bool) {
         if textView.markedTextRange != nil {
             textView.unmarkText()
@@ -479,16 +481,16 @@ extension BearyComposerViewController {
         textView.becomeFirstResponder()
         if replacing {
             textView.selectedRange = NSRange(location: 0, length: (textView.attributedText ?? NSAttributedString()).length)
-            textView.insertText(body)
-            let nsBody = body as NSString
+            let inserted = insertTemplateBody(body)
+            let nsInserted = inserted.string as NSString
             // 有占位下划线（记账模板 ¥____）先选中第一处，打字直接替换不用删；
             // 没有占位才落到第一小标题后的空行。
-            let placeholder = nsBody.range(of: "_{2,}", options: .regularExpression)
+            let placeholder = nsInserted.range(of: "_{2,}", options: .regularExpression)
             if placeholder.location != NSNotFound {
                 textView.selectedRange = placeholder
                 return
             }
-            let firstNewline = nsBody.range(of: "\n")
+            let firstNewline = nsInserted.range(of: "\n")
             if firstNewline.location != NSNotFound {
                 textView.selectedRange = NSRange(location: firstNewline.location + 1, length: 0)
             }
@@ -504,12 +506,43 @@ extension BearyComposerViewController {
         if cursor < nsRaw.length && nsRaw.character(at: cursor) != 10 {
             padded = padded + "\n"
         }
-        textView.insertText(padded)
+        let inserted = insertTemplateBody(padded)
         // 保留插入同样选中第一处占位下划线，打字直接替换。
-        let placeholder = (padded as NSString).range(of: "_{2,}", options: .regularExpression)
+        let placeholder = (inserted.string as NSString).range(of: "_{2,}", options: .regularExpression)
         if placeholder.location != NSNotFound {
             textView.selectedRange = NSRange(location: cursor + placeholder.location, length: placeholder.length)
         }
+    }
+
+    /// 把记号形态模板正文插进当前选区并转成富文本：先 insertText
+    /// 纯文本占位（触发 textViewDidChange，计数／发布态／草稿保存／
+    /// 仅表情字号／实时上送全走现有口径，且整段是一次撤销），再在
+    /// 同一撤销组内把刚插的区间换成 inlineAttributedText 富文本，
+    /// 记号变回熊脸/GIF 附件。返回插入的富文本供占位/落点定位。
+    @discardableResult
+    func insertTemplateBody(_ plain: String) -> NSAttributedString {
+        let insertionLocation = textView.selectedRange.location
+        let font = effectiveBodyFont
+        let attributed = BearyText.inlineAttributedText(
+            from: plain, font: font, color: BearyColors.ink,
+            paragraphStyle: bodyParagraphStyle(),
+            dark: traitCollection.userInterfaceStyle == .dark,
+            gifImageKeys: inlineGifKeys, gifFirstFrames: gifFirstFrames)
+        textView.undoManager?.beginUndoGrouping()
+        textView.insertText(plain)
+        let plainRange = NSRange(location: insertionLocation, length: (plain as NSString).length)
+        if plainRange.location + plainRange.length <= textView.textStorage.length {
+            textView.textStorage.replaceCharacters(in: plainRange, with: attributed)
+        }
+        textView.undoManager?.endUndoGrouping()
+        textView.selectedRange = NSRange(location: insertionLocation + attributed.length, length: 0)
+        // 区间换富文本不触发 textViewDidChange：GIF 覆盖层与首行缩进
+        // 按附件形态补刷，草稿再存一拍（记号口径不变，防覆盖层位置旧）。
+        updateBodyEmojiOnlyFont()
+        refreshEditorGIFOverlays()
+        refreshFullBodyIndentation()
+        scheduleDraftSave()
+        return attributed
     }
 
     /// 存为模板：当前正文（committedContent 口径，含 [mood:]/[gif:] 记号）
@@ -2209,6 +2242,12 @@ extension BearyComposerViewController {
     /// 光标按删除量前移夹定。无 token 时不动正文。
     func removeHashTokens(forTags removed: [String]) {
         guard !removed.isEmpty else { return }
+        // Writing Tools 会话中不整篇重建正文：记待删、会话结束补做
+        // （与远端回填/深浅重建同一延后队列）。
+        guard !writingToolsSessionActive else {
+            pendingRemovedHashTags.append(contentsOf: removed)
+            return
+        }
         let removedKeys = Set(removed.map { $0.lowercased() })
         let body = textView.attributedText?.string ?? ""
         let tokens = hashTokenRanges(in: body).filter { removedKeys.contains($0.name.lowercased()) }

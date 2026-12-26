@@ -1,0 +1,136 @@
+import XCTest
+
+/// 编辑器记号口径契约：实时编辑种子/本地差分/远端回填与模板套用都走
+/// [mood:]/[gif:] 记号形态，记号转附件后在编辑器里只占 1 格。光标在
+/// 两种形态间换算必须往返一致，否则回填后光标落点错位、差分把记号
+/// 当普通文字逐字删改。BearyText/编辑器 VC 不进测试 target，这里锁
+/// 纯逻辑层 BearyInlineToken 的换算口径（调用方传入的 collapses 与
+/// inlineAttributedText 的转附件判定同口径）。
+final class BearyEditorTokenFidelityTests: XCTestCase {
+
+    /// 与编辑器同口径的转附件判定替身：已知心情 key 与已登记 GIF 转，
+    /// 未知记号留原文。
+    private func collapses(_ token: String) -> Bool {
+        token == "[mood:happy]" || token == "[gif:abc123]"
+    }
+
+    func testTokenRangesFindMoodAndGif() {
+        let text = "a[mood:happy]b[gif:abc123]c"
+        let ranges = BearyInlineToken.utf16Ranges(in: text)
+        XCTAssertEqual(ranges, [
+            NSRange(location: 1, length: 12),
+            NSRange(location: 14, length: 12),
+        ])
+    }
+
+    func testEditorOffsetCollapsesTokensToOneCell() {
+        // 记号形态: a + [mood:happy](12) + b + [gif:abc123](12) + c = 27
+        // 编辑器形态: a + 附件 + b + 附件 + c = 5
+        let text = "a[mood:happy]b[gif:abc123]c"
+        let cases: [(token: Int, editor: Int)] = [
+            (0, 0), (1, 1), (13, 2), (14, 3), (26, 4), (27, 5),
+        ]
+        for item in cases {
+            XCTAssertEqual(
+                BearyInlineToken.editorUTF16Offset(
+                    forTokenUTF16Offset: item.token, in: text, collapses: collapses),
+                item.editor, "token offset \(item.token)")
+        }
+    }
+
+    func testEditorOffsetInsideTokenSnapsAfterAttachment() {
+        let text = "a[mood:happy]b"
+        // 记号内部任意偏移都吸附到附件之后，不把光标放进附件内部。
+        for offset in 2..<13 {
+            XCTAssertEqual(
+                BearyInlineToken.editorUTF16Offset(
+                    forTokenUTF16Offset: offset, in: text, collapses: collapses),
+                2, "token offset \(offset)")
+        }
+    }
+
+    func testTokenOffsetExpandsAttachmentCell() {
+        let text = "a[mood:happy]b[gif:abc123]c"
+        let cases: [(editor: Int, token: Int)] = [
+            (0, 0), (1, 1), (2, 13), (3, 14), (4, 26), (5, 27),
+        ]
+        for item in cases {
+            XCTAssertEqual(
+                BearyInlineToken.tokenUTF16Offset(
+                    forEditorUTF16Offset: item.editor, in: text, collapses: collapses),
+                item.token, "editor offset \(item.editor)")
+        }
+    }
+
+    func testOffsetRoundTripAtCellBoundaries() {
+        let text = "hi [mood:happy] ok [gif:abc123]!"
+        // 编辑器每个格位边界往返后不变（远端回填保留光标的前提）。
+        let editorLength = BearyInlineToken.editorUTF16Offset(
+            forTokenUTF16Offset: (text as NSString).length, in: text, collapses: collapses)
+        for editorOffset in 0...editorLength {
+            let tokenOffset = BearyInlineToken.tokenUTF16Offset(
+                forEditorUTF16Offset: editorOffset, in: text, collapses: collapses)
+            XCTAssertEqual(
+                BearyInlineToken.editorUTF16Offset(
+                    forTokenUTF16Offset: tokenOffset, in: text, collapses: collapses),
+                editorOffset, "editor offset \(editorOffset)")
+        }
+    }
+
+    func testUnknownTokenStaysLiteralLength() {
+        // 未知心情 key 渲染留原文，占格数与记号原文相同，换算不压缩。
+        let text = "a[mood:unknownkey]b"
+        let length = (text as NSString).length
+        XCTAssertEqual(
+            BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: length, in: text, collapses: collapses),
+            length)
+        XCTAssertEqual(
+            BearyInlineToken.tokenUTF16Offset(
+                forEditorUTF16Offset: length, in: text, collapses: collapses),
+            length)
+        XCTAssertEqual(
+            BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: 5, in: text, collapses: collapses),
+            5)
+    }
+
+    func testOffsetsClampAndHandleEmojiUTF16() {
+        // 表情占 2 个 UTF-16 格，记号在其后仍按 1 格附件换算。
+        let text = "\u{1F642}[mood:happy]x"
+        XCTAssertEqual(
+            BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: (text as NSString).length, in: text, collapses: collapses),
+            4)
+        XCTAssertEqual(
+            BearyInlineToken.tokenUTF16Offset(
+                forEditorUTF16Offset: 3, in: text, collapses: collapses),
+            14)
+        XCTAssertEqual(
+            BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: 999, in: text, collapses: collapses),
+            4)
+        XCTAssertEqual(
+            BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: -1, in: text, collapses: collapses),
+            0)
+        XCTAssertEqual(
+            BearyInlineToken.tokenUTF16Offset(
+                forEditorUTF16Offset: 999, in: text, collapses: collapses),
+            (text as NSString).length)
+    }
+
+    func testPlainTextOffsetsUnchanged() {
+        let text = "plain text only"
+        for offset in [0, 5, 15] {
+            XCTAssertEqual(
+                BearyInlineToken.editorUTF16Offset(
+                    forTokenUTF16Offset: offset, in: text, collapses: collapses),
+                offset)
+            XCTAssertEqual(
+                BearyInlineToken.tokenUTF16Offset(
+                    forEditorUTF16Offset: offset, in: text, collapses: collapses),
+                offset)
+        }
+    }
+}

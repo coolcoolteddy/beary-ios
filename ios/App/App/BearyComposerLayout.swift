@@ -585,6 +585,8 @@ extension BearyComposerViewController {
 
     func buildTextArea() {
         buildHeadlineField()
+        // 正文/标题只收 Writing Tools 纯文本结果（记号纯文本模型）。
+        configureWritingToolsResultOptions()
         textView.accessibilityLabel = NSLocalizedString("settings.import.manual_role_body", comment: "")
         textView.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_body", comment: "")]
         textView.delegate = self
@@ -715,6 +717,11 @@ extension BearyComposerViewController {
 
     /// 已填入的正文套统一行高（字号×1.41）（只换呈现属性，不改文字与光标语义；空文本只留 typingAttributes）。
     func applyBodyLineHeight() {
+        guard !writingToolsSessionActive else {
+            bodyLineHeightRefreshPending = true
+            return
+        }
+        bodyLineHeightRefreshPending = false
         let current = textView.attributedText ?? NSAttributedString()
         guard current.length > 0 else {
             indentationEdits.reset()

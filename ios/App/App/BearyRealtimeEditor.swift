@@ -8,7 +8,9 @@ import UIKit
 // （BearyLANPairingManager），不新增配对步骤；会话内逐字操作带
 // 左邻锚点（简化 RGA），不改存储格式、不做永久 CRDT；断线靠
 // 现有同步与冲突副本兜底。上锁/暗格不参与：调用方不启动会话，
-// 本文件不发任何发现流量。附件与标题不实时，只同步正文。
+// 本文件不发任何发现流量。独立附件与标题不实时，只同步正文；正文内嵌
+// 心情/GIF 以 [mood:]/[gif:] 记号形态随正文同步（种子/本地差分/远端
+// 回填都走编辑器记号口径，绝不传 textView.text 的 U+FFFC 占位）。
 // 最多 2 台：已有对端时新连接直接拒绝。
 
 /// 逐字节点：插入指向左邻，删除用墓碑。种子节点 id 按下标确定，
@@ -216,18 +218,33 @@ final class BearyRealtimeEditorSession {
         }
     }
 
-    /// 本地正文变化（组词提交后调用方才进来）。
+    /// 本地正文变化（组词提交后调用方才进来）。newText 与 cursorUTF16
+    /// 都是记号形态口径（记号按原文长度计），与种子/远端回填一致。
     func localTextChanged(_ newText: String, cursorUTF16: Int) {
         queue.async { [weak self] in
-            guard let self else { return }
-            let ops = self.document.applyLocalChange(newText: newText)
-            if !ops.isEmpty {
-                self.send(BearyRealtimeMessage(kind: "ops", nodes: ops))
-            }
-            self.send(BearyRealtimeMessage(
-                kind: "cursor",
-                cursorAnchor: self.document.anchor(beforeUTF16Offset: cursorUTF16)))
+            self?.applyLocalChangeOnQueue(newText: newText, cursorUTF16: cursorUTF16)
         }
+    }
+
+    /// 同步合并版：延后应用的远端正文在 Writing Tools／组词会话结束
+    /// 后回填前，先把会话期间的本地改动差分进文档，再取合并后的
+    /// 全文回填——直接拿延后期间收到的远端快照整篇替换会抹掉本地
+    /// 会话改动。只许主线程调用（内部 queue.sync 等文档队列）。
+    func mergedTextAfterLocalChange(_ newText: String, cursorUTF16: Int) -> String {
+        queue.sync {
+            applyLocalChangeOnQueue(newText: newText, cursorUTF16: cursorUTF16)
+            return document.text
+        }
+    }
+
+    private func applyLocalChangeOnQueue(newText: String, cursorUTF16: Int) {
+        let ops = document.applyLocalChange(newText: newText)
+        if !ops.isEmpty {
+            send(BearyRealtimeMessage(kind: "ops", nodes: ops))
+        }
+        send(BearyRealtimeMessage(
+            kind: "cursor",
+            cursorAnchor: document.anchor(beforeUTF16Offset: cursorUTF16)))
     }
 
     // MARK: - 发现与连接
