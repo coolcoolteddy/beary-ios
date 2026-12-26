@@ -385,6 +385,10 @@ final class BearySongCell: UITableViewCell {
 /// ShazamKit 听周围的歌。选中回编辑器的独立歌曲行。
 final class BearySongPickerViewController: UIViewController, UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate, SHSessionDelegate, BearySystemSheetSizing {
     var onPick: ((BearySong) -> Void)?
+    fileprivate var isCurrentPresentation: () -> Bool = { true }
+    private var canInteract: Bool {
+        viewIfLoaded?.window != nil && !isBeingDismissed && isCurrentPresentation()
+    }
     private var songs: [BearySong] = []
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let titleLabel = UILabel()
@@ -397,7 +401,9 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     private var searchTask: Task<Void, Never>?
     private let statusLabel = UILabel()
     private let emptyView = BearyStateView()
-    private var shazamSession: SHSession?
+    private var shazamSession: SHSession? {
+        didSet { updateListenButton() }
+    }
     private var audioEngine: AVAudioEngine?
 
     override func viewDidLoad() {
@@ -427,7 +433,7 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         searchField.addTarget(self, action: #selector(searchTextChanged), for: .editingChanged)
         searchField.translatesAutoresizingMaskIntoConstraints = false
         listenButton.setImage(UIImage(systemName: "shazam.logo.fill"), for: .normal)
-        listenButton.setTitle(NSLocalizedString("song.listen", comment: ""), for: .normal)
+        updateListenButton()
         listenButton.tintColor = BearyColors.ink
         listenButton.setTitleColor(BearyColors.ink, for: .normal)
         listenButton.titleLabel?.font = BearyDynamicType.secondaryFont()
@@ -494,6 +500,13 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
         ])
         updateSearchRowLayout()
         showRecent()
+        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification,
+                     UIScene.didEnterBackgroundNotification, AVAudioSession.interruptionNotification,
+                     .bearyUserDidChange,
+                     BearyAPI.authEpochDidChange, // local-first: allow observe local session invalidation only
+                     BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear] {
+            NotificationCenter.default.addObserver(self, selector: #selector(checkPresentation(_:)), name: name, object: nil)
+        }
     }
 
     /// 普通字号搜索与识曲同行；辅助字号回退为两行，保持全文与44热区。
@@ -536,9 +549,25 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopListening()
+        cancelRequests()
     }
 
+    @objc private func checkPresentation(_ note: Notification) {
+        guard isCurrentPresentation() else { cancelRequests(); return }
+        guard shazamSession != nil else { return }
+        if note.name == UIApplication.didEnterBackgroundNotification
+            || (note.name == UIScene.didEnterBackgroundNotification && note.object as? UIScene === view.window?.windowScene)
+            || (note.name == AVAudioSession.interruptionNotification && audioEngine?.isRunning == false)
+            || AVAudioApplication.shared.recordPermission == .denied {
+            stopListening()
+        }
+    }
+
+    private func cancelRequests() {
+        searchTask?.cancel()
+        searchTask = nil
+        stopListening()
+    }
 
     private func showRecent() {
         songs = BearySongStore.recent()
@@ -548,25 +577,26 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     @objc private func searchTextChanged() {
-        searchTask?.cancel()
+        cancelRequests()
+        guard canInteract else { return }
         let term = (searchField.text ?? "").trimmingCharacters(in: .whitespaces)
         guard !term.isEmpty else { showRecent(); return }
         emptyView.isHidden = true
         searchTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, self?.canInteract == true else { return }
             do {
                 let found = try await Self.searchCatalog(term: term)
-                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self?.canInteract == true else { return }
                     self?.songs = found
                     self?.statusLabel.text = found.isEmpty
                         ? NSLocalizedString("song.no_results", comment: "") : nil
                     self?.tableView.reloadData()
                 }
             } catch {
-                guard !Task.isCancelled else { return }
                 await MainActor.run {
+                    guard !Task.isCancelled, self?.canInteract == true else { return }
                     self?.songs = []
                     self?.statusLabel.text = NSLocalizedString("song.search_failed", comment: "")
                     self?.tableView.reloadData()
@@ -633,50 +663,93 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 
     // MARK: - ShazamKit 听歌
 
+    private func updateListenButton() {
+        let title = shazamSession == nil
+            ? NSLocalizedString("song.listen", comment: "")
+            : NSLocalizedString("song.listening", comment: "")
+        listenButton.setTitle(title, for: .normal)
+    }
+
     @objc private func listen() {
-        listenButton.setTitle(NSLocalizedString("song.listening", comment: ""), for: .normal)
+        guard canInteract, AVAudioApplication.shared.recordPermission != .denied else {
+            stopListening()
+            return
+        }
+        cancelRequests()
         let session = SHSession()
         session.delegate = self
         shazamSession = session
-        let engine = AVAudioEngine()
-        audioEngine = engine
-        try? AVAudioSession.sharedInstance().setCategory(.record, mode: .measurement)
-        try? AVAudioSession.sharedInstance().setActive(true)
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, time in
-            session.matchStreamingBuffer(buffer, at: time)
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.record, mode: .measurement)
+            try audio.setActive(true)
+            let engine = AVAudioEngine()
+            let input = engine.inputNode
+            let format = input.outputFormat(forBus: 0)
+            guard format.channelCount > 0, format.sampleRate > 0 else {
+                finishListening(session)
+                return
+            }
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, time in
+                session.matchStreamingBuffer(buffer, at: time)
+            }
+            audioEngine = engine
+            NotificationCenter.default.addObserver(self, selector: #selector(engineChanged(_:)),
+                                                   name: .AVAudioEngineConfigurationChange, object: engine)
+            try engine.start()
+        } catch {
+            finishListening(session)
         }
-        try? engine.start()
+    }
+
+    // Configuration changes arrive on the engine queue. Tear down only after leaving it.
+    @objc nonisolated private func engineChanged(_ note: Notification) {
+        guard let engine = note.object as? AVAudioEngine else { return }
+        DispatchQueue.main.async { [weak self, weak engine] in
+            guard let engine, self?.audioEngine === engine, !engine.isRunning else { return }
+            self?.stopListening()
+        }
     }
 
     private func stopListening() {
-        audioEngine?.inputNode.removeTap(onBus: 0)
-        audioEngine?.stop()
-        audioEngine = nil
-        shazamSession = nil
+        if let session = shazamSession { finishListening(session) }
     }
 
-    func session(_ session: SHSession, didFind match: SHMatch) {
-        guard let item = match.mediaItems.first, let title = item.title else { return }
-        let song = BearySong(id: item.appleMusicID ?? title, title: title,
-                             artist: item.artist ?? "",
-                             artworkURL: item.artworkURL?.absoluteString,
-                             previewURL: nil,
-                             appleMusicURL: item.appleMusicURL?.absoluteString)
+    // A fresh SHSession is the identity of one attempt, even for the same song.
+    private func finishListening(_ session: SHSession, song: BearySong? = nil) {
+        guard shazamSession === session else { return }
+        session.delegate = nil
+        if let engine = audioEngine {
+            NotificationCenter.default.removeObserver(self, name: .AVAudioEngineConfigurationChange, object: engine)
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            audioEngine = nil
+        }
+        shazamSession = nil
+        guard let song, canInteract else { return }
+        emptyView.isHidden = true
+        statusLabel.text = nil
+        songs = [song]
+        tableView.reloadData()
+    }
+
+    nonisolated func session(_ session: SHSession, didFind match: SHMatch) {
+        let song = match.mediaItems.first.flatMap { item -> BearySong? in
+            guard let title = item.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return BearySong(id: item.appleMusicID ?? title, title: title,
+                               artist: item.artist ?? "",
+                               artworkURL: item.artworkURL?.absoluteString,
+                               previewURL: nil,
+                               appleMusicURL: item.appleMusicURL?.absoluteString)
+        }
         DispatchQueue.main.async { [weak self] in
-            self?.stopListening()
-            self?.emptyView.isHidden = true
-            self?.statusLabel.text = nil
-            self?.songs = [song]
-            self?.tableView.reloadData()
+            self?.finishListening(session, song: song)
         }
     }
 
-    func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: Error?) {
+    nonisolated func session(_ session: SHSession, didNotFindMatchFor signature: SHSignature, error: Error?) {
         DispatchQueue.main.async { [weak self] in
-            self?.stopListening()
-            self?.listenButton.setTitle(NSLocalizedString("song.listen", comment: ""), for: .normal)
+            self?.finishListening(session)
         }
     }
 
@@ -698,13 +771,16 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     @objc private func playTapped(_ sender: BearySongPlaybackButton) {
-        guard sender.window != nil, songs.indices.contains(sender.tag), let song = sender.boundSong,
+        guard canInteract, sender.window != nil, songs.indices.contains(sender.tag), let song = sender.boundSong,
               songs[sender.tag] == song else { return }
+        stopListening()
         BearySongPlayer.shared.toggle(song)
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        guard canInteract, songs.indices.contains(indexPath.row) else { return }
+        cancelRequests()
         BearySongStore.recordRecent(songs[indexPath.row])
         onPick?(songs[indexPath.row])
         dismiss(animated: true)
@@ -734,9 +810,14 @@ extension BearyComposerViewController {
         let generation = metadataPickerGeneration
         let entryID = editingEntry?.id
         let picker = BearySongPickerViewController()
+        let isCurrent = { [weak self] in
+            guard let self else { return false }
+            return self.acceptsSongAction(scope, generation: generation, entryID: entryID)
+        }
+        picker.isCurrentPresentation = isCurrent
         picker.onPick = { [weak self] song in
-            guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
-            self.setSelectedSong(song)
+            guard isCurrent() else { return }
+            self?.setSelectedSong(song)
         }
         BearySystemSheet.present(picker, from: self)
     }
