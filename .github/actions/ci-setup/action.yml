@@ -15,35 +15,60 @@ inputs:
     required: false
     default: 'deriveddata-'
 
+outputs:
+  deriveddata-key:
+    description: Base DerivedData cache key (caller appends run_id when rolling-saving).
+    value: ${{ steps.keys.outputs.deriveddata-key }}
+  spm-key:
+    description: SwiftPM cache key.
+    value: ${{ steps.keys.outputs.spm-key }}
+
 runs:
   using: composite
   steps:
-    # CI 提速：SPM 包源缓存（lottie-ios、capacitor-swift-pm 等远程包的下载产物，
-    # 只含包源、不含编译产物；仓库未提交 Package.resolved，key 按 pin 住 SPM
-    # 版本的文件哈希，版本变了即失效）。
-    - name: Cache SwiftPM packages
-      uses: actions/cache@v4
+    # 缓存滚动（2026-12-23 CI 优化第 6 项）：key 带工具链版本（Xcode 版本变了
+    # 旧 DerivedData 直接失效）+ 工程结构哈希。这里只 restore 不 save：
+    # PR 与 main push 只读，写缓存只在每晚 schedule / 手动 dispatch 由调用方
+    # workflow 用 actions/cache/save 滚动写新一份（key 后缀 run_id），
+    # 不再每个 PR 上传约 1.6GB DerivedData + 559MB SPM。
+    - name: Compute cache keys
+      id: keys
+      shell: bash
+      run: |
+        if command -v xcodebuild >/dev/null 2>&1; then
+          XCODE_VER="$(xcodebuild -version | head -n 1 | tr ' ' '-')"
+        else
+          XCODE_VER="no-xcode"
+        fi
+        echo "xcode=$XCODE_VER" >> "$GITHUB_OUTPUT"
+        echo "spm-key=spm-${{ runner.os }}-$XCODE_VER-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift') }}" >> "$GITHUB_OUTPUT"
+        echo "deriveddata-key=${{ inputs.deriveddata-key-prefix }}${{ runner.os }}-$XCODE_VER-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift') }}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore SwiftPM packages cache
+      id: spm-cache
+      uses: actions/cache/restore@v4
       with:
         path: ~/Library/Caches/org.swift.swiftpm
-        key: spm-${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift') }}
+        key: ${{ steps.keys.outputs.spm-key }}
         restore-keys: |
+          spm-${{ runner.os }}-${{ steps.keys.outputs.xcode }}-
           spm-${{ runner.os }}-
 
-    # CI 提速：DerivedData 增量缓存（只含中间编译产物；xcodebuild 仍对每个源文件
-    # 做增量校验，编不过的源码照样失败，缓存盖不住编译错误；key 按工程与 workflow
-    # 文件哈希，结构变了即失效，命中失败时 restore-key 回落到最近一份）。
-    # test job 不走 -derivedDataPath，不缓存 DerivedData。
-    - name: Cache DerivedData
+    # DerivedData 增量缓存（只含中间编译产物；xcodebuild 仍对每个源文件
+    # 做增量校验，编不过的源码照样失败，缓存盖不住编译错误）。
+    # restore-keys 取同工具链同结构下最新一份滚动缓存。
+    - name: Restore DerivedData cache
       if: inputs.cache-deriveddata == 'true'
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: build
-        key: ${{ inputs.deriveddata-key-prefix }}${{ runner.os }}-${{ hashFiles('ios/App/App.xcodeproj/project.pbxproj', 'ios/App/CapApp-SPM/Package.swift', '.github/workflows/ios.yml') }}
+        key: ${{ steps.keys.outputs.deriveddata-key }}
         restore-keys: |
+          ${{ steps.keys.outputs.deriveddata-key }}-
+          ${{ inputs.deriveddata-key-prefix }}${{ runner.os }}-${{ steps.keys.outputs.xcode }}-
           ${{ inputs.deriveddata-key-prefix }}${{ runner.os }}-
 
     # 审计三轮第 27 项：官方 beary-ui 资产完整性校验（只读，不改 App 行为）。
-    # 代码引用的官方资产缺失时在此失败并报清缺失项，不靠运行时 SF 回退蒙混。
     - name: Check official beary-ui assets are complete
       run: python3 scripts/check-beary-assets.py
       shell: bash
@@ -66,3 +91,13 @@ runs:
 
     - run: npm ci
       shell: bash
+
+    # SPM 缓存只在每晚/手动、且精确 key 未命中时写一次（包源不变就不重传）。
+    - name: Save SwiftPM packages cache (nightly only)
+      if: >-
+        steps.spm-cache.outputs.cache-hit != 'true' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      uses: actions/cache/save@v4
+      with:
+        path: ~/Library/Caches/org.swift.swiftpm
+        key: ${{ steps.keys.outputs.spm-key }}
