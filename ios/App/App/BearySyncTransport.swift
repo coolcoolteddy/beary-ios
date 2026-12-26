@@ -1467,7 +1467,13 @@ enum BearyTombstoneStore {
     /// are not permission to show a diary that may already be deleted.
     static func strictPeopleBlockedIds(accountId: Int, defaults: UserDefaults = .standard) -> Set<String>? {
         guard let records = strictBackupVoiceTombstones(accountId: accountId, defaults: defaults) else { return nil }
-        return Set(records.filter { $0.value != .restore }.keys)
+        return strictPeopleBlockedIds(in: records)
+    }
+
+    // Share one strict table read when an operation also needs to
+    // distinguish purge, pending delete and pending restore.
+    static func strictPeopleBlockedIds(in records: [String: Kind]) -> Set<String> {
+        Set(records.filter { $0.value != .restore }.keys)
     }
 
     /// Strict current table: distinct deletion and purge are not interchangeable

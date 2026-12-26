@@ -2847,6 +2847,566 @@ final class BearyPrivacySubmissionFenceTests: XCTestCase {
 }
 
 #if DEBUG
+final class BearySampleInstallTests: XCTestCase {
+    private typealias Store = BearyEntrySyncStore
+    private let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    private var live: URL { root.appendingPathComponent("live") }
+    private var backup: URL { root.appendingPathComponent("backup") }
+    private var marker: URL { live.appendingPathComponent(Store.completionMarkerName) }
+    private var first: URL { live.appendingPathComponent("2025-01-03.json") }
+    private let fence = BearyPeoplePublicationFence()
+    private let times = [1735862401000, 1735776001000, 1735689601000]
+    private var samples: [Entry] {
+        Entry.sampleEntryIds.sorted().enumerated().map { index, id in
+            var row = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: times[index])
+            row.authorId = -1
+            row.isMine = true
+            row.visibility = "private"
+            row.tzName = "UTC"
+            return row
+        }
+    }
+
+    override func setUpWithError() throws {
+        try FileManager.ensureDirectory(at: live)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    private func snapshot() throws -> Store.RowSnapshot {
+        Store.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+                          tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+    }
+
+    private func runSeed(_ input: [Entry]? = nil, force: Bool = false, blocked: Set<String> = [],
+                         records: [String: BearyTombstoneStore.Kind] = [:], trash: [TrashItem] = [],
+                         source: Store.RowSnapshot? = nil, authorize: (Int) -> Bool = { _ in true },
+                         after: () -> Void = {}, notify: () -> Void = {},
+                         beforeCreate: () -> Void = {}, beforeRevision: () -> Void = {}) throws -> Int? {
+        let original = try (source ?? snapshot())
+        return Store.testSamples(in: live, backup: backup, samples: input ?? samples, force: force,
+            blocked: blocked, records: records, trash: trash, source: original,
+            fence: fence, authorized: authorize, didInstall: after, notify: notify,
+            beforeCreate: beforeCreate, beforeRevision: beforeRevision)
+    }
+
+    func testFirstInstallAndNoOpReceiptWithMissingDirectory() throws {
+        try FileManager.default.removeItem(at: live)
+        let installed = try XCTUnwrap(runSeed())
+        XCTAssertEqual(installed, fence.current())
+        let bytes = try Data(contentsOf: marker)
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: bytes)?.entryCount, 3)
+        XCTAssertEqual(try runSeed(after: { XCTFail("must not rewrite") }), installed)
+        XCTAssertEqual(try Data(contentsOf: marker), bytes)
+    }
+
+    func testInterruptedRetryKeepsExistingEditedLockedSampleEvenWithoutMarker() throws {
+        var active = true
+        XCTAssertNil(try runSeed(authorize: { _ in active }, after: { active = false }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        var changed = samples[0]
+        changed.content = "changed after interruption"
+        changed.faceLocked = 1
+        changed.faceLockedAt = 91
+        let edited = try BearyJSON.encoder.encode([changed])
+        try edited.writeAtomically(to: first)
+        XCTAssertNotNil(try runSeed())
+        XCTAssertEqual(try Data(contentsOf: first), edited)
+    }
+
+    func testUnmarkedRealRowsBlockAutomaticSeedAndManualInsertPreservesBytesAndSort() throws {
+        var rows = [Entry]()
+        for shift in [1, -1, -2] {
+            var row = BearySyncTestHelpers.makeEntry(id: "real-\(shift)", createdAtMs: times[0] + shift)
+            row.tzName = "UTC"
+            row.content = #"text, \"quoted\" [{]} \"#
+            row.images = ["nested,1", "nested,2"]
+            rows.append(row)
+        }
+        let raw = try rows.map { row -> Data in
+            var value = try BearyJSON.encoder.encode(row)
+            value.removeLast()
+            value.append(Data(#","opaque":{"number":12345678901234567890123}}"#.utf8))
+            return value
+        }
+        let original = Data(#"{"schemaVersion":1,"items":["#.utf8) + Data(raw.joined(separator: Data([44]))) + Data("]}".utf8)
+        try original.writeAtomically(to: first)
+        XCTAssertNil(try runSeed())
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertEqual(try Data(contentsOf: first), original)
+        try mark(2)
+        XCTAssertNil(try runSeed(force: true))
+        try mark(3)
+        XCTAssertNotNil(try runSeed(force: true))
+        let actual = try Data(contentsOf: first)
+        for value in raw { XCTAssertNotNil(actual.range(of: value)) }
+        let day = try XCTUnwrap(BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: actual, decoder: BearyJSON.decoder))
+        XCTAssertEqual(day.compactMap { $0.id }, ["real-1", "sample-1", "real--1", "real--2"])
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: try Data(contentsOf: marker))?.entryCount, 6)
+    }
+
+    private func mark(_ count: Int, in directory: URL? = nil) throws {
+        let value = Store.EntrySyncCompletion(accountId: -1, entryCount: count, syncedAtMs: 1)
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeObject(value, encoder: JSONEncoder()))
+        try bytes.writeAtomically(to: (directory ?? live).appendingPathComponent(Store.completionMarkerName))
+    }
+
+    private func real(_ id: String) -> Entry {
+        var row = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: times[0], updatedAtMs: times[0] + 1)
+        row.tzName = "UTC"
+        row.authorId = -1
+        return row
+    }
+
+    private func putPrior(_ rows: [Entry]) throws {
+        try FileManager.ensureDirectory(at: backup)
+        try BearyJSON.encoder.encode(rows).writeAtomically(to: backup.appendingPathComponent(first.lastPathComponent))
+    }
+
+    func testSameDayMissingRealRowNeverCertifiedByEitherMarkerOrSamplePresence() throws {
+        var edited = samples[0]
+        edited.content = "keep exactly"
+        let bytes = try BearyJSON.encoder.encode([edited])
+        try bytes.writeAtomically(to: first)
+        try putPrior([edited, real("B")])
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertNil(try runSeed())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        try mark(1)
+        let oldMarker = try Data(contentsOf: marker)
+        XCTAssertNil(try runSeed(force: true))
+        try mark(2, in: backup)
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertEqual(try Data(contentsOf: marker), oldMarker)
+        XCTAssertEqual(try Data(contentsOf: first), bytes)
+        try FileManager.default.removeItem(at: marker)
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: live.path).count, 1)
+    }
+
+    func testSameDayOrdinaryABlocksUntilBIsIndependentlyRecovered() throws {
+        let a = real("A"), b = real("B")
+        let original = try BearyJSON.encoder.encode([a])
+        try original.writeAtomically(to: first)
+        try putPrior([a, b])
+        XCTAssertNil(try runSeed(force: true))
+        try mark(1)
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertEqual(try Data(contentsOf: first), original)
+        try BearyJSON.encoder.encode([a, b]).writeAtomically(to: first)
+        try mark(2)
+        var count = 0
+        XCTAssertNil(try runSeed(force: true, authorize: { _ in count == 0 }, after: { count += 1 }))
+        XCTAssertEqual(count, 1)
+        let day = try Data(contentsOf: first)
+        XCTAssertNotNil(try runSeed(force: true))
+        XCTAssertEqual(try Data(contentsOf: first), day)
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: try Data(contentsOf: marker))?.entryCount, 5)
+    }
+
+    func testDeleteRequiresSnapshotOrPurgeAndRestoreVetoesEvenMatchingTrash() throws {
+        let b = real("B")
+        try putPrior([b])
+        var item = BearySyncTestHelpers.makeTrashItem(id: "B", deletedAtMs: times[0] + 20)
+        XCTAssertNil(try runSeed(force: true, records: ["B": .delete]))
+        XCTAssertNil(try runSeed(trash: [item]))
+        var snapshot = b
+        snapshot.isMine = true
+        var stale = snapshot
+        stale.content = "different same revision"
+        item.entrySnapshot = stale
+        XCTAssertNil(try runSeed(trash: [item]))
+        item.entrySnapshot = snapshot
+        XCTAssertNil(try runSeed(records: ["B": .restore], trash: [item]))
+        XCTAssertNil(try runSeed(trash: [item, item]))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: live.path).isEmpty)
+        XCTAssertNotNil(try runSeed(trash: [item]))
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: try Data(contentsOf: marker))?.entryCount, 3)
+    }
+
+    func testPurgedOrdinaryDayCanBeAbsentButSampleMayNeverResurrect() throws {
+        try putPrior([real("B")])
+        XCTAssertNil(try runSeed(force: true, records: ["B": .purge, "sample-1": .purge]))
+        XCTAssertNotNil(try runSeed(force: true, records: ["B": .purge]))
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: try Data(contentsOf: marker))?.entryCount, 3)
+    }
+
+    func testNewBackupBetweenDayAndMarkerStopsCertification() throws {
+        var changed = false
+        XCTAssertNil(try runSeed(force: true, after: {
+            guard !changed else { return }
+            changed = true
+            do { try self.putPrior([self.real("B")]) } catch { XCTFail("fixture failed") }
+        }))
+        XCTAssertTrue(changed)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertNotNil(try runSeed(force: true, records: ["B": .purge]))
+    }
+
+    func testTimelineReadRetiresBothHandoffsAcrossSameIDClearOrSessionABA() throws {
+        let key = BearyLocalClearDurableState.inflightKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        typealias Read = Store.TimelineRead
+        func context(_ id: Int = -1, session: Int = 2, auth: Int = 3, load: UInt64 = 4,
+                     firstPage: Int = 5, cache: UInt64 = 6, purge: Int = 7, cloud: Int = 8,
+                     owner: UInt64 = 9) -> Read.Context {
+            .init(owner: .init(accountId: id, sessionGeneration: session, authEpoch: auth), load: load,
+                  firstPage: firstPage, cache: cache, purge: purge, cloudClear: cloud, rowOwner: owner)
+        }
+        let initial = try XCTUnwrap(Read(context()))
+        XCTAssertTrue(initial.admits(context()))
+        for changed in [context(1), context(session: 3), context(auth: 4), context(load: 5), context(firstPage: 6),
+                        context(cache: 7), context(purge: 8), context(cloud: 9), context(owner: 10)] {
+            XCTAssertFalse(initial.admits(changed))
+        }
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertNil(Read(context()))
+        XCTAssertFalse(initial.admits(context()))
+        BearyLocalClearDurableState.markCompleted()
+        var newer = samples[0]
+        newer.content = "same ID in new archive"
+        let bytes = try BearyJSON.encoder.encode([newer])
+        try bytes.writeAtomically(to: first)
+        XCTAssertFalse(initial.admits(context()))
+        XCTAssertNil(try runSeed(authorize: { _ in initial.admits(context()) }))
+        let fresh = try XCTUnwrap(Read(context()))
+        XCTAssertNotNil(try runSeed(authorize: { _ in fresh.admits(context()) }))
+        XCTAssertEqual(try Data(contentsOf: first), bytes)
+        BearyLocalClearDurableState.markUnresolved()
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertFalse(fresh.admits(context()))
+        let offline = try XCTUnwrap(Read(context(42)))
+        XCTAssertTrue(offline.admits(context(42)))
+    }
+
+    func testMapsAndRefetchArePreservedButPartialSyncAndQuarantineCannotAuthorize() throws {
+        let controls = ["lan_id_map.json", "webdav_id_map.json", "beary_publish_refetch.json"]
+        let bytes = Data("opaque non-diary data".utf8)
+        for name in controls { try bytes.writeAtomically(to: live.appendingPathComponent(name)) }
+        for name in ["beary_sync_progress.json", "2025-01-03.json.bad-1.json",
+                     "2025-01-03.json.corrupt-1", "unknown.json"] {
+            let url = live.appendingPathComponent(name)
+            try bytes.writeAtomically(to: url)
+            XCTAssertNil(try runSeed(force: true))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+            try FileManager.default.removeItem(at: url)
+        }
+        XCTAssertNotNil(try runSeed())
+        for name in controls { XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(name)), bytes) }
+    }
+
+    func testNoNewLiveDirectoryOverPendingBackupRecovery() throws {
+        try FileManager.default.moveItem(at: live, to: backup)
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        try FileManager.default.moveItem(at: backup, to: live)
+        XCTAssertNotNil(try runSeed())
+    }
+
+    func testLiveMovedDuringAdmissionDoesNotMaskRecoveryWithEmptyDirectory() throws {
+        var checks = 0
+        XCTAssertNil(try runSeed(authorize: { _ in
+            checks += 1
+            if checks == 2 {
+                self.fence.withPublication {
+                    do { try FileManager.default.moveItem(at: self.live, to: self.backup) }
+                    catch { XCTFail("fixture swap failed") }
+                }
+            }
+            return true
+        }))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backup.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+    }
+
+    func testBadOrAmbiguousEvidenceCannotSeedOrHeal() throws {
+        let duplicate = try BearyJSON.encoder.encode([samples[0], samples[0]])
+        for data in [duplicate, Data("[42]".utf8), Data(#"{"schemaVersion":77,"items":[]}"#.utf8), Data()] {
+            try data.writeAtomically(to: first)
+            XCTAssertNil(try runSeed(force: true))
+            XCTAssertEqual(try Data(contentsOf: first), data)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        }
+        try FileManager.ensureDirectory(at: backup)
+        try FileManager.default.moveItem(at: first, to: backup.appendingPathComponent(first.lastPathComponent))
+        XCTAssertNil(try runSeed())
+        try BearyJSON.encoder.encode([samples[0]]).writeAtomically(to: backup.appendingPathComponent(first.lastPathComponent))
+        XCTAssertNil(try runSeed(force: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+    }
+
+    func testNoPermissionFromTrashPurgeOrIdentityChange() throws {
+        XCTAssertNil(try runSeed(force: true, blocked: ["sample-2"]))
+        var input = samples
+        input[1].authorId = 99
+        XCTAssertNil(try runSeed(input))
+        let captured = try snapshot()
+        fence.withPublication {}
+        XCTAssertNil(try runSeed(source: captured))
+        XCTAssertNil(try runSeed(authorize: { _ in false }))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: live.path).isEmpty)
+    }
+
+    func testRetirementBetweenLastPermissionAndInstallCannotBeBorrowed() throws {
+        var checks = 0
+        XCTAssertNil(try runSeed(authorize: { _ in
+            checks += 1
+            self.fence.retirePreparedRow(ownerChanged: true)
+            return true
+        }))
+        XCTAssertGreaterThan(checks, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertNotNil(try runSeed())
+    }
+
+    func testAnotherWriterAfterInstallStopsRestWithoutRollback() throws {
+        let newer = Data("later writer".utf8)
+        XCTAssertNil(try runSeed(after: {
+            self.fence.withPublication {
+                do { try newer.writeAtomically(to: self.first) } catch { XCTFail("fixture replacement failed") }
+            }
+        }))
+        XCTAssertEqual(try Data(contentsOf: first), newer)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: live.path).count, 1)
+    }
+
+    func testCompletedWriterBetweenPermissionAndInstallRejectsOldPublication() throws {
+        try FileManager.default.removeItem(at: live)
+        let captured = try snapshot()
+        XCTAssertNil(try runSeed(source: captured, authorize: { _ in
+            if FileManager.default.fileExists(atPath: self.live.path) { self.fence.withPublication {} }
+            return true
+        }))
+        XCTAssertNotEqual(captured.publication, fence.current())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        XCTAssertNotNil(try runSeed())
+    }
+
+    func testConcurrentCreationDoesNotReplaceEvenWhenWriterHasNotReportedYet() throws {
+        let newBytes = Data("new primary".utf8)
+        try FileManager.default.removeItem(at: live)
+        var entered = false
+        XCTAssertNil(try runSeed(authorize: { _ in
+            // Directory creation follows enumeration, so inject at the
+            // final authorization after staging and before the kernel link.
+            if !entered && FileManager.default.fileExists(atPath: self.live.path) {
+                entered = true
+                do { try newBytes.writeAtomically(to: self.first) } catch { XCTFail("fixture creation failed") }
+            }
+            return true
+        }))
+        XCTAssertTrue(entered)
+        XCTAssertEqual(try Data(contentsOf: first), newBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    private var revision: URL { live.appendingPathComponent(Store.revisionMarkerName) }
+
+    func testBackupAppearingAfterLastAuthorizationCannotBeMaskedByMkdir() throws {
+        try FileManager.default.removeItem(at: live)
+        let row = try BearyJSON.encoder.encode([real("B")])
+        var invoked = false
+        XCTAssertNil(try runSeed(beforeCreate: {
+            invoked = true
+            self.fence.withPublication {
+                do {
+                    try FileManager.ensureDirectory(at: self.live)
+                    try row.writeAtomically(to: self.first)
+                    try FileManager.default.moveItem(at: self.live, to: self.backup)
+                } catch { XCTFail("fixture swap failed") }
+            }
+        }))
+        XCTAssertTrue(invoked)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertEqual(try Data(contentsOf: backup.appendingPathComponent(first.lastPathComponent)), row)
+        XCTAssertNil(try runSeed(force: true))
+    }
+
+    func testUnreportedBackupOrEEXISTIsNotOurCreation() throws {
+        try FileManager.default.removeItem(at: live)
+        XCTAssertNil(try runSeed(beforeCreate: {
+            do { try self.putPrior([self.real("B")]) } catch { XCTFail("fixture backup failed") }
+        }))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        try FileManager.default.moveItem(at: backup, to: root.appendingPathComponent("saved"))
+        XCTAssertNil(try runSeed(beforeCreate: {
+            do { try FileManager.ensureDirectory(at: self.live) } catch { XCTFail("fixture mkdir failed") }
+        }))
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: live.path).isEmpty)
+        XCTAssertNotNil(try runSeed())
+    }
+
+    func testLiveMovedAfterFirstRowDoesNotRecreateDirectoryForRevision() throws {
+        var moved = false
+        XCTAssertNil(try runSeed(after: {
+            self.fence.withPublication {
+                do {
+                    try FileManager.default.moveItem(at: self.live, to: self.backup)
+                    moved = true
+                } catch { XCTFail("fixture rename failed") }
+            }
+        }, notify: { XCTFail("stale publication") }))
+        XCTAssertTrue(moved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backup.path), [first.lastPathComponent])
+        try FileManager.default.moveItem(at: backup, to: live)
+        let installed = try Data(contentsOf: first)
+        XCTAssertNotNil(try runSeed())
+        XCTAssertEqual(try Data(contentsOf: first), installed)
+    }
+
+    func testMoveIntoBackupAfterRevisionAuthorizationLeavesRecoveryGapOpen() throws {
+        var moved = false
+        XCTAssertNil(try runSeed(notify: { XCTFail("retired") }, beforeRevision: {
+            self.fence.withPublication {
+                do {
+                    try FileManager.default.moveItem(at: self.live, to: self.backup)
+                    moved = true
+                } catch { XCTFail("fixture swap failed") }
+            }
+        }))
+        XCTAssertTrue(moved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: live.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: backup.path), [first.lastPathComponent])
+    }
+
+    func testDirectoryABAAfterRevisionStagingWithSamePathsAndPublication() throws {
+        let saved = root.appendingPathComponent("old")
+        let replacement = try BearyJSON.encoder.encode([real("new")])
+        XCTAssertNil(try runSeed(notify: { XCTFail("stale publication") }, beforeRevision: {
+            do {
+                try FileManager.default.moveItem(at: self.live, to: saved)
+                try FileManager.ensureDirectory(at: self.live)
+                try replacement.writeAtomically(to: self.first)
+            } catch { XCTFail("fixture replacement failed") }
+        }))
+        XCTAssertEqual(try Data(contentsOf: first), replacement)
+        for dir in [saved, live] {
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [first.lastPathComponent])
+        }
+    }
+
+    func testRevisionCASPreservesWinnerAndRejectsUnreadableOrFutureState() throws {
+        for bad in ["?", #"{"schemaVersion":77,"revision":2}"#, #"{"revision":-1}"#] {
+            let bytes = Data(bad.utf8)
+            try bytes.writeAtomically(to: revision)
+            XCTAssertNil(try runSeed())
+            XCTAssertEqual(try Data(contentsOf: revision), bytes)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        }
+        try Data(#"{"revision":10}"#.utf8).writeAtomically(to: revision)
+        let winner = Data(#"{"revision":11}"#.utf8)
+        XCTAssertNil(try runSeed(notify: { XCTFail("lost revision") }, beforeRevision: {
+            do { try winner.writeAtomically(to: self.revision) } catch { XCTFail("fixture write failed") }
+        }))
+        XCTAssertEqual(try Data(contentsOf: revision), winner)
+        let row = try Data(contentsOf: first)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertNotNil(try runSeed())
+        XCTAssertEqual(try Data(contentsOf: first), row)
+    }
+
+    func testLastRevisionRefusalRetriesWithoutRewritingAnyDay() throws {
+        var attempts = 0
+        XCTAssertNil(try runSeed(beforeRevision: {
+            attempts += 1
+            if attempts == 3 { self.fence.retirePreparedRow() }
+        }))
+        XCTAssertEqual(attempts, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        let old = try Data(contentsOf: revision)
+        var installs = 0
+        XCTAssertNotNil(try runSeed(after: { installs += 1 }))
+        XCTAssertEqual(installs, 1)
+        XCTAssertNotEqual(try Data(contentsOf: revision), old)
+        XCTAssertEqual(Store.strictLocalCompletionMarker(from: try Data(contentsOf: marker))?.entryCount, 3)
+    }
+
+    func testReentrantChangeNotificationInvalidatesResult() throws {
+        var calls = 0
+        XCTAssertNil(try runSeed(notify: {
+            calls += 1
+            self.fence.withPublication {}
+        }))
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: revision.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+        XCTAssertNotNil(try runSeed())
+    }
+
+    func testDelayedSeedFlagCannotBorrowPostClearTicketOrFailedClearRetry() throws {
+        typealias Clear = BearyLocalClearDurableState
+        func onMain() throws {
+            let suite = UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            let saved = UserDefaults.standard.object(forKey: Clear.inflightKey)
+            defer {
+                defaults.removePersistentDomain(forName: suite)
+                Clear.markCompleted()
+                if let saved { UserDefaults.standard.set(saved, forKey: Clear.inflightKey) }
+            }
+            Clear.markCompleted()
+            let old = try XCTUnwrap(Clear.captureLocalMutation())
+            XCTAssertNotNil(try runSeed())
+            Clear.markUnresolved()
+            XCTAssertFalse(Store.finishSampleSeed(old, defaults: defaults) { true })
+            try FileManager.default.moveItem(at: live, to: root.appendingPathComponent("retired"))
+            try FileManager.ensureDirectory(at: live)
+            Clear.markCompleted()
+            let fresh = try XCTUnwrap(Clear.captureLocalMutation())
+            var edited = samples[0]
+            edited.content = "new owner, same ID"
+            let bytes = try BearyJSON.encoder.encode([edited])
+            try bytes.writeAtomically(to: first)
+            let proof = try XCTUnwrap(runSeed(authorize: { _ in Clear.acceptsLocalMutation(fresh) }))
+            XCTAssertFalse(Store.finishSampleSeed(old, defaults: defaults) { true })
+            XCTAssertFalse(Store.finishSampleSeed(fresh, defaults: defaults) { false })
+            XCTAssertFalse(defaults.bool(forKey: Store.sampleSeededKey))
+            XCTAssertTrue(Store.finishSampleSeed(fresh, defaults: defaults) { self.fence.current() == proof })
+            XCTAssertEqual(try Data(contentsOf: first), bytes)
+            XCTAssertTrue(defaults.bool(forKey: Store.sampleSeededKey))
+            defaults.removeObject(forKey: Store.sampleSeededKey)
+            XCTAssertFalse(Store.finishSampleSeed(fresh, defaults: defaults) {
+                Clear.markUnresolved()
+                return true
+            })
+            Clear.markFailed()
+            XCTAssertFalse(Store.finishSampleSeed(fresh, defaults: defaults) { true })
+            XCTAssertFalse(defaults.bool(forKey: Store.sampleSeededKey))
+            let next = try XCTUnwrap(Clear.captureLocalMutation())
+            XCTAssertTrue(Store.finishSampleSeed(next, defaults: defaults) { true })
+        }
+        if Thread.isMainThread { try onMain() } else { try DispatchQueue.main.sync { try onMain() } }
+    }
+
+    func testMarkerFailureHasNoSuccessAndRetryOnlyPublishesMarker() throws {
+        var installs = 0
+        XCTAssertNil(try runSeed(after: {
+            installs += 1
+            if installs == 3 {
+                do { try FileManager.ensureDirectory(at: self.marker) } catch { XCTFail("fixture failure") }
+            }
+        }))
+        XCTAssertEqual(installs, 3)
+        try FileManager.default.removeItem(at: marker)
+        XCTAssertNotNil(try runSeed(after: { installs += 1 }))
+        XCTAssertEqual(installs, 4)
+    }
+}
+
+
 /// No account directory, user defaults, credential or media fixtures. Only
 /// the tombstone store's in-memory revision and try-lock are shared.
 final class BearyArchiveRowInstallTests: XCTestCase {
