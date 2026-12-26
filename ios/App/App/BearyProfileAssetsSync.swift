@@ -1525,6 +1525,8 @@ enum BearyProfileAssetsStore {
     /// 再登录并集去重）。
     @discardableResult
     static func adoptGuestCommentsIfNeeded(accountId: Int) -> Bool {
+        // A strict read can repair storage. Never read or merge a bucket into itself.
+        guard key(accountId: -1) != key(accountId: accountId) else { return false }
         guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
