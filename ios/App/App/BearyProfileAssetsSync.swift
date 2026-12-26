@@ -171,6 +171,44 @@ enum BearyAuxStoreGuard {
         key + ".lastgood"
     }
 
+    /// In-process generation of real defaults quarantine-key mutations.
+    /// Backup quarantine belongs to the same store's evidence. A source
+    /// proof may reuse a key scan only at the same idle revision; restart
+    /// starts with an empty cache and scans again.
+    struct DefaultsEvidenceRevision: Equatable {
+        let generation: UInt64
+        let inFlight: Int
+        var isIdle: Bool { inFlight == 0 }
+    }
+    private static let defaultsEvidenceLock = NSLock()
+    private static var defaultsEvidenceRevisions: [String: DefaultsEvidenceRevision] = [:]
+
+    private static func defaultsEvidenceRoot(forKey key: String) -> String {
+        key.hasSuffix(".lastgood") ? String(key.dropLast(".lastgood".count)) : key
+    }
+
+    static func defaultsEvidenceRevision(forKey key: String) -> DefaultsEvidenceRevision {
+        let root = defaultsEvidenceRoot(forKey: key)
+        defaultsEvidenceLock.lock()
+        defer { defaultsEvidenceLock.unlock() }
+        return defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
+    }
+
+    private static func updateDefaultsEvidenceRevision(forKey key: String, delta: Int) {
+        let root = defaultsEvidenceRoot(forKey: key)
+        defaultsEvidenceLock.lock()
+        defer { defaultsEvidenceLock.unlock() }
+        let existing = defaultsEvidenceRevisions[root] ?? DefaultsEvidenceRevision(generation: 0, inFlight: 0)
+        defaultsEvidenceRevisions[root] = DefaultsEvidenceRevision(
+            generation: existing.generation &+ 1, inFlight: existing.inFlight + delta)
+    }
+
+    private static func withDefaultsEvidenceMutation<T>(forKey key: String, _ work: () -> T) -> T {
+        updateDefaultsEvidenceRevision(forKey: key, delta: 1)
+        defer { updateDefaultsEvidenceRevision(forKey: key, delta: -1) }
+        return work()
+    }
+
     /// Absence is authoritative only if no recoverable or quarantined evidence remains.
     static func hasExportRecoveryEvidence(forKey key: String) -> Bool {
         let defaults = UserDefaults.standard
@@ -195,10 +233,12 @@ enum BearyAuxStoreGuard {
         for _ in 0..<3 {
             let candidate = key + ".corrupt-\(stamp)-\(UUID().uuidString)"
             guard defaults.object(forKey: candidate) == nil else { continue }
-            defaults.set(value, forKey: candidate)
-            defaults.removeObject(forKey: key)
-            noteCorruption()
-            return true
+            return withDefaultsEvidenceMutation(forKey: key) {
+                defaults.set(value, forKey: candidate)
+                defaults.removeObject(forKey: key)
+                noteCorruption()
+                return true
+            }
         }
         return false
     }
@@ -239,11 +279,13 @@ enum BearyAuxStoreGuard {
     /// 清掉某键的 last-good 与全部隔离副本（明确清数据时用，
     /// 防清完又被 last-good 自愈复活）。
     static func clearDefaultsGuard(forKey key: String) {
-        let defaults = UserDefaults.standard
-        defaults.removeObject(forKey: lastGoodKey(forKey: key))
-        for candidate in defaults.dictionaryRepresentation().keys
-        where candidate.hasPrefix(key + ".corrupt-") {
-            defaults.removeObject(forKey: candidate)
+        withDefaultsEvidenceMutation(forKey: key) {
+            let defaults = UserDefaults.standard
+            defaults.removeObject(forKey: lastGoodKey(forKey: key))
+            for candidate in defaults.dictionaryRepresentation().keys
+            where candidate.hasPrefix(key + ".corrupt-") {
+                defaults.removeObject(forKey: candidate)
+            }
         }
     }
 }
@@ -731,6 +773,136 @@ enum BearyProfileAssetsStore {
     private static var cachedSet: BearyProfileAssetsSet?
     private static let cacheLock = NSLock()
 
+    // Versioned provenance belongs to the exact single profile-assets
+    // bucket. Its durable confirmation is bound to the actual source bytes
+    // and the unique quarantine keys present at the verified write.
+    private enum RecoveryProof: Equatable {
+        case absent
+        case pending
+        case confirmed(source: String, quarantine: String)
+        case unknown
+    }
+
+    private static func recoveryProofKey(forKey storeKey: String) -> String {
+        storeKey + ".commentRecovery"
+    }
+
+    private static func recoveryProof(forKey storeKey: String) -> RecoveryProof {
+        let defaults = UserDefaults.standard
+        guard let raw = defaults.object(forKey: recoveryProofKey(forKey: storeKey)) else { return .absent }
+        guard let proof = raw as? [String: Any], proof["version"] as? Int == 1,
+              let state = proof["state"] as? String else { return .unknown }
+        if state == "pending" { return .pending }
+        guard state == "confirmed", let source = proof["sourceSHA256"] as? String,
+              let quarantine = proof["quarantineSHA256"] as? String,
+              source.count == 64, quarantine.count == 64 else { return .unknown }
+        return .confirmed(source: source, quarantine: quarantine)
+    }
+
+    private static func markProfileRecoveryPending(forKey storeKey: String) -> Bool {
+        let defaults = UserDefaults.standard
+        defaults.set(["version": 1, "state": "pending"] as [String: Any],
+                     forKey: recoveryProofKey(forKey: storeKey))
+        cacheLock.lock()
+        cachedHistoricalRecoveryEvidence = nil
+        cacheLock.unlock()
+        return recoveryProof(forKey: storeKey) == .pending
+    }
+
+    // Independent of the general decode cache: an additive future schema
+    // can decode successfully there but still must not be shown as current.
+    private struct DetailSourceVerdict {
+        let bytes: Data
+        let supported: Bool
+        let fingerprint: String?
+    }
+    private static var cachedDetailSourceVerdict: DetailSourceVerdict?
+
+    private static func detailSourceVerdict(_ bytes: Data, knownCurrent: Bool = false) -> DetailSourceVerdict {
+        cacheLock.lock()
+        if let cached = cachedDetailSourceVerdict, cached.bytes == bytes {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+        let supported = knownCurrent || !BearyStoreSchema.isNewerThanSupported(bytes)
+        let verdict = DetailSourceVerdict(bytes: bytes, supported: supported,
+                                         fingerprint: supported ? BearyCrypto.sha256Hex(bytes) : nil)
+        cacheLock.lock()
+        cachedDetailSourceVerdict = verdict
+        cacheLock.unlock()
+        return verdict
+    }
+
+    private struct RecoveryEvidence {
+        let hasQuarantine: Bool
+        let fingerprint: String
+        let revision: BearyAuxStoreGuard.DefaultsEvidenceRevision
+
+        func isCurrent(forKey storeKey: String) -> Bool {
+            revision.isIdle && revision == BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: storeKey)
+        }
+    }
+
+    private struct HistoricalRecoveryEvidence {
+        let bytes: Data?
+        let proof: RecoveryProof
+        let clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+        let evidence: RecoveryEvidence
+    }
+    private static var cachedHistoricalRecoveryEvidence: HistoricalRecoveryEvidence?
+
+    /// Guard-generated quarantine keys are unique and never overwritten.
+    /// Hash their unambiguous length-prefixed identity, not stored content.
+    /// Normal detail reads reuse evidence by exact source/marker/generation;
+    /// actual isolation invalidates the cache before changing a key.
+    private static func currentRecoveryEvidence(storeKey: String) -> RecoveryEvidence? {
+        let before = BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: storeKey)
+        guard before.isIdle else { return nil }
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        let keys = UserDefaults.standard.dictionaryRepresentation().keys.filter {
+            $0.hasPrefix(storeKey + ".corrupt-") || $0.hasPrefix(backupKey + ".corrupt-")
+        }.sorted()
+        let generation = keys.map { "\($0.utf8.count):\($0)" }.joined()
+        let fingerprint = BearyCrypto.sha256Hex(Data(generation.utf8))
+        guard before == BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: storeKey) else { return nil }
+        return RecoveryEvidence(hasQuarantine: !keys.isEmpty, fingerprint: fingerprint, revision: before)
+    }
+
+    private static func historicalRecoveryEvidence(
+        storeKey: String, bytes: Data?, proof: RecoveryProof,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+    ) -> RecoveryEvidence? {
+        let revision = BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: storeKey)
+        guard revision.isIdle else { return nil }
+        cacheLock.lock()
+        if let cached = cachedHistoricalRecoveryEvidence, cached.bytes == bytes,
+           cached.proof == proof, cached.clearTicket == clearTicket, cached.evidence.revision == revision {
+            cacheLock.unlock()
+            return cached.evidence
+        }
+        cacheLock.unlock()
+        guard let evidence = currentRecoveryEvidence(storeKey: storeKey) else { return nil }
+        cacheLock.lock()
+        cachedHistoricalRecoveryEvidence = HistoricalRecoveryEvidence(
+            bytes: bytes, proof: proof, clearTicket: clearTicket, evidence: evidence)
+        cacheLock.unlock()
+        return evidence
+    }
+
+    /// A direct replacement by a migration/restore can change the stored
+    /// bytes without passing through save(). Replace an old decode cache only
+    /// after checking that these exact new bytes remain the current primary.
+    /// Later writers still key reads by bytes and publish their own cache.
+    private static func cacheDecodedPrimary(_ decoded: BearyProfileAssetsSet, data: Data,
+                                            storeKey: String) {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        guard UserDefaults.standard.data(forKey: storeKey) == data else { return }
+        cachedSetData = data
+        cachedSet = decoded
+    }
+
     /// 该账号的记录集（展示读）：无记录回空集；记录在却解不出
     /// 时先隔离原值、再用 last-good 自愈，恢复不了回空集展示
     /// （原值已隔离保留、已提示）。写路径一律走 setStrict，
@@ -755,28 +927,27 @@ enum BearyProfileAssetsStore {
     }
 
     static func setStrict(accountId: Int) -> BearyProfileAssetsSet? {
+        readStrict(accountId: accountId, mutationLockHeld: false, recoveryTicket: nil)
+    }
+
+    /// Existing mutation callers already serialize the read/modify/save.
+    /// Public display readers remain nonblocking on their normal cache path.
+    private static func setStrictUnderMutationLock(
+        accountId: Int, recoveryTicket: BearyLocalClearDurableState.LocalMutationTicket
+    ) -> BearyProfileAssetsSet? {
+        readStrict(accountId: accountId, mutationLockHeld: true, recoveryTicket: recoveryTicket)
+    }
+
+    private static func readStrict(
+        accountId: Int, mutationLockHeld: Bool,
+        recoveryTicket: BearyLocalClearDurableState.LocalMutationTicket?
+    ) -> BearyProfileAssetsSet? {
         let storeKey = key(accountId: accountId)
-        let data = UserDefaults.standard.data(forKey: storeKey)
-        // 非 Data 脏值先于缓存命中检查：空缓存不得掩盖未隔离
-        // 的损坏值。隔离后尝试 last-good 自愈，恢复不了回 nil。
-        if data == nil, UserDefaults.standard.object(forKey: storeKey) != nil {
-            BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
-            guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
-                (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
-            }), let healedData = UserDefaults.standard.data(forKey: storeKey),
-               let healed = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: healedData)
-            else {
-                cacheLock.lock()
-                cachedSetData = nil
-                cachedSet = nil
-                cacheLock.unlock()
-                return nil
-            }
-            cacheLock.lock()
-            cachedSetData = healedData
-            cachedSet = healed
-            cacheLock.unlock()
-            return healed
+        let defaults = UserDefaults.standard
+        let data = defaults.data(forKey: storeKey)
+        if data == nil, let raw = defaults.object(forKey: storeKey) {
+            return recoverCorruptProfileSet(storeKey: storeKey, expected: raw,
+                mutationLockHeld: mutationLockHeld, recoveryTicket: recoveryTicket)
         }
         cacheLock.lock()
         if data == cachedSetData, let cached = cachedSet {
@@ -792,12 +963,38 @@ enum BearyProfileAssetsStore {
             return .empty
         }
         guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else {
-            // D23：高版本解不出不隔离、不自愈覆盖，原值保留只读。
+            // Future schema remains read-only; never quarantine it.
             if BearyStoreSchema.isNewerThanSupported(data) { return nil }
+            return recoverCorruptProfileSet(storeKey: storeKey, expected: data,
+                mutationLockHeld: mutationLockHeld, recoveryTicket: recoveryTicket)
+        }
+        cacheDecodedPrimary(decoded, data: data, storeKey: storeKey)
+        return decoded
+    }
+
+    /// Serialize actual recovery, not every display read. Recheck the
+    /// value observed before lock acquisition so a new valid write cannot
+    /// be quarantined in place of the damaged value. Clear drains this
+    /// finite admitted recovery before removing destination data.
+    private static func recoverCorruptProfileSet(
+        storeKey: String, expected: Any, mutationLockHeld: Bool,
+        recoveryTicket: BearyLocalClearDurableState.LocalMutationTicket?
+    ) -> BearyProfileAssetsSet? {
+        if !mutationLockHeld {
+            guard mutationLock.try() else { return nil }
+        }
+        defer { if !mutationLockHeld { mutationLock.unlock() } }
+        let ticket = recoveryTicket ?? BearyLocalClearDurableState.captureLocalMutation()
+        return BearyLocalClearDurableState.withLocalMutation(ticket) { () -> BearyProfileAssetsSet? in
+            let defaults = UserDefaults.standard
+            guard let current = defaults.object(forKey: storeKey),
+                  (current as? NSObject)?.isEqual(expected) == true,
+                  BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                  markProfileRecoveryPending(forKey: storeKey) else { return nil }
             BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
             guard BearyAuxStoreGuard.restoreDefaultsLastGood(forKey: storeKey, validate: {
                 (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
-            }), let healedData = UserDefaults.standard.data(forKey: storeKey),
+            }), let healedData = defaults.data(forKey: storeKey),
                let healed = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: healedData)
             else {
                 cacheLock.lock()
@@ -806,48 +1003,64 @@ enum BearyProfileAssetsStore {
                 cacheLock.unlock()
                 return nil
             }
-            cacheLock.lock()
-            cachedSetData = healedData
-            cachedSet = healed
-            cacheLock.unlock()
+            cacheDecodedPrimary(healed, data: healedData, storeKey: storeKey)
             return healed
-        }
-        cacheLock.lock()
-        // 并发下后写者胜：只缓存与本次字节对应的结果，字节已被
-        // save 换掉时下次调用校验对不上会重解码，不会读到错集。
-        if cachedSetData == nil || cachedSetData == data {
-            cachedSetData = data
-            cachedSet = decoded
-        }
-        cacheLock.unlock()
-        return decoded
+        } ?? nil
     }
 
     /// 写记录集：写前守卫——现有值在却解不出时先隔离并中止
     /// 本次写入（回 false），不整表覆盖；写成功后存 last-good。
     @discardableResult
-    private static func save(_ set: BearyProfileAssetsSet, accountId: Int) -> Bool {
-        let storeKey = key(accountId: accountId)
-        // D23：高版本评论/批注/头像集只读不写（先于损坏守卫判）。
-        guard BearyStoreSchema.mayWrite(defaultsData: UserDefaults.standard.data(forKey: storeKey)),
-              let data = BearyStoreSchema.encodeObject(set, encoder: JSONEncoder()) else { return false }
-        guard BearyAuxStoreGuard.mayOverwriteDefaultsValue(forKey: storeKey, validate: {
-            (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: $0)) != nil
-        }) else { return false }
-        UserDefaults.standard.set(data, forKey: storeKey)
-        BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
-        if !activeCommentDeletions.isEmpty {
-            let tracked = set.comments.filter { activeCommentDeletions[$0.uuid] != nil }
-            let byUUID = Dictionary(grouping: tracked, by: { $0.uuid })
-            activeCommentDeletions = activeCommentDeletions.filter { pair in
-                byUUID[pair.key] == [pair.value.tombstone]
+    private static func save(_ set: BearyProfileAssetsSet, accountId: Int,
+                             readTicket: BearyLocalClearDurableState.LocalMutationTicket) -> Bool {
+        // The ticket precedes the caller's locked read; never capture a new
+        // generation after constructing a potentially retired replacement.
+        // Clear drains this finite admitted write before deleting defaults.
+        BearyLocalClearDurableState.withLocalMutation(readTicket) { () -> Bool in
+            let storeKey = key(accountId: accountId)
+            let defaults = UserDefaults.standard
+            guard BearyStoreSchema.mayWrite(defaultsData: defaults.data(forKey: storeKey)),
+                  let data = BearyStoreSchema.encodeObject(set, encoder: JSONEncoder()) else { return false }
+            if let raw = defaults.object(forKey: storeKey) {
+                guard let previous = raw as? Data,
+                      (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: previous)) != nil else {
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket),
+                          markProfileRecoveryPending(forKey: storeKey) else { return false }
+                    _ = BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
+                    return false
+                }
             }
-        }
-        cacheLock.lock()
-        cachedSetData = data
-        cachedSet = set
-        cacheLock.unlock()
-        return true
+            defaults.set(data, forKey: storeKey)
+            BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
+            if !activeCommentDeletions.isEmpty {
+                let tracked = set.comments.filter { activeCommentDeletions[$0.uuid] != nil }
+                let byUUID = Dictionary(grouping: tracked, by: { $0.uuid })
+                activeCommentDeletions = activeCommentDeletions.filter { pair in
+                    byUUID[pair.key] == [pair.value.tombstone]
+                }
+            }
+            // Current encoder supplies the supported schema; the fingerprint
+            // cache remains separate from the general decoded object cache.
+            let verdict = detailSourceVerdict(data, knownCurrent: true)
+            // A new confirmed marker requires a fresh actual key scan at
+            // the write boundary, not a historical/read-cache observation.
+            if BearyLocalClearDurableState.acceptsLocalMutation(readTicket),
+               let evidence = currentRecoveryEvidence(storeKey: storeKey),
+               defaults.data(forKey: storeKey) == data,
+               defaults.data(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)) == data,
+               evidence.isCurrent(forKey: storeKey),
+               let digest = verdict.fingerprint {
+                defaults.set(["version": 1, "state": "confirmed",
+                              "sourceSHA256": digest, "quarantineSHA256": evidence.fingerprint] as [String: Any],
+                             forKey: recoveryProofKey(forKey: storeKey))
+            }
+            cacheLock.lock()
+            cachedHistoricalRecoveryEvidence = nil
+            cachedSetData = data
+            cachedSet = set
+            cacheLock.unlock()
+            return true
+        } ?? false
     }
 
     private static func postChanged() {
@@ -861,15 +1074,17 @@ enum BearyProfileAssetsStore {
     static func applyRemote(_ remote: BearyProfileAssetsSet, accountId: Int) -> Bool {
         // D24：入库前钳未来时间戳（合并算法不动）。
         let remote = BearyClockClamp.profileAssets(remote)
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return false }
         // 本地集损坏且无 last-good 可恢复时中止本轮合并：拿空集
         // 接远端会丢本地独有评论与全部墓碑（已删评论复活），
         // 原值已隔离；下轮同步面对真空/恢复态再合并。
-        guard let local = setStrict(accountId: accountId) else { return false }
+        guard let local = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return false }
         let merged = BearyProfileAssetsSet.merge(local: local, remote: remote)
         guard merged != local else { return false }
-        guard save(merged, accountId: accountId) else { return false }
+        guard save(merged, accountId: accountId, readTicket: readTicket) else { return false }
         postChanged()
         return true
     }
@@ -878,28 +1093,32 @@ enum BearyProfileAssetsStore {
     /// 记录，记录指向的字节本机恒在）。updatedAt 取当前毫秒；与现行
     /// 记录同哈希时仍刷新时间（用户明确重设即最新意图）。
     static func setAvatar(hash: String, accountId: Int, nowMs: Int64? = nil) {
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        guard var current = setStrict(accountId: accountId) else { return }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return }
+        guard var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: hash,
             updatedAt: nowMs ?? Int64(Date.nowMs),
             deviceId: deviceId)
-        save(current, accountId: accountId)
+        save(current, accountId: accountId, readTicket: readTicket)
         postChanged()
     }
 
     /// 主动移除头像：写当前时间的空墓碑（现行 UI 无移除入口，本函数
     /// 只备结构与后续入口；字节不删，引用保留延迟回收与评论图同口径）。
     static func removeAvatar(accountId: Int, nowMs: Int64? = nil) {
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        guard var current = setStrict(accountId: accountId) else { return }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return }
+        guard var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return }
         current.avatar = BearyAvatarSyncRecord(
             hash: nil,
             updatedAt: nowMs ?? Int64(Date.nowMs),
             deviceId: deviceId)
-        save(current, accountId: accountId)
+        save(current, accountId: accountId, readTicket: readTicket)
         postChanged()
     }
 
@@ -909,16 +1128,18 @@ enum BearyProfileAssetsStore {
     /// 旧头像，移除意图不被复活。游客原件保留，再登录去重。
     @discardableResult
     static func adoptGuestAvatarIfNeeded(accountId: Int) -> Bool {
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return false }
         guard accountId != -1 else { return false }
-        guard let account = setStrict(accountId: accountId),
-              let guest = setStrict(accountId: -1) else { return false }
+        guard let account = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket),
+              let guest = setStrictUnderMutationLock(accountId: -1, recoveryTicket: readTicket) else { return false }
         guard !guest.avatar.isEmpty else { return false }
         var merged = account
         merged.avatar = BearyAvatarSyncRecord.merge(account.avatar, guest.avatar)
         guard merged != account else { return false }
-        guard save(merged, accountId: accountId) else { return false }
+        guard save(merged, accountId: accountId, readTicket: readTicket) else { return false }
         postChanged()
         return true
     }
@@ -944,6 +1165,113 @@ enum BearyProfileAssetsStore {
     static func displayableComments(entryId: String, accountId: Int) -> [BearyCommentSyncRecord] {
         guard !entryId.isEmpty else { return [] }
         return set(accountId: accountId).displayableComments(entryId: entryId)
+    }
+
+    /// Detail receipt: confirmed empty is different from unavailable or
+    /// recovered data. The normal read is cache-backed and nonblocking;
+    /// only damaged values may try the original guarded recovery path.
+    struct DetailCommentRead {
+        let records: [BearyCommentSyncRecord]
+        let isComplete: Bool
+    }
+
+    private enum DetailPrimaryRead {
+        case result(DetailCommentRead)
+        case damaged
+    }
+
+    private static func readDetailPrimary(
+        entryId: String, accountId: Int, clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+    ) -> DetailPrimaryRead {
+        let unavailable = DetailCommentRead(records: [], isComplete: false)
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return .result(unavailable) }
+        let defaults = UserDefaults.standard
+        let storeKey = key(accountId: accountId)
+        let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+        // Old string-only markers and malformed versions are uncertain.
+        let proof = recoveryProof(forKey: storeKey)
+        let backupExists = defaults.object(forKey: backupKey) != nil
+        let backupBytes = defaults.data(forKey: backupKey)
+        guard let primary = defaults.object(forKey: storeKey) else {
+            let evidence = proof == .absent && !backupExists
+                ? historicalRecoveryEvidence(storeKey: storeKey, bytes: nil, proof: proof, clearTicket: clearTicket)
+                : nil
+            guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+                  defaults.object(forKey: storeKey) == nil, recoveryProof(forKey: storeKey) == proof,
+                  (defaults.object(forKey: backupKey) != nil) == backupExists,
+                  defaults.data(forKey: backupKey) == backupBytes else { return .result(unavailable) }
+            return .result(DetailCommentRead(records: [],
+                isComplete: proof == .absent && !backupExists
+                    && evidence?.hasQuarantine == false && evidence?.isCurrent(forKey: storeKey) == true))
+        }
+        guard let bytes = primary as? Data else { return .damaged }
+        let verdict = detailSourceVerdict(bytes)
+        guard verdict.supported, let sourceFingerprint = verdict.fingerprint else { return .result(unavailable) }
+        // Use the existing exact-byte decode cache, without waiting for a
+        // remote merge/encode lock or calling the mutating read on a normal hit.
+        cacheLock.lock()
+        let cached = cachedSetData == bytes ? cachedSet : nil
+        cacheLock.unlock()
+        let assets: BearyProfileAssetsSet
+        if let cached {
+            assets = cached
+        } else {
+            guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes) else {
+                return .damaged
+            }
+            assets = decoded
+            cacheDecodedPrimary(decoded, data: bytes, storeKey: storeKey)
+        }
+        let evidence: RecoveryEvidence?
+        let isComplete: Bool
+        switch proof {
+        case .confirmed(let source, let quarantine):
+            evidence = source == sourceFingerprint && backupBytes == bytes
+                ? historicalRecoveryEvidence(storeKey: storeKey, bytes: bytes, proof: proof, clearTicket: clearTicket)
+                : nil
+            isComplete = source == sourceFingerprint && backupBytes == bytes
+                && evidence?.fingerprint == quarantine
+        case .absent:
+            evidence = !backupExists || backupBytes == bytes
+                ? historicalRecoveryEvidence(storeKey: storeKey, bytes: bytes, proof: proof, clearTicket: clearTicket)
+                : nil
+            isComplete = (!backupExists || backupBytes == bytes) && evidence?.hasQuarantine == false
+        case .pending, .unknown:
+            evidence = nil
+            isComplete = false
+        }
+        let records = assets.displayableComments(entryId: entryId)
+        guard BearyLocalClearDurableState.acceptsLocalMutation(clearTicket),
+              defaults.data(forKey: storeKey) == bytes, recoveryProof(forKey: storeKey) == proof,
+              (defaults.object(forKey: backupKey) != nil) == backupExists,
+              defaults.data(forKey: backupKey) == backupBytes else { return .result(unavailable) }
+        return .result(DetailCommentRead(records: records,
+            isComplete: isComplete && evidence?.isCurrent(forKey: storeKey) == true))
+    }
+
+    static func detailCommentRead(entryId: String, accountId: Int) -> DetailCommentRead {
+        let unavailable = DetailCommentRead(records: [], isComplete: false)
+        guard !entryId.isEmpty, let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
+            return unavailable
+        }
+        switch readDetailPrimary(entryId: entryId, accountId: accountId, clearTicket: ticket) {
+        case .result(let result): return result
+        case .damaged: break
+        }
+        // Preserve the existing recovery policy for a damaged primary; never
+        // wait on the main thread or auto-recover an absent primary. The
+        // existing clear worker drains admitted recovery before deletion.
+        let attempted = BearyLocalClearDurableState.withLocalMutation(ticket) { () -> Bool in
+            guard mutationLock.try() else { return false }
+            defer { mutationLock.unlock() }
+            _ = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: ticket)
+            return true
+        } ?? false
+        guard attempted else { return unavailable }
+        if case .result(let result) = readDetailPrimary(entryId: entryId, accountId: accountId, clearTicket: ticket) {
+            return result
+        }
+        return unavailable
     }
 
     /// Read-only numeric card snapshot using the same byte-keyed cache as
@@ -994,12 +1322,7 @@ enum BearyProfileAssetsStore {
         }
         cacheLock.unlock()
         guard let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return nil }
-        cacheLock.lock()
-        if cachedSetData == nil || cachedSetData == data {
-            cachedSetData = data
-            cachedSet = decoded
-        }
-        cacheLock.unlock()
+        cacheDecodedPrimary(decoded, data: data, storeKey: key(accountId: accountId))
         return CardCountSnapshot(sourceData: data, accountId: accountId,
             counts: decoded.liveCommentCounts(visibleEntryIDs: visibleEntryIDs))
     }
@@ -1030,11 +1353,14 @@ enum BearyProfileAssetsStore {
         guard !entryId.isEmpty,
               content.count <= commentMaxContentCount,
               !content.isEmpty || imageHash != nil else { return nil }
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return nil }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        guard var current = setStrict(accountId: accountId) else { return nil }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return nil }
+        guard var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return nil }
         let recordUUID = uuid ?? UUID().uuidString
         if let existing = current.comments.first(where: { $0.uuid == recordUUID }) {
+            guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return nil }
             return existing
         }
         let record = BearyCommentSyncRecord(
@@ -1044,7 +1370,7 @@ enum BearyProfileAssetsStore {
             deleted: false, anchor: anchor)
         current.comments.append(record)
         current.comments.sort { $0.uuid < $1.uuid }
-        guard save(current, accountId: accountId) else { return nil }
+        guard save(current, accountId: accountId, readTicket: readTicket) else { return nil }
         postChanged()
         return record
     }
@@ -1053,12 +1379,14 @@ enum BearyProfileAssetsStore {
     /// （引用保留延迟回收）。本机无此记录时也写墓碑（entryId 由
     /// 调用方给），防对端旧正文同步回来复活。
     static func removeComment(uuid: String, entryId: String, accountId: Int, createdAtMs: Int64 = 0) {
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return }
         // 删评论墓碑是系统记录：隔离完成后以恢复/真空集继续
         // 写墓碑，不让删除意图丢失致远端复活；隔离失败时
         // save 写前守卫仍中止，不整表覆盖坏值。
-        var current = set(accountId: accountId)
+        var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) ?? .empty
         if let index = current.comments.firstIndex(where: { $0.uuid == uuid }) {
             guard !current.comments[index].deleted else { return }
             current.comments[index].deleted = true
@@ -1071,7 +1399,7 @@ enum BearyProfileAssetsStore {
                 createdAt: createdAtMs, deleted: true))
             current.comments.sort { $0.uuid < $1.uuid }
         }
-        save(current, accountId: accountId)
+        save(current, accountId: accountId, readTicket: readTicket)
         postChanged()
     }
 
@@ -1107,7 +1435,7 @@ enum BearyProfileAssetsStore {
             let original = current.comments[index]
             let tombstone = confirmedCommentTombstone(original)
             current.comments[index] = tombstone
-            guard isAuthorized(), save(current, accountId: accountId) else { return nil }
+            guard isAuthorized(), save(current, accountId: accountId, readTicket: clearTicket) else { return nil }
             postChanged()
             guard confirmsCommentMutationSave(current, accountId: accountId) else { return nil }
             let token = UUID()
@@ -1160,7 +1488,7 @@ enum BearyProfileAssetsStore {
             guard matches.count == 1, let index = matches.first,
                   current.comments[index] == confirmedCommentTombstone(original) else { return false }
             current.comments[index] = original
-            guard isAuthorized(), save(current, accountId: accountId) else { return false }
+            guard isAuthorized(), save(current, accountId: accountId, readTicket: receipt.clearTicket) else { return false }
             postChanged()
             guard confirmsCommentMutationSave(current, accountId: accountId) else { return false }
             activeCommentDeletions.removeValue(forKey: original.uuid)
@@ -1174,9 +1502,11 @@ enum BearyProfileAssetsStore {
     /// 撤销在墓碑外发前完成即真正撤销。
     static func restoreComment(_ record: BearyCommentSyncRecord, accountId: Int) {
         guard !record.deleted else { return }
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         mutationLock.lock()
         defer { mutationLock.unlock() }
-        var current = set(accountId: accountId)
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return }
+        var current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) ?? .empty
         if let index = current.comments.firstIndex(where: { $0.uuid == record.uuid }) {
             guard current.comments[index].deleted else { return }
             current.comments[index] = record
@@ -1184,7 +1514,7 @@ enum BearyProfileAssetsStore {
             current.comments.append(record)
             current.comments.sort { $0.uuid < $1.uuid }
         }
-        save(current, accountId: accountId)
+        save(current, accountId: accountId, readTicket: readTicket)
         postChanged()
     }
 
@@ -1195,18 +1525,20 @@ enum BearyProfileAssetsStore {
     /// 再登录并集去重）。
     @discardableResult
     static func adoptGuestCommentsIfNeeded(accountId: Int) -> Bool {
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return false }
         guard accountId != -1 else { return false }
-        guard let guest = setStrict(accountId: -1) else { return false }
+        guard let guest = setStrictUnderMutationLock(accountId: -1, recoveryTicket: readTicket) else { return false }
         let guestComments = guest.comments.filter { !Entry.sampleEntryIds.contains($0.entryId) }
         guard !guestComments.isEmpty else { return false }
-        guard let account = setStrict(accountId: accountId) else { return false }
+        guard let account = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: readTicket) else { return false }
         var guestSet = BearyProfileAssetsSet.empty
         guestSet.comments = guestComments
         let merged = BearyProfileAssetsSet.merge(local: account, remote: guestSet)
         guard merged != account else { return false }
-        guard save(merged, accountId: accountId) else { return false }
+        guard save(merged, accountId: accountId, readTicket: readTicket) else { return false }
         postChanged()
         return true
     }
@@ -1216,15 +1548,17 @@ enum BearyProfileAssetsStore {
     @discardableResult
     static func mergeLegacySet(from sourceAccountId: Int) -> Bool {
         if sourceAccountId == -1 { return true }
+        guard let readTicket = BearyLocalClearDurableState.captureLocalMutation() else { return false }
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket) else { return false }
         guard let data = UserDefaults.standard.data(forKey: "beary.v2.profileAssets.\(sourceAccountId)") else { return true }
         guard var source = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: data) else { return false }
         source.comments.removeAll { Entry.sampleEntryIds.contains($0.entryId) }
-        guard let local = setStrict(accountId: -1) else { return false }
+        guard let local = setStrictUnderMutationLock(accountId: -1, recoveryTicket: readTicket) else { return false }
         let merged = BearyProfileAssetsSet.merge(local: local, remote: source)
         if merged != local {
-            guard save(merged, accountId: -1) else { return false }
+            guard save(merged, accountId: -1, readTicket: readTicket) else { return false }
             postChanged()
         }
         return true
