@@ -44,14 +44,12 @@ enum BearyPlusProduct: String, CaseIterable {
 /// 购买结果：成功不再带服务端验单回包（RevenueCat 直接结算）；取消／
 /// 待确认（家长审批等）单独分流，调用方须给明确反馈，不静默吞掉。
 enum BearyPlusPurchaseResult {
-    case success
+    case success(BearySale)
+    case membershipChanged
     case cancelled
     case pending
-    /// 交易已完成但 Plus 权益未到账（CustomerInfo 里 plus 未激活，
-    /// 重查 RevenueCat 与 /me 后仍未确认）：调用方只给「已购买，
-    /// 正在确认」态，不演解锁、不当已开通。权益晚到时经
-    /// bearyPlusStatusChanged 广播翻转。
-    case confirming
+    /// 仅在同一身份、商品、环境及 Apple 交易号全部匹配后才能确认。
+    case confirming(BearySale?)
     case failure(BearyRevenueCatError)
 }
 
@@ -75,9 +73,7 @@ struct BearyPlusEntitlementSnapshot: Equatable {
     var isLifetime: Bool { plan == .lifetime }
 }
 
-/// RevenueCat 侧错误。verificationFailed／revoked／notLoggedIn／network
-/// 只为 Plus 页旧 switch 穷尽而保留——RevenueCat 购买流程不产生它们
-/// （购买由 SDK 直接结算，无服务端验单；取消走 .cancelled；匿名也可买）。
+/// RevenueCat 侧错误。
 enum BearyRevenueCatError: Error {
     case productsUnavailable
     case verificationFailed
@@ -85,6 +81,23 @@ enum BearyRevenueCatError: Error {
     case notLoggedIn
     case network
     case unknown
+}
+
+extension BearyRevenueOwner {
+    static var current: Self {
+        let session = SessionManager.shared
+        return Self(accountId: session.currentUser?.id, session: session.currentSessionGeneration,
+                    epoch: session.currentAuthEpoch)
+    }
+
+    // Main-thread credential proof includes the restored offline binding.
+    // A replacement cookie awaiting /me has no owner yet.
+    var isCurrent: Bool {
+        let manager = SessionManager.shared
+        guard Thread.isMainThread, self == .current, !manager.cloudSessionExpired else { return false }
+        if let accountId { return accountId > 0 && manager.handoffLocalOwner() == accountId }
+        return manager.currentSessionToken() == nil
+    }
 }
 
 /// Plus 权益唯一来源（RevenueCat）。单例，常驻；状态读写与广播一律在主线程。
@@ -103,154 +116,194 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     /// 如已开通期间取消续费、willRenew 翻转）。
     static let entitlementSnapshotDidUpdateNotification = Notification.Name("BearyPlusEntitlementSnapshotDidUpdate")
 
-    /// 缓存的 Plus 权益态（RevenueCat CustomerInfo 同步后）。
-    private(set) var isPlusActive = false
-    /// 缓存的在期权益快照（到期行四态判定用）；无在期权益为 nil。
-    private(set) var entitlementSnapshot: BearyPlusEntitlementSnapshot?
-    /// 是否已同步过一次 CustomerInfo（未同步前门走服务端 /me 兜底）。
-    private(set) var hasSyncedEntitlement = false
+    typealias Ticket = BearyRevenueCatLane.Ticket
 
+    private struct Publication {
+        let ticket: Ticket
+        let sdk: BearyRevenueIdentity
+        let snapshot: BearyPlusEntitlementSnapshot?
+        let purchasedID: String?
+        let requestDate: Date
+        let activeSale: BearySale?
+        let knownIDs: Set<String>
+        let subscriptionID: String?
+    }
+
+    // Synchronous readers include background Plus gates. Publish all
+    // values together. Never call SessionManager / the SDK under this lock.
+    private let publicationLock = NSLock()
+    private var publication: Publication?
+    private var currentPublication: Publication? {
+        publicationLock.lock()
+        let value = publication
+        publicationLock.unlock()
+        guard let value, value.ticket.owner == .current,
+              !SessionManager.shared.cloudSessionExpired,
+              value.sdk == sdkIdentity, value.sdk.matches(value.ticket.owner) else { return nil }
+        if Thread.isMainThread && !value.ticket.owner.isCurrent { return nil }
+        return value
+    }
+
+    var entitlementSnapshot: BearyPlusEntitlementSnapshot? { currentPublication?.snapshot }
+    var isPlusActive: Bool { entitlementSnapshot != nil }
+    var hasSyncedEntitlement: Bool { currentPublication != nil }
+
+    func isActive(for accountId: Int?) -> Bool {
+        guard let accountId, let current = currentPublication else { return false }
+        return current.ticket.owner.accountId == accountId && current.snapshot != nil
+    }
+
+    @MainActor private lazy var lane = BearyRevenueCatLane()
     private var isConfigured = false
-    private var lastSyncedUserId: String?
-    /// 是否已真正发起过一次身份同步。冷启动游客 desired 为 nil、
-    /// 与 lastSyncedUserId 初值同为 nil，靠本标记保证首同步照常发起
-    /// （logOut 回匿名），不让 SDK 持久化的旧账号身份留着。
-    private var identitySyncStarted = false
-    /// 身份同步在途（logIn/logOut 未回包）：期间 refreshEntitlement／
-    /// delegate 送达的 CustomerInfo 可能还是旧身份的，一律不应用，
-    /// 防刚清掉的旧权益被写回；同步回包本身负责立新身份权益。
-    private var identitySyncInFlight = false
-    /// 身份同步代次：每次发起同步递增。回包／在途 refresh 只认发起时
-    /// 的代次，快速连切（A→B→A）时旧代次回包一律丢弃，不误清在途
-    /// 标记、不把旧身份权益写回。
-    private var identitySyncGeneration = 0
-    /// 上一次身份同步任务：新同步等它收尾再发 logIn/logOut，SDK 内部
-    /// 身份按发起序落地，不靠并发回包序（快速连切 A→B→C 终态为 C）。
-    private var identitySyncTask: Task<Void, Never>?
+    @MainActor private var delegateRead: Ticket?
+
     private var cachedProducts: [String: StoreProduct] = [:]
     private var cachedSKProducts: [String: Product] = [:]
 
     private override init() { super.init() }
 
-    // MARK: - 启动与身份
+    private var sdkIdentity: BearyRevenueIdentity {
+        BearyRevenueIdentity(appUserID: Purchases.shared.appUserID, anonymous: Purchases.shared.isAnonymous)
+    }
 
-    /// 冷启动调一次（SceneDelegate）：配好 SDK、挂 delegate、按当前登录态绑身份。
+    // SessionManager also exposes nonisolated refresh entry points.
+    private static func onMain(_ work: @escaping @MainActor () -> Void) {
+        if Thread.isMainThread { MainActor.assumeIsolated { work() } }
+        else { DispatchQueue.main.async { work() } }
+    }
+
     static func configure() {
-        guard !shared.isConfigured else { return }
-        shared.isConfigured = true
-        Purchases.configure(withAPIKey: apiKey)
-        Purchases.shared.delegate = shared
-        shared.syncIdentity(userId: SessionManager.shared.currentUser?.id)
+        onMain {
+            guard !shared.isConfigured else { return }
+            Purchases.configure(withAPIKey: apiKey)
+            shared.isConfigured = true
+            Purchases.shared.delegate = shared
+            NotificationCenter.default.addObserver(shared, selector: #selector(BearyRevenueCat.identityChanged),
+                name: BearyAPI.authEpochDidChange, object: nil) // local-first: allow Observe local credential invalidation only.
+            shared.prepareIdentity()
+        }
     }
 
-    /// 登录态变化时调（SessionManager）：有账号则 logIn(String(id))，
-    /// 游客则 logOut（回匿名身份）。幂等：id 不变不重复调（首同步
-    /// 除外，见 identitySyncStarted）；同步失败时下次身份变化或
-    /// refreshEntitlement 再试。须在主线程调（状态读写口径同类注释；
-    /// SessionManager 与 configure 均在主线程）。
+    @MainActor @objc private func identityChanged() {
+        // Notifications can arrive after /me already established the new
+        // binding. Retire only a stale owner. Session sync owns the retry.
+        guard let ticket = lane.requested, !ticket.owner.isCurrent else { return }
+        lane.invalidate()
+        publish(nil)
+    }
+
     func syncIdentity(userId: Int?) {
-        let desired = userId.map { String($0) }
-        guard desired != lastSyncedUserId || !identitySyncStarted else { return }
-        // 登出／切号先清缓存权益再异步同步（2026-12-13 Plus 阶段3
-        // 修支C）：logIn/logOut 回包前，游客／新账号不得短暂继承旧
-        // 账号 Plus 态。清后 hasSyncedEntitlement 为 false，门回落
-        // /me 三字段（游客为 nil 即非 Plus、新账号读自己的 /me），
-        // 回包后 applyCustomerInfo 再立新身份权益。
-        let wasPlusActive = isPlusActive
-        hasSyncedEntitlement = false
-        isPlusActive = false
-        if entitlementSnapshot != nil {
-            entitlementSnapshot = nil
-            NotificationCenter.default.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
-        }
-        // 广播值走统一门并集口径：服务端授予的 Plus 不因清 RevenueCat
-        // 缓存被广播成非 Plus（2026-12-13 年度回顾误判同源）。
-        if wasPlusActive && !SessionManager.shared.isPlus {
-            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": false])
-        }
-        lastSyncedUserId = desired
-        // 未 configure 时不立 identitySyncStarted：configure() 会再调
-        // 一次 syncIdentity，届时才真正发起，不被幂等守卫吞掉。
-        guard isConfigured else { return }
-        identitySyncStarted = true
-        identitySyncInFlight = true
-        identitySyncGeneration += 1
-        let generation = identitySyncGeneration
-        let previousTask = identitySyncTask
-        identitySyncTask = Task {
-            await previousTask?.value
-            do {
-                let info: CustomerInfo
-                if let desired {
-                    info = try await Purchases.shared.logIn(desired).customerInfo
-                } else if Purchases.shared.isAnonymous {
-                    // 已是匿名身份（冷启动游客）：logOut 对匿名身份会
-                    // 抛错，直接取匿名身份自己的 CustomerInfo 应用。
-                    info = try await Purchases.shared.customerInfo()
-                } else {
-                    info = try await Purchases.shared.logOut()
-                }
-                await MainActor.run {
-                    // 快速连切时旧代次回包晚到：丢弃，不把旧账号权益
-                    // 写回新身份，在途标记留给当前代次收尾。
-                    guard self.identitySyncGeneration == generation else { return }
-                    self.identitySyncInFlight = false
-                    self.applyCustomerInfo(info)
-                }
-            } catch {
-                // 身份同步失败不阻塞登录流程：缓存已清、门走 /me
-                // 兜底。复位 identitySyncStarted 使下次 syncIdentity
-                // （同身份的 /me 回包或身份变化）能重试——只复位
-                // lastSyncedUserId 时游客 desired 为 nil 会与复位值
-                // 同值、被幂等守卫永久拦住。旧代次失败不碰标记。
-                await MainActor.run {
-                    guard self.identitySyncGeneration == generation else { return }
-                    self.identitySyncStarted = false
-                    self.identitySyncInFlight = false
-                }
-            }
+        Self.onMain {
+            guard userId == SessionManager.shared.currentUser?.id else { return }
+            self.prepareIdentity()
         }
     }
 
-    // MARK: - 权益
+    @MainActor @discardableResult
+    private func prepareIdentity() -> Ticket? {
+        let owner = BearyRevenueOwner.current
+        guard isConfigured else { return nil }
+        guard owner.isCurrent else {
+            lane.invalidate()
+            publish(nil)
+            return nil
+        }
+        if let ticket = lane.request(owner, sdk: sdkIdentity) {
+            lane.enqueue { [self] in
+                guard lane.requested == ticket else { return }
+                guard owner.isCurrent else { lane.invalidate(); return }
+                do {
+                    let info: CustomerInfo?
+                    if let id = owner.accountId {
+                        info = try await Purchases.shared.logIn(String(id)).customerInfo
+                    } else {
+                        if !Purchases.shared.isAnonymous { _ = try await Purchases.shared.logOut() }
+                        info = nil
+                    }
+                    guard lane.finish(ticket, current: owner.isCurrent ? owner : nil,
+                                      success: sdkIdentity) else { return }
+                    if let info { applyCustomerInfo(info, for: ticket) }
+                } catch {
+                    // An offline login can leave the SDK on its previous ID.
+                    // Release only this request. The next explicit read can retry.
+                    _ = lane.finish(ticket, current: nil, success: nil)
+                }
+            }
+            publish(nil)
+        }
+        guard lane.requested?.owner == owner, owner.isCurrent else { return nil }
+        return lane.requested
+    }
 
-    /// 刷新 Plus 权益（RevenueCat CustomerInfo）。失败时回缓存值，不抛错。
-    /// 身份同步在途时不应用拉到的 CustomerInfo（可能还是旧身份的，
-    /// 见 identitySyncInFlight），回当前缓存值；同步回包会立新权益。
+    /// Pin intent before product lookup. A pending login occupies the FIFO
+    /// ahead of the operation. Only a successful binding permits dispatch.
+    @MainActor func beginCommerce() -> Ticket? {
+        Self.configure()
+        guard let ticket = prepareIdentity(), ticket.owner.accountId != nil else { return nil }
+        return ticket
+    }
+
+    @MainActor func accepts(_ ticket: Ticket) -> Bool {
+        isConfigured && lane.accepts(ticket, current: ticket.owner.isCurrent ? ticket.owner : nil, sdk: sdkIdentity)
+    }
+
+    @MainActor func confirmedRestore(_ origin: Ticket) -> Bool {
+        guard accepts(origin), let current = currentPublication else { return false }
+        return current.ticket == origin && current.purchasedID != nil
+    }
+
+    @MainActor func confirmedSale(_ origin: Ticket, _ sale: BearySale) -> Bool {
+        guard accepts(origin), let current = currentPublication else { return false }
+        return current.ticket == origin && current.activeSale == sale
+    }
+
+    @MainActor func upgradeIntent(from plan: BearyPlusProduct) -> BearyChargeIntent? {
+        guard plan == .monthly || plan == .yearly, let current = currentPublication,
+              accepts(current.ticket), current.subscriptionID == plan.productID else { return nil }
+        return .upgrade(ticket: current.ticket, from: plan.productID)
+    }
+
     func refreshEntitlement(completion: ((Bool) -> Void)? = nil) {
-        // completion 恒在主线程回调（成功/失败/未配置三出口同口径，
-        // 调用方改 UI 不用再自理线程；广播线程契约同 BearyBroadcast）。
-        guard isConfigured else {
-            let active = isPlusActive
-            if Thread.isMainThread { completion?(active) }
-            else { DispatchQueue.main.async { completion?(active) } }
-            return
-        }
-        // 拍下发起时代次：refresh 在途期间发生身份切换时，拉到的
-        // CustomerInfo 可能还是旧身份的，代次变了就不应用。
-        let generation = identitySyncGeneration
-        Task {
-            do {
-                let info = try await Purchases.shared.customerInfo()
-                let active = await MainActor.run {
-                    (self.identitySyncInFlight || self.identitySyncGeneration != generation)
-                        ? self.isPlusActive
-                        : self.applyCustomerInfo(info)
-                }
-                await MainActor.run { completion?(active) }
-            } catch {
-                await MainActor.run { completion?(self.isPlusActive) }
+        Self.onMain {
+            guard let ticket = self.prepareIdentity(), ticket.owner.accountId != nil else {
+                completion?(false)
+                return
             }
+            self.readEntitlement(ticket, completion: completion)
         }
     }
 
-    /// 应用一份 CustomerInfo：更新缓存权益态，翻转时广播 bearyPlusStatusChanged。
-    /// 必须在主线程调用。
-    @discardableResult
-    private func applyCustomerInfo(_ info: CustomerInfo) -> Bool {
+    @MainActor private func readEntitlement(_ ticket: Ticket, completion: ((Bool) -> Void)?) {
+        lane.enqueue { [self] in
+            guard accepts(ticket) else { completion?(false); return }
+            if let info = try? await Purchases.shared.customerInfo(),
+               info.requestDate >= (currentPublication?.requestDate ?? .distantPast) {
+                applyCustomerInfo(info, for: ticket)
+            }
+            completion?(accepts(ticket) && isPlusActive)
+        }
+    }
+
+    @MainActor private func publish(_ next: Publication?) {
+        let wasPlus = SessionManager.shared.isPlus
+        publicationLock.lock()
+        let previous = publication
+        publication = next
+        publicationLock.unlock()
+        guard previous?.snapshot != next?.snapshot || previous?.purchasedID != next?.purchasedID
+                || previous?.activeSale != next?.activeSale || previous?.subscriptionID != next?.subscriptionID else { return }
+        BearyBroadcast.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
+        // Keep server grants, free access and developer overrides authoritative.
+        let active = SessionManager.shared.isPlus
+        if active != wasPlus || (previous?.snapshot != nil && !active) {
+            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": active])
+        }
+    }
+
+    @MainActor private func applyCustomerInfo(_ info: CustomerInfo, for ticket: Ticket) {
+        guard accepts(ticket) else { return }
         let entitlement = info.entitlements[Self.plusEntitlementID]
-        let active = entitlement?.isActive == true
-        let snapshot: BearyPlusEntitlementSnapshot? = active ? entitlement.map {
+        let snapshot = entitlement?.isActive == true ? entitlement.map {
             BearyPlusEntitlementSnapshot(
                 productID: $0.productIdentifier,
                 expirationDate: $0.expirationDate,
@@ -258,37 +311,60 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
                 isTrial: $0.periodType == .trial,
                 hasBillingIssue: $0.billingIssueDetectedAt != nil)
         } : nil
-        // 翻转与广播值都按统一门并集口径算：RevenueCat 无权益但服务端
-        // 已授予时，统一态仍是 Plus，不广播假的非 Plus。
-        let wasPlus = SessionManager.shared.isPlus
-        hasSyncedEntitlement = true
-        isPlusActive = active
-        if entitlementSnapshot != snapshot {
-            entitlementSnapshot = snapshot
-            NotificationCenter.default.post(name: Self.entitlementSnapshotDidUpdateNotification, object: nil)
+        let purchasedID = BearyReceiptEvidence.purchasedID(
+            activeID: snapshot?.productID,
+            knownPurchaseStore: entitlement.map { $0.store != .promotional && $0.store != .unknownStore } ?? false,
+            purchasedIDs: info.allPurchasedProductIdentifiers)
+        var subscriptionID: String?
+        if let snapshot, snapshot.plan == .monthly || snapshot.plan == .yearly,
+           info.subscriptionsByProductIdentifier[snapshot.productID]?.isActive == true {
+            subscriptionID = snapshot.productID
         }
-        let isPlus = SessionManager.shared.isPlus
-        if isPlus != wasPlus {
-            BearyBroadcast.post(name: .bearyPlusStatusChanged, object: nil, userInfo: ["isPlus": isPlus])
-        }
-        return active
+        let knownIDs = Set(info.subscriptionsByProductIdentifier.values.compactMap { $0.storeTransactionId })
+            .union(info.nonSubscriptions.map { $0.storeTransactionIdentifier })
+        publish(Publication(ticket: ticket, sdk: sdkIdentity, snapshot: snapshot, purchasedID: purchasedID,
+                            requestDate: info.requestDate, activeSale: activeSale(in: info),
+                            knownIDs: knownIDs, subscriptionID: subscriptionID))
     }
 
-    // MARK: - PurchasesDelegate
-
-    func purchases(_ purchases: Purchases, receivedUpdated customerInfo: CustomerInfo) {
-        // 续订／退款／过期等服务端事件推到 SDK 后由 delegate 送达：缓存即更新，
-        // 门下次读取即新值；翻转时广播（applyCustomerInfo 内）。
-        // 身份同步在途时不应用（可能还是旧身份的，见
-        // identitySyncInFlight）；同步回包本身负责立新身份权益。
-        if Thread.isMainThread {
-            if !identitySyncInFlight {
-                _ = applyCustomerInfo(customerInfo)
+    private func activeSale(in info: CustomerInfo) -> BearySale? {
+        guard let entitlement = info.entitlements[Self.plusEntitlementID], entitlement.isActive,
+              entitlement.store == .appStore, entitlement.ownershipType == .purchased else { return nil }
+        let id = entitlement.productIdentifier
+        if id == BearyPlusProduct.lifetime.productID {
+            let record = info.nonSubscriptions.last {
+                $0.productIdentifier == id && $0.store == .appStore && $0.isSandbox == entitlement.isSandbox
             }
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self, !self.identitySyncInFlight else { return }
-                _ = self.applyCustomerInfo(customerInfo)
+            return BearySale(productID: id, transactionID: record?.storeTransactionIdentifier,
+                             sandbox: entitlement.isSandbox)
+        }
+        guard let sub = info.subscriptionsByProductIdentifier[id], sub.productIdentifier == id,
+              sub.isActive, sub.refundedAt == nil, sub.store == .appStore,
+              sub.isSandbox == entitlement.isSandbox, sub.ownershipType == .purchased else { return nil }
+        return BearySale(productID: id, transactionID: sub.storeTransactionId, sandbox: sub.isSandbox)
+    }
+
+    private func newSale(_ transaction: StoreTransaction, for product: Product,
+                         prior: Publication) -> BearySale? {
+        guard transaction.productIdentifier == product.id, let apple = transaction.sk2Transaction,
+              apple.productID == product.id, apple.revocationDate == nil, apple.ownershipType == .purchased,
+              apple.reason == .purchase, String(apple.id) == transaction.transactionIdentifier,
+              apple.environment == .production || apple.environment == .sandbox,
+              let sale = BearySale(productID: product.id, transactionID: transaction.transactionIdentifier,
+                                   sandbox: apple.environment == .sandbox),
+              sale.isNew(for: product.id, knownIDs: prior.knownIDs) else { return nil }
+        return sale
+    }
+
+    func purchases(_ purchases: Purchases, receivedUpdated _: CustomerInfo) {
+        // The delegate carries no originating appUserID. originalAppUserId
+        // can be an alias. Use the event only to read the bound user's cache.
+        Self.onMain {
+            guard let ticket = self.lane.requested, self.accepts(ticket),
+                  self.delegateRead != ticket else { return }
+            self.delegateRead = ticket
+            self.readEntitlement(ticket) { _ in
+                if self.delegateRead == ticket { self.delegateRead = nil }
             }
         }
     }
@@ -367,110 +443,141 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         cachedSKProducts[plan.productID]
     }
 
-    /// 买一件商品。交易完成不等于权益到账：须校验 CustomerInfo 里
-    /// plus 权益 isActive（或统一门并集已确认 Plus）才回 .success；
-    /// 未到账先 refreshEntitlement／refreshMe 重查一轮，仍未确认回
-    /// .confirming，调用方不演解锁。服务端 webhook 晚到时权益经
-    /// delegate／/me 翻转广播。
-    func purchase(_ product: Product, completion: @escaping (BearyPlusPurchaseResult) -> Void) {
-        Task {
-            guard let storeProduct = self.cachedProducts[product.id] else {
-                await MainActor.run { completion(.failure(.productsUnavailable)) }
+    // Keep the existing product lookup. Its value cannot authenticate a receipt.
+    @MainActor func purchase(_ product: Product, origin: Ticket,
+                             intent: BearyChargeIntent, supplementalGrant: Bool,
+                             stillVisible: @escaping @MainActor () -> Bool,
+                             completion: @escaping (BearyPlusPurchaseResult) -> Void) {
+        guard let storeProduct = self.cachedProducts[product.id] else {
+            completion(.failure(.productsUnavailable))
+            return
+        }
+        guard lane.trade({ [self] in
+            guard accepts(origin), stillVisible() else {
+                completion(.failure(.network))
                 return
             }
             do {
-                let result = try await Purchases.shared.purchase(product: storeProduct)
-                if result.userCancelled {
-                    await MainActor.run { completion(.cancelled) }
+                // A login or a refresh ahead of this gesture can have granted Plus.
+                // Also check the owner-keyed SDK cache if its delegate read is behind us.
+                guard let bound = currentPublication, bound.ticket == origin,
+                      storeProduct.productIdentifier == product.id else {
+                    completion(.failure(.verificationFailed))
                     return
                 }
-                if result.transaction == nil {
-                    // 家长审批等 deferred 购买：交易稍后经 delegate 送达。
-                    await MainActor.run { completion(.pending) }
-                    return
-                }
-                let active = await MainActor.run { self.applyCustomerInfo(result.customerInfo) }
-                if active {
-                    SessionManager.shared.refreshMe()
-                    await MainActor.run { completion(.success) }
-                    return
-                }
-                // 交易在、权益未激活（后台权益未挂／同步延迟等）：
-                // 重查 RevenueCat 权益，再查 /me（webhook 可能已落
-                // 服务端）；任一确认 Plus 才算成功，都没有回
-                // .confirming，不把未到账演成已解锁。
-                self.refreshEntitlement { refreshedActive in
-                    DispatchQueue.main.async {
-                        if refreshedActive || SessionManager.shared.isPlus {
-                            SessionManager.shared.refreshMe()
-                            completion(.success)
-                            return
-                        }
-                        SessionManager.shared.refreshMe { _ in
-                            completion(SessionManager.shared.isPlus ? .success : .confirming)
-                        }
+                if let cached = Purchases.shared.cachedCustomerInfo {
+                    let plus = cached.entitlements[Self.plusEntitlementID]
+                    let cachedPlan = plus?.isActive == true ? plus?.productIdentifier : nil
+                    if cached.requestDate > bound.requestDate ||
+                        (cached.requestDate == bound.requestDate && bound.snapshot == nil && cachedPlan != nil) {
+                        applyCustomerInfo(cached, for: origin)
+                    } else if cached.requestDate == bound.requestDate, case .upgrade = intent,
+                              cachedPlan != bound.subscriptionID {
+                        completion(.membershipChanged)
+                        return
                     }
+                }
+                guard let current = currentPublication, current.ticket == origin else {
+                    completion(.failure(.verificationFailed))
+                    return
+                }
+                let session = SessionManager.shared
+                let permanent = current.snapshot?.isLifetime == true ||
+                    (session.currentUser?.plusUntil ?? 0) >= BearyPlusGate.permanentPlusUntilMs
+                let member = supplementalGrant || current.snapshot != nil || session.isPlus ||
+                    BearyPlusGate.realPlusState(user: session.currentUser) == true
+                if case .upgrade = intent, let end = current.snapshot?.expirationDate, end <= Date() {
+                    completion(.membershipChanged)
+                    refreshEntitlement()
+                    return
+                }
+                guard intent.permits(origin: origin, productID: product.id,
+                                     lifetimeID: BearyPlusProduct.lifetime.productID,
+                                     member: member, permanent: permanent,
+                                     subscriptionID: current.subscriptionID) else {
+                    completion(.membershipChanged)
+                    return
+                }
+                guard accepts(origin), stillVisible() else { completion(.failure(.network)); return }
+                let result = try await Purchases.shared.purchase(product: storeProduct)
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                if result.userCancelled { completion(.cancelled); return }
+                let sale = result.transaction.flatMap { transaction in
+                    newSale(transaction, for: product, prior: current)
+                }
+                applyCustomerInfo(result.customerInfo, for: origin)
+                if accepts(origin), sale.map({ confirmedSale(origin, $0) }) != true,
+                   let current = try? await Purchases.shared.customerInfo(fetchPolicy: .fetchCurrent) {
+                    applyCustomerInfo(current, for: origin)
+                }
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                SessionManager.shared.refreshMe()
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                if let sale, confirmedSale(origin, sale) {
+                    completion(.success(sale))
+                } else {
+                    completion(.confirming(sale))
                 }
             } catch {
-                let code = (error as NSError).asErrorCode
-                await MainActor.run {
-                    if code == .productNotAvailableForPurchaseError {
-                        completion(.failure(.productsUnavailable))
-                    } else {
-                        completion(.failure(.unknown))
-                    }
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                switch (error as NSError).asErrorCode {
+                case .paymentPendingError: completion(.pending)
+                case .purchaseCancelledError: completion(.cancelled)
+                case .productNotAvailableForPurchaseError: completion(.failure(.productsUnavailable))
+                default: completion(.failure(.unknown))
                 }
             }
-        }
+        }) else { completion(.failure(.unknown)); return }
     }
 
-    /// 恢复购买：确认 Plus 回 1（Plus 页按“已恢复”提示），无回 0。
-    /// 判定与购买／统一门同口径（并集）：RevenueCat plus 权益
-    /// isActive，或服务端 /me 已确认 Plus（后台授予／webhook 已落
-    /// 服务端而 CustomerInfo 未激活时不误报没找到）。
-    func restorePurchases(completion: @escaping (Result<Int, BearyRevenueCatError>) -> Void) {
-        Task {
+    @MainActor func restorePurchases(origin: Ticket, stillVisible: @escaping @MainActor () -> Bool,
+                                     completion: @escaping (Result<BearyRestoreOutcome, BearyRevenueCatError>) -> Void) {
+        guard lane.trade({ [self] in
+            guard accepts(origin), stillVisible() else { completion(.failure(.network)); return }
             do {
                 let info = try await Purchases.shared.restorePurchases()
-                let active = await MainActor.run { self.applyCustomerInfo(info) }
-                if active {
-                    SessionManager.shared.refreshMe()
-                    await MainActor.run { completion(.success(1)) }
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                applyCustomerInfo(info, for: origin)
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                let serverPlus = await confirmedServerPlus(origin)
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                var evidence = isPlusActive || !info.allPurchasedProductIdentifiers.isEmpty
+                if !confirmedRestore(origin) {
+                    let freshInfo = try? await Purchases.shared.customerInfo(fetchPolicy: .fetchCurrent)
+                    guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                    guard let fresh = freshInfo else { completion(.success(.unconfirmed)); return }
+                    applyCustomerInfo(fresh, for: origin)
+                    evidence = evidence || isPlusActive || !fresh.allPurchasedProductIdentifiers.isEmpty
+                    guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                    if !isPlusActive && !evidence { evidence = await hasStoreEvidence() }
+                }
+                guard accepts(origin) else { completion(.failure(.verificationFailed)); return }
+                completion(.success(.resolve(confirmed: confirmedRestore(origin), serverPlus: serverPlus, purchaseEvidence: evidence)))
+            } catch {
+                completion(.failure(.unknown))
+            }
+        }) else { completion(.failure(.unknown)); return }
+    }
+
+    @MainActor private func confirmedServerPlus(_ origin: Ticket) async -> Bool? {
+        await withCheckedContinuation { continuation in
+            let session = SessionManager.shared
+            session.refreshMe { result in
+                guard case .success(let user?) = result, let id = user.id, id == origin.owner.accountId,
+                      session.hasCurrentConfirmedMeCredential(accountId: id, epoch: origin.owner.epoch) else {
+                    continuation.resume(returning: nil)
                     return
                 }
-                await MainActor.run {
-                    SessionManager.shared.refreshMe { _ in
-                        completion(.success(SessionManager.shared.isPlus ? 1 : 0))
-                    }
-                }
-            } catch {
-                await MainActor.run { completion(.failure(.unknown)) }
+                continuation.resume(returning: BearyPlusGate.realPlusState(user: user))
             }
         }
     }
 
-    /// 当前权益档（含永久）：Plus 权益对应的商品；无权益回 nil。
-    /// 同一权益只有一个在期商品。
-    func fetchEntitlementPlan() async -> BearyPlusProduct? {
-        guard isConfigured else { return nil }
-        do {
-            let info = try await Purchases.shared.customerInfo()
-            await MainActor.run { _ = self.applyCustomerInfo(info) }
-            // 只认激活中的权益：过期权益仍带 productIdentifier，
-            // 不查 isActive 会把已过期订阅当在期、误显永久入口
-            // （与主线权益快照只缓存在期权益同口径）。
-            guard let entitlement = info.entitlements[Self.plusEntitlementID],
-                  entitlement.isActive else { return nil }
-            let pid = entitlement.productIdentifier
-            return BearyPlusProduct.allCases.first { $0.productID == pid }
-        } catch {
-            return nil
-        }
-    }
-
-    /// 当前订阅档（供 Plus 页升级行）：永久档／无订阅回 nil。
-    func fetchCurrentPlan() async -> BearyPlusProduct? {
-        let plan = await fetchEntitlementPlan()
-        return plan == .lifetime ? nil : plan
+    // Device receipts are not Beary account proof. Even an unverified or
+    // unfinished item vetoes an empty diagnosis. Never finish or transfer it.
+    @MainActor private func hasStoreEvidence() async -> Bool {
+        for await _ in StoreKit.Transaction.currentEntitlements { return true }
+        for await _ in StoreKit.Transaction.unfinished { return true }
+        return false
     }
 }
