@@ -29,17 +29,26 @@ extension BearyDraftBoxViewController {
         }
         // 审计四轮 06：入队时捕获账号与页面代次；后台读库直接用捕获账号，
         // 不再读执行时刻的当前账号。回包时两项都校验，不匹配就舍弃旧结果。
+        guard let clearTicket = BearyLocalClearDurableState.captureLocalMutation() else { return }
         let requestAccountId = BearyDraftStore.currentAccountId
+        let requestSession = SessionManager.shared.currentSessionGeneration
+        let requestAuth = SessionManager.shared.currentAuthEpoch
         draftsLoadGeneration += 1
         let requestGeneration = draftsLoadGeneration
         BearyDraftStore.ioQueue.async { [weak self] in
-            let result = BearyDraftStore.loadAllResult(forAccount: requestAccountId)
+            guard let result = BearyDraftStore.loadAllResult(forAccount: requestAccountId, admittedTicket: clearTicket) else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self else { return }
                 // 账号已切或已有新一轮读取发出时，旧结果直接舍弃、不碰界面、
                 // 不调 completion（新一轮读取会自己结算渲染）。
                 guard requestAccountId == BearyDraftStore.currentAccountId,
-                      requestGeneration == strongSelf.draftsLoadGeneration else { return }
+                      requestGeneration == strongSelf.draftsLoadGeneration,
+                      requestSession == SessionManager.shared.currentSessionGeneration,
+                      requestAuth == SessionManager.shared.currentAuthEpoch,
+                      BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return }
+                strongSelf.draftsClearTicket = clearTicket
+                strongSelf.draftsSessionGeneration = requestSession
+                strongSelf.draftsAuthEpoch = requestAuth
                 switch result {
                 case .success(let loaded):
                     strongSelf.drafts = loaded
@@ -82,6 +91,11 @@ extension BearyDraftBoxViewController {
     @objc func handleDraftBoxUserChanged() {
         guard isViewLoaded else { return }
         draftsLoadGeneration += 1
+        draftsClearTicket = nil
+        draftsSessionGeneration = nil
+        draftsAuthEpoch = nil
+        restoringUndoIDs.removeAll()
+        draftDraggingCard = nil
         drafts = []
         draftsLoadFailed = false
         draftsLoadCorrupt = false
@@ -412,10 +426,12 @@ extension BearyDraftBoxViewController {
             ? String(format: NSLocalizedString("draftbox.delete_accessibility_dated", comment: ""), draftTimeText(updatedAtSeconds: draftValue.updatedAt))
             : String(format: NSLocalizedString("draftbox.delete_accessibility_named", comment: ""), titleText)
         let draftId = draftValue.draftId
+        let actionTicket = draftsClearTicket
         card.accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: deleteActionName) { [weak self] _ in
-                guard let strongSelf = self,
-                      let target = strongSelf.drafts.first(where: { $0.draftId == draftId }) else { return false }
+            UIAccessibilityCustomAction(name: deleteActionName) { [weak self, weak card] _ in
+                guard let strongSelf = self, let card,
+                      BearyLocalClearDurableState.acceptsLocalMutation(actionTicket),
+                      let target = strongSelf.cardEntries.first(where: { $0.button === card })?.draftValue else { return false }
                 strongSelf.deleteDraft(target)
                 return true
             },
@@ -487,27 +503,30 @@ extension BearyDraftBoxViewController {
     }
 
     @objc private func clearLostTapped(_ sender: UIButton) {
-        guard var draftValue = lostEntries.value(for: sender) else { return }
+        guard let registered = lostEntries.value(for: sender),
+              let entry = cardEntries.first(where: {
+                  sender.isDescendant(of: $0.button) && $0.draftValue.draftId == registered.draftId
+              }),
+              let scope = displayedDraftActionScope(card: entry.button, draftId: registered.draftId) else { return }
+        var draftValue = entry.draftValue
         draftValue.images = draftValue.images.filter { [weak self] item in
             guard let strongSelf = self else { return true }
             return strongSelf.isUnrecoverableImage(item) == false
         }
-        for offset in 0..<drafts.count {
-            if drafts[offset].draftId == draftValue.draftId {
-                drafts[offset] = draftValue
-            }
-        }
-        // 清除后立即只刷新这一张卡（图片计数、状态行、“忽略丢失图片”按钮
-        // 都随新卡重算），不等磁盘写盘回包；其余卡片不动、滚动位置由锚点保留。
-        replaceCard(for: draftValue)
-        // G5：改用带 Bool 回调的写盘；写盘成功直接结束，不再重渲；
-        // 失败时从磁盘重读恢复该卡并 toast，不让“已清除”的 UI 盖住实际仍在的内容。
-        BearyDraftStore.saveAsyncReporting(draftValue) { [weak self] ok in
-            guard let strongSelf = self else { return }
+        sender.isUserInteractionEnabled = false
+        // Do not optimistically replace the row or change its identity.
+        // Confirm the actual write before showing the modified projection.
+        BearyDraftStore.saveAsyncReporting(draftValue, ticket: scope.ticket) { [weak self, weak sender] ok in
+            guard let strongSelf = self, strongSelf.isCurrentDisplayedDraftAction(scope) else { return }
+            sender?.isUserInteractionEnabled = true
             if ok {
+                guard let index = strongSelf.drafts.firstIndex(where: { $0.draftId == draftValue.draftId }) else { return }
+                strongSelf.drafts[index] = draftValue
+                strongSelf.replaceCard(for: draftValue)
                 return
             }
-            strongSelf.loadDrafts {
+            strongSelf.loadDrafts { [weak self] in
+                guard let strongSelf = self, strongSelf.isCurrentDisplayedDraftAction(scope) else { return }
                 if let restored = strongSelf.drafts.first(where: { $0.draftId == draftValue.draftId }) {
                     strongSelf.replaceCard(for: restored)
                 } else {

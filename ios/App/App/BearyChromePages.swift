@@ -860,11 +860,6 @@ extension BearyChromeViewController {
     /// openWishWallPage；本方法供截图测试 test27 复用，远程开关同查）。
     /// 原生页（2026-12-08 Li 定按 App 干净风做，功能与网页版 1:1；匿名、不走 Plus 门）。
     func presentWishWall() {
-        // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
         BearySystemSheet.present(BearyWishWallViewController(), from: topmostViewController())
     }
 

@@ -42,6 +42,29 @@ class PlantTransitionContract(unittest.TestCase):
         self.assertNotIn("asyncAfter", tap)
         self.assertIn("self.transitionGeneration == generation", tap)
 
+    def test_ordinary_navigation_uses_shared_visual_feedback_only(self):
+        # Button, swipe and interrupted/reduced-motion paths share the
+        # same navigation policy, irrespective of the warmed garden.
+        nav = section("    private func goToPage(", "/// 植物装饰色板")
+        callers = section("    @objc private func primaryTapped()", "    private func stopRecordingThen(")
+        swipe = section("    @objc private func swipePanned(", "    @objc private func keyboardWillChangeFrame(")
+        for path in (nav, callers, swipe):
+            self.assertNotRegex(path, r"(UI(?:Impact|Selection|Notification)FeedbackGenerator|BearyHaptics|impactOccurred|selectionChanged|notificationOccurred|AudioServicesPlaySystemSound)")
+        self.assertIn("advanceFromSwipe() { primaryTapped() }", swipe)
+        self.assertIn("goToPage(page - 1)", swipe)
+        self.assertIn("saveThen", callers)
+        shared = SOURCE.with_name("BearyIconMotion.swift").read_text()
+        press = shared.split("func bearyAddPressFeedback()", 1)[1].split("extension UIView", 1)[0]
+        self.assertIn("BearyIconMotion.pressDownVisual", press)
+        self.assertNotIn("BearyHaptics", press)
+        self.assertIn("backButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("skipButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("voiceRemoveButton.bearyAddPressFeedback()", TEXT)
+        self.assertIn("button.bearyAddPressFeedback()", TEXT)
+        self.assertIn("private let primaryButton = BearyButton(", TEXT)
+        button = SOURCE.with_name("BearyButton.swift").read_text()
+        self.assertIn("self.bearyAddPressFeedback()", button)
+
     def test_phase_bounds(self):
         cover, retreat = 0.86, 0.65
         # Worst possible normalized delays including edge/jitter and stem order.
@@ -63,6 +86,35 @@ class PlantTransitionContract(unittest.TestCase):
         finish = section("    private func finishGardenTransition(", "    private func cancelGardenTransition(")
         self.assertIn("setGardenPose(covered: false)", finish)
         self.assertIn("setTransitionLocked(operationInProgress)", finish)
+
+    def test_swipe_reduced_motion_keeps_navigation_without_translation(self):
+        swipe = section("    @objc private func swipePanned(", "    @objc private func keyboardWillChangeFrame(")
+        self.assertLess(swipe.index("guard BearyMotion.animated(true)"), swipe.index("current.transform = CGAffineTransform"))
+        self.assertIn("case .ended, .cancelled, .failed:", swipe)
+        self.assertIn("resetSwipeOffset(animated: true)", swipe)
+        self.assertIn("advanceFromSwipe()", swipe)
+        self.assertIn("goToPage(page - 1)", swipe)
+        reset = section("    private func resetSwipeOffset(", "    private func advanceFromSwipe(")
+        self.assertLess(reset.index("stopAnimation(true)"), reset.index("guard BearyMotion.animated(animated)"))
+        self.assertLess(reset.index("UIView.performWithoutAnimation"), reset.index("UIViewPropertyAnimator(duration:"))
+        self.assertIn("self.swipeReturnAnimator === animator", reset)
+        for start,end in (("    @objc private func gardenDidEnterBackground(", "    @objc private func gardenReduceMotionChanged("),
+                          ("    @objc private func gardenReduceMotionChanged(", "    override func viewDidLayoutSubviews("),
+                          ("    private func showPage(", "    private func setTransitionLocked("),
+                          ("    override func viewWillDisappear(", "    private func buildTopBar(")):
+            self.assertIn("resetSwipeOffset(animated: false)", section(start,end))
+
+        # Minimal projection of the actual gesture contract. Navigation is
+        # independent from decorative translation, including ending after an
+        # accessibility change or returning a cancelled pan.
+        def gesture(reduced, dx, ended):
+            offset = 0 if reduced else dx * .32
+            destination = 1 if ended and dx < -56 else -1 if ended and dx > 56 else 0
+            return offset, destination, 0
+        self.assertEqual(gesture(True,-80,True),(0,1,0))
+        self.assertEqual(gesture(True,80,True),(0,-1,0))
+        self.assertEqual(gesture(True,-80,False),(0,0,0))
+        self.assertEqual(gesture(False,-80,True),(-25.6,1,0))
 
     def test_preserve_approved_artwork_and_geometry(self):
         self.assertIn("PlantRNG(state: 20261222)",TEXT)

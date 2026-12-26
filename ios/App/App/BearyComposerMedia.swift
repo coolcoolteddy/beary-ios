@@ -193,6 +193,8 @@ extension BearyComposerViewController {
     /// 单份 toast／不跳 Plus 页，失败由批量调用方汇总一句。
     @discardableResult
     func addAttachmentFile(url: URL, quiet: Bool = false) -> AttachmentAddResult {
+        guard editDocumentClearIsCurrent else { return .failed }
+        let clearTicket = editDocumentClearTicket
         let fileName = url.lastPathComponent
         guard BearyDiaryAttachmentStore.isAllowedExtension(fileName) else {
             if !quiet { showToast(message: NSLocalizedString("attachment.unsupported", comment: "")) }
@@ -217,10 +219,12 @@ extension BearyComposerViewController {
             if !quiet { showToast(message: NSLocalizedString("attachment.too_large", comment: "")) }
             return .failed
         }
-        guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName, accountId: accountId, isPlus: isPlus) else {
+        guard let item = BearyDiaryAttachmentStore.saveDraftFile(sourceURL: url, fileName: fileName,
+            accountId: accountId, isPlus: isPlus, clearTicket: clearTicket) else {
             if !quiet { showToast(message: NSLocalizedString("attachment.add_failed", comment: "")) }
             return .failed
         }
+        guard editDocumentClearIsCurrent else { return .failed }
         attachmentItems.append(item)
         refreshAttachmentRow()
         scheduleDraftSave()
@@ -324,11 +328,13 @@ extension BearyComposerViewController {
         originalAttachments = attachmentItems
     }
 
-    func currentVideoPickerPresentation(replacementItem: ObjectIdentifier? = nil) -> BearyVideoPickerPresentation {
+    func currentVideoPickerPresentation(replacementItem: ObjectIdentifier? = nil,
+                                        includeLocalPreviewScope: Bool = false) -> BearyVideoPickerPresentation {
         BearyVideoPickerPresentation(documentGeneration: draftDocumentIdentity.generation,
             ownerAccountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId,
             currentAccountId: currentAccountIdForPublish(), authEpoch: BearyAPI.shared.authEpoch, // local-first: allow local auth epoch getter only, no network
-            replacementItem: replacementItem)
+            replacementItem: replacementItem,
+            localPreviewScope: includeLocalPreviewScope ? currentPickerPreviewScope() : nil)
     }
 
     func currentVideoPickScope() -> BearyVideoPickScope {
@@ -341,14 +347,16 @@ extension BearyComposerViewController {
     }
 
     func bindVideoPicker(_ controller: UIViewController, replacing item: ComposerVideoItem? = nil) {
-        let presentation = currentVideoPickerPresentation(replacementItem: item.map { ObjectIdentifier($0) })
+        let presentation = currentVideoPickerPresentation(replacementItem: item.map { ObjectIdentifier($0) },
+            includeLocalPreviewScope: controller is PHPickerViewController)
         videoPickerBinding.bind(controller: ObjectIdentifier(controller), scope: presentation)
     }
 
     func consumeVideoPicker(_ controller: UIViewController) -> BearyVideoPickerPresentation? {
-        guard let presentation = videoPickerBinding.take(controller: ObjectIdentifier(controller)),
+        guard editDocumentClearIsCurrent, let presentation = videoPickerBinding.take(controller: ObjectIdentifier(controller)),
               !isPublishing, !isPublishOriginMismatch(),
-              currentVideoPickerPresentation(replacementItem: presentation.replacementItem) == presentation,
+              currentVideoPickerPresentation(replacementItem: presentation.replacementItem,
+                  includeLocalPreviewScope: controller is PHPickerViewController) == presentation,
               presentation.replacementItem == nil || videoItem.map({ ObjectIdentifier($0) }) == presentation.replacementItem else { return nil }
         return presentation
     }
@@ -359,14 +367,15 @@ extension BearyComposerViewController {
     }
 
     func acceptVideoSelection(from presentation: BearyVideoPickerPresentation) -> BearyVideoPickScope? {
-        guard !isPublishing, !isPublishOriginMismatch(),
+        guard editDocumentClearIsCurrent, !isPublishing, !isPublishOriginMismatch(),
               videoItem.map({ ObjectIdentifier($0) }) == presentation.replacementItem else { return nil }
-        let current = currentVideoPickerPresentation(replacementItem: presentation.replacementItem)
+        let current = currentVideoPickerPresentation(replacementItem: presentation.replacementItem,
+            includeLocalPreviewScope: presentation.localPreviewScope != nil)
         return presentation.acceptVideo(current: current, activeGeneration: &videoPickGeneration)
     }
 
     func acceptsVideoPick(_ scope: BearyVideoPickScope) -> Bool {
-        !isPublishing && !isPublishOriginMismatch() && currentVideoPickScope() == scope
+        editDocumentClearIsCurrent && !isPublishing && !isPublishOriginMismatch() && currentVideoPickScope() == scope
     }
 
     /// 相册视频单条处理（图片选择器混选分流用；picker 由调用方统一 dismiss，
@@ -517,10 +526,11 @@ extension BearyComposerViewController {
         let expectedItem = scope.expectedVideoItem
         let accountId = scope.ownerAccountId
         let generation = scope.generation
+        let clearTicket = editDocumentClearTicket
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
                 sourceURL: compressed.fileURL, posterData: compressed.posterData,
-                fileExtension: "mp4", forAccount: accountId)
+                fileExtension: "mp4", forAccount: accountId, clearTicket: clearTicket)
             try? FileManager.default.removeItem(at: compressed.fileURL)
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(compressed.posterData) }
             let ticket = saved.flatMap { stored in
@@ -535,9 +545,11 @@ extension BearyComposerViewController {
                     hasDurableVideo: ticket?.isCurrent() == true, hasPoster: posterImage != nil),
                       let saved = saved, let posterImage = posterImage else {
                     if let saved = saved {
-                        BearyDraftImageStore.deleteDiaryVideo(
-                            videoFile: saved.videoFile, posterFile: saved.posterFile,
-                            accountId: accountId)
+                        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                            BearyDraftImageStore.deleteDiaryVideo(
+                                videoFile: saved.videoFile, posterFile: saved.posterFile,
+                                accountId: accountId)
+                        }
                     }
                     if self?.acceptsVideoPick(scope) == true, generation == self?.videoPickGeneration,
                        self?.videoItem.map({ ObjectIdentifier($0) }) == expectedItem {
@@ -577,10 +589,11 @@ extension BearyComposerViewController {
     /// 回主线程凭代次认领，过期结果删文件丢弃。
     func finishPickedOriginalVideo(original: BearyOriginalVideo, sourceURL: URL, scope: BearyVideoPickScope) {
         let accountId = scope.ownerAccountId
+        let clearTicket = editDocumentClearTicket
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let saved = BearyDraftImageStore.saveDiaryVideoOriginalFile(
                 sourceURL: original.fileURL, posterData: original.posterData,
-                fileExtension: original.fileExtension, forAccount: accountId)
+                fileExtension: original.fileExtension, forAccount: accountId, clearTicket: clearTicket)
             try? FileManager.default.removeItem(at: original.fileURL)
             try? FileManager.default.removeItem(at: sourceURL)
             let posterImage = saved.flatMap { _ in Self.decodedPosterImage(original.posterData) }
@@ -593,9 +606,11 @@ extension BearyComposerViewController {
                 guard let self = self, self.acceptsVideoPick(scope),
                       let saved = saved, let posterImage = posterImage, ticket?.isCurrent() == true else {
                     if let saved = saved {
-                        BearyDraftImageStore.deleteDiaryVideo(
-                            videoFile: saved.videoFile, posterFile: saved.posterFile,
-                            accountId: accountId)
+                        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                            BearyDraftImageStore.deleteDiaryVideo(
+                                videoFile: saved.videoFile, posterFile: saved.posterFile,
+                                accountId: accountId)
+                        }
                     }
                     if self?.acceptsVideoPick(scope) == true {
                         self?.showToast(message: NSLocalizedString("composer.video.save_failed", comment: ""))
@@ -799,6 +814,7 @@ extension BearyComposerViewController {
 
     /// 换视频项：旧行视图撤下、新行视图装进 videoRowView；nil 即整行隐藏。
     func setVideoItem(_ item: ComposerVideoItem?) {
+        invalidateVideoPreview()
         for view in videoRowView.arrangedSubviews {
             videoRowView.removeArrangedSubview(view)
             view.removeFromSuperview()
@@ -822,23 +838,183 @@ extension BearyComposerViewController {
         refreshVideoRowVisibility()
     }
 
-    /// 点视频海报播放：本地文件走系统播放器；本地文件不在
-    /// （编辑态原篇视频未落本机）只提示，不静默无反应。
+    /// Preview is read-only. Do not turn a saved content hash into a draft
+    /// filename or restart media transfer just to play an unchanged video.
     @objc func didTapVideoPoster() {
-        guard let item = videoItem, presentedViewController == nil else { return }
-        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
-        guard let localFile = item.localFile,
-              let url = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: accountId),
-              FileManager.default.fileExists(atPath: url.path) else {
-            showToast(message: NSLocalizedString("composer.video.preview_unavailable", comment: ""))
+        guard let item = videoItem, presentedViewController == nil,
+              viewIfLoaded?.window != nil, !videoPreviewPending,
+              !videoPreviewOwnerIsClosing(), !isPublishing, !isDraftExitSaving,
+              !isPublishOriginMismatch(),
+              let accountId = composerOriginAccountId,
+              accountId == currentAccountIdForPublish(),
+              videoPreviewOriginClearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch else { return }
+        invalidateVideoPreview()
+        let scope = currentVideoPickScope()
+        let generation = videoPreviewGeneration
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        let localFile = item.localFile
+        let videoKey = item.serverKey
+        let original = editingEntry
+        // The unchanged saved-media fallback deliberately does not expand
+        // the existing authenticated editing paths for locked/vault entries.
+        let needsSavedMedia = localFile == nil
+        guard !needsSavedMedia || (!SessionManager.shared.authUnknown
+              && videoPreviewOriginSession == sessionGeneration
+              && videoPreviewOriginAuthEpoch == SessionManager.shared.currentAuthEpoch) else {
+            showVideoPreviewUnavailable()
             return
         }
-        let player = AVPlayer(url: url)
-        let playerVC = AVPlayerViewController()
-        playerVC.player = player
-        present(playerVC, animated: BearyMotion.animated(true)) {
-            player.play()
+        videoPreviewUsesSavedMedia = needsSavedMedia
+        let publication = BearyPeoplePublicationFence.shared.current()
+        let trashSequence = BearyTrashSyncStore.currentWriteSequence()
+        let tombstoneRevision = BearyTombstoneStore.currentPeopleExposureRevision()
+        videoPreviewPending = true
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let url: URL?
+            if let localFile {
+                // Keep the existing draft/selected-media path first. A
+                // missing draft file must not play a previously replaced key.
+                url = BearyDraftImageStore.diaryVideoFileURL(for: localFile, accountId: accountId)
+            } else if let original, let id = original.id?.nonBlank,
+                      original.isContentExposable,
+                      let videoKey = videoKey?.nonBlank, original.videoKey == videoKey,
+                      let publication,
+                      let rows = BearyEntrySyncStore.strictReceiptEntries(accountId: accountId, matching: [id]),
+                      rows.count == 1, let stored = rows.first,
+                      stored.isContentExposable, stored.videoKey == videoKey,
+                      stored.isDeviceOnly == original.isDeviceOnly,
+                      let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                          expectedSequence: trashSequence, expectedPublication: publication),
+                      !trash.contains(id),
+                      let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+                      !blocked.contains(id),
+                      BearyPeoplePublicationFence.shared.current() == publication,
+                      BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision {
+                url = bearyLocalVideoURL(videoKey: videoKey, accountId: accountId)
+            } else {
+                url = nil
+            }
+            let fingerprint = url.flatMap { BearyDraftImageStore.VideoFileFingerprint.read($0) }
+            let validHash: Bool
+            if needsSavedMedia, let videoKey, BearyCloudKitSync.isContentHash(videoKey), let url {
+                validHash = BearyCloudKitSync.verifyMediaFile(at: url, expectedHash: videoKey)
+            } else {
+                validHash = true
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.videoPreviewGeneration == generation else { return }
+                self.videoPreviewPending = false
+                guard self.acceptsVideoPick(scope), self.videoItem === item,
+                      item.localFile == localFile, item.serverKey == videoKey,
+                      self.editingEntry?.id == original?.id,
+                      self.editingEntry?.videoKey == original?.videoKey,
+                      !needsSavedMedia || !SessionManager.shared.authUnknown,
+                      sessionGeneration == SessionManager.shared.currentSessionGeneration,
+                      self.videoPreviewOriginClearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch,
+                      purge == BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                      UIApplication.shared.applicationState == .active,
+                      self.viewIfLoaded?.window != nil, !self.videoPreviewOwnerIsClosing(),
+                      !self.isDraftExitSaving, self.presentedViewController == nil else { return }
+                if needsSavedMedia {
+                    guard self.editingEntry?.isContentExposable == true,
+                          self.editingEntry?.isDeviceOnly == original?.isDeviceOnly,
+                          let publication,
+                          BearyPeoplePublicationFence.shared.current() == publication,
+                          BearyTrashSyncStore.currentWriteSequence() == trashSequence,
+                          BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision else {
+                        self.showVideoPreviewUnavailable()
+                        return
+                    }
+                }
+                guard let url, url.isFileURL, let fingerprint, validHash,
+                      BearyDraftImageStore.VideoFileFingerprint.read(url) == fingerprint else {
+                    self.showVideoPreviewUnavailable()
+                    return
+                }
+                // Reuse the shared format sniffing and MIME override without
+                // ever making a hard link/copy of a user's recording in tmp.
+                let asset = BearyVideoPlayerView.playableAsset(for: url, allowTemporaryLink: false)
+                guard asset.url == url,
+                      BearyDraftImageStore.VideoFileFingerprint.read(asset.url) == fingerprint else {
+                    self.showVideoPreviewUnavailable()
+                    return
+                }
+                let playerItem = AVPlayerItem(asset: asset) // local-first: allow current verified file URL only, no remote link
+                let player = AVPlayer(playerItem: playerItem)
+                let playerVC = AVPlayerViewController() // local-first: allow verified local file playback only
+                playerVC.player = player
+                if needsSavedMedia {
+                    playerVC.allowsPictureInPicturePlayback = false
+                    player.allowsExternalPlayback = false
+                }
+                self.videoPreviewPlayer = playerVC
+                self.videoPreviewStatusObservation = playerItem.observe(\.status, options: [.initial, .new]) { [weak self, weak playerVC] observed, _ in
+                    guard observed.status == .failed else { return }
+                    DispatchQueue.main.async {
+                        guard let self = self, self.videoPreviewGeneration == generation,
+                              self.videoPreviewPlayer === playerVC else { return }
+                        self.invalidateVideoPreview()
+                        self.showVideoPreviewUnavailable()
+                    }
+                }
+                self.present(playerVC, animated: BearyMotion.animated(true)) { [weak self, weak playerVC] in
+                    guard let self = self, self.videoPreviewGeneration == generation,
+                          self.videoPreviewPlayer === playerVC,
+                          self.acceptsVideoPick(scope), !self.videoPreviewOwnerIsClosing(),
+                          !self.isDraftExitSaving, playerVC?.presentingViewController != nil,
+                          playerVC?.isBeingDismissed == false,
+                          !needsSavedMedia || (UIApplication.shared.applicationState == .active
+                            && !SessionManager.shared.authUnknown),
+                          sessionGeneration == SessionManager.shared.currentSessionGeneration,
+                          self.videoPreviewOriginClearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch,
+                          purge == BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
+                          !needsSavedMedia || (BearyPeoplePublicationFence.shared.current() == publication
+                            && BearyTrashSyncStore.currentWriteSequence() == trashSequence
+                            && BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision) else {
+                        if self?.videoPreviewGeneration == generation { self?.invalidateVideoPreview() }
+                        return
+                    }
+                    player.play()
+                }
+            }
         }
+    }
+
+    private func showVideoPreviewUnavailable() {
+        showToast(message: NSLocalizedString("composer.video.preview_unavailable", comment: ""))
+    }
+
+    /// A composer embedded in the split pane or navigation stack can be
+    /// removed by its ancestor; don't mistake the player's own presentation
+    /// for the composer closing.
+    func videoPreviewOwnerIsClosing() -> Bool {
+        if isClosing { return true }
+        var current: UIViewController? = self
+        var seen = Set<ObjectIdentifier>()
+        while let controller = current, seen.insert(ObjectIdentifier(controller)).inserted {
+            if controller.isBeingDismissed || controller.isMovingFromParent
+                || controller.navigationController?.isBeingDismissed == true { return true }
+            current = controller.parent ?? controller.presentingViewController
+        }
+        return false
+    }
+
+    @objc func invalidateSavedVideoPreview() {
+        if videoPreviewUsesSavedMedia { invalidateVideoPreview() }
+    }
+
+    @objc func invalidateVideoPreview() {
+        videoPreviewUsesSavedMedia = false
+        videoPreviewGeneration &+= 1
+        videoPreviewPending = false
+        videoPreviewStatusObservation?.invalidate()
+        videoPreviewStatusObservation = nil
+        let controller = videoPreviewPlayer
+        videoPreviewPlayer = nil
+        controller?.player?.pause()
+        controller?.player = nil
+        if controller?.presentingViewController != nil { controller?.dismiss(animated: false) }
     }
 
     /// 删视频：取消在途上传、删本地 mp4 与封面、行撤下、重存草稿。
@@ -1178,6 +1354,7 @@ extension BearyComposerViewController {
     /// 录音器喂电平；权限被拒／起录失败由 onFinish 统一走
     /// error 态（线拉平＋原因＋重试）。
     func startVoiceRecording() {
+        guard editDocumentClearIsCurrent else { return }
         voiceSuccessToken += 1
         voiceRecorder?.cancel()
         voiceRecorder = nil
@@ -1185,12 +1362,12 @@ extension BearyComposerViewController {
         let token = voiceSuccessToken
         let documentGeneration = draftDocumentIdentity.generation
         recorder.onElapsed = { [weak self] elapsed, level in
-            guard let self, self.voiceSuccessToken == token,
+            guard let self, self.editDocumentClearIsCurrent, self.voiceSuccessToken == token,
                   self.draftDocumentIdentity.matches(documentGeneration) else { return }
             self.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
         recorder.onFinish = { [weak self, weak recorder] result in
-            guard let self, self.voiceSuccessToken == token,
+            guard let self, self.editDocumentClearIsCurrent, self.voiceSuccessToken == token,
                   self.draftDocumentIdentity.matches(documentGeneration) else { return }
             self.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
         }
@@ -1217,6 +1394,7 @@ extension BearyComposerViewController {
     /// 弹窗切 error（原因＋重试），文件已由录音器清掉，不再
     /// 叠 toast（原因已在弹窗里摆明）。
     func handleVoiceRecordFinish(_ result: Result<(voiceId: String, duration: Int), BearyVoiceRecorder.Failure>, reachedLimit: Bool = false) {
+        guard editDocumentClearIsCurrent else { return }
         voiceRecorder = nil
         switch result {
         case .success(let (voiceId, duration)):
@@ -1345,6 +1523,8 @@ extension BearyComposerViewController {
     /// 导入落库：拷进语音库（新 voiceId，跟源文件扩展名），读不到时长
     /// 即当导入失败（文件删掉，不建项）；成功即建播放项、重存草稿。
     func handleImportedVoiceFile(url: URL) {
+        guard editDocumentClearIsCurrent else { return }
+        let clearTicket = editDocumentClearTicket
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         // 先判格式（文件选择器已只收音频，这里是第二道关：改了扩展名的
         // 非音频文件走到这里时给明确提示，不当成笼统的导入失败）。
@@ -1352,14 +1532,17 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.unsupported_format", comment: ""))
             return
         }
-        guard let (voiceId, ext) = BearyVoiceStore.importAudio(from: url, accountId: accountId),
+        guard let (voiceId, ext) = BearyVoiceStore.importAudio(from: url, accountId: accountId, clearTicket: clearTicket),
               let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId),
               let duration = BearyVoiceStore.duration(of: fileURL) else {
             showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
             return
         }
+        guard editDocumentClearIsCurrent else { return }
         guard let item = createVoiceItem(voiceId: voiceId, duration: Int(duration.rounded()), fileExtension: ext) else {
-            BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
+            }
             showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
             return
         }
@@ -1373,7 +1556,16 @@ extension BearyComposerViewController {
         let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         guard let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: fileExtension, accountId: accountId) else { return nil }
         let playerView = BearyVoicePlayerView()
-        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: "")) else { return nil }
+        let saved = editingEntry.flatMap { entry in
+            entry.id.map { BearyVoiceStore.sanitizedId($0) == voiceId } == true ? entry : nil
+        }
+        guard playerView.configure(fileURL: fileURL, name: NSLocalizedString("composer.voice.default_name", comment: ""), ownerAccountId: accountId,
+            durationHint: TimeInterval(duration), savedEntry: saved, mayAccess: { [weak self] in
+                guard let self, !self.isPublishOriginMismatch() else { return false }
+                guard let saved else { return true }
+                return self.editingEntry?.id == saved.id && self.editingEntry?.voiceKey == saved.voiceKey
+                    && (!saved.isFaceLocked || BearyDiaryLock.isRevealed(entry: saved))
+            }) else { return nil }
         // 行内宽分配：播放卡是唯一弹性项吃满余宽，移除钮 required
         // 抗拉/抗压只占标题宽——否则 stack .fill 把余宽给移除钮、
         // 卡被压到内部最小宽（2026-12-13 真机：卡窄、移除飘远）。
@@ -1390,6 +1582,7 @@ extension BearyComposerViewController {
     /// 换语音项：旧行视图撤下、新行视图装进 voiceRowView；nil 即整行隐藏。
     /// 录音中换项不碰录音器（录音行与播放行不同时出现，见 refreshVoiceRowVisibility）。
     func setVoiceItem(_ item: ComposerVoiceItem?) {
+        guard editDocumentClearIsCurrent else { return }
         voiceItem?.playerView.stopPlayback()
         for view in voiceRowView.arrangedSubviews {
             voiceRowView.removeArrangedSubview(view)
@@ -1402,7 +1595,7 @@ extension BearyComposerViewController {
             voiceRowView.addArrangedSubview(item.removeButton)
             let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
             if let fileURL = BearyVoiceStore.fileURL(forVoiceId: item.voiceId, fileExtension: item.fileExtension, accountId: accountId) {
-                transcriptRowView.configure(key: item.voiceId, audioURL: fileURL, durationSeconds: Double(item.duration), accountId: accountId, presenter: self)
+                transcriptRowView.configure(key: item.voiceId, audioURL: fileURL, durationSeconds: Double(item.duration), accountId: accountId, presenter: self, editorClearTicket: editDocumentClearTicket)
             } else {
                 transcriptRowView.clear()
             }
@@ -1419,7 +1612,9 @@ extension BearyComposerViewController {
     func removeVoiceItem() {
         guard let item = voiceItem else { return }
         commitPendingRemoval()
-        if isEditMode {
+        // Recovered-unknown scope cannot display a verified original.
+        // Cancelling a staged recording is not deletion of that original.
+        if isEditMode, !editVoiceRefillUnknown {
             editVoiceRemoved = true
         }
         pendingRemovedVoice = item
@@ -1480,7 +1675,7 @@ extension BearyComposerViewController {
     /// 编辑回填录音：原篇在语音库里有文件即建项（voiceId 记 sanitized
     /// entryId，与已归属的文件名一致；无录音时不行，调用方先清旧项）。
     func fillVoiceItemFromEntry(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty,
+        guard !editVoiceRefillUnknown, let entryId = entry.id, !entryId.isEmpty,
               let url = BearyVoiceStore.audioURL(for: entry, accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId),
               let duration = BearyVoiceStore.duration(of: url) else { return }
         guard let item = createVoiceItem(voiceId: BearyVoiceStore.sanitizedId(entryId), duration: Int(duration.rounded()), fileExtension: url.pathExtension) else { return }
@@ -1500,6 +1695,7 @@ extension BearyComposerViewController {
             }
         }
         editVoiceRemoved = false
+        editVoiceRefillUnknown = false
         return source
     }
 
