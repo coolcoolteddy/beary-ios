@@ -42,7 +42,7 @@ class Contract(unittest.TestCase):
         self.assertIn("if preserveUnknownVoice {", PUB)
         self.assertIn("commitLocalVoicePreservation(", PUB)
         self.assertIn("} else if editVoiceRemoved || selectedDiaryDate != nil {\n            updated.voiceKey = nil", PUB)
-        self.assertIn("guard removeVoice else { return true }\n                    BearyVoiceStore.deleteVoice", PUB)
+        self.assertIn("guard removeVoice else { return true }\n                        BearyVoiceStore.deleteVoice", PUB)
 
     def test_unknown_keeps_current_primary_without_legacy_deletion(self):
         block = STORE.split("if let localVoicePreservation, resolved[index].id", 1)[1].split("voiceFilesToDelete.append", 1)[0]

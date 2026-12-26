@@ -1058,7 +1058,7 @@ extension BearyComposerViewController {
     }
 
     func acceptsMetadata(_ scope: MetadataScope) -> Bool {
-        scope == currentMetadataScope() && !metadataRetired && !isPublishOriginMismatch()
+        editDocumentClearIsCurrent && scope == currentMetadataScope() && !metadataRetired && !isPublishOriginMismatch()
             && !isClosing && !isBeingDismissed && !isDraftExitSaving && !editOriginFrozen && !isPublishing
     }
 

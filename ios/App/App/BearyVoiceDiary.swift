@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import Darwin
 
 // ===== 语音日记 App 端（录音＋播放，不转录）=====
 // 口径（Li 2026-12-08 定）：只需要一个录音功能，不要搞复杂。
@@ -36,17 +37,236 @@ import AVFoundation
 /// 语音库：本地只存（Application Support/beary_voice_<uid>/），
 /// 与草稿图片目录同款分桶口径；文件只由本文件与编辑器读写，
 /// 草稿清扫与发布中心都不碰这里（发布成功后改名，不删除）。
+/// Receipt for one prepared local editor recording, not an admission
+/// authority. The original document ticket remains the sole clear fence.
+/// Only the existing archive writer can confirm actual primary publication.
+final class BearyEditorVoiceMarkerReceipt {
+    let voiceId: String
+    let sourceStamp: BearyEditorPreparedFile.Stamp
+    let url: URL
+    let stamp: BearyEditorPreparedFile.Stamp
+    let entryId: String
+    let hash: String
+
+    private let lock = NSLock()
+    private var retired = false
+    private var inPrimary = false
+    private var writeAttempted = false
+    private var verified = false
+    private var verifiedMatches = false
+    // Sticky after exact V publication or ambiguous post-write failure;
+    // a later preflight failure cannot clear that existing obligation.
+    private enum Obligation { case none, confirmed, uncertain }
+    private var obligation = Obligation.none
+
+    init(voiceId: String, sourceStamp: BearyEditorPreparedFile.Stamp,
+         url: URL, stamp: BearyEditorPreparedFile.Stamp, entryId: String, hash: String) {
+        self.voiceId = voiceId
+        self.sourceStamp = sourceStamp
+        self.url = url
+        self.stamp = stamp
+        self.entryId = entryId
+        self.hash = hash
+    }
+
+    var isRetired: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return retired
+    }
+
+    /// A prepared receipt with no actual primary effect may be retired even
+    /// while its ordinary recording-recovery marker exists. In-flight or
+    /// potentially published evidence must not be overwritten by a new intent.
+    func retireForChangedIntent(markerAbsent: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !inPrimary, obligation == .none || markerAbsent else { return false }
+        retired = true
+        return true
+    }
+
+    func beginPrimaryAttempt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !retired, !inPrimary else { return false }
+        inPrimary = true
+        writeAttempted = false
+        verified = false
+        verifiedMatches = false
+        return true
+    }
+
+    func noteWriteAttempt() {
+        lock.lock()
+        defer { lock.unlock() }
+        if inPrimary { writeAttempted = true }
+    }
+
+    func noteVerifiedRows(_ rows: [Entry]) {
+        let matches = rows.filter { $0.id == entryId }
+        lock.lock()
+        defer { lock.unlock() }
+        guard inPrimary else { return }
+        verified = true
+        verifiedMatches = matches.count == 1 && matches[0].voiceKey?.lowercased() == hash.lowercased()
+        if verifiedMatches { obligation = .confirmed }
+    }
+
+    func finishPrimaryAttempt() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard inPrimary else { return false }
+        if writeAttempted && !verified, obligation == .none { obligation = .uncertain }
+        inPrimary = false
+        return verified && verifiedMatches
+    }
+}
+
+/// Exact same-day editor replacement. Keep the old recording bytes in the
+/// existing content cache before atomic replacement. Never sweep a stem.
+struct BearyEditorVoiceReplacementPlan {
+    let audio: BearyEditorPreparedFile
+    let oldAudio: [URL: BearyEditorPreparedFile.Stamp]
+    let transcript: BearyEditorPreparedFile?
+    let transcriptSource: URL?
+    let transcriptSourceStamp: BearyEditorPreparedFile.Stamp?
+    let oldTranscript: URL?
+    let oldTranscriptStamp: BearyEditorPreparedFile.Stamp?
+
+    static func prepare(audio: BearyEditorPreparedFile, voiceId: String, entryId: String,
+                        originalVoiceKey: String?, originalVoiceDuration: Int?, accountId: Int?,
+                        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+                        isCurrent: () -> Bool) -> BearyEditorVoiceReplacementPlan? {
+        guard isCurrent(), audio.isUnchanged(),
+              let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId) else { return nil }
+        let stem = BearyVoiceStore.sanitizedId(entryId)
+        guard audio.target.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
+              audio.target.deletingPathExtension().lastPathComponent == stem,
+              audio.source.deletingLastPathComponent().standardizedFileURL.path == dir.standardizedFileURL.path,
+              audio.source.deletingPathExtension().lastPathComponent == voiceId,
+              BearyVoiceStore.supportedExtensions.contains(audio.target.pathExtension.lowercased()),
+              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path),
+              audio.targetStamp == .absent || names.contains(audio.target.lastPathComponent) else { return nil }
+        var oldFingerprints = Set<String>()
+        var oldAudio: [URL: BearyEditorPreparedFile.Stamp] = [:]
+        for name in names where name.hasPrefix(stem + ".")
+            && BearyVoiceStore.supportedExtensions.contains((name as NSString).pathExtension.lowercased()) {
+            let url = dir.appendingPathComponent(name)
+            if url == audio.source || (url == audio.target && audio.temporary == nil) { continue }
+            guard isCurrent(), let stamp = BearyEditorPreparedFile.stamp(url),
+                  case .present(_, _, let mode, let bytes, _, _, _, _) = stamp,
+                  mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+                  let expected = originalVoiceKey, BearyCloudKitSync.isContentHash(expected),
+                  BearyEditorPreparedFile.hashFile(url, isCurrent: isCurrent) == expected.lowercased(),
+                  BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+            if !BearyCloudKitSync.editorEnsurePersistentMedia(forKey: expected, clearTicket: clearTicket) {
+                guard (try? BearyCloudKitSync.cacheMediaFile(at: url, totalBytes: bytes, progress: nil,
+                    isCancelled: { !isCurrent() }, editorClearTicket: clearTicket,
+                    expectedEditorHash: expected)) == expected else { return nil }
+            }
+            guard isCurrent(), BearyEditorPreparedFile.stamp(url) == stamp else { return nil }
+            if let originalVoiceDuration { oldFingerprints.insert("\(bytes)-\(originalVoiceDuration)") }
+            if url != audio.target { oldAudio[url] = stamp }
+        }
+        // Source == target: metadata drift may not delete the actual source
+        // or its existing transcript. No new transcript adoption here.
+        if audio.source == audio.target {
+            return BearyEditorVoiceReplacementPlan(audio: audio, oldAudio: oldAudio, transcript: nil,
+                transcriptSource: nil, transcriptSourceStamp: nil, oldTranscript: nil, oldTranscriptStamp: nil)
+        }
+        let transcriptSource = dir.appendingPathComponent("\(BearyVoiceStore.sanitizedId(voiceId)).transcript.json")
+        let transcriptTarget = dir.appendingPathComponent("\(stem).transcript.json")
+        guard let sourceStamp = BearyEditorPreparedFile.stamp(transcriptSource),
+              let targetStamp = BearyEditorPreparedFile.stamp(transcriptTarget) else { return nil }
+        func readable(_ url: URL, stamp: BearyEditorPreparedFile.Stamp) -> Bool {
+            if stamp == .absent { return true }
+            guard isCurrent(), case .present(_, _, let mode, _, _, _, _, _) = stamp,
+                  mode & UInt16(S_IFMT) == UInt16(S_IFREG), url.isFileURL,
+                  let data = try? Data(contentsOf: url), // local-first: allow local transcript sidecar file only
+                  (try? JSONDecoder().decode(BearyTranscriptRecord.self, from: data)) != nil else { return false }
+            return BearyEditorPreparedFile.stamp(url) == stamp
+        }
+        guard readable(transcriptSource, stamp: sourceStamp), readable(transcriptTarget, stamp: targetStamp) else { return nil }
+        let transcript: BearyEditorPreparedFile?
+        if sourceStamp != .absent {
+            guard let prepared = BearyEditorPreparedFile.prepare(source: transcriptSource, target: transcriptTarget,
+                    allowReplacement: true, isCurrent: isCurrent),
+                  prepared.sourceStamp == sourceStamp, prepared.targetStamp == targetStamp else { return nil }
+            transcript = prepared
+        } else {
+            transcript = nil
+        }
+        if targetStamp != .absent, transcript?.temporary != nil || transcript == nil {
+            // On a retry, the new audio may already occupy the old extension.
+            // Reconstruct only the old fingerprint from the independently
+            // verified, previously preserved content-addressed old bytes.
+            if oldFingerprints.isEmpty, let originalVoiceKey, let originalVoiceDuration,
+               BearyCloudKitSync.editorEnsurePersistentMedia(forKey: originalVoiceKey, clearTicket: clearTicket),
+               let oldURL = BearyCloudKitSync.editorLocalMediaURL(forKey: originalVoiceKey, clearTicket: clearTicket),
+               let oldStamp = BearyEditorPreparedFile.stamp(oldURL),
+               case .present(_, _, let mode, let bytes, _, _, _, _) = oldStamp,
+               mode & UInt16(S_IFMT) == UInt16(S_IFREG),
+               BearyEditorPreparedFile.hashFile(oldURL, isCurrent: isCurrent) == originalVoiceKey.lowercased(),
+               BearyEditorPreparedFile.stamp(oldURL) == oldStamp {
+                oldFingerprints.insert("\(bytes)-\(originalVoiceDuration)")
+            }
+            // The old target must actually describe the proven old audio;
+            // a readable but unrelated/legacy unknown sidecar is not deletion
+            // authority. A retry with the new exact transcript already there
+            // is instead recognized by the prepared equality receipt.
+            guard transcriptTarget.isFileURL,
+                  let bytes = try? Data(contentsOf: transcriptTarget), // local-first: allow local transcript sidecar only
+                  let record = try? JSONDecoder().decode(BearyTranscriptRecord.self, from: bytes),
+                  let fingerprint = record.sourceFingerprint, oldFingerprints.contains(fingerprint),
+                  BearyEditorPreparedFile.stamp(transcriptTarget) == targetStamp else { return nil }
+        }
+        return BearyEditorVoiceReplacementPlan(audio: audio, oldAudio: oldAudio, transcript: transcript,
+            transcriptSource: transcriptSource, transcriptSourceStamp: sourceStamp,
+            oldTranscript: transcriptTarget, oldTranscriptStamp: targetStamp)
+    }
+
+    func isUnchanged() -> Bool {
+        audio.isUnchanged() && oldAudio.allSatisfy { BearyEditorPreparedFile.stamp($0.key) == $0.value }
+            && transcript?.isUnchanged() != false
+            && transcriptSource.map { BearyEditorPreparedFile.stamp($0) == transcriptSourceStamp } != false
+            && oldTranscript.map { BearyEditorPreparedFile.stamp($0) == oldTranscriptStamp } != false
+    }
+
+    /// Called only after exact primary receipt and original clear admission.
+    /// No hashing/streaming or stem-wide deletion under the short claim.
+    func commit() -> Bool {
+        guard isUnchanged(), audio.install() else { return false }
+        if let transcript {
+            guard BearyStoreSchema.mayWrite(to: transcript.target), transcript.install() else { return false }
+        } else if let oldTranscript, let oldTranscriptStamp, oldTranscriptStamp != .absent {
+            guard BearyEditorPreparedFile.stamp(oldTranscript) == oldTranscriptStamp,
+                  BearyStoreSchema.mayWrite(to: oldTranscript) else { return false }
+            do { try FileManager.default.removeItem(at: oldTranscript) }
+            catch { return false }
+            guard BearyEditorPreparedFile.stamp(oldTranscript) == .absent else { return false }
+        }
+        for (url, stamp) in oldAudio {
+            guard BearyEditorPreparedFile.stamp(url) == stamp else { return false }
+            do { try FileManager.default.removeItem(at: url) }
+            catch { return false }
+            guard BearyEditorPreparedFile.stamp(url) == .absent else { return false }
+        }
+        return true
+    }
+}
+
 enum BearyVoiceStore {
     /// 导入支持的扩展名（AVAudioPlayer 能播的常见音频格式；
     /// 文件选择器另有 UTType.audio 一道关）。
-    static let supportedExtensions: Set<String> = ["m4a", "m4b", "mp3", "wav", "aac", "caf", "aiff", "aif", "flac"]
+    static let supportedExtensions = BearyVoiceFileNaming.supportedExtensions
 
     /// 语音库目录（不存在即建；单桶恒 beary_voice_-1，nil 账号
     /// 同归本地桶——151 反馈游客导入录音恒失败即此守卫，与草稿
     /// 保存失败同根，见 #4154 对草稿／图片目录的同款归一）。
     static func readOnlyDirectory(forAccount accountId: Int?) -> URL? {
         _ = accountId
-        return BearyPaths.appSupport?.appendingPathComponent("beary_voice_-1", isDirectory: true)
+        return BearyVoiceFileNaming.directory
     }
 
     static func directory(forAccount accountId: Int?) -> URL? {
@@ -60,7 +280,7 @@ enum BearyVoiceStore {
     /// entryId 只留字母／数字／-／_，其余字符换成 -（与
     /// BearyDraftStore.editCheckpointFileURL 同款口径，防路径穿越）。
     static func sanitizedId(_ id: String) -> String {
-        id.sanitizedFileStem(replacingWith: "-")
+        BearyVoiceFileNaming.sanitizedId(id)
     }
 
     /// 草稿期录音文件 URL：<voiceId>.<ext>。
@@ -101,20 +321,22 @@ enum BearyVoiceStore {
 
     /// 导入音频落库：源文件拷进语音库，文件名 <voiceId>.<源扩展名>；
     /// 成功返回 (voiceId, ext)，失败返回 nil。
-    static func importAudio(from sourceURL: URL, accountId: Int?) -> (voiceId: String, fileExtension: String)? {
+    static func importAudio(from sourceURL: URL, accountId: Int?,
+                            clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) -> (voiceId: String, fileExtension: String)? {
         let ext = sourceURL.pathExtension.lowercased()
-        guard supportedExtensions.contains(ext) else { return nil }
+        guard supportedExtensions.contains(ext), BearyLocalClearDurableState.acceptsLocalMutation(clearTicket) else { return nil }
         let voiceId = UUID().uuidString
-        guard let url = fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId) else { return nil }
-        do {
-            try FileManager.copyItemReplacing(at: sourceURL, to: url)
-            // 引用先落：草稿保存前被杀，启动清扫凭 sidecar 恢复。
-            writeRecordingReference(voiceId: voiceId, accountId: accountId)
-            return (voiceId, ext)
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
+        do { try FileManager.default.copyItem(at: sourceURL, to: staged) } catch { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            guard let url = fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId) else { return nil }
+            do {
+                try FileManager.default.moveItem(at: staged, to: url)
+                writeRecordingReference(voiceId: voiceId, accountId: accountId)
+                return (voiceId, ext)
+            } catch { return nil }
+        } ?? nil
     }
 
     /// 发布成功后改名：<voiceId>.<ext> → <entryId>.<ext>（目标已存在先删，

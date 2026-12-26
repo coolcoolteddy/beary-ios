@@ -266,6 +266,10 @@ extension BearySettingsViewController {
         BearyLocalNotifications.shared.purgeAllAfterClearLocalData()
     }
 
+    /// Local preview admission reads the actual existing running state;
+    /// a crash-recovery marker left after failure is not an active clear.
+    static var isLocalDataClearRunning: Bool { BearyClearLocalDataState.isRunning }
+
     /// 共享清除入口（同步页删除数据弹窗「仅删本机／都删」调用）：
     /// 防重入＋持久标记＋后台清＋清后广播，失败数回调给调用方
     /// 出结果提示与重试。已在清时回调 1（当失败，调用方给重试）。
