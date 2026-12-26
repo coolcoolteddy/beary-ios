@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Synthetic People avatar lifecycle model plus source wiring checks. No photo library or account."""
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / "ios/App/App"
+PEOPLE = (APP / "BearyPeople.swift").read_text(encoding="utf8")
+MODEL = (APP / "BearyAPIModels.swift").read_text(encoding="utf8")
+
+
+class LocalAvatar:
+    def __init__(self, root, account):
+        self.root = root
+        self.scope = (account, 1, 2, 3, 4, 5, 6, 7)  # owner/auth/session/primary/trash/tombstone/clear/group
+        self.pending = None
+        self.prior = None
+
+    def path(self, person):
+        return self.root / hashlib.sha256(f"{self.scope[0]}:{person}".encode()).hexdigest()
+
+    def pick(self, person):
+        self.pending = (object(), self.scope, person)
+        return self.pending
+
+    def commit(self, request, value):
+        if request != self.pending or request[1] != self.scope:
+            return False
+        self.pending = None
+        path = self.path(request[2])
+        self.prior = path.read_bytes() if path.exists() else None
+        if value is None:
+            path.unlink(missing_ok=True)
+        else:
+            tmp = path.with_suffix(".pending")
+            tmp.write_bytes(value)
+            tmp.replace(path)
+        return True
+
+
+class Portraits(unittest.TestCase):
+    def test_scoped_retirement_replacement_cancel_and_undo(self):
+        with tempfile.TemporaryDirectory() as root:
+            for owner in (-1, 42):
+                store = LocalAvatar(Path(root), owner)
+                self.assertFalse(store.path("p").exists())
+                self.assertTrue(store.commit(store.pick("p"), b"synthetic"))
+                self.assertFalse(store.path("other").exists())
+                old = store.pick("p")
+                current = store.pick("p")
+                self.assertFalse(store.commit(old, b"stale"))
+                store.pending = None
+                self.assertFalse(store.commit(current, b"cancelled"))
+                self.assertTrue(store.commit(store.pick("p"), b"ref"))
+                self.assertEqual(store.prior, b"synthetic")
+                self.assertTrue(store.commit(store.pick("p"), store.prior))
+                self.assertEqual(store.path("p").read_bytes(), b"synthetic")
+                self.assertTrue(store.commit(store.pick("p"), None))
+                self.assertFalse(store.path("p").exists())
+                for i in range(len(store.scope)):
+                    req = store.pick("p")
+                    changed = list(store.scope)
+                    changed[i] += 1
+                    store.scope = tuple(changed)
+                    self.assertFalse(store.commit(req, b"late"))
+                    store.scope = req[1]
+                self.assertEqual(list(Path(root).iterdir()), [])
+
+    def test_ref_requires_visible_pair_and_association(self):
+        ref = ("a", "photo")
+        def visible(owned, members):
+            return ref in owned and ref in members
+        self.assertTrue(visible({ref}, {ref}))
+        for lost in (set(), {("b", "photo")}, {("a", "other")}):
+            self.assertFalse(visible(lost, {ref}))
+            self.assertFalse(visible({ref}, lost))
+        for token in ("guard owned.contains(ref)", "$0.id == groupID", "$0.personId == personID",
+                      "$0.photos.contains(ref)", "$0.id == anchor && $0.isContentExposable",
+                      "$0.images?.contains(ref.imageKey) == true"):
+            self.assertIn(token, MODEL)
+
+    def test_promoting_a_profile_never_promotes_its_link(self):
+        ref = ("original", "same-photo")
+        def visible(body, pair=ref, owner=7, allowed=True, manual_id=None):
+            if not allowed or owner != 7 or pair != ref:
+                return False
+            if manual_id is not None:
+                return manual_id == "local.7.saved" and "小楠" in body
+            return "@小楠" in body.split()
+
+        self.assertTrue(visible("@小楠"))
+        for text in ("小楠楠", "@小楠楠", "小楠"):
+            self.assertFalse(visible(text))
+            self.assertTrue(visible(text, manual_id="local.7.saved"))
+            self.assertFalse(visible(text, manual_id="local.7.other"))
+        self.assertFalse(visible("@小楠", owner=8))
+        self.assertFalse(visible("@小楠", allowed=False))
+        self.assertFalse(visible("@小楠", ("other", "same-photo")))
+        for token in ("let evidence = index.byName[person.name]", "evidence?.id == person.portraitID",
+                      "return original && contains(ref, in: evidence?.entries ?? [])",
+                      "manual && selectedID == personID", "if person.isDerived { return .linked(ref, groupID: nil) }"):
+            self.assertIn(token, MODEL)
+        invalidate = PEOPLE.split("private static func invalidateExposure()", 1)[1].split("static func visibleGroups", 1)[0]
+        self.assertNotIn("DispatchQueue.main.async", invalidate)
+        self.assertIn("BearyBroadcast.post(name: .bearyPeopleExposureDidChange)", invalidate)
+        self.assertIn("index: proof.index", PEOPLE)
+        self.assertIn("self.applyAvatar(.selection(ref, for: self.person", PEOPLE)
+
+    def test_storage_and_clear_wiring(self):
+        for token in ("FileProtectionType.complete", ".atomic, .completeFileProtection", "isExcludedFromBackup = true",
+                      "kCGImageSourceThumbnailMaxPixelSize: 256", "jpegData(compressionQuality:", "SHA256.hash",
+                      "size <= 32 * 1024 * 1024", "w <= 80_000_000 / h"):
+            self.assertIn(token, MODEL)
+        for token in ("try avatarFiles.clear()", "try avatarFiles.commit(value, replacing: previous", "withLocalMutation(edit.identity.clear)",
+                      "currentExposure()?.scope == proof.scope", "avatarRevision == BearyPeopleStore.currentAvatarRevision",
+                      "portrait.image = nil", "stamp.isFullyCurrent()", "self.applyAvatar(.picked", "undoAvatar.value",
+                      "self?.applyAvatar(nil", "proof.ownedPhotos.contains(ref)", "self.photoRefs.contains(ref)"):
+            self.assertIn(token, PEOPLE)
+
+    def test_receipt_is_read_back_and_failed_read_is_not_absence(self):
+        self.assertNotIn("removeAvatar(person:", PEOPLE)
+        self.assertNotIn("try? BearyPeopleStore.previousAvatar", PEOPLE)
+        self.assertIn("origin: edit.origin, expected: value", PEOPLE)
+        self.assertIn("guard try read(owner: owner, id: id) == previous, admitted()", MODEL)
+        self.assertIn("return try read(owner: owner, id: id) == value", MODEL)
+        self.assertIn("person.portraitID", PEOPLE)
+        self.assertIn("person.retainedMentionID = evidence.id", MODEL)
+        self.assertIn("namesRevision == BearyPeopleStore.currentPeopleNameRevision", PEOPLE)
+
+    def test_picker_single_selection_no_permission_or_transport(self):
+        for token in ("PHPickerConfiguration()", "configuration.selectionLimit = 1", "configuration.filter = .images",
+                      "avatarPicker === picker", "avatarLoad?.cancel()", "avatarRequest.consume(request.token)",
+                      "self.accepts(request.edit)", "edit.stamp.isFullyCurrent()", "person.id == edit.personID",
+                      "BearyLocalClearDurableState.acceptsLocalMutation(edit.ticket)", "loadFileRepresentation"):
+            self.assertIn(token, PEOPLE)
+        for token in ("requestAuthorization(for:", "PHPhotoLibrary", "PHAsset", "CNContactStore",
+                      "URLSession", "BearyImageLoader.shared.load(", "uploadImage("):
+            self.assertNotIn(token, PEOPLE)
+
+
+if __name__ == "__main__":
+    unittest.main()
