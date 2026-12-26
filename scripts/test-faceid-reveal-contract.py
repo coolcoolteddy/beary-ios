@@ -44,7 +44,7 @@ class RevealContracts(unittest.TestCase):
         for token in ('applySectionDiff', 'reloadData', 'reloadRows'):
             self.assertNotIn(token, body, token)
         self.assertIn('reconfigure', body)
-        anchor = source('DiaryLock').split('enum BearyLockRowUpdate')[-1]
+        anchor = source('DiaryLock').split('enum BearyLockRowUpdate')[-1] + source('SealRows')
         for token in ('adjustedContentInset', 'clampedOffsetY', 'isDragging', 'isDecelerating', 'indexPath(for:'):
             self.assertIn(token, anchor, token)
 
@@ -139,8 +139,14 @@ class RevealContracts(unittest.TestCase):
         estimate = lock.split('func maskedHeight')[1].split('\n    }')[0]
         for token in ('attributedBody', 'boundingRect', 'imgDims', 'estimatedTextHeight'):
             self.assertNotIn(token, estimate)
-        for name in ('DiaryCardCellImages', 'TimelineCell'):
-            self.assertIn('locked ? BearyImageStrip.height : bearyStripWidth', source(name))
+        for token in ('entry.content', 'entry.title', 'entry.imgDims', 'entry.images', 'bubbleBodyFractions'):
+            self.assertNotIn(token, estimate)
+        images = source('DiaryCardCellImages').split('func renderImages(')[1]
+        timeline = source('TimelineCell').split('func configure(entry: Entry')[1]
+        for block, barrier, read in ((images, 'guard !isLockFoamActive else { return }', 'BearyOwnMediaStore.register'),
+                                     (timeline, 'configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot, showsPinnedDate: showsPinnedDate)', 'let imageKeys =')):
+            self.assertLess(block.index(barrier), block.index(read))
+            self.assertLess(block.index(barrier), block.index('bearyStripWidth('))
 
     def test_commit_checks_route_and_clear_after_disk_read(self):
         code = source('DiaryLock').split('static func openAfterVerification')[1].split('// MARK:')[0]
@@ -165,7 +171,8 @@ class RevealContracts(unittest.TestCase):
         self.assertEqual(after[2][2] - target, offset)
         lock = source('DiaryLock')
         self.assertIn('Dictionary(grouping: rows', lock)
-        self.assertIn('preferred.flatMap', lock)
+        self.assertIn('BearySealRows.anchor(in: table, paths: paths, preferred: preferred)', lock)
+        self.assertIn('preferred.flatMap', source('SealRows'))
         self.assertIn('withTappedFoam(cell?.lockBlurView)', source('TimelineTableView'))
         self.assertIn('group.dayKey == occurrence', source('TimelineDayPanel'))
         self.assertIn('!BearyLockRowUpdate.isReconfiguring', source('DiaryCardCell'))

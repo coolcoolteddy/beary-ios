@@ -28,13 +28,10 @@ extension BearyDiaryCardCell {
         contentView.addSubview(avatarContainer)
         contentView.addSubview(headerStack)
         contentView.addSubview(bodyStack)
-        // 日记上锁遮罩：挂 contentView、盖标题／正文区（约束见下；••• 另由
-        // layoutSubviews 提到最前，不被遮罩拦截）。
-        lockBlurView.translatesAutoresizingMaskIntoConstraints = false
         lockBlurView.isHidden = true
-        contentView.addSubview(lockBlurView)
+        bodyStack.addArrangedSubview(lockBlurView)
         // 日记上锁标识：进标题行、时间字之后、垫片之前（与名字／时间同行）。
-        titleStack.insertArrangedSubview(lockIconView, at: 3)
+        titleStack.insertArrangedSubview(lockIconView, at: 2)
         let lockIconWidth = lockIconView.widthAnchor.constraint(equalToConstant: 13)
         lockIconWidth.priority = UILayoutPriority(999)
         let lockIconHeight = lockIconView.heightAnchor.constraint(equalToConstant: 13)
@@ -189,12 +186,6 @@ extension BearyDiaryCardCell {
             // 2026-12-10：feed 头行左缘即 16，正文栈随之取 16。
             bodyStack.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
-            // 日记上锁遮罩：盖标题至正文栈底；四边外扩到内容留白里，圆角只切
-            // 空白、不露笔画尖（下扩 8 在底线 17pt 间距内，不糊底线）。
-            lockBlurView.topAnchor.constraint(equalTo: entryTitleLabel.topAnchor, constant: -BearySpace.tightGap),
-            lockBlurView.leadingAnchor.constraint(equalTo: bodyStack.leadingAnchor, constant: -BearySpace.compactInset),
-            lockBlurView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.tightGap),
-            lockBlurView.bottomAnchor.constraint(equalTo: bodyStack.bottomAnchor, constant: 8),
             bodyTopFromAvatar,
             bodyTopFromHeader,
             bodyTopPin,

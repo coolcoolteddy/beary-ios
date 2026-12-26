@@ -69,6 +69,17 @@ final class BearyInlineImageGridView: UIView {
     /// 配图（调用方已按图片条同款口径滤过内联图；此处再截断到 9 张，
     /// 与图片条／九宫格页上限一致）。
     func configure(imageKeys: [String], liveVideos: [String: String]? = nil) {
+        if imageKeys.isEmpty {
+            guard !self.imageKeys.isEmpty || self.liveVideos != nil else { return }
+            // reloadData may defer recycling cells until the next layout.
+            for case let cell as BearyProfilePhotoCell in collectionView.subviews {
+                cell.discardPhoto()
+                for case let live as BearyLivePhotoView in cell.livePhotoOverlayHost.subviews {
+                    live.clear()
+                    live.removeFromSuperview()
+                }
+            }
+        }
         self.imageKeys = Array(imageKeys.prefix(9))
         self.liveVideos = liveVideos
         collectionView.reloadData()

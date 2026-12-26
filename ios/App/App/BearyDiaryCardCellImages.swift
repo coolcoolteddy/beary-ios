@@ -16,6 +16,7 @@ extension BearyDiaryCardCell {
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取槽位在 window 下的矩形与焦点视图；
     /// 槽位隐藏（未用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
     func imageSlotOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        guard !isLockFoamActive else { return nil }
         // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
         if !inlineGridView.isHidden {
             return inlineGridView.origin(at: index)
@@ -118,6 +119,7 @@ extension BearyDiaryCardCell {
     /// 实况：调用方传本条 entry.liveVideos；无实况的图映射里无项，覆盖层
     /// 即清掉（旧静态图、纯静态新图一律走这里，不动原静态加载）。
     func renderImages(keys: [String], dims: [String: [Int]]?, liveVideos: [String: String]? = nil) {
+        guard !isLockFoamActive else { return }
         // 本地化批4支17：本人篇登记媒体进账号持久库（暗格篇反向逐出）。
         if let entry = currentEntry {
             BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
@@ -133,13 +135,11 @@ extension BearyDiaryCardCell {
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let locked = currentEntry.map { BearyDiaryLock.isLockedUnrevealed(entry: $0) } ?? false
-        if locked { inlineGridView.configure(imageKeys: []) }
-        let useGrid = !locked && BearyImageLayout.current == .grid && keys.count > 1
-        let useCarousel = !locked && BearyImageLayout.current == .carousel && keys.count > 1
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
         // 单图跟版式（与时间线／详情同口径）：九宫格／轮播档单图完整显示
         // （fit＋暖底＋统一高、列宽），不出圆点、不分页；横列单图仍图片条。
-        let fitSingle = !locked && keys.count == 1 && BearyImageLayout.current != .row
+        let fitSingle = keys.count == 1 && BearyImageLayout.current != .row
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
@@ -196,7 +196,7 @@ extension BearyDiaryCardCell {
                   imageIndex < imageSlotWidthConstraints.count else { continue }
             let slot = imageSlots[imageIndex]
             slot.tag = imageIndex
-            let strip = locked ? BearyImageStrip.height : bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
+            let strip = bearyStripWidth(forKey: imageKey, dims: dims, height: BearyImageStrip.height)
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             // 卡片糊修复：216 条直接走全尺寸图——缩略图长边只有 480px，
             // 3× 机上宽图条要 1438px，缩略图拉大 3 倍必糊；全尺寸 1600px 够用。
@@ -206,17 +206,7 @@ extension BearyDiaryCardCell {
             // 真要下载的旧图在低数据模式／离线才走缩略图，
             // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
-            // Locked slots use only placeholder geometry.
-            if locked {
-                slot.bearySetImage(url: nil)
-                slot.image = nil
-                imageSlotRetryButtons[imageIndex].isHidden = true
-                imageSlotRetryButtons[imageIndex].retryURL = nil
-                imageSlotWidthConstraints[imageIndex].constant = slotWidth
-                slot.isHidden = false
-                setLiveOverlay(index: imageIndex, staticKey: nil, liveKey: nil)
-                continue
-            }
+            // 锁态槽位留空撑高，仅由遮罩绘制脱敏预览。
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                 slot.bearySetImage(url: nil)
                 slot.image = localImage

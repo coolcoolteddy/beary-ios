@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Structural checks for the sealed UIKit rows. No user data or Apple SDK needed."""
+import hashlib
+import json
+import struct
+import unittest
+from pathlib import Path
+
+APP = Path(__file__).resolve().parents[1] / 'ios/App/App'
+
+
+def source(name):
+    return (APP / ('Beary' + name + '.swift')).read_text(encoding='utf8')
+
+
+class SealedRows(unittest.TestCase):
+    def test_no_derived_preview(self):
+        for name in ('DiaryLock', 'NativeImageLoading', 'DiaryCardCell', 'DiaryCardCellConfigure',
+                     'DiaryCardCellFold', 'DiaryCardCellHelpers', 'TimelineCell'):
+            for old in ('lockedPreview', 'bubbleBodyFractions', 'blankLines(', 'lockedPhotoKeys', 'photoKey:'):
+                self.assertNotIn(old, source(name))
+
+    def test_allowlisted_binding(self):
+        body = source('SealRows').split('var cardCallbackBinding:', 1)[1].split('return binding', 1)[0]
+        self.assertIn('var binding = Entry()', body)
+        self.assertEqual({line.strip().split(' = ')[0] for line in body.splitlines() if 'binding.' in line},
+                         {'binding.' + field for field in ('id', 'createdAt', 'tzName', 'faceLocked',
+                                                          'faceLockedAt', 'isMine', 'authorId')})
+        for name in ('DiaryBookEntriesViewController', 'TagEntriesViewController', 'TimelineTableView'):
+            self.assertIn('.cardCallbackBinding', source(name))
+            self.assertIn('$0.faceLockedAt == binding.faceLockedAt', source(name))
+
+    def test_shared_slot_and_cleanup(self):
+        for name, count in [('DiaryCardCellConfigure', 2), ('TimelineCell', 1)]:
+            code = source(name)
+            self.assertEqual(code.count('configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot'), count)
+            self.assertEqual(code.count('configureSealedCard(entry'), count)
+            body = code.split('private func configureSealedCard', 1)[1].split('lockBlurView.onMedia', 1)[0]
+            for token in ('label.attributedText = nil', 'label.accessibilityLabel = nil', 'videoPlayerView.clear()',
+                          'voicePlayerView.clear()', 'inlineGridView.configure(imageKeys: [])',
+                          'carouselDotsView.configure(count: 0', 'applyLockAppearance(entry: entry)'):
+                self.assertIn(token, body)
+            for token in ('entry.title', 'entry.content', 'entry.images', 'entry.emotes', 'entry.location', 'entry.tags'):
+                self.assertNotIn(token, body)
+            self.assertIn('lockBlurView.bind(entry, sealedMedia: hasMedia)', body)
+            self.assertIn('currentEntry = entry', body)
+            self.assertNotIn('snapshotView(', body)
+        self.assertIn('cell.discardPhoto()', source('InlineImageGridView'))
+        self.assertIn('loadingKey = nil', source('ProfilePhotoCell').split('func discardPhoto()', 1)[1])
+
+    def test_geometry_before_measurement(self):
+        for name, method in [('TimelineTableView', 'estimatedTimelineRowHeight'), ('DiaryCardCell', 'estimatedCardHeight')]:
+            estimate = source(name).split('func ' + method, 1)[1]
+            self.assertLess(estimate.index('if BearyDiaryLock.isLockedUnrevealed'), estimate.index('entry.content'))
+            self.assertLess(estimate.index('return BearyDiaryLock.maskedHeight'), estimate.index('entry.content'))
+        self.assertIn('var hasSealedMediaSlot: Bool { images?.isEmpty == false }', source('SealRows'))
+
+    def test_dissolve_needs_commit(self):
+        lock = source('DiaryLock')
+        bind = lock.split('func bind(_ entry: Entry,', 1)[1].split('override func layoutSubviews', 1)[0]
+        self.assertNotIn('BearyRevealedExcerpt', lock)
+        self.assertLess(bind.index('guard locked else'), bind.index('slot.reveal('))
+        self.assertIn('committing && visible && BearyDiaryLock.isRevealed(entry: entry)', bind)
+        for name, count in [('DiaryCardCellConfigure', 2), ('TimelineCell', 1)]:
+            code = source(name)
+            self.assertEqual(code.count('if BearyDiaryLock.isLockedUnrevealed(entry: entry) {\n            configureSealedCard'), count)
+            self.assertEqual(code.count('lockBlurView.bind(entry.cardCallbackBinding, host:'), count)
+            self.assertIn('guardLockAccessThen', code)
+        for token in ('self.generation == token', 'self.visible && self.lockedState == true',
+                      'callback?(false)', 'self.stopWatchingScroll()', 'slot.clear()', 'bindingGeneration &+= 1'):
+            self.assertIn(token, lock)
+        self.assertNotIn('evaluatePolicy', lock.split('final class BearyDiaryLockBlurView', 1)[1])
+
+    def test_bounded_compositor(self):
+        art = source('SealArtwork')
+        for token in ('CADisplayLink', 'Timer(', 'repeatCount', 'Entry', 'BearyImageLoader', 'CIImage', 'URLSession'):
+            self.assertNotIn(token, art)
+        for token in ('(0..<3)', 'maximum: 30', 'CABasicAnimation(keyPath: "opacity")',
+                      'reduced ? [layer]', 'transition == ticket', 'transient?.removeFromSuperview()'):
+            self.assertIn(token, art)
+
+    def test_one_ordered_batch_and_current_source(self):
+        rows = source('SealRows')
+        steps = ['table.cellForRow(at:', 'table.beginUpdates()', 'changes()', 'table.endUpdates()',
+                 'table.layoutIfNeeded()', '!table.isTracking', 'restore(path, offset)']
+        order = [rows.index(step) for step in steps]
+        self.assertEqual(order, sorted(order))
+        for step in steps:
+            self.assertEqual(rows.count(step), 1)
+        lock = source('DiaryLock')
+        self.assertIn('BearySealRows.batch(in: table, at: path', lock)
+        self.assertEqual(lock.count('table.reconfigureRows(at: paths)'), 1)
+        for context in ('session == SessionManager.shared.currentSessionGeneration',
+                        'auth == SessionManager.shared.currentAuthEpoch', 'lockedState != locked || contextChanged'):
+            self.assertIn(context, lock)
+        for name in ('TimelineTableView', 'TagEntriesViewController', 'DiaryBookEntriesViewController'):
+            self.assertIn('withTappedFoam(cell?.lockBlurView)', source(name))
+        for name in ('DiaryCardCellConfigure', 'TimelineCell'):
+            cleared = source(name).split('func lockRevealCleared()', 1)[1].split('\\n    }', 1)[0]
+            self.assertLess(cleared.index('configure('), cleared.index('scheduleRelockLayout(for: self)'))
+        filtering = source('TimelineViewController').split('func transitionFilterContent', 1)[1]
+        self.assertLess(filtering.index('footerProjectionEntry?.isFaceLocked'), filtering.index('tableView.snapshotView'))
+        self.assertIn('imageSlotRetryButtons[index].retryOnSuccess = nil', source('DiaryCardCellConfigure'))
+
+    def test_template_bytes(self):
+        for file, digest in TEMPLATE_HASHES.items():
+            path = APP / 'Assets.xcassets' / file
+            raw = path.read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), digest)
+            self.assertEqual(struct.unpack('>II', raw[16:24]), (720, 540) if 'frost' in file else (1080, 204))
+            catalog = json.loads((path.parent / 'Contents.json').read_text(encoding='utf8'))
+            self.assertIn(path.name, [item['filename'] for item in catalog['images']])
+
+
+# Only independent, reviewed synthetic templates belong here.
+TEMPLATE_HASHES = {
+    "seal_frost.imageset/seal_frost-dark.png": "c44e5ca4b57197a98999a1577c1a26fe5fe7e3306820cf16f6a3653b78761c63",
+    "seal_frost.imageset/seal_frost.png": "ecc87dbe4584233f51a6b616945490219cf29cac0f4187dcc636931c8a4fccae",
+    "seal_ink_0.imageset/seal_ink_0.png": "ccbe54fb31e695a0b07570e43d2e6f3b80c5d3f1fa60a78f06e9b4e572588bd1",
+    "seal_ink_1.imageset/seal_ink_1.png": "726ecdfc06a4d797b6f802c0d78c72a4dfa9e6137ea6bb8f13016f91d1879c6a",
+    "seal_ink_2.imageset/seal_ink_2.png": "067c655962617e59e6360b38beccc97de0332d18577c6f205afb8bddec10e872"
+}
+
+if __name__ == '__main__':
+    unittest.main()
