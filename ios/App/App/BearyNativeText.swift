@@ -343,7 +343,7 @@ enum BearyText {
         return absoluteDateString(from: date, timeZone: timeZone)
     }
 
-    /// 心情 key → 名字（32 只熊脸＋8 只物件走 String Catalog mood.*，节日 200 款同走 mood.*；与网页 MOOD_DEFS 的 40 种不同集，
+    /// 心情 key → 名字（32 只熊脸＋8 只物件走 String Catalog mood.*，节日 220 款同走 mood.*；与网页 MOOD_DEFS 的 40 种不同集，
     /// 节日款是 App 侧新增、网页暂无同款名，见 bearMoodKeys 注释）。
     static let moodNames: [String: String] = [
         "agree": NSLocalizedString("mood.agree", comment: ""), "happy": NSLocalizedString("mood.happy", comment: ""), "applause": NSLocalizedString("mood.applause", comment: ""), "cheer": NSLocalizedString("mood.cheer", comment: ""),
@@ -406,6 +406,11 @@ enum BearyText {
         "gingerbreadbear": NSLocalizedString("mood.gingerbreadbear", comment: ""), "glassbauble": NSLocalizedString("mood.glassbauble", comment: ""), "snowmanhat": NSLocalizedString("mood.snowmanhat", comment: ""), "snowflakecrystal": NSLocalizedString("mood.snowflakecrystal", comment: ""),
         "snowycabin": NSLocalizedString("mood.snowycabin", comment: ""), "santasleigh": NSLocalizedString("mood.santasleigh", comment: ""), "twinchristmasbells": NSLocalizedString("mood.twinchristmasbells", comment: ""), "woolenmittens": NSLocalizedString("mood.woolenmittens", comment: ""),
         "mistletoe": NSLocalizedString("mood.mistletoe", comment: ""), "nutcracker": NSLocalizedString("mood.nutcracker", comment: ""), "hotcocoa": NSLocalizedString("mood.hotcocoa", comment: ""), "christmaspostbox": NSLocalizedString("mood.christmaspostbox", comment: ""),
+        "evecouplet": NSLocalizedString("mood.evecouplet", comment: ""), "evepapercut": NSLocalizedString("mood.evepapercut", comment: ""), "evehomecoming": NSLocalizedString("mood.evehomecoming", comment: ""), "everedlantern": NSLocalizedString("mood.everedlantern", comment: ""),
+        "evehiddensteam": NSLocalizedString("mood.evehiddensteam", comment: ""), "evedumplingblessing": NSLocalizedString("mood.evedumplingblessing", comment: ""), "evegroceries": NSLocalizedString("mood.evegroceries", comment: ""), "evespiritjar": NSLocalizedString("mood.evespiritjar", comment: ""),
+        "evereunionseat": NSLocalizedString("mood.evereunionseat", comment: ""), "evefish": NSLocalizedString("mood.evefish", comment: ""), "evericecake": NSLocalizedString("mood.evericecake", comment: ""), "evejacket": NSLocalizedString("mood.evejacket", comment: ""),
+        "evepillowsecret": NSLocalizedString("mood.evepillowsecret", comment: ""), "evetangerinepeel": NSLocalizedString("mood.evetangerinepeel", comment: ""), "evetearefill": NSLocalizedString("mood.evetearefill", comment: ""), "everedcandle": NSLocalizedString("mood.everedcandle", comment: ""),
+        "evefirecrackers": NSLocalizedString("mood.evefirecrackers", comment: ""), "evebell": NSLocalizedString("mood.evebell", comment: ""), "eveseeds": NSLocalizedString("mood.eveseeds", comment: ""), "evelitwindow": NSLocalizedString("mood.evelitwindow", comment: ""),
     ]
 
     /// 节日心情 key：只有 LottieEmotes/ 下深浅 JSON，无 PNG 静态图；
@@ -418,6 +423,21 @@ enum BearyText {
         "newyeardiarypage", "instantphotoejects", "balloonpair", "firstnewyearsunrise",
         "openanewdoor", "partyblowerunrolls", "ribbonspool", "threecountdownlights",
         "startflagunfurls", "midnightticket", "newyearcitywindows", "starwishjar"
+    ]
+    // 除夕 v5.2：编号与交付 index.csv 保持稳定；静态帧不改循环标记或原 JSON。
+    static let eveMoodKeys: [String] = [
+        "evecouplet", "evepapercut", "evehomecoming", "everedlantern",
+        "evehiddensteam", "evedumplingblessing", "evegroceries", "evespiritjar",
+        "evereunionseat", "evefish", "evericecake", "evejacket",
+        "evepillowsecret", "evetangerinepeel", "evetearefill", "everedcandle",
+        "evefirecrackers", "evebell", "eveseeds", "evelitwindow"
+    ]
+    static let eveMoodStaticFrames: [String: Int] = [
+        "evecouplet": 87, "evepapercut": 116, "evehomecoming": 119, "everedlantern": 89,
+        "evehiddensteam": 64, "evedumplingblessing": 35, "evegroceries": 63, "evespiritjar": 97,
+        "evereunionseat": 164, "evefish": 96, "evericecake": 58, "evejacket": 127,
+        "evepillowsecret": 42, "evetangerinepeel": 108, "evetearefill": 173, "everedcandle": 154,
+        "evefirecrackers": 15, "evebell": 71, "eveseeds": 39, "evelitwindow": 367
     ]
     static let springMoodKeys: [String] = [
         "lantern", "redenvelope", "dumpling", "firecracker",
@@ -482,13 +502,13 @@ enum BearyText {
         "snowycabin", "santasleigh", "twinchristmasbells", "woolenmittens",
         "mistletoe", "nutcracker", "hotcocoa", "christmaspostbox"
     ]
-    static let festivalMoodKeys: [String] = newyearMoodKeys + springMoodKeys + lanternMoodKeys + easterMoodKeys + childrenMoodKeys + qixiMoodKeys + midautumnMoodKeys + halloweenMoodKeys + dayofthedeadMoodKeys + christmasMoodKeys
+    static let festivalMoodKeys: [String] = newyearMoodKeys + eveMoodKeys + springMoodKeys + lanternMoodKeys + easterMoodKeys + childrenMoodKeys + qixiMoodKeys + midautumnMoodKeys + halloweenMoodKeys + dayofthedeadMoodKeys + christmasMoodKeys
 
     /// 内联心情记号（编辑器熊脸图 ↔ 落库纯文本的中间层）：
     /// 编辑器里心情是图片附件，正文/标题落库与后端都只存纯文本，故附件在
     /// 发出/存草稿时转成记号 `[mood:<key>]`，读回编辑器/卡片/详情时再转回图。
     /// 前 32 只熊脸＋后 8 只物件（2026-11-20 Li 定：编辑器统一表情入口
-    /// 可插全部 40 只，8 只物件重进记号集）＋节日 200 款；
+    /// 可插全部 40 只，8 只物件重进记号集）＋节日 220 款；
     /// 前 32 只即旧编辑器默认组（2026-11-18 选择器已删，不再另抄一份）；
     /// 节日款只进本集与 moodNames（资产检查只认 PNG）。
     /// 未知 key 的记号原样当文字，不凭空变图。用户手打的同形文字也会在读回时变图，
@@ -548,9 +568,9 @@ enum BearyText {
         "gingerbreadbear", "glassbauble", "snowmanhat", "snowflakecrystal",
         "snowycabin", "santasleigh", "twinchristmasbells", "woolenmittens",
         "mistletoe", "nutcracker", "hotcocoa", "christmaspostbox",
-    ]
+    ] + eveMoodKeys
     /// 心情统计用白名单：前 32 只熊脸（旧 entry.mood 的取值域，也是服务端
-    /// MOOD_KEYS 的 32 key）。节日 200 款是装饰贴纸，不进心情统计。
+    /// MOOD_KEYS 的 32 key）。节日 220 款是装饰贴纸，不进心情统计。
     static let baseMoodKeys: Set<String> = Set(bearMoodKeys.prefix(32))
     /// 记号正则单例（10 一般 6）：列表逐行渲染反复编译同一正则
     /// 是固定税；NSRegularExpression 线程安全，全仓共用一份。

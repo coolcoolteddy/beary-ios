@@ -6,7 +6,7 @@ import UIKit
 // 设计：预览 ~/workspace/tmp-checks/annual-report-preview/preview.html（v4 重设计）。
 // 数据：本机当年可见日记（visibleEntries → yearEntries），没数据的页直接跳过、不造数。
 // 表情：中间页 6 只小熊动态表情走 BearyEmoteView（Lottie）；节日行／结尾横条走
-//   节日表情库（10 组×20 款），按真实写日记的节日窗口算出来，没有写过的节日不出现。
+//   节日表情库（11 组×20 款），按真实写日记的节日窗口算出来，没有写过的节日不出现。
 // 创意年份：封面大字与副标题／结尾页脚迷你版均手绘排版——衬线数字大小错落＋
 //   微旋转，0 换成笑脸小太阳（SunView 手绘），不用系统印刷体直接排版。
 
@@ -887,7 +887,7 @@ struct AnnualReportData {
     private static func festivalDefs(year: Int) -> [FestivalDef] {
         // 表情 key：与时间线月历节日角标同款（Li 2026-12-20 定最明显的一个：
         // 元宵兔灯／复活节彩蛋／七夕银河／中秋月饼已换款，格内与节日行同步）；
-        // 10 组节日库里有专属组的用该组代表款；没有专属组的 8 个节日
+        // 11 组节日库里有专属组的用该组代表款；没有专属组的 8 个节日
         // （端午／国庆／情人节／愚人节／母亲节／父亲节／感恩节／重阳）取意思
         // 最贴的现成款，见 PR 说明，Li 可纠。
         var defs: [FestivalDef] = []
@@ -900,8 +900,14 @@ struct AnnualReportData {
             return n...n
         }
         add("newyear", "clockstrikesmidnight", single(dayOrdinal(year: year, month: 1, day: 1)))
-        if let start = lunarDayNumber(year: year, month: 1, day: 1) {
-            add("spring", "lantern", start...(start + 6))
+        let festivalZone = BearyBeijingDay.calendar.timeZone
+        if let first = BearyBeijingDay.lunarNewYearDate(year: year, timeZone: festivalZone) {
+            let parts = BearyBeijingDay.calendar(timeZone: festivalZone).dateComponents([.month, .day], from: first)
+            if let month = parts.month, let day = parts.day,
+               let start = dayOrdinal(year: year, month: month, day: day) {
+                add("eve", "evecouplet", single(start - 1))
+                add("spring", "lantern", start...(start + 6))
+            }
         }
         add("lantern", "rabbitpaperlantern", single(lunarDayNumber(year: year, month: 1, day: 15)))
         add("valentine", "silkthreadsknot", single(dayOrdinal(year: year, month: 2, day: 14)))
@@ -932,11 +938,11 @@ struct AnnualReportData {
         return defs
     }
 
-    /// 节日名 key：10 组节日库里有的 8 个复用 emote_picker.festival.*，
+    /// 节日名 key：11 组节日库里有的 9 个复用 emote_picker.festival.*，
     /// 其余 8 个（情人节／愚人节／端午／母亲节／父亲节／重阳／国庆／感恩节）走 annual_report.festival.*。
     private static func festivalNameKey(for id: String) -> String {
         switch id {
-        case "newyear", "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "christmas":
+        case "newyear", "eve", "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "christmas":
             return "emote_picker.festival.\(id)"
         default:
             return "annual_report.festival.\(id)"
