@@ -80,6 +80,18 @@ enum BearyImagePrep {
         return img.jpegData(compressionQuality: 0.8)
     }
 
+    /// Preserve the existing compressed JPEG and direct-source thumbnail
+    /// bytes. Retained UI pixels are independently decoded from that JPEG,
+    /// never a view/reference into the original image. A UI-only decode
+    /// failure must not reject otherwise successful original preparation.
+    static func preparePickerPreview(_ image: UIImage) -> (full: (data: Data, w: Int, h: Int), thumb: Data, preview: UIImage?)? {
+        autoreleasepool {
+            guard let full = jpegData(image, maxSide: 1600, quality: 0.92),
+                  let thumb = thumbData(image, maxSide: 480) else { return nil }
+            return (full, thumb, BearyPickerPreviewBudget.decodePreparedJPEG(full.data))
+        }
+    }
+
     static func dataURL(_ data: Data) -> String {
         return dataURL(data, mimeType: "image/jpeg")
     }

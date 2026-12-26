@@ -14,7 +14,10 @@ extension BearyComposerViewController {
 
     func presentCropEditor(for item: ComposerImageItem, source: UIImage) {
         // 磁盘读图是异步的：回到主线程时若已有弹窗在上（草稿箱等），不再叠页。
-        if presentedViewController != nil { return }
+        guard presentedViewController == nil, let scope = currentPickerPreviewScope(),
+              imageItems.contains(where: { $0 === item }) else { return }
+        item.cropRevision &+= 1
+        let revision = item.cropRevision
         // Mantis 裁剪（3.1.1）：自由比例、可拖动，比例钮由库自带（原图／1:1／
         // 3:2／4:3／16:9 等）；确认先退场再回调；回调体（applyCroppedImage）未动。
         // 新写与编辑日记同走本入口（isEditMode 只区分标题与发布文案），一次改完。
@@ -32,10 +35,10 @@ extension BearyComposerViewController {
             ? cropSource.size.width / cropSource.size.height : 0
         let handler = BearyMantisCropHandler(onCrop: { _ in },
             onCropDetailed: { [weak self, weak item] cropped, cropInfo, transformation in
-            guard let self = self, let item = item else { return }
+            guard let self = self, let item = item, self.acceptsCrop(item, scope: scope, revision: revision) else { return }
             let isLive = item.liveVideoData != nil || item.liveVideoKey != nil || item.liveVideoFile != nil
             guard isLive else {
-                self.applyCroppedImage(cropped, to: item)
+                self.applyCroppedImage(cropped, to: item, scope: scope, revision: revision)
                 return
             }
             // 实况同裁（2026-12-19 Li 定）：本地有配对视频字节且裁剪
@@ -45,7 +48,7 @@ extension BearyComposerViewController {
             // 既有口径：先弹确认，确认才变静态落裁、取消不动。
             guard let normalizedRect = Self.normalizedCropRect(
                     cropInfo: cropInfo, transformation: transformation) else {
-                self.presentLiveCropStaticConfirm(cropped: cropped, item: item)
+                self.presentLiveCropStaticConfirm(cropped: cropped, item: item, scope: scope, revision: revision)
                 return
             }
             let liveData = item.liveVideoData
@@ -68,13 +71,13 @@ extension BearyComposerViewController {
                 }
                 DispatchQueue.main.async {
                     guard let self = self, let item = item,
-                          self.imageItems.contains(where: { $0 === item }) else { return }
+                          self.acceptsCrop(item, scope: scope, revision: revision) else { return }
                     self.markUploadIdle(item)
                     if let croppedVideoData = croppedVideoData {
                         self.applyCroppedImage(
-                            cropped, to: item, croppedLiveVideoData: croppedVideoData)
+                            cropped, to: item, scope: scope, revision: revision, croppedLiveVideoData: croppedVideoData)
                     } else {
-                        self.presentLiveCropStaticConfirm(cropped: cropped, item: item)
+                        self.presentLiveCropStaticConfirm(cropped: cropped, item: item, scope: scope, revision: revision)
                     }
                 }
             }
@@ -88,14 +91,15 @@ extension BearyComposerViewController {
 
     /// 实况裁剪回落确认（既有口径）：裁后只剩静态帧、动效移除，
     /// 用户确认才落裁剪，取消则原图原样不动。
-    func presentLiveCropStaticConfirm(cropped: UIImage, item: ComposerImageItem) {
+    func presentLiveCropStaticConfirm(cropped: UIImage, item: ComposerImageItem, scope: BearyPickerPreviewScope, revision: UInt64) {
+        guard acceptsCrop(item, scope: scope, revision: revision) else { return }
         BearyConfirmSheet.show(from: self,
             title: NSLocalizedString("composer.crop.livephoto_title", comment: ""),
             message: NSLocalizedString("composer.crop.livephoto_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("composer.crop.continue", comment: ""), style: .default) { [weak self, weak item] in
-                    guard let self = self, let item = item else { return }
-                    self.applyCroppedImage(cropped, to: item)
+                    guard let self = self, let item = item, self.acceptsCrop(item, scope: scope, revision: revision) else { return }
+                    self.applyCroppedImage(cropped, to: item, scope: scope, revision: revision)
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ])
@@ -142,8 +146,15 @@ extension BearyComposerViewController {
     /// croppedLiveVideoData 非空即实况同裁产物：静图与视频一起
     /// 替换、liveVideoKey 清掉待重传（旧 key 指向未裁视频），
     /// 新 mov 与新静图同 stem 落盘；为空走既有纯静态口径。
+    private func acceptsCrop(_ item: ComposerImageItem, scope: BearyPickerPreviewScope, revision: UInt64) -> Bool {
+        scope == currentPickerPreviewScope(allowBusyCompletion: true)
+            && item.cropRevision == revision && imageItems.contains(where: { $0 === item })
+    }
+
     func applyCroppedImage(_ cropped: UIImage, to item: ComposerImageItem,
-                           croppedLiveVideoData: Data? = nil) {
+                           scope: BearyPickerPreviewScope, revision: UInt64, croppedLiveVideoData: Data? = nil) {
+        guard acceptsCrop(item, scope: scope, revision: revision) else { return }
+        let clearTicket = scope.localMutationTicket
         var stillThere = false
         for existing in imageItems {
             if existing === item {
@@ -171,33 +182,34 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            let saved = BearyDraftImageStore.save(fullData: fullData, thumbData: thumb, forAccount: pickAccountId)
-            // .orig 与静图同字节同账号桶；写失败则整次裁剪按失败
-            // 处理（下方 savedOriginal 为 nil 时不替换旧图）。
-            let savedOriginal = cropWantsOriginal
-                ? saved.flatMap { BearyDraftImageStore.saveOriginal(data: fullData, forStill: $0, accountId: pickAccountId) }
-                : nil
-            if cropWantsOriginal, savedOriginal == nil, let saved = saved {
-                BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-            }
-            // 同裁视频与新静图同 stem 落盘（捕获账号版）；写失败
-            // 整次裁剪按失败处理，不留静图已裁、视频还是旧帧的
-            // 对不上实况（下方 savedVideoFile 为 nil 时不替换）。
-            let savedVideoFile = croppedLiveVideoData.flatMap { videoData in
-                saved.flatMap {
-                    BearyDraftImageStore.saveVideo(
-                        data: videoData, forStill: $0, accountId: pickAccountId)
+            guard let result = BearyLocalClearDurableState.withLocalMutation(clearTicket, {
+                let saved = BearyDraftImageStore.save(fullData: fullData, thumbData: thumb, forAccount: pickAccountId)
+                // .orig 与静图同字节同账号桶；写失败则整次裁剪按失败
+                // 处理（下方 savedOriginal 为 nil 时不替换旧图）。
+                let savedOriginal = cropWantsOriginal
+                    ? saved.flatMap { BearyDraftImageStore.saveOriginal(data: fullData, forStill: $0, accountId: pickAccountId) }
+                    : nil
+                if cropWantsOriginal, savedOriginal == nil, let saved = saved {
+                    BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
                 }
-            }
-            if croppedLiveVideoData != nil, savedVideoFile == nil, let saved = saved {
-                BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-            }
-            DispatchQueue.main.async {
-                guard let self = self, let item = item else {
-                    // 项已不在：本次落盘的临时文件清掉，不留孤文件。
-                    if let saved = saved {
-                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                // 同裁视频与新静图同 stem 落盘（捕获账号版）；写失败
+                // 整次裁剪按失败处理，不留静图已裁、视频还是旧帧的
+                // 对不上实况（下方 savedVideoFile 为 nil 时不替换）。
+                let savedVideoFile = croppedLiveVideoData.flatMap { videoData in
+                    saved.flatMap {
+                        BearyDraftImageStore.saveVideo(
+                            data: videoData, forStill: $0, accountId: pickAccountId)
                     }
+                }
+                if croppedLiveVideoData != nil, savedVideoFile == nil, let saved = saved {
+                    BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                }
+                return (saved, savedOriginal, savedVideoFile)
+            }) else { return }
+            let (saved, savedOriginal, savedVideoFile) = result
+            DispatchQueue.main.async {
+                guard let self = self, let item = item, self.acceptsCrop(item, scope: scope, revision: revision) else {
+                    if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: scope) }
                     return
                 }
                 var stillThere = false
@@ -248,7 +260,7 @@ extension BearyComposerViewController {
                     if let oldName = oldName, oldName != saved {
                         // P2-11：旧图走后台队列删（新图已替换进 imageItems，
                         // 随后 saveDraftNow 按替换后状态落盘）。
-                        BearyDraftImageStore.deletePairsIfUnreferencedAsync([oldName], excludingDraftId: self.currentDraftId, forAccount: self.composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+                        BearyDraftImageStore.deletePairsIfUnreferencedAsync([oldName], excludingDraftId: self.currentDraftId, forAccount: self.composerOriginAccountId ?? BearyDraftStore.currentAccountId, clearTicket: clearTicket)
                     }
                 } else {
                     // P1-19：落盘失败时旧文件、旧 key、旧预览一律不动，只 toast，
@@ -324,6 +336,7 @@ extension BearyComposerViewController {
     }
 
     func presentCamera() {
+        guard let scope = currentPickerPreviewScope() else { return }
         // 拍前存草稿＋记光标键盘态：系统相机全屏盖住编辑器，取消或
         // 拍完回来恢复落点；草稿先落盘，拍照期间杀 App 不丢已写内容。
         saveDraftNow()
@@ -333,6 +346,8 @@ extension BearyComposerViewController {
         picker.sourceType = .camera
         picker.mediaTypes = ["public.image"]
         picker.delegate = self
+        cameraPreviewScope = scope
+        cameraPickerIdentity = ObjectIdentifier(picker)
         present(picker, animated: BearyMotion.animated(true))
     }
 
@@ -347,19 +362,28 @@ extension BearyComposerViewController {
         cameraSavedWasFirstResponder = false
     }
 
+    private func consumeCameraScope(_ picker: UIImagePickerController) -> BearyPickerPreviewScope? {
+        guard cameraPickerIdentity == ObjectIdentifier(picker) else { return nil }
+        defer { cameraPickerIdentity = nil; cameraPreviewScope = nil }
+        return cameraPreviewScope
+    }
+
     func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        let scope = consumeCameraScope(picker)
         picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            self?.restoreCameraFocus()
+            guard let self, let scope, scope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
+            self.restoreCameraFocus()
         }
     }
 
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         let image = info[.originalImage] as? UIImage
+        let scope = consumeCameraScope(picker)
         picker.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            guard let self = self else { return }
+            guard let self, let scope, scope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
             self.restoreCameraFocus()
-            guard let image = image else { return }
-            self.ingestCameraPhoto(image)
+            guard let image else { return }
+            self.ingestCameraPhoto(image, scope: scope)
         }
     }
 
@@ -367,7 +391,9 @@ extension BearyComposerViewController {
     /// 收尾定画质、压缩落盘＋原图落 .orig。原图字节由 UIImage 重编
     /// JPEG（不带 EXIF）再过 strippedGPSData 双保险剥定位；压缩图
     /// 同样重编无 EXIF。不写系统相册（全程不调 PHPhotoLibrary 保存）。
-    func ingestCameraPhoto(_ image: UIImage) {
+    func ingestCameraPhoto(_ image: UIImage, scope: BearyPickerPreviewScope) {
+        guard scope == currentPickerPreviewScope(allowBusyCompletion: true) else { return }
+        let clearTicket = scope.localMutationTicket
         if imageItems.count >= BearyComposerViewController.maxImages {
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
@@ -383,7 +409,7 @@ extension BearyComposerViewController {
             guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
                   let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
                 DispatchQueue.main.async {
-                    guard let self = self, let item = item else { return }
+                    guard let self = self, scope == self.currentPickerPreviewScope(allowBusyCompletion: true), let item = item else { return }
                     self.markFailed(item)
                     self.saveDraftNow()
                     self.updatePublishState()
@@ -391,17 +417,14 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            let saved = BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+            let saved = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+            } ?? nil
             // 原图：全尺寸重编 JPEG 后剥 GPS；编不出按取不到原图计，
             // 与相册路同口径（原图档暂存失败、省空间档按压缩走）。
             let originalData = image.jpegData(compressionQuality: 0.95).flatMap { BearyImagePrep.strippedGPSData($0) }
             DispatchQueue.main.async {
-                guard let self = self, let item = item else {
-                    if let saved = saved {
-                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
-                    }
-                    return
-                }
+                guard let self = self, scope == self.currentPickerPreviewScope(allowBusyCompletion: true), let item = item else { return }
                 guard self.imageItems.contains(where: { $0 === item }) else {
                     if let saved = saved {
                         BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
@@ -417,7 +440,7 @@ extension BearyComposerViewController {
                 // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
                 // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
                 let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
-                    guard let self = self, let item = item else { return }
+                    guard let self = self, scope == self.currentPickerPreviewScope(allowBusyCompletion: true), let item = item else { return }
                     self.markUploadIdle(item)
                     if markAsFailed { self.markFailed(item) }
                     self.saveDraftNow()
@@ -449,13 +472,90 @@ extension BearyComposerViewController {
         }
     }
 
+    func currentPickerPreviewScope(allowBusyCompletion: Bool = false) -> BearyPickerPreviewScope? {
+        let session = SessionManager.shared
+        let document = currentImageReorderScope()
+        // An already bound local document need not wait on cloud identity.
+        // Fresh requests capture the current epoch, not the view's opening epoch.
+        guard (allowBusyCompletion || (!isClosing && !isPublishing && !isDraftExitSaving)), !editOriginFrozen,
+              editDocumentClearIsCurrent, let ticket = editDocumentClearTicket,
+              let owner = BearyPickerPreviewScope.localOwner(document: document,
+                  localAccountId: SessionManager.localAccountId,
+                  clearRunning: BearySettingsViewController.isLocalDataClearRunning) else { return nil }
+        return BearyPickerPreviewScope(document: document, sessionGeneration: session.currentSessionGeneration,
+            verifiedOwner: owner, localMutationTicket: ticket)
+    }
+
+    /// Recover UI pixels from the same committed local pair. A failed
+    /// preview decode is not proof of an original-media failure.
+    @discardableResult
+    func recoverPickerLocalPreview(_ item: ComposerImageItem, completion: ((UIImage?) -> Void)? = nil) -> Bool {
+        guard let name = item.localFile, item.imageView.image == nil, item.localPreviewRequest == nil,
+              imageItems.contains(where: { $0 === item }), let scope = currentPickerPreviewScope(),
+              item.pickerPreviewOriginScope.map({ $0 == scope }) ?? true else { return false }
+        let request = UUID()
+        item.localPreviewRequest = request
+        imagePrepQueue.async { [weak self, weak item] in
+            let image = BearyDraftImageStore.boundedPreparedPreview(fullName: name)
+            DispatchQueue.main.async {
+                guard let self, let item, item.localPreviewRequest == request else { return }
+                item.localPreviewRequest = nil
+                guard item.pickerPreviewOriginScope.map({ $0 == scope }) ?? true,
+                      scope.permits(current: self.currentPickerPreviewScope(),
+                    itemStillPresent: self.imageItems.contains(where: { $0 === item }),
+                    untouched: item.localFile == name && item.imageView.image == nil) else { return }
+                if let image { item.imageView.image = image }
+                completion?(image)
+            }
+        }
+        return true
+    }
+
+    /// Local-first media admission is independent of a UI bitmap.
+    private func settlePickerLocalImage(_ item: ComposerImageItem) -> Bool {
+        guard !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn,
+                    deviceOnly: composerDeviceOnly), item.localFile != nil else { return false }
+        markUploadIdle(item)
+        if item.imageView.image == nil { recoverPickerLocalPreview(item) }
+        return true
+    }
+
+    /// Only the independently decoded preview may enter the current editor
+    /// view. The exact selection-time document/session must still own it.
+    private func installPickerPreview(_ preview: UIImage?, item: ComposerImageItem?, scope: BearyPickerPreviewScope?) {
+        guard let preview, let item, let scope,
+              scope.permits(current: currentPickerPreviewScope(),
+                  itemStillPresent: imageItems.contains(where: { $0 === item }),
+                  untouched: item.localFile == nil && item.imageView.image == nil) else { return }
+        item.imageView.image = preview
+    }
+
+    /// Album writes use the original presentation's ticket, never one captured
+    /// in the provider callback. The existing draft clear drains this lock.
+    private static func admittedPickerMediaWrite<T>(_ scope: BearyPickerPreviewScope,
+                                                     _ mutation: () -> T?) -> T? {
+        BearyLocalClearDurableState.withLocalMutation(scope.localMutationTicket) { mutation() } ?? nil
+    }
+
+    private static func discardPickerPair(_ name: String, accountId: Int?, scope: BearyPickerPreviewScope) {
+        _ = BearyLocalClearDurableState.withLocalMutation(scope.localMutationTicket) {
+            BearyDraftImageStore.deletePair(fullName: name, accountId: accountId)
+        }
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: BearyMotion.animated(true))
         guard !results.isEmpty else {
             cancelVideoPicker(picker)
             return
         }
-        guard let presentation = consumeVideoPicker(picker) else { return }
+        // The mixed album picker is bound before presentation. Do not turn
+        // a pre-clear selection into a new post-clear source when it returns.
+        guard let presentation = consumeVideoPicker(picker),
+              let pickerPreviewScope = presentation.localPreviewScope,
+              pickerPreviewScope == currentPickerPreviewScope() else { return }
+        let pickAccountId = BearyDraftStore.currentAccountId
+        let pickDraftId = currentDraftId
         if presentation.replacementItem != nil {
             if let result = results.first {
                 handleVideoPickerResult(result, presentation: presentation)
@@ -501,6 +601,7 @@ extension BearyComposerViewController {
             // 为静态图（降级需用户确认，本处不擅自加降级 UI，失败即不发实况）。
             if provider.canLoadObject(ofClass: PHLivePhoto.self) {
                 let item = createImageItem(localImage: nil, key: nil, uploading: true, localFile: nil, failed: false)
+                item.pickerPreviewOriginScope = pickerPreviewScope
                 insertImageItem(item)
                 // 上传画质：本项进待定批（压缩落盘＋原图取文件都 settled 才收尾定方式）。
                 pendingChoiceAwaiting.append(item)
@@ -508,7 +609,8 @@ extension BearyComposerViewController {
                 provider.loadObject(ofClass: PHLivePhoto.self) { [weak self, weak item] object, _ in
                     guard let livePhoto = object as? PHLivePhoto else {
                         DispatchQueue.main.async {
-                            guard let self = self, let item = item else { return }
+                            guard let self = self, let item = item,
+                                  pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                             self.removeImageItem(item)
                             self.showToast(message: NSLocalizedString("composer.livephoto.unread_video_not_added", comment: ""))
                         }
@@ -517,7 +619,8 @@ extension BearyComposerViewController {
                     let resources = PHAssetResource.assetResources(for: livePhoto)
                     guard let videoResource = resources.first(where: { $0.type == .pairedVideo }) else {
                         DispatchQueue.main.async {
-                            guard let self = self, let item = item else { return }
+                            guard let self = self, let item = item,
+                                  pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                             self.removeImageItem(item)
                             self.showToast(message: NSLocalizedString("composer.livephoto.unread_video_not_added", comment: ""))
                         }
@@ -549,7 +652,8 @@ extension BearyComposerViewController {
                         let videoData: Data? = rawVideoData.flatMap { BearyLivePhoto.videoDataByStrippingLocation($0) }
                         let videoStripFailed = rawVideoData != nil && videoData == nil
                         DispatchQueue.main.async {
-                            guard let self = self, let item = item else { return }
+                            guard let self = self, let item = item,
+                                  pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                             var stillThere = false
                             for existing in self.imageItems {
                                 if existing === item {
@@ -584,7 +688,8 @@ extension BearyComposerViewController {
                             // 唯一差别是上传时附带 liveVideoData（见 uploadPrepared）。
                             provider.loadObject(ofClass: UIImage.self) { [weak self, weak item] stillObject, _ in
                                 DispatchQueue.main.async {
-                                    guard let self = self, let item = item else { return }
+                                    guard let self = self, let item = item,
+                                          pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                                     var stillThere = false
                                     for existing in self.imageItems {
                                         if existing === item {
@@ -598,10 +703,7 @@ extension BearyComposerViewController {
                                         self.removeImageItem(item)
                                         return
                                     }
-                                    item.imageView.image = image
                                     // A6：选图时固定账号与草稿 ID——后台落盘与回填一律用这份身份。
-                                    let pickAccountId = BearyDraftStore.currentAccountId
-                                    let pickDraftId = self.currentDraftId
                                     // 原图确认：与静态路同款——先落盘再取原图，不上传，等用户
                                     // 在确认弹窗里选了原图/压缩再传（见本块末尾）。
                                     // 令牌不在此处发：上传在用户选定方式后才发起（见 startUpload /
@@ -611,10 +713,10 @@ extension BearyComposerViewController {
                                     // 无 .photo 资源时按取不到计。
                                     let photoResource = resources.first(where: { $0.type == .photo }) ?? resources.first(where: { $0.type == .fullSizePhoto })
                                     self.imagePrepQueue.async { [weak self, weak item] in
-                                        guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
-                                              let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                                        guard let prepared = BearyImagePrep.preparePickerPreview(image) else {
                                             DispatchQueue.main.async {
-                                                guard let self = self, let item = item else { return }
+                                                guard let self = self, let item = item,
+                                                      pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                                                 self.markFailed(item)
                                                 self.saveDraftNow()
                                                 self.updatePublishState()
@@ -622,15 +724,23 @@ extension BearyComposerViewController {
                                             }
                                             return
                                         }
-                                        let saved = BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+                                        let saved = Self.admittedPickerMediaWrite(pickerPreviewScope) {
+                                            BearyDraftImageStore.save(fullData: prepared.full.data, thumbData: prepared.thumb, forAccount: pickAccountId)
+                                        }
+                                        let preview = prepared.preview
+                                        DispatchQueue.main.async { [weak self, weak item] in
+                                            self?.installPickerPreview(preview, item: item, scope: pickerPreviewScope)
+                                        }
                                         // B1：实况视频随静图落盘（与静图同 stem 的 <uuid>.mov，
                                         // 在 imagePrepQueue 上写盘，不占主线程；只写一次，
                                         // 之后 saveDraftNow 即带上 liveVideoFile，杀 App
                                         // 后仍可从草稿读回续传。写盘失败时 liveVideoFile
                                         // 留空，本轮仍凭内存 liveVideoData 上传。
                                         let videoFile: String?
-                                        if let saved = saved, let videoData = item?.liveVideoData {
-                                            videoFile = BearyDraftImageStore.saveVideo(data: videoData, forStill: saved)
+                                        if let saved = saved {
+                                            videoFile = Self.admittedPickerMediaWrite(pickerPreviewScope) {
+                                                BearyDraftImageStore.saveVideo(data: videoData, forStill: saved, accountId: pickAccountId)
+                                            }
                                         } else {
                                             videoFile = nil
                                         }
@@ -641,8 +751,12 @@ extension BearyComposerViewController {
                                             DispatchQueue.main.async {
                                                 guard let self = self, let item = item else {
                                                     if let saved = saved {
-                                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                                     }
+                                                    return
+                                                }
+                                                guard pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else {
+                                                    if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope) }
                                                     return
                                                 }
                                                 var stillThere = false
@@ -653,12 +767,13 @@ extension BearyComposerViewController {
                                                 }
                                                 if !stillThere {
                                                     if let saved = saved {
-                                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                                     }
                                                     self.notePickPrepFinished(item)
                                                     return
                                                 }
                                                 if item.localFile != nil {
+                                                    if let saved, saved != item.localFile { Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope) }
                                                     // 准备期间用户已裁剪（裁剪已回填新文件并定为压缩）：
                                                     // 本批的旧编码结果不再回填，只记完成，不覆盖裁剪结果。
                                                     self.notePickPrepFinished(item)
@@ -673,7 +788,8 @@ extension BearyComposerViewController {
                                                 // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
                                                 // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
                                                 let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
-                                                    guard let self = self, let item = item else { return }
+                                                    guard let self = self, let item = item,
+                                                          pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                                                     if let videoFile = videoFile {
                                                         item.liveVideoFile = videoFile
                                                     }
@@ -692,7 +808,7 @@ extension BearyComposerViewController {
                                                     // A6：回填只认选图时固定的身份——切号/切篇后不把引用写进别的草稿，
                                                     // 本次临时文件直接清理。
                                                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
-                                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                                         // 身份已变：原图无处落盘，暂存失败态待重选，
                                                         // 不拿预览图压缩顶替（原画质定版）。
                                                         item.uploadMode = BearyUploadQuality.modeForNewImage
@@ -707,7 +823,7 @@ extension BearyComposerViewController {
                                                     // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                                     if let fetchedData = fetchedData {
-                                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: { finishPrep(false) })
+                                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, pickerScope: pickerPreviewScope, accountId: pickAccountId, completion: { finishPrep(false) })
                                                     } else if fetchedOversize {
                                                         item.originalOversize = true
                                                         item.uploadMode = BearyUploadQuality.modeForNewImage
@@ -741,13 +857,15 @@ extension BearyComposerViewController {
             // 异步加载各图快慢不一，旧写法按完成顺序建项会打乱用户选图顺序。
             // 占位项计入 9 张上限，发布在上传完成前保持禁用，与原有联动一致。
             let item = createImageItem(localImage: nil, key: nil, uploading: true, localFile: nil, failed: false)
+            item.pickerPreviewOriginScope = pickerPreviewScope
             insertImageItem(item)
             // 上传画质：本项进待定批（压缩落盘＋原图取文件都 settled 才收尾定方式）。
             pendingChoiceAwaiting.append(item)
             pendingChoiceBatchItems.append(item)
             provider.loadObject(ofClass: UIImage.self) { [weak self, weak item] object, _ in
                 DispatchQueue.main.async {
-                    guard let self = self, let item = item else { return }
+                    guard let self = self, let item = item,
+                          pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                     var stillThere = false
                     for existing in self.imageItems {
                         if existing === item {
@@ -762,10 +880,7 @@ extension BearyComposerViewController {
                         self.removeImageItem(item)
                         return
                     }
-                    item.imageView.image = image
                     // A6：选图时固定账号与草稿 ID——后台落盘与回填一律用这份身份。
-                    let pickAccountId = BearyDraftStore.currentAccountId
-                    let pickDraftId = self.currentDraftId
                     // 原图确认：先落盘再取原图，选完图立刻有本地文件、杀 App 也不丢图，
                     // 但不上传——等用户在确认弹窗里选了原图/压缩再传（见本块末尾）。
                     // 编码 + 落盘 + 取原图序列化全走后台队列，只编一次（旧写法落盘编一次、
@@ -774,10 +889,10 @@ extension BearyComposerViewController {
                     // startOriginalUpload 的 issueUploadToken），编码期间删图由
                     // stillThere 门 + notePickPrepFinished 兜底。
                     self.imagePrepQueue.async { [weak self, weak item] in
-                        guard let full = BearyImagePrep.jpegData(image, maxSide: 1600, quality: 0.92),
-                              let thumb = BearyImagePrep.thumbData(image, maxSide: 480) else {
+                        guard let prepared = BearyImagePrep.preparePickerPreview(image) else {
                             DispatchQueue.main.async {
-                                guard let self = self, let item = item else { return }
+                                guard let self = self, let item = item,
+                                      pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                                 self.markFailed(item)
                                 self.saveDraftNow()
                                 self.updatePublishState()
@@ -785,7 +900,13 @@ extension BearyComposerViewController {
                             }
                             return
                         }
-                        let saved = BearyDraftImageStore.save(fullData: full.data, thumbData: thumb, forAccount: pickAccountId)
+                        let saved = Self.admittedPickerMediaWrite(pickerPreviewScope) {
+                            BearyDraftImageStore.save(fullData: prepared.full.data, thumbData: prepared.thumb, forAccount: pickAccountId)
+                        }
+                        let preview = prepared.preview
+                        DispatchQueue.main.async { [weak self, weak item] in
+                            self?.installPickerPreview(preview, item: item, scope: pickerPreviewScope)
+                        }
                         // 原图取文件（异步回调，仍在后台）：需 still 名派生 .orig 名，
                         // 故在压缩落盘之后；取不到/超限/格式不对都按已定口径落点，
                         // 见 fetchOriginalFile 的 completion 语义。
@@ -793,8 +914,12 @@ extension BearyComposerViewController {
                             DispatchQueue.main.async {
                                 guard let self = self, let item = item else {
                                     if let saved = saved {
-                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                     }
+                                    return
+                                }
+                                guard pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else {
+                                    if let saved { Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope) }
                                     return
                                 }
                                 var stillThere = false
@@ -805,12 +930,13 @@ extension BearyComposerViewController {
                                 }
                                 if !stillThere {
                                     if let saved = saved {
-                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                     }
                                     self.notePickPrepFinished(item)
                                     return
                                 }
                                 if item.localFile != nil {
+                                    if let saved, saved != item.localFile { Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope) }
                                     // 准备期间用户已裁剪（裁剪已回填新文件并定为压缩）：
                                     // 本批的旧编码结果不再回填，只记完成，不覆盖裁剪结果。
                                     self.notePickPrepFinished(item)
@@ -825,7 +951,8 @@ extension BearyComposerViewController {
                                 // （notePickPrepFinished）前置位，批收尾才不会把失败项起传；
                                 // 置位在 markUploadIdle 之后，失败 UI 不被 idle 隐藏。
                                 let finishPrep = { [weak self, weak item] (markAsFailed: Bool) in
-                                    guard let self = self, let item = item else { return }
+                                    guard let self = self, let item = item,
+                                          pickerPreviewScope == self.currentPickerPreviewScope(allowBusyCompletion: true) else { return }
                                     // 准备完成即停占位转圈：建项时的 uploading=true 只是
                                     // “正在准备图片”占位、不是在途上传；已定为压缩的项
                                     // 也须清掉，否则批收尾的 !item.uploading 门禁拦住它、
@@ -841,7 +968,7 @@ extension BearyComposerViewController {
                                     // A6：回填只认选图时固定的身份——切号/切篇后不把引用写进别的草稿，
                                     // 本次临时文件直接清理。
                                     if BearyDraftStore.currentAccountId != pickAccountId || (pickDraftId != nil && self.currentDraftId != pickDraftId) {
-                                        BearyDraftImageStore.deletePair(fullName: saved, accountId: pickAccountId)
+                                        Self.discardPickerPair(saved, accountId: pickAccountId, scope: pickerPreviewScope)
                                         // 身份已变：原图无处落盘，暂存失败态待重选，
                                         // 不拿预览图压缩顶替（原画质定版）。
                                         item.uploadMode = BearyUploadQuality.modeForNewImage
@@ -856,7 +983,7 @@ extension BearyComposerViewController {
                                     // 原图落点（见 applyOriginalData）：不限大小存 .orig、保持方式未定；
                                     // 超限打标回落；格式不限（截图等任何格式都可原图）。
                                     if let fetchedData = fetchedData {
-                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, completion: { finishPrep(false) })
+                                        self.applyOriginalData(fetchedData, for: item, stillName: saved, pickerScope: pickerPreviewScope, accountId: pickAccountId, completion: { finishPrep(false) })
                                     } else if fetchedOversize {
                                         item.originalOversize = true
                                         item.uploadMode = BearyUploadQuality.modeForNewImage
@@ -889,7 +1016,10 @@ extension BearyComposerViewController {
         // 态只是旧预上传失败，清掉不拦保存；字节真坏时保存
         // 组装读盘失败会停单保留检查点，不静默丢图。
         if !BearyGuestPublishPolicy.shouldPreuploadMedia(isLoggedIn: SessionManager.shared.isLoggedIn, deviceOnly: composerDeviceOnly) {
-            if item.localFile != nil { item.failed = false }
+            if item.localFile != nil {
+                item.failed = false
+                if item.imageView.image == nil { recoverPickerLocalPreview(item) }
+            }
             markUploadIdle(item)
             saveDraftNow()
             updatePublishState()
@@ -1193,11 +1323,9 @@ extension BearyComposerViewController {
         for item in liveBatch where item.originalOversize {
             oversizeCount += 1
         }
-        for item in batch {
-            if item.key == nil, !item.uploading, !item.failed, item.uploadMode != nil,
-               let image = item.imageView.image {
-                startUpload(for: item, image: image)
-            }
+        for item in liveBatch where item.key == nil && !item.uploading && !item.failed && item.uploadMode != nil {
+            if settlePickerLocalImage(item) { continue }
+            if let image = item.imageView.image { startUpload(for: item, image: image) }
         }
         let undecided = liveBatch.filter { $0.key == nil && !$0.failed && $0.uploadMode == nil }
         if !undecided.isEmpty {
@@ -1214,6 +1342,7 @@ extension BearyComposerViewController {
         for item in items {
             guard item.key == nil, !item.failed, item.uploadMode == nil else { continue }
             item.uploadMode = mode
+            if settlePickerLocalImage(item) { continue }
             if let image = item.imageView.image {
                 startUpload(for: item, image: image)
             } else {
@@ -1383,10 +1512,33 @@ extension BearyComposerViewController {
     /// orig 落盘失败 → 原图档暂存失败态，省空间档按压缩计。
     /// .orig 写盘走 imagePrepQueue，落点回主线程
     /// 写回 item；调用方在 completion（主线程）里继续收尾。
-    func applyOriginalData(_ data: Data, for item: ComposerImageItem, stillName: String, completion: @escaping () -> Void) {
+    func applyOriginalData(_ data: Data, for item: ComposerImageItem, stillName: String,
+                           pickerScope: BearyPickerPreviewScope? = nil, accountId: Int? = nil,
+                           completion: @escaping () -> Void) {
+        let clearTicket = editDocumentClearTicket
+        let pinnedAccountId = accountId ?? composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        guard editDocumentClearIsCurrent else { return }
         imagePrepQueue.async { [weak self] in
-            let savedOriginal = BearyDraftImageStore.saveOriginal(data: data, forStill: stillName)
+            let savedOriginal: String?
+            if let pickerScope {
+                savedOriginal = Self.admittedPickerMediaWrite(pickerScope) {
+                    BearyDraftImageStore.saveOriginal(data: data, forStill: stillName, accountId: accountId)
+                }
+            } else {
+                savedOriginal = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+                    BearyDraftImageStore.saveOriginal(data: data, forStill: stillName, accountId: pinnedAccountId)
+                } ?? nil
+            }
             DispatchQueue.main.async { [weak self] in
+                guard let self, self.editDocumentClearIsCurrent else { return }
+                if let pickerScope {
+                    guard pickerScope == self.currentPickerPreviewScope(allowBusyCompletion: true),
+                          self.imageItems.contains(where: { $0 === item }),
+                          item.localFile == stillName else {
+                        Self.discardPickerPair(stillName, accountId: accountId, scope: pickerScope)
+                        return
+                    }
+                }
                 if let originalFile = savedOriginal {
                     item.originalFile = originalFile
                     item.originalBytes = data.count
@@ -1396,8 +1548,8 @@ extension BearyComposerViewController {
                 }
                 completion()
                 if savedOriginal == nil, BearyUploadQuality.current == .original {
-                    self?.markFailed(item)
-                    self?.saveDraftNow()
+                    self.markFailed(item)
+                    self.saveDraftNow()
                 }
             }
         }

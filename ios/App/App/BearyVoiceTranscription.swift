@@ -721,6 +721,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private var audioURL: URL?
     private var durationSeconds: Double = 0
     private var accountId: Int?
+    private var editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket?
     private var record = BearyTranscriptRecord()
     private var expanded = false
     private var saveWorkItem: DispatchWorkItem?
@@ -835,7 +836,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     /// 配一段录音：key 为 voiceId（草稿）或 entryId（详情）；
     /// presenter 用于首次同意框。杀进程时转录中的记录在此自动续跑
     /// （同幂等键、只补未成功段，不重复扣）。
-    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?) {
+    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?,
+                   editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil) {
+        self.editorClearTicket = editorClearTicket
         let previousKey = self.key
         busyPollWorkItem?.cancel()
         self.key = key
@@ -955,7 +958,13 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
 
     private func persist() {
         guard let key = key else { return }
-        BearyTranscriptStore.save(record, forKey: key, accountId: accountId)
+        if let editorClearTicket {
+            guard BearyLocalClearDurableState.withLocalMutation(editorClearTicket, {
+                BearyTranscriptStore.save(record, forKey: key, accountId: accountId)
+            }) == true else { return }
+        } else {
+            BearyTranscriptStore.save(record, forKey: key, accountId: accountId)
+        }
         onRecordChanged?(record)
     }
 
@@ -1038,7 +1047,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             message: NSLocalizedString("transcript.consent_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] in
-                    guard let self = self else { return }
+                    guard let self = self, self.key != nil,
+                          self.editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) }) ?? true else { return }
                     BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
                     self.startCloudRefine()
                 },
@@ -1046,6 +1056,7 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     private func startTranscription(mode: BearyTranscriptService.Mode = .onDevice) {
+        if let editorClearTicket, !BearyLocalClearDurableState.acceptsLocalMutation(editorClearTicket) { return }
         // 云端统一门：自动续跑（configure／pollBusy）也走这里，撤销同意后
         // 不再上传录音段；用户再点精修会重新弹同意框。
         if mode == .cloud, !BearyTranscriptConsent.hasConsented(accountId: accountId) {
@@ -1076,7 +1087,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             mode: mode,
             initialRecord: record,
             onRecordChanged: { [weak self] updated in
-                guard let self = self, self.key == key else { return }
+                guard let self = self, self.key == key,
+                      self.editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) }) ?? true else { return }
                 // 用户已编辑的文本不被分段回包盖掉：done 后以编辑版为准，
                 // 分段回包只在未 done 时更新记录。
                 if self.record.state == .done, updated.state != .done { return }
@@ -1085,7 +1097,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                 self.refresh()
             },
             completion: { [weak self] result in
-                guard let self = self, self.key == key else { return }
+                guard let self = self, self.key == key,
+                      self.editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) }) ?? true else { return }
                 // 失败必须有可见反馈：快速失败（导出/早退）spinner
                 // 一闪就回失败态，不弹一句用户只会觉得点了没用。
                 // 配额/超限行内文案已说清，不再叠 toast。
