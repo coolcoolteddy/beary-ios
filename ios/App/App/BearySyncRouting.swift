@@ -110,6 +110,19 @@ enum BearySyncRouter {
         epochLock.unlock()
     }
 
+    static func matchesRefetchOwner(accountId: Int, epoch: Int) -> Bool {
+        SessionManager.shared.currentUser?.id == accountId && BearyAPI.shared.authAccountId == accountId
+            && SessionManager.shared.currentAuthEpoch == epoch
+    }
+
+    // Final refetch rename only. Never resolve a transport or read an epoch under this lock.
+    static func withRefetchEpochs(lan: Int, cloud: Int, commit: () -> Bool) -> Bool {
+        guard epochLock.try() else { return false }
+        defer { epochLock.unlock() }
+        guard _lanEpoch == lan, _iCloudEpoch == cloud else { return false }
+        return commit()
+    }
+
     // MARK: - iCloud run identity
 
     private static var _iCloudEpoch = 0

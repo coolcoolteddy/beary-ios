@@ -440,10 +440,10 @@ final class BearyEntrySync {
     /// shouldContinue 复核——切号／退出后旧并入中止，不串桶。
     let localBucketMergeGenerationLock = NSLock()
     var localBucketMergeGeneration = 0
-    /// 发布后补拉待办（第三批体验检查第 1 项）：在途重拉的账号集合
+    /// 发布后补拉待办（第三批体验检查第 1 项）：各账号在途请求的唯一标记
     /// （只在同步串行队列上读写）；重拉按入队快照逐条跑完一轮即停，
     /// 不无限循环、不重复触发。
-    var refetchDrainingAccountIds = Set<Int>()
+    let refetchAttempts = RefetchAttempts()
     /// outbox 退避定时器（本地化批2支5）：按账号一支，到期在同步
     /// 队列上再 kick。只在同步串行队列上读写；登出全取消，成功
     /// 摘空脏表时取消该账号一支。进程被杀即丢——重启后首个 kick

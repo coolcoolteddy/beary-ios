@@ -615,19 +615,23 @@ extension BearyEntrySync {
 
     /// 发布成功：onPublished 只给 entryId，单篇拉取后 upsert 落盘。
     /// 第三批体验检查第 1 项：拉取失败或落盘写失败不再静默丢弃——记入
-    /// 持久化补拉待办，下次 kick / 回前台时重拉并落盘；落盘成功即摘待办。
+    /// 持久化补拉待办，下次 kick 校验。这里没有原待办凭据，不能按 id 摘单。
     /// completion 在落盘完成后调（第 25 轮 54：调用方据此重算提醒，不再固定等 2 秒）；
     /// 拉取失败／账号已变时也调（落盘不会再发生）；写盘被新代际丢弃时不调，
     /// 该情形由切号／同步的重算兜底。
     func upsertPublished(entryId: String, accountId: Int, completion: (() -> Void)? = nil) {
-        fetchEntryOnRoad(id: entryId, accountId: accountId) { result in
+        let owner = RefetchOwner(accountId: accountId)
+        let source = BearyEntrySyncStore.RowSnapshot.capture()
+        let road = refetchRoad(id: entryId, accountId: accountId)
+        guard owner.current() else { completion?(); return }
+        fetchEntryOnRoad(id: entryId, accountId: accountId, road: road) { result in
             // 回调线程不固定；账号守卫在主线程做（与全站 currentUser 读取口径一致），
             // 落盘写走同步队列（不卡主线程，同时记写盘代际供提交守卫判断）。
             DispatchQueue.main.async {
-                guard SessionManager.shared.currentUser?.id == accountId else { completion?(); return }
+                guard owner.current() else { completion?(); return }
                 switch result {
                 case .failure:
-                    BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
+                    BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, owner: owner)
                     completion?()
                 case .success(let fetched):
                     // 140 止血：单篇拉回不清本地独有标记。发布已不走
@@ -639,8 +643,13 @@ extension BearyEntrySync {
                     // 已同步态，免得日后服务端删了它、收尾凭标记
                     // 豁免删不掉。盘上无此篇（新篇首落）或已有篇
                     // 本就是本地独有，才标待确认。
-                    var entry = fetched
                     BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
+                        guard owner.current(), source?.current() == true, road.current(), fetched.id == entryId else {
+                            BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, owner: owner)
+                            DispatchQueue.main.async { completion?() }
+                            return
+                        }
+                        var entry = fetched
                         if let createdAt = entry.createdAt,
                            let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName),
                            let existing = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey)?
@@ -652,7 +661,6 @@ extension BearyEntrySync {
                         // r17-C2：落盘写返回结果，失败记日志并记待办（下次 kick 重拉）。
                         let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
                         if ok {
-                            BearyEntrySync.shared.dequeuePendingRefetch(entryId: entryId, accountId: accountId)
                             // 本地通知：单篇已落盘，广播本篇本地日——
                             // 发布成功时已撤过，但落盘完成前的重算若跑过可能暂补回，
                             // 本地通知收到广播再撤一次闭合竞态（用服务端条目的
@@ -671,7 +679,7 @@ extension BearyEntrySync {
                             }
                         } else {
                             BearyLog.debug(tag: "BearyEntrySync", "upsertEntry failed account=%d entry=%@", accountId, entry.id ?? "-")
-                            BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, accountId: accountId)
+                            BearyEntrySync.shared.enqueuePendingRefetch(entryId: entryId, owner: owner)
                         }
                         DispatchQueue.main.async { completion?() }
                     }

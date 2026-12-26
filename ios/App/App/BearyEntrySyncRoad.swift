@@ -104,18 +104,73 @@ extension BearyEntrySync {
     /// queue exactly like a cloud failure.
     /// 本地路（无 transport）不回退 Beary 服务器（本地化第四批）：
     /// 发布已本地落盘，单篇回补直接读本地桶；本地也没有就本地失败
-    /// （补拉待办按 attempts 触顶摘除），不向服务器发请求。
-    func fetchEntryOnRoad(id: String, accountId: Int, completion: @escaping (Result<Entry, APIError>) -> Void) {
+    /// （补拉待办触顶后保留并暂停自动重试），不向服务器发请求。
+    struct RefetchRoad {
+        let transport: BearySyncTransport?
+        let dedicatedLAN: Bool
+        let identity: BearyTransportCommitIdentity?
+        let connection: BearyLANConnection?
+        let peer: String?
+
+        init(accountId: Int, transport: BearySyncTransport?, dedicatedLAN: Bool = false) {
+            self.transport = transport
+            self.dedicatedLAN = dedicatedLAN
+            identity = transport.map { BearyTransportCommitIdentity(accountId: accountId, transport: $0) }
+            if let lan = transport as? BearyLANSync {
+                lan.lock.lock()
+                connection = lan.currentConnection
+                peer = lan.currentPeer?.peerDeviceId
+                lan.lock.unlock()
+            } else {
+                connection = nil
+                peer = nil
+            }
+        }
+
+        // A peer-only placeholder cannot be confirmed by a local echo or cloud fallback.
+        static func permitsPending(_ original: Entry, kind: BearySyncTransportKind) -> Bool {
+            // No historical road is encoded in a pending row. Offline fallback
+            // is evidence only for an explicitly device-only primary.
+            let peerOnly = BearyLANIdMap.isLanId(original.id)
+            if kind == .local { return original.isDeviceOnly && !peerOnly }
+            if original.isDeviceOnly { return false }
+            if peerOnly { return kind == .lan }
+            return kind == .lan || kind == .iCloud
+        }
+
+        func current() -> Bool {
+            guard let transport else { return identity == nil }
+            guard transport.isAvailable, identity?.isCurrent(transport: transport) == true else { return false }
+            return withSameConnection { true }
+        }
+
+        func withSameConnection(_ body: () -> Bool) -> Bool {
+            guard let lan = transport as? BearyLANSync else { return body() }
+            guard let connection, let peer, lan.lock.try() else { return false }
+            defer { lan.lock.unlock() }
+            guard lan.currentConnection === connection, lan.currentPeer?.peerDeviceId == peer else { return false }
+            return body()
+        }
+    }
+
+    func refetchRoad(id: String, accountId: Int) -> RefetchRoad {
         if BearyLANIdMap.isLanId(id),
            let lan = testTransportOverride ?? BearySyncRouter.lanTransport(for: accountId),
            lan.isAvailable {
-            lan.fetchEntry(id: id) { result in
-                completion(result.map { BearyLANIdMap.resolvedEntry($0, accountId: accountId) })
-            }
-            return
+            return RefetchRoad(accountId: accountId, transport: lan, dedicatedLAN: true)
         }
-        let road = resolveRoad(accountId: accountId)
+        return RefetchRoad(accountId: accountId, transport: resolveRoad(accountId: accountId).transport)
+    }
+
+    func fetchEntryOnRoad(id: String, accountId: Int, road: RefetchRoad,
+                          completion: @escaping (Result<Entry, APIError>) -> Void) {
         if let transport = road.transport {
+            if road.dedicatedLAN {
+                transport.fetchEntry(id: id) { result in
+                    completion(result.map { BearyLANIdMap.resolvedEntry($0, accountId: accountId) })
+                }
+                return
+            }
             transport.fetchEntry(id: id) { result in
                 completion(result.map {
                     BearyWebDAVIdMap.resolvedEntry(BearyLANIdMap.resolvedEntry($0, accountId: accountId), accountId: accountId)
