@@ -1234,6 +1234,7 @@
 		M12225070000000000000003 /* BearyMemoryPhotoLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */; };
 		M12225070000000000000005 /* BearyMemoryPhotoLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = M12225070000000000000004 /* BearyMemoryPhotoLayoutTests.swift */; };
 		A12207030000000000000005 /* BearyEntryVisibilityLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */; };
+		D12226010000000000000005 /* BearyReviewFutureCutoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D12226010000000000000004 /* BearyReviewFutureCutoffTests.swift */; };
 		A12212210000000000000017 /* BearyWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000004 /* BearyWatchApp.swift */; };
 		A12212210000000000000018 /* BearyWatchShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000005 /* BearyWatchShared.swift */; };
 		A1221221000000000000001A /* BearyWatchShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12212210000000000000005 /* BearyWatchShared.swift */; };
@@ -2452,6 +2453,7 @@
 		M12225070000000000000001 /* BearyMemoryPhotoLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMemoryPhotoLayout.swift; sourceTree = "<group>"; };
 		M12225070000000000000004 /* BearyMemoryPhotoLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMemoryPhotoLayoutTests.swift; sourceTree = "<group>"; };
 		A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntryVisibilityLogicTests.swift; sourceTree = "<group>"; };
+		D12226010000000000000004 /* BearyReviewFutureCutoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyReviewFutureCutoffTests.swift; sourceTree = "<group>"; };
 		A12212210000000000000004 /* BearyWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchApp.swift; sourceTree = "<group>"; };
 		A12212210000000000000005 /* BearyWatchShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchShared.swift; sourceTree = "<group>"; };
 		A12212210000000000000006 /* BearyWatchBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyWatchBridge.swift; sourceTree = "<group>"; };
@@ -3632,6 +3634,7 @@
 				C12212220000000000000004 /* BearyChristmasActivityLogicTests.swift */,
 				E86700000000000000000004 /* BearyImportSegmentSourceTests.swift */,
 				A12207030000000000000004 /* BearyEntryVisibilityLogicTests.swift */,
+				D12226010000000000000004 /* BearyReviewFutureCutoffTests.swift */,
 				5500521FA763A0E4F786B9BC /* BearyMapPrivacyTests.swift */,
 				C15000010000000000000004 /* BearyGeocodeGateTests.swift */,
 				ED8009D265A248CFA25F8DCE /* DiaryMapPinGlyphTests.swift */,
@@ -5197,6 +5200,7 @@
 				M12225070000000000000003 /* BearyMemoryPhotoLayout.swift in Sources */,
 				M12225070000000000000005 /* BearyMemoryPhotoLayoutTests.swift in Sources */,
 				A12207030000000000000005 /* BearyEntryVisibilityLogicTests.swift in Sources */,
+				D12226010000000000000005 /* BearyReviewFutureCutoffTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

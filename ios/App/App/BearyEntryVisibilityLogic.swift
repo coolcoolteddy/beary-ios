@@ -59,8 +59,26 @@ enum BearyQuoteSearchLogic {
     }
 }
 
+/// 回顾聚合未来截断唯一判据（专家 D 11-N1）：未来日期篇仍留在
+/// 时间线，但不进回顾聚合（年份切换、入口计数、写作统计、年度
+/// 回顾数据、年报胶囊、记忆回访共用此处，不再各写一份）。
+/// 判据与年报胶囊／回访池既有口径一致：createdAt 不晚于 now。
+/// 无日期篇不冒充未来，由各聚合原口径处理（年份归属处自然排除）。
+enum BearyReviewCutoff {
+    static func includes(_ entry: Entry, now: Date) -> Bool {
+        guard let createdAt = entry.createdAt else { return true }
+        return Date(millisecondsSince1970: createdAt) <= now
+    }
+
+    static func entries(_ entries: [Entry], now: Date = Date()) -> [Entry] {
+        entries.filter { includes($0, now: now) }
+    }
+}
+
 /// 回顾热力图投影：同一个日历日的篇数与最后一篇代表心情。
-/// 上锁只计数，暗格／示例／占位不计；最后一篇无可露回应时保留圆点。
+/// 上锁只计数，暗格／示例／占位不计；心情只在可露篇里竞选最新
+/// （11-N3：最新篇上锁不抹掉同日较早未锁篇的心情），最新可露篇
+/// 无回应时保留圆点。
 enum BearyHeatmapProjection {
     static func make(from entries: [Entry],
                      responseKey: ((Entry) -> String?)? = nil)
@@ -72,7 +90,8 @@ enum BearyHeatmapProjection {
                   let ms = entry.createdAt,
                   let day = BearyBeijingDay.dayKey(ofMs: ms, tzName: entry.tzName) else { continue }
             counts[day, default: 0] += 1
-            guard responseKey != nil else { continue }
+            // 心情竞选先滤可露再取最新（11-N3）；计数仍全 countable。
+            guard responseKey != nil, entry.isContentExposable else { continue }
             // 同毫秒以稳定 id 决胜，不取决于加载/同步顺序。
             if let old = latest[day],
                (old.createdAt ?? 0, old.id ?? "") >= (ms, id) { continue }
@@ -80,7 +99,7 @@ enum BearyHeatmapProjection {
         }
         var emotes: [String: String] = [:]
         if let responseKey {
-            for (day, entry) in latest where entry.isContentExposable {
+            for (day, entry) in latest {
                 emotes[day] = responseKey(entry)
             }
         }

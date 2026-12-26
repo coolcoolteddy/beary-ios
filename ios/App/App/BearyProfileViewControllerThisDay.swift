@@ -50,6 +50,7 @@ extension BearyProfileViewController {
         guard let entryId = sender.accessibilityIdentifier, !entryId.isEmpty else { return }
         // r17-C7：语料未到齐时展开行指向快照条目，回落快照里找。
         guard let entry = modulesCorpus.first(where: { $0.id == entryId })
+            ?? cachedStatsSnapshot?.thisDayHistoryEntries?.first(where: { $0.id == entryId })
             ?? cachedStatsSnapshot?.thisDayEntries.first(where: { $0.id == entryId }) else { return }
         onOpenEntry?(entry)
     }
@@ -69,7 +70,9 @@ extension BearyProfileViewController {
     }
 
     /// 那年今天渲染体：today/calendar 由调用方定——新语料与快照都走查看设备时区。
-    func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar, bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil) {
+    /// allowsExpand=false 只用于旧快照子集降级（11-N2）：主显照常，
+    /// 展开钮与展开栈不露，子集篇数不冒充全量计数。
+    func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar, bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil, allowsExpand: Bool = true) {
         // 语料为 0 时整卡隐藏；往年今天没写整卡隐藏（2026-12-17 定版），
         // 不编造、不拿别的日子顶替。
         guard !visible.isEmpty else {
@@ -176,7 +179,7 @@ extension BearyProfileViewController {
         // 展开态按年列出有记录的年份：先标年份、其下再列当年篇。
         // 总篇数不超过 1 时主显已是全部，不露展开钮。
         let totalCount = grouped.reduce(0) { $0 + $1.entries.count }
-        if totalCount > 1 {
+        if allowsExpand && totalCount > 1 {
             thisDayExpandCollapsedTitle = NSString.localizedStringWithFormat(NSLocalizedString("profile.this_day.expand_years", comment: "") as NSString, totalCount) as String
             BearyMotion.setHidden(false, on: thisDayExpandButton)
             thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)

@@ -141,12 +141,24 @@ extension BearyProfileViewController {
     /// 快照渲染那年今日：条目来自快照（带 ID 与正文），“今天”按查看设备时区；
     /// 展开行点按经 thisDayEntryTapped 回落快照条目（语料未到齐时 modulesCorpus 里还没有它）。
     func renderThisDayFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
+        // 全量快照与语料到齐同口径渲染（11-N2）；旧快照只有最近
+        // 一年子集，不完整——只显主显篇、不露展开钮，绝不拿子集
+        // 篇数冒充「展开各年 N 篇」，语料到齐后自然补齐。
+        if let historyEntries = snap.thisDayHistoryEntries {
+            guard historyEntries.isEmpty == false else {
+                thisDayCard.isHidden = true
+                thisDayMainEntry = nil
+                return
+            }
+            renderThisDayWithEntries(visible: historyEntries, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
+            return
+        }
         guard snap.thisDayEntries.isEmpty == false else {
             thisDayCard.isHidden = true
             thisDayMainEntry = nil
             return
         }
-        renderThisDayWithEntries(visible: snap.thisDayEntries, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        renderThisDayWithEntries(visible: snap.thisDayEntries, today: Date(), calendar: BearyBeijingDay.deviceCalendar, allowsExpand: false)
     }
 
     /// 语料到齐才覆盖：只在末页不足 50 的到齐分支调用；失败 / 部分语料
@@ -158,9 +170,13 @@ extension BearyProfileViewController {
         let countable = BearyProfilePersonalLogic.countableEntries(entries, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
         let stats = BearyProfilePersonalLogic.writingStats(entries: countable, now: Date(), calendar: BearyProfilePersonalLogic.reviewCalendar(entries: countable))
         // 那年今日快照条目：今天按查看设备时区，各篇按各篇时区（v28 §二）。
-        let history = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        // 存全量分组（11-N2），冷开展开与语料到齐同口径；最近一年
+        // 子集仍存 thisDayEntries 供旧版本回退。
+        let historyByYear = BearyProfilePersonalLogic.thisDayHistoryByYear(entries: visible, today: Date(), calendar: BearyBeijingDay.deviceCalendar)
+        let history = historyByYear.first
         var yearCounts: [String: Int] = [:]
-        for entry in countable {
+        // 年度计数同样截未来（11-N1），与入口／年份切换同口径。
+        for entry in BearyReviewCutoff.entries(countable) {
             guard let createdAt = entry.createdAt else { continue }
             let date = Date(millisecondsSince1970: createdAt)
             // 年份计数按各篇自身时区（与 renderYear 的 yearEntries 同口径）。
@@ -185,6 +201,7 @@ extension BearyProfileViewController {
             yearCounts: yearCounts,
             thisDayYear: history?.year,
             thisDayEntries: history?.entries ?? [],
+            thisDayHistoryEntries: historyByYear.flatMap { $0.entries },
             dayCounts: BearyHeatmapView.allDayCounts(from: countable),
             earliestMs: countable.compactMap({ $0.createdAt }).min(),
             reviewTimeZoneId: BearyProfilePersonalLogic.reviewCalendar(entries: countable).timeZone.identifier
