@@ -2737,13 +2737,19 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertFalse(layoutSource.contains("letpeopleView:UIView="))
         XCTAssertTrue(layoutSource.contains("ifletpeopleView{peopleView.frame="))
 
+        // Exposure refresh must update the named-memory projection without
+        // losing the existing footer refresh and visible-page scanner.
         XCTAssertTrue(profileSource.contains(
-            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()startPeopleRecognitionIfNeeded()}"))
+            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshRandomPersonMemory()refreshFooter()startPeopleRecognitionIfNeeded()}"))
         // An initially hidden module cannot launch its own scanner. The visible
         // Review page must start the same authorized scan without requiring a module.
         XCTAssertTrue(profileSource.contains("@objcfuncstartPeopleRecognitionIfNeeded(){guardyearReviewPageActive,isOwnProfile,isViewLoaded,!view.isHidden,view.window!=nil,UIApplication.shared.applicationState==.activeelse{return}"))
         XCTAssertTrue(profileSource.contains("guardproof.sourceVerified,peopleRecognitionScanScope!=proof.scopeelse{return}"))
-        XCTAssertTrue(profileSource.contains("overridefuncviewWillAppear(_animated:Bool){super.viewWillAppear(animated)yearReviewPageActive=truestartPeopleRecognitionIfNeeded()"))
+        XCTAssertTrue(profileSource.contains("overridefuncviewWillAppear(_animated:Bool){super.viewWillAppear(animated)yearReviewPageActive=truerefreshRandomPersonMemory()startPeopleRecognitionIfNeeded()"))
+        // First appearance still starts scanning as before; the new memory
+        // projection is independently refreshed once the view is attached.
+        XCTAssertTrue(profileSource.contains("overridefuncviewDidAppear(_animated:Bool){super.viewDidAppear(animated)refreshRandomPersonMemory()startPeopleRecognitionIfNeeded()}"))
+        XCTAssertTrue(profileSource.contains("overridefuncviewDidDisappear(_animated:Bool){super.viewDidDisappear(animated)yearReviewPageActive=falseclearRandomPersonMemory()resetPeopleRecognitionVisit()"))
         XCTAssertFalse(profileSource.contains("cachedPeopleModuleView!=nil"))
     }
 }

@@ -104,6 +104,7 @@ extension BearyProfileViewController {
         applyYearEntrance(nil, owner: nil, animated: false)
         reviewBookmarkCorpusOwner = nil
         randomBookmarkEntrySourceOwner = nil
+        resetRandomPersonMemoryPresentation(privacyInvalidation: true)
         thisDayBookmarkMarker.clearBinding()
         thisDayBookmarkMarker.updateAccessibilityValue(on: thisDayContentStack)
         randomBookmarkMarker.clearBinding()
