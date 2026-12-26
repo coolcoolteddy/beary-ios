@@ -19,6 +19,48 @@ final class BearyHeatmapScopeTouchTests: XCTestCase {
         XCTAssertFalse(heatmap.contains("bearyAddCardPressFeedback()"))
     }
 
+    func testRefreshRetainsActiveHeatmapHierarchyAndPrunesOnlyObsoleteViews() throws {
+        let layout = try source("App/BearyProfileViewControllerLayout.swift")
+        let body = String(layout[try XCTUnwrap(layout.range(of: "func layoutModuleLayer(")).lowerBound...])
+        XCTAssertFalse(body.contains("moduleContentView.subviews.forEach { $0.removeFromSuperview() }"))
+        XCTAssertTrue(body.contains("if child.superview !== moduleContentView"))
+        XCTAssertTrue(body.contains("retain(modulesContainer)"))
+        XCTAssertTrue(body.contains("!retainedViews.contains(where: { $0 === child })"))
+        XCTAssertEqual(body.components(separatedBy: "removeObsoleteViews()").count - 1, 3)
+    }
+
+    func testRepeatedEmptyRefreshReplacesConstraintsBeforeNewWidthAndTop() throws {
+        let layout = try source("App/BearyProfileViewControllerLayout.swift")
+        let body = String(layout[try XCTUnwrap(layout.range(of: "func layoutModuleLayer(")).lowerBound...])
+        let deactivate = try XCTUnwrap(body.range(of: "NSLayoutConstraint.deactivate(modulesEmptyLayoutConstraints)"))
+        let clear = try XCTUnwrap(body.range(of: "modulesEmptyLayoutConstraints.removeAll()"))
+        let replace = try XCTUnwrap(body.range(of: "modulesEmptyLayoutConstraints = ["))
+        let activate = try XCTUnwrap(body.range(of: "NSLayoutConstraint.activate(modulesEmptyLayoutConstraints)"))
+        XCTAssertLessThan(deactivate.lowerBound, clear.lowerBound)
+        XCTAssertLessThan(clear.lowerBound, replace.lowerBound)
+        XCTAssertLessThan(replace.lowerBound, activate.lowerBound)
+        let empty = String(body[replace.lowerBound..<activate.lowerBound])
+        XCTAssertTrue(empty.contains("modulesEmptyStateView.centerXAnchor"))
+        XCTAssertTrue(empty.contains("modulesEmptyStateView.widthAnchor.constraint(equalToConstant: columnWidth)"))
+        XCTAssertTrue(empty.contains("modulesEmptyStateView.topAnchor.constraint("))
+        XCTAssertTrue(empty.contains("totalHeight + max(emptyHeight / 3 - emptyFittingHeight / 2, 0)"))
+    }
+
+    func testYearScopeRetainsExistingTwelveMonthWindowAndEmptyState() throws {
+        let counts = ["2025-12-01": 1, "2026-03-02": 2, "2026-12-03": 3]
+        let model = BearyHeatmapGridModel.prepare(dayCounts: counts, dayEmoteKeys: [:],
+            todayYear: 2026, todayMonth: 12, todayDay: 26)
+        XCTAssertEqual(model.monthGrid.count, 1)
+        XCTAssertEqual(model.yearGrid.count, 12)
+        XCTAssertEqual(model.yearRangeTotal, 5)
+        XCTAssertEqual(model.monthRangeTotal, 3)
+        let empty = BearyHeatmapGridModel.prepare(dayCounts: [:], dayEmoteKeys: [:],
+            todayYear: 2026, todayMonth: 12, todayDay: 26)
+        XCTAssertTrue(empty.allMonths.isEmpty)
+        XCTAssertTrue(empty.monthGrid.isEmpty)
+        XCTAssertTrue(empty.yearGrid.isEmpty)
+    }
+
     private func source(_ relative: String) throws -> String {
         let url = URL(fileURLWithPath: #file)
             .deletingLastPathComponent()

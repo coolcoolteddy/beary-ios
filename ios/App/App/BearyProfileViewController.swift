@@ -680,6 +680,7 @@ class BearyProfileViewController: UIViewController {
     /// 重算，卡片缩到最宽一行内容的宽度、右侧被压窄。
     /// 修法：脚部每次重建容器时用这组约束把模块组宽度锚死在内容列宽上，
     /// 不再只靠 frame（容器每轮新建，旧约束随旧容器失效，激活前先关掉上一轮的）。
+    var modulesEmptyLayoutConstraints: [NSLayoutConstraint] = []
     var modulesFooterTopConstraint: NSLayoutConstraint?
     var modulesFooterLeadingConstraint: NSLayoutConstraint?
     var modulesFooterWidthConstraint: NSLayoutConstraint?
