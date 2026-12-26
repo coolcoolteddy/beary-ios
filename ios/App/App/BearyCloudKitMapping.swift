@@ -245,6 +245,33 @@ enum BearyCloudKitRecord {
         writeEntryFields(entry, into: record)
     }
 
+    // Receipt-only defaults from writeEntryFields. Never normalize the two
+    // local primaries: their full saved representations must still agree.
+    static func refetchDefaults(_ value: Entry) -> Entry {
+        var entry = value
+        if entry.tags?.isEmpty == true { entry.tags = nil }
+        if entry.images?.isEmpty == true { entry.images = nil }
+        if entry.imgDims?.isEmpty == true { entry.imgDims = nil }
+        if entry.liveVideos?.isEmpty == true { entry.liveVideos = nil }
+        if entry.archived == 0 { entry.archived = nil }
+        if entry.faceLocked == 0 { entry.faceLocked = nil }
+        return entry
+    }
+
+    static func refetchProjection(_ original: Entry) -> Entry {
+        var expected = refetchDefaults(original)
+        expected.content = original.content ?? ""
+        expected.authorId = nil
+        expected.authorName = nil
+        expected.authorHandle = nil
+        expected.isMine = nil
+        expected.isPublic = nil
+        expected.visibility = nil
+        expected.localOrigin = nil
+        expected.deviceOnly = nil
+        return expected
+    }
+
     /// Entry 各字段写进记录（record(for:) 与 update(_:with:) 共用）。
     /// 必填字段（entryId／createdAt／updatedAt／content）恒写；可选字段有值
     /// 才写；暗格标记（archived／archivedAt）、上锁标记（faceLocked／

@@ -16,7 +16,7 @@ import Foundation
 ///   （启动／回前台／下拉刷新）；磁盘队列。单条最多 10 次，无退避——
 ///   attempts 每 kick 最多 +1，不存在紧循环；待办是幂等 GET 单条重拉，
 ///   kick 本身已是节流，10 次是防无限重发的兜底上限，不是重试时刻表。
-///   失败即摘：落盘成功／404／attempts 触顶即摘，下次全量同步仍会拉回。
+///   只有本次回包和主档核对一致才摘。404 也保留，触顶后仅强制 kick 再试。
 enum BearyRetryPolicy {
     /// 请求层：发布（POST /beary/api/entries）最多重试次数。
     static let publishMaxRetries = 3
@@ -30,7 +30,7 @@ enum BearyRetryPolicy {
     static let readMaxRetries = 1
     /// 请求层：上传（POST /beary/api/images/upload）不重试——重发会重复落图。
     static let uploadMaxRetries = 0
-    /// 同步补拉层：单条待办最多重拉次数（跨 kick 累计），触顶即摘。
+    /// 同步补拉层：单条待办最多重拉次数（跨 kick 累计），触顶停自动重试。
     static let refetchMaxAttempts = 10
     /// 发布任务层：内存失败记录上限（超了丢最旧一条）。这是内存 bound，
     /// 不是重试次数——手动重试本身不限次数。
