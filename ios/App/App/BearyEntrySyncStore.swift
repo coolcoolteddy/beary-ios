@@ -2039,6 +2039,24 @@ enum BearyEntrySyncStore {
     // Called on the existing diary queue under the original local mutation claim.
     static func commitUnarchive(accountId: Int, original: Entry, source: RowSnapshot,
                                 authorized: () -> Bool) -> RowReceipt? {
+        guard let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized) else { return nil }
+        return installUnarchive(in: directory, original: original, source: source, fence: .shared,
+            authorized: { authorized() && source.current() },
+            didInstall: { bumpRevision(accountId: accountId) })
+    }
+
+    static func commitUnlock(accountId: Int, original: Entry, source: RowSnapshot,
+                               authorized: () -> Bool) -> RowReceipt? {
+        guard let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized) else { return nil }
+        return installChange(.unlock, in: directory, original: original, source: source, fence: .shared,
+            authorized: { authorized() && source.current() },
+            didInstall: { bumpRevision(accountId: accountId) })
+    }
+
+    private static func admittedDirectory(accountId: Int, original: Entry, source: RowSnapshot,
+                                          authorized: () -> Bool) -> URL? {
         guard let directory = accountDir(accountId: accountId), let id = original.id, !id.isEmpty,
               source.current(), authorized(),
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
@@ -2046,9 +2064,55 @@ enum BearyEntrySyncStore {
               let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
                   expectedSequence: source.trash, expectedPublication: source.publication),
               !trash.contains(id) else { return nil }
-        return installUnarchive(in: directory, original: original, source: source, fence: .shared,
-            authorized: { authorized() && source.current() },
-            didInstall: { bumpRevision(accountId: accountId) })
+        return directory
+    }
+
+    // Created synchronously from the full model feeding this occurrence.
+    // A sealed cell may retain these digests, never the original body or media.
+    struct LockCardProof {
+        private let day: String
+        private let version: Data
+        private let sealed: Data
+        private let row: Int
+        private let generation: Int
+
+        private static func digest(_ entry: Entry) -> Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let bytes = try? encoder.encode(entry) else { return nil }
+            return Data(SHA256.hash(data: bytes))
+        }
+
+        init?(_ original: Entry, binding: Entry, row: Int, generation: Int) {
+            guard original.isFaceLocked, !original.isPlaceholder,
+                  let id = original.id, !id.isEmpty, binding.id == id,
+                  binding.faceLocked == original.faceLocked, binding.faceLockedAt == original.faceLockedAt,
+                  binding.createdAt == original.createdAt, binding.tzName == original.tzName,
+                  binding.authorId == original.authorId, binding.isMine == original.isMine,
+                  let created = original.createdAt,
+                  let key = BearyBeijingDay.dayKey(ofMs: created, tzName: original.tzName),
+                  BearyEntrySyncStore.isDayKey(key),
+                  let full = Self.digest(original), let sparse = Self.digest(binding) else { return nil }
+            day = key
+            version = full
+            sealed = sparse
+            self.row = row
+            self.generation = generation
+        }
+
+        func resolve(_ rows: [Entry], at index: Int, generation current: Int, callback: Entry) -> Entry? {
+            guard generation == current, index == row, rows.indices.contains(index),
+                  let event = Self.digest(callback), event == sealed || event == version else { return nil }
+            let candidate = rows[index]
+            guard let created = candidate.createdAt,
+                  BearyBeijingDay.dayKey(ofMs: created, tzName: candidate.tzName) == day,
+                  Self.digest(candidate) == version else { return nil }
+            return candidate
+        }
+    }
+
+    static func sameDisplayedRow(_ lhs: Entry, _ rhs: Entry) -> Bool {
+        sameModels([lhs], [rhs])
     }
 
     private static func sameModels(_ lhs: [Entry], _ rhs: [Entry]) -> Bool {
@@ -2058,16 +2122,30 @@ enum BearyEntrySyncStore {
         return left == right
     }
 
-    // Preserve the envelope, unknown keys and sibling data. Verify the
-    // complete decoded day after editing just the three archive fields.
-    private static func unarchivedBytes(_ bytes: Data, index: Int, expected: [Entry]) -> Data? {
+    private enum RowChange {
+        case unarchive
+        case unlock
+    }
+
+    // Keep the original envelope, sibling rows and unknown fields.
+    private static func changedBytes(_ bytes: Data, index: Int, expected: [Entry],
+                                     change: RowChange) -> Data? {
         guard let object = try? JSONSerialization.jsonObject(with: bytes) else { return nil }
         var envelope = object as? [String: Any]
         guard var items = (envelope?["items"] ?? object) as? [[String: Any]],
               items.count == expected.count, items[index]["updatedAt"] == nil,
-              items[index]["archivedAt"] == nil, let updated = expected[index].updatedAt else { return nil }
-        items[index]["archived"] = 0
-        items[index].removeValue(forKey: "archived_at")
+              let updated = expected[index].updatedAt else { return nil }
+        switch change {
+        case .unarchive:
+            guard items[index]["archivedAt"] == nil else { return nil }
+            items[index]["archived"] = 0
+            items[index].removeValue(forKey: "archived_at")
+        case .unlock:
+            guard items[index]["faceLocked"] == nil, items[index]["faceLockedAt"] == nil,
+                  items[index]["face_locked"] as? Int == 1 else { return nil }
+            items[index]["face_locked"] = 0
+            items[index].removeValue(forKey: "face_locked_at")
+        }
         items[index]["updated_at"] = updated
         envelope?["items"] = items
         let result: Any
@@ -2081,7 +2159,15 @@ enum BearyEntrySyncStore {
     private static func installUnarchive(in directory: URL, original: Entry, source: RowSnapshot,
                                          fence: BearyPeoplePublicationFence, authorized: () -> Bool,
                                          didInstall: () -> Void) -> RowReceipt? {
-        guard original.isArchived, !original.isPlaceholder, let id = original.id, !id.isEmpty,
+        guard original.isArchived else { return nil }
+        return installChange(.unarchive, in: directory, original: original, source: source,
+                             fence: fence, authorized: authorized, didInstall: didInstall)
+    }
+
+    private static func installChange(_ change: RowChange, in directory: URL, original: Entry,
+                                      source: RowSnapshot, fence: BearyPeoplePublicationFence,
+                                      authorized: () -> Bool, didInstall: () -> Void) -> RowReceipt? {
+        guard !original.isPlaceholder, let id = original.id, !id.isEmpty,
               let created = original.createdAt,
               let day = BearyBeijingDay.dayKey(ofMs: created, tzName: original.tzName), isDayKey(day),
               fence.current() == source.publication,
@@ -2098,10 +2184,18 @@ enum BearyEntrySyncStore {
         displayed.placeholder = nil
         let revision = displayed.updatedAt ?? created
         guard sameModels([displayed], [original]), revision < Int.max else { return nil }
-        rows[index].archived = 0
-        rows[index].archivedAt = nil
+        switch change {
+        case .unarchive:
+            rows[index].archived = 0
+            rows[index].archivedAt = nil
+        case .unlock:
+            guard original.isFaceLocked, rows[index].isFaceLocked else { return nil }
+            rows[index].faceLocked = 0
+            rows[index].faceLockedAt = nil
+        }
         rows[index].updatedAt = max(Date.nowMs, revision + 1)
-        guard let intended = unarchivedBytes(bytes, index: index, expected: rows) else { return nil }
+        guard let intended = changedBytes(bytes, index: index, expected: rows,
+                                          change: change) else { return nil }
         // The temp file is outside live, backup and sync staging. No
         // directory creation, fallback reconstruction or quarantine.
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -2139,6 +2233,16 @@ enum BearyEntrySyncStore {
               fence !== BearyPeoplePublicationFence.shared else { return nil }
         return installUnarchive(in: directory, original: original, source: source, fence: fence,
                                 authorized: authorized, didInstall: didInstall)
+    }
+
+    static func testUnlock(in directory: URL, original: Entry, source: RowSnapshot,
+                             fence: BearyPeoplePublicationFence, authorized: () -> Bool,
+                             didInstall: () -> Void) -> RowReceipt? {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+              fence !== BearyPeoplePublicationFence.shared else { return nil }
+        return installChange(.unlock, in: directory, original: original, source: source,
+                             fence: fence, authorized: authorized, didInstall: didInstall)
     }
     #endif
 

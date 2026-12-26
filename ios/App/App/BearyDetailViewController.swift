@@ -35,6 +35,8 @@ import Photos
 import QuickLook
 
 final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
+    let lockMenu = BearyDiaryLock.LockMenu()
+
 
     /// 硬件键盘 ⌘↩ 发送评论（只在评论输入条聚焦时生效，不误发草稿）。
     override var keyCommands: [UIKeyCommand]? {
@@ -65,7 +67,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 菜单置顶变化 → 容器刷新时间线置顶模型（置顶区 ↔ 日期分区）。
     var onPinChanged: ((Entry) -> Void)?
     /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。
-    var onLockChanged: ((Entry) -> Void)?
+    var onLockChanged: ((Entry, Entry) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
     var onQuoteTapped: ((String) -> Void)?
     /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
@@ -78,6 +80,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onCloseRequest: (() -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        lockMenu.leave()
         if let onCloseRequest = onCloseRequest {
             onCloseRequest()
             completion?()
@@ -89,7 +92,10 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // MARK: - 状态
 
     var entry: Entry {
-        didSet { retireCommentWork() }
+        didSet {
+            lockMenu.leave()
+            retireCommentWork()
+        }
     }
     /// 置顶在途去重（同篇重复点按只发一次请求；时间线 pinBusy 同款口径）。
     var pinBusy = false
@@ -566,6 +572,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        lockMenu.leave()
         // An owned fullscreen picker temporarily covers this page.
         if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true
             || activeCommentPicker == nil || presentedViewController !== activeCommentPicker {

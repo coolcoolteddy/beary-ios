@@ -2927,6 +2927,231 @@ final class BearyArchiveRowInstallTests: XCTestCase {
         }))
         XCTAssertEqual(try Data(contentsOf: primary), winner)
     }
+
+    private func unlockRow(_ input: Entry? = nil, authorize: () -> Bool = { true },
+                           didInstall: () -> Void = {}) throws -> BearyEntrySyncStore.RowReceipt? {
+        let source = BearyEntrySyncStore.RowSnapshot(publication: try XCTUnwrap(fence.current()), trash: 0,
+            tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        return BearyEntrySyncStore.testUnlock(in: root, original: input ?? displayed, source: source,
+            fence: fence, authorized: authorize, didInstall: didInstall)
+    }
+
+    func testUnlockRowConsumesOnlyLockAndBumpsVersion() throws {
+        let receipt = try XCTUnwrap(unlockRow())
+        XCTAssertEqual(fence.current(), receipt.publication)
+        XCTAssertEqual(receipt.entry.faceLocked, 0)
+        XCTAssertNil(receipt.entry.faceLockedAt)
+        XCTAssertEqual(receipt.entry.archivedAt, 93)
+        XCTAssertEqual(receipt.entry.authorId, 77)
+        XCTAssertGreaterThan(try XCTUnwrap(receipt.entry.updatedAt), 1735689600000)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: primary)) as? [String: Any])
+        let items = try XCTUnwrap(object["items"] as? [[String: Any]])
+        XCTAssertEqual(items[0]["face_locked"] as? Int, 0)
+        XCTAssertNil(items[0]["face_locked_at"])
+        XCTAssertEqual(items[0]["updated_at"] as? Int, receipt.entry.updatedAt)
+        XCTAssertEqual(items[0]["unknown"] as? [String: Int], ["keep": 9])
+        XCTAssertEqual(items[0]["is_mine"] as? Bool, false)
+        XCTAssertEqual(items[1]["unknown"] as? String, "untouched")
+        XCTAssertNil(try unlockRow())
+        XCTAssertNil(try unlockRow(receipt.entry))
+    }
+
+    func testUnlockRowPreservesLegacyViewerBitsButRejectsDisplayedPlaceholder() throws {
+        var legacy = displayed
+        legacy.placeholder = true
+        legacy.isMine = false
+        try BearyJSON.encoder.encode([legacy]).writeAtomically(to: primary)
+        XCTAssertNil(try unlockRow(legacy))
+        let receipt = try XCTUnwrap(unlockRow())
+        XCTAssertNil(receipt.entry.placeholder)
+        XCTAssertEqual(receipt.entry.isMine, true)
+        let rows = try BearyJSON.decoder.decode([Entry].self, from: Data(contentsOf: primary))
+        XCTAssertEqual(rows.first?.placeholder, true)
+        XCTAssertEqual(rows.first?.isMine, false)
+        XCTAssertEqual(rows.first?.faceLocked, 0)
+    }
+
+    func testUnlockRowOriginalIncludesAuthorContentVersionLockAndDay() throws {
+        let before = try Data(contentsOf: primary)
+        var changed = displayed
+        changed.authorId = 78
+        XCTAssertNil(try unlockRow(changed))
+        changed = displayed
+        changed.content = "replaced without a revision bump"
+        XCTAssertNil(try unlockRow(changed))
+        changed = displayed
+        changed.updatedAt = 1735689600012
+        XCTAssertNil(try unlockRow(changed))
+        changed = displayed
+        changed.faceLockedAt = 94
+        XCTAssertNil(try unlockRow(changed))
+        changed = displayed
+        changed.createdAt = 1735776000000
+        XCTAssertNil(try unlockRow(changed))
+        try before.writeAtomically(to: root.appendingPathComponent("2025-01-02.json"))
+        XCTAssertNil(try unlockRow())
+        XCTAssertEqual(try Data(contentsOf: primary), before)
+    }
+
+    func testUnlockRowMissingUnreadableFutureOrAmbiguousNeverSeeds() throws {
+        let before = try Data(contentsOf: primary)
+        let backup = root.appendingPathComponent("synthetic.bak")
+        try FileManager.default.moveItem(at: primary, to: backup)
+        XCTAssertNil(try unlockRow())
+        XCTAssertFalse(FileManager.default.fileExists(atPath: primary.path))
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: before) as? [String: Any])
+        var items = try XCTUnwrap(object["items"] as? [[String: Any]])
+        items[0]["faceLocked"] = 0
+        object["items"] = items
+        let ambiguous = try JSONSerialization.data(withJSONObject: object)
+        for data in [Data("{".utf8), Data("{\"schemaVersion\":99,\"items\":[]}".utf8), ambiguous] {
+            try data.writeAtomically(to: primary)
+            XCTAssertNil(try unlockRow())
+            XCTAssertEqual(try Data(contentsOf: primary), data)
+        }
+        XCTAssertEqual(try Data(contentsOf: backup), before)
+    }
+
+    func testUnlockRowFinalRetirementAndWriterABAAllowFreshRetry() throws {
+        let before = try Data(contentsOf: primary)
+        XCTAssertNil(try unlockRow(authorize: { false }))
+        for ownerChanged in [false, true] {
+            XCTAssertNil(try unlockRow(authorize: {
+                self.fence.retirePreparedRow(ownerChanged: ownerChanged)
+                return true
+            }))
+        }
+        XCTAssertNil(try unlockRow(authorize: {
+            self.fence.begin()
+            self.fence.end()
+            return true
+        }))
+        XCTAssertEqual(try Data(contentsOf: primary), before)
+        XCTAssertNotNil(try unlockRow())
+    }
+
+    func testUnlockRowConcurrentWinnerDuringFinalAuthorization() throws {
+        let entered = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let fence = self.fence
+        let file = primary
+        var newer = displayed
+        newer.faceLockedAt = 900
+        let winner = try BearyJSON.encoder.encode([newer])
+        let result = try unlockRow(authorize: {
+            DispatchQueue.global().async {
+                fence.begin()
+                defer { fence.end(); finished.signal() }
+                do { try winner.writeAtomically(to: file) } catch { XCTFail(String(describing: error)) }
+                entered.signal()
+                _ = resume.wait(timeout: .now() + 5)
+            }
+            XCTAssertEqual(entered.wait(timeout: .now() + 5), .success)
+            return true
+        })
+        resume.signal()
+        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success)
+        XCTAssertNil(result)
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+    }
+
+    func testUnlockRowPostInstallWinnerNeverReceivesStaleReceipt() throws {
+        var newer = displayed
+        newer.faceLockedAt = 905
+        let winner = try BearyJSON.encoder.encode([newer])
+        XCTAssertNil(try unlockRow(didInstall: {
+            do { try winner.writeAtomically(to: self.primary) } catch { XCTFail(String(describing: error)) }
+        }))
+        XCTAssertEqual(try Data(contentsOf: primary), winner)
+    }
+    private var sealedCallback: Entry {
+        let source = displayed
+        var binding = Entry()
+        binding.id = source.id
+        binding.createdAt = source.createdAt
+        binding.tzName = source.tzName
+        binding.faceLocked = source.faceLocked
+        binding.faceLockedAt = source.faceLockedAt
+        binding.authorId = source.authorId
+        binding.isMine = source.isMine
+        return binding
+    }
+
+    func testLockCardSelectsTappedDuplicateThenUsesRealUnlock() throws {
+        var pinned = displayed
+        pinned.content = "other occurrence"
+        let proof = try XCTUnwrap(BearyEntrySyncStore.LockCardProof(displayed, binding: sealedCallback,
+                                                                  row: 1, generation: 8))
+        let rows = [pinned, displayed]
+        XCTAssertNil(proof.resolve(rows, at: 0, generation: 8, callback: sealedCallback))
+        XCTAssertNil(proof.resolve([displayed, pinned], at: 1, generation: 8, callback: sealedCallback))
+        XCTAssertNil(proof.resolve([displayed], at: 1, generation: 8, callback: sealedCallback))
+        XCTAssertNil(proof.resolve(rows, at: 1, generation: 9, callback: sealedCallback))
+        XCTAssertNil(proof.resolve(rows, at: 1, generation: 8, callback: pinned))
+        XCTAssertNotNil(proof.resolve(rows, at: 1, generation: 8, callback: displayed))
+        let tapped = try XCTUnwrap(proof.resolve(rows, at: 1, generation: 8, callback: sealedCallback))
+        XCTAssertTrue(BearyEntrySyncStore.sameDisplayedRow(tapped, displayed))
+        let receipt = try XCTUnwrap(unlockRow(tapped))
+        XCTAssertEqual(receipt.entry.faceLocked, 0)
+        XCTAssertEqual(fence.current(), receipt.publication)
+    }
+
+    func testLockCardSameRevisionSameMillisecondCannotRebind() throws {
+        var original = displayed
+        original.updatedAt = 1735689600007
+        original.liveVideos = ["image": "original"]
+        let proof = try XCTUnwrap(BearyEntrySyncStore.LockCardProof(original, binding: sealedCallback,
+                                                                  row: 0, generation: 1))
+        var next = original
+        next.content = "silently replaced"
+        XCTAssertNil(proof.resolve([next], at: 0, generation: 1, callback: sealedCallback))
+        next = original
+        next.liveVideos?["image"] = "winner"
+        XCTAssertNil(proof.resolve([next], at: 0, generation: 1, callback: sealedCallback))
+        next = original
+        next.createdAt = 1735776000000
+        XCTAssertNil(proof.resolve([next], at: 0, generation: 1, callback: sealedCallback))
+        next = original
+        next.tzName = "America/Los_Angeles"
+        XCTAssertNil(proof.resolve([next], at: 0, generation: 1, callback: sealedCallback))
+        next = original
+        next.updatedAt = 1735689600008
+        XCTAssertNil(proof.resolve([next], at: 0, generation: 1, callback: sealedCallback))
+        var stale = sealedCallback
+        stale.authorId = 78
+        XCTAssertNil(proof.resolve([original], at: 0, generation: 1, callback: stale))
+        stale = sealedCallback
+        stale.faceLockedAt = 93
+        XCTAssertNil(proof.resolve([original], at: 0, generation: 1, callback: stale))
+        XCTAssertNotNil(proof.resolve([original], at: 0, generation: 1, callback: sealedCallback))
+    }
+
+    func testLockCardNoProofOrChangedPrimaryCannotUnlock() throws {
+        var invalid = displayed
+        invalid.createdAt = nil
+        XCTAssertNil(BearyEntrySyncStore.LockCardProof(invalid, binding: sealedCallback, row: 0, generation: 1))
+        invalid = displayed
+        invalid.locationLatitude = .nan
+        XCTAssertNil(BearyEntrySyncStore.LockCardProof(invalid, binding: sealedCallback, row: 0, generation: 1))
+        invalid = displayed
+        invalid.placeholder = true
+        XCTAssertNil(BearyEntrySyncStore.LockCardProof(invalid, binding: sealedCallback, row: 0, generation: 1))
+        let proof = try XCTUnwrap(BearyEntrySyncStore.LockCardProof(displayed, binding: sealedCallback,
+                                                                  row: 0, generation: 1))
+        let tapped = try XCTUnwrap(proof.resolve([displayed], at: 0, generation: 1, callback: sealedCallback))
+        var winner = displayed
+        winner.content = "changed after opening menu"
+        let bytes = try BearyJSON.encoder.encode([winner])
+        try bytes.writeAtomically(to: primary)
+        XCTAssertNil(try unlockRow(tapped))
+        XCTAssertEqual(try Data(contentsOf: primary), bytes)
+        let fresh = try XCTUnwrap(BearyEntrySyncStore.LockCardProof(winner, binding: sealedCallback,
+                                                                  row: 0, generation: 2))
+        let retry = try XCTUnwrap(fresh.resolve([winner], at: 0, generation: 2, callback: sealedCallback))
+        XCTAssertEqual(try unlockRow(retry)?.entry.content, winner.content)
+    }
+
 }
 #endif
 

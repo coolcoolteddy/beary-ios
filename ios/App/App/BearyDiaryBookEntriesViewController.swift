@@ -19,6 +19,7 @@ private enum BearyDiaryBookEntriesMetrics {
 }
 
 final class BearyDiaryBookEntriesViewController: UIViewController {
+    private var lockMenu = BearyDiaryLock.LockMenu()
 
     /// 封面飞入落点（抽屉点本共享转场；仅 .book 时可见）。
     var coverFlightTargetView: UIView { headerCoverView }
@@ -42,7 +43,13 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     var onVaultChanged: ((Entry) -> Void)?
 
     private let filter: BearyDiaryBookFilter
-    private var entries: [Entry] = []
+    private var entries: [Entry] = [] {
+        didSet {
+            lockMenu.revalidate { source in
+                entries.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
+            }
+        }
+    }
     /// 置顶在途守卫（按篇记）。
     private var pinBusyIds = Set<String>()
     /// 本页置顶／归档成功过：页退出时通知容器刷新时间线（删除已由容器
@@ -181,6 +188,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        lockMenu.leave()
         if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // 真正离开本页（pop／modal 关）且本页置顶／归档成功过时，通知容器
         // 刷新时间线（置顶徽标／归档行的时间线侧模型不在本页手里）；
@@ -277,6 +285,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     }
 
     private func reload() {
+        lockMenu = lockMenu.bound(to: BearyBookmarkStore.currentOwner())
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let all = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
         switch filter {
@@ -328,7 +337,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
     /// 回应只改本页模型与可见行，不刷整表）。
     /// 卡片 ⋯ 菜单：共用 BearyDiaryMoreMenu，与时间线／详情同一份
     /// 8 行带图标菜单（暗格走隐私页，不再一键直达）。
-    private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry) {
+    private func wireCell(_ cell: BearyDiaryCardCell, entry: Entry, at indexPath: IndexPath) {
         // Resolve against the controller's current model. Never capture a
         // locked diary in a callback owned by a reusable cell.
         let binding = entry.cardCallbackBinding
@@ -346,8 +355,37 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             guard let entry = resolve(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
             self?.onOpenEntry?(entry)
         }
-        cell.onMoreRequested = { [weak self] _, _ in
-            guard let self = self, let entry = resolve() else { return }
+        let proof = BearyEntrySyncStore.LockCardProof(entry, binding: binding, row: indexPath.row,
+                                                       generation: cell.lockBlurView.menuGeneration)
+        cell.onMoreRequested = { [weak self, weak lockMenu, weak cell] callback, _ in
+            guard let self = self else { return }
+            guard let lockMenu, self.lockMenu === lockMenu, let cell else { return }
+            guard cell.lockBlurView.consumeMenuPress() else {
+                BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                return
+            }
+            let entry: Entry
+            if binding.isFaceLocked || callback.isFaceLocked {
+                guard BearyDiaryLock.LockMenu.currentCard(cell, in: self.tableView, at: indexPath),
+                      let exact = proof?.resolve(self.entries, at: indexPath.row,
+                          generation: cell.lockBlurView.menuGeneration, callback: callback) else {
+                    BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                    return
+                }
+                entry = exact
+            } else {
+                entry = binding
+            }
+            let handleLockToggle = lockMenu.handler(for: entry, isCurrent: { [weak self] source in
+                guard let self, self.viewIfLoaded?.window != nil else { return false }
+                if source.isFaceLocked {
+                    return self.entries.indices.contains(indexPath.row) &&
+                        BearyEntrySyncStore.sameDisplayedRow(self.entries[indexPath.row], source)
+                }
+                return self.entries.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
+            }, completion: { [weak self] updated in
+                self?.applyLockChange(updated, original: entry)
+            })
             let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
@@ -355,7 +393,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
                 onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
                 onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
                 isLocked: entry.isFaceLocked,
-                onLockToggle: { [weak self] in self?.handleLockToggle(entry) },
+                onLockToggle: { handleLockToggle(entry) },
                 onSaveAsImage: { [weak self] in
                     guard let self = self else { return }
                     BearyShareImageOptionsViewController.show(from: self, entry: entry)
@@ -701,30 +739,22 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
         }
     }
 
-    /// 日记上锁切换（时间线 handleLockToggle 同款）：先验 Face ID（上锁与
-    /// 取消上锁都要验），通过后写盘，成功就地改本页副本＋刷可见行；
-    /// 写盘失败不改界面、只 toast。取消／失败静默留在原地。
-    private func handleLockToggle(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 上锁是作者动作——非作者不执行（时间线同款纵深门控）。
-        let targetLocked = !entry.isFaceLocked
-        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
-            guard let self = self else { return }
-            guard granted else { return }
-            guard let updated = BearyDiaryLock.setLocked(entry: entry, locked: targetLocked) else {
-                BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                return
-            }
-            for index in self.entries.indices where self.entries[index].id == entryId {
-                self.entries[index].faceLocked = updated.faceLocked
-                self.entries[index].faceLockedAt = updated.faceLockedAt
-                self.entries[index].updatedAt = updated.updatedAt
-            }
-            self.didChangeEntries = true
-            if let row = self.entries.firstIndex(where: { $0.id == entryId }),
-               row < self.tableView.numberOfRows(inSection: 0) {
-                BearyLockRowUpdate.reconfigure(self.tableView, paths: [IndexPath(row: row, section: 0)])
-            }
+    private func applyLockChange(_ updated: Entry?, original: Entry) {
+        guard let updated, let entryId = updated.id else {
+            BearyToast.show(in: view, message: BearyRepeatedCopy.operationFailedRetry)
+            return
+        }
+        for index in entries.indices where entries[index].id == entryId {
+            guard updated.isFaceLocked || BearyEntrySyncStore.sameDisplayedRow(entries[index], original)
+            else { continue }
+            entries[index].faceLocked = updated.faceLocked
+            entries[index].faceLockedAt = updated.faceLockedAt
+            entries[index].updatedAt = updated.updatedAt
+        }
+        didChangeEntries = true
+        if let row = entries.firstIndex(where: { $0.id == entryId }),
+           row < tableView.numberOfRows(inSection: 0) {
+            BearyLockRowUpdate.reconfigure(tableView, paths: [IndexPath(row: row, section: 0)])
         }
     }
 
@@ -774,7 +804,7 @@ extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableVie
         }
         let entry = entries[indexPath.row]
         cell.configure(with: entry)
-        wireCell(cell, entry: entry)
+        wireCell(cell, entry: entry, at: indexPath)
         return cell
     }
 

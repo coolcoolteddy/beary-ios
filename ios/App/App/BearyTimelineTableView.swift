@@ -134,9 +134,33 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
-        cell.onMoreEntry = { [weak self] entry, _ in
-            guard let self, let source = self.sourceForCard(entry) else { return }
-            self.presentTimelineMoreMenu(entry: source)
+        let sectionDay = sections[indexPath.section].dayKey
+        let configured = sections[indexPath.section].entries[entryRow]
+        let wasLocked = configured.isFaceLocked
+        let proof = BearyEntrySyncStore.LockCardProof(configured, binding: configured.cardCallbackBinding,
+                                                       row: entryRow, generation: cell.lockBlurView.menuGeneration)
+        cell.onMoreEntry = { [weak self, weak lockMenu, weak cell] callback, _ in
+            guard let lockMenu, self?.lockMenu === lockMenu, let self, let cell else { return }
+            guard cell.lockBlurView.consumeMenuPress() else {
+                BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                return
+            }
+            let source: Entry
+            if wasLocked || callback.isFaceLocked {
+                let current = self.currentSections()
+                guard BearyDiaryLock.LockMenu.currentCard(cell, in: self.tableView, at: indexPath),
+                      current.indices.contains(indexPath.section), current[indexPath.section].dayKey == sectionDay,
+                      let row = self.entryRow(forTableRow: indexPath.row, section: indexPath.section),
+                      let exact = proof?.resolve(current[indexPath.section].entries, at: row,
+                          generation: cell.lockBlurView.menuGeneration, callback: callback) else {
+                    BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                    return
+                }
+                source = exact
+            } else {
+                source = callback
+            }
+            self.presentTimelineMoreMenu(entry: source, at: indexPath, sectionDay: sectionDay, row: entryRow)
         }
         cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
         // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
