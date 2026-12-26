@@ -1006,6 +1006,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         toView.frame = transitionContext.finalFrame(for: toVC)
         // 首帧提交：详情先按终态排好版再开动画，中间不闪。
         toView.layoutIfNeeded()
+        if let detail = transitionContext.viewController(forKey: .from) as? BearyDetailViewController,
+           detail.editPaper?.animate(transitionContext, opening: true, duration: duration) == true { return }
         // 减动效：只淡入，不动位置、不加遮罩，封面不飞（载荷直接收尾解冻）。
         if UIAccessibility.isReduceMotionEnabled {
             finishCoverFlight()
@@ -1145,6 +1147,8 @@ final class BearyParallaxAnimator: NSObject, UIViewControllerAnimatedTransitioni
         toView.frame = transitionContext.finalFrame(for: toVC)
         // 详情只读返回：退场动画起播前先把来源列表放回打开时的视口位置。
         onDismissWillStart?()
+        if gestureDismiss == nil, abs(startOffset) < 1, let detail = toVC as? BearyDetailViewController,
+           detail.editPaper?.animate(transitionContext, opening: false, duration: duration) == true { return }
         // 减动效：只淡出，不动位置、不加遮罩（交接飞行一并清理，不留藏图）。
         if UIAccessibility.isReduceMotionEnabled {
             handedFlight?.cleanup()

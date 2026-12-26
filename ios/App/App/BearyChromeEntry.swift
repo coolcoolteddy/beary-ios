@@ -445,6 +445,7 @@ extension BearyChromeViewController {
         } else {
             pendingDetailReturn = nil
         }
+        let scope = BearyDetailEditPaper.Scope()
         let detail = BearyDetailViewController(entry: entry)
         // 全站返回手势补齐：详情此前只有 fadeRise、没有左边缘右滑；改走
         // EdgeDismiss（视差右滑入 + 跟手 dismiss；详情关闭无副作用，onDismissed
@@ -506,16 +507,33 @@ extension BearyChromeViewController {
         detail.onDismissed = { [weak self] entryId in
             self?.restoreDetailReturnPosition(entryId: entryId)
         }
+        // A layout fallback is still the original tap. Never renew credentials for a stale detail.
+        let native: (Entry, BearyEntrySnapshot?) -> Void = { [weak self, weak detail] entry, snapshot in
+            guard let self, let detail, !detail.isBeingDismissed, !self.isComposerPresented() else { return }
+            guard scope.admits(detail) else { BearyDetailEditPaper.rejectStale(detail); return }
+            detail.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                guard scope.current else { return }
+                self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot, scope: scope,
+                                             paper: nil, verifiedLockState: nil)
+            }
+        }
         detail.onEdit = { [weak self, weak detail] entry in
-            detail?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.presentComposerForEdit(entry: entry)
+            guard let self, let detail, detail.editPaper == nil, !detail.isBeingDismissed,
+                  !self.isComposerPresented() else { return }
+            #if DEBUG
+            BearyScreenshotSeed.paperScopeFault(detail)
+            #endif
+            guard scope.admits(detail) else { BearyDetailEditPaper.rejectStale(detail); return }
+            if source == .timeline, self.presentedViewController === detail,
+               let paper = BearyDetailEditPaper(detail, entry: entry, scope: scope) {
+                paper.prepare(entry, fallback: { native(entry, nil) }) { [weak self] verifiedLockState in
+                    self?.presentComposerForEdit(entry: entry, scope: scope, paper: paper, verifiedLockState: verifiedLockState)
+                }
+                return
             }
+            native(entry, nil)
         }
-        detail.onRestoreSnapshotToEditor = { [weak self, weak detail] entry, snapshot in
-            detail?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.presentComposerForEdit(entry: entry, restoredSnapshot: snapshot)
-            }
-        }
+        detail.onRestoreSnapshotToEditor = { entry, snapshot in native(entry, snapshot) }
         detail.onDelete = { [weak self, weak detail] entry in
             detail?.dismiss(animated: BearyMotion.animated(true)) {
                 self?.confirmAndDeleteEntry(entry)
@@ -896,15 +914,29 @@ extension BearyChromeViewController {
     /// 全部编辑入口的唯一汇合点——日记上锁门（2026-12-11）：已上锁的篇编辑前
     /// 先过 Face ID（不然从菜单就能绕过锁）；取消／失败不开编辑器。
     func presentComposerForEdit(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
-        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else { return }
-        BearyDiaryLock.requestAccessIfLocked(entry: entry) { [weak self] granted in
-            guard let self = self, granted, BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
-            self.presentComposerForEditVerified(entry: entry, restoredSnapshot: restoredSnapshot)
+        presentComposerForEdit(entry: entry, restoredSnapshot: restoredSnapshot, scope: .init(), paper: nil, verifiedLockState: nil)
+    }
+
+    private func presentComposerForEdit(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil,
+                                        scope: BearyDetailEditPaper.Scope, paper: BearyDetailEditPaper?, verifiedLockState: Bool?) {
+        guard scope.current else { paper?.abandon(); return }
+        BearyDiaryLock.requestAccessIfLocked(entry: entry, verifiedLockState: verifiedLockState) { [weak self] granted in
+            guard let self, granted, scope.current else { paper?.abandon(); return }
+            if let paper {
+                guard restoredSnapshot == nil, let detail = paper.detail,
+                      self.topmostViewController() === detail, !self.isComposerPresented(),
+                      detail.editPaper === paper, paper.canOpen else {
+                    paper.cancelTap()
+                    return
+                }
+            }
+            self.presentComposerForEditVerified(entry: entry, restoredSnapshot: restoredSnapshot, paper: paper)
         }
     }
 
-    /// presentComposerForEdit 本体（验锁后的落点；原函数体一字不动）。
-    private func presentComposerForEditVerified(entry: Entry, restoredSnapshot: BearyEntrySnapshot? = nil) {
+    /// All edit routes still pass through the same lock gate.
+    private func presentComposerForEditVerified(entry: Entry, restoredSnapshot: BearyEntrySnapshot?,
+                                                paper: BearyDetailEditPaper?) {
         if isComposerPresented() { return }
         // 游客本地篇（authorId == -1 且未登录）放行进编辑器：保存走
         // 编辑器本地路落 -1 桶，不发服务端；其余未登录仍弹登录。
@@ -928,31 +960,49 @@ extension BearyChromeViewController {
             let ticket = c.editDocumentClearTicket
             let session = SessionManager.shared.currentSessionGeneration
             let auth = SessionManager.shared.currentAuthEpoch
-            c.dismiss(animated: BearyMotion.animated(true)) {
-                guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
-                      SessionManager.shared.currentSessionGeneration == session,
-                      SessionManager.shared.currentAuthEpoch == auth else { return }
-                // commitEditSave already persisted the complete entry. This
-                // callback only projects the accepted result into the UI.
-                self.timelineVC?.applyEditedEntry(updated)
-                self.profileVC?.applyEditedEntry(updated)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
-                    BearyWidgetSnapshotWriter.refresh()
+            // Only commitEditSave reaches here. Visual admission never owns the write or list projections.
+            let close = {
+                guard c.editDocumentClearIsCurrent else { c.retireClearedEditDocument(); return }
+                c.dismiss(animated: BearyMotion.animated(paper?.withdrawn != true)) {
+                    guard BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                          SessionManager.shared.currentSessionGeneration == session,
+                          SessionManager.shared.currentAuthEpoch == auth else { return }
+                    // commitEditSave already persisted the complete entry. This
+                    // callback only projects the accepted result into the UI.
+                    self.timelineVC?.applyEditedEntry(updated)
+                    self.profileVC?.applyEditedEntry(updated)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                        guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+                        BearyWidgetSnapshotWriter.refresh()
+                    }
                 }
             }
+            if let paper { paper.acceptCommit(updated, from: c, close: close) }
+            else { close() }
         }
         c.onCancelled = { [weak c] in
             // 112 返回未改不刷新：取消（含编辑倒计时到点自动关闭）没有保存，
             // 服务端内容一字未动，故只关编辑器，不刷新首页、不重拉时间线；
             // 以前这里无条件 refreshFeed + reloadTimeline，正是“没改也刷新”的
             // 一路。保存成功走上面的 onUpdated 定向同步，不受影响。
-            c?.dismiss(animated: BearyMotion.animated(true))
+            paper?.checkReveal()
+            c?.dismiss(animated: BearyMotion.animated(paper?.withdrawn != true))
         }
         c.onRequireLogin = { [weak self] in
             self?.presentLoginGate()
         }
         configureComposerPresentation(c, forEdit: true)
+        #if DEBUG
+        if paper == nil { BearyScreenshotSeed.paperCheckNative(entry, editor: c) }
+        #endif
+        if let paper, let detail = paper.detail {
+            paper.attach(c)
+            composerEdgeDismiss?.onSourceViewWillReveal = { [weak paper] in paper?.checkReveal() }
+            detail.present(c, animated: BearyMotion.animated(true)) { [weak paper] in
+                paper?.didPresent()
+            }
+            return
+        }
         // 两栏：编辑器嵌右栏（详情已由 onEdit 先关）；单栏走原 modal。
         // P1-5：modal 盖着时不嵌（canEmbedInSplitPane），编辑器叠
         // modal 之上；右栏旧详情保留，关编辑器后仍在原位。
@@ -966,4 +1016,642 @@ extension BearyChromeViewController {
         topmostViewController().present(c, animated: BearyMotion.animated(true))
     }
 
+}
+
+// One timeline detail, one editor. No text/image replicas, cached frames or global transition state.
+@MainActor
+final class BearyDetailEditPaper {
+    @MainActor
+    struct Scope {
+        let ticket = BearyLocalClearDurableState.captureLocalMutation()
+        private let owner = BearyBookmarkStore.currentOwner()
+        private let generation = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        private let cloud = BearyCloudKitCheckpointStore.currentClearEpoch
+        private let purge = BearyEntrySync.shared.purgeGeneration(forAccountId: BearyBookmarkStore.accountId)
+
+        var current: Bool {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && owner == BearyBookmarkStore.currentOwner()
+        }
+
+        // A checkpoint reset can be cloud-only. These epochs belong to the visual proof.
+        var paperCurrent: Bool {
+            current && generation == BearyPeoplePublicationFence.shared.rowOwnerGeneration
+                && cloud == BearyCloudKitCheckpointStore.currentClearEpoch
+                && purge == BearyEntrySync.shared.purgeGeneration(forAccountId: owner.accountId)
+        }
+
+        func admits(_ detail: BearyDetailViewController) -> Bool {
+            detail.bookmarkEntryOwner == owner && current
+        }
+    }
+
+    static func rejectStale(_ detail: BearyDetailViewController) {
+        disableOldHero(in: detail)
+        detail.view.accessibilityElementsHidden = true
+        detail.view.isHidden = true
+        if !detail.isBeingDismissed, detail.presentedViewController == nil { detail.dismiss(animated: false) }
+    }
+
+    private struct Version: Equatable {
+        let id: String
+        let author, created: Int
+        let updated, faceLock, archive: Int?
+        let zone, visibility: String?
+        let isPublic: Bool?
+        let fingerprint: String
+
+        init?(_ entry: Entry) {
+            guard entry.isContentExposable, entry.isLocked != true,
+                  let id = entry.id, !id.isEmpty, let author = entry.authorId,
+                  let created = entry.createdAt, created > 0,
+                  entry.quoteId == nil, entry.quote == nil, entry.voiceKey == nil,
+                  entry.voiceDuration == nil, entry.voiceFileExtension == nil,
+                  entry.videoKey == nil, entry.videoUrl == nil, (entry.images ?? []).isEmpty else { return nil }
+            self.id = id
+            self.author = author
+            self.created = created
+            updated = entry.updatedAt
+            faceLock = entry.faceLockedAt
+            archive = entry.archivedAt
+            zone = entry.tzName
+            visibility = entry.visibility
+            isPublic = entry.isPublic
+            fingerprint = BearyEntrySyncStore.contentFingerprint(entry)
+        }
+
+        func follows(_ old: Version) -> Bool {
+            guard let updated else { return false }
+            return id == old.id && author == old.author && created == old.created && zone == old.zone
+                && faceLock == old.faceLock && archive == old.archive && updated > (old.updated ?? 0)
+        }
+    }
+
+    // #4542 checks all primary days, the exact source day and model, blocked IDs and trash.
+    // The read is never performed in UIKit admission, animation or gesture callbacks.
+    private typealias Row = BearyEntrySyncStore.RowSnapshot
+    private var proof: Row?
+    private var readID: UUID?
+    private enum Result { case verified(Row), busy, rejected }
+
+    // Publication is global. A changed generation invalidates the proof, not the document.
+    // Retry one scan at a time, with the same owner, page and immutable input. The deadline
+    // also wins over a stuck disk read. Late replies cannot resolve a newer request.
+    private func read(_ entry: Entry, completion: @escaping (Result) -> Void) {
+        let id = UUID()
+        readID = id
+        let deadline = DispatchTime.now() + 0.35
+        let account = motionOwner.accountId
+        func finish(_ result: Result) {
+            guard readID == id else { return }
+            readID = nil
+            completion(result)
+        }
+        func retry() {
+            if let detail, detail.editPaper === self { mask(detail) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.025) { attempt() }
+        }
+        func attempt() {
+            guard readID == id else { return }
+            guard !withdrawn, documentCurrent else { finish(.rejected); return }
+            guard DispatchTime.now() < deadline else { finish(.busy); return }
+            // A cloud-only reset retires motion permanently for this pair. A fresh
+            // owner can prove the same unlocked row, never grant a new edit or reveal.
+            if !proofOwner.active {
+                interrupted = true
+                guard !scope.paperCurrent, let next = BearyDiaryLock.MutationIdentity(),
+                      next.accountId == account, next.clear == ticket, documentCurrent else {
+                    finish(.rejected)
+                    return
+                }
+                proof = nil
+                proofOwner = next
+            }
+            guard let source = Row.capture() else { retry(); return }
+            #if DEBUG
+            BearyScreenshotSeed.paperWriteDuringRead(entry)
+            if BearyScreenshotSeed.paperDelayFirstResult(entry) {
+                DispatchQueue.main.asyncAfter(deadline: deadline + 0.2) { finish(.rejected) }
+                return
+            }
+            #endif
+            DispatchQueue.global(qos: .userInitiated).async {
+                var original = entry
+                original.isMine = true
+                original.placeholder = nil
+                let valid = entry.isContentExposable && entry.isLocked != true && !entry.isFaceLocked
+                    && entry.authorId == account
+                    && BearyEntrySyncStore.matchesCommentSource(original, accountId: account, source: source)
+                DispatchQueue.main.async {
+                    guard self.readID == id else { return }
+                    guard !self.withdrawn, self.documentCurrent else { finish(.rejected); return }
+                    guard DispatchTime.now() < deadline else { finish(.busy); return }
+                    guard source.current(), source.admitsCommentCallback({ self.proofOwner.active }) else {
+                        retry()
+                        return
+                    }
+                    finish(valid ? .verified(source) : .rejected)
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: deadline) { finish(.busy) }
+        attempt()
+    }
+
+    private var authorized: Bool {
+        documentCurrent && !withdrawn
+            && proof?.admitsCommentCallback({ proofOwner.active }) == true
+    }
+
+    private(set) weak var detail: BearyDetailViewController?
+    private weak var composer: BearyComposerViewController?
+    private weak var timeline: BearyTimelineViewController?
+    private let ticket: BearyLocalClearDurableState.LocalMutationTicket
+    private let scope: Scope
+    private let motionOwner: BearyDiaryLock.MutationIdentity
+    private var proofOwner: BearyDiaryLock.MutationIdentity
+    private let credential = SessionManager.shared.currentSessionToken().map { BearyCrypto.sha256Hex($0) }
+    private var version: Version
+    private var presenting = false
+    private var preparing = true
+    private var acceptedUpdate = false
+    private var savingReturn = false
+    private var opened = false
+    private var committed = false
+    private(set) var withdrawn = false
+    private var interrupted = false
+    private var observers: [NSObjectProtocol] = []
+    private var animator: UIViewPropertyAnimator?
+
+    init?(_ detail: BearyDetailViewController, entry: Entry,
+          scope: Scope) {
+        guard scope.admits(detail), scope.paperCurrent, !SessionManager.shared.authUnknown, let ticket = scope.ticket, let version = Version(entry),
+              entry.isMine == true || entry.authorId == SessionManager.localAccountId || SessionManager.shared.isLoggedIn,
+              let owner = BearyDiaryLock.MutationIdentity(),
+              owner.accountId == version.author, owner.clear == ticket,
+              let chrome = detail.presentingViewController as? BearyChromeViewController,
+              let timeline = chrome.timelineVC else { return nil }
+        self.detail = detail
+        self.timeline = timeline
+        self.motionOwner = owner
+        self.proofOwner = owner
+        self.scope = scope
+        self.ticket = ticket
+        self.version = version
+        guard readyToEdit else { return nil }
+    }
+
+    private var samePage: Bool {
+        guard let detail, let timeline,
+              let chrome = detail.presentingViewController as? BearyChromeViewController else { return false }
+        return chrome.presentedViewController === detail && !chrome.splitActive
+            && chrome.currentPage == .timeline && chrome.timelineVC === timeline
+            && chrome.pendingDetailReturn?.source == .timeline
+            && chrome.pendingDetailReturn?.entryId == version.id
+            && documentCurrent
+    }
+
+    private var documentCurrent: Bool {
+        guard let detail else { return false }
+        return scope.admits(detail) && Version(detail.entry) == version
+            && SessionManager.shared.currentSessionToken().map({ BearyCrypto.sha256Hex($0) }) == credential
+            && !SessionManager.shared.authUnknown && !BearyAppLockManager.shared.isLocked
+            && UIApplication.shared.applicationState == .active
+    }
+
+    private var motionAllowed: Bool {
+        guard let detail, !interrupted, scope.paperCurrent, motionOwner.active, !UIAccessibility.isReduceMotionEnabled,
+              !UIAccessibility.isVoiceOverRunning, !BearyAppLockManager.shared.isLocked,
+              detail.traitCollection.userInterfaceIdiom == .phone,
+              !detail.traitCollection.preferredContentSizeCategory.isAccessibilityCategory else { return false }
+        return detail.view.window?.windowScene?.activationState == .foregroundActive
+    }
+
+    static func commentsIdle(_ detail: BearyDetailViewController) -> Bool {
+        detail.pendingAnnotationAnchor == nil && detail.commentPendingImage == nil
+            && detail.commentPickerAccess == nil && detail.activeCommentPicker == nil && !detail.commentSending
+            && !detail.commentInputTextView.isFirstResponder && !detail.commentInputTextView.hasText
+    }
+
+    // Read the already rendered sidecar and player. A hidden player alone can
+    // mean the recording exists but could not be configured.
+    static func plainDetail(_ detail: BearyDetailViewController) -> Bool {
+        guard let id = detail.entry.id, !id.isEmpty else { return false }
+        return detail.paperVoiceAbsentFor == id && detail.voicePlayerView.isHidden
+            && detail.detailAttachments.isEmpty && detail.detailAttachmentsStack.isHidden
+            && detail.detailAttachmentRowsStack.arrangedSubviews.isEmpty
+    }
+
+    static func plainEditor(_ editor: BearyComposerViewController) -> Bool {
+        editor.editAttachmentsBackfilled && editor.attachmentItems.isEmpty && editor.originalAttachments.isEmpty
+            && editor.voiceItem == nil && !editor.editVoiceRefillUnknown && !editor.editVoiceRemoved
+            && editor.imageItems.isEmpty && editor.videoItem == nil
+    }
+
+    private var readyToEdit: Bool {
+        guard let detail, samePage, motionAllowed, !detail.isBeingDismissed,
+              detail.presentedViewController == nil, detail.onCloseRequest == nil,
+              Self.commentsIdle(detail), Self.plainDetail(detail), detail.bodyLabel.text == detail.entry.content,
+              origin(detail.bodyLabel, in: detail.scrollView) != nil else { return false }
+        return true
+    }
+
+    var canOpen: Bool { readyToEdit && authorized }
+
+    func prepare(_ entry: Entry, fallback: @escaping () -> Void, open: @escaping (Bool) -> Void) {
+        guard let detail, detail.editPaper == nil else { return }
+        detail.editPaper = self
+        let page = detail.commentPresentation
+        observe()
+        read(entry) { [weak self] result in
+            guard let self, let detail = self.detail, detail.editPaper === self, self.preparing else { return }
+            guard self.install(result) else { return }
+            // A new selection, draft or navigation cancels the tap, never the document.
+            guard self.samePage, detail.commentPresentation == page, !detail.isBeingDismissed,
+                  detail.presentedViewController == nil, Self.commentsIdle(detail) else {
+                self.cancelTap()
+                return
+            }
+            guard self.readyToEdit else {
+                guard self.authorized else { self.cancelTap(); return }
+                detail.editPaper = nil
+                fallback()
+                return
+            }
+            open(false)
+        }
+    }
+
+    func cancelTap() {
+        guard let detail, detail.editPaper === self, preparing else { return }
+        if authorized { detail.editPaper = nil }
+        else { checkReveal() }
+    }
+
+    func abandon() {
+        guard let detail, detail.editPaper === self, preparing else { return }
+        withdraw()
+        Self.rejectStale(detail)
+    }
+
+    func attach(_ editor: BearyComposerViewController) {
+        preparing = false
+        presenting = true
+        composer = editor
+    }
+
+    func didPresent() {
+        guard presenting, let detail, detail.editPaper === self, let composer else { return }
+        #if DEBUG
+        BearyScreenshotSeed.paperWriteAfterPresentation(detail.entry)
+        #endif
+        presenting = false
+        checkReveal()
+        // Animation admission never owns editor dismissal, recovery, dirty state or progress.
+        if !composer.editDocumentClearIsCurrent {
+            composer.retireClearedEditDocument()
+            #if DEBUG
+            BearyScreenshotSeed.paperCheckRetirement(detail.entry, editor: composer)
+            #endif
+        }
+        else if composer.isEditOriginMismatch() { composer.refreshEditOriginFreeze() }
+    }
+
+    private func observe() {
+        let changes: [Notification.Name] = [
+            .bearyUserDidChange, .bearyLocalEntriesDidChange, .bearySyncDidComplete,
+            .bearyPeoplePrivacySourcesDidChange, BearyAPI.authEpochDidChange, // local-first: allow Observe local invalidation only.
+            BearyLocalClearDurableState.didBeginNotification, BearyDiaryLock.revealClearedNotification,
+            UIApplication.willResignActiveNotification, UIContentSizeCategory.didChangeNotification,
+            UIAccessibility.reduceMotionStatusDidChangeNotification, UIAccessibility.voiceOverStatusDidChangeNotification
+        ]
+        observers = changes.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let name = note.name
+                MainActor.assumeIsolated {
+                    guard let self, let detail = self.detail, detail.editPaper === self else { return }
+                    if name == UIApplication.willResignActiveNotification
+                        || name == BearyLocalClearDurableState.didBeginNotification {
+                        self.reject()
+                    } else if name == UIContentSizeCategory.didChangeNotification
+                        || name == UIAccessibility.reduceMotionStatusDidChangeNotification
+                        || name == UIAccessibility.voiceOverStatusDidChangeNotification {
+                        self.interrupted = true
+                        self.finishMotion()
+                    } else {
+                        self.checkReveal()
+                    }
+                }
+            }
+        }
+    }
+
+    deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    func acceptCommit(_ updated: Entry, from editor: BearyComposerViewController, close: @escaping () -> Void) {
+        guard !acceptedUpdate else { return }
+        acceptedUpdate = true
+        guard let detail, detail.editPaper === self, composer === editor,
+              detail.presentedViewController === editor, editor.presentingViewController === detail,
+              !editor.isBeingDismissed, !withdrawn else { close(); return }
+        // The primary write retired the old proof. Never preview that row while validating the new one.
+        mask(detail)
+        Self.disableOldHero(in: detail)
+        if !Self.plainEditor(editor) || !Self.plainDetail(detail) { interrupted = true }
+        guard samePage, editor.editDocumentClearTicket == ticket,
+              let next = Version(updated), next.follows(version),
+              editor.editingEntry.flatMap(Version.init) == next else {
+            withdraw()
+            close()
+            return
+        }
+        retrying = false
+        savingReturn = true
+        let interaction = editor.view.isUserInteractionEnabled
+        editor.view.isUserInteractionEnabled = false
+        // Bound only the optional visual read. The original close/projection runs once even on timeout.
+        func finish(_ source: Row?) {
+            guard savingReturn else { return }
+            savingReturn = false
+            editor.view.isUserInteractionEnabled = interaction
+            defer { close() }
+            guard detail.editPaper === self, composer === editor, !editor.isBeingDismissed,
+                  detail.presentedViewController === editor, editor.presentingViewController === detail,
+                  editor.editDocumentClearIsCurrent, editor.editingEntry.flatMap(Version.init) == next,
+                  Self.commentsIdle(detail), let source else { withdraw(); return }
+            proof = source
+            guard authorized else { withdraw(); return }
+            committed = true
+            version = next
+            UIView.performWithoutAnimation {
+                detail.entry = updated
+                detail.renderAll()
+                if !Self.plainDetail(detail) || !Self.plainEditor(editor) { interrupted = true }
+                detail.view.layoutIfNeeded()
+                guard authorized else { withdraw(); return }
+                detail.view.accessibilityElementsHidden = false
+                detail.view.isHidden = false
+            }
+        }
+        read(updated) { result in
+            if case .verified(let source) = result { finish(source) }
+            else { finish(nil) }
+        }
+    }
+
+    static func disableOldHero(in detail: BearyDetailViewController) {
+        guard let edge = detail.transitioningDelegate as? BearyEdgeDismissController else { return }
+        edge.sharedHeroCandidates = []
+        edge.sharedHeroSourceProvider = nil
+        edge.sharedHeroTargetProvider = nil
+    }
+
+    // Hiding the entire root also covers the reply bar (a sibling of the scroll view),
+    // late image completions, title, overlays and accessibility. No hierarchy is copied.
+    private func mask(_ detail: BearyDetailViewController) {
+        proof = nil
+        detail.view.accessibilityElementsHidden = true
+        detail.view.isHidden = true
+    }
+
+    private func withdraw() {
+        guard let detail, detail.editPaper === self else { return }
+        withdrawn = true
+        Self.disableOldHero(in: detail)
+        mask(detail)
+        detail.commentReplyBar.isHidden = true
+        detail.commentReplyBar.accessibilityElementsHidden = true
+        detail.scrollView.isHidden = true
+        detail.setContentVisible(false)
+        #if DEBUG
+        if !presenting, detail.entry.id == "seed-entry-1", BearyScreenshotSeed.isSeedEnabled,
+           ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe"),
+           detail.view.isHidden, detail.view.accessibilityElementsHidden,
+           detail.commentReplyBar.isHidden, detail.commentReplyBar.accessibilityElementsHidden,
+           detail.scrollView.isHidden {
+            composer?.textView.accessibilityIdentifier = "paper.withdrawn"
+        }
+        #endif
+        finishMotion()
+    }
+
+    private var returned = false
+    private var retrying = false
+    private var restoreContent: (() -> Void)?
+
+    // No permission decision on a timeout. Leave the existing close and retry controls
+    // available, never the reply bar, a hero source or an accessible copy of the entry.
+    private func offerRetry(_ detail: BearyDetailViewController) {
+        mask(detail)
+        retrying = true
+        guard preparing || returned else { return }
+        if restoreContent == nil {
+            let edge = detail.transitioningDelegate as? BearyEdgeDismissController
+            let source = edge?.sharedHeroSourceProvider
+            let target = edge?.sharedHeroTargetProvider
+            Self.disableOldHero(in: detail)
+            let state = detail.placeholderStateView
+            let hidden = detail.view.subviews.filter { $0 !== detail.closeButton && $0 !== state }
+                .map { ($0, $0.isHidden, $0.alpha, $0.accessibilityElementsHidden) }
+            let elements = detail.view.accessibilityElements
+            for (view, _, _, _) in hidden {
+                view.isHidden = true
+                view.alpha = 0
+                view.accessibilityElementsHidden = true
+            }
+            detail.view.accessibilityElements = [detail.closeButton, state]
+            // Keep asynchronous title and reply updates behind an opaque neutral backing.
+            let backing = UIView(frame: detail.view.bounds)
+            backing.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            backing.backgroundColor = detail.view.backgroundColor ?? .systemBackground
+            detail.view.addSubview(backing)
+            detail.view.bringSubviewToFront(state)
+            detail.view.bringSubviewToFront(detail.closeButton)
+            restoreContent = { [weak detail, weak edge] in
+                backing.removeFromSuperview()
+                edge?.sharedHeroSourceProvider = source
+                edge?.sharedHeroTargetProvider = target
+                state.isHidden = true
+                for (view, wasHidden, alpha, ax) in hidden {
+                    view.isHidden = wasHidden
+                    view.alpha = alpha
+                    view.accessibilityElementsHidden = ax
+                }
+                detail?.view.accessibilityElements = elements
+            }
+            state.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""),
+                            subtitle: nil, iconName: nil, actionTitle: NSLocalizedString("common.retry", comment: ""),
+                            onAction: { [weak self] in self?.revalidate() })
+            state.isHidden = false
+        }
+        detail.view.accessibilityElementsHidden = false
+        detail.view.isHidden = false
+    }
+
+    private func install(_ result: Result) -> Bool {
+        guard let detail, detail.editPaper === self else { return false }
+        guard documentCurrent, !withdrawn, !detail.isBeingDismissed else { reject(); return false }
+        switch result {
+        case .rejected: reject(); return false
+        case .busy: offerRetry(detail); return false
+        case .verified(let source):
+            proof = source
+            guard authorized else { offerRetry(detail); return false }
+            #if DEBUG
+            if interrupted, !motionOwner.active, scope.current, proofOwner.active,
+               BearyScreenshotSeed.isSeedEnabled, detail.entry.id == "seed-entry-1",
+               ProcessInfo.processInfo.arguments.contains("-PaperLateCloud"),
+               ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe") {
+                detail.moreButton.accessibilityIdentifier = "paper.rechecked"
+            }
+            #endif
+            restoreContent?()
+            restoreContent = nil
+            detail.view.accessibilityElementsHidden = false
+            detail.view.isHidden = false
+            return true
+        }
+    }
+
+    private func reject() {
+        guard let detail, detail.editPaper === self else { return }
+        withdraw()
+        if preparing || returned { Self.rejectStale(detail) }
+    }
+
+    private func revalidate() {
+        guard let detail, detail.editPaper === self, readID == nil, !savingReturn, !withdrawn else { return }
+        retrying = false
+        read(detail.entry) { [weak self] result in
+            guard let self else { return }
+            if self.composer?.isPublishing == true && !self.committed && !self.returned { return }
+            guard self.install(result) else { return }
+            if self.preparing || self.returned { self.detail?.editPaper = nil }
+        }
+    }
+
+    // Rechecked after keyboard retirement, before edge preview and on nonanimated returns.
+    func checkReveal() {
+        guard let detail, detail.editPaper === self else { return }
+        guard !withdrawn, documentCurrent else { reject(); return }
+        if !samePage { interrupted = true; finishMotion() }
+        if authorized { return }
+        if retrying { offerRetry(detail); return }
+        mask(detail)
+        if animator != nil {
+            interrupted = true
+            finishMotion()
+        }
+        // A save owns its own callback. Do not race it with a proof of the old version.
+        if readID != nil || savingReturn || (!returned && composer?.isPublishing == true && !committed) { return }
+        revalidate()
+    }
+
+    func finishReturn() -> Bool {
+        guard let detail, detail.editPaper === self else { return true }
+        if !preparing { returned = true }
+        checkReveal()
+        if withdrawn { return false }
+        if !preparing, authorized { detail.editPaper = nil }
+        return true
+    }
+
+    private func origin(_ body: UITextView, in scroll: UIScrollView) -> CGPoint? {
+        guard let window = body.window, !body.isHidden, body.alpha == 1,
+              body.bounds.width > 0, body.bounds.height > 0,
+              !scroll.isHidden, !scroll.isTracking, !scroll.isDragging, !scroll.isDecelerating,
+              abs(scroll.contentOffset.y + scroll.adjustedContentInset.top) < 1,
+              body.markedTextRange == nil, body.selectedRange.length == 0,
+              let text = body.text, !text.isEmpty, !text.contains("\u{FFFC}") else { return nil }
+        var ancestor = body.superview
+        while let view = ancestor, view !== window {
+            guard !view.isHidden, view.alpha == 1 else { return nil }
+            ancestor = view.superview
+        }
+        let caret = body.caretRect(for: body.beginningOfDocument)
+        let rect = body.convert(caret, to: window)
+        guard rect.height > 0, body.bounds.contains(CGPoint(x: caret.midX, y: caret.midY)),
+              scroll.convert(scroll.bounds, to: window).contains(rect),
+              window.bounds.contains(rect) else { return nil }
+        return CGPoint(x: rect.minX, y: rect.midY)
+    }
+
+    private func finishMotion() {
+        guard let animator, animator.state == .active else { return }
+        animator.stopAnimation(false)
+        animator.finishAnimation(at: .end)
+    }
+
+    // Replace the page slide for this exact pair. Both real first lines follow the same
+    // point at every fraction. The opaque editor supplies the only opacity change.
+    func animate(_ context: UIViewControllerContextTransitioning, opening: Bool, duration: TimeInterval) -> Bool {
+        checkReveal()
+        guard let detail, let composer, detail.editPaper === self, !withdrawn, animator == nil,
+              context.viewController(forKey: opening ? .to : .from) === composer,
+              context.view(forKey: opening ? .to : .from) === composer.view,
+              context.view(forKey: opening ? .from : .to) === detail.view,
+              !context.isInteractive, motionAllowed, samePage,
+              Self.plainDetail(detail), Self.plainEditor(composer),
+              (opening ? (!opened && !committed) : (opened && committed)),
+              composer.traitCollection.preferredContentSizeCategory == detail.traitCollection.preferredContentSizeCategory,
+              composer.view.window === detail.view.window, composer.view.transform.isIdentity,
+              composer.view.alpha == 1, detail.view.transform.isIdentity, detail.view.alpha == 1,
+              composer.editDocumentClearTicket == ticket, composer.editingEntry.flatMap(Version.init) == version,
+              !composer.isPublishing, composer.textView.text == detail.entry.content,
+              detail.bodyLabel.text == composer.textView.text,
+              (composer.headlineField.text ?? "") == (detail.entry.title ?? ""),
+              composer.contentView.transform.isIdentity, detail.contentColumnView.transform.isIdentity else { return false }
+        detail.view.layoutIfNeeded()
+        guard abs(detail.bodyLabel.bounds.width - composer.textView.bounds.width) <= 1,
+              let a = origin(detail.bodyLabel, in: detail.scrollView),
+              let b = origin(composer.textView, in: composer.scrollView),
+              abs(a.x - b.x) <= 1, abs(a.y - b.y) <= 64, authorized else { return false }
+
+        let delta = CGAffineTransform(translationX: b.x - a.x, y: b.y - a.y)
+        func apply(editorVisible: Bool) {
+            detail.contentColumnView.transform = editorVisible ? delta : .identity
+            composer.contentView.transform = editorVisible ? .identity : delta.inverted()
+            composer.view.alpha = editorVisible ? 1 : 0
+        }
+        apply(editorVisible: !opening)
+        let motion = UIViewPropertyAnimator(duration: duration, curve: opening ? .easeOut : .easeIn) {
+            apply(editorVisible: opening)
+        }
+        animator = motion
+        motion.addCompletion { [weak self, weak motion] _ in
+            let completed = !context.transitionWasCancelled
+            if let self, let motion, self.animator === motion, detail.editPaper === self {
+                self.animator = nil
+                #if DEBUG
+                if opening { BearyScreenshotSeed.paperEndpointFault(detail.entry, editor: composer) }
+                #endif
+                self.checkReveal()
+                let endpoint = completed && self.authorized && self.motionAllowed && self.samePage
+                    && Self.plainDetail(detail) && Self.plainEditor(composer)
+                    && composer.editDocumentClearTicket == self.ticket
+                    && composer.editingEntry.flatMap(Version.init) == self.version
+                if opening { self.opened = endpoint }
+                detail.contentColumnView.transform = .identity
+                composer.contentView.transform = .identity
+                composer.view.alpha = 1
+                #if DEBUG
+                if endpoint, BearyScreenshotSeed.isSeedEnabled,
+                   ProcessInfo.processInfo.arguments.contains("-BearyDetailPaperProbe") {
+                    // Only the live pair reaching its endpoint can satisfy the UI test.
+                    if opening {
+                        if BearyScreenshotSeed.paperCommentChecks(entry: detail.entry) {
+                            composer.textView.accessibilityIdentifier = "paper.editor"
+                        }
+                    }
+                    else { detail.moreButton.accessibilityIdentifier = "paper.saved" }
+                }
+                #endif
+            }
+            context.completeTransition(completed)
+        }
+        motion.startAnimation()
+        return true
+    }
 }
