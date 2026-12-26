@@ -802,7 +802,8 @@ extension BearyTimelineViewController {
             timelineLoadingMore = false
             return
         }
-        let knownIds = Set(timelineEntries.compactMap { $0.id })
+        let displayed = timelineEntries
+        let limit = pageLimit
         let nextPageSeq = timelineFirstPageSeq
         let sourceOwner = BearyBookmarkStore.currentOwner()
         // 首页卡修（2026-12-22）：本地分页落表走插行 diff（与服务器页
@@ -812,13 +813,22 @@ extension BearyTimelineViewController {
         // mergeLocalOnlyIntoTimeline 全桶合并，故只借 diff 落表一段。
         let oldSections = currentSections()
         dayDiskReadQueue.async { [weak self] in
+            let knownIds = Set(displayed.compactMap { $0.id })
             let local = self?.retiredLocalEntries(userId: userId) ?? []
-            let older = local.filter { entry in
-                guard let createdAt = entry.createdAt, let entryId = entry.id else { return false }
-                if knownIds.contains(entryId) { return false }
-                return createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId)
+            // 已按时间和 ID 降序。多找到一条即可确认有下一页，主队列只接收本页。
+            var nextRows: [Entry] = []
+            var hasMore = false
+            for entry in local {
+                guard let createdAt = entry.createdAt, let entryId = entry.id,
+                      !knownIds.contains(entryId),
+                      createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId) else { continue }
+                if nextRows.count == limit {
+                    hasMore = true
+                    break
+                }
+                nextRows.append(entry)
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [nextRows, hasMore] in
                 guard let strongSelf = self else { return }
                 strongSelf.timelineLoadingMore = false
                 guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
@@ -826,12 +836,11 @@ extension BearyTimelineViewController {
                       (SessionManager.shared.currentUser?.id == userId
                         || (SessionManager.shared.currentUser == nil
                             && userId == SessionManager.localAccountId)) else { return }
-                let nextRows = Array(older.prefix(strongSelf.pageLimit))
                 strongSelf.timelineEntries.append(contentsOf: nextRows)
                 if sourceOwner.accountId == userId {
                     strongSelf.registerFooterCorpus(entries: nextRows, owner: sourceOwner)
                 }
-                strongSelf.timelineHasMore = older.count > strongSelf.pageLimit
+                strongSelf.timelineHasMore = hasMore
                 strongSelf.timelinePageFailed = false
                 strongSelf.timelinePageFailureCount = 0
                 strongSelf.timelinePageRetryNotBefore = nil
