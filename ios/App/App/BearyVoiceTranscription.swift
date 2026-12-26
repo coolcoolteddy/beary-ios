@@ -52,6 +52,11 @@ struct BearyTranscriptRecord: Codable {
     var failureCode: String? = nil
     /// 源音频指纹（大小+时长）：录音被替换后旧转录作废，不张冠李戴。
     var sourceFingerprint: String? = nil
+    /// New confirmed recognition binds the actual source bytes. Legacy
+    /// coarse fingerprints remain readable but cannot prove a new official
+    /// diary-field promotion across a different recording.
+    var sourceHash: String? = nil
+    var attemptSourceHash: String? = nil
     /// 转录来源：ondevice（默认，手机本地识别）/ cloud（用户主动精修）。
     var source: String? = nil
     var updatedAt: Double = Date().timeIntervalSince1970
@@ -112,6 +117,71 @@ enum BearyTranscriptConsent {
 /// sidecar 存取：语音库目录内 <key>.transcript.json（扩展名 json 不在
 /// 语音支持列表里，audioURL 扫描不会误认）。
 enum BearyTranscriptStore {
+    // Serialize sidecar writers/receipts; the app's archive and voice-file
+    // writers are still distinct authorities, not an atomic multi-file store.
+    private static let lock = NSRecursiveLock()
+
+    struct Receipt: Equatable {
+        let path: String
+        let key: String
+        let fingerprint: String?
+    }
+
+    struct Snapshot {
+        let record: BearyTranscriptRecord
+        let receipt: Receipt
+    }
+
+    /// Read exact bytes or confirmed absence, never make a damaged file mean
+    /// an empty transcript. No directory creation on the read path.
+    static func snapshot(forKey key: String, accountId: Int?) -> Snapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !key.isEmpty, BearyVoiceStore.sanitizedId(key) == key,
+              let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId) else { return nil }
+        let url = dir.appendingPathComponent("\(key).transcript.json")
+        let receiptPath = url.standardizedFileURL.path
+        do {
+            guard url.isFileURL else { return nil }
+            let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { return nil }
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard let data = try handle.readToEnd() else { return nil }
+            guard let record = try? JSONDecoder().decode(BearyTranscriptRecord.self, from: data) else { return nil }
+            return Snapshot(record: record, receipt: Receipt(path: receiptPath, key: key,
+                fingerprint: BearyCrypto.sha256Hex(data)))
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return Snapshot(record: BearyTranscriptRecord(), receipt: Receipt(path: receiptPath, key: key, fingerprint: nil))
+        } catch { return nil }
+    }
+
+    static func receiptIsCurrent(_ receipt: Receipt, accountId: Int?) -> Bool {
+        snapshot(forKey: receipt.key, accountId: accountId)?.receipt == receipt
+    }
+
+    /// Checked editor/recognition update. A stale sidecar receipt may not
+    /// overwrite another editor, restore, deleted record, or a failed write.
+    static func saveChecked(_ proposed: BearyTranscriptRecord, expected: Receipt, accountId: Int?,
+                            authorized: () -> Bool) -> Snapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard authorized(), receiptIsCurrent(expected, accountId: accountId),
+              let url = fileURL(forKey: expected.key, accountId: accountId),
+              url.standardizedFileURL.path == expected.path,
+              BearyStoreSchema.mayWrite(to: url) else { return nil }
+        var record = proposed
+        record.updatedAt = Date().timeIntervalSince1970
+        guard let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()),
+              authorized() else { return nil }
+        do {
+            try data.writeAtomically(to: url)
+            guard FileManager.default.contents(atPath: url.path) == data else { return nil }
+            return Snapshot(record: record, receipt: Receipt(path: expected.path, key: expected.key,
+                fingerprint: BearyCrypto.sha256Hex(data)))
+        } catch { return nil }
+    }
     private static func fileURL(forKey key: String, accountId: Int?) -> URL? {
         guard let dir = BearyVoiceStore.directory(forAccount: accountId) else { return nil }
         return dir.appendingPathComponent("\(BearyVoiceStore.sanitizedId(key)).transcript.json")
@@ -126,6 +196,8 @@ enum BearyTranscriptStore {
     }
 
     static func load(forKey key: String, accountId: Int?) -> BearyTranscriptRecord? {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = fileURL(forKey: key, accountId: accountId),
               let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(BearyTranscriptRecord.self, from: data)
@@ -146,18 +218,22 @@ enum BearyTranscriptStore {
     }
 
     private static func write(_ record: BearyTranscriptRecord, forKey key: String, accountId: Int?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = fileURL(forKey: key, accountId: accountId) else { return false }
         guard BearyStoreSchema.mayWrite(to: url),
               let data = BearyStoreSchema.encodeObject(record, encoder: JSONEncoder()) else { return false }
         do {
             try data.writeAtomically(to: url)
-            return true
+            return FileManager.default.contents(atPath: url.path) == data
         } catch {
             return false
         }
     }
 
     static func delete(forKey key: String, accountId: Int?) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = fileURL(forKey: key, accountId: accountId),
               BearyStoreSchema.mayWrite(to: url) else { return }
         try? FileManager.default.removeItem(at: url)
@@ -166,6 +242,8 @@ enum BearyTranscriptStore {
     /// 发布成功后随录音一起改名：voiceId → entryId（目标已存在先删，
     /// 即重录覆盖旧转录，与 BearyVoiceStore.adopt 同口径）。
     static func adopt(voiceId: String, toEntryId entryId: String, accountId: Int?) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let source = fileURL(forKey: voiceId, accountId: accountId),
               let dest = fileURL(forKey: entryId, accountId: accountId),
               source != dest,
@@ -175,6 +253,8 @@ enum BearyTranscriptStore {
     }
 
     static func permitsPublicationRetry(voiceId: String, toEntryId entryId: String, accountId: Int?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         guard let destination = existingSidecarURL(forKey: entryId, accountId: accountId) else { return true }
         guard let source = existingSidecarURL(forKey: voiceId, accountId: accountId) else { return false }
         if source == destination { return true }
@@ -187,6 +267,8 @@ enum BearyTranscriptStore {
     }
 
     static func copyForCommit(voiceId: String, toEntryId entryId: String, accountId: Int?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         guard let source = fileURL(forKey: voiceId, accountId: accountId),
               let dest = fileURL(forKey: entryId, accountId: accountId) else { return false }
         if source == dest || !FileManager.default.fileExists(atPath: source.path) { return true }
@@ -228,6 +310,8 @@ enum BearyTranscriptService {
         /// 调用方保持转录中态并等它落盘，不许闪回失败。
         case busy
         case onDeviceUnavailable
+        case persistenceFailed
+        case superseded
         case other
     }
 
@@ -251,7 +335,8 @@ enum BearyTranscriptService {
                            accountId: Int?,
                            mode: Mode = .onDevice,
                            initialRecord: BearyTranscriptRecord,
-                           onRecordChanged: @escaping (BearyTranscriptRecord) -> Void,
+                           authorized: @escaping () -> Bool,
+                           onRecordChanged: @escaping (BearyTranscriptRecord) -> Bool,
                            completion: @escaping (Result<BearyTranscriptRecord, Failure>) -> Void) {
         inFlightLock.lock()
         guard !inFlightKeys.contains(key) else {
@@ -270,14 +355,38 @@ enum BearyTranscriptService {
                 inFlightLock.unlock()
                 DispatchQueue.main.async { completion(result) }
             }
-            func publish() {
+            func publish() async -> Bool {
                 let snapshot = record
-                DispatchQueue.main.async { onRecordChanged(snapshot) }
+                return await MainActor.run { authorized() && onRecordChanged(snapshot) }
+            }
+            func admitted() async -> Bool {
+                await MainActor.run { authorized() }
+            }
+            guard await admitted() else { finish(.failure(.superseded)); return }
+            let sourceHash = await Task.detached(priority: .userInitiated) {
+                BearyDiaryAttachmentStore.fileHash(at: audioURL)
+            }.value
+            guard await admitted(), let sourceHash else { finish(.failure(.superseded)); return }
+            if let previousHash = record.attemptSourceHash ?? record.sourceHash, previousHash != sourceHash {
+                // A different recording cannot reuse successful segments or
+                // claim a refined version of the previous recording.
+                finish(.failure(.superseded))
+                return
             }
 
+            // A legacy partial job has no exact audio receipt. Its prior
+            // text remains available, but do not fabricate provenance for
+            // completed segments that may have come from another source.
+            if record.attemptSourceHash == nil, record.segmentTexts.contains(where: { $0 != nil }) {
+                finish(.failure(.persistenceFailed))
+                return
+            }
+            record.attemptSourceHash = sourceHash
             // 切分计划：已有落盘计划沿用（重试不重新切、段界不变，
             // 已成功段文本才对得上）；没有才新切。
             record.source = mode == .onDevice ? "ondevice" : "cloud"
+            // Existing job identity/segment receipts remain, but only
+            // results of the matching source can be promoted as confirmed.
             if record.segmentDurations.isEmpty {
                 record.segmentDurations = segmentPlan(audioURL: audioURL, durationSeconds: durationSeconds,
                                                       targetSeconds: mode == .onDevice ? 50 : 60)
@@ -288,7 +397,7 @@ enum BearyTranscriptService {
             }
             record.state = .transcribing
             record.failureCode = nil
-            publish()
+            guard await publish() else { finish(.failure(.persistenceFailed)); return }
 
             // 逐段导出 16k 单声道并上传，只补未成功段。
             var start = 0.0
@@ -296,6 +405,7 @@ enum BearyTranscriptService {
                 let segmentDuration = record.segmentDurations[index]
                 defer { start += segmentDuration }
                 if record.segmentTexts[index] != nil { continue }
+                guard await admitted() else { finish(.failure(.superseded)); return }
                 let exportURL: URL
                 do {
                     // 接缝修复：非首段向前多带 1.5 秒重叠，拼接时按文本重叠去重，
@@ -308,8 +418,13 @@ enum BearyTranscriptService {
                     // 不拿原格式直传（服务端按字节算秒，格式须一致）。
                     record.state = .failed
                     record.failureCode = "export"
-                    publish()
+                    guard await publish() else { finish(.failure(.persistenceFailed)); return }
                     finish(.failure(.exportFailed))
+                    return
+                }
+                guard await admitted() else {
+                    try? FileManager.default.removeItem(at: exportURL)
+                    finish(.failure(.superseded))
                     return
                 }
                 let result: Result<String, Failure>
@@ -324,10 +439,11 @@ enum BearyTranscriptService {
                                                  accountId: accountId)
                 }
                 try? FileManager.default.removeItem(at: exportURL)
+                guard await admitted() else { finish(.failure(.superseded)); return }
                 switch result {
                 case .success(let text):
                     record.segmentTexts[index] = text
-                    publish()
+                    guard await publish() else { finish(.failure(.persistenceFailed)); return }
                 case .failure(let failure):
                     record.state = .failed
                     if failure == .expired {
@@ -337,16 +453,25 @@ enum BearyTranscriptService {
                         record.segmentTexts = Array(repeating: nil, count: record.segmentDurations.count)
                     }
                     record.failureCode = failure == .quotaExceeded ? "quota" : (failure == .tooLong ? "too_long" : (failure == .unauthorized ? "unauthorized" : "other"))
-                    publish()
+                    guard await publish() else { finish(.failure(.persistenceFailed)); return }
                     finish(.failure(failure))
                     return
                 }
             }
 
-            record.transcriptText = joinSegments(record.segmentTexts.compactMap { $0 })
+            let replacement = joinSegments(record.segmentTexts.compactMap { $0 })
+            if replacement.trimmed.isEmpty {
+                record.state = .failed
+                record.failureCode = "other"
+                guard await publish() else { finish(.failure(.persistenceFailed)); return }
+                finish(.failure(.other))
+                return
+            }
+            record.transcriptText = replacement
+            record.sourceHash = sourceHash
             record.state = .done
             record.failureCode = nil
-            publish()
+            guard await publish() else { finish(.failure(.persistenceFailed)); return }
             finish(.success(record))
         }
     }
@@ -703,6 +828,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     var onInsert: ((String) -> Bool)?
     /// 记录变更回调（落盘已由本行做；调用方同步草稿/Entry 镜像）。
     var onRecordChanged: ((BearyTranscriptRecord) -> Void)?
+    /// Source verification is not a transcript write receipt. Let the
+    /// composer independently flush its still-current draft when ready.
+    var onAudioProofUpdated: (() -> Void)?
     /// 游客点入口：调用方走登录门（编辑器 toast、详情 onRequireLogin）。
     var onRequireLogin: (() -> Void)?
 
@@ -722,6 +850,47 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     private var durationSeconds: Double = 0
     private var accountId: Int?
     private var record = BearyTranscriptRecord()
+    private var confirmedRecord = BearyTranscriptRecord()
+    private var receipt: BearyTranscriptStore.Receipt?
+    private var pendingText: String?
+    private var pendingInserted = false
+    private var seedAllowed = true
+    private var bindingGeneration = 0
+    private var operationGeneration = 0
+
+    private struct Binding: Equatable {
+        let key: String
+        let accountId: Int?
+        let url: URL
+        let identity: BearyDraftImageStore.VideoFileFingerprint
+        let authEpoch: Int
+        let sessionGeneration: Int
+        let clearEpoch: Int
+        let purge: Int
+        let editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket?
+
+        func isCurrent() -> Bool {
+            (editorClearTicket.map { BearyLocalClearDurableState.acceptsLocalMutation($0) } ?? true)
+                && accountId == BearyDraftStore.currentAccountId
+                && authEpoch == SessionManager.shared.currentAuthEpoch
+                && sessionGeneration == SessionManager.shared.currentSessionGeneration
+                && clearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch
+                && purge == BearyEntrySync.shared.purgeGeneration(forAccountId: accountId ?? SessionManager.localAccountId)
+                && BearyDraftImageStore.VideoFileFingerprint.read(url) == identity
+        }
+    }
+    private var binding: Binding?
+    private var verifiedAudioHash: String?
+    private var verifyingAudio = false
+    private var pendingSeed: (text: String, inserted: Bool, hash: String?)?
+    private var sourceMismatch: Bool {
+        guard let hash = verifiedAudioHash else { return true }
+        if let expected = confirmedRecord.sourceHash { return expected != hash }
+        if let previous = confirmedRecord.sourceFingerprint, let audioURL {
+            return previous != BearyTranscriptStore.fingerprint(of: audioURL, durationSeconds: durationSeconds)
+        }
+        return false
+    }
     private var expanded = false
     private var saveWorkItem: DispatchWorkItem?
     /// 同 key 在途转录的等待轮询（busy 时等它落盘再刷本行）。
@@ -835,68 +1004,228 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     /// 配一段录音：key 为 voiceId（草稿）或 entryId（详情）；
     /// presenter 用于首次同意框。杀进程时转录中的记录在此自动续跑
     /// （同幂等键、只补未成功段，不重复扣）。
-    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?) {
-        let previousKey = self.key
-        busyPollWorkItem?.cancel()
+    func configure(key: String, audioURL: URL, durationSeconds: Double, accountId: Int?, presenter: UIViewController?,
+                   editorClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil) {
+        guard editorClearTicket.map({ BearyLocalClearDurableState.acceptsLocalMutation($0) }) ?? true,
+              accountId == BearyDraftStore.currentAccountId,
+              let identity = BearyDraftImageStore.VideoFileFingerprint.read(audioURL),
+              BearyVoiceStore.sanitizedId(key) == key,
+              let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId),
+              audioURL.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL,
+              audioURL.deletingPathExtension().lastPathComponent == key else {
+            clear()
+            return
+        }
+        let next = Binding(key: key, accountId: accountId, url: audioURL, identity: identity,
+            authEpoch: SessionManager.shared.currentAuthEpoch,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch,
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId ?? SessionManager.localAccountId),
+            editorClearTicket: editorClearTicket)
+        let same = binding == next
+        if !same {
+            flushPendingText()
+            saveWorkItem?.cancel()
+            busyPollWorkItem?.cancel()
+            bindingGeneration &+= 1
+            operationGeneration &+= 1
+            pendingText = nil
+            pendingInserted = false
+            verifiedAudioHash = nil
+            verifyingAudio = false
+            pendingSeed = nil
+            expanded = false
+        }
+        binding = next
         self.key = key
         self.audioURL = audioURL
         self.durationSeconds = durationSeconds
         self.accountId = accountId
         self.presenter = presenter
         let fingerprint = BearyTranscriptStore.fingerprint(of: audioURL, durationSeconds: durationSeconds)
-        var loaded = BearyTranscriptStore.load(forKey: key, accountId: accountId) ?? BearyTranscriptRecord()
-        if let existing = loaded.sourceFingerprint, existing != fingerprint {
-            // 录音已被替换：旧转录作废，回到未转。
-            loaded = BearyTranscriptRecord()
+        if !same || (pendingText == nil && !pendingInserted && !BearyTranscriptService.isInFlight(key: key)) {
+            let snapshot = BearyTranscriptStore.snapshot(forKey: key, accountId: accountId)
+            receipt = snapshot?.receipt
+            let actual = snapshot?.record ?? BearyTranscriptRecord()
+            confirmedRecord = actual
+            var loaded = actual
+            seedAllowed = snapshot != nil
+            if let existing = loaded.sourceFingerprint, existing != fingerprint {
+                // Different recording: never seed the former source's text.
+                // Preserve the durable old text; it is not proof of the
+                // changed recording and cannot be inserted or promoted.
+                loaded.state = .failed
+                loaded.failureCode = "other"
+                seedAllowed = false
+            }
+            loaded.sourceFingerprint = fingerprint
+            if loaded.failureCode == "unauthorized", !same, SessionManager.shared.isLoggedIn {
+                loaded.failureCode = nil
+            }
+            record = loaded
         }
-        loaded.sourceFingerprint = fingerprint
-        if loaded.failureCode == "unauthorized", key != previousKey,
-           SessionManager.shared.isLoggedIn {
-            // 换一篇/重新进页时放行重试：登录已恢复就能转，会话仍
-            // 过期则再 401 并 toast+登录门；同篇重配不清码，
-            // 需登录文案留得住，不卡死也不反复横跳。
-            loaded.failureCode = nil
-        }
-        if key == previousKey, record.state == .done, loaded.state == .done {
-            // 同篇重配（详情 renderAll）：保留展开态与未落盘的编辑文本，
-            // 插入后不收起（定版）。
-            loaded.transcriptText = record.transcriptText
-            loaded.inserted = record.inserted
-        } else if key != previousKey {
-            expanded = false
-        }
-        record = loaded
         isHidden = false
         refresh()
-        if record.state == .transcribing,
-           record.source != "cloud" || SessionManager.shared.isLoggedIn,
-           !BearyTranscriptService.isInFlight(key: key) {
-            startTranscription(mode: record.source == "cloud" ? .cloud : .onDevice)
+        if verifiedAudioHash == nil && !verifyingAudio {
+            verifyingAudio = true
+            let expectedBinding = bindingGeneration
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let digest = BearyDiaryAttachmentStore.fileHash(at: audioURL)
+                DispatchQueue.main.async {
+                    guard let self, self.bindingGeneration == expectedBinding,
+                          self.binding == next, next.isCurrent() else { return }
+                    self.verifyingAudio = false
+                    self.verifiedAudioHash = digest
+                    self.applyVerifiedAudio()
+                    self.onAudioProofUpdated?()
+                }
+            }
+        } else if verifiedAudioHash != nil {
+            applyVerifiedAudio()
         }
     }
 
-    /// 草稿/Entry 镜像播种：sidecar 无记录但镜像有文本时补建
-    /// （换机/清 sidecar 后转录不丢；已有 sidecar 不覆盖）。
-    func seedIfNeeded(transcriptText: String?, inserted: Bool) {
-        guard let key = key, record.state == .none,
-              let text = transcriptText, !text.isEmpty else { return }
-        record.transcriptText = text
-        record.state = .done
-        record.inserted = inserted
-        persist()
+    private func applyVerifiedAudio() {
+        guard let key, let binding, binding.isCurrent() else { return }
+        if let pendingSeed, verifiedAudioHash != nil {
+            self.pendingSeed = nil
+            seedIfNeeded(transcriptText: pendingSeed.text, inserted: pendingSeed.inserted, sourceHash: pendingSeed.hash)
+        }
+        if BearyTranscriptService.isInFlight(key: key) { refresh(); return }
+        if sourceMismatch || confirmedRecord.attemptSourceHash.map({ $0 != verifiedAudioHash }) == true {
+            if record.state != .none || hasPriorText {
+                record.state = .failed
+                record.failureCode = "other"
+            }
+            refresh()
+            return
+        }
+        if record.state == .transcribing, !BearyTranscriptService.isInFlight(key: key) {
+            if hasPriorText {
+                // A refinement of existing text is optional after interruption.
+                // Keep the old text, never silently start another paid run.
+                record.state = .failed
+                record.failureCode = "other"
+                refresh()
+            } else if record.source != "cloud" || (SessionManager.shared.isLoggedIn
+                       && BearyTranscriptConsent.hasConsented(accountId: accountId)
+                       && (record.attemptSourceHash != nil || !record.segmentTexts.contains(where: { $0 != nil }))) {
+                startTranscription(mode: record.source == "cloud" ? .cloud : .onDevice)
+            } else {
+                record.state = .failed
+                record.failureCode = "other"
+                refresh()
+            }
+        }
         refresh()
+    }
+
+    /// Seed only when the actual sidecar is known absent/empty for this
+    /// recording, never overwrite a damaged or replaced source.
+    func seedIfNeeded(transcriptText: String?, inserted: Bool, sourceHash: String? = nil) {
+        guard let text = transcriptText, !text.isEmpty else { return }
+        guard seedAllowed else {
+            // Preserve the existing draft mirror, but unknown/corrupt
+            // sidecar bytes never authorize overwriting that sidecar.
+            pendingSeed = (text, inserted, sourceHash)
+            return
+        }
+        guard record.state == .none else { return }
+        guard let verifiedAudioHash, !verifyingAudio else {
+            pendingSeed = (text, inserted, sourceHash)
+            return
+        }
+        let knownHash = sourceHash.flatMap { BearyCloudKitSync.isContentHash($0) ? $0 : nil }
+        var proposed = record
+        proposed.sourceHash = knownHash
+        proposed.transcriptText = text
+        proposed.state = knownHash == nil || knownHash == verifiedAudioHash ? .done : .failed
+        proposed.failureCode = proposed.state == .failed ? "other" : nil
+        proposed.inserted = inserted
+        if persist(proposed) { refresh() }
+        else {
+            pendingSeed = (text, inserted, sourceHash)
+            showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+        }
     }
 
     func clear() {
+        flushPendingText()
         saveWorkItem?.cancel()
         busyPollWorkItem?.cancel()
+        bindingGeneration &+= 1
+        operationGeneration &+= 1
+        binding = nil
+        verifiedAudioHash = nil
+        verifyingAudio = false
+        pendingSeed = nil
+        receipt = nil
+        pendingText = nil
+        pendingInserted = false
         key = nil
         audioURL = nil
         expanded = false
         isHidden = true
     }
 
-    var currentRecord: BearyTranscriptRecord { record }
+    var currentRecord: BearyTranscriptRecord { confirmedRecord }
+
+    /// Ordinary draft saving is allowed before hashing has completed. A
+    /// previously persisted draft mirror is not a new sidecar receipt and
+    /// can be retained intact without pretending recognition completed.
+    func snapshotForDraft() -> BearyTranscriptRecord? {
+        guard let binding, binding.isCurrent(), flushPendingText() else { return nil }
+        if let pendingSeed {
+            var retained = BearyTranscriptRecord()
+            retained.transcriptText = pendingSeed.text
+            retained.inserted = pendingSeed.inserted
+            retained.sourceHash = pendingSeed.hash
+            retained.state = .done
+            return retained
+        }
+        if let receipt,
+           let actual = BearyTranscriptStore.snapshot(forKey: receipt.key, accountId: accountId),
+           actual.receipt == receipt {
+            return actual.record
+        }
+        // New recording need not wait for audio hashing, or lose its audio
+        // because the transcript file cannot be read. Never synthesize its
+        // text from an unknown sidecar; existing bytes stay untouched.
+        return confirmedRecord.transcriptText == nil ? BearyTranscriptRecord() : nil
+    }
+
+    /// The official publication snapshot is strictly actual sidecar bytes,
+    /// not the display's derived failure/source state or pending seed mirror.
+    func snapshotForCommit(stopOperation: Bool = false) -> BearyTranscriptRecord? {
+        if let pendingSeed, verifiedAudioHash != nil {
+            self.pendingSeed = nil
+            seedIfNeeded(transcriptText: pendingSeed.text, inserted: pendingSeed.inserted, sourceHash: pendingSeed.hash)
+        }
+        guard flushPendingText(), let binding, binding.isCurrent(),
+              let receipt, let actual = BearyTranscriptStore.snapshot(forKey: receipt.key, accountId: accountId),
+              actual.receipt == receipt, pendingSeed == nil else { return nil }
+        if stopOperation {
+            operationGeneration &+= 1
+            busyPollWorkItem?.cancel()
+        }
+        // A verified digest is needed only to promote text; actual local
+        // publication independently hashes the recording against sourceHash.
+        return actual.record
+    }
+
+    private var hasPriorText: Bool { !(record.transcriptText ?? "").trimmed.isEmpty }
+
+    private func acceptsOperation(bindingGeneration expectedBinding: Int, operation expectedOperation: Int,
+                                  mode: BearyTranscriptService.Mode) -> Bool {
+        guard bindingGeneration == expectedBinding, operationGeneration == expectedOperation,
+              let binding, binding.isCurrent() else { return false }
+        if mode == .cloud {
+            return SessionManager.shared.isLoggedIn && binding.accountId != nil
+                && BearyAPI.shared.authAccountId == binding.accountId
+                && BearyTranscriptConsent.hasConsented(accountId: binding.accountId)
+        }
+        return true
+    }
 
     // MARK: - 状态文案
 
@@ -924,7 +1253,8 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             text = NSLocalizedString("transcript.transcribing", comment: "")
             rowEnabled = false
         } else if record.state == .failed {
-            text = NSLocalizedString("transcript.failed_retry", comment: "")
+            text = NSLocalizedString(hasText ? "transcript.done_view" : "transcript.failed_retry", comment: "")
+            chevronHidden = !hasText
         } else {
             // 默认端侧转录：不联网、不计配额，游客也能用。
             text = NSLocalizedString("transcript.convert_ondevice", comment: "")
@@ -939,24 +1269,57 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             spinner.stopAnimating()
         }
         textView.isHidden = !hasText
-        textView.isEditable = showsActions
+        textView.isEditable = showsActions && record.state != .transcribing && !sourceMismatch
         actionRow.isHidden = !showsActions
-        expandStack.isHidden = !(expanded && record.state == .done && (hasText || showsActions))
-        if record.state == .done, textView.text != (record.transcriptText ?? "") {
-            textView.text = record.transcriptText ?? ""
+        expandStack.isHidden = !(expanded && (hasText || (record.state == .done && showsActions)))
+        if (hasText || record.state == .done), textView.text != (pendingText ?? record.transcriptText ?? "") {
+            textView.text = pendingText ?? record.transcriptText ?? ""
         }
         insertButton.setTitle(NSLocalizedString(record.inserted ? "transcript.inserted" : "transcript.insert", comment: ""), for: .normal)
-        insertButton.isEnabled = !record.inserted && hasText
+        insertButton.isEnabled = !record.inserted && !pendingInserted && hasText && record.state != .transcribing && !sourceMismatch
         insertButton.accessibilityLabel = insertButton.title(for: .normal)
-        refineButton.setTitle(NSLocalizedString("transcript.cloud_refine", comment: ""), for: .normal)
-        refineButton.isHidden = record.source == "cloud"
+        refineButton.setTitle(NSLocalizedString(record.state == .failed ? "transcript.failed_retry" : "transcript.cloud_refine", comment: ""), for: .normal)
+        refineButton.isHidden = record.source == "cloud" && record.state == .done
+        refineButton.isEnabled = record.state != .transcribing && !verifyingAudio
         refineButton.accessibilityLabel = refineButton.title(for: .normal)
     }
 
-    private func persist() {
-        guard let key = key else { return }
-        BearyTranscriptStore.save(record, forKey: key, accountId: accountId)
-        onRecordChanged?(record)
+    @discardableResult
+    private func persist(_ proposed: BearyTranscriptRecord) -> Bool {
+        guard let binding, binding.isCurrent(), let receipt else { return false }
+        let save = {
+            BearyTranscriptStore.saveChecked(proposed, expected: receipt,
+                accountId: binding.accountId, authorized: { binding.isCurrent() })
+        }
+        let result: BearyTranscriptStore.Snapshot?
+        if let editorClearTicket = binding.editorClearTicket {
+            result = BearyLocalClearDurableState.withLocalMutation(editorClearTicket, save) ?? nil
+        } else {
+            result = save()
+        }
+        guard let saved = result, binding.isCurrent() else { return false }
+        self.receipt = saved.receipt
+        confirmedRecord = saved.record
+        record = saved.record
+        onRecordChanged?(saved.record)
+        return true
+    }
+
+    @discardableResult
+    private func flushPendingText() -> Bool {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
+        guard pendingText != nil || pendingInserted else { return true }
+        var proposed = record
+        if let pendingText { proposed.transcriptText = pendingText }
+        if pendingInserted { proposed.inserted = true }
+        guard persist(proposed) else {
+            showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+            return false
+        }
+        pendingText = nil
+        pendingInserted = false
+        return true
     }
 
     // MARK: - 动作
@@ -974,14 +1337,22 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
             refresh()
         case .transcribing:
             showToast(NSLocalizedString("transcript.transcribing", comment: ""))
+        case .failed where hasPriorText:
+            expanded.toggle()
+            refresh()
         case .none, .failed:
-            startTranscription(mode: .onDevice)
+            if record.source == "cloud" { didTapRefine() }
+            else { startTranscription(mode: .onDevice, userInitiated: true) }
         }
     }
 
     /// 云端精修：用户主动点才走云端（登录+同意+配额同旧口径），
     /// 结果替换端侧文本。
     @objc private func didTapRefine() {
+        if record.state == .failed, record.source != "cloud" {
+            startTranscription(mode: .onDevice, userInitiated: true)
+            return
+        }
         guard SessionManager.shared.isLoggedIn else {
             onRequireLogin?()
             return
@@ -998,11 +1369,9 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     private func startCloudRefine() {
-        record.segmentTexts = []
-        record.segmentDurations = []
-        record.idempotencyKey = UUID().uuidString
-        record.failureCode = nil
-        startTranscription(mode: .cloud)
+        // Retry an existing cloud job, or explicitly start fresh refinement.
+        // Keep the old confirmed text while assembling a different result.
+        startTranscription(mode: .cloud, restart: !(record.source == "cloud" && record.state == .failed), userInitiated: true)
     }
 
     /// 首次同意框：独立一框说清录音离开设备发送转录、我们不留存；
@@ -1032,69 +1401,97 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
         }
         // 站内居中弹窗：无「取消」钮，点弹窗外／读屏逃逸即取消，
         // 不发起也不记同意；同意钮才记同意并发起转录。
+        let expectedBinding = bindingGeneration
+        let expectedAccount = accountId
         BearyCenterDialog.show(
             from: presenter,
             title: NSLocalizedString("transcript.consent_title", comment: ""),
             message: NSLocalizedString("transcript.consent_message", comment: ""),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("transcript.consent_agree", comment: ""), style: .default) { [weak self] in
-                    guard let self = self else { return }
-                    BearyTranscriptConsent.setConsented(true, accountId: self.accountId)
+                    guard let self = self, self.bindingGeneration == expectedBinding,
+                          self.accountId == expectedAccount, self.binding?.isCurrent() == true,
+                          BearyAPI.shared.authAccountId == expectedAccount else { return }
+                    BearyTranscriptConsent.setConsented(true, accountId: expectedAccount)
                     self.startCloudRefine()
                 },
             ])
     }
 
-    private func startTranscription(mode: BearyTranscriptService.Mode = .onDevice) {
-        // 云端统一门：自动续跑（configure／pollBusy）也走这里，撤销同意后
-        // 不再上传录音段；用户再点精修会重新弹同意框。
-        if mode == .cloud, !BearyTranscriptConsent.hasConsented(accountId: accountId) {
+    private func startTranscription(mode: BearyTranscriptService.Mode = .onDevice, restart: Bool = false, userInitiated: Bool = false) {
+        guard flushPendingText(), let key, let audioURL, let binding, binding.isCurrent(),
+              let verifiedAudioHash, !verifyingAudio, let receipt, BearyTranscriptStore.receiptIsCurrent(receipt, accountId: accountId) else {
+            showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+            return
+        }
+        if BearyTranscriptService.isInFlight(key: key) {
+            pollBusyTranscription(key: key)
+            return
+        }
+        var initial = record
+        let source = mode == .cloud ? "cloud" : "ondevice"
+        let emptyCompleted = !initial.segmentTexts.isEmpty
+            && initial.segmentTexts.allSatisfy { $0 != nil }
+            && BearyTranscriptService.joinSegments(initial.segmentTexts.compactMap { $0 }).trimmed.isEmpty
+        let changedSource = initial.attemptSourceHash.map { $0 != verifiedAudioHash }
+            ?? initial.sourceHash.map { $0 != verifiedAudioHash } ?? false
+        // Never turn a passive resume/poll into a new paid job after bytes
+        // change or every segment completed empty. User must retry explicitly.
+        if !userInitiated && (changedSource || emptyCompleted) {
+            record = confirmedRecord
             record.state = .failed
             record.failureCode = "other"
-            persist()
             refresh()
             return
         }
-        guard let key = key, let audioURL = audioURL else {
-            // 录音项已撤但行还挂着：说清，不许点按静默无反应。
-            record.state = .failed
-            record.failureCode = "export"
-            refresh()
-            showToast(NSLocalizedString("transcript.audio_missing_toast", comment: ""))
+        // Explicit retries of terminal empty or changed-source jobs restart;
+        // interrupted same-source jobs still reuse confirmed segment receipts.
+        if restart || (initial.source != nil && initial.source != source)
+            || (userInitiated && emptyCompleted) || changedSource
+            || (initial.attemptSourceHash == nil && initial.segmentTexts.contains(where: { $0 != nil })) {
+            initial.segmentTexts = []
+            initial.segmentDurations = []
+            initial.idempotencyKey = UUID().uuidString
+            initial.attemptSourceHash = verifiedAudioHash
+        }
+        initial.source = source
+        initial.sourceFingerprint = BearyTranscriptStore.fingerprint(of: audioURL, durationSeconds: durationSeconds)
+        initial.failureCode = nil
+        operationGeneration &+= 1
+        let expectedBinding = bindingGeneration
+        let operation = operationGeneration
+        guard acceptsOperation(bindingGeneration: expectedBinding, operation: operation, mode: mode) else {
+            showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
             return
         }
-        // 幂等键与状态先落盘再发起：杀进程后靠它续跑、不重复扣。
-        record.state = .transcribing
-        record.failureCode = nil
-        persist()
-        refresh()
-        BearyTranscriptService.transcribe(
-            key: key,
-            audioURL: audioURL,
-            durationSeconds: durationSeconds,
-            accountId: accountId,
-            mode: mode,
-            initialRecord: record,
-            onRecordChanged: { [weak self] updated in
-                guard let self = self, self.key == key else { return }
-                // 用户已编辑的文本不被分段回包盖掉：done 后以编辑版为准，
-                // 分段回包只在未 done 时更新记录。
-                if self.record.state == .done, updated.state != .done { return }
-                self.record = updated
-                self.persist()
+        BearyTranscriptService.transcribe(key: key, audioURL: audioURL,
+            durationSeconds: durationSeconds, accountId: accountId, mode: mode, initialRecord: initial,
+            authorized: { [weak self] in
+                self?.acceptsOperation(bindingGeneration: expectedBinding, operation: operation, mode: mode) == true
+            }, onRecordChanged: { [weak self] updated in
+                guard let self, self.acceptsOperation(bindingGeneration: expectedBinding,
+                    operation: operation, mode: mode), self.persist(updated) else { return false }
                 self.refresh()
-            },
-            completion: { [weak self] result in
-                guard let self = self, self.key == key else { return }
-                // 失败必须有可见反馈：快速失败（导出/早退）spinner
-                // 一闪就回失败态，不弹一句用户只会觉得点了没用。
-                // 配额/超限行内文案已说清，不再叠 toast。
+                return true
+            }, completion: { [weak self] result in
+                guard let self, self.acceptsOperation(bindingGeneration: expectedBinding,
+                    operation: operation, mode: mode) else { return }
                 if case .failure(let failure) = result {
                     switch failure {
                     case .busy:
-                        self.record.state = .transcribing
-                        self.showToast(NSLocalizedString("transcript.transcribing", comment: ""))
                         self.pollBusyTranscription(key: key)
+                    case .persistenceFailed:
+                        // Never announce a result which failed its write.
+                        // Keep the last confirmed text and offer retry.
+                        self.record = self.confirmedRecord
+                        self.record.state = .failed
+                        self.record.failureCode = "other"
+                        self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
+                    case .superseded:
+                        self.record = self.confirmedRecord
+                        self.record.state = .failed
+                        self.record.failureCode = "other"
+                        self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
                     case .exportFailed:
                         self.showToast(NSLocalizedString("transcript.export_failed_toast", comment: ""))
                     case .unauthorized:
@@ -1117,17 +1514,21 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     /// 超时按失败收尾并提示（服务端单片租约 90 秒，不会更久）。
     private func pollBusyTranscription(key: String, attemptsLeft: Int = 150, restarted: Bool = false) {
         busyPollWorkItem?.cancel()
+        let expectedBinding = bindingGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self, self.key == key else { return }
+            guard let self = self, self.key == key, self.bindingGeneration == expectedBinding,
+                  self.binding?.isCurrent() == true else { return }
             if BearyTranscriptService.isInFlight(key: key), attemptsLeft > 0 {
                 self.pollBusyTranscription(key: key, attemptsLeft: attemptsLeft - 1, restarted: restarted)
                 return
             }
-            if let loaded = BearyTranscriptStore.load(forKey: key, accountId: self.accountId) {
-                self.record = loaded
+            if let snapshot = BearyTranscriptStore.snapshot(forKey: key, accountId: self.accountId) {
+                self.record = snapshot.record
+                self.confirmedRecord = snapshot.record
+                self.receipt = snapshot.receipt
             }
             if self.record.state == .transcribing {
-                if !restarted, !BearyTranscriptService.isInFlight(key: key) {
+                if !self.hasPriorText, !restarted, !BearyTranscriptService.isInFlight(key: key) {
                     // 在途那路已结束却没落终态（被杀/异常）：本行续跑
                     // 一次（同意此前已过、幂等键不变），不直接判失败。
                     self.startTranscription(mode: self.record.source == "cloud" ? .cloud : .onDevice)
@@ -1135,7 +1536,6 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
                 }
                 self.record.state = .failed
                 self.record.failureCode = "other"
-                self.persist()
                 self.showToast(NSLocalizedString("transcript.failed_toast", comment: ""))
             }
             self.refresh()
@@ -1145,32 +1545,32 @@ final class BearyTranscriptRowView: UIView, UITextViewDelegate {
     }
 
     @objc private func didTapInsert() {
+        guard flushPendingText(), !record.inserted, !pendingInserted,
+              !sourceMismatch, binding?.isCurrent() == true else { return }
         let text = textView.text.trimmed
-        guard !text.isEmpty, !record.inserted else { return }
-        record.transcriptText = textView.text
-        if onInsert?(text) == true {
-            record.inserted = true
-            persist()
-            refresh()
-        }
+        guard !text.isEmpty, onInsert?(text) == true else { return }
+        pendingInserted = true
+        _ = flushPendingText()
+        refresh()
     }
 
     // MARK: - UITextViewDelegate（编辑转录文本，防抖落盘）
 
     func textViewDidChange(_ textView: UITextView) {
+        guard showsActions, binding?.isCurrent() == true, record.state != .transcribing,
+              !sourceMismatch else { return }
+        pendingText = textView.text
         saveWorkItem?.cancel()
+        let expectedBinding = bindingGeneration
         let work = DispatchWorkItem { [weak self] in
-            guard let self = self else { return }
-            self.record.transcriptText = self.textView.text
-            self.persist()
+            guard let self, self.bindingGeneration == expectedBinding else { return }
+            _ = self.flushPendingText()
         }
         saveWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     func textViewDidEndEditing(_ textView: UITextView) {
-        saveWorkItem?.cancel()
-        record.transcriptText = textView.text
-        persist()
+        _ = flushPendingText()
     }
 }

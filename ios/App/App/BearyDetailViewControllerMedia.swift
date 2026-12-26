@@ -26,10 +26,26 @@ extension BearyDetailViewController {
     /// 语音日记区（视频区之后）：本地有该篇录音才显示（否则整区隐藏、
     /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
     func renderVoice() {
+        let expected = entry
         guard let entryId = entry.id, !entryId.isEmpty,
               let url = BearyVoiceStore.audioURL(for: entry, accountId: BearyDraftStore.currentAccountId),
-              voicePlayerView.configure(fileURL: url, name: voiceRecordingName()) else {
+              voicePlayerView.configure(fileURL: url, name: voiceRecordingName(),
+                durationHint: expected.voiceDuration.map { TimeInterval($0) }, savedEntry: expected,
+                mayAccess: { [weak self] in
+                    guard let self, self.entry.id == entryId, self.entry.voiceKey == expected.voiceKey,
+                          self.entry.isArchived == expected.isArchived,
+                          self.entry.isFaceLocked == expected.isFaceLocked else { return false }
+                    return !expected.isFaceLocked || BearyDiaryLock.isRevealed(entry: expected)
+                }) else {
             voicePlayerView.clear()
+            transcriptRowView.clear()
+            return
+        }
+        // The existing transcript pipeline uses AVAudioPlayer's verified
+        // duration/fingerprint; do not substitute display metadata or
+        // reconfigure it on a late playback header callback. Its independent
+        // eager detail-only probe remains outside this playback-row change.
+        guard !BearySettingsViewController.hasUnresolvedLocalClear else {
             transcriptRowView.clear()
             return
         }

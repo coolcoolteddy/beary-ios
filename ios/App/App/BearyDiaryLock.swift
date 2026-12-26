@@ -180,23 +180,51 @@ enum BearyDiaryLock {
     /// 消散、卡片原地露出，揭示期内再点进详情／灯箱不再重复验；退后台
     /// 即清（见 ensureRevealResetObserver），下次回前台重新糊上。编辑／
     /// 删除／快照不吃揭示态，仍每次验（requestAccessIfLocked 默认口径）。
-    private static var revealedEntryIds: Set<String> = []
+    private struct RevealKey: Hashable {
+        let entryId: String
+        let lockRevision: Int?
+        let accountId: Int
+        let auth: Int
+        let session: Int
+        let clear: Int
+        let purge: Int
+        let background: Int
+    }
+    private static let revealLock = NSRecursiveLock()
+    private static var backgroundGeneration = 0
+    private static var revealedEntryIds: Set<RevealKey> = []
+
+    private static func revealKey(entry: Entry) -> RevealKey? {
+        guard let id = entry.id, !id.isEmpty,
+              let account = SessionManager.shared.currentUser?.id
+                  ?? (SessionManager.shared.isConfirmedLocalGuest ? SessionManager.localAccountId : nil),
+              BearyDraftStore.currentAccountId == account else { return nil }
+        return revealLock.withLock {
+            RevealKey(entryId: id, lockRevision: entry.faceLockedAt, accountId: account,
+                auth: SessionManager.shared.currentAuthEpoch, session: SessionManager.shared.currentSessionGeneration,
+                clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+                purge: BearyEntrySync.shared.purgeGeneration(forAccountId: account),
+                background: backgroundGeneration)
+        }
+    }
 
     /// 揭示态清除通知：退后台清账后在屏 cell 据此重新糊上，
     /// 不等下次 configure（防回前台内容裸奔、VoiceOver 可读）。
     static let revealClearedNotification = Notification.Name("BearyDiaryLockRevealCleared")
-    private static var accessInFlight: [String: [(Bool) -> Void]] = [:]
+    private static var accessInFlight: [RevealKey: [(Bool) -> Void]] = [:]
     private static var revealResetObserverInstalled = false
 
     static func isRevealed(entry: Entry) -> Bool {
-        guard let id = entry.id, !id.isEmpty else { return false }
-        return revealedEntryIds.contains(id)
+        // Cell rendering is a hot path. Do not read guest Keychain/cookies
+        // merely to reject a diary that has no possible reveal at all.
+        guard let id = entry.id, !id.isEmpty,
+              revealLock.withLock({ revealedEntryIds.contains(where: { $0.entryId == id }) }),
+              let key = revealKey(entry: entry) else { return false }
+        return revealLock.withLock { revealedEntryIds.contains(key) }
     }
 
-    private static func markRevealed(entry: Entry) {
-        guard let id = entry.id, !id.isEmpty else { return }
-        revealedEntryIds.insert(id)
-        ensureRevealResetObserver()
+    private static func markRevealed(key: RevealKey) {
+        _ = revealLock.withLock { revealedEntryIds.insert(key) }
     }
 
     private static func ensureRevealResetObserver() {
@@ -205,9 +233,13 @@ enum BearyDiaryLock {
         NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main) { _ in
-            guard !revealedEntryIds.isEmpty else { return }
-            revealedEntryIds.removeAll()
-            BearyBroadcast.post(name: revealClearedNotification, object: nil)
+            let hadReveal = revealLock.withLock {
+                backgroundGeneration &+= 1
+                let hadReveal = !revealedEntryIds.isEmpty
+                revealedEntryIds.removeAll()
+                return hadReveal
+            }
+            if hadReveal { BearyBroadcast.post(name: revealClearedNotification, object: nil) }
         }
     }
 
@@ -217,8 +249,9 @@ enum BearyDiaryLock {
     /// 揭示了也照样每次验。验通过即记揭示态（泡沫消散由调用方接
     /// dissolveFoamIfVisible 播）。
     static func requestAccessIfLocked(entry: Entry, allowRevealed: Bool = false,
+                                      verifiedLockState: Bool? = nil,
                                       completion: @escaping (Bool) -> Void) {
-        guard isLocked(entry: entry) else {
+        guard verifiedLockState ?? isLocked(entry: entry) else {
             completion(true)
             return
         }
@@ -226,26 +259,30 @@ enum BearyDiaryLock {
             completion(true)
             return
         }
-        // 防连点双弹 Face ID：同篇验锁在途时后到的 completion 排队等同一结论。
-        if let id = entry.id, !id.isEmpty, accessInFlight[id] != nil {
-            accessInFlight[id]?.append(completion)
-            return
+        // Coalesce only the very same owner/session/entry and background
+        // generation. A stale authorization must not reveal another account.
+        guard let key = revealKey(entry: entry) else { completion(false); return }
+        ensureRevealResetObserver()
+        let queued = revealLock.withLock { () -> Bool in
+            if accessInFlight[key] != nil {
+                accessInFlight[key]?.append(completion)
+                return true
+            }
+            accessInFlight[key] = []
+            return false
         }
-        if let id = entry.id, !id.isEmpty {
-            accessInFlight[id] = []
-        }
+        if queued { return }
         BearyAppLockSettings.evaluateOutcome(
             reason: NSLocalizedString("diary.lock.view_reason", comment: "")) { outcome in
-            let granted = outcome == .granted
+            let granted = outcome == .granted && revealKey(entry: entry) == key
             // 真失败轻提示、主动取消静默（批3 6B，与暗格同口径）。
             if outcome == .failed {
                 BearyAppLockSettings.showVerificationFailedToast()
             }
-            if granted { markRevealed(entry: entry) }
+            if granted { markRevealed(key: key) }
+            let pending = revealLock.withLock { accessInFlight.removeValue(forKey: key) ?? [] }
             completion(granted)
-            if let id = entry.id, let queued = accessInFlight.removeValue(forKey: id) {
-                queued.forEach { $0(granted) }
-            }
+            pending.forEach { $0(granted && revealKey(entry: entry) == key) }
         }
     }
 
@@ -320,7 +357,9 @@ enum BearyDiaryLock {
         dayEntries[index].updatedAt = now
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
         // 锁态变更即清揭示态：刚上锁的篇不得凭旧揭示继续露，取消上锁同理清账。
-        revealedEntryIds.remove(id)
+        revealLock.withLock {
+            revealedEntryIds = Set(revealedEntryIds.filter { $0.entryId != id || $0.accountId != accountId })
+        }
         // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在
         // 主屏／锁屏等下次回前台才撤。同步踢一轮让锁态尽快传播。
         BearyWidgetSnapshotWriter.refresh()

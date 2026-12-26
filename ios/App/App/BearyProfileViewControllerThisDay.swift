@@ -102,16 +102,10 @@ extension BearyProfileViewController {
             grouped = [BearyProfilePersonalLogic.ThisDayHistory(year: fakeYear, entries: [fakeEntry])]
         }
         let history = grouped.first
-        // 往年（< 今年）有日记的年份：复用 availableYears（年度回顾同源），
-        // 只取今年之前的年份；当年不算「往年」。分组里已有的年份一定在
-        // 其中（同语料同口径），并集是防御占位符等边缘情形。
-        let todayYear = calendar.component(.year, from: fakeToday ?? Date())
-        var yearsToShow = BearyProfilePersonalLogic.availableYears(entries: visible, isOwn: isOwnProfile, calendar: calendar).filter { $0 < todayYear }
-        for year in grouped.map(\.year) where !yearsToShow.contains(year) {
-            yearsToShow.append(year)
-        }
-        yearsToShow.sort(by: >)
-        let groupedByYear = Dictionary(uniqueKeysWithValues: grouped.map { ($0.year, $0.entries) })
+        // 只列同月同日真有日记的年份（grouped 本身）：往年有任意日记
+        // 但这一天没写的年份不出现入口、不占高度、无空文案（空模块
+        // 直接隐藏）。语料未到齐时 grouped 只是已加载部分，展开入口
+        // 按已加载真篇数判定，到齐后重渲染自然补齐，不误藏真数据。
         for arrangedView in thisDayExpandStack.arrangedSubviews {
             thisDayExpandStack.removeArrangedSubview(arrangedView)
             arrangedView.removeFromSuperview()
@@ -122,7 +116,8 @@ extension BearyProfileViewController {
         thisDayRowGIFOverlays = [:]
         thisDayExpandStack.isHidden = true
         BearyMotion.setHidden(true, on: thisDayExpandButton)
-        guard let history = history, let main = history.entries.first else {
+        guard let history = history, let main = history.entries.first,
+              let createdAt = main.createdAt else {
             thisDayMainEntry = nil
             // 往年今天无日记整卡隐藏（Li 2026-12-17 定版）。
             BearyMotion.setHidden(true, on: thisDayCard)
@@ -135,9 +130,11 @@ extension BearyProfileViewController {
         thisDayBodyLabel.isHidden = false
         thisDayBodyLabel.textAlignment = .left
         thisDayBodyLabel.textColor = BearyColors.ink
-        // 2026-11-21 日期完全本地化：走共享 helper（中文 M月d日，与卡片同口径）。
-        let metaDate = BearyLocalizedDate.dateFromComponents(year: history.year, month: month, day: day, timeZone: BearyLocalizedDate.gmt8) ?? Date()
-        var meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: BearyLocalizedDate.gmt8)
+        // 查询「今天」只用于匹配；展示始终以实际选中的日记日期为准。
+        // 非闰年 2/28 回访历史 2/29 时，不把原篇日期改成 2/28。
+        // 与分组共用这篇日记的日历，跨时区的原始日界也不被设备时区改写。
+        let metaDate = Date(millisecondsSince1970: createdAt)
+        let meta = BearyLocalizedDate.yearMonthDayString(from: metaDate, timeZone: main.diaryCalendar.timeZone)
         thisDayMetaLabel.text = meta
         bindReviewBookmarkMarker(thisDayBookmarkMarker, entryId: main.id, sourceOwner: bookmarkSourceOwner, row: thisDayContentStack)
         // 标题行已去掉口径：空标题时整行标题不渲染（不再用 personalTitle 的正文
@@ -176,23 +173,17 @@ extension BearyProfileViewController {
             thisDayThumbView.bearySetImage(url: nil)
         }
         refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: main.tags)
-        // 展开态按年列出：有记录的年份先标年份、其下再列当年篇；无记录的
-        // 年份单行说明——语料到齐标「这一年没有」，未到齐标「尚未检查完」。
-        // 单篇单年且无其他往年时不展开（与旧口径同：无可展开内容不露钮）。
+        // 展开态按年列出有记录的年份：先标年份、其下再列当年篇。
+        // 总篇数不超过 1 时主显已是全部，不露展开钮。
         let totalCount = grouped.reduce(0) { $0 + $1.entries.count }
-        let hasYearNotes = yearsToShow.contains { groupedByYear[$0] == nil }
-        if totalCount > 1 || hasYearNotes {
-            thisDayExpandCollapsedTitle = totalCount > 1 ? NSString.localizedStringWithFormat(NSLocalizedString("profile.this_day.expand_years", comment: "") as NSString, totalCount) as String : NSLocalizedString("profile.this_day.view_years", comment: "")
+        if totalCount > 1 {
+            thisDayExpandCollapsedTitle = NSString.localizedStringWithFormat(NSLocalizedString("profile.this_day.expand_years", comment: "") as NSString, totalCount) as String
             BearyMotion.setHidden(false, on: thisDayExpandButton)
             thisDayExpandButton.setTitle(thisDayExpanded ? NSLocalizedString("memory.collapse", comment: "") : thisDayExpandCollapsedTitle, for: .normal)
             thisDayExpandButton.setImage(BearyIconImages.image(named: thisDayExpanded ? "icon_chevron_up" : "icon_chevron_down", pointSize: 14), for: .normal)
-            for year in yearsToShow {
-                guard let yearEntries = groupedByYear[year] else {
-                    thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: year, hasEntries: false))
-                    continue
-                }
-                thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: year, hasEntries: true))
-                for entry in yearEntries {
+            for group in grouped {
+                thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: group.year))
+                for entry in group.entries {
                     guard let entryId = entry.id else { continue }
                     // Hit44：行高 ≥32、栈间距 8，上下各扩 6 不及间距，不抢邻行热区；视觉不动。
                     let rowButton = BearyHit44Button(type: .system)
@@ -227,15 +218,10 @@ extension BearyProfileViewController {
     }
 
     /// 那年今日展开态的年份行（caption 灰字，与卡片 meta 同款）：
-    /// 有记录的年份只标年份（其下再列当年篇）；无记录的年份单行说明——
-    /// 语料到齐标「这一年没有」，未到齐标「尚未检查完」。
-    func thisDayYearRowLabel(year: Int, hasEntries: Bool) -> UILabel {
+    /// 只为有记录的年份生成，其下再列当年篇；无记录年份不生成行。
+    func thisDayYearRowLabel(year: Int) -> UILabel {
         let label = BearyProfilePersonalModulesCard.metaLabel()
-        if hasEntries {
-            label.text = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
-        } else {
-            label.text = modulesCorpusComplete ? String(format: NSLocalizedString("profile.this_day.year_empty_format", comment: ""), year) : String(format: NSLocalizedString("profile.this_day.year_not_loaded_format", comment: ""), year)
-        }
+        label.text = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
         return label
     }
 }

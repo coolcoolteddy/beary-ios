@@ -119,7 +119,22 @@ extension BearyProfileViewController {
         modulesFooterLeadingConstraint?.isActive = false
         modulesFooterWidthConstraint?.isActive = false
         modulesFooterHeightConstraint?.isActive = false
-        moduleContentView.subviews.forEach { $0.removeFromSuperview() }
+        NSLayoutConstraint.deactivate(modulesEmptyLayoutConstraints)
+        modulesEmptyLayoutConstraints.removeAll()
+        // Keep visible modules attached during geometry-only refreshes so native
+        // controls and canvas gestures retain their in-flight touches.
+        var retainedViews: [UIView] = []
+        func retain(_ child: UIView) {
+            retainedViews.append(child)
+            if child.superview !== moduleContentView {
+                moduleContentView.addSubview(child)
+            }
+        }
+        func removeObsoleteViews() {
+            for child in moduleContentView.subviews where !retainedViews.contains(where: { $0 === child }) {
+                child.removeFromSuperview()
+            }
+        }
         var totalHeight: CGFloat = 0
         // 回顾标题（2026-12-13 Li 定）：常显于模块组上方，个人资料块已去掉；
         // 游客／未登录同样显示，模块组位置不随资料加载跳动。
@@ -134,7 +149,7 @@ extension BearyProfileViewController {
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
         ).height
-        moduleContentView.addSubview(reviewTitleLabel)
+        retain(reviewTitleLabel)
         reviewTitleTopConstraint = reviewTitleLabel.topAnchor.constraint(equalTo: moduleContentView.topAnchor, constant: 8)
         reviewTitleLeadingConstraint = reviewTitleLabel.leadingAnchor.constraint(equalTo: moduleContentView.leadingAnchor, constant: columnX)
         reviewTitleWidthConstraint = reviewTitleLabel.widthAnchor.constraint(equalToConstant: columnWidth)
@@ -150,7 +165,7 @@ extension BearyProfileViewController {
         if !modulesEmptyStateView.isTargetHidden {
             // 整页空态：标题下预留区只放空态（坐上三分之一），照片墙与地图行不进页。
             let emptyHeight: CGFloat = 320
-            moduleContentView.addSubview(modulesEmptyStateView)
+            retain(modulesEmptyStateView)
             let emptyFittingHeight = modulesEmptyStateView.systemLayoutSizeFitting(
                 CGSize(width: columnWidth, height: 0),
                 withHorizontalFittingPriority: .required,
@@ -158,22 +173,24 @@ extension BearyProfileViewController {
             ).height
             // 约束居中（Li 2026-12-16：手设 frame 与 TAMIC=false 打架，
             // 空态歪着）：横向与内容列同宽居中，纵向坐预留区上三分之一。
-            NSLayoutConstraint.activate([
+            modulesEmptyLayoutConstraints = [
                 modulesEmptyStateView.centerXAnchor.constraint(equalTo: moduleContentView.centerXAnchor),
                 modulesEmptyStateView.widthAnchor.constraint(equalToConstant: columnWidth),
                 modulesEmptyStateView.topAnchor.constraint(
                     equalTo: moduleContentView.topAnchor,
                     constant: totalHeight + max(emptyHeight / 3 - emptyFittingHeight / 2, 0)),
-            ])
+            ]
+            NSLayoutConstraint.activate(modulesEmptyLayoutConstraints)
             totalHeight += emptyHeight
             moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
             moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+            removeObsoleteViews()
             return
         }
         if !modulesContainer.isHidden {
             let modulesWidth = columnWidth
             let modulesX = columnX
-            moduleContentView.addSubview(modulesContainer)
+            retain(modulesContainer)
             let modulesHeight = modulesContainer.systemLayoutSizeFitting(
                 CGSize(width: modulesWidth, height: 0),
                 withHorizontalFittingPriority: .required,
@@ -195,7 +212,7 @@ extension BearyProfileViewController {
         if let photosView = photosView {
             let photosY = totalHeight > 0 ? totalHeight + BearySpace.xxxl : 0
             photosView.frame = CGRect(x: 0, y: photosY, width: footerWidth, height: photosView.frame.height)
-            moduleContentView.addSubview(photosView)
+            retain(photosView)
             totalHeight = photosY + photosView.frame.height
         }
         // 人物模块（2026-12-23 Li 定）：照片下、无卡片，标题+箭头内容露出来，
@@ -206,7 +223,7 @@ extension BearyProfileViewController {
         let peopleGroups = BearyPeopleStore.visibleGroups(in: peopleExposure)
         let peopleEntries = peopleExposure?.entries ?? []
         let scope = peopleExposure?.scope
-        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
+        let peopleSignature = "\(Int(footerWidth))|\(BearyPeopleStore.people().map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
         let peopleView: UIView?
         if cachedPeopleModuleSignature == peopleSignature {
             peopleView = cachedPeopleModuleView
@@ -225,7 +242,7 @@ extension BearyProfileViewController {
         }
         if let peopleView {
             peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
-            moduleContentView.addSubview(peopleView)
+            retain(peopleView)
             totalHeight += 16 + peopleView.frame.height
         }
         // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
@@ -235,10 +252,11 @@ extension BearyProfileViewController {
             let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 16 - BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
             let mapHeight = max(headerHeight, 16) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
             mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + BearySpace.xxxl, width: columnWidth, height: mapHeight)
-            moduleContentView.addSubview(mapEntryRow)
+            retain(mapEntryRow)
             totalHeight += BearySpace.xxxl + mapHeight
         }
         moduleContentView.frame = CGRect(x: 0, y: 0, width: footerWidth, height: totalHeight)
         moduleScrollView.contentSize = CGSize(width: footerWidth, height: totalHeight + 16)
+        removeObsoleteViews()
     }
 }

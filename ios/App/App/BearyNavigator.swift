@@ -16,6 +16,7 @@ struct BearyHandoffDraftTarget: Equatable {
     let authEpoch: Int
     let purgeGeneration: Int
     let clearEpoch: Int
+    let localClearTicket = BearyLocalClearDurableState.captureLocalMutation()
 
     static func draftId(activityType: String, userInfo: [AnyHashable: Any]?) -> String? {
         guard activityType == Self.activityType, let id = userInfo?["draftId"] as? String,
@@ -27,7 +28,8 @@ struct BearyHandoffDraftTarget: Equatable {
 
     static func current(draftId: String) -> Self? {
         let session = SessionManager.shared
-        guard let accountId = session.handoffLocalOwner() else { return nil }
+        guard let accountId = session.handoffLocalOwner(),
+              BearyLocalClearDurableState.captureLocalMutation() != nil else { return nil }
         return Self(draftId: draftId, accountId: accountId, sessionGeneration: session.currentSessionGeneration,
             authEpoch: session.currentAuthEpoch,
             purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: accountId),
@@ -35,7 +37,8 @@ struct BearyHandoffDraftTarget: Equatable {
     }
 
     var isRevisionCurrent: Bool {
-        SessionManager.shared.currentSessionGeneration == sessionGeneration
+        BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket)
+            && SessionManager.shared.currentSessionGeneration == sessionGeneration
             && SessionManager.shared.currentAuthEpoch == authEpoch
             && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
             && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
@@ -53,10 +56,12 @@ struct BearyHandoffOwnerResolution {
     let authEpoch: Int
     let generation: Int
     let clearEpoch: Int
+    let localClearTicket = BearyLocalClearDurableState.captureLocalMutation()
 
     func admits(currentToken: String?, auth: Int, session: Int, clear: Int,
                 confirmedFirstOwner: Bool) -> Bool {
-        guard token == currentToken, clear == clearEpoch else { return false }
+        guard token == currentToken, clear == clearEpoch,
+              BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket) else { return false }
         if auth == authEpoch, session == generation { return true }
         return token != nil && auth == authEpoch + 1 && session == generation + 1
             && confirmedFirstOwner

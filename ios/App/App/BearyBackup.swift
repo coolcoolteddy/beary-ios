@@ -209,7 +209,7 @@ enum BearyBackup {
             payload.drafts = drafts.map(\.quoteReferenceOnly)
             payload.templates = templates.templates.filter { !$0.id.hasPrefix("preset-") }
             payload.attachmentTombstones = tombstones
-                .filter { !vaultIds.contains($0.entryId) }
+                .filter { !excludedIds.contains($0.entryId) }
                 .map {
                     AttachmentTombstone(
                         entryId: $0.entryId,
@@ -440,7 +440,16 @@ enum BearyBackup {
                 guard let source = BearyVoiceStore.audioURL(
                         forEntryId: entryId, accountId: accountId) else {
                     if let voiceKey = owner.voiceKey, !voiceKey.isEmpty {
-                        missingMedia += 1
+                        // A previously restored hash-only recording is fully
+                        // represented by the media section; do not report it
+                        // missing just because playback has not materialized
+                        // a mutable entry-ID file yet.
+                        let present = payload.media.contains { $0.key == voiceKey }
+                            && BearyCloudKitSync.isContentHash(voiceKey)
+                            && (BearyCloudKitSync.localMediaFileURL(forKey: voiceKey).map {
+                                BearyCloudKitSync.verifyMediaFile(at: $0, expectedHash: voiceKey)
+                            } == true)
+                        if !present { missingMedia += 1 }
                     }
                     continue
                 }
@@ -691,16 +700,26 @@ enum BearyBackup {
         shouldContinue: @escaping () -> Bool = { true },
         completion: @escaping (RestoreReport) -> Void
     ) {
+        let sessionGeneration = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
+        let purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+        let clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        let scopeIsCurrent = {
+            shouldContinue() && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == authEpoch
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purgeGeneration
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             var (report, pendingSettings) = restoreSync(
-                package, accountId: accountId, shouldContinue: shouldContinue)
+                package, accountId: accountId, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
                 // 设置副作用（主题／语言／提醒重排）须主线程应用：
                 // R2 P1-15 根除后台 semaphore.wait 等主线程，改在
                 // completion 前的主线程块里应用；apply 前再查账号，
                 // 排队期间切号不把旧包设置写进新账号。
                 if !pendingSettings.isEmpty {
-                    if shouldContinue() {
+                    if scopeIsCurrent() {
                         report.settings = BearySettingsSync.applyBackupSnapshot(
                             pendingSettings)
                     } else {
@@ -708,12 +727,248 @@ enum BearyBackup {
                     }
                     pendingSettings = []
                 }
+                if !scopeIsCurrent() { report.cancelled = true }
                 if !report.cancelled {
                     BearyEntrySync.shared.kickIfNeeded(userId: accountId, force: true)
                 }
                 completion(report)
             }
         }
+    }
+
+    private typealias BackupVoiceOwnerKind = BearyBackupPackage.VoiceOwnerBucket
+
+    private enum BackupVoiceDecision {
+        case notApplicable
+        case keepLocal
+        case unavailable
+        case missing
+        case ready(hash: String, fileExtension: String)
+    }
+
+    /// A VoiceRef names a physical entry ID, not a record revision. Only a
+    /// unique archive owner may claim it. Both explicit refs and legacy
+    /// media/voiceKey refs end at the same content-addressed store, never
+    /// the mutable per-entry audio path which a re-recording can own.
+    private struct BackupVoiceSources {
+        let refs: [String: [VoiceRef]]
+        let ownerCounts: [String: Int]
+        let scopedIds: Set<String>
+        let mediaRefs: [String: [MediaRef]]
+        let stemOwners: [String: Set<String>]
+
+        init(payload: Payload, localVoiceIds: Set<String>, localVoiceStems: Set<String>) {
+            refs = Dictionary(grouping: payload.voice, by: \.entryId)
+            mediaRefs = Dictionary(grouping: payload.media, by: \.key)
+            var counts: [String: Int] = [:]
+            var aliases: [String: Set<String>] = [:]
+            var ids = Set(refs.keys)
+            let localStems = Set(localVoiceIds.map { BearyVoiceStore.sanitizedId($0).precomposedStringWithCanonicalMapping.lowercased() })
+                .union(localVoiceStems)
+            func noteOwner(_ id: String) {
+                let stem = BearyVoiceStore.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased()
+                counts[id, default: 0] += 1
+                aliases[stem, default: []].insert(id)
+                if localStems.contains(stem) { ids.insert(id) }
+            }
+            func hasVoice(_ entry: Entry) -> Bool {
+                entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil
+                    || entry.voiceFileExtension?.nonBlank != nil
+            }
+            for entry in payload.diaries {
+                guard let id = entry.id, !id.isEmpty else { continue }
+                noteOwner(id)
+                if hasVoice(entry) { ids.insert(id) }
+            }
+            for item in payload.trash {
+                noteOwner(item.id)
+                if let entry = item.entrySnapshot, hasVoice(entry) { ids.insert(item.id) }
+            }
+            // A ref can itself supply a competing lossy/case alias even if
+            // the other owner record is missing or invalid.
+            for id in refs.keys { aliases[BearyVoiceStore.sanitizedId(id).precomposedStringWithCanonicalMapping.lowercased(), default: []].insert(id) }
+            // Both halves of a voice alias must enter the owner proof, even
+            // if only one row in the imported package carries voice fields.
+            for alias in aliases.values where alias.count > 1 && !alias.isDisjoint(with: ids) { ids.formUnion(alias) }
+            ownerCounts = counts
+            scopedIds = ids
+            stemOwners = aliases
+        }
+    }
+
+    /// Read only: a missing directory can be empty; permission/I/O failure is
+    /// unknown. The playback lookup is by stem and supported extension (not
+    /// just the extension in this backup), so alternate files count too.
+    private static func currentBackupVoiceStems(accountId: Int) -> Set<String>? {
+        guard let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId) else { return nil }
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            return Set<String>(names.compactMap { name in
+                guard BearyVoiceStore.supportedExtensions.contains((name as NSString).pathExtension.lowercased()),
+                      let stem = name.firstIndex(of: "."), stem != name.startIndex else { return nil }
+                return String(name[..<stem]).precomposedStringWithCanonicalMapping.lowercased()
+            })
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) { return [] }
+        catch { return nil }
+    }
+
+    private static func currentBackupVoiceFiles(entryId: String, accountId: Int) -> [URL]? {
+        guard let dir = BearyVoiceStore.readOnlyDirectory(forAccount: accountId) else { return nil }
+        let stem = BearyVoiceStore.sanitizedId(entryId)
+        // Lossy stem aliases have no unique physical owner proof here.
+        guard stem == entryId else { return nil }
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            return names.filter {
+                $0.precomposedStringWithCanonicalMapping.lowercased().hasPrefix(stem.precomposedStringWithCanonicalMapping.lowercased() + ".") && BearyVoiceStore.supportedExtensions.contains(
+                    ($0 as NSString).pathExtension.lowercased())
+            }.map { dir.appendingPathComponent($0) }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        } catch { return nil }
+    }
+
+    private static func backupVoicePlaybackMatches(entryId: String, hash: String,
+                                                    fileExtension: String, accountId: Int) -> Bool {
+        guard let files = currentBackupVoiceFiles(entryId: entryId, accountId: accountId),
+              files.count <= 1 else { return false }
+        if let file = files.first {
+            guard file.lastPathComponent.hasPrefix(entryId + "."),
+                  file.pathExtension.lowercased() == fileExtension,
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { return false }
+            return BearyDiaryAttachmentStore.fileHash(at: file) == hash
+        }
+        return BearyCloudKitSync.ensurePersistentMedia(forKey: hash)
+    }
+
+    /// Resolve a candidate before changing its record. Different-domain
+    /// claims, ambiguous/unknown source, and any different existing local
+    /// recording are not a license to replace the owner's current data.
+    /// A newer backup with different audio remains a partial restore until
+    /// the real archive + voice writer have a shared transactional receipt.
+    private static func prepareBackupVoice(
+        entryId: String, entry: Entry?, kind: BackupVoiceOwnerKind, version: Int?,
+        sources: BackupVoiceSources, package: RestorePackage, keyMap: [String: String],
+        accountId: Int, shouldContinue: () -> Bool
+    ) -> BackupVoiceDecision {
+        let stem = BearyVoiceStore.sanitizedId(entryId).precomposedStringWithCanonicalMapping.lowercased()
+        // Unknown primary/trash/recording state cannot prove this is a
+        // non-voice write. Re-read current owners even when the package omitted
+        // voice fields: a hash-only local recording may have arrived meanwhile.
+        guard shouldContinue(), let publication = BearyPeoplePublicationFence.shared.current(),
+              let live = BearyEntrySyncStore.strictBackupVoiceOwners(
+                accountId: accountId, matching: [entryId]),
+              let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+              let localFiles = currentBackupVoiceFiles(entryId: entryId, accountId: accountId)
+        else { return .unavailable }
+        let trashed = trash.filter { $0.id == entryId }
+        func hasVoice(_ entry: Entry) -> Bool {
+            entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil
+                || entry.voiceFileExtension?.nonBlank != nil
+        }
+        if !sources.scopedIds.contains(entryId), localFiles.isEmpty,
+           !live.contains(where: hasVoice),
+           !trashed.compactMap(\.entrySnapshot).contains(where: hasVoice),
+           !trash.contains(where: { $0.id != entryId
+               && BearyVoiceStore.sanitizedId($0.id).precomposedStringWithCanonicalMapping.lowercased() == stem }),
+           BearyPeoplePublicationFence.shared.current() == publication {
+            return .notApplicable
+        }
+        guard sources.stemOwners[stem] == Set([entryId]),
+              let entry, entry.id == entryId, !entry.isArchived, !entry.isSample,
+              let tombstones = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId)
+        else { return .unavailable }
+        guard !trash.contains(where: { $0.id != entryId
+            && BearyVoiceStore.sanitizedId($0.id).precomposedStringWithCanonicalMapping.lowercased() == stem }) else { return .unavailable }
+        let local = live.first ?? trashed.first?.entrySnapshot
+        let localVersion = live.first.map { $0.updatedAt ?? $0.createdAt ?? 0 }
+            ?? trashed.first.map { $0.deletedAt ?? 0 }
+        let tombstoneAllowsOwner: Bool
+        switch (kind, tombstones[entryId]) {
+        case (_, .some(.purge)), (.diary, .some(.delete)), (.trash, .some(.restore)):
+            tombstoneAllowsOwner = false
+        default: tombstoneAllowsOwner = true
+        }
+        switch BearyBackupPackage.voiceOwnerDecision(packageOwnerCount: sources.ownerCounts[entryId] ?? 0,
+            liveCount: live.count, trashCount: trashed.count, incoming: kind,
+            incomingVersion: version, localVersion: localVersion, tombstoneAllowsOwner: tombstoneAllowsOwner) {
+        case .unavailable: return .unavailable
+        case .keepCurrent: return .keepLocal
+        case .candidate: break
+        }
+        guard BearyPeoplePublicationFence.shared.current() == publication else { return .unavailable }
+        let sameVersion = localVersion != nil && localVersion == version
+        if let currentTrash = trashed.first, currentTrash.isVaulted || currentTrash.entrySnapshot == nil {
+            return .unavailable
+        }
+        if let local, local.isArchived || local.isFaceLocked != entry.isFaceLocked {
+            return .unavailable
+        }
+        let refs = sources.refs[entryId] ?? []
+        guard refs.count <= 1 else { return .unavailable }
+        let originalKey = entry.voiceKey?.nonBlank
+        if let originalKey, (sources.mediaRefs[originalKey] ?? []).count > 1 { return .unavailable }
+        let declaredExtension = entry.voiceFileExtension?.nonBlank?.lowercased()
+        let ext = refs.first?.fileExtension.lowercased() ?? declaredExtension ?? "m4a"
+        guard BearyVoiceStore.supportedExtensions.contains(ext),
+              declaredExtension == nil || declaredExtension == ext else { return .unavailable }
+        var source: URL?
+        var digest: String?
+        if let ref = refs.first {
+            source = package.filesOnDisk[ref.path]
+            if let source { digest = BearyDiaryAttachmentStore.fileHash(at: source) }
+            guard digest != nil else {
+                return local == nil && localFiles.isEmpty ? .missing : .unavailable
+            }
+            if let originalKey, BearyCloudKitSync.isContentHash(originalKey),
+               digest != originalKey.lowercased() { return .unavailable }
+            if let originalKey, let mapped = keyMap[originalKey], digest != mapped {
+                return .unavailable
+            }
+        } else if let originalKey {
+            let media = sources.mediaRefs[originalKey] ?? []
+            guard media.count <= 1 else { return .unavailable }
+            digest = keyMap[originalKey]
+            if digest == nil, BearyCloudKitSync.isContentHash(originalKey) { digest = originalKey.lowercased() }
+            if BearyCloudKitSync.isContentHash(originalKey), digest != originalKey.lowercased() {
+                return .unavailable
+            }
+        }
+        guard let hash = digest, BearyCloudKitSync.isContentHash(hash) else {
+            // No verified audio in this backup. Preserve existing owners; a
+            // genuinely new record may recover its text with a missing count.
+            return local == nil && localFiles.isEmpty ? .missing : .unavailable
+        }
+        // Saving a changed voiceKey for an existing record can delete its
+        // local recording in saveDay. Reject that cross-file change until
+        // there is a single writer/receipt, rather than leave mismatched
+        // metadata which playback would resolve to the old per-ID file.
+        if sameVersion {
+            guard local?.voiceKey == hash,
+                  (local?.voiceFileExtension?.lowercased() ?? "m4a") == ext else { return .unavailable }
+        } else if let old = local?.voiceKey?.nonBlank, old != hash { return .unavailable }
+        guard localFiles.count <= 1 else { return .unavailable }
+        if let file = localFiles.first {
+            guard local != nil, file.lastPathComponent.hasPrefix(entryId + "."),
+                  file.pathExtension.lowercased() == ext,
+                  let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  BearyDiaryAttachmentStore.fileHash(at: file) == hash else { return .unavailable }
+        }
+        guard shouldContinue(), BearyPeoplePublicationFence.shared.current() == publication else { return .unavailable }
+        // The original per-entry file is never deleted/replaced here. The
+        // persistent content hash is verified before metadata can bind it.
+        if let source {
+            guard BearyCloudKitSync.installMediaFile(from: source, expectedHash: hash) else {
+                return .unavailable
+            }
+        }
+        guard BearyCloudKitSync.ensurePersistentMedia(forKey: hash), shouldContinue(),
+              BearyPeoplePublicationFence.shared.current() == publication else { return .unavailable }
+        return sameVersion ? .keepLocal : .ready(hash: hash, fileExtension: ext)
     }
 
     /// 返回报告与待主线程应用的设置快照（空 = 无设置或已取消）。
@@ -725,6 +980,22 @@ enum BearyBackup {
         var report = RestoreReport()
         report.missingMedia = package.manifest.missingMedia
         let payload = package.payload
+        let initialEntries = BearyDiaryBookStore.localEntries(accountId: accountId)
+        // These tolerant reads can only expand the reject scope. The actual
+        // owner decision still requires strict current primary/trash proof.
+        var localVoiceIds = Set(initialEntries.filter {
+            $0.voiceKey?.nonBlank != nil || $0.voiceDuration != nil || $0.voiceFileExtension?.nonBlank != nil
+        }.compactMap { $0.id })
+        for item in BearyTrashSyncStore.loadAll(accountId: accountId) ?? [] {
+            if let snapshot = item.entrySnapshot,
+               snapshot.voiceKey?.nonBlank != nil || snapshot.voiceDuration != nil || snapshot.voiceFileExtension?.nonBlank != nil {
+                localVoiceIds.insert(item.id)
+            }
+        }
+        let voiceSources = BackupVoiceSources(payload: payload, localVoiceIds: localVoiceIds,
+            localVoiceStems: currentBackupVoiceStems(accountId: accountId) ?? [])
+        // A detached explicit VoiceRef cannot be restored by any record.
+        report.missingMedia += payload.voice.filter { voiceSources.ownerCounts[$0.entryId] == nil }.count
 
         // 媒体落盘：字节进内容寻址缓存，旧 key → 哈希映射。
         var keyMap: [String: String] = [:]
@@ -737,7 +1008,7 @@ enum BearyBackup {
             let size = ((try? FileManager.default.attributesOfItem(
                 atPath: source.path))?[.size] as? NSNumber)?.int64Value ?? 0
             if let hash = try? BearyCloudKitSync.cacheMediaFile(
-                at: source, totalBytes: size, progress: nil, isCancelled: { false }),
+                at: source, totalBytes: size, progress: nil, isCancelled: { !shouldContinue() }),
                 BearyCloudKitSync.ensurePersistentMedia(forKey: hash) {
                 keyMap[ref.key] = hash
                 report.mediaFiles += 1
@@ -789,6 +1060,7 @@ enum BearyBackup {
         }
         var restoredEntryIds = Set<String>()
         for var entry in payload.diaries {
+            let backupVoiceVersion = entry.updatedAt ?? entry.createdAt
             guard shouldContinue() else { report.cancelled = true; return (report, []) }
             // N112：createdAt 缺失/<=0 补恢复时刻保内容，不显 1970 分组。
             if (entry.createdAt ?? 0) <= 0 { entry.createdAt = Date.nowMs }
@@ -804,13 +1076,46 @@ enum BearyBackup {
                 report.diariesSkippedNewer += 1
                 continue
             }
-            let mapped = remapEntry(entry)
+            var mapped = remapEntry(entry)
+            var keptVoiceOwner = false
+            var missingVoice = false
             let saved = BearyEntrySync.shared.runDiaryDiskWriteSync(
                 accountId: accountId) {
-                BearyEntrySyncStore.upsertEntry(
-                    accountId: accountId, entry: mapped, removeFromOtherDays: true)
+                guard shouldContinue() else { return false }
+                let decision = prepareBackupVoice(entryId: id, entry: entry, kind: .diary,
+                    version: backupVoiceVersion, sources: voiceSources, package: package,
+                    keyMap: keyMap, accountId: accountId, shouldContinue: shouldContinue)
+                switch decision {
+                case .keepLocal: keptVoiceOwner = true; return false
+                case .unavailable: missingVoice = true; return false
+                case .missing: missingVoice = true
+                case .ready(let hash, let ext):
+                    mapped.voiceKey = hash
+                    mapped.voiceFileExtension = ext
+                case .notApplicable: break
+                }
+                guard shouldContinue(), BearyEntrySyncStore.upsertEntry(
+                    accountId: accountId, entry: mapped, removeFromOtherDays: true) else { return false }
+                if case .ready(let hash, let ext) = decision {
+                    let expected = BearyClockClamp.entry(mapped)
+                    guard let actual = BearyEntrySyncStore.strictBackupVoiceOwners(
+                        accountId: accountId, matching: [id]), actual.count == 1,
+                          actual.first?.voiceKey == hash, actual.first?.voiceFileExtension == ext,
+                          actual.first?.createdAt == expected.createdAt,
+                          actual.first?.updatedAt == expected.updatedAt,
+                          let trash = BearyTrashSyncStore.completeExportItems(accountId: accountId),
+                          !trash.contains(where: { $0.id == id }),
+                          let tombstones = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+                          tombstones[id] != .delete, tombstones[id] != .purge,
+                          backupVoicePlaybackMatches(entryId: id, hash: hash, fileExtension: ext, accountId: accountId)
+                    else { missingVoice = true; return false }
+                }
+                return true
             }
-            if saved {
+            if missingVoice { report.missingMedia += 1 }
+            if keptVoiceOwner {
+                report.diariesSkippedNewer += 1
+            } else if saved {
                 report.diaries += 1
                 restoredEntryIds.insert(id)
                 existingById[id] = mapped
@@ -884,52 +1189,9 @@ enum BearyBackup {
                 tombstone.item, entryId: tombstone.entryId)
         }
 
-        // 语音文件：给本次恢复的篇与回收站篇落，不盖本机更新
-        // 篇的录音（回收站篇本机无活篇，不存在覆盖问题）。
-        var restoredVoiceIds = Set<String>()
-        for ref in payload.voice where restoredEntryIds.contains(ref.entryId)
-            || trashEntryIds.contains(ref.entryId) {
-            guard BearyVoiceStore.supportedExtensions.contains(ref.fileExtension),
-                  let source = package.filesOnDisk[ref.path],
-                  let dir = BearyVoiceStore.directory(forAccount: accountId)
-            else {
-                report.missingMedia += 1
-                continue
-            }
-            let dest = dir.appendingPathComponent(
-                BearyVoiceStore.sanitizedId(ref.entryId) + "." + ref.fileExtension)
-            do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try FileManager.default.copyItem(at: source, to: dest)
-                restoredVoiceIds.insert(ref.entryId)
-            } catch {
-                report.missingMedia += 1
-            }
-        }
-        // 旧包回收站语音无 VoiceRef 段：包内 media 段若带了
-        // voiceKey 字节，按扩展名补落语音文件，旧包也能恢复。
-        let voiceFallbackOwners: [(entryId: String, voiceKey: String?, ext: String?)] =
-            payload.diaries.filter { restoredEntryIds.contains($0.id ?? "") }
-                .map { ($0.id ?? "", $0.voiceKey, $0.voiceFileExtension) }
-            + payload.trash.filter { trashEntryIds.contains($0.id) }
-                .map { ($0.id, $0.entrySnapshot?.voiceKey,
-                        $0.entrySnapshot?.voiceFileExtension) }
-        for owner in voiceFallbackOwners
-        where !restoredVoiceIds.contains(owner.entryId) {
-            guard let voiceKey = owner.voiceKey, !voiceKey.isEmpty,
-                  let ref = payload.media.first(where: { $0.key == voiceKey }),
-                  let source = package.filesOnDisk[ref.path],
-                  let dir = BearyVoiceStore.directory(forAccount: accountId)
-            else { continue }
-            let ext = (owner.ext ?? "m4a").lowercased()
-            guard BearyVoiceStore.supportedExtensions.contains(ext) else { continue }
-            let dest = dir.appendingPathComponent(
-                BearyVoiceStore.sanitizedId(owner.entryId) + "." + ext)
-            if FileManager.default.fileExists(atPath: dest.path) { continue }
-            try? FileManager.default.copyItem(at: source, to: dest)
-        }
+        // Published voice bytes are bound only by prepareBackupVoice's
+        // verified content hash and actual record receipt. Do not write an
+        // entry-ID audio file from either explicit or legacy backup refs.
 
         // R2 P1-16：段前查账号，切号后后续段不再写入。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
@@ -991,29 +1253,96 @@ enum BearyBackup {
 
         // 回收站：并集，deletedAt 新者为准；彻底删除墓碑由
         // saveAll 拦回桶，暗格条目不恢复。
+        let trashBaseline = BearyTrashSyncStore.currentWriteSequence()
         let localTrash = BearyTrashSyncStore.loadAll(accountId: accountId) ?? []
+        var scopedTrashWrites = Set<String>()
         var trashById: [String: TrashItem] = [:]
         var restoredTrashIds = Set<String>()
         for item in localTrash { trashById[item.id] = item }
+        var preparedTrashVoices: [String: (hash: String, fileExtension: String)] = [:]
         for var item in payload.trash where !item.isVaulted && !item.isSample {
+            guard shouldContinue() else { report.cancelled = true; return (report, []) }
+            let decision = prepareBackupVoice(entryId: item.id, entry: item.entrySnapshot,
+                kind: .trash, version: item.deletedAt, sources: voiceSources, package: package,
+                keyMap: keyMap, accountId: accountId, shouldContinue: shouldContinue)
+            switch decision {
+            case .keepLocal: continue
+            case .unavailable: report.missingMedia += 1; report.failed += 1; continue
+            case .missing: report.missingMedia += 1
+            case .ready(let hash, let ext): preparedTrashVoices[item.id] = (hash, ext)
+            case .notApplicable: break
+            }
             item.imageKeys = item.imageKeys?.compactMap { ($0.nonBlank).map { keyMap[$0] ?? $0 }?.nonBlank }
             if let days = item.daysLeft { item.daysLeft = max(0, days) }
             if (item.createdAt ?? 1) <= 0 { item.createdAt = nil }
             if (item.deletedAt ?? 1) <= 0 { item.deletedAt = nil }
             if let snapshot = item.entrySnapshot {
                 item.entrySnapshot = snapshot.isArchived ? nil : remapEntry(snapshot)
+                if let voice = preparedTrashVoices[item.id] {
+                    item.entrySnapshot?.voiceKey = voice.hash
+                    item.entrySnapshot?.voiceFileExtension = voice.fileExtension
+                }
             }
             if let local = trashById[item.id],
                (local.deletedAt ?? 0) >= (item.deletedAt ?? 0) { continue }
             trashById[item.id] = item
             restoredTrashIds.insert(item.id)
+            switch decision {
+            case .notApplicable: break
+            default: scopedTrashWrites.insert(item.id)
+            }
             report.trash += 1
         }
-        if report.trash > 0,
-           !BearyTrashSyncStore.saveAll(
-               accountId: accountId, items: Array(trashById.values)) {
-            report.failed += 1
-            restoredTrashIds = []
+        if report.trash > 0 {
+            let saved: Bool
+            if scopedTrashWrites.isEmpty {
+                saved = BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values))
+            } else {
+                // The primary trash write's own lock checks its baseline;
+                // live proof is refreshed on the diary writer queue rather
+                // than acting on the pre-diary-restore view. Still not a
+                // cross-store transaction; no mutable voice file is written.
+                saved = BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
+                    guard shouldContinue(),
+                          let live = BearyEntrySyncStore.strictBackupVoiceOwners(
+                            accountId: accountId, matching: scopedTrashWrites), live.isEmpty,
+                          let tombstones = BearyTombstoneStore.strictBackupVoiceTombstones(accountId: accountId),
+                          scopedTrashWrites.allSatisfy({ tombstones[$0] != .purge && tombstones[$0] != .restore }),
+                          preparedTrashVoices.allSatisfy({ id, voice in
+                              !scopedTrashWrites.contains(id) || backupVoicePlaybackMatches(
+                                entryId: id, hash: voice.hash, fileExtension: voice.fileExtension, accountId: accountId)
+                          }) else { return false }
+                    return BearyTrashSyncStore.saveAll(accountId: accountId, items: Array(trashById.values),
+                                                      unchangedSince: trashBaseline)
+                }
+            }
+            if !saved {
+                report.failed += 1
+                report.trash = 0
+                report.missingMedia += scopedTrashWrites.count
+                restoredTrashIds = []
+            } else if !scopedTrashWrites.isEmpty {
+                // saveAll can filter a purged item or preserve a different
+                // snapshot. Its success is not an individual voice receipt.
+                let actual = BearyTrashSyncStore.completeExportItems(accountId: accountId) ?? []
+                for id in scopedTrashWrites where restoredTrashIds.contains(id) {
+                    let matches = actual.filter { $0.id == id }
+                    let requested = trashById[id].map { BearyClockClamp.trashItem($0) }
+                    let voiceMatches = preparedTrashVoices[id].map { voice in
+                        matches.first?.entrySnapshot?.voiceKey == voice.hash
+                            && matches.first?.entrySnapshot?.voiceFileExtension == voice.fileExtension
+                            && backupVoicePlaybackMatches(entryId: id, hash: voice.hash,
+                                fileExtension: voice.fileExtension, accountId: accountId)
+                    } ?? true
+                    if matches.count != 1 || matches.first?.deletedAt != requested?.deletedAt || !voiceMatches {
+                        restoredTrashIds.remove(id)
+                        report.trash -= 1
+                        report.failed += 1
+                        // Missing media was reported for the partial plan already.
+                        if preparedTrashVoices[id] != nil { report.missingMedia += 1 }
+                    }
+                }
+            }
         }
 
         // 转录 sidecar（R3 15-02）：只给本次实际写入的篇／

@@ -1841,6 +1841,7 @@ extension BearyChromeViewController {
     /// Cold start may still be resolving a cached session. Wait briefly
     /// for the first owner rather than reading the guest/unknown bucket.
     func handleDraftHandoff(draftId: String) {
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true else { return }
         let session = SessionManager.shared
         if let target = BearyHandoffDraftTarget.current(draftId: draftId) {
             openRouteWhenReady(.handoffDraft(target))
@@ -1857,7 +1858,8 @@ extension BearyChromeViewController {
         let confirmed = session.currentUser.map {
             session.hasCurrentConfirmedMeCredential(accountId: $0.id, epoch: session.currentAuthEpoch)
         } ?? false
-        guard view.window?.rootViewController === self,
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+              view.window?.rootViewController === self,
               scope.admits(currentToken: session.currentSessionToken(), auth: session.currentAuthEpoch,
                            session: session.currentSessionGeneration,
                            clear: BearyCloudKitCheckpointStore.currentClearEpoch,
@@ -1878,7 +1880,8 @@ extension BearyChromeViewController {
     /// One exact ID from strict local storage; a delayed sync may make it
     /// available. Never fall back to the latest draft or a blank composer.
     func openHandoffDraft(_ target: BearyHandoffDraftTarget, remaining: Int = 8) {
-        guard target.isCurrent, view.window?.rootViewController === self else { return }
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+              target.isCurrent, view.window?.rootViewController === self else { return }
         if BearyAppLockManager.shared.isLocked || presentedViewController != nil || isComposerPresented() {
             openRouteWhenReady(.handoffDraft(target))
             return
@@ -1895,7 +1898,8 @@ extension BearyChromeViewController {
             let exact = matches?.count == 1 ? matches?.first : nil
             let version = BearyDraftStore.currentCommittedVersion()
             DispatchQueue.main.async { [weak self] in
-                guard let self, target.isCurrent, self.view.window?.rootViewController === self else { return }
+                guard let self, (self.view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+                      target.isCurrent, self.view.window?.rootViewController === self else { return }
                 if BearyAppLockManager.shared.isLocked || self.presentedViewController != nil || self.isComposerPresented() {
                     self.openRouteWhenReady(.handoffDraft(target))
                     return
@@ -1987,7 +1991,7 @@ extension BearyChromeViewController {
             // A matching already-open document needs no second editor.
             if !BearyAppLockManager.shared.isLocked,
                let current = splitComposerVC ?? presentedComposer(),
-               current.currentDraftId == target.draftId, !current.isEditMode { return }
+               current.satisfiesHandoffTarget(target) { return }
             if isComposerPresented() {
                 enqueuePendingDeepLink(route)
                 schedulePendingDeepLinkRetry()

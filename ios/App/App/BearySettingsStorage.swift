@@ -18,6 +18,112 @@ import UIKit
 // （草稿／日记本地库）不清除——删了会丢内容；确认弹窗里写清这一点。
 // 测量与清除都在后台队列跑，不占主线程；调用方回主线程刷 UI。
 
+/// One process-wide maintenance operation, not one flag per settings VC.
+enum BearyStorageMaintenance {
+    struct Scope: Equatable {
+        let owner: Int
+        let auth: Int
+        let session: Int
+        let clear: Int
+        let purge: Int
+
+        static func capture() -> Scope? {
+            let session = SessionManager.shared
+            guard let owner = session.currentUser?.id
+                ?? (session.isConfirmedLocalGuest || (session.identityResolved && !session.hasCachedSession)
+                    ? SessionManager.localAccountId : nil) else { return nil }
+            return Scope(owner: owner, auth: session.currentAuthEpoch,
+                         session: session.currentSessionGeneration,
+                         clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+                         purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner))
+        }
+
+        func isCurrent() -> Bool {
+            !BearySettingsViewController.hasUnresolvedLocalClear
+                && SessionManager.shared.currentAuthEpoch == auth
+                && SessionManager.shared.currentSessionGeneration == session
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: owner) == purge
+        }
+    }
+
+    struct Ticket: Equatable {
+        let id = UUID()
+        let scope: Scope
+    }
+
+    static let changed = Notification.Name("BearyStorageMaintenanceChanged")
+    private static let lock = NSLock()
+    private static var active: Ticket?
+    private static var invalidated = false
+    private static var pendingCacheFailure: Scope?
+    static var isBusy: Bool { lock.withLock { active != nil } }
+
+    static func begin(_ scope: Scope) -> Ticket? {
+        guard Scope.capture() == scope, scope.isCurrent(),
+              BearyPeoplePublicationFence.shared.current() != nil else { return nil }
+        let ticket = lock.withLock { () -> Ticket? in
+            guard active == nil else { return nil }
+            let ticket = Ticket(scope: scope)
+            active = ticket
+            invalidated = false
+            pendingCacheFailure = nil
+            return ticket
+        }
+        if ticket != nil { publishChange() }
+        return ticket
+    }
+
+    static func isCurrent(_ ticket: Ticket) -> Bool {
+        validate(ticket, requiresIdleFence: true)
+    }
+
+    /// Only the repair writer calls this after its own idle admission. The
+    /// durable unresolved-clear gate still applies inside that phase.
+    static func isPublicationCurrent(_ ticket: Ticket) -> Bool {
+        validate(ticket, requiresIdleFence: false)
+    }
+
+    private static func validate(_ ticket: Ticket, requiresIdleFence: Bool) -> Bool {
+        guard lock.withLock({ active == ticket && !invalidated }) else { return false }
+        // The clear path opens this fence before it increments clearEpoch.
+        // Own repair publication checks happen outside withPublication.
+        // Once revoked, a transient writer finishing cannot revive the action.
+        let current = ticket.scope.isCurrent()
+            && (!requiresIdleFence || BearyPeoplePublicationFence.shared.current() != nil)
+            && (!Thread.isMainThread || Scope.capture() == ticket.scope)
+        return lock.withLock {
+            guard active == ticket else { return false }
+            if !current { invalidated = true }
+            return !invalidated
+        }
+    }
+
+    static func finish(_ ticket: Ticket, cacheFailed: Bool = false) {
+        let released = lock.withLock { () -> Bool in
+            guard active == ticket else { return false }
+            active = nil
+            invalidated = false
+            if cacheFailed { pendingCacheFailure = ticket.scope }
+            return true
+        }
+        if released { publishChange() }
+    }
+
+    static func consumeCacheFailure() -> Bool {
+        let scope = Scope.capture()
+        return lock.withLock {
+            guard let failure = pendingCacheFailure else { return false }
+            pendingCacheFailure = nil
+            return failure == scope
+        }
+    }
+
+    private static func publishChange() {
+        DispatchQueue.main.async { BearyBroadcast.post(name: changed) }
+    }
+}
+
 enum BearyStorageMeter {
 
     struct Measurement {
@@ -128,39 +234,78 @@ enum BearyStorageMeter {
         return result
     }
 
-    /// 清除全部缓存（媒体缓存＋其他），不碰用户数据：持久媒体与
-    /// 旧版媒体目录是原图原视频，不在本清除范围内（见下保护名单）。
-    /// 完成后回主线程调 completion（带清除后的新测量值）。
-    static func clearAllCaches(completion: @escaping (Measurement) -> Void) {
+    struct ClearReceipt {
+        let measurement: Measurement
+        let failedItems: Int
+        let interrupted: Bool
+        var succeeded: Bool { failedItems == 0 && !interrupted }
+    }
+
+    /// Clear only the original, confirmed cache scope. Byte counts are
+    /// measurements, not evidence that removals succeeded.
+    static func clearAllCaches(ticket: BearyStorageMaintenance.Ticket,
+                               completion: @escaping (ClearReceipt) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
+            func current() -> Bool { BearyStorageMaintenance.isCurrent(ticket) }
             let fileManager = FileManager.default
-            // 本地优先 P0-1：旧媒体目录里可能是本地唯一字节（发布
-            // 后草稿原文件已删），清缓存绝不能删。先校验迁入持久
-            // 目录，再清其余缓存；迁移失败的旧文件留原地双读，
-            // 两目录一律排除在本清除之外。
-            _ = BearyCloudKitSync.migrateLegacyMedia()
-            if let caches = BearyPaths.caches {
-                try? fileManager.removeItem(at: caches.appendingPathComponent("BearyImageCache"))
-                try? fileManager.removeItem(at: caches.appendingPathComponent("BearyLiveCache"))
-                // 其他：Caches 里剩下的顶层内容一并清掉（媒体旧目录除外）。
-                let protectedNames: Set<String> = [
-                    BearyCloudKitSync.mediaCacheFolder, "lan-media",
-                ]
-                if let contents = try? fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil) {
-                    for item in contents where !protectedNames.contains(item.lastPathComponent) {
-                        // 删除失败落日志不静默：清完数字不降时能查
-                        // 是哪一项删不掉（系统暂存目录等）。
-                        do {
-                            try fileManager.removeItem(at: item)
-                        } catch {
-                            BearyLog.debug(tag: "BearyStorageMeter", message: "clear failed \(item.lastPathComponent): \(error.localizedDescription)")
+            var failed = 0
+            if current() {
+                // The protected original-media migration retains failed old
+                // bytes. Those protected paths are never clearing targets.
+                _ = BearyCloudKitSync.migrateLegacyMedia(shouldContinue: current)
+            }
+            if current() {
+                if let caches = BearyPaths.caches {
+                    let protectedNames: Set<String> = [
+                        BearyCloudKitSync.mediaCacheFolder, "lan-media",
+                    ]
+                    do {
+                        let contents = try fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)
+                        let targets = contents.filter { !protectedNames.contains($0.lastPathComponent) }
+                        let targetNames = Set(targets.map(\.lastPathComponent))
+                        for item in targets {
+                            guard current() else { break }
+                            var removed = false
+                            do {
+                                try fileManager.removeItem(at: item)
+                                removed = true
+                            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                                removed = true
+                            } catch {
+                                BearyLog.debug(tag: "BearyStorageMeter", message: "clear failed \(item.lastPathComponent): \(error.localizedDescription)")
+                            }
+                            // A missing name is proved by the directory rather
+                            // than fileExists(false), which also masks I/O errors.
+                            if !removed { failed += 1 }
                         }
+                        if current() {
+                            let remaining = try fileManager.contentsOfDirectory(at: caches, includingPropertiesForKeys: nil)
+                            // A live cache writer may recreate content; do not
+                            // delete it again under this same snapshot. Report
+                            // incomplete instead of claiming the cache is empty.
+                            if remaining.contains(where: { targetNames.contains($0.lastPathComponent) }) {
+                                failed += 1
+                            }
+                        }
+                    } catch {
+                        failed += 1
                     }
+                } else {
+                    failed += 1
                 }
             }
-            URLCache.shared.removeAllCachedResponses()
+            if current() {
+                URLCache.shared.removeAllCachedResponses()
+                if URLCache.shared.currentDiskUsage != 0 || URLCache.shared.currentMemoryUsage != 0 {
+                    failed += 1
+                }
+            }
             let measurement = measure()
-            DispatchQueue.main.async { completion(measurement) }
+            DispatchQueue.main.async {
+                completion(ClearReceipt(measurement: measurement, failedItems: failed,
+                                        interrupted: !current()))
+            }
         }
     }
 
@@ -188,24 +333,29 @@ enum BearyStorageMeter {
 // 从 .bak 恢复、完整性标记对齐）→ 重建索引（BearyMineSearchIndex
 // 强制重建）→ 清理缓存（BearyStorageMeter.clearAllCaches，与管理存储页
 // 「清除缓存」同口径，只清缓存不动用户数据）。修复中显示当前步骤、
-// 已完成步打勾；设置页行在修完前不可重复点（onFinished 回调解锁，
-// 本页中途返回也不解锁）。完成后汇报修了几篇 / 数据无异常；
+// 已完成步打勾；进程内统一维护票据在真实完成前不释放。
+// 完成后汇报修了几篇 / 数据无异常；
 // 有无法修复的天数或本地数据不完整时在结果里如实写明，不报假成功。
 final class BearyRepairDataViewController: BearySettingsSubpageViewController {
-
-    /// 修完回调（设置页解锁修复行）；在修复完成时调，不等用户点「完成」。
-    var onFinished: (() -> Void)?
 
     private let stateView = BearyStateView()
     private var started = false
     private var repairResult = BearyEntrySyncStore.LocalArchiveRepairResult()
     private var indexRebuilt = false
+    private var cacheCleared = false
+    private let ticket: BearyStorageMaintenance.Ticket
 
-    init() {
+    init(ticket: BearyStorageMaintenance.Ticket) {
+        self.ticket = ticket
         super.init(title: NSLocalizedString("settings.repair.title", comment: ""))
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    deinit {
+        // A reserved presentation that never loaded must not lock settings.
+        if !started { BearyStorageMaintenance.finish(ticket) }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -245,24 +395,47 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
     private func startRepairIfNeeded() {
         guard !started else { return }
         started = true
+        guard BearyStorageMaintenance.isCurrent(ticket) else { finishRepair(); return }
         showRunning(completedSteps: 0)
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        // 强引用 self 直到修完：用户中途返回设置页，修复链也不断、
-        // onFinished 照常解锁修复行（弱引用会让链在返回时断掉、行永久锁死）。
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result = BearyEntrySyncStore.repairLocalArchive(accountId: accountId)
+        // Strong ownership until the real chain finishes, even if the user
+        // navigates away. The existing diary writer queue serializes repair
+        // with other admitted diary writes; scope is rechecked at execution.
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: ticket.scope.owner, work: {
+            BearyEntrySyncStore.repairLocalArchive(accountId: self.ticket.scope.owner, shouldContinue: {
+                BearyStorageMaintenance.isCurrent(self.ticket)
+            }, mayPublish: {
+                BearyStorageMaintenance.isPublicationCurrent(self.ticket)
+            })
+        }, completion: { result in
             DispatchQueue.main.async {
+                guard let result, BearyStorageMaintenance.isCurrent(self.ticket) else {
+                    self.finishRepair()
+                    return
+                }
                 self.repairResult = result
                 self.showRunning(completedSteps: 1)
-                self.rebuildIndexStep()
+                if result.archiveIncomplete || result.unrecoverableDayCount > 0 {
+                    // Do not feed the tolerant index loader an unproven
+                    // archive; it could quarantine or bless partial data.
+                    self.clearCacheStep()
+                } else {
+                    self.rebuildIndexStep()
+                }
             }
-        }
+        })
     }
 
     private func rebuildIndexStep() {
         DispatchQueue.global(qos: .userInitiated).async {
-            let rebuilt = BearyMineSearchIndex.shared.rebuildIndexForRepair()
+            let scope = self.ticket.scope
+            let rebuilt = BearyMineSearchIndex.shared.rebuildIndexForRepair(
+                accountId: scope.owner, sessionGeneration: scope.session, authEpoch: scope.auth,
+                shouldContinue: { BearyStorageMaintenance.isCurrent(self.ticket) })
             DispatchQueue.main.async {
+                guard BearyStorageMaintenance.isCurrent(self.ticket) else {
+                    self.finishRepair()
+                    return
+                }
                 self.indexRebuilt = rebuilt
                 self.showRunning(completedSteps: 2)
                 self.clearCacheStep()
@@ -271,11 +444,24 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
     }
 
     private func clearCacheStep() {
-        // clearAllCaches 内部后台清、回主线程回调（与管理存储页同入口）。
-        BearyStorageMeter.clearAllCaches { _ in
-            self.showResult()
-            self.onFinished?()
-            self.onFinished = nil
+        BearyStorageMeter.clearAllCaches(ticket: ticket) { receipt in
+            self.cacheCleared = receipt.succeeded
+            self.finishRepair()
+        }
+    }
+
+    private func finishRepair() {
+        let current = BearyStorageMaintenance.isCurrent(ticket)
+        BearyStorageMaintenance.finish(ticket)
+        if current {
+            showResult()
+        } else {
+            // Do not show counts or a success result from an obsolete owner.
+            stateView.configure(kind: .empty,
+                title: NSLocalizedString("common.operation_failed_retry", comment: ""),
+                subtitle: nil, iconName: "icon_file_check",
+                actionTitle: NSLocalizedString("common.done", comment: ""),
+                onAction: { [weak self] in self?.dismiss(animated: BearyMotion.animated(true)) })
         }
     }
 
@@ -307,10 +493,14 @@ final class BearyRepairDataViewController: BearySettingsSubpageViewController {
             lines.append(NSLocalizedString("settings.repair.step.index", comment: "")
                 + " · " + NSLocalizedString("common.operation_failed_retry", comment: ""))
         }
+        if !cacheCleared {
+            lines.append(NSLocalizedString("settings.repair.step.cache", comment: "")
+                + " · " + NSLocalizedString("common.operation_failed_retry", comment: ""))
+        }
         if lines.isEmpty {
             lines.append(NSLocalizedString("settings.repair.done.ok", comment: ""))
         }
-        let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete && indexRebuilt
+        let fullyOK = result.unrecoverableDayCount == 0 && !result.archiveIncomplete && indexRebuilt && cacheCleared
         stateView.configure(
             kind: .empty,
             title: NSLocalizedString("settings.repair.done.title", comment: ""),

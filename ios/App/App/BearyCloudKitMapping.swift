@@ -1,4 +1,5 @@
 import CloudKit
+import CoreFoundation
 import Foundation
 
 // ===== iCloud 同步：CKRecord <-> 本地模型纯翻译（transport 准备）=====
@@ -507,15 +508,23 @@ enum BearyCloudKitRecord {
     /// CKRecord -> 模板同步记录（payload 缺失即坏条目，墓碑
     /// 亦然：墓碑 payload 含 id/时刻，缺了无法判胜负）。
     static func templateRecord(from record: CKRecord) -> BearyTemplateSyncRecord? {
+        // Missing/fractional/boolean marker is not a live version or deletion.
+        func exactInteger(_ key: String) -> Int64? {
+            guard let value = fieldValue(record, key) as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+            let integer = value.int64Value
+            guard value == NSNumber(value: integer) else { return nil }
+            return integer
+        }
         guard record.recordType == RecordType.template,
               let templateId = string(record, "templateId"),
-              let updatedAt = int64(record, "updatedAt"),
+              record.recordID.recordName == templateRecordName(templateId: templateId),
+              let updatedAt = exactInteger("updatedAt"),
+              let deleted = exactInteger("deleted"), deleted == 0 || deleted == 1,
               let payload = string(record, "payload") else { return nil }
-        return BearyTemplateSyncRecord(
-            templateId: templateId,
-            updatedAt: updatedAt,
-            deleted: int64(record, "deleted").map(Int.init) ?? 0,
-            payload: payload)
+        let result = BearyTemplateSyncRecord(templateId: templateId, updatedAt: updatedAt,
+                                            deleted: Int(deleted), payload: payload)
+        return BearyTemplateSync.template(from: result) == nil ? nil : result
     }
 
     // MARK: - 日记本 DiaryBook
@@ -591,6 +600,32 @@ enum BearyCloudKitRecord {
             coverFont: string(record, "coverFont"),
             coverHash: string(record, "coverHash"),
             sortOrder: Int(sortOrder), updatedAt: updatedAt, deleted: deleted))
+    }
+
+    /// Strict admission for the actual sync mirror, not just its receipt.
+    /// A failed encrypted payload or invalid deleted flag may never become
+    /// a persistent local tombstone. Existing legacy plain live records
+    /// lacking the deleted field still decode as live.
+    static func verifiedBookMirrorRecord(_ record: CKRecord, expectedId: String) -> BearyBookSyncRecord? {
+        guard !expectedId.isEmpty, record.recordType == RecordType.book,
+              record.recordChangeTag != nil,
+              record.recordID.recordName == bookRecordName(bookId: expectedId),
+              encryptedPayloadDecodable(record),
+              let rawStamp = int64(record, "updatedAt"), rawStamp > 0,
+              let book = bookRecord(from: record), book.bookId == expectedId else { return nil }
+        if let rawFlag = record["deleted"] {
+            guard let flag = rawFlag as? NSNumber,
+                  flag.doubleValue == 0 || flag.doubleValue == 1,
+                  book.deleted == flag.intValue else { return nil }
+        } else if book.deleted != 0 { return nil }
+        return book
+    }
+
+    /// A clock-clamped projection cannot prove the raw remote version.
+    static func verifiedBookVersionStamp(_ record: CKRecord, book: BearyBookSyncRecord) -> Int64? {
+        guard verifiedBookMirrorRecord(record, expectedId: book.bookId) == book,
+              let stamp = int64(record, "updatedAt"), stamp == book.updatedAt else { return nil }
+        return stamp
     }
 
     /// 归属记录 -> CKRecord（含解绑墓碑）。

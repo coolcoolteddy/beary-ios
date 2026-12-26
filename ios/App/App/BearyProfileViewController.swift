@@ -157,6 +157,8 @@ class BearyProfileViewController: UIViewController {
     var yearReviewLocalOwner: BearyBookmarkProjection.Owner?
     var yearReviewServerOwner: BearyBookmarkProjection.Owner?
     var yearReviewPageActive = false
+    var peopleRecognitionScanScope: BearyPeopleStore.ExposureScope?
+    let peopleRecognitionScanOwner = UUID()
     var yearReviewBoundaryTimer: Timer?
     /// 113 模块分页失败态：失败不再静默全灭——本轮已拉到的页（或旧全量语料）
     /// 照常渲染，另加重试行明示失败；从未拉到页时只显重试行。
@@ -179,7 +181,7 @@ class BearyProfileViewController: UIViewController {
     /// 每次重建时整批 clear（见 renderThisDayWithEntries），行被摘掉
     /// 不留 overlay、不漏播。
     var thisDayRowGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
-    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」/「查看各年」；
+    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」，仅多篇时出现；
     /// 展开栈里既有年份小标题又有篇行，行数 ≠ 篇数，收起文案须由渲染时记下、
     /// 不再由 thisDayExpandTapped 现算）。
     var thisDayExpandCollapsedTitle = ""
@@ -378,7 +380,7 @@ class BearyProfileViewController: UIViewController {
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
-    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
+    /// 没写整卡隐藏（Li 2026-12-17 定版，展开入口随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
@@ -678,6 +680,7 @@ class BearyProfileViewController: UIViewController {
     /// 重算，卡片缩到最宽一行内容的宽度、右侧被压窄。
     /// 修法：脚部每次重建容器时用这组约束把模块组宽度锚死在内容列宽上，
     /// 不再只靠 frame（容器每轮新建，旧约束随旧容器失效，激活前先关掉上一轮的）。
+    var modulesEmptyLayoutConstraints: [NSLayoutConstraint] = []
     var modulesFooterTopConstraint: NSLayoutConstraint?
     var modulesFooterLeadingConstraint: NSLayoutConstraint?
     var modulesFooterWidthConstraint: NSLayoutConstraint?
@@ -687,6 +690,7 @@ class BearyProfileViewController: UIViewController {
     // MARK: - 生命周期
 
     deinit {
+        BearyFaceScanner.cancel(owner: peopleRecognitionScanOwner)
         yearReviewBoundaryTimer?.invalidate()
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
@@ -694,6 +698,8 @@ class BearyProfileViewController: UIViewController {
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
     }
 
@@ -716,6 +722,10 @@ class BearyProfileViewController: UIViewController {
             name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handlePeopleExposureChanged),
             name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(startPeopleRecognitionIfNeeded),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(resetPeopleRecognitionVisit),
+            name: UIApplication.willResignActiveNotification, object: nil)
         // 清除本机数据：语料两源清掉并重拉，回顾立即空态。
         NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
         // 图片排版切档时重刷照片墙与模块（设置里改完当场生效，含老日记）。
@@ -764,6 +774,35 @@ class BearyProfileViewController: UIViewController {
     @objc private func handlePeopleExposureChanged() {
         guard isViewLoaded else { return }
         refreshFooter()
+        startPeopleRecognitionIfNeeded()
+    }
+
+    /// The Review section is intentionally absent when neither named people
+    /// nor authorized unnamed groups exist. Start its existing scanner from
+    /// the visible Review page, not from a module that cannot yet be opened.
+    @objc func startPeopleRecognitionIfNeeded() {
+        guard yearReviewPageActive, isOwnProfile, isViewLoaded, !view.isHidden,
+              view.window != nil, UIApplication.shared.applicationState == .active else { return }
+        guard let proof = BearyPeopleStore.currentExposure() else {
+            resetPeopleRecognitionVisit()
+            BearyPeopleStore.requestExposure()
+            return
+        }
+        guard proof.sourceVerified, peopleRecognitionScanScope != proof.scope else { return }
+        // Mark before starting: scanner completion and group notification may
+        // be synchronous; reentrant refresh must not endlessly scan no-face photos.
+        peopleRecognitionScanScope = proof.scope
+        let started = BearyFaceScanner.scanIfEnabled(exposure: proof, owner: peopleRecognitionScanOwner, mayContinue: { [weak self] in
+            guard let self else { return false }
+            return self.yearReviewPageActive && self.isViewLoaded && !self.view.isHidden
+                && self.view.window != nil && UIApplication.shared.applicationState == .active
+        }) {}
+        if !started { peopleRecognitionScanScope = nil }
+    }
+
+    @objc func resetPeopleRecognitionVisit() {
+        peopleRecognitionScanScope = nil
+        BearyFaceScanner.cancel(owner: peopleRecognitionScanOwner)
     }
 
     @objc private func handleLocalDataDidClear() {
@@ -784,6 +823,7 @@ class BearyProfileViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         yearReviewPageActive = true
+        startPeopleRecognitionIfNeeded()
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
         playModulesEntranceIfNeeded()
@@ -794,9 +834,15 @@ class BearyProfileViewController: UIViewController {
         SceneDelegate.chrome?.setChromeHidden(false, animated: false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startPeopleRecognitionIfNeeded()
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         yearReviewPageActive = false
+        resetPeopleRecognitionVisit()
         cancelYearReviewBoundary()
     }
 

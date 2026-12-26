@@ -1,6 +1,8 @@
 import XCTest
 import UIKit
+import CoreImage
 import AVFoundation
+import SQLite3
 
 // ===== 第一阶段单测：路由解析 + 模型解码 + Scope =====
 // 注意：测试 target 不带宿主 App，直接把 BearyAPI.swift 与 BearyNavigator.swift 编进测试包，
@@ -67,6 +69,24 @@ final class BearyRouteTests: XCTestCase {
         XCTAssertFalse(scope.admits(currentToken: "replacement", auth: 2, session: 3, clear: 3, confirmedFirstOwner: true))
         XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 3, session: 4, clear: 3, confirmedFirstOwner: true))
         XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 4, confirmedFirstOwner: true))
+    }
+
+    func testHandoffClearTicketRetirementDoesNotReauthorizeOldTarget() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let before = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertFalse(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertFalse(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        let fresh = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(fresh.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
     }
 
     func testQueuedHandoffIsDiscardedOnOwnerChange() {
@@ -564,9 +584,25 @@ final class SessionManager {
     static let localAccountId = -1
     var currentUser: MeUser?
     var currentSessionGeneration: Int = 0
+    var currentAuthEpoch: Int { BearyAPI.shared.authEpoch }
+    // Explicit synthetic owner proof, not a claim that assigning currentUser
+    // is equivalent to a real authenticated/restored credential in the app.
+    var handoffConfirmedAccountId: Int?
+    func handoffLocalOwner() -> Int? {
+        if isConfirmedLocalGuest && identityResolved { return Self.localAccountId }
+        guard let id = currentUser?.id, handoffConfirmedAccountId == id else { return nil }
+        return id
+    }
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
     var hasPriorSession = false
+    /// The book-sync owner fence uses the production confirmed-guest
+    /// predicate, not identityResolved alone. Tests can model a cached
+    /// credential without granting a guest write.
+    var hasCachedSession = false
+    var isConfirmedLocalGuest: Bool {
+        currentUser == nil && !hasPriorSession && !hasCachedSession
+    }
     /// 生产口径：身份已确认（登录成功／确认游客等）才 true，冷启动
     /// 未回包 false，展示读口此时回 nil 不冒充游客。替身默认 true
     /// （已确认游客，与用例置 currentUser=nil 模拟游客同口径）；
@@ -2109,25 +2145,66 @@ final class BearyLanguageResolverTests: XCTestCase {
 }
 
 final class BearyDiagnosticRecordingGateTests: XCTestCase {
+    // The suite runs on loaded hosted machines. Use the same bounded
+    // transaction budget as the local disk/sync fixtures, not the UI's
+    // short callback budget. Explicit queue fences separate scheduling
+    // delay from a missed production gate transition.
+    private let fixtureDeadline: TimeInterval = 30
+
+    private func awaitFixture(_ events: [XCTestExpectation],
+                              file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let result = XCTWaiter.wait(for: events, timeout: fixtureDeadline)
+        guard result == .completed else {
+            XCTFail("Diagnostic fixture did not complete: \(events.map(\.description)), \(result)", file: file, line: line)
+            return false
+        }
+        return true
+    }
+
+    private func fence(_ queues: [DispatchQueue],
+                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let events = queues.enumerated().map { index, queue -> XCTestExpectation in
+            let done = XCTestExpectation(description: "diagnostic fixture queue \(index) drained")
+            queue.async { done.fulfill() }
+            return done
+        }
+        return awaitFixture(events, file: file, line: line)
+    }
+
     func testPendingOffDrainsAdmittedWriteAndRejectsOldTicketsAfterReopen() throws {
+        let writerQueue = DispatchQueue(label: "beary.diag.fixture.writer", qos: .userInitiated)
+        let settingQueue = DispatchQueue(label: "beary.diag.fixture.setting", qos: .userInitiated)
+        guard fence([writerQueue, settingQueue]) else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        let release = DispatchSemaphore(value: 0)
+        defer {
+            // If a wait fails, unblock the admitted writer and drain it
+            // before the setting queue. Never delete a fixture that may
+            // still be used by a late callback.
+            release.signal()
+            if fence([writerQueue]), fence([settingQueue]) {
+                try? FileManager.default.removeItem(at: root)
+            }
+        }
         let log = root.appendingPathComponent("synthetic.log")
-        let gate = BearyDiagnosticRecordingGate(enabled: true, persist: { requested in
+        let gate = BearyDiagnosticRecordingGate(enabled: true, settingQueue: settingQueue, persist: { requested in
             if !requested {
                 XCTAssertEqual(try? String(contentsOf: log, encoding: .utf8), "admitted before off")
             }
             return requested
         })
         let original = try XCTUnwrap(gate.capture())
-        let active = expectation(description: "writer admitted")
-        let writerFinished = expectation(description: "writer returned")
-        let release = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
+        let active = XCTestExpectation(description: "writer admitted")
+        let writerFinished = XCTestExpectation(description: "writer returned")
+        let writerBudget = fixtureDeadline
+        writerQueue.async {
             XCTAssertTrue(gate.withWrite(original) {
                 active.fulfill()
-                XCTAssertEqual(release.wait(timeout: .now() + 3), .success)
+                guard release.wait(timeout: .now() + writerBudget) == .success else {
+                    XCTFail("Admitted writer was not explicitly released")
+                    return
+                }
                 do {
                     try Data("admitted before off".utf8).write(to: log)
                 } catch {
@@ -2136,30 +2213,34 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
             })
             writerFinished.fulfill()
         }
-        wait(for: [active], timeout: 3)
-        let off = expectation(description: "committed off after original writer")
-        XCTAssertTrue(gate.setEnabled(false) { actual in
+        guard awaitFixture([active]) else { return }
+        let off = XCTestExpectation(description: "committed off after original writer")
+        let offAdmitted = gate.setEnabled(false) { actual in
             XCTAssertFalse(actual)
             off.fulfill()
-        })
+        }
+        XCTAssertTrue(offAdmitted)
+        guard offAdmitted else { return }
         XCTAssertTrue(gate.settingState.enabled, "pending is not yet a committed setting")
         XCTAssertTrue(gate.settingState.changing)
         XCTAssertNil(gate.capture())
         XCTAssertFalse(gate.setEnabled(true) { _ in XCTFail("duplicate transition admitted") })
         XCTAssertFalse(gate.withWrite(original) { XCTFail("stale queued event wrote") })
         release.signal()
-        wait(for: [writerFinished, off], timeout: 3)
+        guard awaitFixture([writerFinished, off]),
+              fence([writerQueue, settingQueue]) else { return }
         XCTAssertFalse(gate.committedEnabled)
         XCTAssertFalse(gate.settingState.changing)
         XCTAssertNil(gate.capture())
         XCTAssertEqual(try String(contentsOf: log, encoding: .utf8), "admitted before off")
 
-        let on = expectation(description: "reopened")
-        XCTAssertTrue(gate.setEnabled(true) { actual in
+        let on = XCTestExpectation(description: "reopened")
+        let onAdmitted = gate.setEnabled(true) { actual in
             XCTAssertTrue(actual)
             on.fulfill()
-        })
-        wait(for: [on], timeout: 3)
+        }
+        XCTAssertTrue(onAdmitted)
+        guard onAdmitted, awaitFixture([on]), fence([settingQueue]) else { return }
         let fresh = try XCTUnwrap(gate.capture())
         XCTAssertNotEqual(fresh, original)
         XCTAssertFalse(gate.withWrite(original) { XCTFail("off/on ABA admitted stale event") })
@@ -2174,7 +2255,9 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
     }
 
     func testFailedSettingRestoresActualValueButNeverRestoresOldEpoch() throws {
-        let gate = BearyDiagnosticRecordingGate(enabled: true, persist: { _ in true })
+        let settingQueue = DispatchQueue(label: "beary.diag.fixture.failed-setting", qos: .userInitiated)
+        guard fence([settingQueue]) else { return }
+        let gate = BearyDiagnosticRecordingGate(enabled: true, settingQueue: settingQueue, persist: { _ in true })
         let stale = try XCTUnwrap(gate.capture())
         // The admitted operation fails locally; the drain still must leave.
         XCTAssertTrue(gate.withWrite(stale) {
@@ -2184,12 +2267,13 @@ final class BearyDiagnosticRecordingGateTests: XCTestCase {
                 // Synthetic write failure, not a swallowed real diagnostic.
             }
         })
-        let failed = expectation(description: "persister reports actual on instead of requested off")
-        XCTAssertTrue(gate.setEnabled(false) { actual in
+        let failed = XCTestExpectation(description: "persister reports actual on instead of requested off")
+        let admitted = gate.setEnabled(false) { actual in
             XCTAssertTrue(actual)
             failed.fulfill()
-        })
-        wait(for: [failed], timeout: 3)
+        }
+        XCTAssertTrue(admitted)
+        guard admitted, awaitFixture([failed]), fence([settingQueue]) else { return }
         XCTAssertTrue(gate.committedEnabled)
         XCTAssertFalse(gate.settingState.changing)
         let current = try XCTUnwrap(gate.capture())
@@ -2315,6 +2399,165 @@ final class BearyAdaptiveRowHeightTests: XCTestCase {
         XCTAssertEqual(CGFloat(min(9, 6)) * accessibilityHeight, 726)
         XCTAssertEqual(CGFloat(min(1, 6)) * accessibilityHeight, 121)
     }
+}
+
+final class BearyPickerPreviewBudgetTests: XCTestCase {
+    func testSyntheticPixelCapIgnoresPointScaleAndRotation() throws {
+        func image(width: Int) -> UIImage {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            return UIGraphicsImageRenderer(size: CGSize(width: CGFloat(width), height: 2), format: format).image { context in
+                context.cgContext.setFillColor(UIColor.black.cgColor)
+                context.cgContext.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: 2))
+            }
+        }
+        let exact = image(width: 1600)
+        let oversized = try XCTUnwrap(image(width: 1601).cgImage)
+        XCTAssertTrue(BearyPickerPreviewBudget.accepts(exact))
+        XCTAssertFalse(BearyPickerPreviewBudget.accepts(UIImage(cgImage: oversized, scale: 3, orientation: .right)))
+    }
+
+    func testPreparedJPEGDecodeIsIndependentAndRejectsOversizeOrCorrupt() throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        let original = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 20), format: format).image { context in
+            context.cgContext.setFillColor(UIColor.red.cgColor)
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+        }
+        let originalCG = try XCTUnwrap(original.cgImage)
+        let rotated = UIImage(cgImage: originalCG, scale: 3, orientation: .right)
+        let bytes = try XCTUnwrap(rotated.jpegData(compressionQuality: 0.92))
+        let preview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(bytes))
+        let previewCG = try XCTUnwrap(preview.cgImage)
+        XCTAssertFalse(previewCG === originalCG)
+        XCTAssertEqual(preview.scale, 1)
+        XCTAssertEqual(preview.imageOrientation, .up)
+        XCTAssertEqual(previewCG.width, 60)
+        XCTAssertEqual(previewCG.height, 120)
+        XCTAssertNil(BearyPickerPreviewBudget.decodePreparedJPEG(Data([0, 1, 2])))
+        let cropped = try XCTUnwrap(originalCG.cropping(to: CGRect(x: 0, y: 0, width: 30, height: 30)))
+        let croppedJPEG = try XCTUnwrap(UIImage(cgImage: cropped).jpegData(compressionQuality: 0.92))
+        let croppedPreview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(croppedJPEG)?.cgImage)
+        XCTAssertFalse(croppedPreview === cropped)
+    }
+
+    func testNonCGInputProducesIndependentRasterPreviewOrFailsWithoutBindingSource() throws {
+        let ci = CIImage(color: CIColor(red: 0, green: 1, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 32, height: 16))
+        let nonCG = UIImage(ciImage: ci)
+        XCTAssertNil(nonCG.cgImage)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let raster = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 16), format: format).image { _ in
+            nonCG.draw(in: CGRect(x: 0, y: 0, width: 32, height: 16))
+        }
+        let compressed = try XCTUnwrap(raster.jpegData(compressionQuality: 0.92))
+        let preview = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedJPEG(compressed))
+        XCTAssertNotNil(preview.cgImage)
+        XCTAssertNil(preview.ciImage)
+        XCTAssertTrue(BearyPickerPreviewBudget.accepts(preview))
+    }
+
+    func testPreparedPairUsesExistingThumbWhenFullDecodeFailsAndDoesNotMutateFiles() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let full = dir.appendingPathComponent("full.jpg")
+        let thumb = dir.appendingPathComponent("thumb.jpg")
+        let invalid = Data([0, 1, 2])
+        try invalid.write(to: full)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 12), format: format).image { ctx in
+            ctx.cgContext.setFillColor(UIColor.red.cgColor)
+            ctx.cgContext.fill(CGRect(x: 0, y: 0, width: 24, height: 12))
+        }
+        let thumbBytes = try XCTUnwrap(source.jpegData(compressionQuality: 0.8))
+        try thumbBytes.write(to: thumb)
+        let image = try XCTUnwrap(BearyPickerPreviewBudget.decodePreparedPair(full: full, thumb: thumb))
+        XCTAssertEqual(image.cgImage?.width, 24)
+        XCTAssertEqual(try Data(contentsOf: full), invalid)
+        XCTAssertEqual(try Data(contentsOf: thumb), thumbBytes)
+        try invalid.write(to: thumb)
+        XCTAssertNil(BearyPickerPreviewBudget.decodePreparedPair(full: full, thumb: thumb))
+    }
+
+    func testLocalPreviewOwnerDoesNotRequireCloudResolutionAndActualClearBlocks() {
+        let anonymous = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: nil, currentAccountId: -1, authEpoch: 2)
+        let offlineOwner = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 5, currentAccountId: 5, authEpoch: 2)
+        let changed = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: 5, currentAccountId: 6, authEpoch: 2)
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: anonymous, localAccountId: -1, clearRunning: false), -1)
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: false), 5)
+        XCTAssertNil(BearyPickerPreviewScope.localOwner(document: changed, localAccountId: -1, clearRunning: false))
+        XCTAssertNil(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: true))
+        // The failed-clear retry marker is deliberately not an admission input.
+        XCTAssertEqual(BearyPickerPreviewScope.localOwner(document: offlineOwner, localAccountId: -1, clearRunning: false), 5)
+    }
+
+    func testAlbumPresentationTicketCannotRebindAfterClearOrSessionChange() throws {
+        let document = BearyImageReorderScope(documentGeneration: 1, ownerAccountId: -1, currentAccountId: -1, authEpoch: 2)
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let oldTicket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let old = BearyPickerPreviewScope(document: document, sessionGeneration: 3, verifiedOwner: -1, localMutationTicket: oldTicket)
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertNil(BearyLocalClearDurableState.captureLocalMutation())
+        BearyLocalClearDurableState.markFailed()
+        let freshTicket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let fresh = BearyPickerPreviewScope(document: document, sessionGeneration: 3, verifiedOwner: -1, localMutationTicket: freshTicket)
+        let changedSession = BearyPickerPreviewScope(document: document, sessionGeneration: 6, verifiedOwner: -1, localMutationTicket: freshTicket)
+        XCTAssertFalse(BearyDraftStore.performAdmittedAsyncMutation(ticket: old.localMutationTicket) {
+            XCTFail("Retired album must not write still, video, original or discard files")
+            return true
+        })
+        XCTAssertTrue(BearyDraftStore.performAdmittedAsyncMutation(ticket: fresh.localMutationTicket) { true })
+        let picker = NSObject()
+        let presentation = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: -1,
+            currentAccountId: -1, authEpoch: 2, localPreviewScope: old)
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: ObjectIdentifier(picker), scope: presentation)
+        let returned = binding.take(controller: ObjectIdentifier(picker))
+        XCTAssertEqual(returned?.localPreviewScope, old)
+        XCTAssertNil(binding.take(controller: ObjectIdentifier(picker)))
+        var current = presentation
+        current.localPreviewScope = nil // actual clear is running
+        XCTAssertNotEqual(returned, current)
+        current.localPreviewScope = fresh // clear finished, unresolved marker may remain
+        XCTAssertNotEqual(returned, current)
+        XCTAssertFalse(old.permits(current: fresh, itemStillPresent: true, untouched: true))
+        current.localPreviewScope = changedSession
+        XCTAssertNotEqual(returned, current)
+        // A new intentional local pick after the failed clear uses the new ticket.
+        current.localPreviewScope = fresh
+        binding.bind(controller: ObjectIdentifier(picker), scope: current)
+        XCTAssertEqual(binding.take(controller: ObjectIdentifier(picker)), current)
+        XCTAssertTrue(fresh.permits(current: fresh, itemStillPresent: true, untouched: true))
+        // Existing file-picker callers are not redefined by the album ticket.
+        let filePicker = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: -1, currentAccountId: -1, authEpoch: 2)
+        XCTAssertNil(filePicker.localPreviewScope)
+    }
+
+    func testPreviewScopeRejectsDocumentSessionClearOwnerAndCropChanges() throws {
+        let ticket = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        func scope(document: Int = 1, owner: Int = 5, auth: Int = 7, session: Int = 8) -> BearyPickerPreviewScope {
+            BearyPickerPreviewScope(document: BearyImageReorderScope(documentGeneration: document,
+                ownerAccountId: owner, currentAccountId: owner, authEpoch: auth),
+                sessionGeneration: session, verifiedOwner: owner, localMutationTicket: ticket)
+        }
+        let original = scope()
+        XCTAssertTrue(original.permits(current: original, itemStillPresent: true, untouched: true))
+        for changed in [scope(document: 2), scope(owner: 6), scope(auth: 10), scope(session: 11)] {
+            XCTAssertFalse(original.permits(current: changed, itemStillPresent: true, untouched: true))
+        }
+        XCTAssertFalse(original.permits(current: nil, itemStillPresent: true, untouched: true))
+        XCTAssertFalse(original.permits(current: original, itemStillPresent: false, untouched: true))
+        XCTAssertFalse(original.permits(current: original, itemStillPresent: true, untouched: false))
+    }
+
 }
 
 final class BearyResourceWriteSinkTests: XCTestCase {
@@ -2556,7 +2799,12 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(layoutSource.contains("ifletpeopleView{peopleView.frame="))
 
         XCTAssertTrue(profileSource.contains(
-            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()}"))
+            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshFooter()startPeopleRecognitionIfNeeded()}"))
+        // An initially hidden module cannot launch its own scanner. The visible
+        // Review page must start the same authorized scan without requiring a module.
+        XCTAssertTrue(profileSource.contains("@objcfuncstartPeopleRecognitionIfNeeded(){guardyearReviewPageActive,isOwnProfile,isViewLoaded,!view.isHidden,view.window!=nil,UIApplication.shared.applicationState==.activeelse{return}"))
+        XCTAssertTrue(profileSource.contains("guardproof.sourceVerified,peopleRecognitionScanScope!=proof.scopeelse{return}"))
+        XCTAssertTrue(profileSource.contains("overridefuncviewWillAppear(_animated:Bool){super.viewWillAppear(animated)yearReviewPageActive=truestartPeopleRecognitionIfNeeded()"))
         XCTAssertFalse(profileSource.contains("cachedPeopleModuleView!=nil"))
     }
 }
@@ -3499,5 +3747,80 @@ final class BearyFeedbackExportAuthorityTests: XCTestCase {
         XCTAssertEqual(authority.pending, current)
         authority.reset()
         XCTAssertFalse(authority.consume(current, outlet: .diagnosticsShare, owner: owner, receipt: log))
+    }
+}
+
+// VFS behavior used by the search index's physical-connection check. Temporary
+// fictional databases only; no Beary diary archive or app data.
+final class BearySearchSQLiteInodeTests: XCTestCase {
+    func testMovedHandleAndNoFollowOnSystemSQLite() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("fixture.sqlite3")
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
+        XCTAssertEqual(sqlite3_open_v2(url.path, &handle, flags, nil), SQLITE_OK)
+        let connection = try XCTUnwrap(handle)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "CREATE TABLE fixture(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        struct FileIdentity: Equatable {
+            let device: UInt64
+            let inode: UInt64
+        }
+        func identity(_ file: URL) throws -> FileIdentity {
+            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+            return FileIdentity(device: try XCTUnwrap(attributes[.systemNumber] as? NSNumber).uint64Value,
+                                inode: try XCTUnwrap(attributes[.systemFileNumber] as? NSNumber).uint64Value)
+        }
+        func movedResult(_ handle: OpaquePointer) -> (code: Int32, value: Int32) {
+            var value: Int32 = -1
+            let code = sqlite3_file_control(handle, "main", SQLITE_FCNTL_HAS_MOVED, &value)
+            return (code, value)
+        }
+        func assertUnmoved(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            XCTAssertEqual(result.code, SQLITE_OK, file: file, line: line)
+            XCTAssertEqual(result.value, 0, file: file, line: line)
+        }
+        func assertRetired(_ handle: OpaquePointer, file: StaticString = #filePath, line: UInt = #line) {
+            let result = movedResult(handle)
+            // Apple SQLite's vnode monitoring rejects API calls after an illegal rename
+            // (WWDC16 session 242). Upstream SQLite instead reports HAS_MOVED = 1.
+            // SQLITE_IOERR_VNODE is extended result 6922 (27 << 8 | SQLITE_IOERR).
+            // Accept only these two concrete rejections, never an arbitrary VFS error.
+            let vnodeError = SQLITE_IOERR | (27 << 8)
+            XCTAssertTrue((result.code == SQLITE_OK && result.value == 1) || result.code == vnodeError,
+                          "Unexpected VFS move response: \(result.code), \(result.value)", file: file, line: line)
+        }
+
+        let originalIdentity = try identity(url)
+        assertUnmoved(connection)
+        XCTAssertEqual(sqlite3_exec(connection, "INSERT INTO fixture VALUES(1)", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(try identity(url), originalIdentity)
+        assertUnmoved(connection)
+        let old = folder.appendingPathComponent("old.sqlite3")
+        try FileManager.default.moveItem(at: url, to: old)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
+        var replacement: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(url.path, &replacement, flags, nil), SQLITE_OK)
+        let replacementConnection = try XCTUnwrap(replacement)
+        XCTAssertEqual(sqlite3_exec(replacementConnection, "CREATE TABLE replacement(value INTEGER)", nil, nil, nil), SQLITE_OK)
+        let replacementIdentity = try identity(url)
+        XCTAssertNotEqual(replacementIdentity, originalIdentity)
+        assertUnmoved(replacementConnection)
+        XCTAssertEqual(sqlite3_close(replacementConnection), SQLITE_OK)
+        XCTAssertEqual(try identity(old), originalIdentity)
+        assertRetired(connection)
+        let link = folder.appendingPathComponent("link.sqlite3")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let targetBytes = try Data(contentsOf: url)
+        var symlinkHandle: OpaquePointer?
+        XCTAssertNotEqual(sqlite3_open_v2(link.path, &symlinkHandle, flags, nil), SQLITE_OK)
+        if let symlinkHandle { sqlite3_close(symlinkHandle) }
+        XCTAssertEqual(try identity(url), replacementIdentity)
+        XCTAssertEqual(try Data(contentsOf: url), targetBytes)
     }
 }

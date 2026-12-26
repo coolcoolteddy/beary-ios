@@ -112,6 +112,47 @@ class Contract(unittest.TestCase):
         self.assertIn("if requireOwnedFile && url != current", STORE)
         self.assertIn("invalidateHandoffDonation(clearProof: true)\n        draftDocumentIdentity.replace()", DRAFT)
 
+    def test_shared_editor_clear_ticket_and_scene_authority(self):
+        self.assertIn("let localClearTicket = BearyLocalClearDurableState.captureLocalMutation()", NAV)
+        self.assertIn("BearyLocalClearDurableState.acceptsLocalMutation(localClearTicket)", NAV)
+        self.assertIn("handoffOrigin = BearyHandoffDraftTarget.current(draftId:", VC)
+        self.assertIn("guard editDocumentClearIsCurrent, let origin = handoffOrigin, origin.isCurrent", VC)
+        self.assertIn("self.editDocumentClearIsCurrent, self.handoffOrigin?.isCurrent == true", VC)
+        self.assertIn("BearyLocalClearDurableState.didBeginNotification, BearyAPI.authEpochDidChange", VC)
+        self.assertIn("retireClearedEditDocument()", VC)
+        self.assertIn("if draft == nil { autoFillWeatherIfNeeded() }", DRAFT)
+        self.assertIn("if videoPreviewPlayer?.presentingViewController == nil { invalidateVideoPreview() }", VC)
+        self.assertIn("guard observedScene === scene, ownsHandoffRoute", SCENE)
+        self.assertGreaterEqual(CHROME.count("ownsHandoffRoute == true"), 4)
+        self.assertIn("!isDraftExitSaving", VC)
+        self.assertIn("guard validateInitialHandoffPresentation()", VC)
+        self.assertIn("proof.version != BearyDraftStore.currentCommittedVersion()", VC)
+        self.assertIn("view.isHidden = true", VC)
+        self.assertIn("guard !initialHandoffRejected", DRAFT)
+
+    def test_parked_split_pane_revocation_and_no_io_restore(self):
+        self.assertIn("splitComposerVC?.setHandoffPaneParked(true)", ENTRY)
+        self.assertEqual(ENTRY.count("splitComposerVC?.setHandoffPaneParked(false)"), 2)
+        self.assertIn("(vc as? BearyComposerViewController)?.setHandoffPaneParked(true)", ENTRY)
+        self.assertIn("(vc as? BearyComposerViewController)?.setHandoffPaneParked(false)", ENTRY)
+        parked = VC.split("func setHandoffPaneParked", 1)[1].split("private var isHandoffActuallyVisible", 1)[0]
+        self.assertIn("invalidateHandoffDonation(clearProof: false)", parked)
+        self.assertIn("refreshHandoffDonation()", parked)
+        self.assertNotIn("requestHandoffProof", parked)
+        visible = VC.split("private var isHandoffActuallyVisible", 1)[1].split("func satisfiesHandoffTarget", 1)[0]
+        self.assertIn("node.isHidden || node.alpha <= 0", visible)
+        self.assertIn("ancestor = node.superview", visible)
+
+    def test_already_open_id_requires_current_exact_certificate(self):
+        route = CHROME.split("private func openRouteWhenReady", 1)[1].split("// 冷启动锁", 1)[0]
+        self.assertIn("current.satisfiesHandoffTarget(target)", route)
+        self.assertNotIn("current.currentDraftId == target.draftId", route)
+        self.assertIn("enqueuePendingDeepLink(route)", route)
+        proof = VC.split("func satisfiesHandoffTarget", 1)[1].split("private func refreshHandoffDonation", 1)[0]
+        for token in ("isHandoffActuallyVisible", "editDocumentClearIsCurrent", "handoffOrigin?.isCurrent", "proof.target == target", "draftDocumentIdentity.matches(proof.document)", "proof.version == BearyDraftStore.currentCommittedVersion()"):
+            self.assertIn(token, proof)
+        self.assertNotIn("requestHandoffProof", proof)
+
     def test_credential_resolution_and_certificate_model(self):
         def admits(token, auth, generation, clear, confirmed):
             return token == "synthetic" and clear == 3 and ((auth,generation)==(1,2)

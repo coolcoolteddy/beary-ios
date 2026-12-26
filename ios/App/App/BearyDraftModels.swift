@@ -9,6 +9,28 @@ struct BearyImageReorderScope: Equatable {
     let authEpoch: Int
 }
 
+/// Preview callbacks belong to an actual document and session, not the
+/// physical single bucket or an optional draft ID.
+struct BearyPickerPreviewScope: Equatable {
+    let document: BearyImageReorderScope
+    let sessionGeneration: Int
+    let verifiedOwner: Int
+    let localMutationTicket: BearyLocalClearDurableState.LocalMutationTicket
+
+    /// Local preview is document-bound, not a network authorization grant.
+    /// Both nil account identities represent only the current anonymous
+    /// local editor; a known different account still fails closed.
+    static func localOwner(document: BearyImageReorderScope, localAccountId: Int, clearRunning: Bool) -> Int? {
+        guard !clearRunning else { return nil }
+        let owner = document.ownerAccountId ?? localAccountId
+        return owner == (document.currentAccountId ?? localAccountId) ? owner : nil
+    }
+
+    func permits(current: BearyPickerPreviewScope?, itemStillPresent: Bool, untouched: Bool) -> Bool {
+        current == self && itemStillPresent && untouched
+    }
+}
+
 enum BearyImageReorderAdmission {
     static func allows(isClosing: Bool, isPublishing: Bool, isDraftExitSaving: Bool,
                        editOriginFrozen: Bool, originMismatch: Bool) -> Bool {
@@ -270,6 +292,8 @@ struct BearyDraftVoiceItem: Codable {
     var transcriptState: String? = nil
     /// 是否已插入正文镜像（老草稿缺键按 false）。
     var transcriptInserted: Bool = false
+    /// Digest of audio for the last confirmed transcript; old drafts lack proof.
+    var transcriptSourceHash: String? = nil
 }
 
 /// Local proof of a proposed or acknowledged primary transaction. For a
@@ -286,6 +310,7 @@ struct BearyPublishReceipt: Codable, Equatable {
     let updatedAt: Int?
     let deviceOnly: Bool
     let voiceKey: String?
+    let transcriptText: String?
 
     init(entryId: String, clientReq: String, accountId: Int,
          draftFingerprint: String?, expectedEntry: Entry?) {
@@ -298,6 +323,7 @@ struct BearyPublishReceipt: Codable, Equatable {
         updatedAt = expectedEntry?.updatedAt ?? expectedEntry?.createdAt
         deviceOnly = expectedEntry?.isDeviceOnly ?? false
         voiceKey = expectedEntry?.voiceKey
+        transcriptText = expectedEntry?.transcriptText
     }
 
     func permitsInitialLocalWrite(accountId: Int, clientReq: String, draftFingerprint: String?,
@@ -317,7 +343,8 @@ struct BearyPublishReceipt: Codable, Equatable {
               !current.isPlaceholder, !trashed, !purged,
               current.createdAt == createdAt,
               (current.updatedAt ?? current.createdAt) == updatedAt,
-              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey else { return false }
+              current.isDeviceOnly == deviceOnly, current.voiceKey == voiceKey,
+              current.transcriptText == transcriptText else { return false }
         return BearyEntrySyncStore.contentFingerprint(current) == expected
     }
 }
@@ -553,6 +580,9 @@ struct BearyVideoPickerPresentation: Equatable {
     let currentAccountId: Int?
     let authEpoch: Int
     var replacementItem: ObjectIdentifier? = nil
+    // Only the album picker binds this local source ticket. File imports
+    // retain their existing presentation/operation contract.
+    var localPreviewScope: BearyPickerPreviewScope? = nil
 
     func operation(generation: Int) -> BearyVideoPickScope {
         BearyVideoPickScope(generation: generation, documentGeneration: documentGeneration,
