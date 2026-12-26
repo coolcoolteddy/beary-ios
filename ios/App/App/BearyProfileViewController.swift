@@ -181,7 +181,7 @@ class BearyProfileViewController: UIViewController {
     /// 每次重建时整批 clear（见 renderThisDayWithEntries），行被摘掉
     /// 不留 overlay、不漏播。
     var thisDayRowGIFOverlays: [String: BearyInlineGIFOverlay] = [:]
-    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」/「查看各年」；
+    /// 那年今日展开钮收起态文案（按年展开：「展开各年 N 篇」，仅多篇时出现；
     /// 展开栈里既有年份小标题又有篇行，行数 ≠ 篇数，收起文案须由渲染时记下、
     /// 不再由 thisDayExpandTapped 现算）。
     var thisDayExpandCollapsedTitle = ""
@@ -380,7 +380,7 @@ class BearyProfileViewController: UIViewController {
     /// 旧账号）到达时凭此丢弃，绝不覆盖新结果。
     var statsRequest = 0
     /// 那年今日卡：主显最近一年当天最晚一篇；同年多篇时展开列表；往年今天
-    /// 没写整卡隐藏（Li 2026-12-17 定版，查看各年随卡藏）。
+    /// 没写整卡隐藏（Li 2026-12-17 定版，展开入口随卡藏）。
     let thisDayCard = BearyProfilePersonalModulesCard(title: NSLocalizedString("widget.history.title", comment: ""))
     let thisDayMetaLabel = BearyProfilePersonalModulesCard.metaLabel()
     let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
