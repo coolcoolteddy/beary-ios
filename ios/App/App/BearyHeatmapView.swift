@@ -940,7 +940,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// 已开滚的立即拖动不抢：滚动 pan 已离开 possible 时长按认输，
     /// 页面滚动不被划过态劫持；静止按住时滚动未启动，长按正常 began。
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === moodLongPress,
               let scroll = ancestorScrollView() else { return true }
         return scroll.panGestureRecognizer.state == .possible
