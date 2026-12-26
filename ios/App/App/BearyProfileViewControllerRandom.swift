@@ -37,7 +37,7 @@ private struct BearyRandomPersonMemoryResult {
               fresh.updatedAt == entry.updatedAt, fresh.title == entry.title,
               fresh.content == entry.content, !work.isCancelled else { return nil }
 
-        let people = BearyPeopleStore.peopleForNamedMemory(expectedRevision: key.peopleRevision) ?? []
+        let people = BearyPeopleStore.peopleForNamedMemory(expectedRevision: key.peopleRevision, scope: proof.scope) ?? []
         let body = BearyPeopleStore.mentionSourceText(for: fresh)
         var seen = Set<String>()
         var names: [String] = []
