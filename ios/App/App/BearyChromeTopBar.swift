@@ -1855,8 +1855,8 @@ extension BearyChromeViewController {
 
     private func resolveHandoffOwner(draftId: String, scope: BearyHandoffOwnerResolution, remaining: Int) {
         let session = SessionManager.shared
-        let confirmed = session.currentUser.map {
-            session.hasCurrentConfirmedMeCredential(accountId: $0.id, epoch: session.currentAuthEpoch)
+        let confirmed = (session.currentUser?.id).map { accountId in
+            session.hasCurrentConfirmedMeCredential(accountId: accountId, epoch: session.currentAuthEpoch)
         } ?? false
         guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
               view.window?.rootViewController === self,

@@ -330,6 +330,21 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 按钮的 6pt 间距＋钮高才进得了卡高；判定基准与 bounds 脱钩
     /// 后翻转只由宽/字号/内容变化驱动，不会来回抖。
     private func refreshExpandButtonVisibility() {
+        // The editing preview already disables interaction on this shared
+        // card. Do not advertise an expansion that it will never accept.
+        guard isUserInteractionEnabled else {
+            let changed = quoteExpanded || !expandButton.isHidden
+            let hadActions = quoteOverflowsThreeLines || changed || accessibilityCustomActions != nil
+            quoteExpanded = false
+            quoteOverflowsThreeLines = false
+            contentLabel.numberOfLines = 3
+            expandButton.isHidden = true
+            expandButtonSnapshot?.removeFromSuperview()
+            expandButtonSnapshot = nil
+            if changed { scheduleExpandVisibilityNotify() }
+            if hadActions { refreshQuoteAccessibility() }
+            return
+        }
         if quoteExpanded || rowStack.isHidden || contentLabel.isHidden {
             expandButton.isHidden = true
             return
@@ -374,7 +389,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     @objc private func expandTapped() {
         // 多选态引用卡只作点选面（2026-12-22）：展开/导航/重试全让位，
         // VoiceOver 激活绕过行触摸门，守卫落在本卡全部入口。
-        guard !BearyBatchSelectController.isAnyActive else { return }
+        guard isUserInteractionEnabled, !BearyBatchSelectController.isAnyActive else { return }
         guard quoteExpanded == false else { return }
         quoteExpanded = true
         // A2：展开记到视图外存储——换 cell 实例、异步重拉后仍按键恢复。
@@ -487,7 +502,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// （来源钮禁用时 hitTest 跳过它、touch.view 不是钮，仍靠这里拦住
     /// 占位态误导航），不能退回 bounds.contains 的可见框口径。
     @objc private func quoteTapped(_ gesture: UITapGestureRecognizer) {
-        guard !BearyBatchSelectController.isAnyActive else { return }
+        guard isUserInteractionEnabled, !BearyBatchSelectController.isAnyActive else { return }
         if sourceButton.isHidden == false {
             let location = gesture.location(in: sourceButton)
             if sourceButton.point(inside: location, with: nil) {
@@ -513,7 +528,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 来源行点按：仅 sourceTappable 时走 onTapped（即卡片正常点按同一路）；
     /// 占位态下按钮被禁用，点按无动作、不导航、不泄露正文。
     @objc private func sourceTapped() {
-        guard !BearyBatchSelectController.isAnyActive else { return }
+        guard isUserInteractionEnabled, !BearyBatchSelectController.isAnyActive else { return }
         if sourceTappable {
             onTapped?()
         }
@@ -561,7 +576,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 的守卫（失败→重试、占位→不动作、其余→onTapped）。
     private func setQuoteAccessibility(label: String?, isButton: Bool) {
         isAccessibilityElement = true
-        accessibilityTraits = isButton ? .button : .staticText
+        accessibilityTraits = isButton && isUserInteractionEnabled ? .button : .staticText
         accessibilityLabel = label
     }
 
@@ -581,7 +596,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             parts.append(quoteAuthorText)
         }
         if let text = contentLabel.text, text.isEmpty == false {
-            if quoteExpanded {
+            if quoteExpanded && isUserInteractionEnabled {
                 // A3：已展开时放全文——折叠态的 100 字摘要（#1474）读不到 100 字后的正文。
                 parts.append(String(format: NSLocalizedString("diary_card.quote_body_prefix", comment: ""), text))
             } else {
@@ -591,17 +606,19 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         if quoteImageCount > 0 {
             parts.append(NSString.localizedStringWithFormat(NSLocalizedString("diary_card.quote_image_count", comment: "") as NSString, quoteImageCount) as String)
         }
-        if quoteExpanded {
-            parts.append(NSLocalizedString("settings.faq.expanded", comment: ""))
-        } else if quoteOverflowsThreeLines {
-            parts.append(NSLocalizedString("diary_card.quote_expandable", comment: ""))
+        if isUserInteractionEnabled {
+            if quoteExpanded {
+                parts.append(NSLocalizedString("settings.faq.expanded", comment: ""))
+            } else if quoteOverflowsThreeLines {
+                parts.append(NSLocalizedString("diary_card.quote_expandable", comment: ""))
+            }
+            parts.append(NSLocalizedString("diary_card.quote_view_original_hint", comment: ""))
         }
-        parts.append(NSLocalizedString("diary_card.quote_view_original_hint", comment: ""))
         let label = parts.joined(separator: "，")
         if accessibilityLabel != label {
             accessibilityLabel = label
         }
-        if quoteExpanded == false, quoteOverflowsThreeLines {
+        if isUserInteractionEnabled, quoteExpanded == false, quoteOverflowsThreeLines {
             if accessibilityCustomActions == nil {
                 accessibilityCustomActions = [UIAccessibilityCustomAction(name: NSLocalizedString("diary_card.quote_expand_action", comment: ""), target: self, selector: #selector(expandFromAccessibility))]
             }
@@ -613,13 +630,14 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
     /// 审计十轮第 5 项：读屏自定义操作入口——与展开钮同一路；展开后
     /// refreshQuoteAccessibility() 把 label 刷成“已展开”并撤掉本操作。
     @objc private func expandFromAccessibility() -> Bool {
-        guard quoteExpanded == false else { return false }
+        guard isUserInteractionEnabled, !BearyBatchSelectController.isAnyActive,
+              !quoteExpanded, quoteOverflowsThreeLines, !expandButton.isHidden else { return false }
         expandTapped()
-        return true
+        return quoteExpanded
     }
 
     override func accessibilityActivate() -> Bool {
-        guard !BearyBatchSelectController.isAnyActive else { return false }
+        guard isUserInteractionEnabled, !BearyBatchSelectController.isAnyActive else { return false }
         if isLoadFailedState {
             onRetryTapped?()
             return true
@@ -734,7 +752,9 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
         rowStack.isHidden = true
         isLoadFailedState = true
         // 审计-广场：加载失败可重试，VoiceOver 仍为 button（与点按重试同路）。
-        setQuoteAccessibility(label: NSLocalizedString("diary_card.quote_load_failed_tap_retry", comment: ""), isButton: true)
+        let accessibilityText = isUserInteractionEnabled
+            ? NSLocalizedString("diary_card.quote_load_failed_tap_retry", comment: "") : message
+        setQuoteAccessibility(label: accessibilityText, isButton: true)
     }
 
     // D8c：网页 .quote-thumbs 口径为固定 42x42（不按 stripW 算宽），故 strip 宽函数已删；
@@ -780,7 +800,7 @@ final class BearyQuoteCardView: UIView, UIGestureRecognizerDelegate {
             // 内联 GIF 覆盖层（卡片同款）：无本层时 [gif:] 只显首帧静图。
             contentGIFOverlay.attach(to: contentLabel, gifKeys: images)
         }
-        if keepExpanded {
+        if isUserInteractionEnabled, keepExpanded {
             // 同引用重配：恢复展开态（行数与展开钮随之恢复，不等下一轮布局）。
             quoteExpanded = true
             contentLabel.numberOfLines = 0

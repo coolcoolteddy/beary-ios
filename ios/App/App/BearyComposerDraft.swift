@@ -51,6 +51,7 @@ extension BearyComposerViewController {
         // 会把手改静默盖回服务端旧值；与气温/位置/@ 的 editQuoteFetchAttempted 守卫同款口径。
         if !editQuoteFetchAttempted {
             resetMetadataForDocumentReplacement()
+            loadOriginalEditSongIfNeeded()
             // 内联图预填：先从 entry.images 里分出内联图片键（只进 inlineGifKeys，
             // 不进图片条；[gif:] 记号引用的才是内联图，见 BearyGIF.isInlineImageKey），
             // 再 setBody/setHeadline——否则首渲时 [gif:] 解析不到 key。
@@ -635,8 +636,10 @@ extension BearyComposerViewController {
             let deletingGeneration = draftDocumentIdentity.generation
             let ticket = editDocumentClearTicket
             BearyDraftStore.deleteAsyncReporting(draftId: deletingId, forAccount: deletingAccount, ticket: ticket) { [weak self] deleted in
-                if deleted, BearyLocalClearDurableState.acceptsLocalMutation(ticket) {
-                    BearyDraftSongStore.set(nil, draftId: deletingId)
+                if deleted {
+                    _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                        BearyDraftSongStore.set(nil, draftId: deletingId)
+                    }
                 }
                 guard let self = self else { return }
                 if self.draftDocumentIdentity.matches(deletingGeneration), self.currentDraftId == nil {
@@ -805,10 +808,8 @@ extension BearyComposerViewController {
                 }
                 // 成功 = 写盘成功且回读确认本篇存在；任一不成立均为失败。
                 let savedCurrentDraft = writeSucceeded && foundCurrentDraft
-                if savedCurrentDraft {
-                    BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
-                }
-                return savedCurrentDraft
+                guard savedCurrentDraft else { return false }
+                return BearyDraftSongStore.set(songSnapshot, draftId: draftIdValue)
             } ?? false
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -1001,7 +1002,9 @@ extension BearyComposerViewController {
             BearyDraftStore.deleteAsyncReporting(draftId: draftIdValue, forAccount: clearAccountId, ticket: ticket) { [weak self] deleted in
                 guard BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
                 if deleted {
-                    BearyDraftSongStore.set(nil, draftId: draftIdValue)
+                    _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
+                        BearyDraftSongStore.set(nil, draftId: draftIdValue)
+                    }
                 }
                 guard let self = self else { return }
                 if deleted {
@@ -1224,6 +1227,8 @@ extension BearyComposerViewController {
         hideTagHashBar()
         hideMentionBar()
         selectedSong = nil
+        originalEditSong = nil
+        editSongIntent = nil
         selectedBookId = nil
         bookSelectionChanged = false
         composerDeviceOnly = false

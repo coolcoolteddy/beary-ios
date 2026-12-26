@@ -2372,11 +2372,12 @@ final class BearyVoicePlayerView: UIView, AVAudioPlayerDelegate {
                     return
                 }
                 self.waveformProof = proof
-                if !peaks.isEmpty, self.track.peaks.isEmpty, self.morphPeaks == nil,
-                   !UIAccessibility.isReduceMotionEnabled {
+                if !peaks.isEmpty, self.track.peaks.isEmpty, self.morphPeaks == nil {
                     let fade = CATransition()
                     fade.type = .fade
-                    fade.duration = BearyMotion.micro
+                    // Reduce Motion: the approved short crossfade stays below 0.15s;
+                    // ordinary delivery keeps micro, and a recording morph owns its own transition.
+                    fade.duration = BearyMotion.animated(true) ? BearyMotion.micro : BearyMotion.fast
                     self.track.layer.add(fade, forKey: "beary.voice.waveform.fade")
                 }
                 self.track.peaks = peaks

@@ -725,9 +725,8 @@ extension BearyComposerViewController {
         // 仍为原换歌/删除入口，不新增播放或自动播放路径。
         songMetaButton.addTarget(self, action: #selector(didTapSongMeta), for: .touchUpInside)
         songMetaButton.bearyAddPressFeedback()
-        if selectedSong == nil {
-            selectedSong = BearySongStore.song(entryId: editingEntry?.id)
-        }
+        // Read the edit baseline once after the composer owner is bound.
+        // A user-selected nil is never refilled here.
         metaFlowView.items = [dateMetaButton, locationMetaButton, weatherChipButton, tagMetaButton]
         metaFlowView.setContentHuggingPriority(.required, for: .vertical)
         metaFlowView.setContentCompressionResistancePriority(.required, for: .vertical)

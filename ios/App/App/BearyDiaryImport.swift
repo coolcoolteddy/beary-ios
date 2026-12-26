@@ -139,6 +139,9 @@ enum BearyDiaryImport {
         /// 引用快照（quote.images 已过滤为候选 key，字节判定同上）。
         var quote: Quote? = nil
         var emotes: [EmoteCount] = []
+        // A generic JSON row with no text/title must prove its local
+        // content-key bytes, not merely carry a syntactically valid reference.
+        var requiresVerifiedMediaReferenceContent = false
     }
 
     struct ParseResult {
@@ -1886,9 +1889,26 @@ enum BearyDiaryImport {
         return (FileManager.default.fileSize(at: url) ?? 0) > 0
     }
 
+    /// For newly admitted media-only JSON, bytes must prove the same content
+    /// hash; an arbitrary existing path/empty file/corrupt reference cannot
+    /// create a diary. Other import formats retain their existing policy.
+    private static func hasRecoverableReference(_ key: String, for parsed: ImportEntry) -> Bool {
+        if parsed.requiresVerifiedMediaReferenceContent {
+            return hasVerifiedVideoReference(key)
+        }
+        return hasLocalMediaBytes(key: key)
+    }
+
+    private static func missingVoiceReferenceCount(_ parsed: ImportEntry, existing: Entry? = nil) -> Int {
+        guard parsed.voice == nil, let key = parsed.voiceKey,
+              (existing?.voiceKey ?? "").isEmpty,
+              !hasRecoverableReference(key, for: parsed) else { return 0 }
+        return 1
+    }
+
     /// 一篇候选媒体里恢复不了的个数（预告与结果同口径）：
     /// 图片 key 本机无字节、超 9 张上限、实况视频字节缺、
-    /// 封面／语音字节缺、引用图字节缺，各计 1；视频引用缺失单独计。
+    /// 封面、引用图字节缺各计 1；录音与视频引用缺失各自单独计。
     /// existing 是去重命中的盘上篇：已在盘上篇里的不重复计，
     /// 盘上篇已有视频／语音／引用时对应候选不计（没丢）。
     static func unrecoverableMediaCount(
@@ -1902,7 +1922,7 @@ enum BearyDiaryImport {
         var restoredImages = existingImages
         for key in parsed.imageKeys {
             if existingImages.contains(key) { continue }
-            guard hasLocalMediaBytes(key: key), slots > 0 else {
+            guard hasRecoverableReference(key, for: parsed), slots > 0 else {
                 count += 1
                 continue
             }
@@ -1911,23 +1931,19 @@ enum BearyDiaryImport {
         }
         for (still, video) in parsed.liveVideoPairs {
             if existing?.liveVideos?[still] == video { continue }
-            if !restoredImages.contains(still) || !hasLocalMediaBytes(key: video) {
+            if !restoredImages.contains(still) || !hasRecoverableReference(video, for: parsed) {
                 count += 1
             }
         }
         if let videoKey = parsed.videoKey, existing?.videoKey != videoKey {
             if (existing?.videoKey ?? "").isEmpty, hasVerifiedVideoReference(videoKey),
                let poster = parsed.videoPosterKey,
-               !hasLocalMediaBytes(key: poster) {
+               !hasRecoverableReference(poster, for: parsed) {
                 count += 1
             }
         }
-        if let voiceKey = parsed.voiceKey, existing?.voiceKey != voiceKey,
-           existing?.voiceKey == nil, !hasLocalMediaBytes(key: voiceKey) {
-            count += 1
-        }
         if let quote = parsed.quote, existing?.quote == nil {
-            for key in quote.images ?? [] where !hasLocalMediaBytes(key: key) {
+            for key in quote.images ?? [] where !hasRecoverableReference(key, for: parsed) {
                 count += 1
             }
         }
@@ -1963,7 +1979,7 @@ enum BearyDiaryImport {
         var images = entry.images ?? []
         for key in parsed.imageKeys where !images.contains(key) {
             guard images.count < maxPhotosPerEntry,
-                  hasLocalMediaBytes(key: key) else { continue }
+                  hasRecoverableReference(key, for: parsed) else { continue }
             images.append(key)
         }
         entry.images = images.isEmpty ? nil : images
@@ -1974,7 +1990,7 @@ enum BearyDiaryImport {
         entry.imgDims = dims.filter { images.contains($0.key) }.nilIfEmpty
         var live = entry.liveVideos ?? [:]
         for (still, video) in parsed.liveVideoPairs
-        where images.contains(still) && hasLocalMediaBytes(key: video) {
+        where images.contains(still) && hasRecoverableReference(video, for: parsed) {
             live[still] = video
         }
         entry.liveVideos = live.isEmpty ? nil : live
@@ -1983,19 +1999,19 @@ enum BearyDiaryImport {
             entry.videoKey = videoKey
             entry.videoDuration = parsed.videoDuration
             if let poster = parsed.videoPosterKey,
-               hasLocalMediaBytes(key: poster) {
+               hasRecoverableReference(poster, for: parsed) {
                 entry.videoPosterKey = poster
             }
         }
-        if entry.voiceKey == nil, let voiceKey = parsed.voiceKey,
-           hasLocalMediaBytes(key: voiceKey) {
+        if (entry.voiceKey ?? "").isEmpty, let voiceKey = parsed.voiceKey,
+           hasRecoverableReference(voiceKey, for: parsed) {
             entry.voiceKey = voiceKey
             entry.voiceDuration = parsed.voiceDuration
             entry.voiceFileExtension = parsed.voiceFileExtension
         }
         if entry.quote == nil, var quote = parsed.quote {
             let quoteImages = (quote.images ?? [])
-                .filter { hasLocalMediaBytes(key: $0) }
+                .filter { hasRecoverableReference($0, for: parsed) }
             quote.images = quoteImages.isEmpty ? nil : quoteImages
             entry.quote = quote
             if entry.quoteId == nil { entry.quoteId = quote.id }
@@ -2054,6 +2070,9 @@ enum BearyDiaryImport {
         var entries: [ImportEntry] = []
         var skipped = 0
         var protectionRejected = 0
+        var rejectedMedia = 0
+        var rejectedVoice = 0
+        var rejectedVideo = 0
         for item in items {
             guard let protection = BearyImportProtection.json(item) else {
                 skipped += 1
@@ -2070,13 +2089,19 @@ enum BearyDiaryImport {
                 .flatMap { TimeZone(identifier: $0) != nil ? $0 : nil }
                 ?? tz.identifier
             let entryTz = TimeZone(identifier: tzName) ?? tz
-            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz) }),
-                  let body = bodyKeys.compactMap({ item[$0] as? String }).first,
-                  !body.trimmed.isEmpty
-                    || !titleText.isEmpty else {
+            guard let date = dateKeys.compactMap({ item[$0] }).first.flatMap({ parseDateValue($0, timeZone: entryTz) }) else {
                 skipped += 1
                 continue
             }
+            // A missing or null body is valid for title-only and media-only
+            // rows. Do not silently discard malformed non-string body data.
+            let bodyValues = bodyKeys.compactMap { item[$0] }
+            let body = bodyValues.compactMap { $0 as? String }.first
+            guard body != nil || bodyValues.allSatisfy({ $0 is NSNull }) else {
+                skipped += 1
+                continue
+            }
+            let content = (body ?? "").trimmed
             var tags: [String] = []
             var skippedMedia = 0
             if let rawTags = item["tags"] as? [String] {
@@ -2108,7 +2133,7 @@ enum BearyDiaryImport {
                 createdAtMs: Int(date.timeIntervalSince1970 * 1000),
                 tzName: tzName,
                 title: (item["title"] as? String ?? "").trimmedWhitespace,
-                content: body.trimmed, tags: tags,
+                content: content, tags: tags,
                 locationName: (["location", "placeName", "place", "location_name"].compactMap { item[$0] as? String }.first),
                 locationDistrict: item["location_district"] as? String,
                 locationRegion: item["location_region"] as? String,
@@ -2174,8 +2199,14 @@ enum BearyDiaryImport {
                     }
                 }
             } else if let live = item["live_videos"] as? [String: String] {
-                for (still, video) in live {
+                for (stillReference, videoReference) in live {
+                    guard let still = mediaKey(fromReference: stillReference),
+                          let video = mediaKey(fromReference: videoReference) else {
+                        entry.skippedMedia += 1
+                        continue
+                    }
                     entry.liveVideoPairs[still] = video
+                    if !entry.imageKeys.contains(still) { entry.imageKeys.append(still) }
                 }
             }
             if let video = item["video"] as? [String: Any] {
@@ -2187,10 +2218,10 @@ enum BearyDiaryImport {
                 if entry.videoKey == nil { entry.skippedVideo += 1 }
             } else if let videoKey = item["video_key"] as? String {
                 entry.videoKey = mediaKey(fromReference: videoKey)
-                if !videoKey.isEmpty, entry.videoKey == nil { entry.skippedVideo += 1 }
                 entry.videoPosterKey = (item["video_poster_key"] as? String)
                     .flatMap { mediaKey(fromReference: $0) }
                 entry.videoDuration = (item["video_duration"] as? NSNumber)?.intValue
+                if !videoKey.trimmed.isEmpty && entry.videoKey == nil { entry.skippedVideo += 1 }
             }
             if let voiceKey = item["voice_key"] as? String, !voiceKey.isEmpty {
                 entry.voiceKey = mediaKey(fromReference: voiceKey)
@@ -2244,10 +2275,23 @@ enum BearyDiaryImport {
                 }
                 entry.skippedMedia += emotes.count - entry.emotes.count
             }
+            // Admit only meaningful diary content. Recognized references
+            // remain candidates until preview/execution prove the bytes.
+            if content.isEmpty && titleText.isEmpty {
+                guard !entry.imageKeys.isEmpty || entry.voiceKey != nil || entry.videoKey != nil else {
+                    skipped += 1
+                    rejectedMedia += entry.skippedMedia
+                    rejectedVoice += entry.skippedVoice
+                    rejectedVideo += entry.skippedVideo
+                    continue
+                }
+                entry.requiresVerifiedMediaReferenceContent = true
+            }
             entries.append(entry)
         }
         var result = ParseResult(kind: .generic, entries: entries, skippedEntries: skipped,
-                                 skippedMedia: 0, protectionRejectedEntries: protectionRejected)
+                                 skippedMedia: rejectedMedia, skippedVoice: rejectedVoice,
+                                 skippedVideo: rejectedVideo, protectionRejectedEntries: protectionRejected)
         result.collections = collections
         return result
     }
@@ -2339,7 +2383,7 @@ enum BearyDiaryImport {
             if content.isEmpty && title.isEmpty && parsed.photos.isEmpty
                 && parsed.imageKeys.isEmpty
                 && parsed.voice == nil && parsed.video == nil
-                && parsed.videoKey == nil && parsed.skippedVideo == 0 {
+                && parsed.voiceKey == nil && parsed.videoKey == nil && parsed.skippedVideo == 0 {
                 outcome.skipped += 1
                 reportProgress()
                 continue
@@ -2360,9 +2404,10 @@ enum BearyDiaryImport {
             if let existing = importDuplicate(existingById: existingById, existingByKey: existingByKey,
                 existingByLegacyKey: existingByLegacyKey, id: id, key: key, dayKey: dayKey,
                 title: title, content: content, parsed: parsed, identity: identity) {
-                if identity.hasVideo, !verifiedExistingVideoImport(accountId: accountId, expected: existing) {
+                if identity.hasVideo || parsed.requiresVerifiedMediaReferenceContent,
+                   !verifiedExistingVideoImport(accountId: accountId, expected: existing) {
                     outcome.failed += 1
-                    outcome.videoSkipped += parsed.skippedVideo + 1
+                    outcome.videoSkipped += parsed.skippedVideo + (identity.hasVideo ? 1 : 0)
                     reportProgress()
                     continue
                 }
@@ -2394,13 +2439,17 @@ enum BearyDiaryImport {
                 // 同一包重导哈希相同不重复报。视频落库经直通重封装、
                 // 哈希与源文件不可比，已有视频不覆盖也不计数。
                 var voiceDiffers = false
-                if let voice = parsed.voice, let existingVoiceKey = existing.voiceKey,
-                   !existingVoiceKey.isEmpty {
-                    voiceDiffers = mediaHash(voice) != existingVoiceKey
+                if let existingVoiceKey = existing.voiceKey, !existingVoiceKey.isEmpty {
+                    if let voice = parsed.voice {
+                        voiceDiffers = mediaHash(voice) != existingVoiceKey
+                    } else if parsed.requiresVerifiedMediaReferenceContent, let voiceKey = parsed.voiceKey {
+                        voiceDiffers = voiceKey != existingVoiceKey
+                    }
                 }
                 guard !parsed.photos.isEmpty || hasCandidates
                         || needsVoice || needsVideo else {
                     if voiceDiffers { outcome.voiceSkipped += 1 }
+                    outcome.voiceSkipped += parsed.skippedVoice + missingVoiceReferenceCount(parsed, existing: existing)
                     outcome.videoSkipped += parsed.skippedVideo + missingVideoReferenceCount(parsed, existing: existing)
                     outcome.skipped += 1
                     reportProgress()
@@ -2412,7 +2461,7 @@ enum BearyDiaryImport {
                     parsed, existing: existing,
                     photoCount: (existing.images ?? []).count
                         + parsed.photos.count)
-                outcome.voiceSkipped += parsed.skippedVoice
+                outcome.voiceSkipped += parsed.skippedVoice + missingVoiceReferenceCount(parsed, existing: existing)
                 outcome.videoSkipped += parsed.skippedVideo + missingVideoReferenceCount(parsed, existing: existing)
                 let existingKeys = existing.images ?? []
                 let uploaded = uploadPhotos(
@@ -2486,7 +2535,8 @@ enum BearyDiaryImport {
                     clampedPatched.updatedAt = (existing.updatedAt ?? 0) + 1
                 }
                 if upsertEntrySerially(accountId: accountId, entry: clampedPatched,
-                    videoIdentity: identity.hasVideo, expectedExisting: existing,
+                    videoIdentity: identity.hasVideo,
+                    verifiedMediaReferenceContent: parsed.requiresVerifiedMediaReferenceContent, expectedExisting: existing,
                     shouldContinue: { shouldContinue() && SessionManager.shared.currentAuthEpoch == importAuthEpoch }) {
                     outcome.imported += 1
                     outcome.dayKeys.insert(
@@ -2504,7 +2554,7 @@ enum BearyDiaryImport {
                 continue
             }
             outcome.photosSkipped += parsed.skippedMedia
-            outcome.voiceSkipped += parsed.skippedVoice
+            outcome.voiceSkipped += parsed.skippedVoice + missingVoiceReferenceCount(parsed)
             outcome.videoSkipped += parsed.skippedVideo + missingVideoReferenceCount(parsed)
             let uploaded = uploadPhotos(
                 parsed.photos, accountId: accountId,
@@ -2528,8 +2578,9 @@ enum BearyDiaryImport {
             // 空篇后重导被去重跳过、媒体永远补不回）；计 skipped，重导
             // 时媒体能读了再整篇导入。
             if content.isEmpty && title.isEmpty && uploaded.keys.isEmpty
-                && !parsed.imageKeys.contains(where: { hasLocalMediaBytes(key: $0) })
+                && !parsed.imageKeys.contains(where: { hasRecoverableReference($0, for: parsed) })
                 && storedVoice == nil && storedVideo == nil
+                && !(parsed.voiceKey.map { hasRecoverableReference($0, for: parsed) } ?? false)
                 && !(parsed.videoKey.map { hasVerifiedVideoReference($0) } ?? false) {
                 outcome.skipped += 1
                 reportProgress()
@@ -2540,11 +2591,20 @@ enum BearyDiaryImport {
                 reportProgress()
                 continue
             }
+            // Byte verification in makeEntry may reject a reference after
+            // the forecast. Never publish an empty record or consume its ID.
+            if content.isEmpty && title.isEmpty && (entry.images ?? []).isEmpty
+                && (entry.voiceKey ?? "").isEmpty && (entry.videoKey ?? "").isEmpty {
+                outcome.skipped += 1
+                reportProgress()
+                continue
+            }
             // D24：未来日期导入钳到本机＋容差落盘，广播日键
             // 按钳后日期；id/去重键仍按原始时刻，重导不重复。
             let clampedEntry = BearyClockClamp.entry(entry)
             if upsertEntrySerially(accountId: accountId, entry: clampedEntry,
-                videoIdentity: identity.hasVideo, expectedExisting: nil,
+                videoIdentity: identity.hasVideo,
+                verifiedMediaReferenceContent: parsed.requiresVerifiedMediaReferenceContent, expectedExisting: nil,
                 shouldContinue: { shouldContinue() && SessionManager.shared.currentAuthEpoch == importAuthEpoch }) {
                 outcome.imported += 1
                 outcome.dayKeys.insert(
@@ -2616,10 +2676,30 @@ enum BearyDiaryImport {
         return true
     }
 
+    /// Only the newly referenced bytes need proof for a patch of an
+    /// existing entry; do not require unrelated historical sidecars again.
+    private static func verifiedNewMediaReferences(_ entry: Entry, previous: Entry?) -> Bool {
+        func keys(_ value: Entry?) -> Set<String> {
+            guard let value else { return [] }
+            var keys = Set(value.images ?? [])
+            keys.formUnion((value.liveVideos ?? [:]).values)
+            keys.formUnion([value.voiceKey, value.videoKey, value.videoPosterKey].compactMap { $0 })
+            keys.formUnion(value.quote?.images ?? [])
+            return keys.filter { !$0.isEmpty }
+        }
+        if previous == nil {
+            guard !(entry.images ?? []).isEmpty
+                    || !(entry.voiceKey ?? "").isEmpty || !(entry.videoKey ?? "").isEmpty else { return false }
+        }
+        return keys(entry).subtracting(keys(previous)).allSatisfy { hasVerifiedVideoReference($0) }
+    }
+
     private static func upsertEntrySerially(accountId: Int, entry: Entry, videoIdentity: Bool,
+                                            verifiedMediaReferenceContent: Bool,
                                             expectedExisting: Entry?, shouldContinue: () -> Bool) -> Bool {
         BearyEntrySync.shared.runDiaryDiskWriteSync(accountId: accountId) {
-            if videoIdentity {
+            let strictReceipt = videoIdentity || verifiedMediaReferenceContent
+            if strictReceipt {
                 guard shouldContinue(), let id = entry.id, !id.isEmpty,
                       let baseline = BearyPeoplePublicationFence.shared.current() else { return false }
                 if let expectedExisting {
@@ -2634,13 +2714,16 @@ enum BearyDiaryImport {
                       BearyTombstoneStore.publicationTombstonesAreClear(
                           entryIds: [id], accountId: accountId, allowRestored: expectedExisting != nil),
                       entry.videoKey.map({ $0.isEmpty || hasVerifiedVideoReference($0) }) ?? true,
+                      !verifiedMediaReferenceContent || verifiedNewMediaReferences(entry, previous: expectedExisting),
                       BearyPeoplePublicationFence.shared.current() == baseline, shouldContinue() else { return false }
             }
             guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else { return false }
             // A successful API return alone is not a video receipt: check the
             // actual primary row and local media before reporting imported.
-            return !videoIdentity || (shouldContinue()
-                && verifiedExistingVideoImport(accountId: accountId, expected: BearyClockClamp.entry(entry)))
+            return !strictReceipt || (shouldContinue()
+                && verifiedExistingVideoImport(accountId: accountId, expected: BearyClockClamp.entry(entry))
+                && (!verifiedMediaReferenceContent || verifiedNewMediaReferences(entry, previous: expectedExisting))
+                && shouldContinue())
         }
     }
 
@@ -2712,7 +2795,7 @@ enum BearyDiaryImport {
             if content.isEmpty && title.isEmpty && parsed.photos.isEmpty
                 && parsed.imageKeys.isEmpty
                 && parsed.voice == nil && parsed.video == nil
-                && parsed.videoKey == nil && parsed.skippedVideo == 0 {
+                && parsed.voiceKey == nil && parsed.videoKey == nil && parsed.skippedVideo == 0 {
                 forecast.otherSkipped += 1
                 continue
             }
@@ -2729,10 +2812,11 @@ enum BearyDiaryImport {
             if let existing = importDuplicate(existingById: existingById, existingByKey: existingByKey,
                 existingByLegacyKey: existingByLegacyKey, id: id, key: key, dayKey: dayKey,
                 title: title, content: content, parsed: parsed, identity: identity) {
-                if identity.hasVideo, !simulatedIds.contains(existing.id ?? ""),
+                if identity.hasVideo || parsed.requiresVerifiedMediaReferenceContent,
+                   !simulatedIds.contains(existing.id ?? ""),
                    !verifiedExistingVideoImport(accountId: accountId, expected: existing) {
                     forecast.otherSkipped += 1
-                    forecast.videosNotImported += parsed.skippedVideo + 1
+                    forecast.videosNotImported += parsed.skippedVideo + (identity.hasVideo ? 1 : 0)
                     continue
                 }
                 let protection = BearyImportProtection(faceLocked: parsed.faceLocked,
@@ -2745,7 +2829,7 @@ enum BearyDiaryImport {
                 let existingPhotoCount = (existing.images ?? []).count
                 let recoverableKeys = parsed.imageKeys.filter {
                     !(existing.images ?? []).contains($0)
-                        && hasLocalMediaBytes(key: $0)
+                        && hasRecoverableReference($0, for: parsed)
                 }.count
                 let targetPhotoCount = min(
                     maxPhotosPerEntry,
@@ -2756,17 +2840,21 @@ enum BearyDiaryImport {
                 // 录音／视频将补齐：包内字节，或按 key 候选本机有
                 // 字节可恢复（与 runImport 同口径）。
                 let needsVoice = (parsed.voice != nil
-                        || (parsed.voiceKey.map { hasLocalMediaBytes(key: $0) } ?? false))
+                        || (parsed.voiceKey.map { hasRecoverableReference($0, for: parsed) } ?? false))
                     && (existing.voiceKey ?? "").isEmpty
                 let needsVideo = needsImportedVideo(parsed, existing: existing)
                 var voiceDiffers = false
-                if let voice = parsed.voice, let existingVoiceKey = existing.voiceKey,
-                   !existingVoiceKey.isEmpty {
-                    voiceDiffers = mediaHash(voice) != existingVoiceKey
+                if let existingVoiceKey = existing.voiceKey, !existingVoiceKey.isEmpty {
+                    if let voice = parsed.voice {
+                        voiceDiffers = mediaHash(voice) != existingVoiceKey
+                    } else if parsed.requiresVerifiedMediaReferenceContent, let voiceKey = parsed.voiceKey {
+                        voiceDiffers = voiceKey != existingVoiceKey
+                    }
                 }
                 guard targetPhotoCount > existingPhotoCount
                         || needsVoice || needsVideo else {
                     if voiceDiffers { forecast.voiceNotImported += 1 }
+                    forecast.voiceNotImported += parsed.skippedVoice + missingVoiceReferenceCount(parsed, existing: existing)
                     forecast.videosNotImported += parsed.skippedVideo + missingVideoReferenceCount(parsed, existing: existing)
                     forecast.duplicateSkipped += 1
                     continue
@@ -2777,7 +2865,7 @@ enum BearyDiaryImport {
                 if needsVoice { forecast.voice += 1 }
                 if needsVideo { forecast.videos += 1 }
                 forecast.voiceNotImported += parsed.skippedVoice
-                    + (voiceDiffers ? 1 : 0)
+                    + missingVoiceReferenceCount(parsed, existing: existing) + (voiceDiffers ? 1 : 0)
                 forecast.videosNotImported += parsed.skippedVideo + missingVideoReferenceCount(parsed, existing: existing)
                 var patched = existing
                 patched.images = (existing.images ?? [])
@@ -2797,10 +2885,13 @@ enum BearyDiaryImport {
                 continue
             }
             if content.isEmpty && title.isEmpty && parsed.photos.isEmpty
-                && !parsed.imageKeys.contains(where: { hasLocalMediaBytes(key: $0) })
+                && !parsed.imageKeys.contains(where: { hasRecoverableReference($0, for: parsed) })
                 && parsed.voice == nil && parsed.video == nil
+                && !(parsed.voiceKey.map { hasRecoverableReference($0, for: parsed) } ?? false)
                 && !(parsed.videoKey.map { hasVerifiedVideoReference($0) } ?? false) {
                 forecast.otherSkipped += 1
+                forecast.photosNotImported += parsed.skippedMedia + unrecoverableMediaCount(parsed)
+                forecast.voiceNotImported += parsed.skippedVoice + missingVoiceReferenceCount(parsed)
                 forecast.videosNotImported += parsed.skippedVideo + missingVideoReferenceCount(parsed)
                 continue
             }
@@ -2819,22 +2910,30 @@ enum BearyDiaryImport {
                                 duration: 1, posterDims: nil)
                 },
                 fingerprint: fingerprint)
-            if placeholder == nil {
+            guard let placeholder = placeholder else {
                 forecast.otherSkipped += 1
+                continue
+            }
+            if content.isEmpty && title.isEmpty && (placeholder.images ?? []).isEmpty
+                && (placeholder.voiceKey ?? "").isEmpty && (placeholder.videoKey ?? "").isEmpty {
+                forecast.otherSkipped += 1
+                forecast.photosNotImported += parsed.skippedMedia + unrecoverableMediaCount(parsed)
+                forecast.voiceNotImported += parsed.skippedVoice + missingVoiceReferenceCount(parsed)
+                forecast.videosNotImported += parsed.skippedVideo + missingVideoReferenceCount(parsed)
                 continue
             }
             forecast.willImport += 1
             forecast.photos += min(
                 maxPhotosPerEntry,
                 parsed.photos.count + parsed.imageKeys.filter {
-                    hasLocalMediaBytes(key: $0)
+                    hasRecoverableReference($0, for: parsed)
                 }.count)
             forecast.photosNotImported += parsed.skippedMedia
             forecast.photosNotImported += unrecoverableMediaCount(
                 parsed, photoCount: parsed.photos.count)
-            if parsed.voice != nil { forecast.voice += 1 }
+            if parsed.voice != nil || parsed.voiceKey.map({ hasRecoverableReference($0, for: parsed) }) == true { forecast.voice += 1 }
             if parsed.video != nil || parsed.videoKey.map({ hasVerifiedVideoReference($0) }) == true { forecast.videos += 1 }
-            forecast.voiceNotImported += parsed.skippedVoice
+            forecast.voiceNotImported += parsed.skippedVoice + missingVoiceReferenceCount(parsed)
             forecast.videosNotImported += parsed.skippedVideo + missingVideoReferenceCount(parsed)
             existingByKey[key] = placeholder
             existingById[id] = placeholder
@@ -2883,6 +2982,37 @@ enum BearyDiaryImport {
     /// 文件，时刻毫秒会整体平移、日键与墙钟不变——同日键同题同文
     /// 且墙钟（年月日时分秒）相同也认同一篇，不翻倍；同日同文但
     /// 墙钟不同的篇仍是两篇，不误合并。
+    /// No title/body means shared text is not identity. For newly admitted
+    /// generic reference-only rows, an existing native or legacy-import row
+    /// must match *all* primary media roles, never merely an empty image list.
+    /// The deterministic ID path still permits retrying a partially restored
+    /// import, including a same-source record that the user has since edited.
+    private static func mediaOnlyDuplicate(existingById: [String: Entry],
+                                           existingByLegacyKey: [String: [Entry]],
+                                           dayKey: String, title: String, content: String,
+                                           parsed: ImportEntry, identity: AttachmentIdentity) -> Entry? {
+        let key = legacyDedupeKey(dayKey: dayKey, title: title, content: content)
+        let candidates = existingByLegacyKey[key] ?? []
+        let matches = candidates.compactMap { original -> Entry? in
+            let existing = original.id.flatMap { existingById[$0] } ?? original
+            guard let existingMs = existing.createdAt,
+                  existingMs == parsed.createdAtMs
+                    || (existing.id?.hasPrefix("imp_") == true
+                        && existingMs % 1000 == parsed.createdAtMs % 1000
+                        && sameWallClock(existingMs: existingMs, existingTzName: existing.tzName,
+                                         parsedMs: parsed.createdAtMs, parsedTzName: parsed.tzName)),
+                  Set(existing.images ?? []) == Set(parsed.imageKeys),
+                  (existing.voiceKey ?? "") == (parsed.voiceKey ?? ""),
+                  (existing.liveVideos ?? [:]) == parsed.liveVideoPairs,
+                  identity.hasVideo ? identity.matchesFallbackVideo(existing) : (existing.videoKey ?? "").isEmpty
+            else { return nil }
+            return existing
+        }
+        if let sourceId = parsed.sourceEntryId,
+           let exactSource = matches.first(where: { $0.id == sourceId }) { return exactSource }
+        return matches.count == 1 ? matches.first : nil
+    }
+
     private static func legacyDuplicate(existingById: [String: Entry], existingByLegacyKey: [String: [Entry]],
                                         dayKey: String, title: String, content: String,
                                         parsed: ImportEntry, identity: AttachmentIdentity) -> Entry? {
@@ -2981,6 +3111,11 @@ enum BearyDiaryImport {
             let aliasID = entryId(dayKey: dayKey, title: title, content: content,
                                   createdAtMs: parsed.createdAtMs, fingerprint: alias)
             if let existing = existingById[aliasID] { return existing }
+        }
+        if parsed.requiresVerifiedMediaReferenceContent {
+            return mediaOnlyDuplicate(existingById: existingById, existingByLegacyKey: existingByLegacyKey,
+                                      dayKey: dayKey, title: title, content: content,
+                                      parsed: parsed, identity: identity)
         }
         if let indexed = existingByKey[key] {
             let candidate = indexed.id.flatMap { existingById[$0] } ?? indexed

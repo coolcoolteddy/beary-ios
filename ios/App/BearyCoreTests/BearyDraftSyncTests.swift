@@ -290,6 +290,121 @@ final class BearyDraftSyncTests: XCTestCase {
         XCTAssertEqual(BearyDraftSongStore.song(draftId: "draft-A", defaults: defaults), a)
     }
 
+    func testEditSongLegacyCheckpointExplicitRemovalAndMissingVersion() throws {
+        let song = BearySong(id: "fixture", title: "Fixture", artist: "Example", artworkURL: nil,
+                             previewURL: nil, appleMusicURL: nil)
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: "fixture", accountId: -1,
+            content: "Example", title: nil, weather: nil, temperature: nil,
+            locationName: nil, locationDistrict: nil, locationLatitude: nil,
+            locationLongitude: nil, images: [], updatedAt: 1)
+        let legacy = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self,
+            from: JSONEncoder().encode(checkpoint))
+        XCTAssertNil(legacy.songIntent)
+        let version = BearySongVersion(epoch: "legacy-v1", revision: 0)
+        let removal = BearyEditSongIntent(original: song, desired: nil, expectedVersion: version)
+        checkpoint.songIntent = removal
+        let recovered = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self,
+            from: JSONEncoder().encode(checkpoint))
+        XCTAssertEqual(recovered.songIntent, removal)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(removal)) as? [String: Any])
+        XCTAssertTrue(json["desired"] is NSNull)
+        XCTAssertNotNil(json["original"])
+        XCTAssertNotNil(json["expectedVersion"])
+        XCTAssertNotNil(json["mutationID"])
+        var missing = json
+        for key in ["original", "desired", "expectedVersion", "mutationID"] {
+            missing = json
+            missing.removeValue(forKey: key)
+            XCTAssertThrowsError(try JSONDecoder().decode(BearyEditSongIntent.self,
+                from: JSONSerialization.data(withJSONObject: missing)))
+        }
+        XCTAssertTrue(removal.admits(BearySongReceipt(song: song, version: version, operationID: nil)))
+        XCTAssertFalse(removal.admits(BearySongReceipt(song: nil, version: version, operationID: nil)))
+    }
+
+    func testPublishedSongRevisionRejectsABAAndOtherOperationEvenWhenEqual() throws {
+        let suite = "beary.test.editSong.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func song(_ id: String) -> BearySong {
+            BearySong(id: id, title: id, artist: "Example", artworkURL: nil, previewURL: nil, appleMusicURL: nil)
+        }
+        let old = song("A"), next = song("B"), other = song("C")
+        defaults.set(try JSONEncoder().encode(["entry-A": old, "entry-B": other]), forKey: "beary.song.byEntry.v1")
+        let first = try XCTUnwrap(BearyPublishedSongStore.read(entryID: "entry-A", defaults: defaults))
+        XCTAssertEqual(first.version.revision, 0)
+        let stale = BearyEditSongIntent(original: old, desired: next, expectedVersion: first.version)
+        let away = BearyEditSongIntent(original: old, desired: other, expectedVersion: first.version)
+        let moved = try XCTUnwrap(BearyPublishedSongStore.commit(away, entryID: "entry-A", defaults: defaults))
+        let back = BearyEditSongIntent(original: other, desired: old, expectedVersion: moved.version)
+        let restored = try XCTUnwrap(BearyPublishedSongStore.commit(back, entryID: "entry-A", defaults: defaults))
+        XCTAssertGreaterThan(restored.version.revision, moved.version.revision)
+        XCTAssertFalse(BearyPublishedSongStore.canCommit(stale, entryID: "entry-A", defaults: defaults))
+        XCTAssertNil(BearyPublishedSongStore.commit(stale, entryID: "entry-A", defaults: defaults))
+        let fresh = BearyEditSongIntent(original: old, desired: next, expectedVersion: restored.version)
+        let done = try XCTUnwrap(BearyPublishedSongStore.commit(fresh, entryID: "entry-A", defaults: defaults))
+        XCTAssertEqual(BearyPublishedSongStore.commit(fresh, entryID: "entry-A", defaults: defaults), done)
+        XCTAssertNil(BearyPublishedSongStore.commit(stale, entryID: "entry-A", defaults: defaults))
+        let delete = BearyEditSongIntent(original: next, desired: nil, expectedVersion: done.version)
+        let gone = try XCTUnwrap(BearyPublishedSongStore.commit(delete, entryID: "entry-A", defaults: defaults))
+        XCTAssertNil(gone.song)
+        XCTAssertEqual(BearyPublishedSongStore.commit(delete, entryID: "entry-A", defaults: defaults), gone)
+        XCTAssertEqual(BearyPublishedSongStore.read(entryID: "entry-B", defaults: defaults)?.song, other)
+        // Valid or malformed rollback projection cannot replace v2.
+        defaults.set(try JSONEncoder().encode(["entry-A": old]), forKey: "beary.song.byEntry.v1")
+        XCTAssertEqual(BearyPublishedSongStore.read(entryID: "entry-A", defaults: defaults), gone)
+        let corrupt = Data([0, 1, 2])
+        defaults.set(corrupt, forKey: "beary.song.byEntry.v2")
+        XCTAssertNil(BearyPublishedSongStore.read(entryID: "entry-A", defaults: defaults))
+        XCTAssertNil(BearyPublishedSongStore.commit(delete, entryID: "entry-A", defaults: defaults))
+        XCTAssertEqual(defaults.data(forKey: "beary.song.byEntry.v2"), corrupt)
+    }
+
+    func testLegacyPublicationWriterAdvancesRevisionAndClearEpoch() throws {
+        let suite = "beary.test.songPublication.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let song = BearySong(id: "x", title: "X", artist: "Example", artworkURL: nil,
+                            previewURL: nil, appleMusicURL: nil)
+        let other = BearySong(id: "y", title: "Y", artist: "Example", artworkURL: nil,
+                             previewURL: nil, appleMusicURL: nil)
+        // Old publication callback still assigns the selected song, but its
+        // write is versioned exactly like all local edit writes.
+        XCTAssertTrue(BearyPublishedSongStore.setPublished(song, entryID: "entry", defaults: defaults))
+        let published = try XCTUnwrap(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults))
+        let staleEdit = BearyEditSongIntent(original: song, desired: other, expectedVersion: published.version)
+        XCTAssertTrue(BearyPublishedSongStore.setPublished(song, entryID: "entry", defaults: defaults))
+        let newer = try XCTUnwrap(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults))
+        XCTAssertGreaterThan(newer.version.revision, published.version.revision)
+        XCTAssertNil(BearyPublishedSongStore.commit(staleEdit, entryID: "entry", defaults: defaults))
+        XCTAssertTrue(BearyPublishedSongStore.setPublished(other, entryID: "entry", defaults: defaults))
+        XCTAssertEqual(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults)?.song, other)
+        // Clear admission is checked even within the store lock.
+        XCTAssertFalse(BearyPublishedSongStore.setPublished(song, entryID: "entry", defaults: defaults,
+            isCurrent: { false }))
+        XCTAssertEqual(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults)?.song, other)
+        let beforeClear = try XCTUnwrap(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults))
+        XCTAssertTrue(BearyDraftSongStore.set(song, draftId: "draft", defaults: defaults))
+        defaults.set("keep", forKey: "beary.song.recent.v1")
+        XCTAssertTrue(BearyPublishedSongStore.clearDiarySongs(defaults: defaults))
+        XCTAssertTrue(BearyDraftSongStore.clearDiarySongs(defaults: defaults))
+        XCTAssertNil(BearyDraftSongStore.song(draftId: "draft", defaults: defaults))
+        XCTAssertEqual(defaults.string(forKey: "beary.song.recent.v1"), "keep")
+        let afterClear = try XCTUnwrap(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults))
+        XCTAssertNotEqual(afterClear.version.epoch, beforeClear.version.epoch)
+        XCTAssertNil(BearyPublishedSongStore.commit(
+            BearyEditSongIntent(original: other, desired: song, expectedVersion: beforeClear.version),
+            entryID: "entry", defaults: defaults))
+        XCTAssertFalse(BearyPublishedSongStore.setPublished(song, entryID: "entry", defaults: defaults,
+            isCurrent: { false }))
+        // A stale v1 projection cannot resurrect songs after an explicit clear.
+        defaults.set(try JSONEncoder().encode(["entry": song]), forKey: "beary.song.byEntry.v1")
+        XCTAssertNil(BearyPublishedSongStore.read(entryID: "entry", defaults: defaults)?.song)
+        // A legitimate new mutation after clear is allowed under a new ticket.
+        XCTAssertTrue(BearyPublishedSongStore.setPublished(song, entryID: "new-entry", defaults: defaults))
+        XCTAssertEqual(BearyPublishedSongStore.read(entryID: "new-entry", defaults: defaults)?.song, song)
+    }
+
     private func makeDraft(
         id: String,
         content: String,

@@ -5,24 +5,19 @@ import UIKit
 /// 这一天的歌（2026-12-23 Li 定）：发布后按 entryId 存于本地 sidecar。
 /// 新建期按草稿身份保存（BearyDraftSongStore），绝不借用全局 pending。
 enum BearySongStore {
-    private static let key = "beary.song.byEntry.v1"
-
-    private static func loadAll() -> [String: BearySong] {
-        guard let data = UserDefaults.standard.data(forKey: key),
-              let dict = try? JSONDecoder().decode([String: BearySong].self, from: data) else { return [:] }
-        return dict
-    }
-
     static func song(entryId: String?) -> BearySong? {
-        guard let entryId, !entryId.isEmpty else { return nil }
-        return loadAll()[entryId]
+        BearyPublishedSongStore.read(entryID: entryId)?.song
     }
 
-    static func set(_ song: BearySong?, entryId: String) {
-        var dict = loadAll()
-        dict[entryId] = song
-        if let data = try? JSONEncoder().encode(dict) {
-            UserDefaults.standard.set(data, forKey: key)
+    /// Existing success callback semantics, with only the original explicit
+    /// local-clear admission. A late callback after actual clear cannot
+    /// recreate a song; no new owner/route/primary gate is added here.
+    static func set(_ song: BearySong?, entryId: String,
+                    clearTicket: BearyLocalClearDurableState.LocalMutationTicket?) {
+        _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
+            BearyPublishedSongStore.setPublished(song, entryID: entryId, isCurrent: {
+                BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+            })
         }
     }
 
@@ -717,29 +712,68 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
 }
 
 extension BearyComposerViewController {
+    func loadOriginalEditSongIfNeeded() {
+        guard isEditMode, originalEditSong == nil, editDocumentClearIsCurrent,
+              !isEditOriginMismatch(), let entryID = editingEntry?.id,
+              let baseline = BearyPublishedSongStore.read(entryID: entryID) else { return }
+        originalEditSong = baseline
+        if editSongIntent == nil { selectedSong = baseline.song }
+    }
+
+    private func acceptsSongAction(_ scope: MetadataScope, generation: Int, entryID: String?) -> Bool {
+        metadataPickerGeneration == generation && acceptsMetadata(scope)
+            && editingEntry?.id == entryID && viewIfLoaded?.window != nil
+            && !isMovingFromParent && parent?.isBeingDismissed != true
+            && navigationController?.isBeingDismissed != true
+    }
+
     @objc func didTapSongTool() {
+        let scope = currentMetadataScope()
+        guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
+        metadataPickerGeneration &+= 1
+        let generation = metadataPickerGeneration
+        let entryID = editingEntry?.id
         let picker = BearySongPickerViewController()
-        let generation = draftDocumentIdentity.generation
         picker.onPick = { [weak self] song in
-            guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+            guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
             self.setSelectedSong(song)
         }
         BearySystemSheet.present(picker, from: self)
     }
 
-    func setSelectedSong(_ song: BearySong?) {
-        selectedSong = song
-        if let entryId = editingEntry?.id {
-            BearySongStore.set(song, entryId: entryId)
-        } else {
-            editorEditVersion += 1
-            if hasEditorContent() { scheduleDraftSave() }
+    private func setSelectedSong(_ song: BearySong?) {
+        guard acceptsMetadata(currentMetadataScope()) else { return }
+        metadataPickerGeneration &+= 1
+        if isEditMode {
+            loadOriginalEditSongIfNeeded()
+            guard var baseline = originalEditSong else {
+                showAlert(message: NSLocalizedString("composer.save_failed_retry", comment: ""))
+                return
+            }
+            // Rebase only an exact previous operation, never a matching value
+            // produced by a different writer or an intervening ABA.
+            if let previous = editSongIntent,
+               let live = BearyPublishedSongStore.read(entryID: editingEntry?.id),
+               previous.isCompleted(by: live) {
+                baseline = live
+                originalEditSong = live
+            }
+            editSongIntent = song == baseline.song ? nil :
+                BearyEditSongIntent(original: baseline.song, desired: song, expectedVersion: baseline.version)
         }
+        selectedSong = song
+        editorEditVersion += 1
+        if isEditMode || hasEditorContent() { scheduleDraftSave() }
         refreshMetaRow()
+        updatePublishState()
     }
 
     @objc func didTapSongMeta() {
-        let generation = draftDocumentIdentity.generation
+        let scope = currentMetadataScope()
+        guard acceptsMetadata(scope), viewIfLoaded?.window != nil else { return }
+        metadataPickerGeneration &+= 1
+        let generation = metadataPickerGeneration
+        let entryID = editingEntry?.id
         // Unified bottom sheet: a bare actionSheet without a popover anchor
         // crashes on iPad regular width; BearyConfirmSheet needs no anchor.
         BearyConfirmSheet.show(
@@ -748,11 +782,11 @@ extension BearyComposerViewController {
             message: selectedSong?.artist,
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("song.change", comment: ""), style: .default, handler: { [weak self] in
-                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
                     self.didTapSongTool()
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.delete", comment: ""), style: .destructive, handler: { [weak self] in
-                    guard let self, self.draftDocumentIdentity.matches(generation) else { return }
+                    guard let self, self.acceptsSongAction(scope, generation: generation, entryID: entryID) else { return }
                     self.setSelectedSong(nil)
                 }),
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
