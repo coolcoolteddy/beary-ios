@@ -264,37 +264,6 @@ final class BearyBodyTextView: UITextView {
 
 }
 
-/// U3：编辑器工具栏五钮专用热区钮（模板／图片／语音／引用／文件）。
-/// 根因：五钮视觉帧 24pt，父类 BearyHit44Button 对称各扩 10pt 至 44pt；
-/// 工具行间距 16 时中心距 24+16=40 < 44，相邻热区重叠 4pt，窄屏间距压到 8 时
-/// 中心距 32、重叠 12pt，交界处点按落到后加的右钮。
-/// 修法：横向扩量改由工具行间距实时给定（maxSideExpansion = 间距 / 2），
-/// 相邻热区宽 = 24 + 间距 = 中心距，恰好相接、不互叠；纵向仍扩满 44
-/// （工具行高 ≥44，纵向无相邻钮可叠）。视觉帧、图标、顺序、目标动作一律不动；
-/// 仅五个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
-/// 按压反馈仍走原 bearyAddPressFeedback（只走 transform／opacity），
-/// 本类不新增交互面，不涉及 tap 高亮与焦点描边。
-/// D6：向外（朝屏幕边缘）的扩量钳制在工具行边界内，不超出屏幕边缘；
-/// 向内（朝工具行中心）的扩量不变；cap（间距/2）不动。首钮左侧、末钮右侧
-/// 贴行边时该侧扩量收为行边到钮边的距离（首钮为 0），其余钮不受影响。
-final class BearyComposerToolButton: BearyHit44Button {
-    /// 横向单侧最大扩量，由 setToolbarToolRowSpacing 随工具行间距同步；
-    /// 默认 8 = 默认间距 16 的一半。
-    var maxSideExpansion: CGFloat = 8
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < BearyHit44.minSize ? min((BearyHit44.minSize - bounds.width) / 2, maxSideExpansion) : 0
-        let dy: CGFloat = bounds.height < BearyHit44.minSize ? (BearyHit44.minSize - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        var leftDx = dx
-        var rightDx = dx
-        if let row = superview {
-            leftDx = min(dx, max(0, frame.minX - row.bounds.minX))
-            rightDx = min(dx, max(0, row.bounds.maxX - frame.maxX))
-        }
-        return bounds.inset(by: UIEdgeInsets(top: -dy, left: -leftDx, bottom: -dy, right: -rightDx)).contains(point)
-    }
-}
-
 final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
 
     /// 硬件键盘：⌘↩ 保存（保存钮禁用时不触发，与点按同门）、
@@ -1440,10 +1409,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var toolbarBottomToKeyboardConstraint: NSLayoutConstraint?
     var toolbarBottomToSafeAreaConstraint: NSLayoutConstraint?
     var toolbarReanchoredForDismiss = false
-    /// 补缺 P2-20（天气条独立锚点）：天气条底贴工具栏顶（2026-10-31 随限时行删除，天气档约束一并清掉）。
-    /// 92 包整页列宽：窄屏贴边、宽 ≥821 时三件居中（顶栏/滚动区 600、工具栏 568，
-    /// 与全站 600 内容列同口径、工具栏列内边距 16）。只换外层水平约束，
-    /// 不碰内容栈/心情/天气/引用/草稿/键盘逻辑；状态变化时才切换，避免每轮布局重算。
+    /// 工具栏与正文共用安全宽度，常规内容保留两侧内边距。
     var topBarLeadingConstraint: NSLayoutConstraint?
     var topBarTrailingConstraint: NSLayoutConstraint?
     var toolbarLeadingConstraint: NSLayoutConstraint?
@@ -1461,25 +1427,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var publishWidthConstraint: NSLayoutConstraint?
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = BearyDividerView.make()
-    /// 窄屏 5 项之 3：草稿状态独立行（工具栏上方、工具行之上），任务2 改为
-    /// 补位行：文案常驻工具行右端固定位（见 applyDraftStatusToolbarFit），
-    /// 本行只在文案放不下（窄屏）时补全文案、level 0 时另带重试钮；
-    /// level 2 已保存一般走工具行右端原口径，只留对勾在最小间距下
-    /// 仍装不下时才改走本行（完整文案、不带重试钮）。
+    let toolbarTools = UIStackView()
+    var lastToolLayoutWidth: CGFloat?
     let draftStatusBanner = UIStackView()
-    let draftStatusBannerLabel = UILabel()
     let draftStatusRetryButton = BearyHit44Button(type: .system)
-    var toolbarToolRow: UIStackView?
     var toolbarToolRowTopToSeparatorConstraint: NSLayoutConstraint?
     var toolbarToolRowTopToBannerConstraint: NSLayoutConstraint?
-    /// 窄屏 5 项之 3：独立行隐藏时的 0 高约束。隐藏态只靠 isHidden 不够——
-    /// 行高仍由子项固有高撑着、会把工具行顶下去；隐藏时钉 0、显示时停用。
-    var draftStatusBannerHeightConstraint: NSLayoutConstraint?
-    let imageToolButton = BearyComposerToolButton(type: .system)
+    let imageToolButton = UIButton(type: .system)
     /// 相机钮：图片钮右边独立钮（2026-12-19 Li 选 A 案，工具栏太空）；
     /// 只拍照调系统相机，拍完进本篇图片条（见 didTapCamera）；无相机
     /// 设备运行时隐藏（见 buildToolbarRow）。
-    let cameraToolButton = BearyComposerToolButton(type: .system)
+    let cameraToolButton = UIButton(type: .system)
     /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
     var cameraPreviewScope: BearyPickerPreviewScope?
     var cameraPickerIdentity: ObjectIdentifier?
@@ -1487,14 +1445,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var cameraSavedWasFirstResponder = false
     /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
     /// 选择底 sheet（BearyTemplatePicker），预置 5 套＋自定义。
-    let templateToolButton = BearyComposerToolButton(type: .system)
-    /// 语音日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
+    let templateToolButton = UIButton(type: .system)
+    /// 语音日记钮（图片右边，见 buildToolbarRow）；
     /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
-    let voiceToolButton = BearyComposerToolButton(type: .system)
-    /// 文件附件钮：工具栏左组第 3 位（语音右边，见 buildToolbarRow）；
+    let voiceToolButton = UIButton(type: .system)
+    /// 文件附件钮（引用右边，见 buildToolbarRow）；
     /// 点开系统文件选择器（见 didTapAddFile），收文档（PDF/Word/表格等）
     /// ＋音频＋视频，图片走照片入口、音频走语音路、视频走视频路。
-    let fileToolButton = BearyComposerToolButton(type: .system)
+    let fileToolButton = UIButton(type: .system)
     /// 文件附件列（内存态；草稿期随 BearyDraft.attachments 落盘，发布后随
     /// 日记 sidecar meta.json 走；编辑态原列见 originalAttachments）。
     var attachmentItems: [BearyDiaryAttachment] = []
@@ -1504,11 +1462,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑态附件是否已回填（setupEditContent 可能二次调用，回填只跑一次，
     /// 否则删掉的附件会被 meta.json 重新加回来）。
     var editAttachmentsBackfilled = false
-    let quoteToolButton = BearyComposerToolButton(type: .system)
-    /// 这一天的歌钮：工具栏末位，icon_music 手绘候选 2 号进库。
-    let songToolButton = BearyComposerToolButton(type: .system)
+    let quoteToolButton = UIButton(type: .system)
+    /// 这一天的歌钮：紧邻 @，icon_music 手绘候选 2 号进库。
+    let songToolButton = UIButton(type: .system)
     /// @ 人钮：工具栏末位，icon_at，点按插入 @ 弹人物浮条。
-    let mentionToolButton = BearyComposerToolButton(type: .system)
+    let mentionToolButton = UIButton(type: .system)
     var selectedSong: BearySong?
     // Edit-only baseline: unavailable does not mean empty.
     var originalEditSong: BearySongReceipt?
@@ -1612,19 +1570,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var draftSyncBaseUpdatedAt: TimeInterval?
     let imageUndoLabel = UILabel()
     let imageUndoButton = BearyHit44Button(type: .system)
-    // 状态行：草稿状态
-    let statusRow = UIStackView()
-    /// 窄屏 5 项之 4：状态行内的弹性 spacer（无内容、无高度，只占剩余宽）——
-    /// refreshStatusRowVisibility 判“有无实际内容”时须排除它，否则 spacer 永真、
-    /// 空行永远判为有内容。buildStatusRow 里用本项，不再另建局部 spacer。
-    let statusRowSpacer = UIView()
-    /// 窄屏 5 项之 4：状态行最低高约束（≥18）。无内容隐藏整行时须停用它，
-    /// 否则隐藏的 arranged 子项仍被自身 ≥18 约束撑住、塌不掉。
-    var statusRowMinHeightConstraint: NSLayoutConstraint?
     /// 第二轮增量审计第 6 项：图片条固定高约束（96）。无图隐藏整条时须停用它，
     /// 否则隐藏的 arranged 子项仍被自身 96 必需高撑住、与 stack 的隐藏折叠冲突。
     var imageStripHeightConstraint: NSLayoutConstraint?
-    let draftStatusGroup = UIStackView()
     let draftStatusIcon = UIImageView()
     let draftStatusLabel = UILabel()
     // 引用（lite 卡）+ 内嵌展开面板
@@ -1706,7 +1654,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildAccountingBar()
         buildSmartCalcBar()
         buildToolbarRow()
-        buildStatusRow()
         buildQuoteSection()
         buildQuotePanel()
         // 底部元信息行（定位＋天气）见 buildMetaRow，须在 buildQuotePanel 之后建；
@@ -1847,8 +1794,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 草稿 pill 宽度兜底（2026-10-29，同上）：每次布局后按当前标题重算一次宽度
         // 约束常量，约束若在某次布局中被打破也能在下次布局恢复；同值重设不触发重排。
         refreshDraftPillWidth()
-        // 109：工具栏宽变化（旋转/分屏/居中列切换）时重算草稿状态适配，320 宽下只留对勾、宽回升恢复文案。
-        applyDraftStatusToolbarFit()
+        updateToolbarRows(width: toolbarContainer.bounds.width)
         let w = view.bounds.width
         // 审计 7-9：视口高也进重算门——键盘升降只动工具栏锚点（keyboardLayoutGuide），
         // view 帧不动、滚动区帧变，旧宽门会把纯高变跳过，正文高滞留旧视口值。
@@ -1890,10 +1836,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             toolbarBottomToSafeAreaConstraint?.constant = 0
             toolbarBottomToKeyboardConstraint?.isActive = true
             toolbarBottomToSafeAreaConstraint?.isActive = false
-        }
-        // 编辑模式回到页面时重调刷新状态行，从选图/弹窗回来后状态行显隐不错位。
-        if isEditMode {
-            refreshStatusRowVisibility()
         }
         // GIF 覆盖层：页面回来时恢复播（viewWillDisappear 暂停过才有效）。
         bodyGIFOverlay.setVisible(true)

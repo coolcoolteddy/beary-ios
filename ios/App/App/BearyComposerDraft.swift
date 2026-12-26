@@ -101,7 +101,6 @@ extension BearyComposerViewController {
         }
         refreshQuoteSection()
         refreshToolStrip()
-        refreshStatusRowVisibility()
         // 2026-11-14（132 真机）：编辑回填按 key 去重后追加——补拉二次调用
         // setupEditContent 时图片回填段无守卫（正文/心情等段有 editQuoteFetchAttempted
         // 守卫），重复回填会把同一张图插两遍，条里看起来像“编辑一次多一张图”；
@@ -289,15 +288,7 @@ extension BearyComposerViewController {
     /// 慢保存才显“保存中…”：saveDraftNow 入队后 400ms 未完成才调。
     func showDraftSavingUI() {
         draftSavingShown = true
-        draftStatusGroup.isHidden = false
-        draftStatusIcon.image = BearyIconImages.image(named: "icon_refresh", pointSize: 15)
-        draftStatusIcon.tintColor = BearyColors.gray
-        draftStatusIcon.isHidden = false
-        if draftStatusIcon.layer.animation(forKey: "bearyDraftSavingSpin") == nil {
-            BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
-        }
-        draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
-        draftStatusLabel.textColor = BearyColors.deepBlueText
+        showSavingBanner()
     }
 
     /// Y6：切语言换根前冲刷待保存草稿——与切后台同款路径（新建态 saveDraftNow／
@@ -422,15 +413,8 @@ extension BearyComposerViewController {
         if saving {
             draftTimer?.invalidate()
             draftTimer = nil
-            draftStatusGroup.isHidden = false
-            draftStatusIcon.image = BearyIconImages.image(named: "icon_refresh", pointSize: 15)
-            draftStatusIcon.tintColor = BearyColors.gray
-            draftStatusIcon.isHidden = false
-            BearyIconMotion.startSpin(on: draftStatusIcon, duration: BearyIconMotion.spinDuration, key: "bearyDraftSavingSpin")
-            draftStatusLabel.text = NSLocalizedString("repeated.saving", comment: "")
-            draftStatusLabel.textColor = BearyColors.deepBlueText
+            showSavingBanner()
         } else {
-            BearyIconMotion.stopSpin(on: draftStatusIcon, key: "bearyDraftSavingSpin")
             updateDraftStatusLabel()
         }
         refreshPublishingInputFreeze()
