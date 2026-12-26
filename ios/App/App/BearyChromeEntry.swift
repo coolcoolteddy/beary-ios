@@ -521,10 +521,10 @@ extension BearyChromeViewController {
                 self?.confirmAndDeleteEntry(entry)
             }
         }
-        detail.onLockChanged = { [weak self] updated in
+        detail.onLockChanged = { [weak self] updated, original in
             // 日记上锁变化（2026-12-11）：时间线按新态重刷（上锁不离时间线，
             // 只换模糊＋小锁）、个人页重刷；详情不关页（开详情时已验过一次）。
-            self?.timelineVC?.applyLockChanged(updated)
+            self?.timelineVC?.applyLockChanged(updated, original: original)
             self?.profileVC?.applyLockVaultToMap(updated)
             self?.profileVC?.reloadProfile()
         }

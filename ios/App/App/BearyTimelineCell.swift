@@ -545,6 +545,7 @@ final class BearyTimelineCell: UITableViewCell {
         moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
         moreButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         moreButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        lockBlurView.trackMenuPress(on: moreButton)
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         moreButton.bearyAddPressFeedback()
 

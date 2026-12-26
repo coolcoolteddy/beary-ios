@@ -38,6 +38,19 @@ extension BearyDetailViewController {
     func presentDetailMoreMenu() {
         var groups: [[BearyConfirmSheet.Action]] = []
         if isAuthor {
+            let original = entry
+            let handleLockToggle = lockMenu.handler(for: original, isCurrent: { [weak self] source in
+                guard let self, self.viewIfLoaded?.window != nil, self.isAuthor else { return false }
+                return BearyEntrySyncStore.sameDisplayedRow(self.entry, source)
+            }, completion: { [weak self] updated in
+                guard let self else { return }
+                guard let updated else {
+                    BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
+                    return
+                }
+                self.entry = updated
+                self.onLockChanged?(updated, original)
+            })
             groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle() },
                 onEdit: { [weak self] in
@@ -59,7 +72,7 @@ extension BearyDetailViewController {
                 // 上锁行（日记上锁已合入 main）：接 builder 预留的
                 // isLocked／onLockToggle，行序与上锁支定版一致（暗格之后）。
                 isLocked: entry.isFaceLocked,
-                onLockToggle: { [weak self] in self?.toggleDiaryLock() },
+                onLockToggle: { handleLockToggle(original) },
                 // 保存为图片（分享成图 v11，#3213 已合入 main）：接 builder
                 // 预留的 onSaveAsImage，先开开关页再离屏渲染走系统分享。
                 onSaveAsImage: { [weak self] in
@@ -243,25 +256,6 @@ extension BearyDetailViewController {
         BearySnapshotListViewController.show(from: self, entry: entry) { [weak self] snapshot in
             guard let self = self else { return }
             self.onRestoreSnapshotToEditor?(self.entry, snapshot)
-        }
-    }
-
-    /// 日记上锁切换（2026-12-11）：先验 Face ID（上锁与取消上锁都要验），通过后
-    /// 写盘，成功后更新本页 entry、经 onLockChanged 交容器刷新时间线；写盘失败
-    /// 只 toast、不改界面。取消／失败静默留在原地。已上锁的详情页本身照常显示
-    /// 内容（开详情时已验过一次），不关页。
-    func toggleDiaryLock() {
-        guard entry.id?.isEmpty == false else { return }
-        let targetLocked = !entry.isFaceLocked
-        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
-            guard let self = self else { return }
-            guard granted else { return }
-            guard let updated = BearyDiaryLock.setLocked(entry: self.entry, locked: targetLocked) else {
-                BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                return
-            }
-            self.entry = updated
-            self.onLockChanged?(updated)
         }
     }
 
