@@ -541,6 +541,10 @@ extension BearyComposerViewController {
     /// 回调带 DraftSaveResult：关闭路径须按 succeeded 决定是否走 onCancelled，
     /// 失败时不关闭、留页提示重试（P0：此前无条件关闭，失败红字随页面消失）。
     func saveDraftNow(completion: ((DraftSaveResult) -> Void)? = nil) {
+        guard !initialHandoffRejected else {
+            completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
+            return
+        }
         guard editDocumentClearIsCurrent else {
             retireClearedEditDocument()
             completion?(DraftSaveResult(succeeded: false, hadPreviousSavedVersion: false))
@@ -829,6 +833,7 @@ extension BearyComposerViewController {
                    self.currentDraftId == draftIdValue,
                    BearyDraftStore.currentAccountId == saveAccountId,
                    self.editorEditVersion == saveBaselineVersion {
+                    if savedCurrentDraft { self.proveHandoffDraft(draft, accountId: saveAccountId) }
                     if savedCurrentDraft == false {
                         self.draftStatusLevel = 0
                         self.updateDraftStatusLabel(animated: true)
@@ -1189,6 +1194,7 @@ extension BearyComposerViewController {
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {
+        invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
         editorEditVersion += 1
         draftTimer?.invalidate()
@@ -1319,6 +1325,7 @@ extension BearyComposerViewController {
         updatePreferredContentSize()
         // 此时新文档全部字段都明确落地，再允许后台任务写入。
         verifyRestoredQuote()
+        if let draft { proveHandoffDraft(draft, accountId: accountId) }
         if draft == nil { autoFillWeatherIfNeeded() }
     }
 

@@ -1838,6 +1838,87 @@ extension BearyChromeViewController {
         return true
     }
 
+    /// Cold start may still be resolving a cached session. Wait briefly
+    /// for the first owner rather than reading the guest/unknown bucket.
+    func handleDraftHandoff(draftId: String) {
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true else { return }
+        let session = SessionManager.shared
+        if let target = BearyHandoffDraftTarget.current(draftId: draftId) {
+            openRouteWhenReady(.handoffDraft(target))
+            return
+        }
+        let scope = BearyHandoffOwnerResolution(token: session.currentSessionToken(),
+            authEpoch: session.currentAuthEpoch, generation: session.currentSessionGeneration,
+            clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch)
+        resolveHandoffOwner(draftId: draftId, scope: scope, remaining: 16)
+    }
+
+    private func resolveHandoffOwner(draftId: String, scope: BearyHandoffOwnerResolution, remaining: Int) {
+        let session = SessionManager.shared
+        let confirmed = (session.currentUser?.id).map { accountId in
+            session.hasCurrentConfirmedMeCredential(accountId: accountId, epoch: session.currentAuthEpoch)
+        } ?? false
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+              view.window?.rootViewController === self,
+              scope.admits(currentToken: session.currentSessionToken(), auth: session.currentAuthEpoch,
+                           session: session.currentSessionGeneration,
+                           clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+                           confirmedFirstOwner: confirmed) else { return }
+        if let target = BearyHandoffDraftTarget.current(draftId: draftId) {
+            openRouteWhenReady(.handoffDraft(target))
+        } else if BearyAppLockManager.shared.isLocked {
+            pendingUnresolvedHandoff = (draftId, scope)
+        } else if remaining > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.resolveHandoffOwner(draftId: draftId, scope: scope, remaining: remaining - 1)
+            }
+        } else if !BearyAppLockManager.shared.isLocked {
+            showToast(message: NSLocalizedString("draftbox.load_failed_title", comment: ""))
+        }
+    }
+
+    /// One exact ID from strict local storage; a delayed sync may make it
+    /// available. Never fall back to the latest draft or a blank composer.
+    func openHandoffDraft(_ target: BearyHandoffDraftTarget, remaining: Int = 8) {
+        guard (view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+              target.isCurrent, view.window?.rootViewController === self else { return }
+        if BearyAppLockManager.shared.isLocked || presentedViewController != nil || isComposerPresented() {
+            openRouteWhenReady(.handoffDraft(target))
+            return
+        }
+        if BearyPublishCenter.shared.isPublishing(draftId: target.draftId) {
+            showToast(message: BearyRepeatedCopy.publishing)
+            return
+        }
+        BearyDraftStore.ioQueue.async { [weak self] in
+            guard target.isRevisionCurrent else { return }
+            let before = BearyDraftStore.currentCommittedVersion()
+            let rows = BearyDraftStore.completeExportDrafts(forAccount: target.accountId, requireOwnedFile: true)
+            let matches = rows?.filter { $0.draftId == target.draftId }
+            let exact = matches?.count == 1 ? matches?.first : nil
+            let version = BearyDraftStore.currentCommittedVersion()
+            DispatchQueue.main.async { [weak self] in
+                guard let self, (self.view.window?.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true,
+                      target.isCurrent, self.view.window?.rootViewController === self else { return }
+                if BearyAppLockManager.shared.isLocked || self.presentedViewController != nil || self.isComposerPresented() {
+                    self.openRouteWhenReady(.handoffDraft(target))
+                    return
+                }
+                if before == version, version == BearyDraftStore.currentCommittedVersion(),
+                   let exact, exact.hasContent, !exact.deviceOnly, exact.committedReceipt == nil, !exact.sourcePublished,
+                   !BearyPublishCenter.shared.isPublishing(draftId: target.draftId) {
+                    self.presentComposer(openingDraft: exact, handoffTarget: target, handoffVersion: version)
+                } else if remaining > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.openHandoffDraft(target, remaining: remaining - 1)
+                    }
+                } else {
+                    self.showToast(message: NSLocalizedString("draftbox.load_failed_title", comment: ""))
+                }
+            }
+        }
+    }
+
     // D12 第一刀：外部打开 .zip／.md（SceneDelegate 分流 file URL）。
     // 直接进现有导入协调器（识别→预览→确认，不开选择器）；冷启动
     // 锁未解、modal／编辑器在栈、或已有导入在途时排队重试，
@@ -1896,10 +1977,27 @@ extension BearyChromeViewController {
     /// 已同款排队，现统一到全部 modal）。FIFO 排队上限 5 条。
     private func enqueuePendingDeepLink(_ route: BearyRoute) {
         pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: BearyLocalNotifications.currentReminderRouteOwner())
-        pendingDeepLinkRoutes.append(route)
+        if case .handoffDraft(let target) = route {
+            guard target.isCurrent else { return }
+            pendingDeepLinkRoutes.append(route, owner: target.routeOwner)
+        } else {
+            pendingDeepLinkRoutes.append(route)
+        }
     }
 
     private func openRouteWhenReady(_ route: BearyRoute, fromQueue: Bool = false) {
+        if case .handoffDraft(let target) = route {
+            guard target.isCurrent else { return }
+            // A matching already-open document needs no second editor.
+            if !BearyAppLockManager.shared.isLocked,
+               let current = splitComposerVC ?? presentedComposer(),
+               current.satisfiesHandoffTarget(target) { return }
+            if isComposerPresented() {
+                enqueuePendingDeepLink(route)
+                schedulePendingDeepLinkRetry()
+                return
+            }
+        }
         // 冷启动锁与暖重锁都排队等解锁，不开在锁屏覆盖层下面。
         if BearyAppLockManager.shared.isLocked {
             enqueuePendingDeepLink(route)
@@ -1924,11 +2022,19 @@ extension BearyChromeViewController {
     /// 解锁后／modal 关闭后逐个执行排队的深链落点。尚未证明的每日
     /// 提醒占原FIFO槽，等后台完成触发续接，不循环轮询尚未完成的证明。
     func flushPendingDeepLink() {
+        if !BearyAppLockManager.shared.isLocked, let unresolved = pendingUnresolvedHandoff {
+            pendingUnresolvedHandoff = nil
+            resolveHandoffOwner(draftId: unresolved.id, scope: unresolved.scope, remaining: 16)
+        }
         let owner = BearyLocalNotifications.currentReminderRouteOwner()
         pendingDeepLinkRoutes.discardStaleReminderRoutes(owner: owner)
         guard !pendingDeepLinkRoutes.isEmpty, !pendingDeepLinkRoutes.firstIsPending,
               !BearyAppLockManager.shared.isLocked else { return }
         guard presentedViewController == nil else {
+            schedulePendingDeepLinkRetry()
+            return
+        }
+        if let next = pendingDeepLinkRoutes.firstReadyRoute, case .handoffDraft = next, isComposerPresented() {
             schedulePendingDeepLinkRetry()
             return
         }

@@ -146,6 +146,10 @@ struct BearyReminderRouteQueue<Route> {
     private var items: [Item] = []
     private let capacity = 5
     var isEmpty: Bool { items.isEmpty }
+    var firstReadyRoute: Route? {
+        guard let first = items.first, case .ready(let route, _, _) = first else { return nil }
+        return route
+    }
     var firstIsPending: Bool {
         guard let first = items.first else { return false }
         if case .pending = first { return true }
@@ -154,9 +158,9 @@ struct BearyReminderRouteQueue<Route> {
 
     /// The ordinary routes retain the existing account/lock routing semantics.
     @discardableResult
-    mutating func append(_ route: Route) -> Bool {
+    mutating func append(_ route: Route, owner: Owner? = nil) -> Bool {
         guard items.count < capacity else { return false }
-        items.append(.ready(route, nil, nil))
+        items.append(.ready(route, owner, nil))
         return true
     }
 

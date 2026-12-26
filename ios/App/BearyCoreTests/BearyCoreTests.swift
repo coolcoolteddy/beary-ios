@@ -48,6 +48,58 @@ final class BearyRouteTests: XCTestCase {
         XCTAssertNil(BearyRoute.parse(url: URL(string: "http://teddyhn.com/beary/trash")!))
         XCTAssertNil(BearyRoute.parse(url: URL(string: "ftp://teddyhn.com/beary/d/b_abc123")!))
     }
+    func testHandoffActivityRequiresExactIdentifierAndIsNotPublicURL() {
+        let type = BearyHandoffDraftTarget.activityType
+        XCTAssertEqual(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": "draft-a_1"]), "draft-a_1")
+        for bad in ["", "../secret", "x/y", "x?key", "正文", String(repeating: "x", count: 129)] {
+            XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": bad]))
+        }
+        XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: type, userInfo: ["draftId": 4]))
+        XCTAssertNil(BearyHandoffDraftTarget.draftId(activityType: "other", userInfo: ["draftId": "draft-a"]))
+        XCTAssertNil(BearyRoute.parse(url: URL(string: "beary://handoffDraft/draft-a")!))
+        let target = BearyHandoffDraftTarget(draftId: "draft-a", accountId: 1,
+            sessionGeneration: 2, authEpoch: 3, purgeGeneration: 4, clearEpoch: 5)
+        XCTAssertNil(BearyRoute.handoffDraft(target).webURL)
+    }
+
+    func testHandoffFirstCredentialResolutionIsExactlyOnePairedTransition() {
+        let scope = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 3, confirmedFirstOwner: false))
+        XCTAssertFalse(scope.admits(currentToken: "replacement", auth: 2, session: 3, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 3, session: 4, clear: 3, confirmedFirstOwner: true))
+        XCTAssertFalse(scope.admits(currentToken: "synthetic", auth: 2, session: 3, clear: 4, confirmedFirstOwner: true))
+    }
+
+    func testHandoffClearTicketRetirementDoesNotReauthorizeOldTarget() {
+        let key = BearyLocalClearDurableState.inflightKey
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer {
+            BearyLocalClearDurableState.markCompleted()
+            if let previous { UserDefaults.standard.set(previous, forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let before = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertFalse(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        BearyLocalClearDurableState.markFailed()
+        XCTAssertFalse(before.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+        let fresh = BearyHandoffOwnerResolution(token: "synthetic", authEpoch: 1, generation: 2, clearEpoch: 3)
+        XCTAssertTrue(fresh.admits(currentToken: "synthetic", auth: 1, session: 2, clear: 3, confirmedFirstOwner: false))
+    }
+
+    func testQueuedHandoffIsDiscardedOnOwnerChange() {
+        let target = BearyHandoffDraftTarget(draftId: "draft-a", accountId: 1,
+            sessionGeneration: 2, authEpoch: 3, purgeGeneration: 4, clearEpoch: 5)
+        var queue = BearyReminderRouteQueue<BearyRoute>()
+        XCTAssertTrue(queue.append(.handoffDraft(target), owner: target.routeOwner))
+        XCTAssertEqual(queue.firstReadyRoute, .handoffDraft(target))
+        let changed = BearyReminderRouteQueue<BearyRoute>.Owner(accountId: 1, sessionGeneration: 3, authEpoch: 3)
+        XCTAssertNil(queue.popReady(owner: changed))
+        XCTAssertTrue(queue.isEmpty)
+    }
+
 }
 
 final class BearyDecodingTests: XCTestCase {
@@ -532,6 +584,15 @@ final class SessionManager {
     static let localAccountId = -1
     var currentUser: MeUser?
     var currentSessionGeneration: Int = 0
+    var currentAuthEpoch: Int { BearyAPI.shared.authEpoch }
+    // Explicit synthetic owner proof, not a claim that assigning currentUser
+    // is equivalent to a real authenticated/restored credential in the app.
+    var handoffConfirmedAccountId: Int?
+    func handoffLocalOwner() -> Int? {
+        if isConfirmedLocalGuest && identityResolved { return Self.localAccountId }
+        guard let id = currentUser?.id, handoffConfirmedAccountId == id else { return nil }
+        return id
+    }
     /// 生产口径为钥匙串有存量账号；替身恒 false（从未登录游客），
     /// 地图游客读 -1 桶的守卫在测试里按游客口径走。
     var hasPriorSession = false
