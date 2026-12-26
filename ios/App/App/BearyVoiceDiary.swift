@@ -2372,6 +2372,15 @@ enum BearyVoiceRecovery {
     private static func recoverAccount(accountId: Int) {
         guard let dir = BearyVoiceStore.directory(forAccount: accountId),
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        // 普通启动时语音库通常只有已归属音频。先从同一目录快照
+        // 取出待处理引用；没有孤儿恢复入口就不读取草稿和全部历史。
+        let voiceIds: [String] = names.compactMap { name in
+            let suffix = BearyVoiceStore.recordingReferenceSuffix
+            guard name.hasSuffix(suffix) else { return nil }
+            let voiceId = String(name.dropLast(suffix.count))
+            return voiceId.isEmpty ? nil : voiceId
+        }
+        guard !voiceIds.isEmpty else { return }
         let referenced = Set(BearyDraftStore.loadAll(forAccount: accountId)
             .compactMap { $0.voice?.voiceId })
         // 已发布篇的 voiceKey 哈希集合：发布成功但 adopt 前被杀时
@@ -2379,9 +2388,7 @@ enum BearyVoiceRecovery {
         let publishedVoiceKeys = Set(
             (BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
                 .compactMap { $0.voiceKey })
-        for name in names where name.hasSuffix(BearyVoiceStore.recordingReferenceSuffix) {
-            let voiceId = String(name.dropLast(BearyVoiceStore.recordingReferenceSuffix.count))
-            guard !voiceId.isEmpty else { continue }
+        for voiceId in voiceIds {
             if referenced.contains(voiceId) {
                 BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
                 continue
