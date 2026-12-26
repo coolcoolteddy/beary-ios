@@ -80,5 +80,25 @@ assert "owner == BearyBookmarkStore.currentOwner()" in reload and "isAuthor" in 
 assert "comments = projected" in reload
 assert "updateCommentsSection()" in helpers.split("func handleUserChangedNotification()",1)[1]
 assert "renderComments()" in update.split("if old.content != merged.content",1)[1].split("if !bodyLabel.isHidden",1)[0]
-assert "if inlineAnnotationRange(for: record, baseText: baseText) != nil" in detail
-print("shared renderable comment projection and refreshed placement/identity source contracts passed")
+render=detail.split("func renderComments()",1)[1].split("func commentsRetryTapped",1)[0]
+assert render.index("refreshBodyAnnotations()") < render.index("let items = commentDisplayItems")
+assert render.count("refreshBodyAnnotations()") == 1
+assert "!commentPlacement.inlineIDs.isEmpty" in render
+assert "appliedRanges: annotationLayoutItems.map" in detail
+assert "appliedTextLength: bodyLabel.isHidden ? nil : bodyLabel.attributedText?.length" in detail
+assert "commentPlacement.footerRecords.map" in detail
+assert "guard hasCurrentCommentProjection else { return [] }" in detail.split("private var commentDisplayItems:",1)[1].split("/// polish",1)[0]
+proof=detail.split("var hasCurrentCommentProjection:",1)[1].split("private var commentPlacement:",1)[0]
+assert "guard isAuthor" in proof and "proof.entryId == entry.id" in proof and "proof.owner == BearyBookmarkStore.currentOwner()" in proof
+assert "commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)" in reload
+assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("commentProjectionProof = CommentProjectionProof")
+assert render.index("if !hasCurrentCommentProjection") < render.index("refreshBodyAnnotations()")
+assert "|| !hasCurrentCommentProjection" in render
+controller=(r/"BearyDetailViewController.swift").read_text()
+trait=controller.split("override func traitCollectionDidChange",1)[1].split("override func viewDidLayoutSubviews",1)[0]
+assert "if hasCurrentCommentProjection" in trait and "updateCommentsSection()" in trait
+assert "commentsSectionStack.superview != nil" in trait
+assert "let author = isAuthor && hasCurrentCommentProjection" in detail.split("func refreshBodyAnnotations()",1)[1]
+assert "commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId" in reload
+assert "range.length <= length - range.location" in assets
+print("shared renderable comment projection and actual placement/identity source contracts passed")

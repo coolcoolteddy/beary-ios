@@ -1054,6 +1054,27 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(BearyProfileAssetsStore.readOnlyLiveCommentCounts(accountId: a, visibleEntryIDs: [id]).isEmpty)
     }
 
+    func testInlinePlacementUsesAppliedRangeNotAnchorResolutionAlone() {
+        let id = "synthetic-inline-placement"
+        let anchor = BearyAnnotationAnchor(paragraphFingerprint: "test", paragraphIndex: 0,
+            startOffset: 0, selectedText: "fictional", prefix: "", suffix: "")
+        var inline = comment("inline", id, "placed")
+        inline.anchor = anchor
+        var orphan = comment("orphan", id, "unplaced")
+        orphan.anchor = anchor
+        let footer = comment("footer", id, "ordinary")
+        let records = [inline, orphan, footer]
+        let ranges = [(uuid: "inline", range: NSRange(location: 10, length: 6)),
+                      (uuid: "orphan", range: NSRange(location: 30, length: 9)),
+                      (uuid: "footer", range: NSRange(location: 0, length: 8))]
+        let placed = BearyCommentPlacement(records: records, appliedRanges: ranges, appliedTextLength: 20)
+        XCTAssertEqual(placed.inlineIDs, ["inline"])
+        XCTAssertEqual(placed.footerRecords.map(\.uuid), ["orphan", "footer"])
+        let hidden = BearyCommentPlacement(records: records, appliedRanges: ranges, appliedTextLength: nil)
+        XCTAssertTrue(hidden.inlineIDs.isEmpty)
+        XCTAssertEqual(hidden.footerRecords.map(\.uuid), ["inline", "orphan", "footer"])
+    }
+
     func testReadOnlyCardCountNeverRepairsCorruptAssetTableOrUsesPreviousCount() {
         purgeProfileKeys()
         defer { purgeProfileKeys() }
