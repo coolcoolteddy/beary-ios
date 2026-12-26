@@ -796,7 +796,7 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.onMoreRequested = { [weak self] _, _ in
             guard let self = self else { return }
-            let actions = BearyDiaryMoreMenu.actions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+            let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
                 showSnapshot: true, // 暗格篇照常用快照（2026-12-10 Li 定，与详情一致；打开前过暗格 Face ID 门，见 presentSnapshotList）
@@ -812,7 +812,7 @@ final class BearyTagEntriesViewController: UIViewController {
             ))
             // 审计-时间线同款守卫：已有弹窗时不叠页。
             guard presentedViewController == nil else { return }
-            BearyConfirmSheet.show(from: self, title: "", message: nil, actions: actions)
+            BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
         }
         cell.onEmoteChanged = { [weak self] changedEntryId, emotes in
             guard let self = self,
