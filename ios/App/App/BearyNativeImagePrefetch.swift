@@ -695,9 +695,9 @@ extension UIImageView {
             bearyShowUnsyncedBlurPlaceholder()
             return
         }
-        // 本机已有字节：不取 32px 小图，直接解完整图——占位只在真要
-        // 等网络时出现，本地图立刻清晰（2026-12-23 时间线糊图）。
-        if BearyImageLoader.shared.hasLocalImageBytes(url: url) {
+        // 哈希图能走到这里，缺图判断已经查过本地三处。实际字节仍由后台加载器校验。
+        if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil
+            || BearyImageLoader.shared.hasLocalImageBytes(url: url) {
             self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
