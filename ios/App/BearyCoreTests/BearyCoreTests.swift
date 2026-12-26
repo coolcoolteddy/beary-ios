@@ -3982,3 +3982,181 @@ final class BearyLunarNewYearsEveTests: XCTestCase {
         }
     }
 }
+
+final class BearyPeopleAvatarTests: XCTestCase {
+    private let ref = BearyFacePhotoRef(entryId: "entry", imageKey: "test-image")
+
+    func testOnlyOwnedCurrentRefAndOriginalAssociation() throws {
+        var row = BearySyncTestHelpers.makeEntry(id: ref.entryId, createdAtMs: 1)
+        row.authorId = 7
+        row.content = "@小楠"
+        row.images = [ref.imageKey]
+        let derived = BearyPerson(id: BearyMentionIndex.key("小楠", owner: 7), name: "小楠",
+                                  reminderOn: false, createdAt: 1)
+        var directory = BearyPeopleDirectory(owner: 7)
+        let saved = try XCTUnwrap(directory.add(derived.name, now: 2, retaining: derived))
+        let link = BearyPersonAvatar.selection(ref, for: derived, groupID: nil)
+        let pick = BearyPersonAvatar.picked(Data([1]), anchor: row.id)
+        let manual = BearyPersonAvatar.selection(ref, for: saved, groupID: nil)
+        XCTAssertEqual(link, .linked(ref, groupID: nil))
+        XCTAssertNotEqual(manual, link)
+        XCTAssertEqual(try JSONDecoder().decode(BearyPersonAvatar.self, from: JSONEncoder().encode(manual)), manual)
+        func allows(_ avatar: BearyPersonAvatar, _ person: BearyPerson, owner: Int = 7,
+                    lost: Bool = false, blocked: Bool = false) -> Bool {
+            let rows = BearyPeopleExposurePolicy.visibleEntries([row], blockedIds: blocked ? [ref.entryId] : [])
+            return avatar.authorized(for: person, owner: owner, index: BearyMentionIndex(entries: rows, owner: owner),
+                                     mentions: rows, owned: lost ? [] : [ref], groups: [])
+        }
+        for person in [derived, saved] {
+            XCTAssertTrue(allows(link, person))
+            XCTAssertTrue(allows(pick, person))
+            XCTAssertFalse(allows(link, person, lost: true))
+            XCTAssertFalse(allows(link, person, blocked: true))
+            XCTAssertFalse(allows(link, person, owner: 8))
+        }
+        for body in ["小楠楠", "@小楠楠", "小楠"] {
+            row.content = body
+            XCTAssertFalse(allows(link, saved))
+            XCTAssertFalse(allows(pick, saved))
+            XCTAssertTrue(allows(manual, saved))
+            XCTAssertFalse(allows(manual, derived))
+        }
+        var sameName = saved
+        sameName.id = directory.idPrefix + "other"
+        sameName.retainedMentionID = nil
+        XCTAssertFalse(allows(manual, sameName))
+        row.content = "@小楠"
+        XCTAssertFalse(allows(link, sameName))
+        row.faceLocked = 1
+        for avatar in [link, pick, manual] { XCTAssertFalse(allows(avatar, saved)) }
+        row.faceLocked = 0
+        row.id = "same-name-other-entry"
+        for avatar in [link, pick, manual] { XCTAssertFalse(allows(avatar, saved)) }
+    }
+
+    func testFaceCorrectionInvalidatesEvenIfStillMentioned() {
+        let source = BearyPersonAvatar.linked(ref, groupID: "g")
+        let person = BearyPerson(id: "local.7.p", name: "禾", reminderOn: false, createdAt: 1)
+        var group = BearyFaceGroup(id: "g", personId: person.id, photos: [ref], featureData: nil, ignored: false)
+        var row = BearySyncTestHelpers.makeEntry(id: ref.entryId, createdAtMs: 1)
+        row.images = [ref.imageKey]
+        func visible() -> Bool {
+            source.authorized(for: person, owner: 7, index: BearyMentionIndex(entries: [], owner: 7),
+                              mentions: [row], owned: [ref], groups: [group])
+        }
+        XCTAssertTrue(visible())
+        group.ignored = true
+        XCTAssertFalse(visible())
+        group.ignored = false
+        group.personId = "other"
+        XCTAssertFalse(visible())
+        group.personId = person.id
+        group.photos = []
+        XCTAssertFalse(visible())
+    }
+
+    func testProviderRetirementIsOneShot() {
+        var requests = BearyAvatarRequest()
+        let cancelled = requests.begin()
+        requests.cancel()
+        XCTAssertFalse(requests.consume(cancelled))
+        let old = requests.begin()
+        let next = requests.begin()
+        XCTAssertFalse(requests.consume(old))
+        XCTAssertTrue(requests.consume(next))
+        XCTAssertFalse(requests.consume(next))
+    }
+
+    func testOriginalTicketReadbackAndLogicalHideLeaveMediaIntact() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let files = BearyPersonAvatarFiles(directory: root)
+        defer { try? files.clear() }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let original = BearyPersonAvatar.picked(Data([1]), anchor: "entry")
+        let replacement = BearyPersonAvatar.linked(ref, groupID: nil)
+        let key = BearyMentionIndex.key("禾", owner: 7)
+        let evidence = BearyPerson(id: key, name: "禾", reminderOn: false, createdAt: 1)
+        let empty = BearyPeopleDirectory(owner: 7)
+        var retained = empty
+        let person = try XCTUnwrap(retained.add("禾", now: 2, retaining: evidence))
+        XCTAssertEqual(person.portraitID, key)
+        XCTAssertNotEqual(person.id, key)
+        var other = BearyPeopleDirectory(owner: 8)
+        XCTAssertNil(other.add("禾", now: 3, retaining: evidence))
+        XCTAssertTrue(try files.commit(original, replacing: nil, owner: 7, id: key) { true })
+        XCTAssertNil(try files.read(owner: 8, id: key))
+        XCTAssertFalse(try files.commit(nil, replacing: replacement, owner: 7, id: key) { true })
+        for generation in [2, 3] {
+            XCTAssertFalse(try files.commit(replacement, replacing: original, owner: 7, id: key) { generation == 1 })
+        }
+        func save(_ next: BearyPeopleDirectory, _ previous: BearyPeopleDirectory, allowed: Bool) -> Bool {
+            next.install(replacing: previous, defaults: defaults, admitted: { allowed }) { defaults.set($0, forKey: $1) }
+        }
+        XCTAssertTrue(save(retained, empty, allowed: true))
+        var hidden = retained
+        XCTAssertTrue(hidden.hide(person))
+        XCTAssertFalse(save(hidden, retained, allowed: false))
+        XCTAssertEqual(try files.read(owner: 7, id: key), original)
+        XCTAssertTrue(save(hidden, retained, allowed: true))
+        XCTAssertFalse(save(retained, hidden, allowed: false))
+        XCTAssertEqual(BearyPeopleDirectory.read(7, defaults: defaults)?.visible, [])
+        XCTAssertEqual(try files.read(owner: 7, id: key), original)
+        XCTAssertTrue(save(retained, hidden, allowed: true))
+        XCTAssertEqual(BearyPeopleDirectory.read(7, defaults: defaults)?.visible, [person])
+        XCTAssertTrue(try files.commit(replacement, replacing: original, owner: 7, id: key) { true })
+        XCTAssertTrue(try files.commit(original, replacing: replacement, owner: 7, id: key) { true })
+        let path = files.location(owner: 7, id: key)
+        let invalid = Data([0, 1])
+        try invalid.write(to: path)
+        XCTAssertThrowsError(try files.commit(nil, replacing: nil, owner: 7, id: key) { true })
+        XCTAssertEqual(try Data(contentsOf: path), invalid)
+        try files.clear()
+        XCTAssertFalse(try files.commit(original, replacing: nil, owner: 7, id: key) { false })
+        XCTAssertNil(try files.read(owner: 7, id: key))
+    }
+
+    func testSyntheticMediaProtectedReplacementUndoRemovalAndClear() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let files = BearyPersonAvatarFiles(directory: root.appendingPathComponent("avatars", isDirectory: true))
+        let input = root.appendingPathComponent("synthetic.png")
+        let canvas = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 180))
+        let png = canvas.pngData { context in
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 180))
+        }
+        try png.write(to: input)
+        let bytes = try XCTUnwrap(BearyPickedPortrait.jpeg(input))
+        let bitmap = try XCTUnwrap(UIImage(data: bytes)?.cgImage)
+        XCTAssertLessThanOrEqual(max(bitmap.width, bitmap.height), 256)
+        try Data([1, 2, 3]).write(to: input)
+        XCTAssertNil(BearyPickedPortrait.jpeg(input))
+        let initial = BearyPersonAvatar.picked(bytes, anchor: nil)
+        let link = BearyPersonAvatar.linked(ref, groupID: "g")
+        try files.replace(initial, owner: -1, id: "p")
+        let path = files.location(owner: -1, id: "p")
+        let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
+        XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .complete)
+        XCTAssertEqual(try files.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertNil(try files.read(owner: 42, id: "p"))
+        XCTAssertNil(try files.read(owner: -1, id: "q"))
+        let undo = try files.read(owner: -1, id: "p")
+        XCTAssertEqual(undo, initial)
+        try files.replace(link, owner: -1, id: "p")
+        XCTAssertEqual(try files.read(owner: -1, id: "p"), link)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: files.directory.path).count, 1)
+        try files.replace(undo, owner: -1, id: "p")
+        XCTAssertThrowsError(try files.replace(.picked(Data(), anchor: nil), owner: -1, id: "p"))
+        XCTAssertEqual(try files.read(owner: -1, id: "p"), initial)
+        try files.replace(nil, owner: -1, id: "p")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: path.path))
+        try files.replace(link, owner: 42, id: "p")
+        try files.replace(initial, owner: -1, id: "q")
+        try files.clear()
+        try files.clear()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
+    }
+}

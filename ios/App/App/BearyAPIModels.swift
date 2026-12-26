@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import ImageIO
 import UIKit
 
 // O-2 拆分：日记／标签／搜索／账户等数据模型（自 BearyAPI.swift 纯搬移，零行为变化）
@@ -507,6 +508,9 @@ struct BearyPerson: Codable, Equatable {
     var birthdayYear: Int?
     var reminderOn: Bool
     var createdAt: Int
+    // Explicit retention keeps the original revocable portrait, without copying bytes.
+    var retainedMentionID: String? = nil
+    var portraitID: String { retainedMentionID ?? id }
     var isDerived: Bool { id.hasPrefix("mention.") }
 }
 
@@ -531,7 +535,11 @@ struct BearyPeopleDirectory: Equatable {
     private var valid: Bool {
         let ids = Set(people.map(\.id))
         return ids.count == people.count && hidden.isSubset(of: ids)
-            && people.allSatisfy { $0.id.hasPrefix(idPrefix) && !$0.name.isEmpty }
+            && Set(people.map(\.portraitID)).count == people.count
+            && people.allSatisfy {
+                $0.id.hasPrefix(idPrefix) && !$0.name.isEmpty &&
+                    ($0.retainedMentionID == nil || $0.retainedMentionID == BearyMentionIndex.key($0.name, owner: owner))
+            }
     }
 
     static func read(_ owner: Int, defaults: UserDefaults = .standard,
@@ -562,11 +570,16 @@ struct BearyPeopleDirectory: Equatable {
         return Self.read(owner, defaults: defaults) == self
     }
 
-    mutating func add(_ name: String, now: Int) -> BearyPerson? {
+    mutating func add(_ name: String, now: Int, retaining evidence: BearyPerson? = nil) -> BearyPerson? {
         guard !name.isEmpty else { return nil }
         let matches = visible.filter { $0.name == name }
         if !matches.isEmpty { return matches.count == 1 ? matches.first : nil }
-        let person = BearyPerson(id: idPrefix + UUID().uuidString, name: name, reminderOn: true, createdAt: now)
+        var person = BearyPerson(id: idPrefix + UUID().uuidString, name: name, reminderOn: true, createdAt: now)
+        if let evidence {
+            guard evidence.name == name, evidence.id == BearyMentionIndex.key(name, owner: owner),
+                  !dismissed.contains(evidence.id) else { return nil }
+            person.retainedMentionID = evidence.id
+        }
         people.append(person)
         return person
     }
@@ -583,6 +596,151 @@ struct BearyPeopleDirectory: Equatable {
             hidden.insert(person.id)
         }
         dismissed.insert(key)
+        return true
+    }
+}
+
+enum BearyPickedPortrait {
+    static func jpeg(_ url: URL) -> Data? {
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard url.isFileURL, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, size <= 32 * 1024 * 1024,
+              let source = CGImageSourceCreateWithURL(url as CFURL, options),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Int, let h = info[kCGImagePropertyPixelHeight] as? Int,
+              w > 0, h > 0, w <= 80_000_000 / h else { return nil }
+        let resize: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                      kCGImageSourceCreateThumbnailWithTransform: true,
+                      kCGImageSourceThumbnailMaxPixelSize: 256]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, resize as CFDictionary),
+              let jpeg = UIImage(cgImage: thumbnail).jpegData(compressionQuality: 0.84),
+              jpeg.count <= BearyPersonAvatar.byteLimit else { return nil }
+        return jpeg
+    }
+}
+
+/// No face inference. A linked photo is a revocable reference, never a copy.
+enum BearyPersonAvatar: Codable, Equatable {
+    case linked(BearyFacePhotoRef, groupID: String?)
+    case picked(Data, anchor: String?)
+
+    // Only a new, explicit selection on a manual profile may use its
+    // ordinary mentions. Never infer that intent from an old untagged link.
+    case manualLink(BearyFacePhotoRef, personID: String)
+
+    static func selection(_ ref: BearyFacePhotoRef, for person: BearyPerson, groupID: String?) -> Self {
+        if person.isDerived { return .linked(ref, groupID: nil) }
+        if let groupID { return .linked(ref, groupID: groupID) }
+        return .manualLink(ref, personID: person.id)
+    }
+
+    func authorized(for person: BearyPerson, owner: Int, index: BearyMentionIndex,
+                    mentions: [Entry], owned: Set<BearyFacePhotoRef>, groups: [BearyFaceGroup]) -> Bool {
+        let personID = person.id
+        let manual = personID.hasPrefix(BearyPeopleDirectory(owner: owner).idPrefix)
+        let evidence = index.byName[person.name]
+        let original = evidence?.id == person.portraitID
+            && person.portraitID == BearyMentionIndex.key(person.name, owner: owner)
+            && (manual || person.isDerived)
+        func contains(_ ref: BearyFacePhotoRef, in entries: [Entry]) -> Bool {
+            guard owned.contains(ref) else { return false }
+            return entries.contains {
+                $0.id == ref.entryId && $0.authorId == owner && $0.isMine != false
+                    && $0.isContentExposable && $0.images?.contains(ref.imageKey) == true
+            }
+        }
+        switch self {
+        case let .picked(bytes, anchor):
+            guard !bytes.isEmpty, bytes.count <= Self.byteLimit else { return false }
+            guard let anchor else { return manual }
+            return original && evidence?.entries.contains { $0.id == anchor && $0.isContentExposable } == true
+        case let .manualLink(ref, selectedID):
+            return manual && selectedID == personID && contains(ref, in: mentions)
+        case let .linked(ref, groupID):
+            if let groupID {
+                return manual && owned.contains(ref) && groups.contains {
+                    $0.id == groupID && $0.personId == personID && !$0.ignored && $0.photos.contains(ref)
+                }
+            }
+            return original && contains(ref, in: evidence?.entries ?? [])
+        }
+    }
+
+    static let byteLimit = 192 * 1024
+}
+
+/// One bounded atomic record per owner and person. No original picked file,
+/// metadata, library identifier, URL or derived profile name is retained.
+struct BearyPersonAvatarFiles {
+    let directory: URL
+
+    func location(owner: Int, id: String) -> URL {
+        let digest = SHA256.hash(data: Data("\(owner):\(id)".utf8))
+        return directory.appendingPathComponent(digest.map { String(format: "%02x", $0) }.joined())
+    }
+
+    func read(owner: Int, id: String) throws -> BearyPersonAvatar? {
+        let url = location(owner: owner, id: id)
+        do {
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                  size <= 2 * BearyPersonAvatar.byteLimit else { throw CocoaError(.fileReadCorruptFile) }
+            return try JSONDecoder().decode(BearyPersonAvatar.self, from: Data(contentsOf: url))
+        } catch let error as NSError where Self.missing(error) {
+            return nil
+        }
+    }
+
+    /// Compare the exact previous record, including absence. A failed read is
+    /// never interpreted as an empty slot. UI edits are serialized on main.
+    func commit(_ value: BearyPersonAvatar?, replacing previous: BearyPersonAvatar?,
+                owner: Int, id: String, admitted: () -> Bool) throws -> Bool {
+        guard try read(owner: owner, id: id) == previous, admitted() else { return false }
+        try replace(value, owner: owner, id: id)
+        return try read(owner: owner, id: id) == value
+    }
+
+    func replace(_ avatar: BearyPersonAvatar?, owner: Int, id: String) throws {
+        let url = location(owner: owner, id: id)
+        guard let avatar else { try remove(url); return }
+        if case let .picked(bytes, _) = avatar, bytes.isEmpty || bytes.count > BearyPersonAvatar.byteLimit {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let data = try JSONEncoder().encode(avatar)
+        guard data.count <= 2 * BearyPersonAvatar.byteLimit else { throw CocoaError(.fileWriteOutOfSpace) }
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        try data.write(to: url, options: [.atomic, .completeFileProtection])
+    }
+
+    func clear() throws { try remove(directory) }
+
+    private static func missing(_ error: NSError) -> Bool {
+        error.domain == NSCocoaErrorDomain && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code)
+    }
+
+    private func remove(_ url: URL) throws {
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as NSError where Self.missing(error) { return }
+    }
+}
+
+/// A callback may consume exactly its own request, once. Cancelling or
+/// replacing it retires the old provider even for the same profile.
+struct BearyAvatarRequest {
+    private(set) var pending: UUID?
+    mutating func begin() -> UUID {
+        let token = UUID()
+        pending = token
+        return token
+    }
+    mutating func cancel() { pending = nil }
+    mutating func consume(_ token: UUID) -> Bool {
+        guard pending == token else { return false }
+        cancel()
         return true
     }
 }

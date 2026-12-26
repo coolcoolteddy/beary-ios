@@ -43,6 +43,9 @@ What is NOT checked (documented limits, not oversights):
   - CAAnimation keys passed as the forKey: argument of
     CALayer.add(_:forKey:) / removeAnimation(forKey:) -- they are not
     image set names, even when shaped like beary-*.
+  - beary-* literals passed directly to appendingPathComponent with
+    isDirectory: true: these are filesystem directory components, not
+    catalog names. Every separate occurrence is still checked.
   - Server-driven keys with no code-side list (e.g. a future authorBadge
     key not yet in the `known` map) cannot be statically enumerated.
   - Unreferenced sets in the catalog are fine; the check is referenced
@@ -153,7 +156,7 @@ def main():
                 continue  # interpolated / escaped: covered by family expansion
             if not LITERAL_RE.match(literal):
                 continue
-            # Seven narrow exclusions, all verified against real code:
+            # Eight narrow exclusions, all verified against real code:
             # - concatenation fragment: "icon_wx_" + weatherKey is a prefix,
             #   not a set name (a complete name is never followed by +).
             # - enum raw value: case emoteChirp = "emote_chirp" is a sound
@@ -180,6 +183,10 @@ def main():
             #   wire/crypto domain string, never an image set name
             #   (BearyLANPairing SPAKE2 role identities, confirmation
             #   AAD and HKDF salt, #4073).
+            # - explicit filesystem directory component: appendingPathComponent
+            #   ("beary-…", isDirectory: true), e.g. the People portrait
+            #   directory. No name whitelist; a separate image reference to
+            #   the same literal must still be checked.
             if re.match(r"\s*\+", code[m.end() : m.end() + 8]):
                 continue
             if re.search(r"case\s+[A-Za-z0-9_]+\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
@@ -195,6 +202,10 @@ def main():
             if re.search(r"\b\w*Identity\s*=\s*$", code[max(0, m.start() - 40) : m.start()]):
                 continue
             if re.search(r"\bData\(\s*$", code[max(0, m.start() - 20) : m.start()]) and re.match(r"\.utf8\)", code[m.end() : m.end() + 8]):
+                continue
+            if (literal.startswith("beary-")
+                    and re.search(r"\.\s*appendingPathComponent\(\s*$", code[max(0, m.start() - 96):m.start()])
+                    and re.match(r"\s*,\s*isDirectory:\s*true\s*\)", code[m.end():m.end() + 96])):
                 continue
             literal_count += 1
             required.setdefault(literal, f"literal in {path.name}")
