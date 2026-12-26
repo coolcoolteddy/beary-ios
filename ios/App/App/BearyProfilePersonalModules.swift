@@ -307,8 +307,7 @@ enum BearyProfilePersonalLogic {
 
     /// 同月同日、往年（年份 < 今天年份）按年份倒序全量分组：每年条目
     /// createdAt 降序。thisDayInHistory 只取其中最近一年；卡片展开态用
-    /// 全量分组解释各年份（有记录的年份进当年篇，无记录的年份由调用方
-    /// 按 availableYears 对照标「这一年没有」/「尚未检查完」）。
+    /// 全量分组解释各年份（只含有记录的年份；无记录年份调用方不渲染）。
     /// calendar 只定「今天」（调用方传设备时区日历）；各篇月日按各篇自己
     /// 的时区算，无时区记录的旧篇按 calendar 时区兜底（v28 §二）。
     static func thisDayHistoryByYear(entries: [Entry], today: Date, calendar: Calendar) -> [ThisDayHistory] {
