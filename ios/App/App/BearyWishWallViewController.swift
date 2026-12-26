@@ -22,6 +22,8 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     private var isFormOpen = false
     private var expandedWishIds = Set<Int>()
     private var voteBusyWishIds = Set<Int>()
+    /// 拉黑服务端记账在途的愿望 id，防进墙重试与手动拉黑同条并发。
+    private var blockSyncInFlightWishIds = Set<Int>()
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let headerView = UIView()
@@ -53,6 +55,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             self?.adjustForKeyboard(keyboardTop)
         }
         loadWishes()
+        retryPendingBlockSyncs()
     }
 
     override func viewDidLayoutSubviews() {
@@ -542,15 +545,50 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             removeWishes { $0.id == wish.id }
             BearyToast.show(in: view, message: NSLocalizedString("wishwall.toast_hidden", comment: ""))
         }
-        BearyWishWallAPI.blockAuthor(wishId: wish.id) { [weak self] result in
+        syncBlockToServer(wishId: wish.id, showFailureToast: true)
+    }
+
+    /// B1：拉黑服务端记账。发请求前先落待重试标记、成功才清，
+    /// 失败保留本地过滤并提示未同步（手动拉黑才提示；进墙重试
+    /// 失败不重复打扰，标记留着下次再试）。
+    private func syncBlockToServer(wishId: Int, showFailureToast: Bool) {
+        BearyWishWallModeration.markPendingBlock(wishId: wishId)
+        guard !blockSyncInFlightWishIds.contains(wishId) else { return }
+        blockSyncInFlightWishIds.insert(wishId)
+        BearyWishWallAPI.blockAuthor(wishId: wishId) { [weak self] result in
             DispatchQueue.main.async {
+                // 标记与作者键先落盘，不依赖页面还在不在：页面已关时
+                // 成功清标记、失败留标记，都不靠下次进墙才发现。
+                switch result {
+                case .success(let key):
+                    BearyWishWallModeration.clearPendingBlock(wishId: wishId)
+                    if let key = key {
+                        BearyWishWallModeration.blockAuthor(key: key)
+                    }
+                case .failure:
+                    BearyWishWallModeration.markPendingBlock(wishId: wishId)
+                }
                 guard let self = self else { return }
-                // 服务端回了作者键且本地还没有：补存并再过滤一遍（匿名作者全量拉黑）。
-                if case .success(let key) = result, let key, wish.blockKey == nil {
-                    BearyWishWallModeration.blockAuthor(key: key)
-                    self.removeWishes { $0.blockKey == key }
+                self.blockSyncInFlightWishIds.remove(wishId)
+                switch result {
+                case .success(let key):
+                    // 服务端回了作者键：本地再过滤一遍（匿名作者全量拉黑）。
+                    if let key = key, self.wishes.contains(where: { $0.blockKey == key }) {
+                        self.removeWishes { $0.blockKey == key }
+                    }
+                case .failure:
+                    if showFailureToast {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("wishwall.toast_block_not_synced", comment: ""))
+                    }
                 }
             }
+        }
+    }
+
+    /// 进墙重试上次没同步成功的拉黑记账（B1）。
+    private func retryPendingBlockSyncs() {
+        for wishId in BearyWishWallModeration.pendingBlockWishIds {
+            syncBlockToServer(wishId: wishId, showFailureToast: false)
         }
     }
 

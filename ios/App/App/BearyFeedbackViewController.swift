@@ -176,9 +176,15 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
 
     private struct FeedbackSnapshot {
         let body: String
+        /// 正文末尾的非敏感上下文行（版本+构建／系统／机型类别），
+        /// 与用户正文分开冻结：无邮箱分享的「正文未被改」校验仍只
+        /// 比 body，出口拼装统一走 outgoingBody。
+        let contextLine: String
         let subjectPrefix: String
         let attachments: [Attachment]
         let attachmentGeneration: Int
+
+        var outgoingBody: String { body + "\n\n" + contextLine }
     }
 
     private func currentFeedbackOwner() -> ExportAuthority.Owner {
@@ -1098,7 +1104,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     }
 
     /// Freeze the visible form on the tap; ordinary feedback never adds
-    /// diagnostics, even if a package becomes ready during preparation.
+    /// the diagnostics package, even if one becomes ready during
+    /// preparation — only the one non-sensitive context line (version,
+    /// system, device category) rides at the end of the body.
     private func proceedWithSubmit() {
         guard deliveryPresenterAvailable, !attachmentReading else { return }
         let body = textView.text.trimmed
@@ -1112,7 +1120,9 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
             refreshSubmitHint()
             return
         }
-        let snapshot = FeedbackSnapshot(body: body, subjectPrefix: typePrefix(),
+        let snapshot = FeedbackSnapshot(body: body,
+            contextLine: BearyFeedbackPackage.contextLine(),
+            subjectPrefix: typePrefix(),
             attachments: attachments, attachmentGeneration: attachmentGeneration)
         let ticket = delivery.begin(outlet: outlet, owner: currentFeedbackOwner())
         if outlet == .feedbackMail {
@@ -1276,7 +1286,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
     /// than sharing a silently incomplete subset.
     private func presentNoMailShare(snapshot: FeedbackSnapshot, ticket: ExportAuthority.Ticket) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var items: [Any] = [snapshot.body]
+            var items: [Any] = [snapshot.outgoingBody]
             var tempDir: URL?
             var complete = true
             if !snapshot.attachments.isEmpty {
@@ -1333,7 +1343,7 @@ final class BearyFeedbackViewController: UIViewController, UITextViewDelegate, P
         composer.mailComposeDelegate = self
         composer.setToRecipients([Self.recipient])
         composer.setSubject(String(format: NSLocalizedString("feedback.mail_subject_format", comment: ""), snapshot.subjectPrefix))
-        composer.setMessageBody(snapshot.body, isHTML: false)
+        composer.setMessageBody(snapshot.outgoingBody, isHTML: false)
         for attachment in snapshot.attachments {
             composer.addAttachmentData(attachment.data, mimeType: attachment.mimeType, fileName: attachment.fileName)
         }

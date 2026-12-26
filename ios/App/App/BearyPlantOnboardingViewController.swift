@@ -1268,12 +1268,20 @@ extension BearyPlantOnboardingViewController {
         let host = self.host
         let entryId = savedEntryId
         dismiss(animated: BearyMotion.animated(true)) {
-            guard let chrome = host as? BearyChromeViewController else { return }
+            let chrome = host as? BearyChromeViewController
             if let entryId = entryId {
-                chrome.timelineVC?.refreshAfterPublish(entryId: entryId)
+                chrome?.timelineVC?.refreshAfterPublish(entryId: entryId)
             } else {
-                chrome.timelineVC?.loadTimelineCachedOrRefresh()
+                chrome?.timelineVC?.loadTimelineCachedOrRefresh()
             }
+            // 09-N3：引导里写完首篇与编辑器发布同口径——先 refreshAll
+            // 让已授权的当晚 21:00 提醒排上，再走首篇 priming 说明卡
+            // （授权成功后 requestAuthorizationIfNeeded 内还会再 refresh）。
+            // 没写首篇（entryId 为 nil）不问，避免无首篇先要权限。
+            let presenter: UIViewController? = (chrome as UIViewController?) ?? host
+            guard entryId != nil, let presenter = presenter else { return }
+            BearyLocalNotifications.shared.refreshAll(force: true)
+            BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: presenter)
         }
     }
 

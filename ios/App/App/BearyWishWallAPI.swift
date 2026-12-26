@@ -357,13 +357,15 @@ enum BearyWishWallAPI {
     }
 }
 
-/// 许愿墙本地治理存储（举报隐藏＋拉黑过滤，2026-12-20 UGC 治理）。
+/// 许愿墙本地治理存储（举报隐藏＋拉黑过滤＋拉黑待同步标记，
+/// 2026-12-20 UGC 治理；待同步标记 2026-12-26 B1）。
 /// 许愿墙是匿名设备口径（不绑账号），本地存储同为设备口径：换账号不串，
 /// 重装／换设备不带走——服务端记账只认同一 device_id，确认文案按此口径写。
-/// 两份名单各封顶 500 条先进先出，防只增不减。
+/// 三份名单各封顶 500 条先进先出，防只增不减。
 enum BearyWishWallModeration {
     private static let hiddenIdsKey = "wishwall.hiddenWishIds"
     private static let blockedKeysKey = "wishwall.blockedAuthorKeys"
+    private static let pendingBlockIdsKey = "wishwall.pendingBlockWishIds"
     private static let cap = 500
 
     /// 本机匿名作者键（与服务端同式：设备 id 的 SHA-256 前 16 位十六进制加 "d" 前缀）。
@@ -390,6 +392,27 @@ enum BearyWishWallModeration {
         guard !keys.contains(key) else { return }
         keys.append(key)
         UserDefaults.standard.set(Array(keys.suffix(cap)), forKey: blockedKeysKey)
+    }
+
+    /// 服务端还没记账的拉黑愿望 id（B1）：发请求前先落标记、成功
+    /// 才清，App 中途被杀也留得下；下次进许愿墙逐条重试。本地过滤
+    /// 不等服务端，标记只管记账不影响已拉黑的可见性。
+    static var pendingBlockWishIds: [Int] {
+        (UserDefaults.standard.array(forKey: pendingBlockIdsKey) as? [Int]) ?? []
+    }
+
+    static func markPendingBlock(wishId: Int) {
+        var ids = pendingBlockWishIds
+        guard !ids.contains(wishId) else { return }
+        ids.append(wishId)
+        UserDefaults.standard.set(Array(ids.suffix(cap)), forKey: pendingBlockIdsKey)
+    }
+
+    static func clearPendingBlock(wishId: Int) {
+        var ids = pendingBlockWishIds
+        guard ids.contains(wishId) else { return }
+        ids.removeAll { $0 == wishId }
+        UserDefaults.standard.set(ids, forKey: pendingBlockIdsKey)
     }
 
     private static var hiddenWishIds: [Int] {
