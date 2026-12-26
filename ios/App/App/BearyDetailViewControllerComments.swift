@@ -337,6 +337,9 @@ extension BearyDetailViewController {
         commentInputTextView.layer.cornerRadius = 0
         commentInputTextView.clipsToBounds = true
         commentCapsuleBackgroundView.translatesAutoresizingMaskIntoConstraints = false
+        // 本处是真正承载控件的玻璃，不是不可交互的纯背景。只有宿主启用命中，
+        // 其它通过 BearyGlass 创建的顶栏等独立背景仍保留不拦触摸的旧约定。
+        commentCapsuleBackgroundView.isUserInteractionEnabled = true
         // 玻璃形状走 cornerConfiguration（layer 圆角只作低版本回退）；
         // maximumRadius 封顶半高：带图/多行长高后圆角仍是 22，不随高涨成大药丸。
         commentCapsuleBackgroundView.layer.cornerRadius = Self.commentInputSingleLineHeight / 2
@@ -366,14 +369,12 @@ extension BearyDetailViewController {
         commentSendButton.tintColor = BearyColors.ink
         commentSendButton.accessibilityLabel = NSLocalizedString("detail.comments.send", comment: "")
         commentSendButton.addTarget(self, action: #selector(commentSendTapped), for: .touchUpInside)
-        commentSendButton.bearyAddPressFeedback()
-        // 发图钮：编辑器图片钮同款 icon_image 24pt＋Hit44＋按压反馈，钉输入框左侧。
+        // 发图钮：编辑器图片钮同款 icon_image 24pt＋Hit44，钉输入框左侧。
         commentImageButton.translatesAutoresizingMaskIntoConstraints = false
         commentImageButton.setImage(BearyFeedIconCache.image(named: "icon_image", pointSize: 24), for: .normal)
         commentImageButton.tintColor = BearyColors.ink
         commentImageButton.accessibilityLabel = NSLocalizedString("detail.comments.add_image", comment: "")
         commentImageButton.addTarget(self, action: #selector(commentImageTapped), for: .touchUpInside)
-        commentImageButton.bearyAddPressFeedback()
         // 待发配图预览区：胶囊内左上 56 缩略图＋压图角的移除小圆；无图时
         // 高 0 不占位（见 updateCommentImagePreview）。
         commentImagePreviewContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -392,19 +393,20 @@ extension BearyDetailViewController {
         commentImageRemoveButton.accessibilityLabel = NSLocalizedString("detail.comments.remove_image", comment: "")
         commentImageRemoveButton.isHidden = true
         commentImageRemoveButton.addTarget(self, action: #selector(commentImageRemoveTapped), for: .touchUpInside)
-        commentImageRemoveButton.bearyAddPressFeedback()
         commentImagePreviewContainer.addSubview(commentImagePreviewImageView)
         // 移除钮挂回复条层（不挂预览区）：压图角时 Hit44 热区上半截伸出
         // 预览区顶边，挂区内会被父视图 hitTest 截掉。
         commentImagePreviewHeightConstraint = commentImagePreviewContainer.heightAnchor.constraint(equalToConstant: 0)
         commentReplyBar.addSubview(commentCapsuleBackgroundView)
-        commentReplyBar.addSubview(commentImagePreviewContainer)
-        commentReplyBar.addSubview(commentImageButton)
-        commentReplyBar.addSubview(commentInputTextView)
-        commentReplyBar.addSubview(commentSendButton)
+        // Apple UIKit 的 UIGlassEffect 交互附着在真正的 contentView 上。
+        // UITextView 仍直接接收系统文本触摸，不能用覆层拦截或模拟选字手势。
+        let capsuleContentView = commentCapsuleBackgroundView.contentView
+        capsuleContentView.addSubview(commentImagePreviewContainer)
+        capsuleContentView.addSubview(commentInputTextView)
+        capsuleContentView.addSubview(commentSendButton)
+        capsuleContentView.addSubview(commentImageButton)
+        // 移除钮保留在外层，避免胶囊上缘截掉既有 44pt 热区。
         commentReplyBar.addSubview(commentImageRemoveButton)
-        // 发图钮叠在输入框上层：输入框后加，框会盖住收进胶囊里的图标。
-        commentReplyBar.bringSubviewToFront(commentImageButton)
         view.addSubview(commentReplyBar)
         commentReplyBarBottomConstraint = commentReplyBar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor)
         // 胶囊左右留边加大（2026-12-15）：条边距 16→20，胶囊总
@@ -457,13 +459,29 @@ extension BearyDetailViewController {
             commentReplyBarNarrowLeading,
             commentReplyBarNarrowTrailing,
         ].compactMap { $0 })
-        // 按压放大已删（2026-12-20 Li 选 A 版原生口径）：玻璃是独立
-        // 背景层、触摸落在输入框／钮上，interactive 形变到不了背板，
-        // 不再自写触摸跟踪放大冒充官方形变。
+        // 按压/回弹交给官方 UIGlassEffect；不添加 transform 或触摸跟踪手势。
+        // 保留原生文本选字、长按放大镜和键盘，以及低版本的系统毛玻璃。
         BearyMotion.setHidden(true, on: commentReplyBar)
         restoreCommentDraft()
         updateCommentSendButton()
         updateCommentInputHeight()
+    }
+
+    /// 辅助功能设置变化只更新现有宿主材质：不重建层级、不丢正在
+    /// 输入的文字/选区/首响应者；透明度降级用同一工厂既有配方。
+    @objc func commentGlassAccessibilityChanged() {
+        let appearance = BearyGlass.effectView(
+            interactive: !UIAccessibility.isReduceMotionEnabled,
+            capsule: true,
+            fallbackFill: .secondarySystemFill)
+        // 清除旧回退填色，再复用工厂的系统材质/实色口径。
+        commentCapsuleBackgroundView.effect = appearance.effect
+        commentCapsuleBackgroundView.backgroundColor = appearance.backgroundColor
+        commentCapsuleBackgroundView.contentView.backgroundColor = appearance.contentView.backgroundColor
+        commentCapsuleBackgroundView.clipsToBounds = appearance.clipsToBounds
+        if #available(iOS 26.0, *) {
+            commentCapsuleBackgroundView.cornerConfiguration = .capsule(maximumRadius: Double(Self.commentInputSingleLineHeight / 2))
+        }
     }
 
     // MARK: - 评论草稿（opt-A19：离开详情再回来，输入条文字还在）
