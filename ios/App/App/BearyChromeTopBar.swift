@@ -874,12 +874,9 @@ extension BearyChromeViewController {
                 cancelSyncSeamDelay()
                 syncSeamShownSyncing = true
             }
-            // 真实进度（Li 2026-12-21 否决腿数假进度与不确定
-            // 态）：填色只认上传记录真完成率（待发集合为分母、
-            // 服务端确认数为分子，新待发登记进来可回退，如实）；
-            // 下载总数引擎不报，不编百分比，文案显已处理项数
-            // 随批次实时跳。无待发时橙线为 0、只显计数文字。
-            let work = sync.displaySyncWorkProgress
+            // 现有上传回调只带记录名，无法区分同名新版本。
+            // 沿用无分母分支，保留现有下载计数。
+            let work = sync.displaySyncWorkProgress?.seamProgress
             seam.setSyncProgress(CGFloat(work?.uploadFraction ?? 0))
             let syncingText = (work?.processedCount ?? 0) > 0
                 ? String(format: NSLocalizedString(

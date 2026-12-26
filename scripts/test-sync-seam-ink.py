@@ -31,7 +31,13 @@ class SeamInk(unittest.TestCase):
                          'showSyncSeamOffline(seam)', 'kind: .stale'):
             self.assertIn(required, terminal)
         self.assertIn('kind: .failed', render)
-        self.assertIn('work?.uploadFraction ?? 0', render.split('case .synced:')[0])
+        syncing = render.split('case .synced:')[0]
+        self.assertIn('work?.uploadFraction ?? 0', syncing)
+        self.assertIn('sync.displaySyncWorkProgress?.seamProgress', syncing)
+        self.assertIn('work?.processedCount', syncing)
+        visible = source('SyncProgress').split('var seamProgress: Self', 1)[1].split('return visible', 1)[0]
+        self.assertIn('visible.downloadedIds = downloadedIds', visible)
+        self.assertNotIn('upload', visible)
 
     def test_mixed_delete_and_duplicate_can_vanish_even_after_readback(self):
         outbox = source('SyncOutbox')

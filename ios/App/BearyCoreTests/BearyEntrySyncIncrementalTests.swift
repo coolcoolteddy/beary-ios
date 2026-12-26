@@ -402,6 +402,23 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
 
     // MARK: - 真实进度计数（Li 2026-12-21）
 
+    func testNamesOnlyAndReissuedIDsNeverFillTheLiveSeam() {
+        var work = BearySyncWorkProgress()
+        work.registerUpload(ids: ["upload-only"])
+        work.completeUpload(ids: ["upload-only"])
+        XCTAssertNil(work.seamProgress.uploadFraction)
+        XCTAssertEqual(work.seamProgress.processedCount, 0)
+        work.noteDownloaded(ids: ["mirror"])
+        for _ in 0..<3 {
+            work.registerUpload(ids: ["a"])
+            work.completeUpload(ids: ["a"])
+            work.registerUpload(ids: ["a"])
+            XCTAssertEqual(work.uploadFraction, 1)
+            XCTAssertNil(work.seamProgress.uploadFraction)
+            XCTAssertEqual(work.seamProgress.processedCount, 1)
+        }
+    }
+
     func testSyncWorkProgressUploadFractionAndCounts() {
         var progress = BearySyncWorkProgress()
         // 无待发登记：无分母不画比例，计数为零。
