@@ -519,6 +519,7 @@ extension BearyDetailViewController {
             legacyComments = []
             commentsLoadedKey = nil
             commentProjectionProof = nil
+            commentsLoadFailed = false
             renderComments()
             BearyMotion.setHidden(true, on: commentsSectionStack)
             BearyMotion.setHidden(true, on: commentSectionDividerView)
@@ -560,17 +561,20 @@ extension BearyDetailViewController {
             comments = []
             legacyComments = []
             commentProjectionProof = nil
+            commentsLoadFailed = false
             return
         }
-        let projected = BearyProfileAssetsStore.displayableComments(entryId: entryId, accountId: accountId)
+        let projection = BearyProfileAssetsStore.detailCommentRead(entryId: entryId, accountId: accountId)
         guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
             comments = []
             legacyComments = []
             commentProjectionProof = nil
+            commentsLoadFailed = false
             return
         }
-        comments = projected
+        comments = projection.records
         commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)
+        commentsLoadFailed = !projection.isComplete
         if accountId > 0, !legacyComments.isEmpty {
             let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
             legacyComments.removeAll { mapping[String($0.id)] != nil }
