@@ -116,9 +116,14 @@ final class BearyTimelineCell: UITableViewCell {
         v.isUserInteractionEnabled = false
         return v
     }()
-    private let metaStack = UIStackView()
+    private lazy var dateRow = BearyTimelineDateRow(
+        stamp: timeLabel, weather: metaWeatherStack, weatherText: weatherLabel,
+        lock: lockIconView, bookmark: bookmarkIconView, menu: moreButton)
+    enum DatePosition: Equatable {
+        case day(String), pinned(first: Bool), panelFirst(String, String), timeOnly
+    }
+    private var datePosition: DatePosition = .timeOnly
     private let timeLabel = BearyActivateLabel()
-    private var sealedShowsDate = false
     private let weatherLabel = UILabel()
     /// E3：天气 Lottie 覆盖层的锚图标（锚点为 meta 行天气图标 metaWeatherIconView；
     /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
@@ -128,17 +133,19 @@ final class BearyTimelineCell: UITableViewCell {
     /// 底层静态 icon_wx_* 图作回退，上面盖彩色 Lottie 层）。
     private let metaWeatherIconView: UIImageView = {
         let v = BearyIconImageView.make()
-        // 组显隐由外层 metaWeatherStack 管；只有气温、无图标时图标单独藏、不占宽。
+        // UIStackView collapses a hidden icon to zero for temperature-only rows.
+        let width = v.widthAnchor.constraint(equalToConstant: 14)
+        width.priority = UILayoutPriority(999)
+        width.isActive = true
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            v.widthAnchor.constraint(equalToConstant: 14),
             v.heightAnchor.constraint(equalToConstant: 14),
         ])
         return v
     }()
     /// meta 行天气组（图标＋温度／天气名）：有天气才显，无天气整组隐藏、不占宽；
-    /// 图标与文案间距 xs，组与时间之间走 metaStack 的 sm 间距。
+    /// 图标与文案间距 xs，日期行按整组实宽排版。
     private lazy var metaWeatherStack: UIStackView = {
         let st = UIStackView(arrangedSubviews: [metaWeatherIconView, weatherLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -262,27 +269,12 @@ final class BearyTimelineCell: UITableViewCell {
         return l
     }()
 
-    /// 置顶区日期（Li 2026-12-16 报置顶篇看不到具体日期）：置顶区无
-    /// 日期组头（多篇不同日、组头放不下各自日期），日期落每张置顶卡
-    /// 标识行左端，字形同日期组头（daySectionHeaderFont＋灰）；只在
-    /// 置顶区显示（configure 的 showsPinnedDate），日期组内已有组头
-    /// 不重复。spacer 独吞 slack，图钉＋「置顶」恒贴右端——旧行无
-    /// spacer 时栈 fill 把图标框撑宽、图钉漂到行中。
-    private let pinDateLabel: UILabel = {
-        let l = UILabel()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = BearyDynamicType.daySectionHeaderFont()
-        l.adjustsFontForContentSizeCategory = true
-        l.textColor = BearyColors.gray
-        l.isHidden = true
-        return l
-    }()
-
+    /// 置顶日期并入时间行，置顶标识和原来的动效仍在原行右端。
     private lazy var pinRow: UIStackView = {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let st = UIStackView(arrangedSubviews: [pinDateLabel, spacer, pinIconView, pinLabel])
+        let st = UIStackView(arrangedSubviews: [spacer, pinIconView, pinLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.xs
@@ -291,8 +283,7 @@ final class BearyTimelineCell: UITableViewCell {
         return st
     }()
 
-    /// 上锁标识（2026-12-11 日记上锁）：时间行时间字右侧的小锁，包内现成
-    /// icon_lock，13pt 灰；configure 按锁态显隐，复用时随 metaStack 全清。
+    /// 已验证查看时也保留小锁；未验证时另走密封卡路径。
     private let lockIconView: UIImageView = {
         let v = BearyIconImageView.make(
             image: BearyFeedIconCache.image(named: "icon_lock", pointSize: 13),
@@ -301,7 +292,7 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
-    /// 收藏标在已有更多按钮左侧；保留固定槽位，仅图标显隐。
+    /// 收藏标只在已收藏且允许展示时占位。
     private let bookmarkIconView = BearyBookmarkMarkerView(frame: .zero)
 
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
@@ -460,25 +451,10 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.cornerRadius = 0
         cardView.layer.masksToBounds = true
 
-        // 8-3：meta 时间（正文类）走 scaledFont + adjusts。
-        timeLabel.font = BearyDynamicType.secondaryFont()
-        timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
-        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 6A pill 左 packed：时间横向抗拉伸同样提到 required，否则时间会吸 slack。
-        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        // 8-3：天气（正文类）走 scaledFont + adjusts。
-        weatherLabel.font = BearyDynamicType.secondaryFont()
-        weatherLabel.adjustsFontForContentSizeCategory = true
         weatherLabel.textColor = BearyColors.gray
-        // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间不动。
-        weatherLabel.numberOfLines = 1
-        weatherLabel.lineBreakMode = .byTruncatingTail
-        weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        // meta 行天气文案默认隐藏（configure 有天气时才显）。
         weatherLabel.isHidden = true
-        // 112 视觉扫查：同行时间/天气均已走 scaledFont（见上方 8-3），@ 行此前独漏；
+        // 同行时间和天气在日期行内缩放。
         // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
         recipientLabel.font = BearyDynamicType.smallBoldFont()
         recipientLabel.adjustsFontForContentSizeCategory = true
@@ -489,11 +465,6 @@ final class BearyTimelineCell: UITableViewCell {
         recipientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         recipientLabel.setContentHuggingPriority(.required, for: .horizontal)
         recipientLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
-
-        metaStack.translatesAutoresizingMaskIntoConstraints = false
-        metaStack.axis = .horizontal
-        metaStack.spacing = BearySpace.sm
-        metaStack.alignment = .center
 
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         contentLabel.font = BearyDynamicType.diaryBodyFont()
@@ -534,7 +505,6 @@ final class BearyTimelineCell: UITableViewCell {
         // 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
         quoteCard.onTapped = { [weak self] in self?.quoteTapped() }
         quoteCard.onExpansionChanged = { [weak self] animated in self?.notifyQuoteExpanded(animated: animated) }
-        moreButton.translatesAutoresizingMaskIntoConstraints = false
         // 2026-10-29 改版：⋯ 菜单钮接替原 meta 行末地球钮的位置，
         // 21pt 灰色图标、28×28 帧（BearyHit44Button 扩后热区仍 44）。
         if let moreImage = BearyIconImages.image(named: "icon_more", pointSize: 24) {
@@ -552,7 +522,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, videoPlayerView, voicePlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, dateRow, titleLabel, contentLabel, videoPlayerView, voicePlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -560,7 +530,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
         // 时间行→正文空白三段之一。
         cardStack.setCustomSpacing(10, after: pinRow) // 规范 §3 置顶行→下一行 10
-        cardStack.setCustomSpacing(0, after: metaStack)
+        cardStack.setCustomSpacing(0, after: dateRow)
         // 标题→正文 12（2026-12-10 Li 定：标题与正文的空须大于正文行间空；
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
         cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
@@ -645,16 +615,15 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsBleedTrailing?.isActive = carousel
     }
 
-    /// 审计-时间线：320pt 下天气/心情行隐藏为已知取舍（有意降级，非 bug），不另做双行搬运。
-    /// 2-1 降级（不折行）：metaStack 是单行横向 UIStackView，本身无换行
-    /// 能力；改双行需按实测宽在布局时搬运天气/心情行，复用 + 旋转下
-    /// 易震荡且本机无法验真机，故按简报降级为窄屏隐藏。窄屏判定用
-    /// meta 实测宽 < 260（卡片左右各 16 内边距 + 右 16：
-    /// 去轨道后 meta 更宽，阈值仍卡在两者之间；
-    /// iPad 600 居中列远高于阈值，
-    /// 永不触发）。窄屏只藏天气/心情行，时间 + pill + 写给全保；
-    /// 宽屏/旋转回宽时恢复显示。只改 isHidden（栈自动排除隐藏项），
-    /// 不改约束、不碰滚动回调；isHidden 不变时不重复写，避免布局循环。
+    // 同 cardStack 的左右 16pt，先按目标列宽确定天气是否真的需要第二行。
+    override func systemLayoutSizeFitting(_ targetSize: CGSize,
+                                          withHorizontalFittingPriority horizontal: UILayoutPriority,
+                                          verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
+        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 32) }
+        return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
+                                             verticalFittingPriority: vertical)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
@@ -789,13 +758,59 @@ final class BearyTimelineCell: UITableViewCell {
         })
     }
 
-    /// 按行在日组内的位置定卡顶间距（首篇贴日期、后续篇留间距）。
-    func setTimelineRowPosition(isFirstInDay: Bool, isLastInDay: Bool) {
-        // 2026-12-13 Li 定：日期下方纵向空隙收小——首篇卡顶 6→0、栈顶
-        // 14→1（连组头下边距 8→2 共收 25pt，日期到时间行 39→14）；
-        // 非首篇 6/8（2026-12-18 空距收紧，线到行首 20 → 14）。每路径写绝对值防复用残留。
-        cardTopConstraint?.constant = isFirstInDay ? 0 : 6
-        cardStackTopConstraint?.constant = isFirstInDay ? 1 : BearySpace.sm
+    /// 日期行（含可能折到左下的天气）滚出后再显示吸顶日期。
+    var dateRowBottom: CGFloat { dateRow.convert(dateRow.bounds, to: self).maxY }
+
+    // 插入、删除或置顶后，留在屏上的原首篇可能变成后续篇，反之亦然。
+    func updateDatePosition(_ position: DatePosition) {
+        guard position != datePosition, let entry = currentEntry else { return }
+        datePosition = position
+        renderDateRow(entry, sealed: isLockFoamActive)
+        applyLockAppearance(entry: entry)
+        contentView.invalidateIntrinsicContentSize()
+    }
+
+    private func renderDateRow(_ entry: Entry, sealed: Bool) {
+        // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
+        let continuation = datePosition == .timeOnly || datePosition == .pinned(first: false)
+        cardTopConstraint?.constant = continuation ? 6 : 0
+        cardStackTopConstraint?.constant = BearySpace.sm
+        var day: String?
+        var weekday: String?
+        var time = ""
+        if let ms = entry.createdAt {
+            let date = Date(millisecondsSince1970: ms)
+            let zone = entry.diaryTimeZone
+            time = BearyLocalizedDate.timeStringPadded(from: date, timeZone: zone)
+            switch datePosition {
+            case .day(let title):
+                day = title
+            case .pinned:
+                // 密封置顶卡原有完整年月日；普通置顶卡同年省年、跨年带年。
+                if sealed {
+                    day = BearyLocalizedDate.yearMonthDayString(from: date, timeZone: zone)
+                } else if entry.isPinned {
+                    let calendar = entry.diaryCalendar
+                    day = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+                        ? BearyLocalizedDate.monthDayString(from: date, timeZone: calendar.timeZone)
+                        : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: calendar.timeZone)
+                }
+            case .panelFirst, .timeOnly:
+                break
+            }
+            if day != nil {
+                weekday = BearyLocalizedDate.formatter(template: "EEE", zhFormat: "EEE", timeZone: zone).string(from: date)
+            }
+        }
+        if case .panelFirst(let head, let panelWeekday) = datePosition {
+            day = head
+            weekday = panelWeekday
+        }
+        dateRow.configure(date: day, weekday: weekday, time: time, locked: entry.isFaceLocked,
+                          marked: !sealed && bookmarkIconView.marked)
+        let moreName = NSLocalizedString("detail.more_actions", comment: "")
+        moreButton.accessibilityLabel = sealed || time.isEmpty ? moreName : moreName + ", " + time
+        moreButton.accessibilityUserInputLabels = [moreName]
     }
 
     private func clearPhotoStrip() {
@@ -843,7 +858,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 防选中行右移串到下一行。
         cardView.transform = .identity
         dividerView.transform = .identity
-        setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
+        datePosition = .timeOnly
         currentEntry = nil
         footerRenderedOwner = nil
         onFooterNeedsProjection = nil
@@ -877,10 +892,8 @@ final class BearyTimelineCell: UITableViewCell {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        for arranged in metaStack.arrangedSubviews {
-            metaStack.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
+        timeLabel.accessibilityLabel = nil
+        timeLabel.onActivate = nil
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
@@ -909,6 +922,7 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.isHidden = true
         weatherLabel.text = nil
         metaWeatherStack.isHidden = true
+        dateRow.configure(date: nil, weekday: nil, time: "", locked: false, marked: false)
     }
 
     /// 批 E 补漏：时间线位置行刷新，卡片 refreshLocationRow 同款口径
@@ -1037,21 +1051,21 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry, showsPinnedDate: Bool = false,
+    func configure(entry: Entry, datePosition: DatePosition = .timeOnly,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
+        self.datePosition = datePosition
         footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图不渲染。原地重配也要撤掉上一轮的照片。
         if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot, showsPinnedDate: showsPinnedDate)
+            configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
             return
         }
-        sealedShowsDate = showsPinnedDate
         currentEntry = entry
         lockBlurView.bind(entry.cardCallbackBinding, host: cardView, fading: [titleLabel, contentLabel, thumbsScrollView])
-        cardStackReference?.setCustomSpacing(0, after: metaStack)
+        cardStackReference?.setCustomSpacing(0, after: dateRow)
         timeLabel.accessibilityLabel = nil
         timeLabel.onActivate = nil
         contentLabel.isHidden = false
@@ -1067,52 +1081,14 @@ final class BearyTimelineCell: UITableViewCell {
         for byte in (entry.id ?? "").utf8 { pinHash = (pinHash ^ UInt32(byte)) &* 16777619 }
         pinTiltDegrees = CGFloat(Int(pinHash % 7) - 3)
         pinIconView.transform = CGAffineTransform(rotationAngle: pinTiltDegrees * .pi / 180)
-        // 置顶区日期：同年「M月d日」、跨年带年（与回来卡同口径，
-        // 按日记自身时区定年）；无创建时间不显，不编造日期。
-        if showsPinnedDate, entry.isPinned, let createdMs = entry.createdAt {
-            let date = Date(millisecondsSince1970: createdMs)
-            let calendar = entry.diaryCalendar
-            pinDateLabel.text = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
-                ? BearyLocalizedDate.monthDayString(from: date, timeZone: calendar.timeZone)
-                : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: calendar.timeZone)
-            pinDateLabel.isHidden = false
-        } else {
-            pinDateLabel.text = nil
-            pinDateLabel.isHidden = true
-        }
-        for arranged in metaStack.arrangedSubviews {
-            metaStack.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
-        if let createdMs = entry.createdAt {
-            // 日记时间（2026-12-06 Li 定，改 11-30 口径的单点）：时间线行内 meta 改显示
-            // 创建时分（分区头已有日期，行内日期重复）；时区仍按日记 IANA 时区，
-            // 格式走既有 timeStringPadded（中文 HH:mm、英文模板 jmm 如 9:20 PM）。
-            // 时间线按日分组，meta 行以时间开头（13 号灰字）。
-            timeLabel.text = BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: createdMs), timeZone: entry.diaryTimeZone)
-        } else {
-            timeLabel.text = ""
-        }
-        metaStack.addArrangedSubview(timeLabel)
-        // ••• 同名多钮：标签拼时间上下文（上锁不拼标题正文），语音控制留短名。
-        let moreName = NSLocalizedString("detail.more_actions", comment: "")
-        moreButton.accessibilityLabel = (timeLabel.text?.isEmpty == false)
-            ? moreName + ", " + (timeLabel.text ?? "") : moreName
-        moreButton.accessibilityUserInputLabels = [moreName]
-        // 日记上锁（2026-12-11）：时间字右侧小锁；未上锁时不进栈、不占位。
-        lockIconView.isHidden = !entry.isFaceLocked
-        if entry.isFaceLocked {
-            metaStack.addArrangedSubview(lockIconView)
-        }
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
         // 2026-12-11 Li 定：天气回 meta 行、跟在时间后面（逆转展示审计 G1-06
         // 「天气并回底行」那次搬移）；图标＋温度跟时间同字号、同灰色，组与时间
-        // 之间走 metaStack 的 sm 间距；底层静态 icon_wx_* 图作回退，上面盖彩色
+        // 之间走 dateRow 的 sm 间距；底层静态 icon_wx_* 图作回退，上面盖彩色
         // Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，不再只落点行播）；
         // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
         // 有气温显温度（卡片同款 "18°"），无气温回落天气名；无天气整组隐藏、不占宽。
-        metaStack.addArrangedSubview(metaWeatherStack)
         if locked {
             metaWeatherIconView.image = nil
             metaWeatherIconView.isHidden = true
@@ -1143,20 +1119,6 @@ final class BearyTimelineCell: UITableViewCell {
                 playWeatherLottie()
             }
         }
-        // 2026-12-10 昵称清理：时间线卡片藏掉旧 @ 数据——mentionedName 是社交期
-        // 残留，不再把 recipientLabel 加进 meta 行（build 里仍建，永不挂载）。
-        // configure 开头与 prepareForReuse 的全清循环仍会处理 meta 行，不叠加。
-        // 6A pill 左 packed：行末 defaultLow 吸宽 spacer（足行 footSpacer 同款口径），
-        // 是 meta 行唯一低抗拉伸项，独吞全部 slack，整行左 packed、pill 永远紧贴时间。
-        // configure 开头与 prepareForReuse 的全清循环会一并移除，不叠加。
-        let metaSpacer = UIView()
-        metaSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        metaSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        metaStack.addArrangedSubview(metaSpacer)
-        // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
-        // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
-        metaStack.addArrangedSubview(bookmarkIconView)
-        metaStack.addArrangedSubview(moreButton)
         // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
         // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
@@ -1407,12 +1369,11 @@ final class BearyTimelineCell: UITableViewCell {
                 songButton.tintColor = BearyColors.gray
             }
         }
-        // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
-        // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
         refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        renderDateRow(entry, sealed: false)
         // The visible-card coordinator applies the shared, authorized
         // comment projection. Never carry a reused row's count into this row.
         applyCommentCount(0)
@@ -1461,10 +1422,14 @@ final class BearyTimelineCell: UITableViewCell {
         applyCommentCount(projection.count(for: entry, renderedOwner: footerRenderedOwner))
     }
 
-    /// Update only the existing fixed marker slot, never the row geometry.
+    /// 收藏变化也可能改变可用宽度。
     func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
         guard !isLockFoamActive else { return }
-        bookmarkIconView.setMarked(projection.contains(currentEntry?.id))
+        let marked = projection.contains(currentEntry?.id)
+        guard marked != bookmarkIconView.marked else { return }
+        bookmarkIconView.setMarked(marked)
+        dateRow.setMarked(marked)
+        contentView.invalidateIntrinsicContentSize()
     }
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
@@ -1526,7 +1491,7 @@ final class BearyTimelineCell: UITableViewCell {
     @objc private func lockRevealCleared() {
         guard let entry = currentEntry, entry.isFaceLocked, !lockBlurView.isSealed(entry) else { return }
         // 退后台重新上锁时也必须卸下原图、原文及其在途请求。
-        configure(entry: entry, showsPinnedDate: sealedShowsDate, footerSourceOwner: footerRenderedOwner)
+        configure(entry: entry, datePosition: datePosition, footerSourceOwner: footerRenderedOwner)
         BearyLockRowUpdate.scheduleRelockLayout(for: self)
         refreshGIFOverlays()
     }
@@ -1550,28 +1515,16 @@ final class BearyTimelineCell: UITableViewCell {
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
         // VoiceOver 合并：时间＋天气＋标题＋正文合成一个停靠，逐段滑读
-        // 不再一段一停；⋯ 菜单、图片、标签仍是各自的停靠。上锁时整段
-        // 清掉合并文案并隐藏（与标题／正文隐藏同口径，不漏读）。
+        // 上锁时只读时间戳和保护状态。菜单等仍各自停靠。
+        let protection = entry.isFaceLocked ? NSLocalizedString("diary.locked.accessibility_label", comment: "") : nil
         if locked {
-            timeLabel.isAccessibilityElement = true
-            timeLabel.accessibilityElementsHidden = false
-            timeLabel.accessibilityTraits = .button
-            timeLabel.accessibilityLabel = [timeLabel.text, NSLocalizedString("diary.locked.accessibility_label", comment: "")].compactMap { $0 }.joined(separator: "，")
+            dateRow.applySealedAccessibility(protection: protection)
             timeLabel.onActivate = { [weak self] in self?.timeLabel.bearyActivateEnclosingRow() ?? false }
         } else {
             let titleText = (entry.title ?? "").trimmed
             let bodyText = (entry.content ?? "").trimmed
-            var parts: [String] = []
-            if entry.isPinned, !pinDateLabel.isHidden, let pinDate = pinDateLabel.text, !pinDate.isEmpty {
-                parts.append(pinDate)
-            }
-            if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
-            if !metaWeatherStack.isHidden, let weatherText = weatherLabel.text, !weatherText.isEmpty {
-                parts.append(weatherText)
-            }
-            if !titleText.isEmpty { parts.append(titleText) }
-            if !bodyText.isEmpty { parts.append(bodyText) }
-            let combined = parts.joined(separator: "，")
+            let combined = dateRow.activationText(protection: protection, sealed: false,
+                                                  title: titleText, body: bodyText)
             let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? titleLabel : timeLabel)
             for label in [contentLabel, titleLabel, timeLabel] {
                 label.isAccessibilityElement = true
@@ -1594,28 +1547,10 @@ final class BearyTimelineCell: UITableViewCell {
         timelineTagsScrollView.accessibilityElementsHidden = locked
     }
 
-    private func configureSealedCard(_ entry: Entry, hasMedia: Bool, showsPinnedDate: Bool) {
+    private func configureSealedCard(_ entry: Entry, hasMedia: Bool) {
         currentEntry = entry
-        sealedShowsDate = showsPinnedDate
         pinRow.isHidden = true
-        pinDateLabel.text = nil
-        for view in metaStack.arrangedSubviews { view.removeFromSuperview() }
-        timeLabel.text = entry.createdAt.map {
-            let date = Date(millisecondsSince1970: $0)
-            let time = BearyLocalizedDate.timeStringPadded(from: date, timeZone: entry.diaryTimeZone)
-            guard showsPinnedDate else { return time }
-            return BearyLocalizedDate.yearMonthDayString(from: date, timeZone: entry.diaryTimeZone) + " " + time
-        }
-        metaStack.addArrangedSubview(timeLabel)
-        lockIconView.isHidden = false
-        lockIconView.isAccessibilityElement = false
-        metaStack.addArrangedSubview(lockIconView)
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        metaStack.addArrangedSubview(spacer)
-        moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
-        metaStack.addArrangedSubview(moreButton)
-        cardStackReference?.setCustomSpacing(BearySpace.sm, after: metaStack)
+        cardStackReference?.setCustomSpacing(BearySpace.sm, after: dateRow)
         for label in [titleLabel, contentLabel] {
             label.attributedText = nil
             label.text = nil
@@ -1627,6 +1562,8 @@ final class BearyTimelineCell: UITableViewCell {
         refreshGIFOverlays()
         metaWeatherIconView.image = nil
         weatherLabel.text = nil
+        metaWeatherIconView.isHidden = true
+        weatherLabel.isHidden = true
         metaWeatherStack.isHidden = true
         timelineLocationLabel.text = nil
         timelineLocationStack.isHidden = true
@@ -1652,11 +1589,11 @@ final class BearyTimelineCell: UITableViewCell {
         inlineGridView.isHidden = true
         applyCommentCount(0)
         bookmarkIconView.setMarked(false)
+        renderDateRow(entry, sealed: true)
         for view in footStack.arrangedSubviews { view.removeFromSuperview() }
         footStack.isHidden = true
         lockBlurView.bind(entry, sealedMedia: hasMedia)
         applyLockAppearance(entry: entry)
-        timeLabel.accessibilityHint = nil
         lockBlurView.onMedia = { [weak self] in
             self?.guardLockAccessThen { [weak self] in
                 guard let self, let current = self.currentEntry else { return }
@@ -1908,15 +1845,15 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     /// ⋯ 钮扩区认领（2026-12-19 Li 报间歇点不到）：钮帧 28×28 挂在
-    /// metaStack 行末，BearyHit44Button 的 point(inside:) 把判定扩到
-    /// 44，但 metaStack 高恰为 28、cardStack 右缘与钮右缘齐平——
+    /// dateRow 行末，BearyHit44Button 的 point(inside:) 把判定扩到
+    /// 44，但 dateRow 首行通常高 28、cardStack 右缘与钮右缘齐平——
     /// hitTest 逐层下钻时先在栈 bounds 处截断，上下/右各 8pt 扩区
     /// 根本到不了钮，实际热区只剩 28×28，手指稍偏就落空（时中时
     /// 不中）。cell 层先认领扩区（同标签 chip 容器 claimingButton
     /// 口径），视觉与布局不动；未 configure/未布局/隐藏时不认领，
     /// 防复用残留帧误吞卡片点按。
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if currentEntry != nil, !moreButton.isHidden, moreButton.alpha >= 0.01,
+        if currentEntry != nil, dateRow.bounds.width > 0, !moreButton.isHidden, moreButton.alpha >= 0.01,
            moreButton.isUserInteractionEnabled, moreButton.bounds.width > 0,
            moreButton.superview != nil {
             let local = moreButton.convert(point, from: self)

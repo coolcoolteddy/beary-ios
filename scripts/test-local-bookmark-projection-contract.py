@@ -25,7 +25,9 @@ assert 'owner == currentOwner()' in store
 projection = cell.split('func refreshBookmarkProjection(',1)[1].split('func playPinTwist',1)[0]
 assert 'projection.contains(currentEntry?.id)' in projection
 assert 'bookmarkIconView.setMarked(' in projection
-assert 'metaStack.addArrangedSubview(bookmarkIconView)' in cell
+assert 'bookmark: bookmarkIconView, menu: moreButton' in cell
+assert 'dateRow.setMarked(marked)' in projection
+assert 'marked: !sealed && bookmarkIconView.marked' in cell
 assert 'footStack.addArrangedSubview(bookmarkIconView)' not in cell
 assert 'reloadData' not in projection
 assert 'BearyBookmarkStore.Observation' in timeline
