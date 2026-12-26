@@ -577,6 +577,15 @@ struct BearyProfileAssetsSet: Codable, Equatable {
         })
     }
 
+    /// Characters that render as nothing on their own: whitespace plus
+    /// zero-width/format marks and the object replacement character. A
+    /// body made only of these has no visible row, exactly like a blank
+    /// body; marks inside visible text (e.g. ZWJ in an emoji sequence)
+    /// are untouched because only an all-invisible body is rejected.
+    private static let invisibleOnlyCharacters = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn:
+            "\u{200B}\u{200C}\u{200D}\u{200E}\u{200F}\u{2060}\u{FEFF}\u{FFFC}"))
+
     /// Shared presentation projection for cards and detail, not a store repair.
     /// Tombstones win for each UUID; reject cross-entry conflicts rather than
     /// displaying one ambiguous record twice or under the wrong entry.
@@ -586,13 +595,21 @@ struct BearyProfileAssetsSet: Codable, Equatable {
             guard let first = records.first,
                   records.allSatisfy({ $0.entryId == first.entryId }),
                   visibleEntryIDs.contains(first.entryId) else { return nil }
-            let winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
+            var winner = records.dropFirst().reduce(first, BearyCommentSyncRecord.merge)
+            // Normalize a blank image hash in the projection copy only:
+            // the detail row treats any non-nil hash as an image slot and
+            // inline annotations require a nil hash, so "" / " " would
+            // render a broken image slot or demote an annotation to the
+            // footer. Stored records are never rewritten.
+            let hash = (winner.imageHash ?? "")
+                .trimmingCharacters(in: Self.invisibleOnlyCharacters)
+            winner.imageHash = hash.isEmpty ? nil : hash
             // Match the detail's established N103 rule: an empty body with
             // no image has no visible row. Image-only and inline annotations
             // are still visible records. Never modify the original records.
             guard !winner.deleted,
-                  !winner.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !(winner.imageHash ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  !winner.content.trimmingCharacters(in: Self.invisibleOnlyCharacters).isEmpty
+                    || winner.imageHash != nil
             else { return nil }
             return winner
         }

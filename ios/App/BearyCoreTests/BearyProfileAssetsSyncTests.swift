@@ -1001,6 +1001,32 @@ extension BearyProfileAssetsSyncTests {
         XCTAssertTrue(assets.displayableComments(entryId: "other").isEmpty)
     }
 
+    func testSharedCommentProjectionInvisibleOnlyBodyAndBlankHash() {
+        let id = "synthetic-invisible"
+        var anchored = comment("anchored", id, "fictional", imageHash: "", createdAt: 3)
+        anchored.anchor = BearyAnnotationAnchor(
+            paragraphFingerprint: "synthetic", paragraphIndex: 0, startOffset: 0,
+            selectedText: "fictional", prefix: "", suffix: "")
+        let assets = BearyProfileAssetsSet(avatar: .empty, comments: [
+            comment("zwsp", id, "\u{200B}\u{200D}", createdAt: 1),
+            comment("object", id, "\u{FFFC}", createdAt: 2),
+            anchored,
+            comment("text-blank-hash", id, "fictional", imageHash: " ", createdAt: 4),
+            comment("padded-hash", id, "", imageHash: " test-hash ", createdAt: 5),
+        ])
+        let projected = assets.displayableComments(entryId: id)
+        XCTAssertEqual(projected.map { $0.uuid },
+                       ["anchored", "text-blank-hash", "padded-hash"])
+        // Blank hashes normalize to nil so no broken image slot renders
+        // and the anchored record stays eligible for inline display.
+        XCTAssertNil(projected[0].imageHash)
+        XCTAssertNil(projected[1].imageHash)
+        XCTAssertEqual(projected[2].imageHash, "test-hash")
+        XCTAssertEqual(assets.liveCommentCounts(visibleEntryIDs: [id]), [id: 3])
+        // Stored records keep their original values.
+        XCTAssertEqual(assets.comments.first { $0.uuid == "anchored" }?.imageHash, "")
+    }
+
     func testSharedCommentProjectionOwnerAndStaleSnapshot() {
         let id = "synthetic-owner-" + UUID().uuidString
         let a = 987_219

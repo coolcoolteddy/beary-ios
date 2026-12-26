@@ -70,7 +70,8 @@ helpers=(r/"BearyDetailViewControllerHelpers.swift").read_text()
 update=(r/"BearyDetailViewControllerUpdate.swift").read_text()
 shared=assets.split("func displayableComments(visibleEntryIDs:",1)[1].split("/// 活评论引用",1)[0]
 assert "BearyCommentSyncRecord.merge" in shared and "!winner.deleted" in shared
-assert "winner.content.trimmingCharacters" in shared and "winner.imageHash" in shared
+assert "winner.content.trimmingCharacters(in: Self.invisibleOnlyCharacters)" in shared
+assert "winner.imageHash = hash.isEmpty ? nil : hash" in shared
 assert "for record in displayableComments(visibleEntryIDs:" in shared
 assert "displayableComments(visibleEntryIDs: [entryId]).sorted" in shared
 reload=detail.split("func reloadLocalComments(",1)[1].split("/// profile-assets",1)[0]
