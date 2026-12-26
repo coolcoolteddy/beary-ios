@@ -1120,6 +1120,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
                                     transcriptSourceHash: transcript?.sourceHash)
             },
             bookId: selectedBookId,
+            songClearTicket: editDocumentClearTicket,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: duration,
@@ -1469,6 +1470,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// @ 人钮：工具栏末位，icon_at，点按插入 @ 弹人物浮条。
     let mentionToolButton = BearyComposerToolButton(type: .system)
     var selectedSong: BearySong?
+    // Edit-only baseline: unavailable does not mean empty.
+    var originalEditSong: BearySongReceipt?
+    var editSongIntent: BearyEditSongIntent?
     let songMetaButton = BearyComposerSongSelectionControl(frame: .zero)
     let metaSectionStack = UIStackView()
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与

@@ -41,6 +41,7 @@ extension BearyComposerViewController {
         // 归属改选（编辑模式选本/未分类/新建本）算改动：只改本也能保存、
         // 取消时同样弹丢弃确认。
         if bookSelectionChanged { return true }
+        if editSongIntent != nil { return true }
         return false
     }
 
@@ -95,6 +96,7 @@ extension BearyComposerViewController {
             attachmentOriginals: originalAttachments,
             bookSelectionChanged: bookSelectionChanged,
             bookId: selectedBookId,
+            songIntent: editSongIntent,
             updatedAt: Date().timeIntervalSince1970)
     }
 
@@ -266,6 +268,8 @@ extension BearyComposerViewController {
         if let attachments = checkpoint.attachments, attachments != originalAttachments { return true }
         if let before = checkpoint.attachmentOriginals, let after = checkpoint.attachments, before != after { return true }
         if checkpoint.bookSelectionChanged == true { return true }
+        if let songIntent = checkpoint.songIntent,
+           originalEditSong.map({ songIntent.isCompleted(by: $0) }) != true { return true }
         return false
     }
 
@@ -399,6 +403,17 @@ extension BearyComposerViewController {
         if checkpoint.bookSelectionChanged == true {
             selectedBookId = checkpoint.bookId
             bookSelectionChanged = true
+        }
+        // Legacy absence preserves the actual published value. A restored
+        // change keeps its original CAS evidence unless already realized.
+        if let songIntent = checkpoint.songIntent {
+            if let baseline = originalEditSong, songIntent.isCompleted(by: baseline) {
+                editSongIntent = nil
+                selectedSong = baseline.song
+            } else {
+                editSongIntent = songIntent
+                selectedSong = songIntent.desired
+            }
         }
         if let attachments = checkpoint.attachments {
             if let before = checkpoint.attachmentOriginals { originalAttachments = before }
@@ -1079,11 +1094,15 @@ extension BearyComposerViewController {
         // 编辑器退出后析构，发布中心仍能经闭包值调容器接线。
         // 日记本：发布成功后按选本落本地映射（只写本地，不动服务端与 Entry）；
         // 包一层只取选本 id 与快照账号，不持有编辑器本身；未选本不写映射。
+        // Keep the original success callback and selected song capture.
+        // Only an actual local-clear generation retires the song write;
+        // the underlying publication timing/receipt path is unchanged.
         let publishSong = selectedSong
+        let songClearTicket = snapshot.songClearTicket
         let original = onPublished
         let wrappedOnPublished: ((String, UUID) -> Void)? = { entryId, token in
             if let publishSong {
-                BearySongStore.set(publishSong, entryId: entryId)
+                BearySongStore.set(publishSong, entryId: entryId, clearTicket: songClearTicket)
             }
             guard let original else { return }
             original(entryId, token)
@@ -1248,8 +1267,10 @@ extension BearyComposerViewController {
         } ?? []
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
+        let editOwner = SessionManager.shared.currentUser?.id
         let attemptIsCurrent = {
             BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && SessionManager.shared.currentUser?.id == editOwner
                 && SessionManager.shared.currentSessionGeneration == sessionGeneration
                 && SessionManager.shared.currentAuthEpoch == authEpoch
         }
@@ -1584,11 +1605,13 @@ extension BearyComposerViewController {
         }
         let writeBook = bookSelectionChanged
         let bookId = selectedBookId
+        let songIntent = editSongIntent
         let removeVoice = editVoiceRemoved
         let preserveUnknownVoice = voice == nil && !removeVoice && !dateMoved
         let ticket = editDocumentClearTicket
         BearyEntrySync.shared.runDiaryDiskWrite(accountId: bucketAccountId) { [weak self] in
             var savedEntry = updated
+            var savedSong: BearySongReceipt?
             // Wait for the existing metadata lock before admitting the short
             // clear claim. No large byte preparation or waiting on that lock
             // contributes to the clear drain.
@@ -1596,7 +1619,9 @@ extension BearyComposerViewController {
                 BearyLocalClearDurableState.withLocalMutation(ticket) {
                     guard attemptIsCurrent(), dateMoveGate?() != false,
                           preparedVoice?.isUnchanged() != false,
-                          voiceReplacement?.isUnchanged() != false else { return false }
+                          voiceReplacement?.isUnchanged() != false,
+                          songIntent.map({ BearyPublishedSongStore.canCommit($0, entryID: entryId) }) != false
+                    else { return false }
                     let committed = BearyCommitCompletion.run(primary: {
                     if preserveUnknownVoice {
                         guard let actual = BearyEntrySyncStore.commitLocalVoicePreservation(
@@ -1656,10 +1681,18 @@ extension BearyComposerViewController {
                         }
                         guard BearyEditorPreparedFile.stamp(recordingReference.url) == .absent else { return false }
                     }
-                    return true
+                    // The published song is the last fallible edit sidecar,
+                    // after primary, media and receipt completion, still
+                    // under the original document admission. No UI write.
+                    guard let songIntent else { return true }
+                    guard attemptIsCurrent() else { return false }
+                    savedSong = BearyPublishedSongStore.commit(songIntent, entryID: entryId,
+                        isCurrent: attemptIsCurrent)
+                    return savedSong != nil
                 } ?? false
             } ?? false
             let committedEntry = savedEntry
+            let committedSong = savedSong
             DispatchQueue.main.async {
                 guard let self = self, self.editSaveGeneration == generation else { return }
                 guard self.editDocumentClearIsCurrent else { self.retireClearedEditDocument(); return }
@@ -1687,6 +1720,10 @@ extension BearyComposerViewController {
                 // 归属改选落盘：只在用户亲手改过时 assign（含 nil 解绑），
                 // 没改过不重打时间戳；assign 自带同步记账。
                 self.bookSelectionChanged = false
+                if let committedSong {
+                    self.originalEditSong = committedSong
+                    self.editSongIntent = nil
+                }
                 self.finishCommittedEditAttachments()
                 self.commitPendingRemoval()
                 BearyDraftStore.ioQueue.async {

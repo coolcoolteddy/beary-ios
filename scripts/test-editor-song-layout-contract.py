@@ -52,7 +52,10 @@ assert "listenButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Beary
 assert "searchField.addTarget(self, action: #selector(searchTextChanged), for: .editingChanged)" in picker
 assert "listenButton.addTarget(self, action: #selector(listen), for: .touchUpInside)" in picker
 assert "BearySongStore.recordRecent(songs[indexPath.row])" in picker
-assert "BearySongStore.set(song, entryId: entryId)" in composer
+# Editing a stored song is staged, not immediately committed.
+assert "BearySongStore.set(song, entryId: entryId)" not in composer
+assert "BearyEditSongIntent(original: baseline.song, desired: song, expectedVersion: baseline.version)" in composer
+assert "self.acceptsSongAction(scope, generation: generation, entryID: entryID)" in composer
 assert "self.setSelectedSong(nil)" in composer
 assert "self.didTapSongTool()" in composer
 assert "BearySongPlayer.shared.toggle" not in control and "BearySongPlayer.shared.toggle" not in composer

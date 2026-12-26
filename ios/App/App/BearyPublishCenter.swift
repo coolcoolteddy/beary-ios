@@ -92,6 +92,8 @@ struct PublishSnapshot {
     /// 同口径（见 succeed 的 voice 补丁）。须是 var，同 attachments。
     var voice: BearyDraftVoiceItem? = nil
     var bookId: String? = nil
+    /// Original editor clear generation, used only for song sidecar cleanup.
+    var songClearTicket: BearyLocalClearDurableState.LocalMutationTicket? = nil
     /// 只留在这台手机：开着时发布只存本地，不走 iCloud/LAN/服务端任何一路。
     /// 须是 var，见上方 video 同款说明。
     var deviceOnly: Bool = false
@@ -979,7 +981,9 @@ final class BearyPublishCenter {
                     guard let fingerprint = receipt.draftFingerprint,
                           BearyDraftStore.delete(draftId: draftId, forAccount: accountId, matchingFingerprint: fingerprint)
                     else { return false }
-                    BearyDraftSongStore.set(nil, draftId: draftId)
+                    _ = BearyLocalClearDurableState.withLocalMutation(snapshot.songClearTicket) {
+                        BearyDraftSongStore.set(nil, draftId: draftId)
+                    }
                 }
                 return true
             }
