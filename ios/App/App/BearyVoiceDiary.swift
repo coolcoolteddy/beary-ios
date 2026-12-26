@@ -542,11 +542,29 @@ enum BearyVoiceStore {
         let ext = (entry.voiceFileExtension ?? "m4a").lowercased()
         guard supportedExtensions.contains(ext) else { return nil }
         let dest = dir.appendingPathComponent("\(sanitizedId(entryId)).\(ext)")
+        // A hash-backed playback (including restored backups) must not
+        // remove a recording that appeared after the initial stem lookup.
+        // Copy to a unique temporary sibling, verify, then link without
+        // clobbering an existing target. Do not touch a competing file.
+        let staged = dir.appendingPathComponent(".voice-materialize-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
         do {
-            try FileManager.copyItemReplacing(at: cached, to: dest)
+            try FileManager.default.copyItem(at: cached, to: staged)
+            guard BearyDiaryAttachmentStore.fileHash(at: staged) == voiceKey else { return nil }
+            if let competing = audioURL(forEntryId: entryId, accountId: accountId) {
+                return competing.pathExtension.lowercased() == ext
+                    && BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey ? competing : nil
+            }
+            try FileManager.default.linkItem(at: staged, to: dest)
             return dest
         } catch {
-            return nil
+            // Atomic link refuses an existing path; only a matching winner
+            // is equivalent to our staged bytes. A newer recording is never
+            // overwritten or deleted by this lazy materialization.
+            guard let competing = audioURL(forEntryId: entryId, accountId: accountId),
+                  competing.pathExtension.lowercased() == ext,
+                  BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey else { return nil }
+            return competing
         }
     }
 

@@ -888,6 +888,39 @@ enum BearyEntrySyncStore {
         return strictReceiptEntries(in: dir, matching: ids, allowMissing: false)
     }
 
+    /// Backup voice ownership cannot infer absence from a display projection,
+    /// an interrupted directory swap, or a recoverable previous bucket.
+    static func strictBackupVoiceOwners(accountId: Int, matching ids: Set<String>) -> [Entry]? {
+        // The local voice namespace is a sanitized stem and the filesystem
+        // can be case insensitive. Read raw IDs rather than a deduplicated
+        // projection so a different record cannot alias the requested stem.
+        func stem(_ id: String) -> String { id.sanitizedFileStem(replacingWith: "-").precomposedStringWithCanonicalMapping.lowercased() }
+        let stems = Set(ids.map(stem))
+        func matchingStems(_ rows: [Entry], stems: Set<String>) -> [Entry]? {
+            var matches: [Entry] = []
+            for row in rows {
+                guard let id = row.id, !id.isEmpty else { return nil }
+                if stems.contains(stem(id)) {
+                    guard ids.contains(id) else { return nil }
+                    matches.append(row)
+                }
+            }
+            return matches
+        }
+        guard let dir = accountDir(accountId: accountId),
+              let previous = backupDir(accountId: accountId),
+              let staging = stagingDir(accountId: accountId),
+              let primary = strictReceiptEntries(in: dir, matching: nil, allowMissing: true),
+              let rows = matchingStems(primary, stems: stems),
+              let staged = strictReceiptEntries(in: staging, matching: nil, allowMissing: true),
+              let stagedMatches = matchingStems(staged, stems: stems), stagedMatches.isEmpty else { return nil }
+        let absent = ids.subtracting(rows.compactMap { $0.id })
+        guard let recovery = strictReceiptEntries(in: previous, matching: nil, allowMissing: true),
+              let recoveryMatches = matchingStems(recovery, stems: stems),
+              !recoveryMatches.contains(where: { $0.id.map { absent.contains($0) } == true }) else { return nil }
+        return rows
+    }
+
     /// People exposure uses only raw primary rows, preserving privacy and
     /// placeholder fields and duplicate evidence. Never fall back to a backup
     /// or the display-normalized archive. An unreadable day denies projection.
@@ -4745,11 +4778,12 @@ enum BearyTrashSyncStore {
     /// 同步队列提交可能并发写盘，各自 tmp 互不干扰。
     /// 返回 false 仅当应写未写成；调用方失败时记日志（静默刷新/同步处）。
     @discardableResult
-    static func saveAll(accountId: Int, items: [TrashItem]) -> Bool {
+    static func saveAll(accountId: Int, items: [TrashItem], unchangedSince baseline: Int? = nil) -> Bool {
         // D24：整桶写入前钳未来时间戳（含本地存量条目）。
         let items = items.map { BearyClockClamp.trashItem($0) }
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
+        if let baseline, baseline != currentWriteSequence() { return false }
         noteTrashWrite()
         // 整桶覆盖多来自服务端／同步回包（不带暗格／上锁／只留本机标记）：
         // 覆盖前把本地标记按 id 带回来，否则一次静默刷新就把遮罩洗掉；
