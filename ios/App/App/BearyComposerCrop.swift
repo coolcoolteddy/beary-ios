@@ -1409,7 +1409,7 @@ extension BearyComposerViewController {
                     guard let self = self, let item = item else { return }
                     item.uploadMode = .original
                     item.fellBackFromOriginal = false
-                    self.showToast(message: NSLocalizedString("composer.video.original_failed", comment: ""))
+                    self.showToast(message: NSLocalizedString("composer.image.original_failed", comment: ""))
                     self.markFailed(item)
                     self.saveDraftNow()
                     self.updatePublishState()
