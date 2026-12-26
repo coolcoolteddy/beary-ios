@@ -1216,6 +1216,7 @@ extension BearyDetailViewController {
         let text = (commentInputTextView.text ?? "").trimmed
         let pendingImage = commentPendingImage
         guard !text.isEmpty || pendingImage != nil else { return }
+        cancelCommentPicker()
         // 反馈当场给，不等压图/落盘/发送动效（2026-12-16 Li 报太慢）。
         BearyHaptics.publishSuccess()
         BearySoundPlayer.play(.publishSuccess)
@@ -1310,12 +1311,17 @@ extension BearyDetailViewController {
     }
 
     @objc func commentImageTapped() {
-        guard !commentSending, pendingAnnotationAnchor == nil else { return }
+        guard !commentSending, pendingAnnotationAnchor == nil, isAuthor,
+              bookmarkEntryOwner == BearyBookmarkStore.currentOwner(),
+              let access = BearyDiaryLock.CommentAccess(entry) else { return }
+        cancelCommentPicker()
+        commentPickerAccess = access
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
         config.filter = .images
         config.selection = .ordered
         let picker = PHPickerViewController(configuration: config)
+        activeCommentPicker = picker
         picker.delegate = self
         view.endEditing(true)
         present(picker, animated: BearyMotion.animated(true))
@@ -2135,23 +2141,39 @@ extension BearyDetailViewController {
 
 extension BearyDetailViewController: PHPickerViewControllerDelegate {
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard picker === activeCommentPicker, let access = commentPickerAccess else {
+            picker.dismiss(animated: BearyMotion.animated(true))
+            return
+        }
+        activeCommentPicker = nil
+        let page = commentPresentation
         picker.dismiss(animated: BearyMotion.animated(true))
-        guard let result = results.first else { return }
+        guard access.current, let result = results.first else { cancelCommentPicker(); return }
         let provider = result.itemProvider
         guard provider.canLoadObject(ofClass: UIImage.self) else {
+            cancelCommentPicker()
             BearyToast.show(in: view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
             return
         }
         provider.loadObject(ofClass: UIImage.self) { [weak self] object, _ in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                guard let image = object as? UIImage else {
-                    BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
-                    return
+            // No image installation or file writes on this queue.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let valid = access.current && BearyEntrySyncStore.matchesCommentSource(
+                    access.original, accountId: access.owner.accountId, source: access.source)
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.commentPickerAccess === access, self.commentPresentation == page else { return }
+                    defer { if self.commentPickerAccess === access { self.cancelCommentPicker() } }
+                    guard valid, access.current, !self.commentSending, self.pendingAnnotationAnchor == nil,
+                          self.viewIfLoaded?.window != nil, !self.isBeingDismissed, self.isAuthor,
+                          self.bookmarkEntryOwner == BearyBookmarkStore.currentOwner() else { return }
+                    guard let image = object as? UIImage else {
+                        BearyToast.show(in: self.view, message: NSLocalizedString("detail.comments.image_read_failed", comment: ""))
+                        return
+                    }
+                    self.commentPendingImage = image
+                    self.updateCommentImagePreview()
+                    self.updateCommentSendButton()
                 }
-                self.commentPendingImage = image
-                self.updateCommentImagePreview()
-                self.updateCommentSendButton()
             }
         }
     }

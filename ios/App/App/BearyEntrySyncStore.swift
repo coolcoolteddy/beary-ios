@@ -596,6 +596,12 @@ final class BearyPeoplePublicationFence {
     var rowOwnerGeneration: UInt64 { lock.withLock { ownerGeneration } }
     fileprivate var beforeRowCheck: UInt64 { lock.withLock { retirement } }
 
+    // Read-only observation at the same fence. This cannot authorize a later
+    // disk write, and cannot be converted into an installation receipt.
+    fileprivate func observesRow(publication: Int, checked: UInt64) -> Bool {
+        lock.withLock { writers == 0 && generation == publication && retirement == checked }
+    }
+
     fileprivate func installRow(staged: URL, primary: URL, publication: Int, checked: UInt64) -> Int? {
         lock.withLock {
             guard writers == 0, generation == publication, retirement == checked,
@@ -1967,12 +1973,63 @@ enum BearyEntrySyncStore {
                         tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
         }
 
+        func admitsCommentCallback(_ permitted: () -> Bool) -> Bool {
+            let fence = BearyPeoplePublicationFence.shared
+            let checked = fence.beforeRowCheck
+            guard current(), permitted() else { return false }
+            var accepted = false
+            _ = BearyTombstoneStore.performIfPeopleExposureCurrent(tombstones) {
+                accepted = fence.observesRow(publication: publication, checked: checked)
+            }
+            return accepted
+        }
+
         func current(at installed: Int? = nil) -> Bool {
             BearyTrashSyncStore.currentWriteSequence() == trash
                 && BearyTombstoneStore.currentPeopleExposureRevision() == tombstones
                 && BearyPeoplePublicationFence.shared.current() == (installed ?? publication)
         }
     }
+
+    // Read-only validation for asynchronous user input. Never use a backup,
+    // a display cache, or a same-ID row from another source day.
+    static func matchesCommentSource(_ original: Entry, accountId: Int, source: RowSnapshot) -> Bool {
+        guard !Thread.isMainThread, source.current(), let id = original.id,
+              let directory = accountDir(accountId: accountId),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              !blocked.contains(id),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: source.trash, expectedPublication: source.publication),
+              !trash.contains(id), matchesCommentPrimary(original, in: directory)
+        else { return false }
+        return source.current()
+    }
+
+    private static func matchesCommentPrimary(_ original: Entry, in directory: URL) -> Bool {
+        guard !original.isPlaceholder, let id = original.id, !id.isEmpty,
+              let created = original.createdAt,
+              let day = BearyBeijingDay.dayKey(ofMs: created, tzName: original.tzName), isDayKey(day),
+              strictReceiptEntries(in: directory, matching: [id], allowMissing: false)?.count == 1,
+              let bytes = primaryDayBytes(at: directory.appendingPathComponent(day + ".json")),
+              let rows = BearyStoreSchema.decodeArrayForCompleteExport(Entry.self, from: bytes, decoder: BearyJSON.decoder),
+              var displayed = rows.first(where: { $0.id == id }), !displayed.isPlaceholder else { return false }
+        displayed.isMine = true
+        displayed.placeholder = nil
+        return sameModels([displayed], [original])
+    }
+
+    #if DEBUG
+    static func testCommentPrimary(_ original: Entry, in directory: URL) -> Bool {
+        matchesCommentPrimary(original, in: directory)
+    }
+
+    static func testCommentFence(_ fence: BearyPeoplePublicationFence, publication: Int,
+                                 interleave: () -> Void) -> Bool {
+        let checked = fence.beforeRowCheck
+        interleave()
+        return fence.observesRow(publication: publication, checked: checked)
+    }
+    #endif
 
     struct RowReceipt {
         let entry: Entry

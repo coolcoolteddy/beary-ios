@@ -2929,3 +2929,62 @@ final class BearyArchiveRowInstallTests: XCTestCase {
     }
 }
 #endif
+
+#if DEBUG
+final class BearyCommentSourceTests: XCTestCase {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private var primary: URL { root.appendingPathComponent("2025-01-01.json") }
+    private var original: Entry {
+        var entry = BearySyncTestHelpers.makeEntry(id: "fixture", createdAtMs: 1735689600000)
+        entry.tzName = "UTC"
+        entry.isMine = true
+        entry.faceLocked = 1
+        entry.faceLockedAt = 42
+        return entry
+    }
+
+    override func setUpWithError() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        try BearyJSON.encoder.encode([original]).write(to: primary)
+    }
+
+    override func tearDownWithError() throws {
+        try FileManager.default.removeItem(at: root)
+    }
+
+    func testSameIDChangedLockOrAuthor() throws {
+        let before = try Data(contentsOf: primary)
+        XCTAssertTrue(BearyEntrySyncStore.testCommentPrimary(original, in: root))
+        var changed = original
+        changed.faceLockedAt = 43
+        XCTAssertFalse(BearyEntrySyncStore.testCommentPrimary(changed, in: root))
+        changed = original
+        changed.authorId = 99
+        XCTAssertFalse(BearyEntrySyncStore.testCommentPrimary(changed, in: root))
+        XCTAssertEqual(try Data(contentsOf: primary), before)
+    }
+
+    func testDuplicateWrongDayAndMissingPrimary() throws {
+        let other = root.appendingPathComponent("2025-01-02.json")
+        try FileManager.default.copyItem(at: primary, to: other)
+        XCTAssertFalse(BearyEntrySyncStore.testCommentPrimary(original, in: root))
+        try FileManager.default.removeItem(at: primary)
+        XCTAssertFalse(BearyEntrySyncStore.testCommentPrimary(original, in: root))
+        try Data([0xff]).write(to: primary)
+        XCTAssertFalse(BearyEntrySyncStore.testCommentPrimary(original, in: root))
+    }
+
+    func testRevocationAndWriterRoundTrip() throws {
+        let fence = BearyPeoplePublicationFence()
+        let publication = try XCTUnwrap(fence.current())
+        XCTAssertTrue(BearyEntrySyncStore.testCommentFence(fence, publication: publication) {})
+        XCTAssertFalse(BearyEntrySyncStore.testCommentFence(fence, publication: publication) {
+            fence.retirePreparedRow()
+        })
+        XCTAssertFalse(BearyEntrySyncStore.testCommentFence(fence, publication: publication) {
+            fence.begin()
+            fence.end()
+        })
+    }
+}
+#endif
