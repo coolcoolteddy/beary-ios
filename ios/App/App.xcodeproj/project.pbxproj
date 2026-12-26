@@ -26,6 +26,7 @@
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
+		C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */; };
 		6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */; };
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -259,6 +260,7 @@
 		7F3CD1F5F73446F7AB40BCD8 /* BearyPlusBenefitsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */; };
 		B30807E92EF6099862DDCE93 /* BearyPlusBenefitsConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */; };
 		21D90F881235BD97CA4571F9 /* BearyPlusPageViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */; };
+		C8A5D2B93606439FA9B1AF10 /* BearyTwilightPaywall.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8A5D2B93606439FA9B1AF11 /* BearyTwilightPaywall.swift */; };
 		FEB229A66573FCFE7EB28740 /* BearyRevenueCat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */; };
 		6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1E246323514001B47C4821 /* BearyBurstParticles.swift */; };
 		AEA9D9D3FBCB5ACEDC623626 /* BearyProfileCoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E759B4A0FB236185ECACFD00 /* BearyProfileCoverView.swift */; };
@@ -1218,10 +1220,13 @@
 		A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000004 /* BearyDistributionChannelTests.swift */; };
 		A12207020000000000000002 /* BearyPlusGateLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000001 /* BearyPlusGateLogic.swift */; };
 		P12225010000000000000002 /* BearyPlusBenefitsProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */; };
+		A12226090000000000000002 /* BearyTwilightComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000001 /* BearyTwilightComparison.swift */; };
 		A12207020000000000000003 /* BearyPlusGateLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000001 /* BearyPlusGateLogic.swift */; };
 		P12225010000000000000003 /* BearyPlusBenefitsProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */; };
+		A12226090000000000000003 /* BearyTwilightComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000001 /* BearyTwilightComparison.swift */; };
 		A12207020000000000000005 /* BearyPlusGateLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000004 /* BearyPlusGateLogicTests.swift */; };
 		P12225010000000000000005 /* BearyPlusBenefitsProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */; };
+		A12226090000000000000005 /* BearyTwilightComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000004 /* BearyTwilightComparisonTests.swift */; };
 		T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */; };
 		S12225060000000000000002 /* BearyHeatmapScopeTouchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */; };
 		C12212220000000000000002 /* BearyChristmasActivityLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12212220000000000000001 /* BearyChristmasActivityLogic.swift */; };
@@ -1349,6 +1354,7 @@
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = BearyTwilight.xcstrings; sourceTree = "<group>"; };
 		AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		471835DB5BDE5F7ECC34A331 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -1538,6 +1544,7 @@
 		3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsViewController.swift; sourceTree = "<group>"; };
 		59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsConfig.swift; sourceTree = "<group>"; };
 		A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusPageViewController.swift; sourceTree = "<group>"; };
+		C8A5D2B93606439FA9B1AF11 /* BearyTwilightPaywall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTwilightPaywall.swift; sourceTree = "<group>"; };
 		3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRevenueCat.swift; sourceTree = "<group>"; };
 		AF1E246323514001B47C4821 /* BearyBurstParticles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBurstParticles.swift; sourceTree = "<group>"; };
 		E759B4A0FB236185ECACFD00 /* BearyProfileCoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyProfileCoverView.swift; sourceTree = "<group>"; };
@@ -2442,8 +2449,10 @@
 		A12207010000000000000004 /* BearyDistributionChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDistributionChannelTests.swift; sourceTree = "<group>"; };
 		A12207020000000000000001 /* BearyPlusGateLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogic.swift; sourceTree = "<group>"; };
 		P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsProjection.swift; sourceTree = "<group>"; };
+		A12226090000000000000001 /* BearyTwilightComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTwilightComparison.swift; sourceTree = "<group>"; };
 		A12207020000000000000004 /* BearyPlusGateLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogicTests.swift; sourceTree = "<group>"; };
 		P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsProjectionTests.swift; sourceTree = "<group>"; };
+		A12226090000000000000004 /* BearyTwilightComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTwilightComparisonTests.swift; sourceTree = "<group>"; };
 		T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashRestoreStaleTests.swift; sourceTree = "<group>"; };
 		S12225060000000000000001 /* BearyHeatmapScopeTouchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyHeatmapScopeTouchTests.swift; sourceTree = "<group>"; };
 		C12212220000000000000001 /* BearyChristmasActivityLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyChristmasActivityLogic.swift; sourceTree = "<group>"; };
@@ -2715,6 +2724,7 @@
 				3FB6440B6ACE46C5B3E5B1D7 /* BearyPlusBenefitsViewController.swift */,
 				59C73B6D10B630BD429030D6 /* BearyPlusBenefitsConfig.swift */,
 				A2A756EAE0222F1D95AC0CE2 /* BearyPlusPageViewController.swift */,
+				C8A5D2B93606439FA9B1AF11 /* BearyTwilightPaywall.swift */,
 				3879EEA745288E742CAEA1E6 /* BearyRevenueCat.swift */,
 				AF1E246323514001B47C4821 /* BearyBurstParticles.swift */,
 				D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */,
@@ -2935,6 +2945,7 @@
 				A12207010000000000000001 /* BearyDistributionChannel.swift */,
 				A12207020000000000000001 /* BearyPlusGateLogic.swift */,
 				P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */,
+				A12226090000000000000001 /* BearyTwilightComparison.swift */,
 				C12212220000000000000001 /* BearyChristmasActivityLogic.swift */,
 				C12212220000000000000006 /* BearyChristmasActivity.swift */,
 				A12207030000000000000001 /* BearyEntryVisibilityLogic.swift */,
@@ -3019,6 +3030,7 @@
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */,
+				C8A5D2B93606439FA9B1AF13 /* BearyTwilight.xcstrings */,
 				AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */,
 				471835DB5BDE5F7ECC34A331 /* AppIcon.icon */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -3626,6 +3638,7 @@
 				A12207010000000000000004 /* BearyDistributionChannelTests.swift */,
 				A12207020000000000000004 /* BearyPlusGateLogicTests.swift */,
 				P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */,
+				A12226090000000000000004 /* BearyTwilightComparisonTests.swift */,
 				T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */,
 				H12225040000000000000004 /* BearyHeatmapGridModelTests.swift */,
 				C12225050000000000000006 /* BearyColdStartLaunchTests.swift */,
@@ -3920,6 +3933,7 @@
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				11D3D72467EFA87064355AA3 /* Localizable.xcstrings in Resources */,
+				C8A5D2B93606439FA9B1AF12 /* BearyTwilight.xcstrings in Resources */,
 				6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */,
 				E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */,
 				504EC30D1FED79650016851F /* Main.storyboard in Resources */,
@@ -4712,6 +4726,7 @@
 				7F3CD1F5F73446F7AB40BCD8 /* BearyPlusBenefitsViewController.swift in Sources */,
 				B30807E92EF6099862DDCE93 /* BearyPlusBenefitsConfig.swift in Sources */,
 				21D90F881235BD97CA4571F9 /* BearyPlusPageViewController.swift in Sources */,
+				C8A5D2B93606439FA9B1AF10 /* BearyTwilightPaywall.swift in Sources */,
 				FEB229A66573FCFE7EB28740 /* BearyRevenueCat.swift in Sources */,
 				6C65B8DF43D34F89AD646817 /* BearyBurstParticles.swift in Sources */,
 				5CD0ACC7665FEC6310F8023D /* BearyFestivalWallpaperView.swift in Sources */,
@@ -5014,6 +5029,7 @@
 				A12207010000000000000002 /* BearyDistributionChannel.swift in Sources */,
 				A12207020000000000000002 /* BearyPlusGateLogic.swift in Sources */,
 				P12225010000000000000002 /* BearyPlusBenefitsProjection.swift in Sources */,
+				A12226090000000000000002 /* BearyTwilightComparison.swift in Sources */,
 				C12212220000000000000002 /* BearyChristmasActivityLogic.swift in Sources */,
 				C12212220000000000000007 /* BearyChristmasActivity.swift in Sources */,
 				A12207030000000000000002 /* BearyEntryVisibilityLogic.swift in Sources */,
@@ -5186,8 +5202,10 @@
 				A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */,
 				A12207020000000000000003 /* BearyPlusGateLogic.swift in Sources */,
 				P12225010000000000000003 /* BearyPlusBenefitsProjection.swift in Sources */,
+				A12226090000000000000003 /* BearyTwilightComparison.swift in Sources */,
 				A12207020000000000000005 /* BearyPlusGateLogicTests.swift in Sources */,
 				P12225010000000000000005 /* BearyPlusBenefitsProjectionTests.swift in Sources */,
+				A12226090000000000000005 /* BearyTwilightComparisonTests.swift in Sources */,
 				T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */,
 				H12225040000000000000003 /* BearyHeatmapGridModel.swift in Sources */,
 				H12225040000000000000005 /* BearyHeatmapGridModelTests.swift in Sources */,
