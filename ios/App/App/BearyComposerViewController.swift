@@ -70,6 +70,33 @@ import CryptoKit
 /// 基线锚定（顶 = 片段顶 + ascender × (倍数 − 1)，与 #853 公式同值）后空行/
 /// 组词/落字同一顶；墨水探针整段删除，占位顶与光标顶同值，空态两者对齐。
 final class BearyBodyTextView: UITextView {
+    lazy var fusion = BearyBodyFusion(view: self)
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { fusion.cancel() }
+    }
+
+    override func deleteBackward() {
+        if undoManager?.isUndoing != true, undoManager?.isRedoing != true,
+           selectedRange.length == 0, let group = fusion.deletion(at: selectedRange.location) {
+            selectedRange = group
+        }
+        super.deleteBackward()
+    }
+
+    override func copy(_ sender: Any?) {
+        if !fusion.copySelection() { super.copy(sender) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, markedTextRange == nil, fusion.copySelection() else {
+            super.cut(sender)
+            return
+        }
+        deleteBackward()
+    }
+
     /// 正文编辑器恒定的行高倍数，由 Composer 在 buildTextArea 里与 typingAttributes
     /// 用同一个 bodyParagraph 一并设定；本类只用于正文编辑器，倍数恒定。
     var fixedLineHeightMultiple: CGFloat?
@@ -92,6 +119,7 @@ final class BearyBodyTextView: UITextView {
     /// App 内复制的表情附件（带 flat-RTF，纯文本里含 U+FFFC 附件占位）
     /// 与图文混贴一律放行，插入后仍走扫描处理。
     override func paste(_ sender: Any?) {
+        if fusion.pasteSelection() { return }
         if Self.pasteboardHasOnlyUnmarkedImage(UIPasteboard.general) {
             onPasteImageRejected?()
             return
@@ -1336,14 +1364,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 覆盖成为实际光标来源；附件、typingAttributes、输入法行为与原默认
     /// 栈一致，buildTextArea 里 textContainer 的 padding/inset 设定不动。
     var indentationEdits = BearyIndentationEdits()
-    let textView: BearyBodyTextView = {
-        let textStorage = NSTextStorage()
-        let layoutManager = NSLayoutManager()
-        textStorage.addLayoutManager(layoutManager)
-        let textContainer = NSTextContainer(size: .zero)
-        layoutManager.addTextContainer(textContainer)
-        return BearyBodyTextView(frame: .zero, textContainer: textContainer)
-    }()
+    let textView: BearyBodyTextView = BearyFusionLayout.makeView { BearyBodyTextView(frame: .zero, textContainer: $0) }
     /// 正文区高度约束（2026-11-01 撑满口径：区高 = 滚动区可用高 − 其他区高，
     /// 下限 140；内容短时撑满、内容长时内层滚动，旧 sheet 封顶已废）。
     var textViewHeightConstraint: NSLayoutConstraint?
@@ -1853,6 +1874,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        textView.fusion.cancel()
         handoffVisible = false
         invalidateHandoffDonation(clearProof: false)
         weatherIntroVisible = false

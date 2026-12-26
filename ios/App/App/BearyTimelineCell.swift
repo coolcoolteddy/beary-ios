@@ -1183,7 +1183,11 @@ final class BearyTimelineCell: UITableViewCell {
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
         cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-        contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        let bodyDark = traitCollection.userInterfaceStyle == .dark
+        let bodySource = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink,
+            paragraphStyle: paragraph, dark: bodyDark, gifImageKeys: entry.images)
+        contentLabel.attributedText = locked ? bodySource
+            : BearyFusionLayout.label(bodySource, font: bodyFont, dark: bodyDark)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
         // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded

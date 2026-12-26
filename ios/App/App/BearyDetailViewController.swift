@@ -319,7 +319,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
-    let bodyLabel = BearyAnnotationBodyTextView()
+    let bodyLabel: BearyAnnotationBodyTextView = BearyFusionLayout.makeView { BearyAnnotationBodyTextView(frame: .zero, textContainer: $0) }
     /// 智能算法汇总（2026-12-22）：正文下方一行派生结果，关时隐藏。
     let smartCalcLabel: UILabel = {
         let lb = UILabel()

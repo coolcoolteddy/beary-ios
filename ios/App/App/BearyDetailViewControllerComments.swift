@@ -1811,6 +1811,16 @@ extension BearyDetailViewController {
     /// 正文重渲染：基础串＋选中字染品牌橙（深色亮橙／浅色深橙，
     /// deepOrangeText）＋批注行插段下＋手绘线版面凭据。评论加载／
     /// 同步到达／增删／正文变化／深浅切换都走这里，删批注即恢复原色。
+    private func displayDiaryBody(_ text: NSAttributedString, excluding annotations: [NSRange] = []) {
+        bodyLabel.attributedText = text
+        guard let layout = bodyLabel.layoutManager as? BearyFusionLayout else { return }
+        let items = BearyFusionRun.units(text.string).filter { run in
+            !annotations.contains { NSIntersectionRange(run.range, $0).length > 0 }
+        }
+        let font = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: entry.content ?? "")
+        layout.display(BearyFusionRun.resolved(items), font: font, dark: traitCollection.userInterfaceStyle == .dark)
+    }
+
     func refreshBodyAnnotations() {
         let base = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
         // Full record equality includes changed anchor position/context,
@@ -1831,7 +1841,7 @@ extension BearyDetailViewController {
         annotationBaseText = base.string
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
         guard author, !comments.isEmpty, !base.string.isEmpty else {
-            bodyLabel.attributedText = base
+            displayDiaryBody(base)
             annotationLayoutItems = []
             annotationInsertedRanges = []
             annotationLineOverlay.items = []
@@ -1869,7 +1879,7 @@ extension BearyDetailViewController {
                 paragraph: startParagraph))
         }
         guard !resolved.isEmpty else {
-            bodyLabel.attributedText = base
+            displayDiaryBody(base)
             annotationLayoutItems = []
             annotationInsertedRanges = []
             annotationLineOverlay.items = []
@@ -1965,7 +1975,7 @@ extension BearyDetailViewController {
                 lane: laneByUUID[item.record.uuid] ?? 0,
                 seedText: item.record.uuid + "|" + (item.record.anchor?.selectedText ?? ""))
         }
-        bodyLabel.attributedText = mutable
+        displayDiaryBody(mutable, excluding: annotationInsertedRanges)
         annotationLineOverlay.items = annotationLayoutItems
         annotationLineOverlay.setNeedsDisplay()
         // VoiceOver 删除入口：每条段下批注一个自定义动作。
