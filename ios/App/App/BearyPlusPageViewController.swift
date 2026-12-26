@@ -127,8 +127,8 @@ final class BearyPlusPageViewController: UIViewController {
         let state = BearyTwilightPaywall.Snapshot(
             visible: Array(benefits.prefix(6)), benefitCount: benefits.count,
             quotes: quotes, selection: selectedPlan, loading: loadingProducts,
-            comparisonLines: comparisonLines(),
             busy: busy, confirming: confirming, guest: !SessionManager.shared.isLoggedIn && !isPlusValue,
+            comparisonLines: comparisonLines(),
             restoreEmptyAt: isPlusValue ? nil : restoreNoneDate, member: isPlusValue,
             lifetimeEntry: showsLifetimeEntry ? lifetimeTitle() : nil,
             title: primaryTitle(), enabled: !busy && !confirming && !isLifetimeValue,
