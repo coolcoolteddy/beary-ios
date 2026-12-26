@@ -1,3 +1,4 @@
+import CloudKit
 import UIKit
 
 // MARK: - 同步页
@@ -33,38 +34,94 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+        for observer in accountObservers { NotificationCenter.default.removeObserver(observer) }
     }
 
     /// 删除数据进行中：行尾显「正在删除…」、点按不重入。
     private var isDeletingData = false
 
-    /// 系统 iCloud 账号可用态（批3 6A）：nil 未探明（不先吓用户），
-    /// 探明不可用且开关开着时云同步组下脚注说清不会同步。
-    private var iCloudAccountAvailable: Bool?
+    /// 每次探测单独持有结果，退出页面、重探或同账号重登后旧回包失效。
+    private final class AccountProbe {
+        let owner = SessionManager.shared.currentUser?.id
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let cloud = BearySyncRouter.iCloudEpoch
+        var status: CKAccountStatus?
+        var errorCode: CKError.Code?
+
+        var isCurrent: Bool {
+            let manager = SessionManager.shared
+            return owner == manager.currentUser?.id && session == manager.currentSessionGeneration
+                && auth == manager.currentAuthEpoch && cloud == BearySyncRouter.iCloudEpoch
+        }
+    }
+
+    private var accountProbe: AccountProbe?
+    private var accountObservers: [NSObjectProtocol] = []
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // 从子页回来即刷新行尾状态，不留进页时的旧快照；
-        // 局域网组同理（切号重建 view-model、起同账号发现）。
+        if accountObservers.isEmpty {
+            let changes: [Notification.Name] = [.CKAccountChanged, .NSUbiquityIdentityDidChange,
+                .bearyUserDidChange, .bearyReachabilityDidChange, UIApplication.didBecomeActiveNotification]
+            accountObservers = changes.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    // 先作废旧结果，下一轮主队列再取 SceneDelegate 更新后的代次。
+                    self?.accountProbe = nil
+                    self?.syncStateChanged()
+                }
+            }
+        }
+        probeICloudAccount()
         render()
         lanSection.pageWillAppear(host: self)
-        probeICloudAccount()
     }
 
     private func probeICloudAccount() {
-        BearyCloudKitSync.probeAccountAvailability { [weak self] available in
-            guard let self, self.iCloudAccountAvailable != available else { return }
-            self.iCloudAccountAvailable = available
-            if self.isViewLoaded, self.view.window != nil {
-                // 签名含账号态，直设重刷不整页交叉淡化闪一下。
-                self.renderSyncStateDirect()
-            }
+        accountProbe = nil
+        guard !accountObservers.isEmpty, BearyCloudKitSync.isEnabled else { return }
+        let probe = AccountProbe()
+        accountProbe = probe
+        guard BearyReachability.shared.isOnline else {
+            probe.status = .couldNotDetermine
+            probe.errorCode = .networkUnavailable
+            return
+        }
+        BearyCloudKitSync.probeAccountAvailability { [weak self] status, errorCode in
+            guard let self, self.accountProbe === probe, probe.status == nil,
+                  probe.isCurrent, BearyCloudKitSync.isEnabled,
+                  BearyReachability.shared.isOnline else { return }
+            probe.status = status
+            probe.errorCode = errorCode
+            self.renderSyncStateDirect()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        accountProbe = nil
+        for observer in accountObservers { NotificationCenter.default.removeObserver(observer) }
+        accountObservers.removeAll()
         lanSection.pageWillDisappear()
+    }
+
+    private var iCloudFootnoteKey: String? {
+        guard BearyCloudKitSync.isEnabled else { return "settings.sync.icloud_off_footnote" }
+        guard let probe = accountProbe, probe.isCurrent, let status = probe.status else { return nil }
+        switch probe.errorCode {
+        case .networkUnavailable, .networkFailure: return "settings.sync.icloud_network_footnote"
+        case .accountTemporarilyUnavailable: return "settings.sync.icloud_unavailable_footnote"
+        case .permissionFailure: return "settings.sync.icloud_restricted_footnote"
+        default: break
+        }
+        switch status {
+        case .available: return nil
+        case .noAccount: return "settings.sync.icloud_no_account_footnote"
+        case .restricted: return "settings.sync.icloud_restricted_footnote"
+        case .temporarilyUnavailable: return "settings.sync.icloud_unavailable_footnote"
+        case .couldNotDetermine: return "settings.sync.icloud_unknown_footnote"
+        @unknown default: return "settings.sync.icloud_unknown_footnote"
+        }
     }
 
     /// 广播合并：同一 runloop 内连到的多条只处理一次。
@@ -78,6 +135,9 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.syncStateRefreshScheduled = false
+            if self.accountProbe?.isCurrent != true {
+                self.probeICloudAccount()
+            }
             self.renderSyncStateDirect()
         }
     }
@@ -93,7 +153,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
     private func syncPageSignature(conflictCount: Int) -> String {
         return [
             String(BearyCloudKitSync.isEnabled),
-            String(describing: iCloudAccountAvailable),
+            iCloudFootnoteKey ?? "",
             String(conflictCount),
             String(isDeletingData),
         ].joined(separator: "|")
@@ -165,17 +225,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             action: #selector(wifiOnlyChanged(_:))
         )
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [iCloudRow, wifiRow]))
-        // iCloud 未开启说清（批3 6A）：开关关、或开关开但系统
-        // iCloud 账号不可用，组下脚注各说一句后果与下一步；
-        // 可用／未探明不加字，页面保持安静。
-        let iCloudFootnoteKey: String?
-        if !BearyCloudKitSync.isEnabled {
-            iCloudFootnoteKey = "settings.sync.icloud_off_footnote"
-        } else if iCloudAccountAvailable == false {
-            iCloudFootnoteKey = "settings.sync.icloud_unavailable_footnote"
-        } else {
-            iCloudFootnoteKey = nil
-        }
+        // 账号可用不代表已经同步。局域网状态只由下方独立开关和设备行展示。
         if let iCloudFootnoteKey {
             let iCloudFootnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
             iCloudFootnote.text = NSLocalizedString(iCloudFootnoteKey, comment: "")
@@ -186,8 +236,7 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
         contentStack.addArrangedSubview(lanSection.sectionView)
         renderDeleteDataCard()
         // 同步去向一段实话：同步到哪、正文不经 Beary 服务器、
-        // 只留本机不走；与上方 iCloud 关闭/不可用脚注分工不同
-        // （那两句说当前状态，这段说去向）。
+        // 只留本机不走。这里说明可选的同步方式，不表示当前已同步。
         let footnote = makeLabel(font: BearyDynamicType.captionFont(), color: BearyColors.gray, lines: 0)
         footnote.text = NSLocalizedString("settings.sync.footnote", comment: "")
             + NSLocalizedString("settings.sync.device_only_footnote", comment: "")
@@ -484,9 +533,8 @@ final class BearySyncSettingsViewController: BearySettingsSubpageViewController 
             BearySyncRouter.dropAllICloudTransports()
         }
         BearyEntrySync.shared.kickForCurrentUser()
-        render()
-        // 刚打开开关时账号态可能还没探明，补探一次让脚注及时出现。
         probeICloudAccount()
+        render()
     }
 
 }
