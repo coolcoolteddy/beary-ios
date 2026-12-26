@@ -47,6 +47,54 @@ enum BearyBeijingDay {
         return cal
     }
 
+    enum LunarNewYearHoliday: Equatable {
+        case eve, firstDay
+    }
+
+    /// The official civil date boundary is shared by the picker, festival
+    /// fall, calendar and annual report. The HKO 2027 conversion table lists
+    /// February 5 as lunar December 29 and February 6 as first day; the new
+    /// moon is at 23:56 local, close enough to midnight for calendar engines
+    /// to disagree by one day. Correct this documented boundary only.
+    /// https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf
+    static func lunarNewYearHoliday(on date: Date, timeZone: TimeZone,
+                                    lunarComponents: DateComponents? = nil) -> LunarNewYearHoliday? {
+        let civil = calendar(timeZone: timeZone)
+        let parts = civil.dateComponents([.year, .month, .day], from: date)
+        if parts.year == 2027 {
+            guard parts.month == 2 else { return nil }
+            switch parts.day {
+            case 5: return .eve
+            case 6: return .firstDay
+            default: return nil
+            }
+        }
+        var lunar = Calendar(identifier: .chinese)
+        lunar.timeZone = timeZone
+        let today = lunarComponents ?? lunar.dateComponents([.month, .day, .isLeapMonth], from: date)
+        if today.month == 1, today.day == 1, today.isLeapMonth != true { return .firstDay }
+        // Lunar December can have 29 or 30 days. The next civil day, not
+        // another 24 elapsed hours or a hard-coded day 30, proves the eve.
+        guard today.month == 12, let day = today.day, day >= 29,
+              let next = civil.date(byAdding: .day, value: 1, to: civil.startOfDay(for: date)) else { return nil }
+        let tomorrow = lunar.dateComponents([.month, .day, .isLeapMonth], from: next)
+        return tomorrow.month == 1 && tomorrow.day == 1 && tomorrow.isLeapMonth != true ? .eve : nil
+    }
+
+    /// Actual first day in the requested civil calendar year. The annual
+    /// report uses this same rule and retains the existing seven-day window.
+    static func lunarNewYearDate(year: Int, timeZone: TimeZone) -> Date? {
+        let civil = calendar(timeZone: timeZone)
+        guard var date = civil.date(from: DateComponents(year: year, month: 1, day: 1)) else { return nil }
+        for _ in 0..<366 {
+            if lunarNewYearHoliday(on: date, timeZone: timeZone) == .firstDay { return date }
+            guard let next = civil.date(byAdding: .day, value: 1, to: date) else { return nil }
+            date = next
+            if civil.component(.year, from: date) != year { break }
+        }
+        return nil
+    }
+
     /// 毫秒时间戳 → 指定时区的年月日。
     static func components(ofMs ms: Int, tzName: String?) -> (year: Int, month: Int, day: Int)? {
         let date = Date(millisecondsSince1970: ms)
