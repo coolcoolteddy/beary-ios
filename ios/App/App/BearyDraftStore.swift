@@ -792,6 +792,7 @@ enum BearyDraftStore {
         var attachmentOriginals: [BearyDiaryAttachment]? = nil
         var bookSelectionChanged: Bool? = nil
         var bookId: String? = nil
+        var songIntent: BearyEditSongIntent? = nil
         var updatedAt: TimeInterval
 
         /// 空检查点：标题与正文双空（去首尾空白后）。正文空时发布按钮禁用、
@@ -802,7 +803,7 @@ enum BearyDraftStore {
                 && (title ?? "").trimmed.isEmpty
                 && images.isEmpty && video == nil && videoRemoved != true
                 && voice == nil && !voiceRemoved
-                && (attachments?.isEmpty ?? true) && diaryDate == nil
+                && (attachments?.isEmpty ?? true) && diaryDate == nil && songIntent == nil
         }
     }
 
