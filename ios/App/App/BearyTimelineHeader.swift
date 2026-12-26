@@ -291,18 +291,26 @@ final class BearyTimelineDayHeaderView: UIView {
         }
     }
 
+    // 吸顶滚动只保留上次测量。日期、可用宽度或实际字体改变时重新排版。
+    private var lastMeasurement: (title: String, width: CGFloat, font: UIFont, height: CGFloat)?
+
     /// 与约束同口径的组头高（吸顶顶替贴合点用，不等布局落定）：
     /// 上下边距 + 标题在可用宽（总宽 − 左右 16）内的折行高。
-    static func height(title: String, width: CGFloat, kind: Kind) -> CGFloat {
+    func height(title: String, width: CGFloat) -> CGFloat {
         let font = BearyDynamicType.daySectionHeaderFont()
         // 宽未落定（布局前）按单行估，不让零宽折行把高度算爆。
         guard width > 32 else { return kind.topInset + ceil(font.lineHeight) + kind.bottomInset }
+        if let cached = lastMeasurement, cached.title == title, cached.width == width, cached.font == font {
+            return cached.height
+        }
         let textWidth = width - 32
         let textHeight = (title as NSString).boundingRect(
             with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font], context: nil).height
-        return kind.topInset + ceil(textHeight) + kind.bottomInset
+        let height = kind.topInset + ceil(textHeight) + kind.bottomInset
+        lastMeasurement = (title, width, font, height)
+        return height
     }
 
     @objc private func retryTapped() { onRetry?() }
@@ -481,12 +489,10 @@ extension BearyTimelineViewController {
             stickyHeaderCurrentSection = current
             stickyHeaderCurrentTitle = title
         }
-        // 顶替贴合点取共用组件同口径量高，与真实组头同高。
-        let headerHeight = BearyTimelineDayHeaderView.height(
-            title: title, width: stickyHeaderContainer.bounds.width, kind: .date)
         var offset: CGFloat = 0
         let next = current + 1
         if next < count {
+            let headerHeight = stickyHeaderView.height(title: title, width: stickyHeaderContainer.bounds.width)
             // 下一组头位置认 rectForHeader 几何，不认 headerView
             // 是否已建：组头刚进顶替区时视图可能尚未创建，旧版
             // 因此整段顶替不发生、旧日期直接消失（2026-12-21
