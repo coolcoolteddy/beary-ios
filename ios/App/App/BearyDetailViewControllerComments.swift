@@ -1045,27 +1045,27 @@ extension BearyDetailViewController {
 
     /// 左滑露出的红桶点按：同样先进删除确认。
     @objc func commentDeleteButtonTapped(_ sender: UIButton) {
-        let items = commentDisplayItems
-        guard items.indices.contains(sender.tag) else { return }
-        confirmDeleteComment(key: items[sender.tag].key)
+        guard let row = sender.superview as? BearyCommentRowView,
+              row.deleteButton === sender else { return }
+        confirmDeleteComment(key: row.commentKey)
     }
 
     /// 删除确认（2026-12-15 Li 定长按／左滑出删除＋确认）：确认后
     /// 走既有删除逻辑（本地墓碑＋撤销 toast），取消不动数据。
     func confirmDeleteComment(key: String) {
-        let items = commentDisplayItems
-        guard let index = items.firstIndex(where: { $0.key == key }) else { return }
-        let summary = items[index].content.trimmed
+        let owner = BearyBookmarkStore.currentOwner()
+        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
+              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
+              commentDisplayItems.contains(where: { $0.key == key }),
+              let selected = comments.first(where: { $0.uuid == key && $0.entryId == entryId }) else { return }
+        let summary = selected.content.trimmed
         BearyConfirmSheet.show(
             from: self,
             title: NSLocalizedString("detail.comments.delete", comment: ""),
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.comments.delete", comment: ""), style: .destructive) { [weak self] in
-                    guard let self = self else { return }
-                    let button = UIButton()
-                    button.tag = index
-                    self.commentDeleteTapped(button)
+                    self?.deleteLocalComment(selected, expectedOwner: owner, clearTicket: clearTicket)
                 },
                 BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
             ]
@@ -1338,22 +1338,6 @@ extension BearyDetailViewController {
                 viewer.focusReturnElement = imageView
             }
         }
-    }
-
-    /// 删除（polish-p2-17 撤销保留）：本地行写墓碑立即生效，
-    /// 撤销窗口内恢复原记录；同步腿延迟到窗口后才踢，墓碑
-    /// 外发前撤销才是真撤销（已外发的墓碑合并恒胜、撤销失效，
-    /// 见 BearyProfileAssetsStore.restoreComment）。旧 fallback
-    /// 行先迁入本地再写墓碑（不调服务端删除口，服务端副本靠
-    /// 映射抑制＋墓碑同步收口，切片 4 统一清）；迁移失败行
-    /// 插回＋toast。删评论不删图字节。
-    @objc func commentDeleteTapped(_ sender: UIButton) {
-        let items = commentDisplayItems
-        guard items.indices.contains(sender.tag), let entryId = entry.id else { return }
-        let item = items[sender.tag]
-        let accountId = BearyCommentLocal.accountId
-        guard let removed = comments.first(where: { $0.uuid == item.key }) else { return }
-        deleteLocalComment(removed)
     }
 
     /// 墓碑外发延迟：撤销 toast 动作档 4 秒、VoiceOver 8 秒，
@@ -2061,7 +2045,10 @@ extension BearyDetailViewController {
     /// 批注删除确认与评论删除同口径：站内底 sheet、红色删除钮，
     /// 说明带批注原文摘要；无底部「取消」，抓手下滑／遮罩点按即取消。
     func confirmDeleteAnnotation(uuid: String) {
-        guard let record = comments.first(where: { $0.uuid == uuid }) else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        guard isAuthor, hasCurrentCommentProjection, let entryId = entry.id,
+              let clearTicket = BearyLocalClearDurableState.captureLocalMutation(),
+              let record = comments.first(where: { $0.uuid == uuid && $0.entryId == entryId }) else { return }
         let summary = record.content.trimmed
         BearyConfirmSheet.show(
             from: self,
@@ -2069,7 +2056,7 @@ extension BearyDetailViewController {
             message: summary.isEmpty ? nil : summary.truncated(to: 60),
             actions: [
                 BearyConfirmSheet.Action(title: NSLocalizedString("detail.annotation.delete", comment: ""), style: .destructive) { [weak self] in
-                    self?.deleteLocalComment(record)
+                    self?.deleteLocalComment(record, expectedOwner: owner, clearTicket: clearTicket)
                 },
             ]
         )
@@ -2077,11 +2064,27 @@ extension BearyDetailViewController {
 
     /// 本地批注／评论删除共用：写墓碑立即生效、撤销窗口内恢复、
     /// 同步腿延迟踢（与原文末删除同口径）；重渲染后选中字恢复原色。
-    func deleteLocalComment(_ removed: BearyCommentSyncRecord) {
-        guard let entryId = entry.id else { return }
-        let accountId = BearyCommentLocal.accountId
-        BearyProfileAssetsStore.removeComment(
-            uuid: removed.uuid, entryId: entryId, accountId: accountId)
+    func deleteLocalComment(_ removed: BearyCommentSyncRecord,
+                            expectedOwner: BearyBookmarkProjection.Owner,
+                            clearTicket: BearyLocalClearDurableState.LocalMutationTicket) {
+        let entryId = removed.entryId
+        let isAuthorized = { [weak self] in
+            guard let self = self else { return false }
+            return self.isAuthor && self.hasCurrentCommentProjection && self.entry.id == entryId
+                && expectedOwner == BearyBookmarkStore.currentOwner()
+                && BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+        }
+        guard isAuthorized() else { return }
+        let accountId = expectedOwner.accountId
+        let receipt = BearyProfileAssetsStore.removeConfirmedComment(
+            removed, accountId: accountId, clearTicket: clearTicket, isAuthorized: isAuthorized)
+        guard isAuthorized() else { return }
+        guard let receipt else {
+            reloadLocalComments(entryId: entryId)
+            renderComments()
+            BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
+        }
         reloadLocalComments(entryId: entryId)
         renderComments()
         scheduleCommentDeleteKick()
@@ -2091,11 +2094,17 @@ extension BearyDetailViewController {
                                 ? "detail.annotation.deleted"
                                 : "detail.comments.deleted", comment: ""),
                         actionTitle: NSLocalizedString("common.undo", comment: "")) { [weak self] in
-            guard let self = self else { return }
-            BearyProfileAssetsStore.restoreComment(removed, accountId: accountId)
+            guard let self = self, isAuthorized() else { return }
+            let restored = BearyProfileAssetsStore.restoreConfirmedComment(receipt, accountId: accountId,
+                                                                           isAuthorized: isAuthorized)
+            guard isAuthorized() else { return }
             self.reloadLocalComments(entryId: entryId)
             self.renderComments()
-            self.scheduleCommentDeleteKick()
+            if restored {
+                self.scheduleCommentDeleteKick()
+            } else {
+                BearyToast.show(in: self.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            }
         }
     }
 }

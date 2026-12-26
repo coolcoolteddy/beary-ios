@@ -689,6 +689,17 @@ enum BearyProfileAssetsStore {
     /// 主线程，锁内调用不死锁。
     private static let mutationLock = NSLock()
 
+    // UI undo receipts are finite and process-local (the toast is, too).
+    // Every successful save drops receipts when their exact tombstone
+    // changes; a restore/delete ABA cannot reuse an old token.
+    private struct ActiveCommentDeletion {
+        let token: UUID
+        let tombstone: BearyCommentSyncRecord
+        let order: UInt64
+    }
+    private static var activeCommentDeletions: [String: ActiveCommentDeletion] = [:]
+    private static var commentDeletionOrder: UInt64 = 0
+
     /// Single local bucket (settled 2026-12-22): diaries and comments
     /// ignore the account, so accountId never selects a different set.
     /// Owner authorization is enforced by callers, not by bucketing.
@@ -825,6 +836,13 @@ enum BearyProfileAssetsStore {
         }) else { return false }
         UserDefaults.standard.set(data, forKey: storeKey)
         BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
+        if !activeCommentDeletions.isEmpty {
+            let tracked = set.comments.filter { activeCommentDeletions[$0.uuid] != nil }
+            let byUUID = Dictionary(grouping: tracked, by: { $0.uuid })
+            activeCommentDeletions = activeCommentDeletions.filter { pair in
+                byUUID[pair.key] == [pair.value.tombstone]
+            }
+        }
         cacheLock.lock()
         cachedSetData = data
         cachedSet = set
@@ -1055,6 +1073,99 @@ enum BearyProfileAssetsStore {
         }
         save(current, accountId: accountId)
         postChanged()
+    }
+
+    /// Receipt for a confirmed local deletion. The original admission
+    /// ticket is retained for undo; neither a cleared table nor a later
+    /// deletion of the same UUID authorizes an old toast.
+    struct ConfirmedCommentDeletion {
+        let original: BearyCommentSyncRecord
+        fileprivate let token: UUID
+        fileprivate let clearTicket: BearyLocalClearDurableState.LocalMutationTicket
+    }
+
+    /// A confirmed UI deletion must still identify exactly the record that
+    /// was selected. Admitting the finite mutation under the original
+    /// clear ticket lets local clear drain it before deleting destinations.
+    static func removeConfirmedComment(
+        _ expected: BearyCommentSyncRecord, accountId: Int,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        isAuthorized: () -> Bool
+    ) -> ConfirmedCommentDeletion? {
+        guard !expected.deleted, !expected.entryId.isEmpty else { return nil }
+        return BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> ConfirmedCommentDeletion? in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            guard isAuthorized(), var current = completeExportSet(accountId: accountId) else { return nil }
+            let matches = current.comments.indices.filter { current.comments[$0].uuid == expected.uuid }
+            guard matches.count == 1, let index = matches.first,
+                  current.comments[index].entryId == expected.entryId,
+                  current.displayableComments(entryId: expected.entryId).first(where: {
+                      $0.uuid == expected.uuid
+                  }) == expected else { return nil }
+            // Keep the original raw record for undo, not its normalized UI copy.
+            let original = current.comments[index]
+            let tombstone = confirmedCommentTombstone(original)
+            current.comments[index] = tombstone
+            guard isAuthorized(), save(current, accountId: accountId) else { return nil }
+            postChanged()
+            guard confirmsCommentMutationSave(current, accountId: accountId) else { return nil }
+            let token = UUID()
+            if activeCommentDeletions.count >= 64,
+               let oldest = activeCommentDeletions.min(by: { $0.value.order < $1.value.order }) {
+                activeCommentDeletions.removeValue(forKey: oldest.key)
+            }
+            commentDeletionOrder &+= 1
+            activeCommentDeletions[original.uuid] = ActiveCommentDeletion(
+                token: token, tombstone: tombstone, order: commentDeletionOrder)
+            return ConfirmedCommentDeletion(original: original, token: token, clearTicket: clearTicket)
+        } ?? nil
+    }
+
+    /// The UI success/undo receipt follows actual primary and last-good
+    /// readback, not merely the write attempt. Caller holds mutationLock.
+    private static func confirmsCommentMutationSave(_ expected: BearyProfileAssetsSet,
+                                                     accountId: Int) -> Bool {
+        let storeKey = key(accountId: accountId)
+        let defaults = UserDefaults.standard
+        guard let bytes = defaults.data(forKey: storeKey),
+              bytes == defaults.data(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)),
+              !BearyStoreSchema.isNewerThanSupported(bytes),
+              let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes)
+        else { return false }
+        return decoded == expected
+    }
+
+    private static func confirmedCommentTombstone(_ record: BearyCommentSyncRecord) -> BearyCommentSyncRecord {
+        var tombstone = record
+        tombstone.deleted = true
+        tombstone.content = ""
+        tombstone.imageHash = nil
+        tombstone.anchor = nil
+        return tombstone
+    }
+
+    /// Undo only the active receipt and its exact present tombstone.
+    @discardableResult
+    static func restoreConfirmedComment(_ receipt: ConfirmedCommentDeletion, accountId: Int,
+                                        isAuthorized: () -> Bool) -> Bool {
+        let original = receipt.original
+        return BearyLocalClearDurableState.withLocalMutation(receipt.clearTicket) { () -> Bool in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            guard isAuthorized(),
+                  activeCommentDeletions[original.uuid]?.token == receipt.token,
+                  var current = completeExportSet(accountId: accountId) else { return false }
+            let matches = current.comments.indices.filter { current.comments[$0].uuid == original.uuid }
+            guard matches.count == 1, let index = matches.first,
+                  current.comments[index] == confirmedCommentTombstone(original) else { return false }
+            current.comments[index] = original
+            guard isAuthorized(), save(current, accountId: accountId) else { return false }
+            postChanged()
+            guard confirmsCommentMutationSave(current, accountId: accountId) else { return false }
+            activeCommentDeletions.removeValue(forKey: original.uuid)
+            return true
+        } ?? false
     }
 
     /// 撤销删除（窗口内）：把 UI 持有的原记录写回活态。墓碑若已
