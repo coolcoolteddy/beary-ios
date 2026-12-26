@@ -476,6 +476,7 @@
 		E25B00000000000000000002 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
 		E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
 		E25B00000000000000000005 /* BearyEditorIndentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000004 /* BearyEditorIndentationTests.swift */; };
+		E26D00000000000000000005 /* BearyEditorTokenFidelityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */; };
 		CDF477EC6E1785967F6F7A9C /* BearySettingsStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */; };
 		F608EB181590FA961077F15A /* BearySettingsSubpages2.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */; };
 		D18BA93DC4D443718F37D7E5 /* BearySyncSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63A91710B42D40078B81CF31 /* BearySyncSettingsViewController.swift */; };
@@ -1706,6 +1707,7 @@
 		E21B00000000000000000001 /* BearySettingsIconChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsIconChange.swift; sourceTree = "<group>"; };
 		E25B00000000000000000001 /* BearyEditorIndentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentation.swift; sourceTree = "<group>"; };
 		E25B00000000000000000004 /* BearyEditorIndentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentationTests.swift; sourceTree = "<group>"; };
+		E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorTokenFidelityTests.swift; sourceTree = "<group>"; };
 		D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsStorage.swift; sourceTree = "<group>"; };
 		F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSubpages2.swift; sourceTree = "<group>"; };
 		63A91710B42D40078B81CF31 /* BearySyncSettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncSettingsViewController.swift; sourceTree = "<group>"; };
@@ -3603,6 +3605,7 @@
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
 				B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */,
 				E25B00000000000000000004 /* BearyEditorIndentationTests.swift */,
+				E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */,
 				D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */,
 				5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */,
 				0FE0A909F841D088EFA83C13 /* BearySyncEncryptionTransportTests.swift */,
@@ -5026,6 +5029,7 @@
 				E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */,
 				E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */,
 				E25B00000000000000000005 /* BearyEditorIndentationTests.swift in Sources */,
+				E26D00000000000000000005 /* BearyEditorTokenFidelityTests.swift in Sources */,
 				66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */,
 				80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */,
 				22CFA4B76B540A3E6B73598C /* BearySheetSizing.swift in Sources */,

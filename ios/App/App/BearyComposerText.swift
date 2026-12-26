@@ -149,7 +149,8 @@ extension BearyComposerViewController {
     func textViewDidChange(_ textView: UITextView) {
         // 审计二轮 08：组词落字后补执行被跳过的主题换色（两处 marked 都空才补；
         // refresh 内已清标记，程序化重建不触发本回调，不会重入）。
-        if inlineMoodRefreshPending, textView.markedTextRange == nil, headlineField.markedTextRange == nil {
+        if inlineMoodRefreshPending, textView.markedTextRange == nil, headlineField.markedTextRange == nil,
+           !writingToolsSessionActive {
             refreshInlineMoodImages()
         }
         if textView === headlineField {
@@ -178,9 +179,21 @@ extension BearyComposerViewController {
         scheduleAccountingRefresh()
         // 审计第 26 项：正文变化递增编辑版本（标题分支已由 headlineDidChange 递增）。
         editorEditVersion += 1
-        // 实时编辑：组词中不上送半成品，提交后整词过去。
+        // 实时编辑：组词中不上送半成品，提交后整词过去。正文与光标都
+        // 走记号口径——textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
+        // 传过去记号即丢、远端回填还会把占位落进草稿。
         if !applyingRemoteText, textView.markedTextRange == nil {
-            realtimeSession?.localTextChanged(textView.text ?? "", cursorUTF16: textView.selectedRange.location)
+            let tokenText = committedContent()
+            realtimeSession?.localTextChanged(
+                tokenText,
+                cursorUTF16: BearyInlineToken.tokenUTF16Offset(
+                    forEditorUTF16Offset: textView.selectedRange.location,
+                    in: tokenText, collapses: tokenCollapsesToAttachment))
+            // 组词/Writing Tools 期间延后的远端正文：本地改动已上送，
+            // 现在合并回填（flush 内先差分本地再取合并全文）。
+            if pendingRemoteBodyText != nil, !writingToolsSessionActive {
+                flushDeferredProgrammaticBodyEdits()
+            }
         }
         updateCountLabel()
         updatePublishState()
@@ -206,6 +219,103 @@ extension BearyComposerViewController {
         guard scrollView === textView else { return }
         bodyGIFOverlay.updateVisibility()
         bodyMoodOverlay.updateVisibility()
+    }
+
+    /// 记号是否真会转成附件（与 BearyText.inlineAttributedText 同口径）：
+    /// 心情 key 在白名单内、GIF rand 能在已插 key 里找回完整 key 才转，
+    /// 其余记号渲染留原文。光标在记号/编辑器两种形态间换算时用。
+    func tokenCollapsesToAttachment(_ token: String) -> Bool {
+        if token.hasPrefix("[mood:") {
+            return BearyText.bearMoodKeys.contains(String(token.dropFirst(6).dropLast()))
+        }
+        if token.hasPrefix("[gif:") {
+            return BearyGIF.fullKey(for: String(token.dropFirst(5).dropLast()), in: inlineGifKeys) != nil
+        }
+        return false
+    }
+
+    /// Writing Tools 会话进行中（正文/标题任一）。程序化整篇改文
+    /// （远端回填、删标签重建、深浅/字号/行高重建）与组词 markedText
+    /// 同层互斥：会话中只记待办、会话结束统一补做，不中途整篇替换。
+    var writingToolsSessionActive: Bool {
+        if #available(iOS 18.0, *) {
+            return textView.isWritingToolsActive || headlineField.isWritingToolsActive
+        }
+        return false
+    }
+
+    /// 正文模型是记号纯文本，粗体/列表等富文本结果保存即丢：声明只收
+    /// 纯文本结果，面板改写/校对的产物与落盘口径一致，不静默降级。
+    func configureWritingToolsResultOptions() {
+        if #available(iOS 18.0, *) {
+            textView.allowedWritingToolsResultOptions = [.plainText]
+            headlineField.allowedWritingToolsResultOptions = [.plainText]
+        }
+    }
+
+    /// Writing Tools 会话结束：补做会话期间延后的程序化改文。
+    /// 派到下一拍再跑，等 isWritingToolsActive 落定为 false。
+    @available(iOS 18.0, *)
+    func textViewWritingToolsDidEnd(_ textView: UITextView) {
+        DispatchQueue.main.async { [weak self] in
+            self?.flushDeferredProgrammaticBodyEdits()
+        }
+    }
+
+    /// 补做延后的程序化整篇改文（远端回填、删标签、深浅/字号/行高
+    /// 重建）。组词或 Writing Tools 仍在进行时不动，待下次触发。
+    func flushDeferredProgrammaticBodyEdits() {
+        guard textView.markedTextRange == nil, headlineField.markedTextRange == nil,
+              !writingToolsSessionActive else { return }
+        if let pending = pendingRemoteBodyText {
+            pendingRemoteBodyText = nil
+            // 先把延后期间的本地改动差分进实时文档，取合并全文回填，
+            // 不拿旧远端快照整篇替换抹掉本地改动。
+            let localTokenText = committedContent()
+            let merged = realtimeSession?.mergedTextAfterLocalChange(
+                localTokenText,
+                cursorUTF16: BearyInlineToken.tokenUTF16Offset(
+                    forEditorUTF16Offset: textView.selectedRange.location,
+                    in: localTokenText, collapses: tokenCollapsesToAttachment)) ?? pending
+            applyRemoteBodyText(merged)
+        }
+        if !pendingRemovedHashTags.isEmpty {
+            let removed = pendingRemovedHashTags
+            pendingRemovedHashTags = []
+            removeHashTokens(forTags: removed)
+        }
+        if inlineMoodRefreshPending {
+            refreshInlineMoodImages()
+        }
+        if bodyFontRefreshPending {
+            applyEffectiveBodyFont()
+        }
+        if bodyLineHeightRefreshPending {
+            applyBodyLineHeight()
+        }
+    }
+
+    /// 实时编辑远端回填：记号形态全文走 setBodyAttributedText 转回
+    /// 附件（与草稿回填同口径），光标按记号长度映射回编辑器格位；
+    /// 组词/Writing Tools 会话中只留最新一份延后合并应用。
+    func applyRemoteBodyText(_ text: String) {
+        guard textView.markedTextRange == nil, !writingToolsSessionActive else {
+            pendingRemoteBodyText = text
+            return
+        }
+        let tokenCursor = BearyInlineToken.tokenUTF16Offset(
+            forEditorUTF16Offset: textView.selectedRange.location,
+            in: committedContent(), collapses: tokenCollapsesToAttachment)
+        applyingRemoteText = true
+        setBodyAttributedText(text)
+        textView.selectedRange = NSRange(
+            location: BearyInlineToken.editorUTF16Offset(
+                forTokenUTF16Offset: tokenCursor, in: text,
+                collapses: tokenCollapsesToAttachment),
+            length: 0)
+        applyingRemoteText = false
+        editorEditVersion += 1
+        scheduleDraftSave()
     }
 
     /// 已落字正文：全文去掉拼音组合串（marked range）后的部分。只作快照读取，
@@ -283,6 +393,11 @@ extension BearyComposerViewController {
     /// 同步；字符偏移不变，光标与选区原地保留（程序化重建不触发
     /// textViewDidChange，不重入）。
     func applyEffectiveBodyFont() {
+        guard !writingToolsSessionActive else {
+            bodyFontRefreshPending = true
+            return
+        }
+        bodyFontRefreshPending = false
         let font = effectiveBodyFont
         let current = textView.attributedText ?? NSAttributedString()
         let savedRange = textView.selectedRange
@@ -371,8 +486,10 @@ extension BearyComposerViewController {
     /// 深浅切换时重建内联熊脸的深浅变体：先转记号再转回图，光标按可见格复位
     /// （组词中不做，免得打断输入法；下次打开编辑器自然是新变体）。
     func refreshInlineMoodImages() {
-        guard textView.markedTextRange == nil, headlineField.markedTextRange == nil else {
-            // 审计二轮 08：组词期间跳过换色，记待刷新、落字后补执行（见 textViewDidChange）。
+        guard textView.markedTextRange == nil, headlineField.markedTextRange == nil,
+              !writingToolsSessionActive else {
+            // 审计二轮 08：组词期间跳过换色，记待刷新、落字后补执行（见 textViewDidChange）；
+            // Writing Tools 会话中同理，记待刷新、会话结束补执行。
             inlineMoodRefreshPending = true
             return
         }

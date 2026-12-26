@@ -514,6 +514,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var realtimeSession: BearyRealtimeEditorSession?
     var realtimeBanner: UILabel?
     var applyingRemoteText = false
+    /// 程序化整篇改文的延后队列（Writing Tools 会话中／组词中不整篇
+    /// 替换，见 BearyComposerText.flushDeferredProgrammaticBodyEdits）：
+    /// 远端正文只留最新一份，删标签累积，字号／行高刷新记待办。
+    var pendingRemoteBodyText: String?
+    var pendingRemovedHashTags: [String] = []
+    var bodyFontRefreshPending = false
+    var bodyLineHeightRefreshPending = false
     /// 快照恢复进编辑器：详情快照预览点「恢复到编辑器」时由容器置入；
     /// setupEditContent 首次回填后以快照文字（标题＋正文）覆盖回填，
     /// 原文仍以 editingEntry 为准——脏检查据此认作已改动，保存走正常 PUT
@@ -1968,22 +1975,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 上锁/暗格不参与，连发现流量都没有。
         if let entry = editingEntry, !entry.isContentVisible { return }
         guard let diaryKey = editingEntry?.id ?? currentDraftId, !diaryKey.isEmpty else { return }
-        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: textView.text ?? "")
+        // 种子走记号口径：textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
+        // 记号在此丢失后远端回填再也补不回来（committedContent 还原记号）。
+        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: committedContent())
         realtimeSession = session
         session.onStateChange = { [weak self] state in
             self?.updateRealtimeBanner(state)
         }
         session.onRemoteText = { [weak self] text in
-            guard let self, self.textView.markedTextRange == nil else { return }
-            let cursor = self.textView.selectedRange
-            self.applyingRemoteText = true
-            self.textView.text = text
-            self.refreshFullBodyIndentation()
-            let location = min(cursor.location, (text as NSString).length)
-            self.textView.selectedRange = NSRange(location: location, length: 0)
-            self.applyingRemoteText = false
-            self.editorEditVersion += 1
-            self.scheduleDraftSave()
+            // 回填走记号口径（applyRemoteBodyText 内 setBodyAttributedText
+            // 把 [mood:]/[gif:] 转回附件）；组词／Writing Tools 会话中
+            // 延后到会话结束再合并应用，不整篇替换打断会话。
+            self?.applyRemoteBodyText(text)
         }
         session.onRemoteCursor = { [weak self] _ in
             // 对方光标锚点已定位，v1 只收状态不画光标旗。

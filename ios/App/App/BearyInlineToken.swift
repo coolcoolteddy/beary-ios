@@ -37,6 +37,64 @@ enum BearyInlineToken {
         return regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
     }
 
+    /// 记号形态文本里全部完整记号的 UTF-16 范围（按出现顺序，不重叠）。
+    static func utf16Ranges(in text: String) -> [NSRange] {
+        guard let regex = regex(for: pattern) else { return [] }
+        let range = NSRange(location: 0, length: (text as NSString).length)
+        return regex.matches(in: text, options: [], range: range).map(\.range)
+    }
+
+    /// 记号形态 UTF-16 偏移 → 编辑器 UTF-16 偏移：能转成附件的记号在
+    /// 编辑器里只占 1 格（U+FFFC），其余文字逐格对应。偏移落在记号
+    /// 内部时吸附到附件之后（光标不进附件内部）；落在记号起点时停在
+    /// 附件之前。`collapses` 判定记号是否真会转附件——未知心情 key、
+    /// 无对应图片 key 的 GIF 渲染时留原文，占格数与记号原文相同，
+    /// 调用方须按渲染口径传入，不能一律按附件算。
+    static func editorUTF16Offset(forTokenUTF16Offset offset: Int, in text: String,
+                                  collapses: (String) -> Bool) -> Int {
+        let ns = text as NSString
+        let clamped = min(max(offset, 0), ns.length)
+        var editorOffset = clamped
+        for range in utf16Ranges(in: text) {
+            guard collapses(ns.substring(with: range)) else { continue }
+            if clamped <= range.location { break }
+            if clamped < range.location + range.length {
+                // 记号内部：吸附到附件之后，前面的记号已按差值扣过。
+                return editorOffset - (clamped - range.location) + 1
+            }
+            editorOffset -= range.length - 1
+        }
+        return editorOffset
+    }
+
+    /// 编辑器 UTF-16 偏移 → 记号形态 UTF-16 偏移（上函数的逆映射）：
+    /// 附件格展开回整段记号长度。偏移正落在附件格上（光标在附件
+    /// 之前）时停在记号起点，越过附件格才算到记号之后。
+    static func tokenUTF16Offset(forEditorUTF16Offset offset: Int, in text: String,
+                                 collapses: (String) -> Bool) -> Int {
+        let ns = text as NSString
+        var tokenOffset = 0
+        var editorOffset = 0
+        for range in utf16Ranges(in: text) {
+            let plainLength = range.location - tokenOffset
+            if offset <= editorOffset + plainLength {
+                return tokenOffset + max(offset - editorOffset, 0)
+            }
+            tokenOffset = range.location
+            editorOffset += plainLength
+            let editorLength = collapses(ns.substring(with: range)) ? 1 : range.length
+            if offset < editorOffset + editorLength {
+                return tokenOffset + (offset - editorOffset)
+            }
+            if offset == editorOffset + editorLength {
+                return tokenOffset + range.length
+            }
+            tokenOffset += range.length
+            editorOffset += editorLength
+        }
+        return min(tokenOffset + max(offset - editorOffset, 0), ns.length)
+    }
+
     /// 去掉尾部半截记号（截断用：切点落在记号中间时不留半截原文）。
     /// 完整记号以 ] 结尾，不会被误伤。
     static func stripTrailingPartial(_ text: String) -> String {
