@@ -16,7 +16,7 @@ import WidgetKit
 /// 摘录开关关时快照只有日期，中／大号显日期＋轻文案。
 /// 条目日期与快照 dayKey 不符（次日预生成、久未开 App）按降级渲染：
 /// 小号热力窗口滚动（新日未知灰点、无橙圈、标截至口径），中／大号骨架，
-/// 过期不渲染旧摘录。
+/// 跨时区回退或日键无效时三尺寸只显示占位，点按回时间线。
 /// 样式跟 App 同一套 token（BearyColors）；深色靠动态色自然跟随。
 /// 点按走 beary:// 深链（详情／时间线／Plus 页）。
 
@@ -142,15 +142,20 @@ struct BearyWidgetEntryView: View {
     /// privacySensitive 遮蔽，无障碍标签同步不读标题／摘录。
     @Environment(\.redactionReasons) private var redactionReasons
 
-    /// 快照相对条目日期过期天数（0＝当日；>0 降级；快照缺失为 0 走骨架）。
-    private var staleDays: Int {
-        guard let snapshot = entry.snapshot,
-              let snapshotDate = Self.parseDayKey(snapshot.dayKey) else { return 0 }
-        let calendar = Calendar.current
-        let entryDay = calendar.startOfDay(for: entry.date)
+    /// 只有同一本地日返回 0。快照来自未来（如跨时区回退）或日键无效时，
+    /// 没有可向前滚动的窗口，三尺寸都不展示快照内容。
+    private static func forwardDays(from dayKey: String, to date: Date, timeZone: TimeZone = .current) -> Int? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        let parser = dayKeyFormatter(timeZone: timeZone)
+        if parser.string(from: date) == dayKey { return 0 }
+        guard let snapshotDate = parser.date(from: dayKey),
+              parser.string(from: snapshotDate) == dayKey else { return nil }
         let snapshotDay = calendar.startOfDay(for: snapshotDate)
-        let diff = calendar.dateComponents([.day], from: snapshotDay, to: entryDay).day ?? 0
-        return max(diff, 0)
+        let entryDay = calendar.startOfDay(for: date)
+        guard let days = calendar.dateComponents([.day], from: snapshotDay, to: entryDay).day,
+              days > 0 else { return nil }
+        return days
     }
 
     var body: some View {
@@ -160,13 +165,14 @@ struct BearyWidgetEntryView: View {
                 // 时间／图，点按进 App 走解锁（深链排队等解锁后落点）。
                 appLockedView
             } else {
+                let days = entry.snapshot.flatMap { Self.forwardDays(from: $0.dayKey, to: entry.date) }
                 switch family {
                 case .systemMedium:
-                    mediumView
+                    reviewView(large: false, staleDays: days)
                 case .systemLarge:
-                    largeView
+                    reviewView(large: true, staleDays: days)
                 default:
-                    smallView
+                    smallView(staleDays: days)
                 }
             }
         }
@@ -203,28 +209,32 @@ struct BearyWidgetEntryView: View {
 
     // MARK: 小号（免费）
 
-    private var smallView: some View {
-        let snapshot = entry.snapshot
-        let heatmap = rolledHeatmap(snapshot?.heatmap ?? "", staleDays: staleDays)
+    private func smallView(staleDays: Int?) -> some View {
+        let snapshot = staleDays == nil ? nil : entry.snapshot
+        let roll = staleDays ?? 0
+        let heatmap = rolledHeatmap(snapshot?.heatmap ?? "", staleDays: roll)
+        let title = NSLocalizedString("widget.heatmap.title", comment: "")
+        let week = snapshot.map { String(format: NSLocalizedString("widget.week.format", comment: ""), $0.weekCount) }
+        let footer = snapshot.map { smallFooter(snapshot: $0, staleDays: roll) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text(NSLocalizedString("widget.heatmap.title", comment: ""))
+                Text(title)
                     .font(Font.subheadline.monospacedDigit())
                     .fontWeight(.bold)
                     .foregroundColor(Color(BearyColors.ink))
                 Spacer()
-                if let snapshot = snapshot {
-                    Text(String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount))
+                if let week = week {
+                    Text(week)
                         .font(Font.caption.monospacedDigit())
                         .fontWeight(.semibold)
                         .foregroundColor(Color(BearyColors.deepOrangeText))
                 }
             }
             HeatDots(levels: heatmap, columns: 7, dotSize: 9, spacing: 6,
-                     todayRing: staleDays == 0 && snapshot != nil)
+                     todayRing: staleDays == 0)
             Spacer(minLength: 0)
-            if let snapshot = snapshot {
-                Text(smallFooter(snapshot: snapshot))
+            if let footer = footer {
+                Text(footer)
                     .font(Font.caption.monospacedDigit())
                     .foregroundColor(Color(BearyColors.gray))
                     .lineLimit(1)
@@ -235,49 +245,28 @@ struct BearyWidgetEntryView: View {
         .padding(14)
         .widgetURL(URL(string: "beary://timeline"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(smallAccessibilityLabel)
+        .accessibilityLabel([title, week, footer].compactMap { $0 }.joined(separator: ", "))
     }
 
-    /// 连写展示值：按日期重算，断链为 0；算不出（nil 重算结果）
-    /// 保留快照值，页脚标截至日期。快照日期解析不出同样算不出。
-    private func displayStreak(snapshot: BearyWidgetSnapshot) -> Int? {
-        guard Self.parseDayKey(snapshot.dayKey) != nil else { return nil }
-        return snapshot.displayStreak(staleDays: staleDays) ?? snapshot.currentStreak
-    }
-
-    private var streakUncertain: Bool {
-        guard let snapshot = entry.snapshot else { return false }
-        return Self.parseDayKey(snapshot.dayKey) == nil
-            || snapshot.displayStreak(staleDays: staleDays) == nil
-    }
-
-    /// 连写次要文案：连着显重算后的连写天数，断链显最长连续，
-    /// 不显连写 0 天（算不出时 displayStreak 已回落快照值，
-    /// 页脚另标截至日期）。
-    private func streakLine(snapshot: BearyWidgetSnapshot) -> String {
-        if let streak = displayStreak(snapshot: snapshot), streak > 0 {
+    /// 连写算不出时保留快照值，小号页脚标截至日期。大号只展示同日快照。
+    private func streakLine(snapshot: BearyWidgetSnapshot, staleDays: Int = 0) -> String {
+        let streak = snapshot.displayStreak(staleDays: staleDays) ?? snapshot.currentStreak
+        if streak > 0 {
             return String(format: NSLocalizedString("widget.streak.format", comment: ""), streak)
         }
         return NSString.localizedStringWithFormat(NSLocalizedString("widget.longest_streak.format", comment: "") as NSString, snapshot.longestStreak) as String
     }
 
-    private func smallFooter(snapshot: BearyWidgetSnapshot) -> String {
-        if staleDays > 0 || streakUncertain {
+    private func smallFooter(snapshot: BearyWidgetSnapshot, staleDays: Int) -> String {
+        let line = streakLine(snapshot: snapshot, staleDays: staleDays)
+        if staleDays > 0 || snapshot.displayStreak(staleDays: staleDays) == nil {
             // 降级：连写／本周是快照那天的口径，标截至日期，不冒充今天。
             let asOf = String(format: NSLocalizedString("widget.as_of.format", comment: ""),
                               Self.displayDateLabel(dayKey: snapshot.dayKey))
-            return "\(streakLine(snapshot: snapshot)) · \(asOf)"
+            return "\(line) · \(asOf)"
         }
         let today = NSLocalizedString(snapshot.wroteToday ? "widget.today.written" : "widget.today.not_written", comment: "")
-        return "\(streakLine(snapshot: snapshot)) · \(today)"
-    }
-
-    private var smallAccessibilityLabel: String {
-        guard let snapshot = entry.snapshot else {
-            return NSLocalizedString("widget.heatmap.title", comment: "")
-        }
-        let week = String(format: NSLocalizedString("widget.week.format", comment: ""), snapshot.weekCount)
-        return "\(NSLocalizedString("widget.heatmap.title", comment: "")), \(week), \(smallFooter(snapshot: snapshot))"
+        return "\(line) · \(today)"
     }
 
     /// 热力串按过期天数滚动：丢最旧、尾部补未知灰点（'0'），窗口恒 35。
@@ -293,21 +282,22 @@ struct BearyWidgetEntryView: View {
         return String(chars.suffix(35))
     }
 
-    // MARK: 中号（Plus 记忆回访）
+    // MARK: 中号／大号（Plus）
 
     @ViewBuilder
-    private var mediumView: some View {
+    private func reviewView(large: Bool, staleDays: Int?) -> some View {
         if let snapshot = entry.snapshot, snapshot.isPlus, staleDays == 0 {
-            mediumContent(snapshot: snapshot)
-        } else if entry.snapshot?.isPlus == true {
-            // Plus 但快照过期：骨架＋点开看看，不露昨日回访摘录，也不催开通。
-            skeletonView(title: NSLocalizedString("widget.memory.title", comment: ""),
-                         hint: NSLocalizedString("widget.excerpt.hidden.hint", comment: ""),
-                         url: URL(string: "beary://timeline"), large: false)
+            if large {
+                largeContent(snapshot: snapshot)
+            } else {
+                mediumContent(snapshot: snapshot)
+            }
         } else {
-            skeletonView(title: NSLocalizedString("widget.memory.title", comment: ""),
-                         hint: NSLocalizedString("widget.locked.action", comment: ""),
-                         url: URL(string: "beary://plus"), large: false)
+            // 画廊和日期有效的免费快照保留开通入口。回退、坏日键或过期 Plus 只进时间线。
+            let offerPlus = entry.snapshot == nil || (staleDays != nil && entry.snapshot?.isPlus == false)
+            skeletonView(title: NSLocalizedString(large ? "widget.review.title" : "widget.memory.title", comment: ""),
+                         hint: NSLocalizedString(offerPlus ? "widget.locked.action" : "widget.excerpt.hidden.hint", comment: ""),
+                         url: URL(string: offerPlus ? "beary://plus" : "beary://timeline"), large: large)
         }
     }
 
@@ -360,21 +350,6 @@ struct BearyWidgetEntryView: View {
     }
 
     // MARK: 大号（Plus 回顾）
-
-    @ViewBuilder
-    private var largeView: some View {
-        if let snapshot = entry.snapshot, snapshot.isPlus, staleDays == 0 {
-            largeContent(snapshot: snapshot)
-        } else if entry.snapshot?.isPlus == true {
-            skeletonView(title: NSLocalizedString("widget.review.title", comment: ""),
-                         hint: NSLocalizedString("widget.excerpt.hidden.hint", comment: ""),
-                         url: URL(string: "beary://timeline"), large: true)
-        } else {
-            skeletonView(title: NSLocalizedString("widget.review.title", comment: ""),
-                         hint: NSLocalizedString("widget.locked.action", comment: ""),
-                         url: URL(string: "beary://plus"), large: true)
-        }
-    }
 
     private func largeContent(snapshot: BearyWidgetSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -702,16 +677,17 @@ struct BearyWidgetEntryView: View {
 
     // MARK: - 日期
 
-    private static func parseDayKey(_ dayKey: String) -> Date? {
+    private static func dayKeyFormatter(timeZone: TimeZone) -> DateFormatter {
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.timeZone = timeZone
         parser.dateFormat = "yyyy-MM-dd"
-        return parser.date(from: dayKey)
+        return parser
     }
 
     /// dayKey（YYYY-MM-DD）→ 本地化日期行（如“2025年12月14日”）。
     private static func displayDateLabel(dayKey: String) -> String {
-        guard let date = parseDayKey(dayKey) else { return dayKey }
+        guard let date = dayKeyFormatter(timeZone: .current).date(from: dayKey) else { return dayKey }
         let formatter = DateFormatter()
         formatter.locale = BearyWidgetLanguage.selection.locale
         formatter.setLocalizedDateFormatFromTemplate("yMMMMd")
