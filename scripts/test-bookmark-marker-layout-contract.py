@@ -38,7 +38,10 @@ assert "bookmarkSourceOwner == projection.owner" in people
 assert "canDisplayBookmark(projection)" in people
 review=read("BearyProfileViewControllerModules.swift")
 assert "bookmarkMetaRow(label: thisDayMetaLabel, marker: thisDayBookmarkMarker)" in review
-assert "bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker)" in review
+assert "bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker," in review
+assert "trailingLabel: randomPersonMemoryLabel" in review
+meta_row=review.split("private func bookmarkMetaRow(",1)[1].split("func refreshReviewBookmarkMarkers(",1)[0]
+assert meta_row.index("if let trailingLabel { items.append(trailingLabel) }") < meta_row.index("items.append(marker)")
 assert "marker.clearBinding()" in review
 assert "let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()" in review
 assert "strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId" in review
@@ -48,7 +51,10 @@ assert "reviewBookmarkCorpusOwner = nil" in read("BearyProfileViewControllerStat
 assert "bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil" in read("BearyProfileViewControllerThisDay.swift")
 random=read("BearyProfileViewControllerRandom.swift")
 assert "sourceOwner: randomBookmarkEntrySourceOwner" in random
-assert random.count("randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner") == 4
+assert random.count("randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner") == 5
+retained=random.split("if let current = currentWalkEntry, let fresh",1)[1].split("} else if let next",1)[0]
+assert "currentWalkEntry = fresh" in retained
+assert "randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner" in retained
 assert "searchBookmarkDataOwner" in search
 assert "projection.owner == searchBookmarkDataOwner" in search
 actual_query=read("BearySearchViewControllerSearch.swift")
