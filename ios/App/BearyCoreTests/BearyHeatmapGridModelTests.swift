@@ -145,7 +145,7 @@ final class BearyHeatmapGridModelTests: XCTestCase {
         XCTAssertTrue(entries.contains("BearyHeatmapProjection.make"))
     }
 
-    func testCachedGridKeepsDotsAndOnlyPanRevealsMoods() throws {
+    func testCachedGridKeepsDotsAndOnlyLongPressRevealsMoods() throws {
         let source = try heatmapSource()
         XCTAssertTrue(source.contains("BearyHeatmapBitmapCacheKey.shouldReuse"))
         XCTAssertTrue(source.contains("cachedBitmap"))
@@ -153,11 +153,11 @@ final class BearyHeatmapGridModelTests: XCTestCase {
         XCTAssertTrue(draw.contains("handDotPath("))
         XCTAssertFalse(draw.contains("BearyEmote"))
         XCTAssertFalse(draw.contains("dayEmoteKeys"))
-        XCTAssertTrue(source.contains("canvas.addGestureRecognizer(moodPan)"))
+        XCTAssertTrue(source.contains("canvas.addGestureRecognizer(moodLongPress)"))
         let trace = try section(source, from: "private func traceMood(", to: "private func leaveMood(")
         XCTAssertTrue(trace.contains("writingDayKey(monthsList[index], day: day)"))
         XCTAssertTrue(trace.contains("dayEmoteKeys[key]"))
-        XCTAssertTrue(trace.contains("if pan.state == .ended"))
+        XCTAssertTrue(trace.contains("if press.state == .ended"))
         XCTAssertFalse(trace.contains("setNeedsDisplay"))
         XCTAssertFalse(trace.contains("openWritingDay("))
         let fade = try section(source, from: "private func leaveMood(", to: "private func clearMoodTrail()")

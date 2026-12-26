@@ -542,11 +542,29 @@ enum BearyVoiceStore {
         let ext = (entry.voiceFileExtension ?? "m4a").lowercased()
         guard supportedExtensions.contains(ext) else { return nil }
         let dest = dir.appendingPathComponent("\(sanitizedId(entryId)).\(ext)")
+        // A hash-backed playback (including restored backups) must not
+        // remove a recording that appeared after the initial stem lookup.
+        // Copy to a unique temporary sibling, verify, then link without
+        // clobbering an existing target. Do not touch a competing file.
+        let staged = dir.appendingPathComponent(".voice-materialize-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: staged) }
         do {
-            try FileManager.copyItemReplacing(at: cached, to: dest)
+            try FileManager.default.copyItem(at: cached, to: staged)
+            guard BearyDiaryAttachmentStore.fileHash(at: staged) == voiceKey else { return nil }
+            if let competing = audioURL(forEntryId: entryId, accountId: accountId) {
+                return competing.pathExtension.lowercased() == ext
+                    && BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey ? competing : nil
+            }
+            try FileManager.default.linkItem(at: staged, to: dest)
             return dest
         } catch {
-            return nil
+            // Atomic link refuses an existing path; only a matching winner
+            // is equivalent to our staged bytes. A newer recording is never
+            // overwritten or deleted by this lazy materialization.
+            guard let competing = audioURL(forEntryId: entryId, accountId: accountId),
+                  competing.pathExtension.lowercased() == ext,
+                  BearyDiaryAttachmentStore.fileHash(at: competing) == voiceKey else { return nil }
+            return competing
         }
     }
 
@@ -2354,6 +2372,15 @@ enum BearyVoiceRecovery {
     private static func recoverAccount(accountId: Int) {
         guard let dir = BearyVoiceStore.directory(forAccount: accountId),
               let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
+        // 普通启动时语音库通常只有已归属音频。先从同一目录快照
+        // 取出待处理引用；没有孤儿恢复入口就不读取草稿和全部历史。
+        let voiceIds: [String] = names.compactMap { name in
+            let suffix = BearyVoiceStore.recordingReferenceSuffix
+            guard name.hasSuffix(suffix) else { return nil }
+            let voiceId = String(name.dropLast(suffix.count))
+            return voiceId.isEmpty ? nil : voiceId
+        }
+        guard !voiceIds.isEmpty else { return }
         let referenced = Set(BearyDraftStore.loadAll(forAccount: accountId)
             .compactMap { $0.voice?.voiceId })
         // 已发布篇的 voiceKey 哈希集合：发布成功但 adopt 前被杀时
@@ -2361,9 +2388,7 @@ enum BearyVoiceRecovery {
         let publishedVoiceKeys = Set(
             (BearyEntrySyncStore.loadReadableEntries(accountId: accountId) ?? [])
                 .compactMap { $0.voiceKey })
-        for name in names where name.hasSuffix(BearyVoiceStore.recordingReferenceSuffix) {
-            let voiceId = String(name.dropLast(BearyVoiceStore.recordingReferenceSuffix.count))
-            guard !voiceId.isEmpty else { continue }
+        for voiceId in voiceIds {
             if referenced.contains(voiceId) {
                 BearyVoiceStore.clearRecordingReference(voiceId: voiceId, accountId: accountId)
                 continue
