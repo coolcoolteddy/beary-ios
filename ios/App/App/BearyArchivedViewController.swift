@@ -30,7 +30,9 @@ final class BearyArchivedViewController: UIViewController {
 
     var vaultScope: BearyDiaryVaultGate.Grant?
     private var page: BearyDiaryLock.MutationPage?
-    private var archivedEntries: [Entry] = []
+    private var archivedEntries: [Entry] = [] {
+        didSet { batchSelect?.scheduleSourceChange() }
+    }
     private var batchSelect: BearyBatchSelectController?
     private var archivedLoading = false
     /// 本地读盘失败（文件在却读不出来）：显失败态＋重试，不冒充真空。

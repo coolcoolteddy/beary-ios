@@ -45,8 +45,28 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     // Dynamic Type rebuilds the overlay but not the selection.
     private var selectionGeneration = UUID()
     private var isExecuting = false
-    private var selected: Set<String> = []
-    private var orderedSelection: [String] = []
+    private var selected = BearyBatchSelection()
+
+    /// Hosts call this when publishing a new list, including offscreen changes.
+    /// Do not enumerate the whole timeline in the display link.
+    private var pendingSource: UUID?
+    func scheduleSourceChange() {
+        guard ownsGlobalSelection, pendingSource != selectionGeneration else { return }
+        let activation = selectionGeneration
+        pendingSource = activation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pendingSource == activation else { return }
+            self.pendingSource = nil
+            if self.selectionGeneration == activation { self.sourceDidChange() }
+        }
+    }
+
+    private func sourceDidChange() {
+        guard ownsGlobalSelection, !isExecuting else { return }
+        selected.retain(Set(config.allIds()))
+        lastLayoutSignature = nil
+        updateChrome()
+    }
 
     private let topBar = UIView()
     private let cancelButton = UIButton(type: .system)
@@ -244,7 +264,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         guard !isActive, let host = host else { return }
         // Handoff removes the old bars, dim, shifts, checks and touch gate
         // synchronously before the replacement can bind the same rows.
+        if let entryId, entryId.isEmpty || !config.allIds().contains(entryId) { return }
         if let previous = Self.activeSelector, previous !== self {
+            guard !previous.isExecuting else { return }
             previous.deactivate(replacing: true)
         }
         guard Self.activeSelector == nil else { return }
@@ -255,10 +277,8 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         Self.activeActivation = selectionGeneration
         let activation = selectionGeneration
         selected.removeAll()
-        orderedSelection.removeAll()
         if let entryId = entryId, !entryId.isEmpty {
             selected.insert(entryId)
-            orderedSelection.append(entryId)
         }
         lastAllSelected = nil
         lastAnnouncedCount = selected.count
@@ -333,7 +353,6 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             BearyAccessibilityActivate.interceptor = nil
         }
         selected.removeAll()
-        orderedSelection.removeAll()
         refreshLink?.invalidate()
         refreshLink = nil
         restoreRowInteractionGate()
@@ -402,6 +421,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(topBar)
 
+        cancelButton.accessibilityIdentifier = "batch.done"
+        selectAllButton.accessibilityIdentifier = "batch.all"
+        countPill.accessibilityIdentifier = "batch.count"
         cancelButton.setTitle(NSLocalizedString("common.done", comment: ""), for: .normal)
         cancelButton.titleLabel?.font = BearyDynamicType.buttonCompactFont()
         cancelButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -543,6 +565,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         }
         for action in config.actions {
             let button = UIButton(type: .system)
+            button.accessibilityIdentifier = "batch." + action.key
             button.tag = actionButtons.count
             let color = action.isDestructive ? BearyColors.destructiveText : BearyColors.ink
             button.setImage(BearyIconImages.image(named: action.iconName, pointSize: 24), for: .normal)
@@ -608,27 +631,23 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     @objc private func cancelTapped() { deactivate() }
 
     @objc private func selectAllTapped() {
-        guard ownsGlobalSelection else { return }
-        let ids = config.allIds().filter { !$0.isEmpty }
-        if selected.count == ids.count {
-            selected.removeAll()
-            orderedSelection.removeAll()
-        } else {
-            selected = Set(ids)
-            orderedSelection = ids
-        }
+        guard ownsGlobalSelection, config.allowsSelectAll, !isExecuting else { return }
+        selected.toggleAll(config.allIds())
         BearyHaptics.selection()
         updateChrome()
         layoutChecks(animatedShift: true)
     }
 
     @objc private func actionTapped(_ sender: UIButton) {
-        guard ownsGlobalSelection, !isExecuting, sender.tag < config.actions.count,
-              !orderedSelection.isEmpty else { return }
+        guard ownsGlobalSelection, !isExecuting, config.actions.indices.contains(sender.tag),
+              actionButtons.contains(where: { $0 === sender }) else { return }
+        let before = selected.count
+        sourceDidChange()
+        guard !selected.isEmpty, selected.count == before else { return }
         isExecuting = true
-        actionButtons.forEach { $0.isEnabled = false }
+        updateChrome()
         let action = config.actions[sender.tag]
-        let ids = orderedSelection
+        let ids = selected.ids
         let executionSelection = selectionGeneration
         var completed = false
         config.onAction(action.key, ids) { [weak self] success in
@@ -636,8 +655,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             completed = true
             guard self?.ownsGlobalSelection == true, self?.selectionGeneration == executionSelection else { return }
             self?.isExecuting = false
-            self?.updateChrome()
-            if success { self?.deactivate() }
+            if success { self?.deactivate() } else { self?.sourceDidChange() }
         }
     }
 
@@ -686,13 +704,18 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func toggle(_ entryId: String) {
-        guard ownsGlobalSelection else { return }
+        guard ownsGlobalSelection, !isExecuting, !entryId.isEmpty else { return }
+        let available = Set(config.allIds())
+        selected.retain(available)
+        guard available.contains(entryId) else {
+            lastLayoutSignature = nil
+            updateChrome()
+            return
+        }
         if selected.contains(entryId) {
             selected.remove(entryId)
-            orderedSelection.removeAll { $0 == entryId }
         } else {
             selected.insert(entryId)
-            orderedSelection.append(entryId)
         }
         BearyHaptics.selection()
         updateChrome()
@@ -964,9 +987,10 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     /// 全选图标两态切换：橙勾错峰约 50ms、单勾约 0.28s 弹簧缩放淡入，
     /// 取消时依次收起变空框；Reduce Motion 或首次显示直接切换。
     private func updateSelectAllIcon() {
-        let ids = config.allIds().filter { !$0.isEmpty }
-        let allSelected = config.allowsSelectAll && !ids.isEmpty
-            && Set(ids).isSubset(of: selected)
+        guard config.allowsSelectAll else { return }
+        let available = Set(config.allIds()).subtracting([""])
+        selectAllButton.isEnabled = !isExecuting && !available.isEmpty
+        let allSelected = selected.covers(available)
         selectAllButton.accessibilityLabel = NSLocalizedString(
             allSelected ? "batch.deselect_all" : "batch.select_all", comment: "")
         guard lastAllSelected != allSelected else { return }

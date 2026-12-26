@@ -432,7 +432,9 @@ final class BearySearchViewController: UIViewController, UITextFieldDelegate, UI
 
     /// 审计 P2-20：最近一次成功渲染的原始结果（供同关键词重渲；重渲走
     /// 同 query 的 lastResultRowKeys，行入场不重播）。
-    var lastRenderedData: SearchResult?
+    var lastRenderedData: SearchResult? {
+        didSet { batchSelect?.scheduleSourceChange() }
+    }
     var lastRenderedQuery: String?
 
     /// 第七轮 01＋02：搜索保位锚点——首个可见结果行的稳定 key
