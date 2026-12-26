@@ -497,6 +497,10 @@ extension BearyDetailViewController {
     /// fallback 显示并迁移。加载键含看者 id，账号切换后同一篇重拉。
     func updateCommentsSection() {
         guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
+            comments = []
+            legacyComments = []
+            commentsLoadedKey = nil
+            renderComments()
             BearyMotion.setHidden(true, on: commentsSectionStack)
             BearyMotion.setHidden(true, on: commentSectionDividerView)
             BearyMotion.setHidden(true, on: commentReplyBar)
@@ -513,7 +517,6 @@ extension BearyDetailViewController {
             _ = BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(
                 accountId: BearyCommentLocal.accountId)
         }
-        reloadLocalComments(entryId: entryId)
         let viewerId = BearyCommentLocal.accountId
         let loadKey = entryId + "|" + String(viewerId)
         if commentsLoadedKey != loadKey {
@@ -521,6 +524,7 @@ extension BearyDetailViewController {
             legacyComments = []
             commentsLoadFailed = false
         }
+        reloadLocalComments(entryId: entryId)
         renderComments()
         applyCommentBottomInsets()
     }
@@ -528,8 +532,16 @@ extension BearyDetailViewController {
     /// 本地评论重读＋旧 fallback 去重（已映射的旧行不再显示，
     /// 本地行已接替）。同步到达／迁移进度／本地增删后都走这里。
     func reloadLocalComments(entryId: String) {
-        let accountId = BearyCommentLocal.accountId
-        comments = BearyProfileAssetsStore.liveComments(entryId: entryId, accountId: accountId)
+        let owner = BearyBookmarkStore.currentOwner()
+        let accountId = owner.accountId
+        guard isAuthor, entry.id == entryId else { comments = []; return }
+        let projected = BearyProfileAssetsStore.displayableComments(entryId: entryId, accountId: accountId)
+        guard owner == BearyBookmarkStore.currentOwner(), isAuthor, entry.id == entryId else {
+            comments = []
+            legacyComments = []
+            return
+        }
+        comments = projected
         if accountId > 0, !legacyComments.isEmpty {
             let mapping = BearyProfileAssetsStore.commentMigrationMapping(accountId: accountId)
             legacyComments.removeAll { mapping[String($0.id)] != nil }
@@ -540,7 +552,10 @@ extension BearyDetailViewController {
     /// 刚到、占位可换真图），重读本地并渲染；渲染签名幂等，
     /// 无变化不重建行。
     @objc func handleProfileAssetsChanged() {
-        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else { return }
+        guard isAuthor, let entryId = entry.id, !entryId.isEmpty else {
+            updateCommentsSection()
+            return
+        }
         reloadLocalComments(entryId: entryId)
         renderComments()
     }
@@ -551,8 +566,8 @@ extension BearyDetailViewController {
     private var commentDisplayItems: [BearyCommentDisplayItem] {
         let baseText = detailBodyAttributedText(entry.content ?? "", fontSize: 17).string
         var items = comments.compactMap { record -> BearyCommentDisplayItem? in
-            // N103：空白正文且无图不渲染空白行（存储/墓碑不动）。
-            if record.content.nonBlank == nil, record.imageHash.nonBlank == nil { return nil }
+            // Blank records and conflicting/deleted UUIDs were already
+            // filtered by the shared card/detail presentation projection.
             if inlineAnnotationRange(for: record, baseText: baseText) != nil {
                 return nil
             }
@@ -1751,16 +1766,16 @@ extension BearyDetailViewController {
     /// 同步到达／增删／正文变化／深浅切换都走这里，删批注即恢复原色。
     func refreshBodyAnnotations() {
         let base = detailBodyAttributedText(entry.content ?? "", fontSize: 17)
-        let signature = [
-            base.string,
-            String(traitCollection.userInterfaceStyle.rawValue),
-            traitCollection.preferredContentSizeCategory.rawValue,
-            comments.map {
-                $0.uuid + "|" + $0.content + "|"
-                    + ($0.anchor?.selectedText ?? "") + "|"
-                    + ($0.imageHash ?? "")
-            }.joined(separator: "\u{1}"),
-        ].joined(separator: "\u{2}")
+        // Full record equality includes changed anchor position/context,
+        // order, media and owner authorization; a selectedText-only key
+        // can incorrectly reuse the previous invisible annotation layout.
+        let author = isAuthor
+        let signature = AnnotationRenderSignature(
+            body: base.string,
+            style: traitCollection.userInterfaceStyle.rawValue,
+            contentSizeCategory: traitCollection.preferredContentSizeCategory.rawValue,
+            isAuthor: author,
+            comments: comments)
         if signature == annotationRenderSignature,
            bodyLabel.attributedText != nil {
             return
@@ -1768,7 +1783,7 @@ extension BearyDetailViewController {
         annotationRenderSignature = signature
         annotationBaseText = base.string
         bodyLabel.isHidden = (entry.content ?? "").isEmpty
-        guard isAuthor, !comments.isEmpty, !base.string.isEmpty else {
+        guard author, !comments.isEmpty, !base.string.isEmpty else {
             bodyLabel.attributedText = base
             annotationLayoutItems = []
             annotationInsertedRanges = []
