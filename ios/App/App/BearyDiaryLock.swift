@@ -196,7 +196,7 @@ enum BearyDiaryLock {
     }
     private static let revealLock = NSRecursiveLock()
     private static var backgroundGeneration = 0
-    private static var revealedEntryIds: Set<RevealKey> = []
+    private static var revealedEntryIds: [RevealKey: UUID] = [:]
 
     // Capture before asking for vault access. Offline local profiles and
     // confirmed guests can mutate their shared local bucket without a token.
@@ -314,13 +314,102 @@ enum BearyDiaryLock {
         // Cell rendering is a hot path. Do not read guest Keychain/cookies
         // merely to reject a diary that has no possible reveal at all.
         guard let id = entry.id, !id.isEmpty,
-              revealLock.withLock({ revealedEntryIds.contains(where: { $0.entryId == id }) }),
+              revealLock.withLock({ revealedEntryIds.contains(where: { $0.key.entryId == id }) }),
               let key = revealKey(entry: entry) else { return false }
-        return revealLock.withLock { revealedEntryIds.contains(key) }
+        return revealLock.withLock { revealedEntryIds[key] != nil }
     }
 
     private static func markRevealed(key: RevealKey) {
-        _ = revealLock.withLock { revealedEntryIds.insert(key) }
+        revealLock.withLock {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
+            revealedEntryIds[key] = UUID()
+        }
+    }
+
+    // A tap precedes Face ID. A locked card can acquire a reveal during
+    // that verification, but must never exchange an existing one for another.
+    final class ResponseIntent {
+        let entry: Entry
+        let owner: MutationIdentity
+        let source: BearyEntrySyncStore.RowSnapshot
+        fileprivate let priorReveal: UUID?
+
+        let vault: BearyDiaryVaultGate.DetailAccess?
+
+        init?(entry: Entry, vault: BearyDiaryVaultGate.DetailAccess?) {
+            guard Thread.isMainThread, let id = entry.id, !id.isEmpty, !entry.isPlaceholder,
+                  !entry.isArchived || vault?.permits(entry) == true,
+                  let owner = MutationIdentity(), let source = BearyEntrySyncStore.RowSnapshot.capture()
+            else { return nil }
+            self.owner = owner
+            self.entry = entry
+            self.source = source
+            self.vault = entry.isArchived ? vault : nil
+            priorReveal = entry.isFaceLocked && !entry.isArchived ? revealKey(entry: entry).flatMap { key in
+                revealLock.withLock { revealedEntryIds[key] }
+            } : nil
+        }
+
+        func matches(_ displayed: Entry) -> Bool {
+            entry.id == displayed.id && BearyEntrySyncStore.sameDisplayedRow(entry, displayed)
+        }
+    }
+
+    final class ResponsePage {
+        private let intent: ResponseIntent
+        private let reveal: RevealKey?
+        private let issuance: UUID?
+        private var live = true
+
+        init?(_ intent: ResponseIntent) {
+            guard Thread.isMainThread, intent.owner.active, intent.source.current() else { return nil }
+            self.intent = intent
+            if intent.entry.isFaceLocked && !intent.entry.isArchived {
+                guard let key = revealKey(entry: intent.entry),
+                      let issued = revealLock.withLock({ revealedEntryIds[key] }),
+                      intent.priorReveal == nil || intent.priorReveal == issued else { return nil }
+                reveal = key
+                issuance = issued
+            } else {
+                reveal = nil
+                issuance = nil
+            }
+        }
+
+        func invalidate() {
+            revealLock.withLock {
+                guard live else { return }
+                BearyPeoplePublicationFence.shared.retirePreparedRow()
+                live = false
+            }
+        }
+
+        var active: Bool {
+            if let vault = intent.vault, !vault.permits(intent.entry) { return false }
+            return intent.owner.active && revealLock.withLock {
+                guard live else { return false }
+                guard let reveal else { return true }
+                return revealedEntryIds[reveal] == issuance
+            }
+        }
+
+        func commit(mine: String?, completion: @escaping (Entry?) -> Void) {
+            let owner = intent.owner
+            guard Thread.isMainThread, active, intent.source.current() else { completion(nil); return }
+            BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId,
+                work: { [self] () -> BearyEntrySyncStore.RowReceipt? in
+                    BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                        BearyEntrySyncStore.commitResponse(accountId: owner.accountId, original: self.intent.entry,
+                            source: self.intent.source, mine: mine, authorized: { self.active })
+                    } ?? nil
+                }, completion: { [self] result in
+                    DispatchQueue.main.async {
+                        guard let receipt = result ?? nil, self.active,
+                              self.intent.source.current(at: receipt.publication) else { completion(nil); return }
+                        completion(receipt.entry)
+                    }
+                })
+        }
     }
 
     private static func ensureRevealResetObserver() {
@@ -586,7 +675,8 @@ enum BearyDiaryLock {
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
         // 锁态变更即清揭示态：刚上锁的篇不得凭旧揭示继续露，取消上锁同理清账。
         revealLock.withLock {
-            revealedEntryIds = Set(revealedEntryIds.filter { $0.entryId != id || $0.accountId != accountId })
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
+            revealedEntryIds = revealedEntryIds.filter { $0.key.entryId != id || $0.key.accountId != accountId }
         }
         if pendingOpen?.key.entryId == id { cancelPendingOpen() }
         // 开关变更即时重算小组件快照：刚上锁的今天篇摘要不得残留在

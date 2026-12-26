@@ -149,43 +149,100 @@ enum BearyBearResponse {
         }
     }
 
-    /// 本地落盘（游客/只留本机/本地独有篇同样落本地，重启不丢）。
-    /// 只补丁 emotes 字段（同 patchPinned 口径）：整篇 upsert 会拿选
-    /// 回应那一刻的旧 entry 覆盖期间的正文编辑，回滚落盘更晚、更危险；
-    /// 盘上无此篇（首落盘）才回落整篇 upsert。
-    static func persist(entry: Entry) {
-        let accountId = BearyDiaryPin.pinAccountId(for: entry)
-        let emotes = entry.emotes
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) {
-            if let entryId = entry.id, !entryId.isEmpty,
-               patchEmotes(accountId: accountId, entryId: entryId, emotes: emotes) {
+    // One presenter owns the tap, the verification continuation and the sheet.
+    // A dismissal before rename retires the install. After rename it only
+    // suppresses stale UI delivery, never a compensating write.
+    @MainActor final class Picker {
+        private let owner: BearyBookmarkProjection.Owner
+        private let clear: BearyLocalClearDurableState.LocalMutationTicket?
+        private weak var pending: BearyDiaryLock.ResponseIntent?
+        private weak var page: BearyDiaryLock.ResponsePage?
+        private weak var sheet: BearyEmotePickerSheetViewController?
+
+        deinit { page?.invalidate() }
+
+        func leave() {
+            pending = nil
+            page?.invalidate()
+            page = nil
+        }
+
+        func presenterWillDisappear() {
+            if sheet?.isBeingPresented != true { leave() }
+        }
+
+        // Only a new corpus load can advance a reused controller's scope.
+        func bound(to original: BearyBookmarkProjection.Owner) -> Picker {
+            guard original == BearyBookmarkStore.currentOwner() else { return self }
+            let ticket = BearyLocalClearDurableState.captureLocalMutation()
+            guard owner != original || clear != ticket else { return self }
+            // Never upgrade a cell still holding the previous weak picker.
+            leave()
+            return Picker(owner: original, clear: ticket)
+        }
+
+        convenience init() {
+            self.init(owner: BearyBookmarkStore.currentOwner(),
+                      clear: BearyLocalClearDurableState.captureLocalMutation())
+        }
+
+        private init(owner: BearyBookmarkProjection.Owner, clear: BearyLocalClearDurableState.LocalMutationTicket?) {
+            self.owner = owner
+            self.clear = clear
+        }
+
+        func begin(_ entry: Entry, vault: BearyDiaryVaultGate.DetailAccess? = nil) -> BearyDiaryLock.ResponseIntent? {
+            guard sheet?.presentingViewController == nil else { return nil }
+            leave()
+            guard owner == BearyBookmarkStore.currentOwner(),
+                  BearyLocalClearDurableState.acceptsLocalMutation(clear),
+                  let intent = BearyDiaryLock.ResponseIntent(entry: entry, vault: vault),
+                  owner == BearyBookmarkStore.currentOwner(), clear == intent.owner.clear
+            else { return nil }
+            pending = intent
+            return intent
+        }
+
+        func present(_ intent: BearyDiaryLock.ResponseIntent, from host: UIViewController,
+                     matches: @escaping () -> Bool, apply: @escaping (Entry) -> Void) {
+            guard pending === intent else { return }
+            pending = nil
+            guard host.presentedViewController == nil, host.viewIfLoaded?.window != nil,
+                  !host.view.isHidden, !host.isBeingDismissed, !host.isMovingFromParent, matches() else { return }
+            guard let page = BearyDiaryLock.ResponsePage(intent) else {
+                BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)
                 return
             }
-            _ = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry)
-        }
-    }
-
-    /// 按 id 在日文件里只改 emotes，不整篇替换（防覆盖编辑）。
-    /// 回 true 表示盘上找到此篇（写盘成败不论，失败也不整篇覆盖）；
-    /// 盘上无此篇回 false，调用方才回落 upsertEntry 首落盘。
-    private static func patchEmotes(accountId: Int, entryId: String, emotes: [EmoteCount]?) -> Bool {
-        guard let dir = BearyEntrySyncStore.accountDir(accountId: accountId) else { return false }
-        let names = FileManager.default.fileNames(in: dir)
-        for name in names where name.hasSuffix(".json") {
-            let dayKey = name.droppingJSONSuffix
-            guard var entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey) else { continue }
-            guard entries.contains(where: { $0.id == entryId }) else { continue }
-            for index in entries.indices where entries[index].id == entryId {
-                entries[index].emotes = emotes
-                // Local write: bump updatedAt (patchPinned parity) so
-                // sync routes and background merges treat the local
-                // copy as newer instead of overwriting the response.
-                entries[index].updatedAt = max(Date.nowMs, (entries[index].updatedAt ?? 0) + 1)
+            self.page = page
+            let sheet = BearyEmotePickerSheetViewController()
+            self.sheet = sheet
+            sheet.selectedKey = BearyBearResponse.currentKey(entry: intent.entry)
+            sheet.onLeaving = { [weak page] in page?.invalidate() }
+            sheet.onPick = { [weak self, weak host, weak sheet] key in
+                guard let self, let host, let sheet, !sheet.isBeingDismissed else { return }
+                guard self.page === page, page.active, matches(), BearyBearResponse.validKeys.contains(key) else {
+                    sheet.dismiss(animated: BearyMotion.animated(true))
+                    return
+                }
+                let proposed = BearyBearResponse.applying(key: key, to: intent.entry)
+                page.commit(mine: BearyBearResponse.currentKey(entry: proposed)) { [weak self, weak host, weak sheet] result in
+                    guard let self, let sheet, sheet.presentingViewController != nil,
+                          !sheet.isBeingDismissed, self.sheet === sheet else { return }
+                    defer { sheet.dismiss(animated: BearyMotion.animated(true)) }
+                    guard self.page === page, let host, page.active, matches() else { return }
+                    guard let saved = result else {
+                        BearyToast.show(in: host.view, message: BearyRepeatedCopy.operationFailedRetry)
+                        return
+                    }
+                    BearyEmoteRecentStore.record(key)
+                    if sheet.playsPickSound { BearySoundPlayer.play(.emoteChirp) }
+                    BearyHaptics.selection()
+                    BearyBearResponse.submit(previous: intent.entry, updated: saved) { _ in }
+                    apply(saved)
+                }
             }
-            _ = BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: entries)
-            return true
+            if !BearySystemSheet.present(sheet, from: host) { leave() }
         }
-        return false
     }
 
     /// Server alignment only, never the source of truth: the local
@@ -318,10 +375,10 @@ enum BearyBearResponse {
 final class BearyEmotePickerSheetViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, BearySystemSheetSizing {
 
     var onPick: ((String) -> Void)?
+    var onLeaving: (() -> Void)?
+    private var retired = false
 
-    /// 第 19 轮审计 B4：回应音按结果播。默认点选即播回应音（详情／广场／个人页
-    /// 三处调用方保持现行行为）；盲盒调用方把本开关关掉，点选不播音，改由
-    /// 盲盒在服务端确认成功后播一次，失败只播拒绝音。
+    /// 回应音只在本地主文件回读确认后播放。
     var playsPickSound = true
     /// 已贴的回应 key（打开时由调用方传入）：网格里给它橙圈，
     /// 点它即取消（单贴口径，见 BearyBearResponse）。
@@ -613,6 +670,8 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // A cancelled drag cannot restore a retired authorization.
+        if retired { dismiss(animated: false); return }
         // VoiceOver：Sheet 出现即聚焦标题。下一 runloop 再发，等布局与过渡
         // 落位后再取标题；若期间已关闭（view 已离线）则不发。未开 VoiceOver
         // 时 post 为空操作。
@@ -663,9 +722,14 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     }
 
     /// VoiceOver 双指 scrub（无障碍退出手势）：系统 sheet 下滑关闭同口径。
-    /// 本 Sheet 无未保存草稿与在途操作（点选即时回调 onPick、由调用方关闭），
-    /// 故无需另设“未保存/操作在途”门控；焦点返回由 viewDidDisappear 统一处理。
+    override func viewWillDisappear(_ animated: Bool) {
+        retired = true
+        onLeaving?()
+        super.viewWillDisappear(animated)
+    }
+
     override func accessibilityPerformEscape() -> Bool {
+        onLeaving?()
         dismiss(animated: BearyMotion.animated(true))
         return true
     }
@@ -767,8 +831,6 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         didPickEmote = true
         collectionView.isUserInteractionEnabled = false
         let pickedKey = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
-        BearyEmoteRecentStore.record(pickedKey)
-        if playsPickSound { BearySoundPlayer.play(.emoteChirp) }
         onPick?(pickedKey)
     }
 

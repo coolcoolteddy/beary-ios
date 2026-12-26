@@ -61,37 +61,19 @@ extension BearyDetailViewController {
         view.setNeedsLayout()
     }
 
-    /// 选回应：先行单贴渲染＋本地落盘，服务端切换在后台串行发，
-    /// 失败回滚到选之前。游客/只留本机/本地独有篇只落本地。
-    func chooseEmote(key: String) {
-        let previous = entry
-        let updated = BearyBearResponse.applying(key: key, to: entry)
-        entry = updated
-        renderEmotes(animateChip: true)
-        BearyBearResponse.persist(entry: updated)
-        // 小熊回应选定/取消 selection（时间线同口径）：本地落地后震，回滚不补震。
-        BearyHaptics.selection()
-        BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
-            // rollback 非 nil 即本请求仍是最新选择且服务端没落定，
-            // 回滚到服务端确认态（见 BearyBearResponse.submit）；
-            // 已被新选择取代时回 nil，这里什么都不动。
-            guard let self = self, let rollback = rollback else { return }
-            self.entry.emotes = rollback.emotes
-            self.renderEmotes(animateChip: true)
-            BearyBearResponse.persist(entry: rollback)
-            BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-        }
-    }
-
     func presentEmotePicker() {
-        if presentedViewController != nil { return }
-        let sheet = BearyEmotePickerSheetViewController()
-        sheet.selectedKey = BearyBearResponse.currentKey(entry: entry)
-        sheet.onPick = { [weak self] pickedKey in
-            self?.dismiss(animated: BearyMotion.animated(true)) {
-                self?.chooseEmote(key: pickedKey)
-            }
+        guard presentedViewController == nil, let intent = responsePicker.begin(entry, vault: responseVaultAccess)
+        else { return }
+        BearyDiaryLock.requestAccessIfLocked(entry: intent.entry, allowRevealed: true,
+                                            verifiedLockState: intent.entry.isFaceLocked && !intent.entry.isArchived) { [weak self] granted in
+            guard let self, granted else { return }
+            self.responsePicker.present(intent, from: self, matches: { [weak self] in
+                guard let self else { return false }
+                return intent.matches(self.entry)
+            }, apply: { [weak self] saved in
+                self?.entry = saved
+                self?.renderEmotes(animateChip: true)
+            })
         }
-        BearySystemSheet.present(sheet, from: self)
     }
 }

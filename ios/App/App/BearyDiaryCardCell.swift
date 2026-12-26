@@ -44,10 +44,11 @@ class BearyDiaryCardCell: UITableViewCell {
     var onQuoteSelected: ((String) -> Void)?
     /// 标签完整版（2026-11-18）：卡片上标签 chip 点按，传标签原文；容器推聚合页。
     var onTagTapped: ((String) -> Void)?
-    /// 回应成功后回传聚合 emotes（控制器走现有 applyInteraction 只刷该行）。
-    var onEmoteChanged: ((String, [EmoteCount]?) -> Void)?
+    weak var responsePicker: BearyBearResponse.Picker?
+    /// 原行与主文件回读行，供控制器核对后只刷命中行。
+    var onEmoteChanged: ((Entry, Entry) -> Void)?
     /// 回应行 + 号被点时转发（控制器弹出统一回应 Sheet）。
-    var onEmoteAddRequested: (() -> Void)?
+    var onEmoteAddRequested: ((BearyDiaryLock.ResponseIntent) -> Void)?
     var onRequireLogin: (() -> Void)?
     /// 回应失败后回传（控制器弹 toast）。
     var onEmoteFailed: (() -> Void)?
@@ -962,6 +963,7 @@ class BearyDiaryCardCell: UITableViewCell {
         voicePlayerView.shouldPlay = nil
         onImageTapped = nil
         onQuoteSelected = nil
+        responsePicker = nil
         onEmoteChanged = nil
         onEmoteAddRequested = nil
         onRequireLogin = nil

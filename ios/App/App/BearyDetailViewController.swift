@@ -35,6 +35,8 @@ import Photos
 import QuickLook
 
 final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
+    let responsePicker = BearyBearResponse.Picker()
+    let responseVaultAccess: BearyDiaryVaultGate.DetailAccess?
 
     /// 硬件键盘 ⌘↩ 发送评论（只在评论输入条聚焦时生效，不误发草稿）。
     override var keyCommands: [UIKeyCommand]? {
@@ -78,6 +80,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onCloseRequest: (() -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        responsePicker.leave()
         if let onCloseRequest = onCloseRequest {
             onCloseRequest()
             completion?()
@@ -643,6 +646,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     init(entry: Entry) {
         self.entry = entry
         self.bookmarkEntryOwner = BearyBookmarkStore.currentOwner()
+        self.responseVaultAccess = BearyDiaryVaultGate.detailAccess(for: entry)
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)
@@ -781,6 +785,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         if dwellStart == nil && !dwellReported {
             dwellStart = Date()
         }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
