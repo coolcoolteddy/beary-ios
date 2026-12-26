@@ -456,6 +456,9 @@ class BearyTimelineViewController: UIViewController {
         filterTransitionSnapshot = nil
         guard BearyMotion.animated(true), tableView.window != nil, !view.isHidden,
               batchSelect?.isActive != true,
+              !tableView.visibleCells.contains(where: {
+                  ($0 as? BearyTimelineCell)?.footerProjectionEntry?.isFaceLocked == true
+              }),
               let snapshot = tableView.snapshotView(afterScreenUpdates: false) else {
             changes()
             return
