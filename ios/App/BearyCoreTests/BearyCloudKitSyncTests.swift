@@ -102,7 +102,8 @@ final class BearyCloudKitSyncTests: XCTestCase {
         BearySyncRouter.invalidateICloudRuns()
         try XCTUnwrap(oldCallback)(.success([staleRecord]))
         // The synchronous peer negotiation drains the real draft queue.
-        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId,
+                                  owner: BearyDraftExchangeOwner(accountId: accountId))
         XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == oldId })
         let second = expectation(description: "fresh real draft request captured")
         var freshCallback: ((Result<[BearyDraftSyncRecord], APIError>) -> Void)?
@@ -113,7 +114,8 @@ final class BearyCloudKitSyncTests: XCTestCase {
         drafts.kickIfNeeded(userId: accountId, force: true, road: (.iCloud, fresh))
         wait(for: [second], timeout: 5)
         try XCTUnwrap(freshCallback)(.success([freshRecord]))
-        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId,
+                                  owner: BearyDraftExchangeOwner(accountId: accountId))
         XCTAssertTrue(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
 
         // A valid transport lifetime is not sufficient: deletion can commit
@@ -132,8 +134,50 @@ final class BearyCloudKitSyncTests: XCTestCase {
             forAccount: accountId, expectedVersion: snapshot.version))
         XCTAssertTrue(sameEpochIdentity.isCurrent(transport: fresh))
         try XCTUnwrap(lateCallback)(.success([freshRecord]))
-        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId)
+        _ = drafts.serveNegotiate(remote: [], presentHashes: [], accountId: accountId,
+                                  owner: BearyDraftExchangeOwner(accountId: accountId))
         XCTAssertFalse(BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == freshId })
+    }
+
+    func testReceivedDraftExchangeOwnerCannotAcquireNewClearEpoch() throws {
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = BearyDraftExchangeOwner(accountId: accountId)
+        XCTAssertTrue(old.isCurrent())
+        // Isolated checkpoint fixture only; no app archive or CloudKit.
+        _ = BearyCloudKitCheckpointStore.clear(directory: root)
+        XCTAssertFalse(old.isCurrent())
+        let fresh = BearyDraftExchangeOwner(accountId: accountId)
+        XCTAssertTrue(fresh.isCurrent())
+        let sync = BearyDraftSync.shared
+        XCTAssertNil(sync.serveNegotiate(remote: [], presentHashes: [], accountId: accountId, owner: old))
+        XCTAssertNil(sync.serveExchange(remote: [], accountId: accountId, owner: old))
+        SessionManager.shared.currentUser = makeTestUser(id: accountId + 1)
+        XCTAssertFalse(fresh.isCurrent())
+    }
+
+    func testDraftExchangeCapturedDuringDurableClearNeverBecomesAdmitted() {
+        SessionManager.shared.currentUser = makeTestUser(id: accountId)
+        // This XCTest runner's isolated defaults, restored even on failure.
+        let key = BearyLocalClearDurableState.inflightKey
+        let prior = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let prior { UserDefaults.standard.set(prior, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        BearyLocalClearDurableState.markCompleted()
+        let before = BearyDraftExchangeOwner(accountId: accountId)
+        XCTAssertTrue(before.isCurrent())
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertFalse(before.isCurrent())
+        let during = BearyDraftExchangeOwner(accountId: accountId)
+        XCTAssertFalse(during.isCurrent())
+        XCTAssertNil(BearyDraftSync.shared.serveExchange(remote: [], accountId: accountId, owner: during))
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertFalse(during.isCurrent())
+        XCTAssertTrue(BearyDraftExchangeOwner(accountId: accountId).isCurrent())
     }
 
     func testCommitIdentityRejectsAccountPurgeAndRouteChangesIndependently() {
@@ -1120,7 +1164,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
         let dir = try makeCheckpointDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
         saveCheckpointPair(directory: dir)
-        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
         XCTAssertNil(BearyCloudKitCheckpointStore.load(
             fingerprint: "fp-a", zoneName: "BearySync", directory: dir))
     }
@@ -1133,7 +1177,7 @@ final class BearyCloudKitSyncTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         saveCheckpointPair(directory: dir)
         let staleEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
-        BearyCloudKitCheckpointStore.clear(directory: dir)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
         XCTAssertGreaterThan(BearyCloudKitCheckpointStore.currentClearEpoch,
                              staleEpoch)
         let mirror = BearyCloudKitCheckpointStore.MirrorEnvelope(
@@ -1157,6 +1201,60 @@ final class BearyCloudKitSyncTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(
             atPath: dir.appendingPathComponent(
                 "icloud-engine-state.json").path))
+    }
+
+    func testCheckpointClearPartialFailureReportsFalseAndOtherFileStillClears() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let staleEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, remove: { url in
+            if url.lastPathComponent == "icloud-engine-mirror.json" {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            try FileManager.default.removeItem(at: url)
+        })
+        XCTAssertFalse(result)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-mirror.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+        XCTAssertGreaterThan(BearyCloudKitCheckpointStore.currentClearEpoch, staleEpoch)
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir))
+        XCTAssertTrue(BearyCloudKitCheckpointStore.clear(directory: dir)) // both absent is verified success
+    }
+
+    func testCheckpointClearSuccessfulRemoveReturnButFileStillExistsIsFailure() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, remove: { url in
+            if url.lastPathComponent == "icloud-engine-state.json" { return } // injected false success
+            try FileManager.default.removeItem(at: url)
+        })
+        XCTAssertFalse(result)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-mirror.json").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+    }
+
+    func testCheckpointClearUnknownAttributesIsFailureAndNonRegularTargetNotRemoved() throws {
+        let dir = try makeCheckpointDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        saveCheckpointPair(directory: dir)
+        let result = BearyCloudKitCheckpointStore.clear(directory: dir, attributes: { url in
+            if url.lastPathComponent == "icloud-engine-mirror.json" {
+                throw CocoaError(.fileReadNoPermission)
+            }
+            return try FileManager.default.attributesOfItem(atPath: url.path)
+        })
+        XCTAssertFalse(result)
+        let mirror = dir.appendingPathComponent("icloud-engine-mirror.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mirror.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("icloud-engine-state.json").path))
+        try FileManager.default.removeItem(at: mirror)
+        try FileManager.default.createDirectory(at: mirror, withIntermediateDirectories: true)
+        let unexpected = mirror.appendingPathComponent("synthetic-child")
+        try Data([0]).write(to: unexpected)
+        XCTAssertFalse(BearyCloudKitCheckpointStore.clear(directory: dir))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unexpected.path))
     }
 
     // MARK: - Quiet probe (no-change sync bar suppression)

@@ -9,7 +9,8 @@ import UIKit
 // 万圣节／春节两款走真的 BearyFestivalWallpaperView 静态缩略图；
 // 默认档为纯底色占位。
 // 自定义封面（2026-12-08 Li 定，2026-12-10 Li 定随本同步）：图片（系统选图、
-// Mantis 固定 1:1 裁切、缩到 512px 存本地 beary_diary_book_covers_<uid>/<bookId>.jpg，
+// Mantis 固定 1:1 裁切、缩到 512px 存本地 beary_diary_book_covers_<uid>/；
+// 编辑器封面采用版本化文件名，旧下载／同步缓存沿用 <bookId>.jpg，
 // 保存后上传 R2 拿 key 随本同步）与纯色（#RRGGBB 存模型，随本同步）；
 // 显示优先级：自定义图片 ＞ 自定义纯色 ＞ 主题 ＞ 默认占位。
 // 本地图片文件只是 key 对应图的缓存：远端 key 变了就清掉重下，不当独立真相。
@@ -56,6 +57,212 @@ struct BearyDiaryBook: Codable, Equatable {
 }
 
 enum BearyDiaryBookStore {
+
+    // Editor and verified sync publication share the local-clear fence.
+    // Legacy cache/backup/assignment writers do not all join this authority.
+    private static let editorCommitLock = NSRecursiveLock()
+    private static var editorClearGeneration: UInt64 = 0
+    private static var editorClearDepth = 0
+
+    static func editorAdmission() -> UInt64? {
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        return editorClearDepth == 0 ? editorClearGeneration : nil
+    }
+
+    static func beginEditorClear() {
+        editorCommitLock.lock()
+        editorClearGeneration &+= 1
+        editorClearDepth += 1
+        editorCommitLock.unlock()
+    }
+
+    static func endEditorClear() {
+        editorCommitLock.lock()
+        editorClearDepth -= 1
+        editorCommitLock.unlock()
+    }
+
+    static func versionedCoverFileName(bookId: String, hash: String) -> String {
+        BearyCrypto.sha256Hex(bookId) + "-" + hash + ".jpg"
+    }
+
+    private static func loadVerifiedImmutableCover(accountId: Int, fileName: String) -> Data? {
+        guard let url = coverImageDirectory(accountId: accountId)?.appendingPathComponent(fileName),
+              let before = BearyDraftImageStore.VideoFileFingerprint.read(url),
+              let data = loadCoverImageData(accountId: accountId, fileName: fileName),
+              BearyDraftImageStore.VideoFileFingerprint.read(url) == before else { return nil }
+        return data
+    }
+
+    /// Both editor and sync stage content-addressed bytes before publishing
+    /// a pointer. Existing (even corrupt) destinations are never replaced.
+    private static func stageImmutableCover(accountId: Int, fileName: String,
+                                            data: Data, isCurrent: () -> Bool) -> Bool {
+        guard isCurrent(), !data.isEmpty,
+              let dir = coverImageDirectory(accountId: accountId) else { return false }
+        let destination = dir.appendingPathComponent(fileName)
+        let temporary = dir.appendingPathComponent(".stage-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        do {
+            try FileManager.ensureDirectory(at: dir)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                return isCurrent() && loadVerifiedImmutableCover(accountId: accountId, fileName: fileName) == data
+            }
+            guard isCurrent() else { return false }
+            try data.writeAtomically(to: temporary)
+            guard isCurrent() else { return false }
+            // Atomic no-clobber: a concurrent identical writer is harmless;
+            // a different/corrupt file is not ours to overwrite.
+            do { try FileManager.default.linkItem(at: temporary, to: destination) }
+            catch {
+                return isCurrent() && loadVerifiedImmutableCover(accountId: accountId, fileName: fileName) == data
+            }
+            return isCurrent() && loadVerifiedImmutableCover(accountId: accountId, fileName: fileName) == data
+        } catch { return false }
+    }
+
+    enum EditorCover {
+        case preserve, theme, color(String), image(Data)
+    }
+
+    /// Image dirtiness belongs to the editor presentation, not one nested
+    /// custom-cover sheet. Reopening and confirming the same new image must
+    /// not silently turn it into the original stock cover.
+    enum EditorCoverIntent: Equatable {
+        case original, image, color, theme
+
+        func acceptingCustom(hasImage: Bool, imageChanged: Bool,
+                             previousWasCustom: Bool) -> EditorCoverIntent {
+            guard hasImage else { return .color }
+            return imageChanged || self == .image || !previousWasCustom ? .image : .original
+        }
+    }
+
+    enum EditorPublication {
+        case notAttempted, unknown, confirmed
+    }
+
+    /// A presentation owns exactly one ID and remembers a potentially committed
+    /// receipt. A failed readback must not turn a retry into another book.
+    final class EditorTransaction {
+        let bookId: String
+        let original: BearyDiaryBook?
+        let admission: UInt64?
+        private(set) var lastAttempt: BearyDiaryBook?
+
+        init(book: BearyDiaryBook?, admission: UInt64?) {
+            original = book
+            bookId = book?.id ?? UUID().uuidString
+            self.admission = admission
+        }
+
+        /// Shared with the real store and isolated failure fixtures. The cover
+        /// bytes are verified before the one metadata publication; old cover
+        /// bytes are never overwritten. A failed write/readback is not success.
+        func commit(name: String, theme: String, font: String?, cover: EditorCover,
+                    isCurrent: () -> Bool, load: () -> State?, stage: (String, Data) -> Bool,
+                    publish: (State, State) -> EditorPublication, readCover: (String) -> Data?,
+                    didCommit: (BearyDiaryBook) -> Void) -> BearyDiaryBook? {
+            let trimmed = name.trimmed
+            guard !trimmed.isEmpty, isCurrent(), var state = load() else { return nil }
+            let baseline = state
+            let index = state.books.firstIndex { $0.id == bookId }
+            let current = index.map { state.books[$0] }
+            // Never resurrect an edited book deleted since presentation. A
+            // same-ID retry is allowed only for our exact previous attempt.
+            guard current == original || (lastAttempt != nil && current == lastAttempt) else { return nil }
+            // An unknown first publication may have committed and then been
+            // deleted. Absence cannot prove that it was never created.
+            guard original != nil || lastAttempt == nil || current != nil else { return nil }
+            let now = Date().timeIntervalSince1970
+            var book = current ?? BearyDiaryBook(id: bookId, name: trimmed, coverTheme: theme, createdAt: now)
+            book.name = BearyDiaryBookStore.uniqueBookName(trimmed, in: state.books, excludingId: bookId)
+            book.coverTheme = theme
+            if let font = font { book.coverFont = font }
+            if index == nil { book.sortOrder = state.books.count }
+            book.updatedAt = now
+            switch cover {
+            case .preserve:
+                guard let original = original else { return nil }
+                book.customCoverImageFileName = original.customCoverImageFileName
+                book.customCoverImageKey = original.customCoverImageKey
+                book.customCoverColorHex = original.customCoverColorHex
+            case .theme:
+                book.customCoverImageFileName = nil
+                book.customCoverImageKey = nil
+                book.customCoverColorHex = nil
+            case .color(let hex):
+                book.customCoverImageFileName = nil
+                book.customCoverImageKey = nil
+                book.customCoverColorHex = hex
+            case .image(let data):
+                guard !data.isEmpty else { return nil }
+                // Versioned immutable sidecar. The historical fixed-name
+                // cache writers can never overwrite the previous cover here.
+                let file = BearyDiaryBookStore.versionedCoverFileName(bookId: bookId, hash: BearyCrypto.sha256Hex(data))
+                if readCover(file) != data {
+                    guard isCurrent(), stage(file, data), isCurrent(),
+                          readCover(file) == data else { return nil }
+                }
+                book.customCoverImageFileName = file
+                book.customCoverImageKey = nil
+                book.customCoverColorHex = nil
+            }
+            if let index = index { state.books[index] = book }
+            else { state.books.append(book) }
+            guard isCurrent() else { return nil }
+            let outcome = publish(baseline, state)
+            switch outcome {
+            case .notAttempted: return nil
+            case .unknown:
+                lastAttempt = book
+                return nil
+            case .confirmed:
+                lastAttempt = book
+            }
+            // No backup recovery or unrelated primary may certify this save.
+            guard isCurrent(), load() == state else { return nil }
+            if case .image(let data) = cover {
+                guard let file = book.customCoverImageFileName, readCover(file) == data else { return nil }
+            }
+            // Old pointers and uncertain staged bytes are deliberately not
+            // reclaimed here: other existing writers do not share this lock.
+            guard isCurrent() else { return nil }
+            didCommit(book)
+            return book
+        }
+    }
+
+    /// UI save only: admission is held across the local metadata receipt and
+    /// sidecar staging. Clearing the local bucket invalidates old editors.
+    static func saveEditorBook(accountId: Int, transaction: EditorTransaction,
+                               name: String, theme: String, font: String?, cover: EditorCover,
+                               ownerIsCurrent: () -> Bool) -> BearyDiaryBook? {
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        func isCurrent() -> Bool {
+            editorClearDepth == 0 && transaction.admission == editorClearGeneration && ownerIsCurrent()
+        }
+        guard isCurrent() else { return nil }
+        return transaction.commit(name: name, theme: theme, font: font, cover: cover,
+            isCurrent: isCurrent,
+            load: { completeExportState(accountId: accountId) },
+            stage: { file, data in
+                stageImmutableCover(accountId: accountId, fileName: file, data: data, isCurrent: isCurrent)
+            },
+            publish: { baseline, proposed in
+                // A missing/corrupt primary with recovery remnants is not
+                // a new empty book store. Inspect the actual primary again.
+                guard isCurrent(), completeExportState(accountId: accountId) == baseline,
+                      isCurrent() else { return .notAttempted }
+                return saveState(accountId: accountId, state: proposed) ? .confirmed : .unknown
+            },
+            readCover: { isCurrent() ? loadVerifiedImmutableCover(accountId: accountId, fileName: $0) : nil },
+            didCommit: { _ in
+                if isCurrent() { BearyBookSync.shared.noteLocalChange(accountId: accountId) }
+            })
+    }
 
     /// 景深背景选择页同款 16 档顺序（默认＋六地＋九节日），存 FestivalTheme rawValue；
     /// 本文件进测试 target，只认 rawValue 字符串——FestivalTheme 本体只在 App 侧用。
@@ -120,7 +327,7 @@ enum BearyDiaryBookStore {
         return try? Data(contentsOf: url)
     }
 
-    /// 存自定义封面图片（JPEG 数据已由调用方按封面方形裁好）：文件名固定
+    /// 下载／同步缓存用自定义封面图片（JPEG 数据已由调用方按封面方形裁好）：文件名固定
     /// <bookId>.jpg；成功返回文件名，失败返回 nil（旧文件不动）。
     @discardableResult
     static func saveCoverImage(accountId: Int, bookId: String, data: Data) -> String? {
@@ -634,13 +841,23 @@ enum BearyDiaryBookStore {
         bookUpserts: [BearyDiaryBook],
         deletedBookIds: [String],
         assignmentChanges: [BearyBookAssignmentChange],
-        forAccount accountId: Int
+        forAccount accountId: Int,
+        expectedBaseline: State? = nil,
+        verifiedCovers: [BearyBookSync.CoverApplication] = [],
+        admission: UInt64? = nil,
+        ownerIsCurrent: () -> Bool = { true }
     ) -> Bool {
-        // 本地文件损坏且无 last-good 可恢复时中止本轮合并：
-        // 拿空集接远端会把本地独有本/指派与墓碑一并丢掉，
-        // 原文件已隔离；下轮同步面对真空/恢复态再合并。
-        guard var state = loadStateStrict(accountId: accountId) else { return false }
-        var coverFilesToDelete: [String] = []
+        editorCommitLock.lock()
+        defer { editorCommitLock.unlock() }
+        func isCurrent() -> Bool {
+            editorClearDepth == 0 && !BearyLocalClearDurableState.hasUnresolved
+                && (expectedBaseline == nil || admission == editorClearGeneration)
+                && ownerIsCurrent()
+        }
+        guard isCurrent(), verifiedCovers.isEmpty || expectedBaseline != nil,
+              var state = completeExportState(accountId: accountId),
+              expectedBaseline == nil || expectedBaseline == state else { return false }
+        let baseline = state
         for book in bookUpserts {
             if let index = state.books.firstIndex(where: { $0.id == book.id }) {
                 // 自定义封面随本同步（2026-12-10 Li 定）：远端赢时 key 与纯色
@@ -669,9 +886,6 @@ enum BearyDiaryBookStore {
                     }
                 } else {
                     merged.customCoverImageFileName = nil
-                    if let fileName = local.customCoverImageFileName {
-                        coverFilesToDelete.append(fileName)
-                    }
                 }
                 state.books[index] = merged
             } else {
@@ -679,9 +893,6 @@ enum BearyDiaryBookStore {
             }
         }
         for bookId in deletedBookIds {
-            if let fileName = state.books.first(where: { $0.id == bookId })?.customCoverImageFileName {
-                coverFilesToDelete.append(fileName)
-            }
             state.books.removeAll(where: { $0.id == bookId })
             state.assignments = state.assignments.filter({ $0.value != bookId })
         }
@@ -708,13 +919,39 @@ enum BearyDiaryBookStore {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
             return $0.id < $1.id
         })
-        let saved = saveState(accountId: accountId, state: state)
-        if saved {
-            for fileName in coverFilesToDelete {
-                deleteCoverImage(accountId: accountId, fileName: fileName)
+        // Attach only admitted winner/repair covers to the final model in
+        // the same receipt, never write the previous pointer's file.
+        var staged: [(String, Data)] = []
+        for cover in verifiedCovers {
+            guard isCurrent(), let hash = cover.record.coverHash,
+                  cover.record.deleted == 0, BearyCrypto.sha256Hex(cover.bytes) == hash,
+                  let index = state.books.firstIndex(where: { $0.id == cover.record.bookId }),
+                  state.books.filter({ $0.id == cover.record.bookId }).count == 1,
+                  BearyBookSync.updatedAtMs(of: state.books[index]) == cover.record.updatedAt else { return false }
+            if cover.isRepair {
+                guard baseline.books.first(where: { $0.id == cover.record.bookId }) == state.books[index],
+                      BearyBookSync.persistedLiveMatches(state.books[index], record: cover.record),
+                      state.books[index].customCoverImageFileName == versionedCoverFileName(bookId: cover.record.bookId, hash: hash)
+                else { return false }
+            } else {
+                guard bookUpserts.contains(BearyBookSync.book(from: cover.record)) else { return false }
             }
+            let fileName = versionedCoverFileName(bookId: cover.record.bookId, hash: hash)
+            guard stageImmutableCover(accountId: accountId, fileName: fileName,
+                                      data: cover.bytes, isCurrent: isCurrent) else { return false }
+            state.books[index].customCoverImageFileName = fileName
+            staged.append((fileName, cover.bytes))
         }
-        return saved
+        // A failed/unknown primary receipt must not reclaim either old or
+        // staged bytes. Nonparticipating writers remain a separate HOLD.
+        guard isCurrent(), completeExportState(accountId: accountId) == baseline,
+              isCurrent() else { return false }
+        if state != baseline {
+            guard saveState(accountId: accountId, state: state) else { return false }
+        }
+        return isCurrent() && completeExportState(accountId: accountId) == state
+            && staged.allSatisfy { loadVerifiedImmutableCover(accountId: accountId, fileName: $0.0) == $0.1 }
+            && isCurrent()
     }
 
     /// 本地已同步日记全量：完整快照优先，不完整时退回可读日并集；

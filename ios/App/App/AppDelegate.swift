@@ -14,7 +14,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 第三轮审计 ④：注册 BGAppRefreshTask 后台刷新（此前全仓 0 命中，
         // 系统从不会在后台唤醒 App）；标识须在 Info.plist 的
         // BGTaskSchedulerPermittedIdentifiers 里，否则注册返回 false。
-        // 上次清除本机数据中途杀进程的补清（持久标记在才跑）。
+        // 上次清除本机数据中途失败/退出只保留未完成提示，禁止冷启动补扫活动库。
         BearySettingsViewController.resumeClearLocalDataIfNeeded()
         BearyLegacyThirdPartySyncCleanup.runOnce()
         BearyLegacyPastSelfCleanup.run()

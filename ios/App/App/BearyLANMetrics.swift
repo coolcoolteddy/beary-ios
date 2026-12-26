@@ -13,48 +13,107 @@ import UIKit
 // and throughput samples, so a real-device AWDL run can be scored from the
 // log afterwards.
 
+/// A connection has one byte authority. Session totals exclude the
+/// pre-adoption hello; sampling retains its original connection-wide
+/// baseline. Terminal freezes that session and prohibits late adoption.
+struct BearyLANByteLedger {
+    struct Totals: Equatable {
+        let sent: Int64
+        let received: Int64
+    }
+
+    struct SessionResult {
+        let totals: Totals
+        let elapsed: TimeInterval
+    }
+
+    private var sent: Int64 = 0
+    private var received: Int64 = 0
+    private var lastSample = Totals(sent: 0, received: 0)
+    private var session: (start: Date, baseline: Totals)?
+    private var terminal = false
+
+    mutating func noteSent(_ count: Int) {
+        guard !terminal else { return }
+        sent += Int64(count)
+    }
+
+    mutating func noteReceived(_ count: Int) {
+        guard !terminal else { return }
+        received += Int64(count)
+    }
+
+    mutating func begin(at now: Date) -> Bool {
+        guard !terminal, session == nil else { return false }
+        session = (now, Totals(sent: sent, received: received))
+        return true
+    }
+
+    mutating func sample() -> Totals? {
+        guard !terminal else { return nil }
+        let delta = Totals(sent: sent - lastSample.sent, received: received - lastSample.received)
+        lastSample = Totals(sent: sent, received: received)
+        return delta
+    }
+
+    mutating func finish(at now: Date) -> SessionResult? {
+        guard !terminal else { return nil }
+        terminal = true
+        guard let session else { return nil }
+        self.session = nil
+        return SessionResult(totals: Totals(sent: sent - session.baseline.sent,
+                                           received: received - session.baseline.received),
+                             elapsed: now.timeIntervalSince(session.start))
+    }
+}
+
 final class BearyLANMetrics {
     private let lock = NSLock()
-    private var sessionStart: Date?
+    private var ledger = BearyLANByteLedger()
     private var sessionPeerID: String?
-    private var sessionInterface: String?
-    private var bytesSent: Int64 = 0
-    private var bytesReceived: Int64 = 0
 
     func noteSessionStarted(direction: String, peerID: String, peerName: String?, interfaceDescription: String?) {
         lock.lock()
-        sessionStart = Date()
+        guard ledger.begin(at: Date()) else {
+            lock.unlock()
+            return
+        }
         sessionPeerID = peerID
-        sessionInterface = interfaceDescription
-        bytesSent = 0
-        bytesReceived = 0
         lock.unlock()
         BearyLog.debug(tag: "LANSync", message: "session started direction=\(direction) peer=\(peerID) interface=\(interfaceDescription ?? "-")")
     }
 
     func noteSessionEnded(reason: String) {
         lock.lock()
-        let elapsed = sessionStart.map { Date().timeIntervalSince($0) } ?? 0
-        let sent = bytesSent
-        let received = bytesReceived
+        guard let result = ledger.finish(at: Date()) else {
+            lock.unlock()
+            return
+        }
         let peer = sessionPeerID
-        sessionStart = nil
+        sessionPeerID = nil
         lock.unlock()
-        let totalMB = Double(sent + received) / 1_000_000
-        let avgMBps = elapsed > 0 ? totalMB / elapsed : 0
-        BearyLog.debug(tag: "LANSync", message: "session ended peer=\(peer ?? "-") reason=\(reason) bytes=\(sent + received) avgMBps=\(String(format: "%.2f", avgMBps))")
+        let total = result.totals.sent + result.totals.received
+        let totalMB = Double(total) / 1_000_000
+        let avgMBps = result.elapsed > 0 ? totalMB / result.elapsed : 0
+        BearyLog.debug(tag: "LANSync", message: "session ended peer=\(peer ?? "-") reason=\(reason) bytes=\(total) avgMBps=\(String(format: "%.2f", avgMBps))")
     }
 
     func noteBytesSent(_ count: Int) {
         lock.lock()
-        bytesSent += Int64(count)
+        ledger.noteSent(count)
         lock.unlock()
     }
 
     func noteBytesReceived(_ count: Int) {
         lock.lock()
-        bytesReceived += Int64(count)
+        ledger.noteReceived(count)
         lock.unlock()
+    }
+
+    func takeThroughputSample() -> BearyLANByteLedger.Totals? {
+        lock.lock()
+        defer { lock.unlock() }
+        return ledger.sample()
     }
 
     /// Per-second throughput sample (spike-1): called by the connection's

@@ -1,6 +1,93 @@
 import UIKit
 import ImageIO
 
+/// The existing durable unresolved-clear marker, shared by UI and store
+/// admission. It is not an authorization to re-enumerate/delete local data.
+enum BearyLocalClearDurableState {
+    static let inflightKey = "beary_clear_local_data_inflight"
+    static var hasUnresolved: Bool {
+        UserDefaults.standard.bool(forKey: inflightKey)
+    }
+    // Local queued mutations need the lifetime of an actual clear request,
+    // not the durable unresolved flag (a failed clear still permits new local
+    // writing). This is runtime admission for the same clear authority; there
+    // is no second durable marker or retrospective deletion permission.
+    struct LocalMutationTicket: Equatable {
+        fileprivate let generation: UInt64
+    }
+    private static let localMutationLock = NSCondition()
+    private static var admittedLocalMutations = 0
+    private static var localMutationGeneration: UInt64 = 0
+    private static var localClearRunning = false
+
+    static func captureLocalMutation() -> LocalMutationTicket? {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        guard !localClearRunning else { return nil }
+        return LocalMutationTicket(generation: localMutationGeneration)
+    }
+
+    static func acceptsLocalMutation(_ ticket: LocalMutationTicket?) -> Bool {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        guard let ticket else { return false }
+        return !localClearRunning && ticket.generation == localMutationGeneration
+    }
+
+    /// One lifecycle event for the same durable marker. The explicit clear
+    /// entry posts it synchronously on main after marking, before its worker.
+    static let didBeginNotification = Notification.Name("bearyLocalClearDidBegin")
+
+    /// Claim a finite synchronous mutation under its original runtime ticket.
+    /// A clear may retire new admission during work, but its background worker
+    /// drains admitted work before touching the destination files. No authority
+    /// lock is held during I/O or when calling an existing store.
+    static func withLocalMutation<T>(_ ticket: LocalMutationTicket?, _ work: () -> T) -> T? {
+        localMutationLock.lock()
+        guard let ticket, !localClearRunning, ticket.generation == localMutationGeneration else {
+            localMutationLock.unlock()
+            return nil
+        }
+        admittedLocalMutations += 1
+        localMutationLock.unlock()
+        defer {
+            localMutationLock.lock()
+            admittedLocalMutations -= 1
+            localMutationLock.broadcast()
+            localMutationLock.unlock()
+        }
+        return work()
+    }
+
+    /// Only the clear worker waits; no UI/store lock held while waiting.
+    static func drainAdmittedLocalMutations() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        while admittedLocalMutations > 0 { localMutationLock.wait() }
+    }
+
+    static func markUnresolved() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        localMutationGeneration &+= 1
+        localClearRunning = true
+        UserDefaults.standard.set(true, forKey: inflightKey)
+    }
+    static func markCompleted() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        UserDefaults.standard.removeObject(forKey: inflightKey)
+        localClearRunning = false
+    }
+    static func markFailed() {
+        localMutationLock.lock()
+        defer { localMutationLock.unlock() }
+        // Keep the durable marker for explicit retry, but allow new local
+        // writes in the new runtime generation. Old tickets stay retired.
+        localClearRunning = false
+    }
+}
+
 // ===== 原生编辑器草稿 v3（多槽）=====
 // 单桶（2026-12-15）：草稿文件与图片目录恒本地桶
 //（beary_draft_v3_-1.json、beary_draft_images_-1/），不认账号；
@@ -49,6 +136,8 @@ enum BearyDraftStore {
     /// 固定锁序 writeLock → cacheLock，cacheLock 内不调用写路径。
     private static let cacheLock = NSLock()
     private static var committedVersion: UInt64 = 0
+    // 清除限定的入场代次，独立于普通草稿写盘版本；与 cacheLock 同一短临界区。
+    private static var checkpointClearAdmission: UInt64 = 0
     private static var cachedDraftsAccountId: Int?
     private static var cachedDraftsVersion: UInt64 = 0
     private static var cachedDraftsRaw: [BearyDraft]?
@@ -68,6 +157,16 @@ enum BearyDraftStore {
         return committedVersion
     }
 
+    static func currentCheckpointClearAdmission() -> UInt64 {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return checkpointClearAdmission
+    }
+
+    static func isCheckpointClearAdmissionCurrent(_ admission: UInt64) -> Bool {
+        currentCheckpointClearAdmission() == admission
+    }
+
     /// 命中则返回已确认的原始草稿（未归一化，调用方仍走 sortedNormalized）；
     /// 未命中返回 nil，调用方读正式文件。
     private static func cachedRawDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
@@ -83,8 +182,12 @@ enum BearyDraftStore {
     /// 的快照并重跑 sortedNormalized，不碰磁盘解码、不改读取代次与部分
     /// 恢复记录；未命中返回 nil，调用方再走后台读盘对齐。
     static func cachedDrafts(forAccount accountId: Int?) -> [BearyDraft]? {
+        let version = currentCommittedVersion()
         guard let raw = cachedRawDrafts(forAccount: accountId) else { return nil }
-        return sortedNormalized(raw, forAccount: accountId)
+        let normalized = sortedNormalized(raw, forAccount: accountId)
+        // 归一化可能跨过本机清除；不把已经失效的缓存返回给入口。
+        guard currentCommittedVersion() == version else { return nil }
+        return normalized
     }
 
     /// 回填缓存：只有自本次读开始版本未变时才存（其间有写提交则丢弃本次结果，
@@ -105,6 +208,50 @@ enum BearyDraftStore {
         cachedDraftsRaw = nil
         cachedDraftsAccountId = nil
         cachedDraftsVersion = 0
+    }
+
+    /// 所有整库清除路径使用同一写锁下的清除失效口径。仅缓存/诊断失效，
+    /// 不提供对长时间在途草稿快照或其他 store 写入的全局授权。
+    static func invalidateDraftClearStateUnderWriteLock() {
+        // 清除先令缓存版本和检查点入场身份同时失效，再脱离 cacheLock 做后续 I/O。
+        cacheLock.lock()
+        committedVersion += 1
+        checkpointClearAdmission += 1
+        cachedDraftsRaw = nil
+        cachedDraftsAccountId = nil
+        cachedDraftsVersion = 0
+        cacheLock.unlock()
+        loadGeneration += 1
+        lastLoadError = nil
+        lastPartialRecovery = nil
+        lastEditCheckpointError = nil
+    }
+
+    /// 仅显式本机全清调用；原设置清除前缀与范围不变。
+    /// 单桶 JSON、损坏备份、临时文件、草稿图片/附件和编辑检查点
+    /// 在实际整库写锁内处理，不能绕过旧缓存/诊断的失效。
+    static func clearExplicitLocalBucketDraftFiles() -> Int {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        invalidateDraftClearStateUnderWriteLock()
+        defer { invalidateDraftClearStateUnderWriteLock() }
+        let prefixes = [
+            "beary_draft_v3_-1",
+            "beary_draft_images_-1",
+            "beary_draft_attachments_-1",
+            "beary_edit_checkpoint_-1_",
+        ]
+        guard let base = BearyPaths.appSupport,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return 1 }
+        var failures = 0
+        for name in names where prefixes.contains(where: { name.hasPrefix($0) }) {
+            do {
+                try FileManager.default.removeItem(at: base.appendingPathComponent(name))
+            } catch {
+                failures += 1
+            }
+        }
+        return failures
     }
 
     private static let fileName = "beary_draft_v3.json"

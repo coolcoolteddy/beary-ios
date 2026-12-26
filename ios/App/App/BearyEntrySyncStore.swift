@@ -604,6 +604,23 @@ final class BearyPeoplePublicationFence {
         defer { end() }
         return try work()
     }
+
+    /// A maintenance publication may only enter when no other publication
+    /// is already active (including a clear that has not yet bumped its
+    /// epoch). This is admission, not an exclusive writer transaction:
+    /// existing writers may still begin after admission.
+    func withPublicationIfIdle<T>(_ work: () throws -> T) rethrows -> T? {
+        let admitted = lock.withLock {
+            guard writers == 0 else { return false }
+            generation &+= 1
+            writers += 1
+            return true
+        }
+        guard admitted else { return nil }
+        onChange()
+        defer { end() }
+        return try work()
+    }
 }
 
 // ===== 登录后全量同步落盘：纯存储核 =====
@@ -1386,64 +1403,208 @@ enum BearyEntrySyncStore {
         var archiveIncomplete = false
     }
 
-    /// 检查日记文件完整性并就地修复（同步读盘，调用方须在后台队列调）：
-    /// 活盘整目录缺失先走 recoverIfNeeded 搬回 .bak；逐日核活盘文件，
-    /// 活盘缺失/损坏而 .bak 可读的，把 .bak 那日写回活盘（走 saveDay
-    /// 收口，回读校验与修订号都照常）；两边都坏的天数只计数、不动文件。
-    /// 最后对齐完整性标记：本地桶（-1）无同步轮次、全部日文件可读时
-    /// 按实际篇数补写标记；登录账号只在标记已存在且账号相符、全部
-    /// 日文件可读时重算计数（标记缺失不补写，见结果类型注）。
-    static func repairLocalArchive(accountId: Int) -> LocalArchiveRepairResult {
+    /// Repair evidence is deliberately stricter than the display loader:
+    /// read-only, no quarantine, no cache/backup normalization and no partial
+    /// success. Existing bytes that cannot be fully decoded are not absence.
+    enum RepairDayRead {
+        case missing
+        case complete([Entry], digest: Data)
+        case unknown
+    }
+
+    static func strictRepairDayRead(at url: URL) -> RepairDayRead {
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attrs[.type] as? FileAttributeType == .typeRegular else { return .unknown }
+            guard let bytes = try? Data(contentsOf: url) else { return .unknown }
+            guard let entries = BearyStoreSchema.decodeArrayForCompleteExport(
+                Entry.self, from: bytes, decoder: BearyJSON.decoder) else { return .unknown }
+            return .complete(entries, digest: Data(SHA256.hash(data: bytes)))
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            // Only the stat can throw this branch; a subsequent read
+            // failure above is unknown rather than absence.
+            return .missing
+        } catch {
+            return .unknown
+        }
+    }
+
+    /// This uses the canonical exact-byte physical writer, but creates only
+    /// a previously absent destination. A sibling staging inode is complete
+    /// before the no-replace hard link; a new primary is never overwritten.
+    /// No ordinary saveDay merge/quarantine or interim completion healing.
+    static func writeVerifiedMissingRepairDayFile(entries: [Entry], to url: URL,
+                                                  mayPublish: () -> Bool = { true }) -> DayWriteReceipt? {
+        guard mayPublish(), case .missing = strictRepairDayRead(at: url) else { return nil }
+        return writeVerifiedDayFile(entries: entries, to: url, write: { data, destination in
+            guard mayPublish() else { throw CocoaError(.fileWriteUnknown) }
+            let temporary = destination.deletingLastPathComponent()
+                .appendingPathComponent(".repair-\(UUID().uuidString).tmp")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            try data.writeAtomically(to: temporary)
+            guard mayPublish() else { throw CocoaError(.fileWriteUnknown) }
+            try FileManager.default.linkItem(at: temporary, to: destination)
+        })
+    }
+
+    static func repairLocalArchive(accountId: Int, shouldContinue: () -> Bool,
+                                   mayPublish: () -> Bool) -> LocalArchiveRepairResult {
         var result = LocalArchiveRepairResult()
-        recoverIfNeeded(accountId: accountId)
-        guard let liveDir = accountDir(accountId: accountId) else {
+        // Missing directories can represent a fresh empty archive; all
+        // other enumeration failures are unknown, never a healthy empty set.
+        func repairDayKeys(_ directory: URL?) -> [String]? {
+            guard let directory else { return nil }
+            do {
+                let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+                guard attributes[.type] as? FileAttributeType == .typeDirectory else { return nil }
+                guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
+                return names.filter { $0.hasSuffix(".json") }
+                    .map { $0.droppingJSONSuffix }
+                    .filter { isDayKey($0) }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
+        }
+        guard shouldContinue(),
+              let liveDir = accountDir(accountId: accountId),
+              let backup = backupDir(accountId: accountId),
+              let liveKeys = repairDayKeys(liveDir),
+              let backupKeys = repairDayKeys(backup) else {
             result.archiveIncomplete = true
             return result
         }
-        let backup = backupDir(accountId: accountId)
-        var keys = Set(dayKeys(in: liveDir))
-        if let backup = backup {
-            keys.formUnion(dayKeys(in: backup))
-        }
+        let keys = Set(liveKeys).union(backupKeys)
+        var backupReceipts: [String: Data] = [:]
+        // Preflight *all* days before the first write. A partially damaged
+        // live day might contain newer unique rows; never overwrite it with
+        // an old backup or allow another day's restore to heal its marker.
         for dayKey in keys.sorted() {
-            if loadDayFile(dayKey: dayKey, directory: liveDir) != nil { continue }
-            if let restored = loadDayFile(dayKey: dayKey, directory: backup),
-               saveDay(accountId: accountId, dayKey: dayKey, entries: restored) {
-                result.repairedEntryCount += restored.count
-            } else {
+            guard shouldContinue() else { result.archiveIncomplete = true; return result }
+            let name = dayKey + ".json"
+            switch strictRepairDayRead(at: liveDir.appendingPathComponent(name)) {
+            case .complete:
+                continue
+            case .unknown:
                 result.unrecoverableDayCount += 1
+            case .missing:
+                // A name just observed in liveKeys then vanished is a race,
+                // not authority to resurrect a backup.
+                guard !liveKeys.contains(dayKey),
+                      case .complete(_, let digest) = strictRepairDayRead(at: backup.appendingPathComponent(name)) else {
+                    result.unrecoverableDayCount += 1
+                    continue
+                }
+                backupReceipts[dayKey] = digest
             }
         }
-        // 标记对齐只在全部日文件可读时做：有坏日时总数算不准，
-        // 写了标记反而把坏盘认成完整（fail-closed，与 healLocalBucket 同口径）。
-        guard result.unrecoverableDayCount == 0 else { return result }
+        guard result.unrecoverableDayCount == 0, shouldContinue(),
+              let markerURL = completionMarkerURL(accountId: accountId) else {
+            result.archiveIncomplete = true
+            return result
+        }
+        // A malformed/unsupported marker is not a missing marker.
+        func markerEvidence(at url: URL) -> (marker: EntrySyncCompletion?, digest: Data?)? {
+            do {
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular else { return nil }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return (nil, nil)
+            } catch { return nil }
+            guard let bytes = try? Data(contentsOf: url),
+                  let marker = strictLocalCompletionMarker(from: bytes) else { return nil }
+            return (marker, Data(SHA256.hash(data: bytes)))
+        }
+        guard let originalMarker = markerEvidence(at: markerURL) else {
+            result.archiveIncomplete = true
+            return result
+        }
+        var expectedMinimum = originalMarker.marker?.entryCount ?? 0
+        if originalMarker.marker == nil {
+            // When the primary is absent, the backup's known nonempty
+            // marker remains evidence against declaring an empty archive.
+            guard let backupMarker = markerEvidence(at: backup.appendingPathComponent(completionMarkerName)) else {
+                result.archiveIncomplete = true
+                return result
+            }
+            expectedMinimum = backupMarker.marker?.entryCount ?? 0
+        }
+        // Restore only proved-missing primary files from the exact readable
+        // backup. Do not move the backup directory or write a partial marker.
+        for dayKey in backupReceipts.keys.sorted() {
+            guard shouldContinue(),
+                  let expected = backupReceipts[dayKey],
+                  case .complete(let restored, let actual) = strictRepairDayRead(at: backup.appendingPathComponent(dayKey + ".json")),
+                  actual == expected,
+                  case .missing = strictRepairDayRead(at: liveDir.appendingPathComponent(dayKey + ".json")),
+                  shouldContinue() else {
+                result.archiveIncomplete = true
+                return result
+            }
+            let saved = BearyPeoplePublicationFence.shared.withPublicationIfIdle { () -> Bool in
+                guard mayPublish(),
+                      writeVerifiedMissingRepairDayFile(entries: restored,
+                        to: liveDir.appendingPathComponent(dayKey + ".json"),
+                        mayPublish: mayPublish) != nil,
+                      mayPublish() else { return false }
+                bumpRevision(accountId: accountId)
+                return true
+            }
+            guard saved == true, shouldContinue() else {
+                result.archiveIncomplete = true
+                result.unrecoverableDayCount += 1
+                return result
+            }
+            result.repairedEntryCount += restored.count
+        }
+        guard shouldContinue(), let finalKeys = repairDayKeys(liveDir), Set(finalKeys) == keys else {
+            result.archiveIncomplete = true
+            return result
+        }
         var seenIds = Set<String>()
         var total = 0
-        for dayKey in dayKeys(in: liveDir) {
-            guard let entries = loadDayFile(dayKey: dayKey, directory: liveDir) else { return result }
+        for dayKey in finalKeys {
+            guard shouldContinue(),
+                  case .complete(let entries, _) = strictRepairDayRead(at: liveDir.appendingPathComponent(dayKey + ".json")) else {
+                result.archiveIncomplete = true
+                return result
+            }
             for entry in entries {
-                if let id = entry.id {
+                // Match loadAllEntries: only nonempty IDs identify the
+                // same diary. Empty and absent legacy IDs each count.
+                if let id = entry.id, !id.isEmpty {
                     if seenIds.contains(id) { continue }
                     seenIds.insert(id)
                 }
                 total += 1
             }
         }
-        let marker = loadCompletion(accountId: accountId)
-        if let marker = marker {
-            if marker.entryCount != total, writeCompletion(accountId: accountId, entryCount: total) {
-                result.markerHealed = true
-            }
-        } else {
-            // 本地桶无标记且有日文件：读侧恒 nil（日记在合集/记忆/搜索
-            // 全看不到），补写标记即恢复可读；真空（无日文件）不建标记，
-            // 与「从未写过」保持可区分。
-            if total > 0 || !keys.isEmpty {
-                result.markerHealed = writeCompletion(accountId: accountId, entryCount: total)
-            } else if !keys.isEmpty {
-                result.archiveIncomplete = true
-            }
+        // Never heal away evidence of missing data, or overwrite a marker
+        // that changed after the repair started.
+        guard shouldContinue(), total >= expectedMinimum,
+              let currentMarker = markerEvidence(at: markerURL),
+              currentMarker.digest == originalMarker.digest else {
+            result.archiveIncomplete = true
+            return result
         }
+        if originalMarker.marker?.entryCount != total
+            && (originalMarker.marker != nil || total > 0 || !keys.isEmpty) {
+            let written = BearyPeoplePublicationFence.shared.withPublicationIfIdle { () -> Bool in
+                // Another publication may have completed after the outside
+                // check but before admission. Re-read the exact marker
+                // within the admitted phase before replacing it.
+                guard mayPublish(), let admittedMarker = markerEvidence(at: markerURL),
+                      admittedMarker.digest == originalMarker.digest,
+                      mayPublish() else { return false }
+                return writeCompletion(accountId: accountId, entryCount: total)
+            }
+            result.markerHealed = written == true && shouldContinue()
+                && loadStrictLocalCompletionMarker(accountId: accountId)?.entryCount == total
+            result.archiveIncomplete = !result.markerHealed
+        }
+        if !shouldContinue() { result.archiveIncomplete = true }
         return result
     }
 
@@ -1489,10 +1650,27 @@ enum BearyEntrySyncStore {
         return rows.filter { $0.id == entryId }
     }
 
+    /// Same-day local editor's prepared sidecar owns exact replacement.
+    /// This is not mutation admission: original editor clear ticket required.
+    /// Every ordinary/remote caller retains the existing stem sweep.
+    struct EditorVoiceReplacement {
+        let entryId: String
+        let dayKey: String
+        let voiceHash: String
+
+        func matches(_ entry: Entry, dayKey: String) -> Bool {
+            self.dayKey == dayKey && entry.id == entryId
+                && entry.voiceKey?.lowercased() == voiceHash.lowercased()
+        }
+    }
+
     /// 写某日落盘（单日写透：时间线日拉取/预取成功、发布/编辑 upsert 均走这里）。
     /// 返回写盘是否成功：任一步失败或回读校验不过均为 false。
     @discardableResult
-    static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
+    static func saveDay(accountId: Int, dayKey: String, entries: [Entry], localVoicePreservation: LocalVoicePreservation? = nil,
+                        primaryWriteAttempt: (() -> Void)? = nil,
+                        primaryVerifiedRows: (([Entry]) -> Void)? = nil,
+                        editorVoiceReplacement: EditorVoiceReplacement? = nil) -> Bool {
         guard let targetURL = dayFileURL(accountId: accountId, dayKey: dayKey) else { return false }
         // D23：该日文件是高版本写的只读不写（未知字段不剥、不覆盖）。
         guard BearyStoreSchema.mayWrite(to: targetURL) else { return false }
@@ -1631,7 +1809,9 @@ enum BearyEntrySyncStore {
                     resolved[index].voiceDuration = old.voiceDuration
                     resolved[index].voiceFileExtension = old.voiceFileExtension
                 } else if resolved[index].voiceKey != old.voiceKey, incomingMs > oldMs {
-                    voiceFilesToDelete.append(id)
+                    if editorVoiceReplacement?.matches(resolved[index], dayKey: dayKey) != true {
+                        voiceFilesToDelete.append(id)
+                    }
                 }
             }
         }
@@ -1644,7 +1824,9 @@ enum BearyEntrySyncStore {
         // The receipt proves the exact resolved primary bytes, not a cached
         // or backup projection with the same IDs. Side effects only follow it.
         guard saveDayToDirectory(dayKey: dayKey, entries: resolved,
-                                 directory: accountDir(accountId: accountId)) != nil else { return false }
+                                 directory: accountDir(accountId: accountId),
+                                 willWrite: primaryWriteAttempt) != nil else { return false }
+        primaryVerifiedRows?(resolved)
         // 完整性标记计数随该日新旧篇数差维护（无标记时不建标记）。
         // 例外：游客/本地桶没有同步轮次来写标记，无标记时读侧
         // （loadAllEntries/loadReadableEntries）恒 nil，本地日记在合集/
@@ -1706,6 +1888,7 @@ enum BearyEntrySyncStore {
     /// The injected writer is restricted to synthetic tests; production
     /// uses the original atomic file replacement.
     static func writeVerifiedDayFile(entries: [Entry], to url: URL,
+                                     willWrite: (() -> Void)? = nil,
                                      write: (Data, URL) throws -> Void = { try $0.writeAtomically(to: $1) }) -> DayWriteReceipt? {
         // A viewer-specific placeholder is never persisted in a diary day.
         var persisted = entries
@@ -1713,6 +1896,7 @@ enum BearyEntrySyncStore {
         guard let intended = BearyStoreSchema.encodeArray(persisted, encoder: BearyJSON.encoder) else { return nil }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            willWrite?()
             try write(intended, url)
         } catch { return nil }
         guard let actual = primaryDayBytes(at: url), actual == intended,
@@ -1724,9 +1908,10 @@ enum BearyEntrySyncStore {
 
     /// 往指定目录写一日文件（活盘与 staging 共用；不碰完整性标记）。
     private static func saveDayToDirectory(dayKey: String, entries: [Entry],
-                                           directory: URL?) -> DayWriteReceipt? {
+                                           directory: URL?, willWrite: (() -> Void)? = nil) -> DayWriteReceipt? {
         guard isDayKey(dayKey), let dir = directory else { return nil }
-        return writeVerifiedDayFile(entries: entries, to: dir.appendingPathComponent("\(dayKey).json"))
+        return writeVerifiedDayFile(entries: entries, to: dir.appendingPathComponent("\(dayKey).json"),
+                                    willWrite: willWrite)
     }
 
     /// Verify the exact set and individual receipts immediately before a
@@ -3197,6 +3382,78 @@ enum BearyEntrySyncStore {
         return false
     }
 
+    /// Interim local admission only. There is no durable cross-day
+    /// recording transaction yet. With no item and no explicit removal,
+    /// ordinary known-absent recording edits can use the established date
+    /// move; uncertain original/target audio must remain in the checkpoint.
+    /// This reads only the two relevant physical primary and backup days.
+    static func dateMoveHasConfirmedAbsentVoice(accountId: Int, original: Entry,
+                                                 destinationMs: Int, recoveredUnknown: Bool) -> Bool {
+        func hasVoiceEvidence(_ entry: Entry) -> Bool {
+            entry.voiceKey?.nonBlank != nil || entry.voiceDuration != nil || entry.voiceFileExtension?.nonBlank != nil
+        }
+        guard !recoveredUnknown, !hasVoiceEvidence(original),
+              let id = original.id, !id.isEmpty, let created = original.createdAt,
+              let sourceDay = BearyBeijingDay.dayKey(ofMs: created, tzName: original.tzName),
+              let targetDay = BearyBeijingDay.dayKey(ofMs: destinationMs, tzName: original.tzName),
+              let dir = accountDir(accountId: accountId), let backup = backupDir(accountId: accountId),
+              legacyVoiceFileIsConfirmedAbsent(entryId: id),
+              BearyTombstoneStore.publicationTombstonesAreClear(
+                entryIds: [id], accountId: accountId, allowRestored: true) else { return false }
+        func relevantRows(in root: URL, day: String) -> [Entry]? {
+            let url = root.appendingPathComponent(day + ".json")
+            do {
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular,
+                      let data = primaryDayBytes(at: url),
+                      let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                        Entry.self, from: data, decoder: BearyJSON.decoder) else { return nil }
+                return rows.filter { $0.id == id }
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain
+                && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
+        }
+        var currentRows = 0
+        for day in Set([sourceDay, targetDay]) {
+            guard let primary = relevantRows(in: dir, day: day), primary.count <= 1,
+                  let previous = relevantRows(in: backup, day: day), previous.count <= 1,
+                  !primary.contains(where: hasVoiceEvidence),
+                  !previous.contains(where: hasVoiceEvidence) else { return false }
+            for row in primary {
+                guard let ms = row.createdAt,
+                      BearyBeijingDay.dayKey(ofMs: ms, tzName: row.tzName) == day else { return false }
+            }
+            currentRows += primary.count
+        }
+        // The actual source or a partially committed destination must exist.
+        // Backup-only evidence is not authority to resurrect an entry.
+        return currentRows > 0
+    }
+
+    /// Metadata can be absent for older local recordings. A failed refill
+    /// (e.g. AV duration unavailable) is not proof the actual stem is absent.
+    /// Inspect names only, never create the voice directory or read audio.
+    private static func legacyVoiceFileIsConfirmedAbsent(entryId: String) -> Bool {
+        guard let dir = BearyVoiceFileNaming.directory else { return false }
+        let stem = BearyVoiceFileNaming.sanitizedId(entryId).lowercased() + "."
+        let attrs: [FileAttributeKey: Any]
+        do {
+            attrs = try FileManager.default.attributesOfItem(atPath: dir.path)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return true
+        } catch { return false }
+        guard attrs[.type] as? FileAttributeType == .typeDirectory else { return false }
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+            return !names.contains { name in
+                name.lowercased().hasPrefix(stem)
+                    && BearyVoiceFileNaming.supportedExtensions.contains((name as NSString).pathExtension.lowercased())
+            }
+        } catch { return false }
+    }
+
     /// Same-day unknown local recording refill only. Date migration has its
     /// own existing writer/retry behavior; do not introduce a new cross-day
     /// transaction or a duplicate-source admission requirement here.
@@ -3224,12 +3481,19 @@ enum BearyEntrySyncStore {
     /// 保留检查点重试，期间读侧去重取 updatedAt 新者不显两份。
     /// 返回 false 仅当无法归日或写盘失败。
     @discardableResult
-    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false, localVoicePreservation: LocalVoicePreservation? = nil) -> Bool {
+    static func upsertEntry(accountId: Int, entry: Entry, removeFromOtherDays: Bool = false, localVoicePreservation: LocalVoicePreservation? = nil,
+                             primaryWriteAttempt: (() -> Void)? = nil,
+                             primaryVerifiedRows: (([Entry]) -> Void)? = nil,
+                        editorVoiceReplacement: EditorVoiceReplacement? = nil) -> Bool {
         // D24：单篇入库前钳未来时间戳，落钳后日期文件。
         let entry = BearyClockClamp.entry(entry)
         guard let createdAt = entry.createdAt, let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return false }
         if let localVoicePreservation {
             guard !removeFromOtherDays, dayKey == localVoicePreservation.sourceDay else { return false }
+        }
+        if let editorVoiceReplacement {
+            guard !removeFromOtherDays, editorVoiceReplacement.matches(entry, dayKey: dayKey),
+                  isContentHashMediaKey(editorVoiceReplacement.voiceHash) else { return false }
         }
         var entries = loadDay(accountId: accountId, dayKey: dayKey) ?? []
         // 同 id 旧副本全摘再插（2026-12-13 同类审计）：只替 firstIndex
@@ -3243,7 +3507,9 @@ enum BearyEntrySyncStore {
             if a.createdAt != b.createdAt { return (a.createdAt ?? 0) > (b.createdAt ?? 0) }
             return (a.id ?? "") > (b.id ?? "")
         }
-        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation) else { return false }
+        guard saveDay(accountId: accountId, dayKey: dayKey, entries: entries, localVoicePreservation: localVoicePreservation,
+                      primaryWriteAttempt: primaryWriteAttempt, primaryVerifiedRows: primaryVerifiedRows,
+                      editorVoiceReplacement: editorVoiceReplacement) else { return false }
         // 跨日摘旧副本要逐日读盘，只在改日期的编辑保存时开
         // （removeFromOtherDays），批量导入／同步补拉等同日
         // upsert 不付这个价。
@@ -4406,9 +4672,41 @@ enum BearySyncConflictSnapshotStore {
         queue.sync { saveConflictSnapshotLocked(accountId: accountId, entryId: entryId, content: content, title: title) }
     }
 
-    private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?) -> Bool {
+    /// Restore must not sacrifice the current version after a salvage-only
+    /// read, an unverified write, or an owner/privacy change. Keep the
+    /// established conflict writer and its exact queue for this receipt.
+    static func saveVerifiedConflictSnapshot(accountId: Int, entryId: String, content: String,
+                                             title: String?, mayCommit: () -> Bool) -> Bool {
+        queue.sync {
+            guard mayCommit(), let url = fileURL(accountId: accountId, entryId: entryId),
+                  let before = strictConflictSnapshots(at: url, entryId: entryId), mayCommit(),
+                  saveConflictSnapshotLocked(accountId: accountId, entryId: entryId,
+                      content: content, title: title, verifiedExisting: before, mayCommit: mayCommit),
+                  let after = strictConflictSnapshots(at: url, entryId: entryId), mayCommit() else { return false }
+            return after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+        }
+    }
+
+    private static func strictConflictSnapshots(at url: URL, entryId: String) -> [BearyEntrySnapshot]? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+            let data = try Data(contentsOf: url)
+            guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(BearyEntrySnapshot.self,
+                from: data, decoder: BearyJSON.decoder), rows.allSatisfy({ $0.entryId == entryId }) else { return nil }
+            return rows.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return []
+        } catch { return nil }
+    }
+
+    private static func saveConflictSnapshotLocked(accountId: Int, entryId: String, content: String, title: String?,
+                                                    verifiedExisting: [BearyEntrySnapshot]? = nil,
+                                                    mayCommit: () -> Bool = { true }) -> Bool {
         guard let url = fileURL(accountId: accountId, entryId: entryId) else { return false }
-        var snapshots = loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
+        var snapshots = verifiedExisting ?? loadConflictSnapshotsLocked(accountId: accountId, entryId: entryId)
+        guard mayCommit() else { return false }
         // 指纹去重（MCP 止血）：与任一已有快照正文＋标题相同即
         // 不重复存——双改冲突每轮合并都会再判一次，只比最新一条
         // 时两版轮流存会互相顶掉、把上限挤满。
@@ -4423,6 +4721,7 @@ enum BearySyncConflictSnapshotStore {
               let data = BearyStoreSchema.encodeArray(snapshots, encoder: BearyJSON.encoder) else { return false }
         do {
             try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+            guard mayCommit() else { return false }
             try data.writeAtomically(to: url)
             return true
         } catch {
