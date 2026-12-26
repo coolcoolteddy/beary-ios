@@ -33,6 +33,9 @@ final class BearyBookSyncTests: XCTestCase {
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
             }
         }
+        if let covers = BearyDiaryBookStore.coverImageDirectory(accountId: testAccountId) {
+            try? FileManager.default.removeItem(at: covers)
+        }
     }
 
     private func purgeSyncStateFile() {
@@ -79,6 +82,149 @@ final class BearyBookSyncTests: XCTestCase {
         XCTAssertNil(plain.customCoverImageKey)
         XCTAssertNil(plain.customCoverColorHex)
     }
+
+    func testLosingBookCoverNeverReadsOrStagesBytes() throws {
+        let old = Data([1, 2, 3])
+        let incoming = Data([7, 8, 9])
+        var local = makeBook(id: "synthetic", name: "New", createdAt: 1, updatedAt: 2)
+        local.customCoverImageFileName = "synthetic.jpg"
+        var remote = makeBookRecord(id: local.id, name: "Old", updatedAt: 1000)
+        remote.coverHash = BearyCrypto.sha256Hex(incoming)
+        let snapshot = BearyDiaryBookStore.State(books: [local])
+        let set = BearyBookSyncSet(books: [remote], coverDataByHash: [BearyCrypto.sha256Hex(incoming): incoming])
+        let outcome = BearyBookSync.merge(books: set.books, assignments: [], localState: snapshot)
+        var reads = 0
+        let plan = try XCTUnwrap(BearyBookSync.coverApplications(set: set, outcome: outcome, baseline: snapshot,
+            readCover: { _ in reads += 1; return old }))
+        XCTAssertTrue(plan.isEmpty)
+        XCTAssertEqual(reads, 0)
+        XCTAssertEqual(outcome.forcePushBookIds, [local.id])
+    }
+
+    func testWinnerCoverStagesContentAddressedBytesAndPreservesOldFile() throws {
+        let old = Data([1, 2, 3]), incoming = Data([7, 8, 9])
+        let id = UUID().uuidString
+        let oldFile = try XCTUnwrap(BearyDiaryBookStore.saveCoverImage(accountId: testAccountId, bookId: id, data: old))
+        var book = makeBook(id: id, name: "Old", createdAt: 1, updatedAt: 2)
+        book.customCoverImageFileName = oldFile
+        let baseline = BearyDiaryBookStore.State(books: [book])
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: baseline))
+        var record = makeBookRecord(id: id, name: "New", updatedAt: 3000)
+        let hash = BearyCrypto.sha256Hex(incoming)
+        record.coverHash = hash
+        let set = BearyBookSyncSet(books: [record], coverDataByHash: [hash: incoming])
+        let outcome = BearyBookSync.merge(books: set.books, assignments: [], localState: baseline)
+        let plan = try XCTUnwrap(BearyBookSync.coverApplications(set: set, outcome: outcome, baseline: baseline,
+            readCover: { BearyDiaryBookStore.loadCoverImageData(accountId: self.testAccountId, fileName: $0) }))
+        XCTAssertEqual(plan.count, 1)
+        XCTAssertTrue(BearyDiaryBookStore.applySyncedBooks(bookUpserts: outcome.bookUpserts,
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: BearyDiaryBookStore.editorAdmission(), ownerIsCurrent: { true }))
+        let newFile = BearyDiaryBookStore.versionedCoverFileName(bookId: id, hash: hash)
+        let actual = try XCTUnwrap(BearyDiaryBookStore.completeExportState(accountId: testAccountId)?.books.first)
+        XCTAssertEqual(actual.customCoverImageFileName, newFile)
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: newFile), incoming)
+        XCTAssertEqual(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: oldFile), old)
+        defer {
+            BearyDiaryBookStore.deleteCoverImage(accountId: testAccountId, fileName: oldFile)
+            BearyDiaryBookStore.deleteCoverImage(accountId: testAccountId, fileName: newFile)
+        }
+    }
+
+    func testMismatchedMissingAndEqualVersionRemoteCoverAreNotAuthorized() throws {
+        let localBytes = Data([1, 2, 3]), remoteBytes = Data([7, 8, 9])
+        var local = makeBook(id: "synthetic", name: "Same", createdAt: 1, updatedAt: 2)
+        local.customCoverImageFileName = "synthetic.jpg"
+        let baseline = BearyDiaryBookStore.State(books: [local])
+        var remote = makeBookRecord(id: local.id, name: local.name, updatedAt: 2000)
+        let hash = BearyCrypto.sha256Hex(remoteBytes)
+        remote.coverHash = hash
+        let equal = BearyBookSyncSet(books: [remote], coverDataByHash: [hash: remoteBytes])
+        let tied = BearyBookSync.merge(books: equal.books, assignments: [], localState: baseline)
+        XCTAssertNil(BearyBookSync.coverApplications(set: equal, outcome: tied, baseline: baseline, readCover: { _ in localBytes }))
+        remote.updatedAt = 3000
+        let winner = BearyBookSync.merge(books: [remote], assignments: [], localState: baseline)
+        for data in [[:], [hash: localBytes]] as [[String: Data]] {
+            let invalid = BearyBookSyncSet(books: [remote], coverDataByHash: data)
+            XCTAssertNil(BearyBookSync.coverApplications(set: invalid, outcome: winner, baseline: baseline, readCover: { _ in localBytes }))
+        }
+    }
+
+    func testCoverCommitRejectsStalePrimaryOwnerAndClearAdmission() throws {
+        let id = UUID().uuidString
+        let bytes = Data([1, 2, 3])
+        let baseline = BearyDiaryBookStore.State(books: [makeBook(id: id, name: "Old", createdAt: 1, updatedAt: 2)])
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: baseline))
+        var remote = makeBookRecord(id: id, name: "New", updatedAt: 3000)
+        let hash = BearyCrypto.sha256Hex(bytes)
+        remote.coverHash = hash
+        let plan = [BearyBookSync.CoverApplication(record: remote, bytes: bytes, isRepair: false)]
+        let result = [BearyBookSync.book(from: remote)]
+        let admission = BearyDiaryBookStore.editorAdmission()
+        let file = BearyDiaryBookStore.versionedCoverFileName(bookId: id, hash: hash)
+        XCTAssertFalse(BearyDiaryBookStore.applySyncedBooks(bookUpserts: result,
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: admission, ownerIsCurrent: { false }))
+        BearyDiaryBookStore.beginEditorClear()
+        BearyDiaryBookStore.endEditorClear()
+        XCTAssertFalse(BearyDiaryBookStore.applySyncedBooks(bookUpserts: result,
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: admission, ownerIsCurrent: { true }))
+        var changed = baseline
+        changed.books[0].name = "New local"
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: changed))
+        XCTAssertFalse(BearyDiaryBookStore.applySyncedBooks(bookUpserts: result,
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: BearyDiaryBookStore.editorAdmission(), ownerIsCurrent: { true }))
+        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId, fileName: file))
+        XCTAssertEqual(BearyDiaryBookStore.completeExportState(accountId: testAccountId), changed)
+    }
+
+    func testDurableFailedClearDeniesRemoteCoverAndOldEditorButAllowsFreshLocalEditor() throws {
+        let key = BearyLocalClearDurableState.inflightKey
+        let original = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let original { UserDefaults.standard.set(original, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+        let id = UUID().uuidString
+        let baseline = BearyDiaryBookStore.State(books: [makeBook(id: id, name: "Old", createdAt: 1, updatedAt: 2)])
+        XCTAssertTrue(BearyDiaryBookStore.saveState(accountId: testAccountId, state: baseline))
+        let oldAdmission = try XCTUnwrap(BearyDiaryBookStore.editorAdmission())
+        // The worker returned but the unresolved marker remains durable.
+        BearyDiaryBookStore.beginEditorClear()
+        UserDefaults.standard.set(true, forKey: key)
+        BearyDiaryBookStore.endEditorClear()
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+        XCTAssertNotNil(BearyDiaryBookStore.editorAdmission(), "A new local editor can save after a failed clear")
+        let bytes = Data([1, 2, 3])
+        var remote = makeBookRecord(id: id, name: "New", updatedAt: 3000)
+        let hash = BearyCrypto.sha256Hex(bytes)
+        remote.coverHash = hash
+        let plan = [BearyBookSync.CoverApplication(record: remote, bytes: bytes, isRepair: false)]
+        XCTAssertFalse(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [BearyBookSync.book(from: remote)],
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: oldAdmission, ownerIsCurrent: { true }))
+        let editor = BearyDiaryBookStore.EditorTransaction(book: baseline.books[0], admission: oldAdmission)
+        XCTAssertNil(BearyDiaryBookStore.saveEditorBook(accountId: testAccountId, transaction: editor,
+            name: "Retry", theme: "none", font: nil, cover: .image(bytes), ownerIsCurrent: { true }))
+        XCTAssertEqual(BearyDiaryBookStore.completeExportState(accountId: testAccountId), baseline)
+        XCTAssertNil(BearyDiaryBookStore.loadCoverImageData(accountId: testAccountId,
+            fileName: BearyDiaryBookStore.versionedCoverFileName(bookId: id, hash: hash)))
+        let freshAdmission = try XCTUnwrap(BearyDiaryBookStore.editorAdmission())
+        XCTAssertFalse(BearyDiaryBookStore.applySyncedBooks(bookUpserts: [BearyBookSync.book(from: remote)],
+            deletedBookIds: [], assignmentChanges: [], forAccount: testAccountId, expectedBaseline: baseline,
+            verifiedCovers: plan, admission: freshAdmission, ownerIsCurrent: { true }))
+        let freshEditor = BearyDiaryBookStore.EditorTransaction(book: baseline.books[0], admission: freshAdmission)
+        let local = try XCTUnwrap(BearyDiaryBookStore.saveEditorBook(accountId: testAccountId,
+            transaction: freshEditor, name: "New local book", theme: "none", font: nil,
+            cover: .image(bytes), ownerIsCurrent: { true }))
+        XCTAssertEqual(local.name, "New local book")
+        XCTAssertEqual(BearyDiaryBookStore.completeExportState(accountId: testAccountId)?.books.first, local)
+        XCTAssertTrue(BearyLocalClearDurableState.hasUnresolved)
+    }
+
 
     // MARK: - 本合并
 

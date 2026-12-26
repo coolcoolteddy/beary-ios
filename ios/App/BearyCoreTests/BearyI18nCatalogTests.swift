@@ -13,6 +13,21 @@ import XCTest
 // 只改 zh 值、不改 key——key 一旦合入不再改名，改名即丢翻译。
 // 真机行为（切系统语言看英文）不在此测，由 Li 真机验，见 docs/i18n-plan.md。
 
+// Both catalog and settings contracts use the same on-disk catalog reader.
+private func catalogURL() -> URL {
+    URL(fileURLWithPath: #file)
+        .deletingLastPathComponent() // BearyI18nCatalogTests.swift
+        .deletingLastPathComponent() // BearyCoreTests/ -> ios/App/
+        .appendingPathComponent("App")
+        .appendingPathComponent("Localizable.xcstrings")
+}
+
+private func catalogJSON() throws -> [String: Any] {
+    let data = try Data(contentsOf: catalogURL())
+    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    return try XCTUnwrap(json)
+}
+
 final class BearyI18nCatalogTests: XCTestCase {
 
     /// 样板模块 BearyAppLock 的全部 key → 中文原文期望值
@@ -34,20 +49,6 @@ final class BearyI18nCatalogTests: XCTestCase {
         "app_lock.unlock_beary_with_biometry": "使用%@解锁 Beary",
         "app_lock.verification_failed": "验证未通过，请再试一次，也可用设备密码解锁",
     ]
-
-    private func catalogURL() -> URL {
-        URL(fileURLWithPath: #file)
-            .deletingLastPathComponent() // BearyI18nCatalogTests.swift
-            .deletingLastPathComponent() // BearyCoreTests/ -> ios/App/
-            .appendingPathComponent("App")
-            .appendingPathComponent("Localizable.xcstrings")
-    }
-
-    private func catalogJSON() throws -> [String: Any] {
-        let data = try Data(contentsOf: catalogURL())
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return try XCTUnwrap(json)
-    }
 
     /// All existing People count keys already contain the approved plural
     /// variants. Check the source and catalog together; rendering compiled
@@ -545,6 +546,10 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         "local_notifications.permission_off_title",
         "common.cancel", "common.clear", "common.load_failed",
         "common.login_action",
+        // 导入/导出二级选择：三个格式已收口到同一个可搜索导出入口；
+        // 本组弹层动作由下方 testTransferMenuSearchRoutes 单独对账。
+        "settings.backup.title", "settings.markdown_export.title",
+        "settings.json_export.title", "settings.import.confirm", "topbar.back",
     ]
 
     /// 游客藏行、索引须标 availability 的登录专属行。
@@ -571,6 +576,117 @@ final class BearySettingsSearchIndexTests: XCTestCase {
         return regex.matches(in: text, range: range).compactMap {
             Range($0.range(at: 1), in: text).map { String(text[$0]) }
         }
+    }
+
+    /// 已删功能的词不许留在用户可见文案里（2026-12-25 专家 C 组：
+    /// E2E 去掉后 FAQ 仍叫用户别粘贴恢复码）。devmode.* 是旧密文迁移
+    /// 诊断的内部面，豁免；其余键中英值（含复数变体）都查。
+    func testRemovedFeatureWordsStayOutOfUserCopy() throws {
+        let banned = ["恢复码", "端到端", "e2e", "recovery code"]
+        for (key, language, value) in try catalogValues() where !key.hasPrefix("devmode.") {
+            let lowered = value.lowercased()
+            for word in banned {
+                XCTAssertFalse(lowered.contains(word),
+                               "用户文案残留已删功能词「\(word)」：\(key) [\(language)]")
+            }
+        }
+    }
+
+    /// 中文值不许出现「汉字 空格 汉字」的英文式词间空格（2026-12-25
+    /// 专家 C 组：MCP 设置 8 键中招）。搜索关键词键靠空格分隔，豁免。
+    func testChineseValuesHaveNoSpuriousSpaces() throws {
+        let pattern = try NSRegularExpression(pattern: "[\\u4E00-\\u9FFF] [\\u4E00-\\u9FFF]")
+        for (key, language, value) in try catalogValues()
+        where language == "zh-Hans" && !key.hasPrefix("settings.search.keywords.") {
+            let range = NSRange(value.startIndex..., in: value)
+            XCTAssertNil(pattern.firstMatch(in: value, range: range),
+                         "中文值有多余空格：\(key) = \(value)")
+        }
+    }
+
+    /// 备份/导出当前不含暗格（excludes 含 vault），分享与验证文案就
+    /// 不许说「全部日记/完整恢复」，且须明说不含暗格（2026-12-25
+    /// 专家 C 组）。导出定版改为完整包含暗格落地时，本测试与文案
+    /// 须同步翻面。删除数据等其他「全部日记」不在此列，故只查这四键。
+    func testBackupExportCopyDoesNotClaimAllDiaries() throws {
+        let keys = [
+            "settings.backup.unencrypted_notice",
+            "settings.backup.verify_reason",
+            "settings.export.verify_reason",
+            "settings.markdown_export.scope_note",
+        ]
+        let values = try catalogValues()
+        for key in keys {
+            let zh = try XCTUnwrap(values.first { $0.key == key && $0.language == "zh-Hans" }?.value, key)
+            let en = try XCTUnwrap(values.first { $0.key == key && $0.language == "en" }?.value, key)
+            XCTAssertFalse(zh.contains("全部日记"), "备份/导出文案不许说全部日记：\(key)")
+            XCTAssertFalse(zh.contains("完整恢复"), "备份/导出文案不许说完整恢复：\(key)")
+            XCTAssertTrue(zh.contains("不含暗格"), "备份/导出文案须明说不含暗格：\(key)")
+            let lowered = en.lowercased()
+            XCTAssertFalse(lowered.contains("all diaries"), "backup/export copy must not claim all diaries: \(key)")
+            XCTAssertFalse(lowered.contains("restore everything"), "backup/export copy must not claim full restore: \(key)")
+        }
+    }
+
+    /// 目录全部 (key, 语言, 值)，含复数变体，供词表/排版契约测试共用。
+    private func catalogValues() throws -> [(key: String, language: String, value: String)] {
+        let strings = try XCTUnwrap(try catalogJSON()["strings"] as? [String: Any])
+        var result: [(key: String, language: String, value: String)] = []
+        for (key, entry) in strings {
+            guard let localizations = (entry as? [String: Any])?["localizations"] as? [String: Any] else { continue }
+            for (language, localization) in localizations {
+                guard let localization = localization as? [String: Any] else { continue }
+                if let value = (localization["stringUnit"] as? [String: Any])?["value"] as? String {
+                    result.append((key, language, value))
+                }
+                if let plural = (localization["variations"] as? [String: Any])?["plural"] as? [String: Any] {
+                    for form in plural.values {
+                        if let value = ((form as? [String: Any])?["stringUnit"] as? [String: Any])?["value"] as? String {
+                            result.append((key, language, value))
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertGreaterThan(result.count, 4000, "目录值太少，解析可能失效")
+        return result
+    }
+
+    func testTransferMenuSearchRoutes() throws {
+        let layout = try source("BearySettingsViewControllerLayout.swift")
+        let lines = layout.components(separatedBy: "\n")
+        let exportRows = lines.filter { $0.contains("titleKey: \"settings.import_export.export\"") }
+        XCTAssertEqual(exportRows.count, 1, "保留唯一统一导出搜索入口")
+        let exportRow = try XCTUnwrap(exportRows.first)
+        XCTAssertTrue(exportRow.contains("action: #selector(openExportFormats)"),
+                      "搜索格式应打开选择器，不直接导出")
+
+        let formatKeys = ["settings.backup.title", "settings.markdown_export.title",
+                          "settings.json_export.title"]
+        let keywordList = try XCTUnwrap(captures(#"keywordKeys: \[([^\]]*)\]"#, in: exportRow).first)
+        let aliases = Set(try captures(#""([^"]+)""#, in: keywordList))
+        for key in formatKeys {
+            XCTAssertTrue(aliases.contains(key), "统一导出入口漏格式搜索别名：\(key)")
+        }
+        let indexKeys = Set(try captures(#"titleKey: "([^"]+)""#, in: layout))
+        for key in formatKeys + ["settings.import.confirm", "topbar.back"] {
+            XCTAssertFalse(indexKeys.contains(key), "弹层选项不应变成独立搜索入口：\(key)")
+        }
+        let importRows = lines.filter { $0.contains("titleKey: \"settings.import.title\"") }
+        XCTAssertEqual(importRows.count, 1)
+        XCTAssertTrue(try XCTUnwrap(importRows.first).contains("action: #selector(openImportPickerFromSearch)"))
+        for selector in ["backupButtonTapped", "exportMarkdownButtonTapped", "exportButtonTapped"] {
+            XCTAssertFalse(lines.contains { $0.contains("titleKey:") && $0.contains("#selector(\(selector))") },
+                           "设置搜索不能直接执行导出：\(selector)")
+        }
+        let menu = try XCTUnwrap(layout.range(of: "private func showImportExportChoices("))
+        let formats = try XCTUnwrap(layout.range(of: "private func showExportFormats("))
+        let end = try XCTUnwrap(layout.range(of: "@objc func openStorageSettingsPage()"))
+        let actionPattern = #"BearyConfirmSheet.Action\(title: NSLocalizedString\("([^"]+)""#
+        XCTAssertEqual(try captures(actionPattern, in: String(layout[menu.lowerBound..<formats.lowerBound])),
+                       ["settings.import.confirm", "settings.import_export.export"])
+        XCTAssertEqual(try captures(actionPattern, in: String(layout[formats.lowerBound..<end.lowerBound])),
+                       formatKeys + ["topbar.back"])
     }
 
     func testSearchIndexMatchesRealSettingsRows() throws {

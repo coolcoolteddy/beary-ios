@@ -41,11 +41,13 @@ enum BearySearchCache {
         store.read([Snapshot].self, from: store.fileURL(bucket: bucket)) ?? []
     }
 
-    /// 读最近历史（新在前）；无文件/损坏返回 []。读盘 + 解码在缓存 IO
-    /// 队列，回包到主线程；桶已换时旧回包由调用方 searchSeq 守卫丢弃。
-    static func load(bucket: String, completion: @escaping ([Snapshot]) -> Void) {
-        store.load(bucket: bucket, transform: { (history: [Snapshot]?) -> [Snapshot]? in history }) { history in
-            completion(history ?? [])
+    /// 旧结果快照不携带当前主档发布证明，故冷启只解码并恢复关键词。
+    /// 不解码日记副本、不会把旧摘要交给控制器；仍沿用同桶代次与后台 IO。
+    private struct QueryOnly: Decodable { let query: String }
+
+    static func loadLatestQuery(bucket: String, completion: @escaping (String?) -> Void) {
+        store.load(bucket: bucket, transform: { (history: [QueryOnly]?) -> [QueryOnly]? in history }) { history in
+            completion(history?.first?.query)
         }
     }
 
