@@ -429,6 +429,18 @@ extension BearyTimelineViewController {
         return true
     }
 
+    enum FirstPageSource {
+        case localArchive
+        case server
+    }
+
+    /// 本地投影只更新内存和预取版本。把显示行写回日文件会推进
+    /// diaryWriteSequence，令同一次下拉正在等待的同步回包失效。
+    func cacheProjectedDay(key: String, entries: [Entry]) {
+        dayCacheVersions[key, default: 0] += 1
+        dayEntriesCache[key] = entries
+    }
+
     /// 112 增量当日面板：首屏已覆盖选中日时直接从首屏派生面板，
     /// 不再另发当日请求；未覆盖时回落正向 fetchDayEntries。
     /// 覆盖判定：首屏是 created DESC 前缀——页内一旦出现早于选中日的篇，
@@ -439,7 +451,7 @@ extension BearyTimelineViewController {
     /// 统一覆盖面板分区（section 0），避免与首屏批更新交错。
     /// 跳转守卫与 fetchDayEntries 回包同口径：非空即清挂起；空且守卫
     /// 接管时不写面板（跳转路径自拉正确日），否则写派生面板。
-    func deriveDayPanelFromFirstPageIfCovered(key: String) {
+    func deriveDayPanelFromFirstPageIfCovered(key: String, source: FirstPageSource) {
         // 选区一致守卫：首屏在途期间用户已切到别的日时，旧选中日的
         // 面板绝不能写回（新日的正向拉取自有 dayKeyForLoad 归属守卫；
         // 无此守卫时派生会覆盖新日面板、失败回落还会抢走 dayKeyForLoad
@@ -471,7 +483,12 @@ extension BearyTimelineViewController {
         // 筛子档派生不写日缓存：派生行已按 vis 过滤，写盘会污染全部档日缓存。
         // 开发者模式假日记同样不写盘（假数据只放内存）。
         if !BearyDevPreviewState.fakeEntriesEnabled {
-            cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)
+            switch source {
+            case .localArchive:
+                cacheProjectedDay(key: key, entries: derived)
+            case .server:
+                cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)
+            }
         }
         prefetchAdjacentDays(for: key)
     }
