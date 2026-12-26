@@ -15,6 +15,93 @@ import XCTest
 // 三行门控由代码审查 + PR CI 覆盖，不在此用网络与 SessionManager 搭台测。
 // 测试桶用固定大号测试账号，setUp / tearDown 各清一次，不碰真实账号桶。
 
+/// Isolated repair receipts use only a UUID temporary fixture, never the
+/// shared app bucket or a real diary.
+final class BearyRepairDayReceiptTests: XCTestCase {
+    func testMaintenancePublicationAdmissionDoesNotEnterAlreadyActiveFence() {
+        let fence = BearyPeoplePublicationFence()
+        fence.begin()
+        XCTAssertNil(fence.withPublicationIfIdle {
+            XCTFail("Maintenance entered during a clear/publication")
+            return true
+        })
+        fence.end()
+        XCTAssertEqual(fence.withPublicationIfIdle {
+            XCTAssertNil(fence.current())
+            return true
+        }, true)
+        XCTAssertNotNil(fence.current())
+    }
+
+    func testPartiallyDamagedAndNewerFileIsUnknownWithoutQuarantineOrOverwrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-source", createdAtMs: 1735689600000)
+        let raw = try JSONSerialization.jsonObject(with: BearyJSON.encoder.encode(entry))
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let partial = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion, "items": [raw, "damaged"]
+        ])
+        try partial.write(to: primary)
+        guard case .unknown = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("A partially damaged primary cannot prove complete or missing")
+        }
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), partial)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [primary.lastPathComponent])
+        let newer = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": BearyStoreSchema.currentVersion + 1, "items": [raw]
+        ])
+        try newer.write(to: primary)
+        guard case .unknown = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("A newer primary is not repairable absence")
+        }
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), newer)
+    }
+
+    func testRepairPublicationRevokedAfterStagingLeavesNoPrimaryOrTemporaryFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-revocation", createdAtMs: 1735689600000)
+        var checks = 0
+        let receipt = BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry],
+            to: primary, mayPublish: {
+                checks += 1
+                return checks < 3
+            })
+        XCTAssertNil(receipt)
+        XCTAssertEqual(checks, 3)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        guard case .missing = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Revoked staged repair cannot create a primary")
+        }
+    }
+
+    func testKnownMissingRepairCreatesVerifiedFileAndNeverReplacesExistingPrimary() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let primary = root.appendingPathComponent("2025-01-01.json")
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-repair-source", createdAtMs: 1735689600000)
+        guard case .missing = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Expected proven absent fixture")
+        }
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [entry], to: primary))
+        let original = try Data(contentsOf: primary)
+        guard case .complete(let restored, _) = BearyEntrySyncStore.strictRepairDayRead(at: primary) else {
+            return XCTFail("Expected strict physical receipt")
+        }
+        XCTAssertEqual(restored.map(\.id), [entry.id])
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedMissingRepairDayFile(entries: [], to: primary))
+        XCTAssertEqual(try Data(contentsOf: primary), original)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [primary.lastPathComponent])
+    }
+}
+
 final class BearyEntrySyncStoreTests: XCTestCase {
     private let testAccountId = 987654321
 
@@ -61,6 +148,75 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         BearyTrashSyncStore.purgeAccount(accountId: testAccountId)
         XCTAssertNotEqual(BearyPeoplePublicationFence.shared.current(), pageProof)
         XCTAssertEqual(BearyTrashSyncStore.currentWriteSequence(), sequence)
+    }
+
+    // MARK: - 有界日缓存
+
+    func testDayReadCacheKeepsHotDaysAndNeverExceedsCapacity() {
+        typealias Key = BearyEntrySyncStore.DayCacheKey
+        func key(_ day: Int) -> Key {
+            Key(primaryDirectory: "/fixture/primary", backupDirectory: "/fixture/backup",
+                dayKey: String(day))
+        }
+        var cache = BearyEntrySyncStore.DayReadCache()
+        for day in 0..<512 {
+            cache.store(key(day), fingerprint: "initial", entries: [])
+            XCTAssertLessThanOrEqual(cache.count, 512)
+        }
+        XCTAssertNotNil(cache.lookup(key(0), fingerprint: "initial"))
+        cache.store(key(512), fingerprint: "initial", entries: [])
+        XCTAssertEqual(cache.count, 512)
+        XCTAssertNotNil(cache.lookup(key(0), fingerprint: "initial"))
+        XCTAssertNil(cache.lookup(key(1), fingerprint: "initial"))
+        XCTAssertNotNil(cache.lookup(key(2), fingerprint: "initial"))
+        cache.store(key(512), fingerprint: "replacement", entries: nil)
+        XCTAssertEqual(cache.count, 512)
+        XCTAssertNil(cache.lookup(key(512), fingerprint: "initial"))
+        let missing = cache.lookup(key(512), fingerprint: "replacement")
+        XCTAssertNotNil(missing)
+        XCTAssertNil(missing?.entries)
+        XCTAssertNotNil(cache.lookup(key(2), fingerprint: "initial"))
+    }
+
+    func testDayReadCacheRejectsOtherPhysicalDirectoriesAndChangedFingerprint() {
+        typealias Key = BearyEntrySyncStore.DayCacheKey
+        let original = Key(primaryDirectory: "/fixture/a", backupDirectory: "/fixture/a.bak", dayKey: "2025-02-03")
+        let otherPrimary = Key(primaryDirectory: "/fixture/b", backupDirectory: "/fixture/a.bak", dayKey: original.dayKey)
+        let otherBackup = Key(primaryDirectory: "/fixture/a", backupDirectory: "/fixture/b.bak", dayKey: original.dayKey)
+        var cache = BearyEntrySyncStore.DayReadCache(capacity: 3)
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-day-cache", createdAtMs: 1738540800000)
+        cache.store(original, fingerprint: "same-metadata", entries: [entry])
+        XCTAssertNil(cache.lookup(otherPrimary, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(otherBackup, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(original, fingerprint: "changed-metadata"))
+        cache.store(otherPrimary, fingerprint: "same-metadata", entries: nil)
+        XCTAssertNotNil(cache.lookup(otherPrimary, fingerprint: "same-metadata"))
+        XCTAssertNil(cache.lookup(otherPrimary, fingerprint: "same-metadata")?.entries)
+        XCTAssertEqual(cache.lookup(original, fingerprint: "same-metadata")?.entries?.first?.id, entry.id)
+    }
+
+    func testLoadDayCacheObservesChangedPrimaryFingerprintAndSharedPhysicalBucket() throws {
+        let day = "2025-01-01"
+        var source = BearySyncTestHelpers.makeEntry(id: "synthetic-cache-source", createdAtMs: 1735689600000)
+        source.content = "synthetic old"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [source]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: day))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: primary.path)
+        let originalFingerprint = BearyEntrySyncStore.dayFileFingerprint(accountId: testAccountId, dayKey: day)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: day)?.first?.content, "synthetic old")
+        // A different logical account deliberately reads the same local bucket.
+        XCTAssertEqual(BearyEntrySyncStore.dayFileURL(accountId: -1, dayKey: day), primary)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: -1, dayKey: day)?.first?.content, "synthetic old")
+        source.content = "synthetic updated"
+        source.faceLocked = 1
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: day, entries: [source]))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_100)],
+                                              ofItemAtPath: primary.path)
+        XCTAssertNotEqual(BearyEntrySyncStore.dayFileFingerprint(accountId: -1, dayKey: day), originalFingerprint)
+        let loaded = try XCTUnwrap(BearyEntrySyncStore.loadDay(accountId: -1, dayKey: day)?.first)
+        XCTAssertEqual(loaded.content, "synthetic updated")
+        XCTAssertEqual(loaded.faceLocked, 1)
     }
 
     // MARK: - 日文件写盘
@@ -116,6 +272,81 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // Do not replace an unexpected primary with guessed backup bytes.
         XCTAssertEqual(try Data(contentsOf: primary), partial)
         XCTAssertEqual(try Data(contentsOf: backup), original)
+    }
+
+    func testPrimaryWriteObserverDistinguishesPreflightAndAttemptedWrite() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.ensureDirectory(at: root)
+        let blocked = root.appendingPathComponent("not-directory")
+        try Data([0x01]).write(to: blocked)
+        let entry = BearySyncTestHelpers.makeEntry(id: "synthetic-observer", createdAtMs: 1735689600000)
+        var events: [String] = []
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry],
+            to: blocked.appendingPathComponent("2025-01-01.json"), willWrite: { events.append("attempt") },
+            write: { _, _ in events.append("write") }))
+        XCTAssertTrue(events.isEmpty)
+        let primary = root.appendingPathComponent("primary/2025-01-01.json")
+        XCTAssertNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: primary,
+            willWrite: { events.append("attempt") }, write: { _, url in
+                events.append("write")
+                try Data([0x7b]).writeAtomically(to: url)
+            }))
+        XCTAssertEqual(events, ["attempt", "write"])
+        XCTAssertNotNil(BearyEntrySyncStore.writeVerifiedDayFile(entries: [entry], to: primary,
+            willWrite: { events.append("verified-attempt") }))
+        XCTAssertEqual(events, ["attempt", "write", "verified-attempt"])
+    }
+
+    func testScopedEditorVoiceReplacementPreservesExactSyntheticSlotsUntilSidecar() throws {
+        let base = try XCTUnwrap(BearyPaths.appSupport)
+        let voiceDir = base.appendingPathComponent("beary_voice_\(BearyEntrySyncStore.localBucketAccountId)", isDirectory: true)
+        try FileManager.ensureDirectory(at: voiceDir)
+        let oldHash = String(repeating: "a", count: 64)
+        let newHash = String(repeating: "b", count: 64)
+        let laterHash = String(repeating: "c", count: 64)
+        // Each fixture uses an unpredictable synthetic filename, never a
+        // real diary. The writer contract must preserve both old ext and
+        // source==target bytes for the exact scoped edit, not remote writes.
+        for ext in ["m4a", "wav"] {
+            let id = UUID().uuidString
+            let oldURL = voiceDir.appendingPathComponent("\(id).m4a")
+            let target = voiceDir.appendingPathComponent("\(id).\(ext)")
+            let transcript = voiceDir.appendingPathComponent("\(id).transcript.json")
+            defer {
+                try? FileManager.default.removeItem(at: oldURL)
+                try? FileManager.default.removeItem(at: target)
+                try? FileManager.default.removeItem(at: transcript)
+            }
+            let oldBytes = Data([1, 2, 3])
+            let text = Data([4, 5, 6])
+            try oldBytes.write(to: oldURL)
+            try text.write(to: transcript)
+            var entry = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735689600000)
+            entry.voiceKey = oldHash
+            entry.voiceFileExtension = "m4a"
+            entry.updatedAt = 1735689600000
+            XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: entry))
+            let day = try XCTUnwrap(BearyBeijingDay.dayKey(ofMs: try XCTUnwrap(entry.createdAt), tzName: entry.tzName))
+            entry.voiceKey = newHash
+            entry.voiceFileExtension = ext
+            entry.updatedAt = 1735689601000
+            let wrong = BearyEntrySyncStore.EditorVoiceReplacement(entryId: id, dayKey: day, voiceHash: oldHash)
+            XCTAssertFalse(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: entry, editorVoiceReplacement: wrong))
+            XCTAssertEqual(try Data(contentsOf: oldURL), oldBytes)
+            let scope = BearyEntrySyncStore.EditorVoiceReplacement(entryId: id, dayKey: day, voiceHash: newHash)
+            XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: entry, editorVoiceReplacement: scope))
+            XCTAssertEqual(try Data(contentsOf: oldURL), oldBytes)
+            XCTAssertEqual(try Data(contentsOf: transcript), text)
+            // Simulate a successful primary but failed/not-yet-run sidecar:
+            // all original slots remain. The ordinary following writer still
+            // has its pre-existing replacement sweep semantics.
+            entry.voiceKey = laterHash
+            entry.updatedAt = 1735689602000
+            XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: entry))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: oldURL.path))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: transcript.path))
+        }
     }
 
     func testStagedDayReceiptsRejectChangedFileSetAndWrongDestination() throws {
@@ -817,6 +1048,35 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01")?.count, 1)
     }
 
+    func testHistoricalMediaCollisionAbortsBeforePublishingDiary() throws {
+        purgeLocalBucketAndSidecars()
+        purgeLegacyBucket()
+        defer { purgeLocalBucketAndSidecars(); purgeLegacyBucket() }
+        let base = try XCTUnwrap(BearyPaths.appSupport)
+        let sourceRoot = base.appendingPathComponent("beary_own_media_\(testAccountId)", isDirectory: true)
+        let targetRoot = base.appendingPathComponent("beary_own_media_\(localBucketId)", isDirectory: true)
+        let name = "synthetic-migration-conflict-" + UUID().uuidString
+        let source = sourceRoot.appendingPathComponent(name)
+        let target = targetRoot.appendingPathComponent(name)
+        for dir in [sourceRoot, targetRoot] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: target)
+        }
+        try Data([1]).write(to: source)
+        try Data([2]).write(to: target)
+        writeLegacyDay(dayKey: "2025-01-01", entries: [guestEntry(id: "media-collision", createdAtMs: 1735689600000)])
+        let result = BearyEntrySyncStore.mergeLegacyBucket(from: testAccountId)
+        XCTAssertFalse(result.fullySucceeded)
+        XCTAssertTrue(result.sidecarsFailed)
+        XCTAssertEqual(result.mergedEntryCount, 0)
+        XCTAssertTrue((BearyEntrySyncStore.loadDay(accountId: localBucketId, dayKey: "2025-01-01") ?? []).isEmpty)
+        XCTAssertEqual(try Data(contentsOf: source), Data([1]))
+        XCTAssertEqual(try Data(contentsOf: target), Data([2]))
+    }
+
     func testSingleBucketMigrationConflictNewerLegacyWinsWithSnapshot() {
         purgeLocalBucketAndSidecars()
         purgeLegacyBucket()
@@ -965,6 +1225,23 @@ final class BearyEntrySyncStoreTests: XCTestCase {
                        ["keep": 100, "clash": 200, "legacy-only": 300])
         XCTAssertEqual(BearyBookmarkSyncStore.removedTable(accountId: localBucketId),
                        ["removed-legacy": 400])
+    }
+
+    func testMCPSnapshotReceiptDecoderRejectsUnownedAndPreservesClearRetention() throws {
+        let id = "fixture-entry"
+        let now = 4_000_000_000
+        let pending = BearyEntrySnapshot(id: 7, entryId: id, content: "old fixture", createdAt: now, starred: 0)
+        let local = BearyEntrySnapshot(id: -8, entryId: id, content: "new fixture", createdAt: now, starred: 0)
+        let stale = BearyEntrySnapshot(id: -9, entryId: id, content: "expired fixture", createdAt: 1, starred: 0)
+        var record = BearySnapshotCache.Record(savedAt: 1, snapshots: [pending, local, stale], pendingClear: true)
+        let encoder = JSONEncoder()
+        XCTAssertEqual(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now), [local])
+        record.snapshots[0].entryId = "foreign-entry"
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now))
+        record.snapshots[0].entryId = nil
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: id, nowMs: now))
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(try encoder.encode(record), entryId: "alias/entry", nowMs: now))
+        XCTAssertNil(BearySnapshotCache.verifiedMCPRecord(Data("bad fixture".utf8), entryId: id, nowMs: now))
     }
 
     func testConflictSnapshotsLoadAllAndDeleteSingle() {
@@ -1614,6 +1891,324 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         let loaded = BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first
         XCTAssertNil(loaded?.voiceKey)
         XCTAssertFalse(FileManager.default.fileExists(atPath: voiceFile.path))
+    }
+
+    func testLocalUnknownVoicePreservesCurrentPrimaryAndBytes() throws {
+        let ms = 1735689600000
+        let id = "local-voice-refill"
+        var actual = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms + 1000)
+        actual.voiceKey = String(repeating: "b", count: 64)
+        actual.voiceDuration = 13
+        actual.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [actual]))
+        let directory = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_voice_-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(id + ".m4a")
+        let bytes = Data("synthetic replacement recording bytes".utf8)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        var stale = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms + 60000)
+        stale.content = "synthetic changed body"
+        let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: stale))
+        XCTAssertEqual(result.content, stale.content)
+        XCTAssertEqual(result.voiceKey, actual.voiceKey)
+        XCTAssertEqual(result.voiceDuration, actual.voiceDuration)
+        XCTAssertEqual(result.voiceFileExtension, actual.voiceFileExtension)
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testLocalUnknownVoiceKeepsLegacyAndOrdinaryEmptyMetadata() throws {
+        let ms = 1735689600000
+        let ids = ["local-voice-legacy", "local-voice-no-recording", "local-voice-partial"]
+        var legacy = BearySyncTestHelpers.makeEntry(id: ids[0], createdAtMs: ms, updatedAtMs: ms)
+        legacy.voiceKey = "legacy-recording-key"
+        legacy.voiceDuration = 7
+        legacy.voiceFileExtension = "wav"
+        let empty = BearySyncTestHelpers.makeEntry(id: ids[1], createdAtMs: ms, updatedAtMs: ms)
+        var partial = BearySyncTestHelpers.makeEntry(id: ids[2], createdAtMs: ms, updatedAtMs: ms)
+        partial.voiceDuration = 9
+        partial.voiceFileExtension = "mp3"
+        let originals = [legacy, empty, partial]
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: originals))
+        for original in originals {
+            var edited = BearySyncTestHelpers.makeEntry(id: try XCTUnwrap(original.id), createdAtMs: ms, updatedAtMs: ms + 60000)
+            edited.content = "synthetic text"
+            let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+                accountId: testAccountId, proposal: edited))
+            XCTAssertEqual(result.content, edited.content)
+            XCTAssertEqual(result.voiceKey, original.voiceKey)
+            XCTAssertEqual(result.voiceDuration, original.voiceDuration)
+            XCTAssertEqual(result.voiceFileExtension, original.voiceFileExtension)
+        }
+    }
+
+    func testLocalUnknownVoiceRespectsUnrelatedExistingMediaOverlay() throws {
+        let ms = 1735689600000
+        let id = "local-voice-overlay"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.images = [String(repeating: "a", count: 64)]
+        original.voiceKey = String(repeating: "c", count: 64)
+        original.voiceDuration = 14
+        original.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var proposal = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        proposal.content = "synthetic same revision overlay"
+        let result = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: proposal))
+        XCTAssertEqual(result.content, proposal.content)
+        XCTAssertEqual(result.images, original.images)
+        XCTAssertEqual(result.voiceKey, original.voiceKey)
+    }
+
+    func testLocalUnknownVoiceRejectsUnreadablePrimaryWithoutFallbackWrite() throws {
+        let ms = 1735689600000
+        let id = "local-voice-unreadable"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.voiceKey = String(repeating: "d", count: 64)
+        original.voiceDuration = 10
+        original.voiceFileExtension = "mp3"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        let invalid = Data("invalid synthetic primary".utf8)
+        try invalid.write(to: primary)
+        XCTAssertNil(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: original))
+        XCTAssertEqual(try Data(contentsOf: primary), invalid)
+    }
+
+    func testLocalUnknownVoiceKeepsExistingDateMoveBehavior() throws {
+        let ms = 1735689600000
+        let id = "local-voice-moved"
+        var original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        original.voiceKey = String(repeating: "e", count: 64)
+        original.voiceDuration = 6
+        original.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var moved = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: 1735776000000, updatedAtMs: ms + 60000)
+        moved.content = "synthetic moved body"
+        // The new same-day helper cannot authorize a date migration.
+        XCTAssertNil(BearyEntrySyncStore.commitLocalVoicePreservation(accountId: testAccountId, proposal: moved))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.voiceKey, original.voiceKey)
+        // Composer's date-moved branch still uses exactly the previous
+        // generic upsert. Its legacy recording semantics are not changed here.
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: moved, removeFromOtherDays: true))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.content, moved.content)
+        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.voiceKey)
+        XCTAssertFalse(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.contains { $0.id == id } ?? false)
+    }
+
+    func testLegacyRemovalRecoveryDoesNotTreatOldOriginalAsStagedRecording() throws {
+        let ms = 1735689600000
+        let id = "18B1602D-85C1-4E25-A61A-222222222222"
+        var old = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        old.voiceKey = String(repeating: "a", count: 64)
+        old.voiceDuration = 7
+        old.voiceFileExtension = "m4a"
+        var current = old
+        current.voiceKey = String(repeating: "b", count: 64)
+        current.voiceDuration = 12
+        current.updatedAt = ms + 1000
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [current]))
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: id, accountId: testAccountId,
+            content: "synthetic old checkpoint text", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.voiceRemoved = true
+        // Same original stem, even written with different case, is not an
+        // independent staged replacement.
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: id.lowercased(), duration: 7, fileExtension: "m4a")
+        XCTAssertTrue(checkpoint.needsUnknownVoiceRefill)
+        XCTAssertNil(checkpoint.stagedVoiceAfterUnknownRefill)
+        let directory = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_voice_-1", isDirectory: true)
+        let file = directory.appendingPathComponent(id + ".m4a")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        // No refill/item is promoted from A; saving the checkpoint text
+        // preserves the actual primary B even while B has no local file.
+        old.content = checkpoint.content
+        old.updatedAt = ms + 60000
+        let saved = try XCTUnwrap(BearyEntrySyncStore.commitLocalVoicePreservation(
+            accountId: testAccountId, proposal: old))
+        XCTAssertEqual(saved.voiceKey, current.voiceKey)
+        XCTAssertEqual(saved.voiceDuration, current.voiceDuration)
+        XCTAssertEqual(saved.content, checkpoint.content)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testUnknownVoiceRefillCheckpointRoundTripKeepsStagedIdentityAndUncertainty() throws {
+        let originalId = "18B1602D-85C1-4E25-A61A-333333333333"
+        let stagedId = "18B1602D-85C1-4E25-A61A-444444444444"
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: originalId, accountId: testAccountId,
+            content: "synthetic resumed text", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.voiceRemoved = true
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: stagedId, duration: 5, fileExtension: "m4a")
+        XCTAssertEqual(checkpoint.stagedVoiceAfterUnknownRefill?.voiceId, stagedId)
+        // Recovery downgrades the destructive flag, yet retains uncertainty
+        // through subsequent checkpoints (another process death).
+        checkpoint.voiceRemoved = false
+        checkpoint.voiceRefillUnknown = true
+        let restored = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertFalse(restored.voiceRemoved)
+        XCTAssertTrue(restored.needsUnknownVoiceRefill)
+        XCTAssertEqual(restored.stagedVoiceAfterUnknownRefill?.voiceId, stagedId)
+        // Cancelling the staged replacement leaves no new removal intent.
+        checkpoint.voice = nil
+        let cancelled = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertTrue(cancelled.needsUnknownVoiceRefill)
+        XCTAssertFalse(cancelled.voiceRemoved)
+        XCTAssertNil(cancelled.stagedVoiceAfterUnknownRefill)
+        checkpoint.voice = BearyDraftVoiceItem(voiceId: "../unsafe", duration: 5, fileExtension: "m4a")
+        XCTAssertNil(checkpoint.stagedVoiceAfterUnknownRefill)
+    }
+
+    func testKnownAbsentVoiceDateMoveDoesNotInspectUnrelatedBadDay() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-known-no-voice"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        let unrelated = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-02-01"))
+        let bad = Data("synthetic unreadable unrelated primary".utf8)
+        try bad.write(to: unrelated)
+        defer { try? FileManager.default.removeItem(at: unrelated) }
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        var updated = original
+        updated.createdAt = next
+        updated.content = "synthetic moved no recording"
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: updated, removeFromOtherDays: true))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.content, updated.content)
+        XCTAssertEqual(try Data(contentsOf: unrelated), bad)
+        // A retry after primary movement succeeded is still a known-absent
+        // legacy route, without demanding one unique row across all days.
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+    }
+
+    func testUnknownVoiceDateMoveAdmissionDeniesStaleOriginalAndKeepsBytes() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-unknown-actual-voice"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        var current = original
+        current.voiceKey = String(repeating: "b", count: 64)
+        current.voiceDuration = 8
+        current.voiceFileExtension = "m4a"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [current]))
+        let directory = try XCTUnwrap(BearyPaths.appSupport).appendingPathComponent("beary_voice_-1", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(id + ".m4a")
+        let bytes = Data("synthetic voice file".utf8)
+        try bytes.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-01")?.first?.voiceKey, current.voiceKey)
+        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02"))
+        XCTAssertEqual(try Data(contentsOf: file), bytes)
+    }
+
+    func testNoMetadataLegacyVoiceBlocksUnknownDateMoveWithoutReadingAudio() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-legacy-unreadable-duration"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        let directory = try XCTUnwrap(BearyVoiceFileNaming.directory)
+        let existed = FileManager.default.fileExists(atPath: directory.path)
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        XCTAssertEqual(FileManager.default.fileExists(atPath: directory.path), existed)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(id + ".M4A")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let synthetic = Data("not decodable audio; legacy recording evidence".utf8)
+        try synthetic.write(to: file)
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        XCTAssertEqual(try Data(contentsOf: file), synthetic)
+        XCTAssertNil(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02"))
+        try FileManager.default.removeItem(at: file)
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+    }
+
+    func testRecoveredUnknownDateMoveKeepsCheckpointAndKnownLegacyMoveAllowed() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-recovered-unknown"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: id, accountId: testAccountId,
+            content: "synthetic text still retained", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.diaryDate = "2025-01-02"
+        checkpoint.voiceRefillUnknown = true
+        let restored = try JSONDecoder().decode(BearyDraftStore.BearyEditCheckpoint.self, from: JSONEncoder().encode(checkpoint))
+        XCTAssertTrue(restored.needsUnknownVoiceRefill)
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: restored.needsUnknownVoiceRefill))
+        XCTAssertEqual(restored.diaryDate, "2025-01-02")
+        XCTAssertEqual(restored.content, checkpoint.content)
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        // A real selected recording remains on the legacy move path, not this
+        // admission gate. Preserve even its older non-hash reference.
+        var withRecording = original
+        withRecording.voiceKey = "legacy-recording-key"
+        withRecording.voiceDuration = 7
+        withRecording.voiceFileExtension = "wav"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [withRecording]))
+        withRecording.createdAt = next
+        XCTAssertTrue(BearyEntrySyncStore.upsertEntry(accountId: testAccountId, entry: withRecording, removeFromOtherDays: true))
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: "2025-01-02")?.first?.voiceKey, "legacy-recording-key")
+    }
+
+    func testUnknownDateMoveAdmissionRejectsRelevantBackupAndMissingPrimary() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-related-backup"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        let backupDay = backup.appendingPathComponent("2025-01-01.json")
+        var historical = original
+        historical.voiceKey = String(repeating: "d", count: 64)
+        historical.voiceDuration = 5
+        historical.voiceFileExtension = "mp3"
+        let bytes = try XCTUnwrap(BearyStoreSchema.encodeArray([historical], encoder: BearyJSON.encoder))
+        try bytes.write(to: backupDay)
+        defer { try? FileManager.default.removeItem(at: backupDay) }
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        XCTAssertEqual(try Data(contentsOf: backupDay), bytes)
+        try XCTUnwrap(BearyStoreSchema.encodeArray([original], encoder: BearyJSON.encoder)).write(to: backupDay)
+        XCTAssertTrue(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: testAccountId, dayKey: "2025-01-01"))
+        try FileManager.default.removeItem(at: primary)
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+    }
+
+    func testUnknownDateMoveAdmissionRejectsTargetVoiceAndTombstone() throws {
+        let ms = 1735689600000
+        let next = 1735776000000
+        let id = "date-target-voice"
+        let original = BearySyncTestHelpers.makeEntry(id: id, createdAtMs: ms, updatedAtMs: ms)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-01", entries: [original]))
+        var target = original
+        target.createdAt = next
+        target.voiceDuration = 3
+        target.voiceFileExtension = "mp3"
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-02", entries: [target]))
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: testAccountId, dayKey: "2025-01-02", entries: []))
+        BearyTombstoneStore.record(.delete, entryId: id, accountId: testAccountId)
+        XCTAssertFalse(BearyEntrySyncStore.dateMoveHasConfirmedAbsentVoice(accountId: testAccountId,
+            original: original, destinationMs: next, recoveredUnknown: false))
     }
 
     func testEntryVoiceFieldsSnakeCaseRoundTrip() {

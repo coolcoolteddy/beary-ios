@@ -55,3 +55,16 @@
   `ShazamKit`/`SHSession`/`SHSignature` 三个 token，不整文件放行。
   MusicKit 当前未接入（目录搜索不依赖 MusicKit 授权/订阅）；
   将来接入须先在本表登记 trigger/send/receive/fallback 再写代码。
+
+## 本机播放器（编辑器原篇视频预览）
+
+- BearyComposerMedia.swift 与 BearyComposerViewController.swift 的 AVPlayerItem / AVPlayerViewController 窄行登记只接已存在且重新核对的本机文件 URL。
+- 触发：用户点选中视频海报；原篇回填必须通过当前主档同 ID / 同 key、隐私、删除及会话代次核对。
+- 网络发送/接收：无，不回源、不取签名链接、不登记新媒体。哈希源只读校验，通过 MIME 覆盖直接引用原文件，不创建独立副本/硬链接；已选草稿保留本机预览。
+- 失败：缺文件、媒体校验失败、原生播放器失败沿现有不可预览提示；会话、清除、替换和隐私代次作废时取消播放。
+
+## 编辑器本机检查点快照
+
+- BearySnapshot.swift 的记录写入前只读取 `baseDirectory` 构造的本机 JSON 路径，并核 `isFileURL`；无网络发送、接收或回源；读坏则不覆写。只登记该行。
+
+- BearyComposerPublish.swift 原编辑器媒体组装只读 `editorLocalMediaURL` 已有本机候选，额外核 `isFileURL`；不触发回源或无票旧媒体迁移。该行无网络。

@@ -653,6 +653,7 @@ extension BearyComposerViewController {
         // 发布在途与关闭保存期间同冻——正文/标题只读
         // （UITextView 不可编辑时仍可选区复制），各入口钮同禁。
         let frozen = isPublishing || isDraftExitSaving || isClosing || editOriginFrozen
+        if frozen { invalidateSavedVideoPreview() }
         textView.isEditable = !frozen
         headlineField.isEditable = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、
@@ -1028,6 +1029,16 @@ extension BearyComposerViewController {
 
     /// 图片条激活入口（点按手势与 VoiceOver 双击共用）：失败重试、上传中不动、其余进裁剪。
     func activateImageItem(_ item: ComposerImageItem) {
+        if !item.failed, item.imageView.image == nil, item.localFile != nil {
+            if recoverPickerLocalPreview(item, completion: { [weak self, weak item] image in
+                guard let self, let item else { return }
+                if image != nil { self.openImagePreview(for: item) }
+                else { self.showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: "")) }
+            }) { return }
+            if item.localPreviewRequest != nil { return }
+            showToast(message: NSLocalizedString("composer.image_not_loaded_retry", comment: ""))
+            return
+        }
                 if item.failed {
                     if let name = item.localFile {
                         // 失败图重试：读盘解码也走后台队列，解完回主线程再起上传。
@@ -1391,7 +1402,12 @@ extension BearyComposerViewController {
         if let name = item.localFile {
             // P2-11：删图走后台队列（本篇记录随后由 scheduleDraftSave 重写，
             // 内存态里该文件已无引用，见 deletePairsIfUnreferencedAsync）。
-            BearyDraftImageStore.deletePairsIfUnreferencedAsync([name], excludingDraftId: currentDraftId, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+            if isEditMode {
+                BearyDraftImageStore.deletePairsIfUnreferencedAsync([name], excludingDraftId: currentDraftId,
+                    forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId, clearTicket: editDocumentClearTicket)
+            } else {
+                BearyDraftImageStore.deletePairsIfUnreferencedAsync([name], excludingDraftId: currentDraftId, forAccount: composerOriginAccountId ?? BearyDraftStore.currentAccountId, clearTicket: editDocumentClearTicket)
+            }
         }
         imageStackView.removeArrangedSubview(item.container)
         item.container.removeFromSuperview()
@@ -1521,6 +1537,10 @@ extension BearyComposerViewController {
     /// 切草稿时调用。本地文件后台删除（不堵退场）、key 丢弃（不调服务端，与旧直接删除同款
     /// 孤 key 口径）；无缓冲时为空操作（只清计时器与撤销条）。
     func commitPendingRemoval() {
+        if !editDocumentClearIsCurrent {
+            retireClearedEditDocument()
+            return
+        }
         pendingUndoTimer?.invalidate()
         pendingUndoTimer = nil
         commitPendingVoiceRemoval()

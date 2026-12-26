@@ -303,3 +303,86 @@ final class BearyWatchWeekPrivacyTests: XCTestCase {
         XCTAssertEqual(Entry.watchWeekCount(in: after, dayKeys: [key]), 0)
     }
 }
+
+final class BearyWatchDraftSubmissionTests: XCTestCase {
+    func testLateSaveCannotConfirmNewTextOrOperation() {
+        var old = BearyWatchDraftSubmission(recordId: "record", draftId: "old", text: "old text",
+            sessionToken: "session", operationId: "old", status: .pending, undoToken: nil)
+        XCTAssertFalse(old.matches(recordId: "record", text: "new text"))
+        let oldAck = BearyWatchDraftReceipt(operationId: "old", draftId: "old", outcome: .saved, undoToken: "undo")
+        old.apply(oldAck, sessionToken: "session")
+        XCTAssertEqual(old.status, .saved)
+        var next = BearyWatchDraftSubmission(recordId: "record", draftId: "new", text: "new text",
+            sessionToken: "session", operationId: "new", status: .pending, undoToken: nil)
+        next.apply(oldAck, sessionToken: "session")
+        XCTAssertEqual(next.status, .pending)
+        XCTAssertTrue(next.matches(recordId: "record", text: "new text"))
+        XCTAssertFalse(next.matches(recordId: "another", text: "new text"))
+    }
+
+    func testFrozenWatchEditorRoundTripAndLateExactReceiptAfterTimeout() throws {
+        let sent = BearyWatchDraftSubmission(recordId: "record", draftId: "op", text: "frozen",
+            sessionToken: "session", operationId: "op", status: .pending, undoToken: nil,
+            deadline: Date(timeIntervalSince1970: 3))
+        let state = BearyWatchDraftEditorState(recordId: "record", text: "edited", submission: sent)
+        var restored = try JSONDecoder().decode(BearyWatchDraftEditorState.self,
+            from: JSONEncoder().encode(state))
+        XCTAssertEqual(restored, state)
+        restored.submission?.markUnconfirmed()
+        XCTAssertEqual(restored.submission?.operationId, "op")
+        XCTAssertEqual(restored.submission?.status, .saveFailed)
+        restored.submission?.apply(BearyWatchDraftReceipt(operationId: "op", draftId: "op",
+            outcome: .saved, undoToken: "undo"), sessionToken: "session")
+        XCTAssertEqual(restored.submission?.status, .saved)
+        XCTAssertEqual(restored.text, "edited")
+        XCTAssertFalse(restored.submission?.matches(recordId: restored.recordId, text: restored.text) ?? true)
+    }
+
+    func testUnresolvedSlotSurvivesEditProcessRestartAndScopeChange() throws {
+        let old = BearyWatchDraftSubmission(recordId: "r", draftId: "first", text: "old frozen line",
+            sessionToken: "scope", operationId: "first", status: .pending, undoToken: nil)
+        let new = BearyWatchDraftSubmission(recordId: "r", draftId: "second", text: "current line",
+            sessionToken: "scope", operationId: "second", status: .pending, undoToken: nil)
+        let initial = BearyWatchDraftEditorState(recordId: "r", text: "current line", submission: old)
+        var restored = try JSONDecoder().decode(BearyWatchDraftEditorState.self,
+            from: JSONEncoder().encode(initial))
+        XCTAssertFalse(restored.permitsEnqueue(new))
+        restored.submission?.markUnconfirmed()
+        XCTAssertTrue(restored.permitsEnqueue(old))
+        XCTAssertFalse(restored.permitsEnqueue(new))
+        // An old exact receipt confirms only the old text and frees the slot.
+        restored.submission?.apply(BearyWatchDraftReceipt(operationId: "first", draftId: "first",
+            outcome: .saved, undoToken: "undo"), sessionToken: "scope")
+        XCTAssertTrue(restored.permitsEnqueue(new))
+        XCTAssertEqual(restored.text, "current line")
+        // A different scope cannot retry a still-unconfirmed operation.
+        restored = initial
+        restored.submission?.sessionChanged()
+        XCTAssertFalse(restored.permitsEnqueue(old))
+        XCTAssertFalse(restored.permitsEnqueue(new))
+        restored.submission?.apply(BearyWatchDraftReceipt(operationId: "first", draftId: "first",
+            outcome: .saved, undoToken: "late"), sessionToken: "scope")
+        XCTAssertTrue(restored.submission?.requiresResolution == true)
+        // The user's separate confirmed abandonment is the only release
+        // in this case; it does not replace the mutable editor body.
+        restored.submission = nil
+        XCTAssertTrue(restored.permitsEnqueue(new))
+        XCTAssertEqual(restored.text, "current line")
+    }
+
+    func testDeleteAndOwnerChangeNeverConfirmNewDraft() {
+        var next = BearyWatchDraftSubmission(recordId: "record", draftId: "new", text: "new text",
+            sessionToken: "session-two", operationId: "new", status: .pending, undoToken: nil)
+        next.apply(BearyWatchDraftReceipt(operationId: "undo-old", draftId: "old", outcome: .deleted, undoToken: nil),
+                   sessionToken: "session-two")
+        next.apply(BearyWatchDraftReceipt(operationId: "new", draftId: "new", outcome: .saved, undoToken: "fake"),
+                   sessionToken: "session-one")
+        XCTAssertEqual(next.status, .pending)
+        next.sessionChanged()
+        XCTAssertEqual(next.status, .saveFailed)
+        XCTAssertEqual(next.text, "new text")
+        next.apply(BearyWatchDraftReceipt(operationId: "new", draftId: "new", outcome: .saved, undoToken: "late"),
+                   sessionToken: "session-two")
+        XCTAssertEqual(next.status, .saveFailed)
+    }
+}

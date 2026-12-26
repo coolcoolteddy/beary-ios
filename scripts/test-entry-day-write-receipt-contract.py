@@ -13,10 +13,12 @@ assert "actual == intended" in receipt
 assert "primaryDayBytes(at: url)" in receipt
 assert "decodeArrayForCompleteExport" in receipt
 assert "roundTripped" not in save
-assert save.index("directory: accountDir(accountId: accountId)) != nil") < save.index("deleteLocalVoiceFile")
+assert save.index("willWrite: primaryWriteAttempt) != nil") < save.index("deleteLocalVoiceFile")
 assert "Set(names) == Set(receipts.keys.map" in stage
 assert "url.standardizedFileURL.path == receipt.path" in stage
 assert "SHA256.hash(data: actual)" in stage
 assert full.index("verifyStagedDayReceipts(directory: staging, receipts: receipts)") < full.index("removeItem(at: backup)")
 assert "verifyDayFile" not in full
+assert receipt.index("try FileManager.ensureDirectory") < receipt.index("willWrite?()") < receipt.index("try write(intended, url)")
+assert save.index("willWrite: primaryWriteAttempt) != nil") < save.index("primaryVerifiedRows?(resolved)")
 print("entry day write receipt source contract passed")

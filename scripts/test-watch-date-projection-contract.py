@@ -37,13 +37,16 @@ assert "accountId: localBucketAccountId" in store.split("static func writeComple
 assert "marker.entryCount" in eligible and "currentSnapshotSource() == source" in eligible
 assert "loadAllEntries" not in bridge and "loadDay(" not in bridge
 source = bridge.split("private static func currentSnapshotSource()", 1)[1].split("private static func eligibleEntries", 1)[0]
-for field in ("currentSessionGeneration", "currentAuthEpoch", "currentUser?.id", "archiveRevision", "currentWriteSequence", "currentPeopleExposureRevision"):
+owner = bridge.split("private static func currentWatchOwner()", 1)[1].split("private func refreshDraftSession()", 1)[0]
+for field in ("currentSessionGeneration", "currentAuthEpoch", "currentUser?.id"):
+    assert field in owner
+for field in ("archiveRevision", "currentWriteSequence", "currentPeopleExposureRevision"):
     assert field in source
 assert source.count("BearyPeoplePublicationFence.shared.current()") == 2
-assert "latestOwner == owner" in source
-assert "BearyWatchSnapshotOwner.resolve(userId: userId," in source
-assert "isConfirmedLocalGuest: userId == nil && session.isConfirmedLocalGuest" in source
-assert "guard let owner =" in source
+assert "currentWatchOwner() == owner" in source
+assert "BearyWatchSnapshotOwner.resolve(userId: userId," in owner
+assert "isConfirmedLocalGuest: userId == nil && session.isConfirmedLocalGuest" in owner
+assert "guard let owner = currentWatchOwner()" in source
 assert "userId == nil, isConfirmedLocalGuest" in shared
 assert "if let userId, userId > 0" in shared
 assert "static let snapshotVersion = 2" in shared

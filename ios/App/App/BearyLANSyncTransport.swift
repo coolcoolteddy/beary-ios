@@ -650,7 +650,7 @@ extension BearyLANSync {
         }
     }
 
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void) {
         guard let dicts = BearyLANJSON.array(from: local) else {
             completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncTemplates local records do not encode")))))
             return
@@ -664,7 +664,7 @@ extension BearyLANSync {
                     completion(.failure(.decoding(DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: "LAN syncTemplates reply does not decode")))))
                     return
                 }
-                completion(.success(list.templates))
+                completion(.success(BearyTemplateSyncExchange(records: list.templates, isComplete: true)))
             case .failure(let error):
                 completion(.failure(error))
             }
