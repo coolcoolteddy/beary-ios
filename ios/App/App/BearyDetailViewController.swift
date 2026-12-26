@@ -554,8 +554,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 2026-12-20 Li 选 A 版：无 tint 玻璃（与返回玻璃圆同材质）——
     /// 中性 tint 是 bg 色 52%，浮在同色页面上压掉玻璃亮度、胶囊比
     /// 背景还黑；低版本／减透明度回退 secondarySystemFill 保对比。
-    /// 输入框本身透明。
-    let commentCapsuleBackgroundView = BearyGlass.effectView(capsule: true, fallbackFill: .secondarySystemFill)
+    /// 输入框本身透明；交互玻璃由系统驱动，减弱动态效果时静态呈现。
+    let commentCapsuleBackgroundView = BearyGlass.effectView(
+        interactive: !UIAccessibility.isReduceMotionEnabled,
+        capsule: true,
+        fallbackFill: .secondarySystemFill)
     /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
     var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
@@ -676,6 +679,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentGlassAccessibilityChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentGlassAccessibilityChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // 评论记录／字节同步到达时刷新评论区（新评论落行、未同步
         // 图占位换真图）；本地增删也走同一广播，渲染幂等。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileAssetsChanged), name: BearyProfileAssetsStore.changedName, object: nil)
@@ -699,6 +704,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyProfileAssetsStore.changedName, object: nil)
         // commentDeleteKickWorkItem 不取消：离开详情页后墓碑仍须
