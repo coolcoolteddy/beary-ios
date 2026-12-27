@@ -1689,6 +1689,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             NotificationCenter.default.addObserver(self, selector: #selector(hideMentionBar), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleGroupsDidChange, object: nil)
         // 第三轮审计第 5 项：打开编辑器即绑定原账号（先于 setupEditContent /
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。

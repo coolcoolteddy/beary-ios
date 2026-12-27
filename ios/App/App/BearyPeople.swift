@@ -204,11 +204,11 @@ enum BearyPeopleStore {
     }
 
     static func visibleGroups(in exposure: Exposure?) -> [BearyFaceGroup] {
-        guard photoRecognitionOn, let exposure, exposure.scope.isCurrent() else { return [] }
-        return BearyPeopleExposurePolicy.visibleGroups(groups(), allowed: exposure.allowed)
+        detailGroupProjection(in: exposure)?.portraits.visible ?? []
     }
 
     struct DetailGroupProjection {
+        let portraits: BearyPortraitGroups
         let groups: [BearyFaceGroup]
         let mergeableCount: Int
         let generation: Int
@@ -221,19 +221,28 @@ enum BearyPeopleStore {
         }
     }
 
-    /// One strict read, as before. Derive both the visible photos and the
-    /// action eligibility from that same raw list instead of counting clipped groups.
-    static func detailGroupProjection(in exposure: Exposure?, personId: String) -> DetailGroupProjection? {
+    /// The list, detail, Review and editor all read one strict snapshot.
+    /// Only the photo deck and merge actions may narrow it to a person.
+    static func detailGroupProjection(in exposure: Exposure?, personId: String? = nil) -> DetailGroupProjection? {
         let generation = currentGroupsGeneration
         let revision = currentGroupsRevision
-        guard photoRecognitionOn, let exposure, exposure.scope.isCurrent(), let raw = strictGroups() else { return nil }
-        let groups = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: exposure.allowed)
-            .filter { $0.personId == personId && !$0.ignored }
-        let mergeableCount = BearyPeopleExposurePolicy.mergeableGroups(raw, personId: personId,
-                                                                      allowed: exposure.allowed).count
+        guard photoRecognitionOn, let exposure, exposure.sourceVerified, exposure.scope.isCurrent(),
+              let raw = strictGroups() else { return nil }
+        let portraits = BearyPortraitGroups(raw: raw, owner: exposure.scope.accountId,
+                                            allowed: exposure.ownedPhotos)
+        let groups: [BearyFaceGroup]
+        let mergeableCount: Int
+        if let personId {
+            groups = portraits.detail(for: personId)
+            mergeableCount = BearyPeopleExposurePolicy.mergeableGroups(raw, personId: personId,
+                                                                       allowed: exposure.allowed).count
+        } else {
+            groups = portraits.visible
+            mergeableCount = 0
+        }
         guard exposure.scope.isCurrent(), generation == currentGroupsGeneration,
               revision == currentGroupsRevision, photoRecognitionOn else { return nil }
-        return DetailGroupProjection(groups: groups, mergeableCount: mergeableCount,
+        return DetailGroupProjection(portraits: portraits, groups: groups, mergeableCount: mergeableCount,
                                      generation: generation, revision: revision)
     }
 
@@ -616,9 +625,9 @@ enum BearyPeopleStore {
     /// clear authority drains admitted edits before deleting this directory.
     static func editAvatar(_ value: BearyPersonAvatar?, replacing previous: BearyPersonAvatar?,
                            person: BearyPerson, in proof: Exposure, stamp: PresentationStamp,
-                           content: PersonPresentation, groups: [BearyFaceGroup], edit: Edit) -> Bool {
+                           content: PersonPresentation, portraits: BearyPortraitGroups?, edit: Edit) -> Bool {
         guard Thread.isMainThread, let avatarFiles, stamp.scope == proof.scope, edit.scope == proof.scope,
-              authorized(value, for: person, proof: proof, mentions: content.mentions, groups: groups)
+              authorized(value, for: person, proof: proof, mentions: content.mentions, portraits: portraits)
         else { return false }
         return BearyLocalClearDurableState.withLocalMutation(edit.identity.clear) {
             guard currentExposure()?.scope == proof.scope, stamp.isFullyCurrent(),
@@ -636,10 +645,15 @@ enum BearyPeopleStore {
     }
 
     static func authorized(_ choice: BearyPersonAvatar?, for person: BearyPerson, proof: Exposure,
-                           mentions: [Entry], groups: [BearyFaceGroup]) -> Bool {
+                           mentions: [Entry], portraits: BearyPortraitGroups?) -> Bool {
         guard let choice else { return true }
+        switch choice {
+        case let .linked(ref, _), let .manualLink(ref, _):
+            guard let portraits, portraits.owner == proof.scope.accountId, portraits.permits(ref) else { return false }
+        case .neutral, .picked: break
+        }
         return choice.authorized(for: person, owner: proof.scope.accountId, index: proof.index,
-                                 mentions: mentions, owned: proof.ownedPhotos, groups: groups)
+                                 mentions: mentions, owned: proof.ownedPhotos, groups: portraits?.visible ?? [])
     }
 
     private static var avatarRevision = 0
@@ -647,16 +661,46 @@ enum BearyPeopleStore {
 
     /// Worker only. A missing thumbnail or lost membership resolves to initials.
     static func avatarImage(for person: BearyPerson, in proof: Exposure, mentions: [Entry],
-                            groups: [BearyFaceGroup]) -> UIImage? {
-        guard let files = avatarFiles,
-              proof.sourceVerified, proof.scope.isCurrent(),
-              let choice = try? files.read(owner: proof.scope.accountId, id: person.portraitID),
-              authorized(choice, for: person, proof: proof, mentions: mentions, groups: groups) else { return nil }
+                            portraits: BearyPortraitGroups?) -> UIImage? {
+        guard let files = avatarFiles, proof.sourceVerified, proof.scope.isCurrent() else { return nil }
+        let stored: BearyPersonAvatar?
+        do { stored = try files.read(owner: proof.scope.accountId, id: person.portraitID) }
+        catch { return nil }
+        guard let choice = stored else {
+            guard photoRecognitionOn, let ref = portraits?.confirmedSource(for: person, currentOwner: proof.scope.accountId),
+                  proof.allows(ref), let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true),
+                  let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 640),
+                  let source = image.cgImage, proof.allows(ref),
+                  let portrait = BearyFaceScanner.singlePortrait(source), proof.allows(ref) else { return nil }
+            return portrait
+        }
+        guard authorized(choice, for: person, proof: proof, mentions: mentions, portraits: portraits) else { return nil }
         switch choice {
+        case .neutral: return nil
         case let .picked(data, _): return UIImage(data: data)
         case let .linked(ref, _), let .manualLink(ref, _):
             guard let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) else { return nil }
             return BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 160)
+        }
+    }
+
+    /// Shared by Review and the editor. Resolve on the existing worker and
+    /// discard both stale UI requests and obsolete publication generations.
+    static func loadPortrait(for person: BearyPerson, in proof: Exposure, target: UIView,
+                             publish: @escaping (UIView, UIImage) -> Void) {
+        guard let stamp = PresentationStamp(exposure: proof) else { return }
+        presentationQueue.async { [weak target] in
+            guard target != nil, stamp.isFullyCurrent() else { return }
+            let mentions = person.isDerived ? (proof.index.byName[person.name]?.entries ?? [])
+                : BearyPeopleStore.mentions(of: person, in: proof.entries)
+            let portraits = detailGroupProjection(in: proof)?.portraits
+            guard stamp.isFullyCurrent(), let image = avatarImage(for: person, in: proof,
+                  mentions: mentions, portraits: portraits), stamp.isFullyCurrent() else { return }
+            DispatchQueue.main.async { [weak target] in
+                guard let target, stamp.isFullyCurrent(), currentExposure()?.scope == proof.scope,
+                      displayedPeople(in: proof).contains(person) else { return }
+                publish(target, image)
+            }
         }
     }
 
@@ -675,7 +719,7 @@ enum BearyPeopleStore {
     /// the same proof, already-sorted corpus and media policy; the list can
     /// stop after three valid references, detail retains the full count.
     static func personPresentation(of person: BearyPerson, in exposure: Exposure,
-                                   groups: [BearyFaceGroup], recognition: Bool,
+                                   groups: [BearyFaceGroup], portraits: BearyPortraitGroups?, recognition: Bool,
                                    photoLimit: Int? = nil) -> PersonPresentation {
         if person.isDerived {
             guard exposure.sourceVerified, let evidence = exposure.index.byName[person.name], evidence.id == person.id else {
@@ -693,7 +737,7 @@ enum BearyPeopleStore {
                 }
             }
             return PersonPresentation(mentions: evidence.entries, photoRefs: photos,
-                avatar: avatarImage(for: person, in: exposure, mentions: evidence.entries, groups: []))
+                avatar: avatarImage(for: person, in: exposure, mentions: evidence.entries, portraits: portraits))
         }
         let mentions = mentions(of: person, in: exposure.entries)
         let mentionedIds = Set(mentions.compactMap { $0.id })
@@ -714,7 +758,7 @@ enum BearyPeopleStore {
             }
         }
         return PersonPresentation(mentions: mentions, photoRefs: refs,
-            avatar: avatarImage(for: person, in: exposure, mentions: mentions, groups: groups))
+            avatar: avatarImage(for: person, in: exposure, mentions: mentions, portraits: portraits))
     }
 
     static func visibleEntries() -> [Entry] { currentExposure()?.entries ?? [] }
@@ -945,6 +989,28 @@ enum BearyFaceScanner {
         }
     }
 
+    /// The confirmed group already identifies the source. For a portrait we
+    /// also require a unique face. Never choose among people in a group shot.
+    static func singlePortrait(_ image: CGImage) -> UIImage? {
+        let request = VNDetectFaceRectanglesRequest()
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        guard (try? handler.perform([request])) != nil, let faces = request.results,
+              faces.count == 1, let face = faces.first, let portrait = crop(image, face: face) else { return nil }
+        return UIImage(cgImage: portrait)
+    }
+
+    private static func crop(_ cgImage: CGImage, face: VNFaceObservation) -> CGImage? {
+        let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
+        let box = face.boundingBox
+        let cropRect = CGRect(x: box.minX * w, y: (1 - box.maxY) * h,
+                              width: box.width * w, height: box.height * h)
+            .insetBy(dx: -box.width * w * 0.25, dy: -box.height * h * 0.25)
+            .intersection(CGRect(x: 0, y: 0, width: w, height: h))
+        guard cropRect.width > 24, cropRect.height > 24,
+              let cropped = cgImage.cropping(to: cropRect) else { return nil }
+        return cropped
+    }
+
     private static func process(cgImage: CGImage, work: ScanWork, generation: Int,
                                 exposure: BearyPeopleStore.Exposure, lease: PublicationLease,
                                 completion: @escaping (ScanOutcome) -> Void) {
@@ -971,14 +1037,7 @@ enum BearyFaceScanner {
         }
         // 一张照片多人：只取最大脸进组（轻版，宁拆不并）。
         guard let face = faces.max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { return }
-        let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
-        let box = face.boundingBox
-        let cropRect = CGRect(x: box.minX * w, y: (1 - box.maxY) * h,
-                              width: box.width * w, height: box.height * h)
-            .insetBy(dx: -box.width * w * 0.25, dy: -box.height * h * 0.25)
-            .intersection(CGRect(x: 0, y: 0, width: w, height: h))
-        guard cropRect.width > 24, cropRect.height > 24,
-              let cropped = cgImage.cropping(to: cropRect) else { return }
+        guard let cropped = crop(cgImage, face: face) else { return }
         guard lease.isCurrent, exposure.allows(ref), BearyPeopleStore.photoRecognitionOn,
               generation == BearyPeopleStore.currentGroupsGeneration else { return }
         let printRequest = VNGenerateImageFeaturePrintRequest()
@@ -1110,23 +1169,14 @@ enum BearyPeopleModule {
         initial.text = String(name.prefix(1))
         initial.frame = circle.bounds
         circle.addSubview(initial)
-        if let proof, let stamp = BearyPeopleStore.PresentationStamp(exposure: proof) {
-            BearyPeopleStore.presentationQueue.async { [weak circle, weak initial] in
-                guard stamp.isFullyCurrent() else { return }
-                let mentions = person.isDerived ? (proof.index.byName[name]?.entries ?? [])
-                    : BearyPeopleStore.mentions(of: person, in: proof.entries)
-                let groups = person.isDerived ? [] : BearyPeopleStore.visibleGroups(in: proof)
-                guard let image = BearyPeopleStore.avatarImage(for: person, in: proof,
-                      mentions: mentions, groups: groups), stamp.isFullyCurrent() else { return }
-                DispatchQueue.main.async {
-                    guard let circle, stamp.isCurrentForPresentation() else { return }
-                    let portrait = UIImageView(frame: circle.bounds)
-                    portrait.contentMode = .scaleAspectFill
-                    portrait.image = image
-                    circle.clipsToBounds = true
-                    initial?.isHidden = true
-                    circle.addSubview(portrait)
-                }
+        if let proof {
+            BearyPeopleStore.loadPortrait(for: person, in: proof, target: circle) { [weak initial] circle, image in
+                let portrait = UIImageView(frame: circle.bounds)
+                portrait.contentMode = .scaleAspectFill
+                portrait.image = image
+                circle.clipsToBounds = true
+                initial?.isHidden = true
+                circle.addSubview(portrait)
             }
         }
         let label = UILabel()
@@ -1581,14 +1631,15 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
                 }
             }
             guard stamp.isFullyCurrent() else { abandon(); return }
-            let visibleGroups = BearyPeopleStore.visibleGroups(in: proof)
+            let portraits = BearyPeopleStore.detailGroupProjection(in: proof)?.portraits
+            let visibleGroups = portraits?.visible ?? []
             let unnamed = visibleGroups.filter { $0.personId == nil && !$0.ignored }
-            let named = visibleGroups.filter { $0.personId != nil && !$0.ignored }
+            let named = portraits?.named ?? []
             var projected: [RowProjection] = []
             for person in rawPeople {
                 guard stamp.isCurrentForPresentation() else { abandon(); return }
                 let content = BearyPeopleStore.personPresentation(of: person, in: proof,
-                    groups: named, recognition: stamp.recognition, photoLimit: 3)
+                    groups: named, portraits: portraits, recognition: stamp.recognition, photoLimit: 3)
                 projected.append(RowProjection(person: person, mentionsCount: content.mentions.count,
                     latestMentionAt: content.mentions.first?.createdAt ?? person.createdAt,
                     photoRefs: content.photoRefs, avatar: content.avatar))
@@ -1958,13 +2009,14 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             guard stamp.isFullyCurrent() else { abandon(); return }
             let groupProjection = BearyPeopleStore.detailGroupProjection(in: proof, personId: target.id)
             let content = BearyPeopleStore.personPresentation(of: target, in: proof,
-                groups: groupProjection?.groups ?? [], recognition: stamp.recognition)
+                groups: groupProjection?.groups ?? [], portraits: groupProjection?.portraits, recognition: stamp.recognition)
             guard stamp.isFullyCurrent() else { abandon(); return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.presentationGeneration == generation, self.pendingStamp == stamp else { return }
                 guard self.exposure?.scope == proof.scope,
                       PresentationIdentity(self.person) == identity,
-                      stamp.isFullyCurrent() else { abandon(); return }
+                      stamp.isFullyCurrent(), BearyPeopleStore.displayedPeople(in: proof).contains(target)
+                else { abandon(); return }
                 self.pendingStamp = nil
                 self.presentationStamp = stamp
                 self.cachedPresentation = content
@@ -2278,7 +2330,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         }
         sheet.addAction(UIAlertAction(title: NSLocalizedString("editprofile.default_avatar", comment: ""),
                                       style: .destructive) { [weak self] _ in
-            self?.applyAvatar(nil, edit: edit)
+            self?.applyAvatar(.neutral, edit: edit)
         })
         sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         sheet.popoverPresentationController?.sourceView = anchor
@@ -2313,11 +2365,11 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         let previous = edit.expected
         guard previous != value else { return }
         guard BearyPeopleStore.editAvatar(value, replacing: previous, person: person, in: proof, stamp: edit.stamp,
-                  content: content, groups: groups, edit: edit.origin) else { avatarFailure(); return }
+                  content: content, portraits: groupProjection?.portraits, edit: edit.origin) else { avatarFailure(); return }
         undoAvatar = nil
         if !undo, let stamp = AvatarStamp(exposure: proof),
            BearyPeopleStore.authorized(previous, for: person, proof: proof, mentions: content.mentions,
-                                       groups: groupProjection?.groups ?? []) {
+                                       portraits: groupProjection?.portraits) {
             undoAvatar = (AvatarEdit(stamp: stamp, personID: person.id, origin: edit.origin, expected: value), previous)
         }
         BearyBroadcast.post(name: .bearyPeopleExposureDidChange)

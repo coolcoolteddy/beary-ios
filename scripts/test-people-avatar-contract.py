@@ -115,7 +115,7 @@ class Portraits(unittest.TestCase):
         for token in ("try avatarFiles.clear()", "try avatarFiles.commit(value, replacing: previous", "withLocalMutation(edit.identity.clear)",
                       "currentExposure()?.scope == proof.scope", "avatarRevision == BearyPeopleStore.currentAvatarRevision",
                       "portrait.image = nil", "stamp.isFullyCurrent()", "self.applyAvatar(.picked", "undoAvatar.value",
-                      "self?.applyAvatar(nil", "proof.ownedPhotos.contains(ref)", "self.photoRefs.contains(ref)"):
+                      "self?.applyAvatar(.neutral", "proof.ownedPhotos.contains(ref)", "self.photoRefs.contains(ref)"):
             self.assertIn(token, PEOPLE)
 
     def test_receipt_is_read_back_and_failed_read_is_not_absence(self):
@@ -127,6 +127,67 @@ class Portraits(unittest.TestCase):
         self.assertIn("person.portraitID", PEOPLE)
         self.assertIn("person.retainedMentionID = evidence.id", MODEL)
         self.assertIn("namesRevision == BearyPeopleStore.currentPeopleNameRevision", PEOPLE)
+
+    def test_confirmed_group_and_editor(self):
+        toolbar = (APP / "BearyComposerToolbar.swift").read_text(encoding="utf8")
+        for token in ("confirmedSource(for person:", "group.personId == person.id && !group.ignored",
+                      "canMatchFeature(group, allowed: allowed)", "group.featureData?.isEmpty == false",
+                      "person.id.hasPrefix(BearyPeopleDirectory(owner: owner).idPrefix)"):
+            self.assertIn(token, MODEL)
+        for token in ("case .neutral: return nil", "faces.count == 1", "BearyFaceScanner.singlePortrait",
+                      "guard let choice = stored else", "proof.allows(ref)", "currentExposure()?.scope == proof.scope"):
+            self.assertIn(token, PEOPLE)
+        for token in ("BearyPeopleStore.loadPortrait", "matches.count == 1", "self.mentionEdit?.active",
+                      "mentionPortrait(name: name, image: nil)", "self.mentionStackView.arrangedSubviews.contains"):
+            self.assertIn(token, toolbar)
+        conditions = ("same owner", "named", "current", "whole group", "unique face", "no explicit choice")
+        for rejected in (None, *conditions):
+            approved = {check: check != rejected for check in conditions}
+            self.assertEqual(all(approved.values()), rejected is None)
+
+    def test_all_paths_use_strict_snapshot_before_narrowing(self):
+        listing = PEOPLE.split("final class BearyPeopleListViewController", 1)[1].split("// MARK: - 人物档案", 1)[0]
+        detail = PEOPLE.split("// MARK: - 人物档案", 1)[1]
+        editor = PEOPLE.split("static func loadPortrait(", 1)[1].split("static func previousAvatar", 1)[0]
+        self.assertIn("let portraits = BearyPeopleStore.detailGroupProjection(in: proof)?.portraits", listing)
+        self.assertIn("groups: named, portraits: portraits", listing)
+        self.assertIn("groups: groupProjection?.groups ?? [], portraits: groupProjection?.portraits", detail)
+        self.assertIn("let portraits = detailGroupProjection(in: proof)?.portraits", editor)
+        self.assertIn("mentions: mentions, portraits: portraits", editor)
+        for code in (listing, detail, editor):
+            self.assertIn("stamp.isFullyCurrent()", code)
+            self.assertIn("displayedPeople(in: proof)", code)
+        self.assertIn("portraits?.confirmedSource(for: person, currentOwner: proof.scope.accountId)", PEOPLE)
+        self.assertIn("portraits.permits(ref)", PEOPLE)
+        self.assertIn("for group in visible {", MODEL)
+        self.assertIn("!seen.insert(ref).inserted", MODEL)
+        toolbar = (APP / "BearyComposerToolbar.swift").read_text(encoding="utf8")
+        for token in ("guard mentionOriginIsCurrent", "self.mentionOriginIsCurrent", "editDocumentClearIsCurrent",
+                      "videoPreviewOriginSession == SessionManager.shared.currentSessionGeneration",
+                      "videoPreviewOriginAuthEpoch == SessionManager.shared.currentAuthEpoch"):
+            self.assertIn(token, toolbar)
+
+    def test_cross_group_conflicts_and_late_publication(self):
+        source = ("row", "image")
+        stamp = (7, 1, 2, 3, 4, 5, 6, 7, 8)  # owner/auth/session/clear/privacy/groups/name/avatar/target
+        def publish(path, raw, current=stamp, allowed=frozenset([source])):
+            full = [(name, refs & allowed) for name, refs in raw if refs & allowed]
+            deck = {"detail": [g for g in full if g[0] == "a"],
+                    "list": [g for g in full if g[0]], "editor": full}[path]
+            if current != stamp or ("a", {source}) not in deck:
+                return None
+            return source if sum(source in refs for _, refs in full) == 1 else None
+
+        group = ("a", {source})
+        for path in ("detail", "list", "editor"):
+            self.assertEqual(publish(path, [group]), source)
+            self.assertIsNone(publish(path, [group], allowed=set()))
+            for name in ("a", "b", None):
+                self.assertIsNone(publish(path, [group, (name, {source, ("locked", "hidden")})]))
+            for i in range(len(stamp)):
+                current = list(stamp)
+                current[i] += 1
+                self.assertIsNone(publish(path, [group], current=tuple(current)))
 
     def test_picker_single_selection_no_permission_or_transport(self):
         for token in ("PHPickerConfiguration()", "configuration.selectionLimit = 1", "configuration.filter = .images",
