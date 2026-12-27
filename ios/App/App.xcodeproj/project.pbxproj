@@ -650,7 +650,9 @@
 		B1450026C17200B7DC000003 /* BearySearchThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */; };
 		B1450026C17200B7DC000004 /* BearyRAWImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBA78EE433BD458446E8DCA /* BearyRAWImage.swift */; };
 		3676D0A958C4459385831062 /* BearyInlineToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */; };
+		BAE970B741626082E9C511A1 /* BearyTagPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE970B741626082E9C511A3 /* BearyTagPath.swift */; };
 		3559D1F6960C4F91B865030B /* BearyInlineToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */; };
+		BAE970B741626082E9C511A2 /* BearyTagPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAE970B741626082E9C511A3 /* BearyTagPath.swift */; };
 		9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */; };
 		EA84A3E04072B1309A399108 /* BearyEmoteImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */; };
 		63A74850F3B13300C5FA8005 /* BearyLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */; };
@@ -2151,6 +2153,7 @@
 		3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchSnippet.swift; sourceTree = "<group>"; };
 		B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchThumbnail.swift; sourceTree = "<group>"; };
 		31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyInlineToken.swift; sourceTree = "<group>"; };
+		BAE970B741626082E9C511A3 /* BearyTagPath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTagPath.swift; sourceTree = "<group>"; };
 		9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchField.swift; sourceTree = "<group>"; };
 		B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmoteImages.swift; sourceTree = "<group>"; };
 		6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLog.swift; sourceTree = "<group>"; };
@@ -3589,6 +3592,7 @@
 				3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */,
 				B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */,
 				31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */,
+				BAE970B741626082E9C511A3 /* BearyTagPath.swift */,
 				9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */,
 				B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */,
 				6A341C4A2DAA19FBE1B602D1 /* BearyLog.swift */,
@@ -6084,6 +6088,7 @@
 				7DE061FB4238F6B50BDBF0AF /* BearySearchSnippet.swift in Sources */,
 				B1450026C17200B7DC000002 /* BearySearchThumbnail.swift in Sources */,
 				3676D0A958C4459385831062 /* BearyInlineToken.swift in Sources */,
+				BAE970B741626082E9C511A1 /* BearyTagPath.swift in Sources */,
 				CCA23CB18E2D3906E336A60B /* BearySearchField.swift in Sources */,
 				43B946906C4ED44FAB9FAA64 /* BearyMineSearchIndex.swift in Sources */,
 				4A6A8110E7E124EE2B45B4B4 /* BearySpotlightIndex.swift in Sources */,
@@ -6207,6 +6212,7 @@
 				B1450026C17200B7DC000003 /* BearySearchThumbnail.swift in Sources */,
 				B1450026C17200B7DC000004 /* BearyRAWImage.swift in Sources */,
 				3559D1F6960C4F91B865030B /* BearyInlineToken.swift in Sources */,
+				BAE970B741626082E9C511A2 /* BearyTagPath.swift in Sources */,
 				9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */,
 				3F827102C2CA45E1AFCE2A7F /* BearyTemplateSync.swift in Sources */,
 				07DA09CFD9D0EDC00E5B975B /* BearyColors.swift in Sources */,

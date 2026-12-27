@@ -283,14 +283,15 @@ final class BearyMineSearchIndex {
             let result = searchMineLocked(query: query, accountId: accountId, sessionGeneration: sessionGeneration,
                                           authEpoch: authEpoch, offset: max(0, offset), generation: generation, source: source,
                                           onCatchUp: onCatchUp)
-            let physicalCurrent = query.trimmed.isEmpty || validateOpenConnection(accountId: accountId)
+            let physicalCurrent = query.trimmed.isEmpty || BearyTagPath.searchQuery(query) != nil
+                || validateOpenConnection(accountId: accountId)
             guard result.outcome != .unavailable, source.isCurrentOnIndexQueue(), physicalCurrent,
                   isGenerationCurrent(generation),
                   ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else {
                 if cursorReceipt?.key.searchGeneration == generation { cursorReceipt = nil }
                 // The failure may have quarantined a still-retained handle.
                 // Never inspect its metadata (including a blank-query failure).
-                if physicalCurrent, !query.trimmed.isEmpty,
+                if physicalCurrent, !query.trimmed.isEmpty, BearyTagPath.searchQuery(query) == nil,
                    isGenerationCurrent(generation), source.isCurrentOnIndexQueue(),
                    ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
                    connectionMatchesPath(accountId: accountId), storedRevision() == source.revision {
@@ -497,6 +498,34 @@ final class BearyMineSearchIndex {
         // 下面改走 LIKE 子串兜底，正文里真有该标点串时照样搜得到。
         let phrase = ftsPhraseQuery(query)
         guard !query.trimmed.isEmpty else { return .available([], partialArchive: false, source: source) }
+        if let tag = BearyTagPath.searchQuery(query) {
+            // Explicit # filters use the admitted live archive, not an FTS
+            // substring that could confuse Books with Bookstore. No second index.
+            cursorReceipt = nil
+            let proof = BearyEntrySyncStore.RowSnapshot(publication: source.publication,
+                trash: source.trashSequence, tombstones: source.tombstoneRevision)
+            guard source.isCurrentOnIndexQueue(),
+                  let local = BearyTagStats.strictProjection(accountId: accountId, proof: proof)
+            else { return .unavailable }
+            var seen = Set<String>()
+            var matches: [Entry] = []
+            for (index, entry) in local.entries.enumerated() {
+                if index % 16 == 0, !isGenerationCurrent(generation) { return .unavailable }
+                guard entry.isContentExposable, let id = entry.id, !id.isEmpty,
+                      (entry.tags ?? []).contains(where: { BearyTagPath.matchesBranch($0, query: tag) }),
+                      seen.insert(id).inserted else { continue }
+                matches.append(entry)
+            }
+            matches.sort {
+                if ($0.createdAt ?? 0) != ($1.createdAt ?? 0) { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+                return ($0.id ?? "") > ($1.id ?? "")
+            }
+            let page = Array(matches.dropFirst(offset).prefix(pageSize))
+            guard source.isCurrentOnIndexQueue(), isGenerationCurrent(generation),
+                  ownerIsCurrent(accountId: accountId, sessionGeneration: sessionGeneration, authEpoch: authEpoch),
+                  !page.isEmpty || local.complete else { return .unavailable }
+            return .available(page, partialArchive: !local.complete, source: source)
+        }
         guard openIfNeeded(accountId: accountId, source: source, sessionGeneration: sessionGeneration, authEpoch: authEpoch) else { return .unavailable }
         // 修订号快查：修订号与上次见到的不一致时才读全量、算指纹重建，
         // 否则跳过全量读盘与全量指纹，只查 FTS + 按 id 取命中。

@@ -251,6 +251,12 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleLocalDataDidClear),
             name: .bearyLocalDataDidClear, object: nil)
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow local owner invalidation
+                     BearyLocalClearDurableState.didBeginNotification, .bearyPeoplePrivacySourcesDidChange,
+                     .bearyLocalEntriesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(retireTagGroupSource), name: name, object: nil)
+        }
+
         // 暂停 scrub 的 effect 动画会被系统在进后台时丢弃，旧 animator
         // 写 fraction 不再驱动画面：进后台主动失效，回前台按 pending 重建。
         NotificationCenter.default.addObserver(
@@ -463,7 +469,9 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     /// 重算日记本／标签／篇数并重建内容区（打开抽屉时调用，数据恒新）。
     /// 篇数口径与旧合集页一致：visibleLocalEntries（暗格／上锁篇不计）。
     func reloadContent() {
-        accountId = SessionManager.shared.currentUser?.id ?? -1
+        let nextAccount = SessionManager.shared.currentUser?.id ?? -1
+        if accountId != nextAccount { expandedTagParents.removeAll() }
+        accountId = nextAccount
         BearyDiaryBookStore.ensureDefaultBooksSeeded(
             accountId: accountId,
             lifeName: NSLocalizedString("books.default.life", comment: ""),
@@ -498,7 +506,9 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             arranged.removeFromSuperview()
         }
         contentStack.addArrangedSubview(makeBooksSection(countsByBookId: countsByBookId, totalCount: entries.count))
-        contentStack.addArrangedSubview(makeTagsSection(totalCount: scopedCount))
+        let pendingTagSection = makeTagsSection(totalCount: scopedCount, groups: [], ready: false)
+        contentStack.addArrangedSubview(pendingTagSection)
+        refreshTagGroups(into: pendingTagSection, totalCount: scopedCount)
         contentStack.addArrangedSubview(makeGroupCard())
     }
 
@@ -732,6 +742,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     private func switchCurrentBook(to bookId: String?) {
         guard currentBookId != bookId else { return }
         currentBookId = bookId
+        expandedTagParents.removeAll()
         selectedTagFilter = nil
         onSwitchBook?(bookId)
     }
@@ -898,7 +909,69 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
 
     // MARK: - 标签竖列单选
 
-    private func makeTagsSection(totalCount: Int) -> UIView {
+    private var expandedTagParents = Set<String>()
+
+    private var tagGroupLoadGeneration = 0
+
+    private func refreshTagGroups(into placeholder: UIView, totalCount: Int?) {
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        tagGroupLoadGeneration += 1
+        let generation = tagGroupLoadGeneration
+        let book = currentBookId
+        DispatchQueue.global(qos: .userInitiated).async { [weak self, weak placeholder] in
+            let bookStamp = BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book)
+            let state = BearyDiaryBookStore.loadState(accountId: owner.accountId)
+            let projection = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof)
+            let tagEntries: [(id: String, tags: [String])] = (projection?.entries ?? []).compactMap { entry in
+                guard let id = entry.id, book == nil || state.assignments[id] == book else { return nil }
+                return (id, entry.tags ?? [])
+            }
+            let groups = BearyTagPath.groups(tagEntries)
+            DispatchQueue.main.async {
+                guard let self, let placeholder, self.tagGroupLoadGeneration == generation,
+                      self.currentBookId == book, BearyBookmarkStore.currentOwner() == owner,
+                      BearyLocalClearDurableState.acceptsLocalMutation(clear), proof.current(),
+                      bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book),
+                      let index = self.contentStack.arrangedSubviews.firstIndex(of: placeholder) else { return }
+                self.tagRowWavies.removeAll()
+                self.contentStack.removeArrangedSubview(placeholder)
+                placeholder.removeFromSuperview()
+                let admit: () -> Bool = { [weak self] in
+                    guard let self, self.tagGroupLoadGeneration == generation else { return false }
+                    guard self.currentBookId == book, BearyBookmarkStore.currentOwner() == owner,
+                          BearyLocalClearDurableState.acceptsLocalMutation(clear), proof.current(),
+                          bookStamp == BearyTimelineViewController.tagFilterBookStamp(accountId: owner.accountId, bookId: book)
+                    else { self.retireTagGroupSource(); return false }
+                    return true
+                }
+                self.contentStack.insertArrangedSubview(self.makeTagsSection(totalCount: totalCount ?? tagEntries.count,
+                    groups: groups, ready: projection?.complete == true, admit: admit), at: index)
+            }
+        }
+    }
+
+    @objc private func retireTagGroupSource() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.retireTagGroupSource() }
+            return
+        }
+        tagGroupLoadGeneration += 1
+        guard contentStack.arrangedSubviews.count > 1 else { return }
+        let old = contentStack.arrangedSubviews[1]
+        contentStack.removeArrangedSubview(old)
+        old.removeFromSuperview()
+        let placeholder = UIView()
+        contentStack.insertArrangedSubview(placeholder, at: 1)
+        tagRowWavies.removeAll()
+        // Existing books/group card stay in place. Only the revoked tag
+        // projection is re-read off-main; no full drawer reload on every write.
+        if viewIfLoaded?.window != nil { refreshTagGroups(into: placeholder, totalCount: nil) }
+    }
+
+    private func makeTagsSection(totalCount: Int, groups: [BearyTagPath.Group], ready: Bool = true,
+                                 admit: (() -> Bool)? = nil) -> UIView {
         let section = UIStackView()
         section.axis = .vertical
         // 标签行间不另加间距：基准行距即行高 46（Li 定收紧版）；
@@ -912,12 +985,47 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         let header = makeSectionHeader(headerText)
         section.addArrangedSubview(header)
         section.setCustomSpacing(BearySpace.sm, after: header)
-        let stats = BearyTagStats.tagStats(accountId: accountId, bookId: currentBookId)
         section.addArrangedSubview(makeTagRow(tag: nil, count: totalCount))
-        for stat in stats {
-            section.addArrangedSubview(makeTagRow(tag: stat.tag, count: stat.count))
+        for group in groups {
+            let parent = makeTagRow(tag: group.name, count: group.aggregateCount, admit: admit)
+            guard !group.children.isEmpty else {
+                section.addArrangedSubview(parent)
+                continue
+            }
+            let key = BearyTagPath.key(group.name)
+            let children = UIStackView()
+            children.axis = .vertical
+            for child in group.children {
+                children.addArrangedSubview(makeTagRow(tag: child.name, count: child.count,
+                    displayTitle: BearyTagPath.components(child.name)?.child, indented: true, admit: admit))
+            }
+            let selectedChild = group.children.contains { $0.name == selectedTagFilter }
+            children.isHidden = !(expandedTagParents.contains(key) || selectedChild)
+            let disclosure = BearyHit44Button(type: .custom)
+            disclosure.bearyAddPressFeedback()
+            disclosure.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            disclosure.setImage(BearyIconImages.image(named: children.isHidden
+                ? "icon_chevron_right" : "icon_chevron_down", pointSize: 16), for: .normal)
+            disclosure.accessibilityLabel = NSLocalizedString(children.isHidden
+                ? "tag.expand_children" : "tag.collapse_children", comment: "")
+            disclosure.tintColor = BearyColors.gray
+            disclosure.addAction(UIAction { [weak self, weak children, weak disclosure] _ in
+                guard let self, let children, let disclosure, admit?() == true else { return }
+                let expand = children.isHidden
+                if expand { self.expandedTagParents.insert(key) }
+                else { self.expandedTagParents.remove(key) }
+                children.isHidden = !expand
+                disclosure.setImage(BearyIconImages.image(named: expand
+                    ? "icon_chevron_down" : "icon_chevron_right", pointSize: 16), for: .normal)
+                disclosure.accessibilityLabel = NSLocalizedString(expand
+                    ? "tag.collapse_children" : "tag.expand_children", comment: "")
+            }, for: .touchUpInside)
+            let row = UIStackView(arrangedSubviews: [parent, disclosure])
+            row.axis = .horizontal
+            section.addArrangedSubview(row)
+            section.addArrangedSubview(children)
         }
-        if stats.isEmpty {
+        if groups.isEmpty && ready {
             let hint = UILabel()
             hint.font = BearyDynamicType.captionFont()
             hint.adjustsFontForContentSizeCategory = true
@@ -955,12 +1063,13 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
     }
 
     /// 标签行：图标＋名＋篇数，选中文字下波浪线（单选；全部行选中即无筛选）。
-    private func makeTagRow(tag: String?, count: Int) -> BearyHit44Button {
+    private func makeTagRow(tag: String?, count: Int, displayTitle: String? = nil,
+                            indented: Bool = false, admit: (() -> Bool)? = nil) -> BearyHit44Button {
         let button = BearyHit44Button(type: .custom)
         button.bearyAddPressFeedback()
-        let title = tag ?? NSLocalizedString("books.all", comment: "")
+        let title = displayTitle ?? tag ?? NSLocalizedString("books.all", comment: "")
         let isSelected = selectedTagFilter == tag
-        button.accessibilityLabel = title + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
+        button.accessibilityLabel = (tag ?? title) + "，" + (NSString.localizedStringWithFormat(NSLocalizedString("books.count", comment: "") as NSString, count) as String)
         if isSelected { button.accessibilityTraits.insert(.selected) }
         button.accessibilityCustomActions = [makeCloseAccessibilityAction()]
         let icon = UIImageView(image: BearyIconImages.image(named: "icon_tag", pointSize: BearyTimelineDrawerMetrics.createPlusSize))
@@ -982,7 +1091,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
         button.addSubview(wavy)
         NSLayoutConstraint.activate([
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyTimelineDrawerMetrics.tagRowHeight),
-            icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin),
+            icon.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearyTimelineDrawerMetrics.sideMargin + (indented ? BearySpace.lg : 0)),
             icon.centerYAnchor.constraint(equalTo: button.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
             icon.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.createPlusSize),
@@ -998,7 +1107,7 @@ final class BearyTimelineDrawerViewController: UIViewController, UIGestureRecogn
             wavy.heightAnchor.constraint(equalToConstant: BearyTimelineDrawerMetrics.wavyHeight),
         ])
         button.addAction(UIAction { [weak self] _ in
-            guard let self = self else { return }
+            guard let self = self, tag == nil || admit?() == true else { return }
             // 再点已选标签／点全部即取消筛选。
             let next: String? = (tag == nil || self.selectedTagFilter == tag) ? nil : tag
             self.selectedTagFilter = next

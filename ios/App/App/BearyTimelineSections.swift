@@ -13,6 +13,10 @@ extension BearyTimelineViewController {
     /// 同一窗口内的所有读取点（数据源、组头、高度、滑动操作、willDisplay、
     /// diff 新旧快照等）读的是同一份结果。
     func currentSections() -> [DaySection] {
+        if let tag = selectedTagFilter, validTagFilterSnapshot(tag: tag) == nil {
+            // A cached section is not independent authority for tag names/rows.
+            cachedSections = nil
+        }
         if let cached = cachedSections { return cached }
         let built = buildSections()
         cachedSections = built
@@ -144,35 +148,69 @@ extension BearyTimelineViewController {
     /// 且归档修订号与本状态戳未变才算就绪；未就绪时踢后台重算，
     /// 同身份旧快照先显（数据变化后不闪空），无旧快照回空分区并
     /// 置 pending，空态据此不宣称无命中。整桶扫描永不进数据源。
-    func tagFilterSections(tag: String) -> [DaySection] {
+    private func validTagFilterSnapshot(tag: String) -> TagFilterSnapshot? {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let bookId = selectedBookId
-        if let snapshot = tagFilterSnapshot,
-           snapshot.tag == tag, snapshot.bookId == bookId,
-           snapshot.accountId == accountId,
-           snapshot.revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
-           snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId) {
-            tagFilterSnapshotPending = false
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let snapshot = tagFilterSnapshot,
+              snapshot.tag == tag, snapshot.bookId == bookId,
+              snapshot.accountId == accountId, snapshot.owner == owner,
+              BearyLocalClearDurableState.acceptsLocalMutation(snapshot.clear),
+              snapshot.source.current(),
+              snapshot.revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
+              snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
+        else { return nil }
+        return snapshot
+    }
+
+    func tagFilterSections(tag: String) -> [DaySection] {
+        if let snapshot = validTagFilterSnapshot(tag: tag) {
+            tagFilterSnapshotPending = !snapshot.complete
             return groupTagFilterEntries(snapshot.entries)
         }
         tagFilterSnapshotPending = true
-        refreshTagFilterSnapshot(tag: tag, accountId: accountId, bookId: bookId)
-        if let snapshot = tagFilterSnapshot,
-           snapshot.tag == tag, snapshot.bookId == bookId,
-           snapshot.accountId == accountId {
-            return groupTagFilterEntries(snapshot.entries)
-        }
+        refreshTagFilterSnapshot(tag: tag, accountId: SessionManager.shared.currentUser?.id ?? -1,
+                                 bookId: selectedBookId)
         return []
     }
 
-    /// 后台预计算标签命中集：口径与旧同步路逐字一致（本机全量
-    /// 可见日记，暗格／上锁不进；标签附属当前本，全部范围含未
-    /// 归本），按 createdAt 倒序。修订号与本状态戳在扫描前取，
-    /// 扫描期间数据再变则快照落表后仍判未就绪并再算一轮。
-    /// 同身份在途不重复开扫；seq 守卫丢弃被新筛选顶掉的回包。
+    @objc func retireTagFilterProjectionForSourceChange() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.retireTagFilterProjectionForSourceChange() }
+            return
+        }
+        guard selectedTagFilter != nil else { return }
+        tagFilterLoadSeq += 1
+        tagFilterLoadKey = nil
+        tagFilterUnavailableKey = nil
+        tagFilterSnapshot = nil
+        cachedSections = nil
+        tagFilterSnapshotPending = true
+        if isViewLoaded {
+            tableView.reloadData()
+            scheduleTagFilterRetry()
+        }
+    }
+
+    private func scheduleTagFilterRetry() {
+        guard !tagFilterRetryScheduled else { return }
+        tagFilterRetryScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            guard let self else { return }
+            self.tagFilterRetryScheduled = false
+            guard let tag = self.selectedTagFilter else { return }
+            self.refreshTagFilterSnapshot(tag: tag, accountId: SessionManager.shared.currentUser?.id ?? -1,
+                                          bookId: self.selectedBookId)
+        }
+    }
+
     func refreshTagFilterSnapshot(tag: String, accountId: Int, bookId: String?) {
-        let key = "\(accountId)|\(bookId ?? "")|\(tag)"
-        guard tagFilterLoadKey != key else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let admitted = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        let requestedBookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
+        let key = "\(accountId)|\(owner.sessionGeneration)|\(owner.authEpoch)|\(bookId ?? "")|\(requestedBookStamp)|\(tag)|\(admitted.publication)|\(admitted.trash)|\(admitted.tombstones)"
+        guard tagFilterLoadKey != key, tagFilterUnavailableKey != key else { return }
         tagFilterLoadKey = key
         tagFilterLoadSeq += 1
         let seq = tagFilterLoadSeq
@@ -181,27 +219,38 @@ extension BearyTimelineViewController {
             let bookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
             let assignments = bookId == nil
                 ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            let matched = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
-                .filter { entry in
-                    guard (entry.tags ?? []).contains(tag) else { return false }
-                    guard let bookId = bookId else { return true }
-                    guard let entryId = entry.id else { return false }
-                    return assignments[entryId] == bookId
-                }
-                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let local = BearyTagStats.strictProjection(accountId: accountId, proof: admitted)
+            let matched = (local?.entries ?? []).filter { entry in
+                guard let id = entry.id,
+                      (entry.tags ?? []).contains(where: { BearyTagPath.matchesBranch($0, query: tag) })
+                else { return false }
+                guard let bookId else { return true }
+                return assignments[id] == bookId
+            }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             DispatchQueue.main.async {
-                guard let self = self, seq == self.tagFilterLoadSeq else { return }
+                guard let self, seq == self.tagFilterLoadSeq else { return }
                 self.tagFilterLoadKey = nil
-                guard self.selectedTagFilter == tag,
-                      self.selectedBookId == bookId,
-                      (SessionManager.shared.currentUser?.id ?? -1) == accountId else { return }
+                guard self.selectedTagFilter == tag, self.selectedBookId == bookId,
+                      BearyBookmarkStore.currentOwner() == owner,
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket) else { return }
+                guard admitted.current(),
+                      revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
+                      bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId) else {
+                    self.scheduleTagFilterRetry()
+                    return
+                }
+                guard let local else {
+                    // Unknown/corrupt primary data: wait for a real source
+                    // invalidation rather than retrying forever or claiming zero.
+                    self.tagFilterUnavailableKey = key
+                    return
+                }
                 let oldSections = self.cachedSections ?? []
                 self.tagFilterSnapshot = TagFilterSnapshot(
                     tag: tag, bookId: bookId, accountId: accountId,
-                    revision: revision, bookStamp: bookStamp, entries: matched)
+                    revision: revision, bookStamp: bookStamp, owner: owner, clear: ticket,
+                    source: admitted, complete: local.complete, entries: matched)
                 self.cachedSections = nil
-                // currentSections 顺带复核就绪态：扫描期间数据再变
-                // 时 pending 保持真并已踢下一轮重算。
                 _ = self.currentSections()
                 if !self.applySectionDiff(oldSections: oldSections) {
                     self.tableView.reloadData()

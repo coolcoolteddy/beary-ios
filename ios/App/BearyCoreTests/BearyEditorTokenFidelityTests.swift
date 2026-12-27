@@ -134,3 +134,54 @@ final class BearyEditorTokenFidelityTests: XCTestCase {
         }
     }
 }
+
+final class BearyTagPathTests: XCTestCase {
+    func testDerivedHierarchyKeepsLegacyAndCountsUniqueEntries() {
+        let groups = BearyTagPath.groups([
+            (id: "a", tags: ["Books", "Books/Prince", "Books/Notes", "BOOKS/PRINCE"]),
+            (id: "b", tags: ["books/Prince"]),
+            (id: "c", tags: ["Books//Else", "Books/ Two", "Books/More/Deep"]),
+            (id: "d", tags: ["Travel"])
+        ])
+        let root = groups.first { BearyTagPath.key($0.name) == "books" }
+        XCTAssertEqual(root?.directCount, 1)
+        XCTAssertEqual(root?.aggregateCount, 2)
+        XCTAssertEqual(root?.children.map { $0.count }.sorted(), [1, 2])
+        for invalid in ["Books//Else", "Books/ Two", "Books/More/Deep"] {
+            XCTAssertTrue(groups.contains { $0.name == invalid })
+            XCTAssertFalse(BearyTagPath.matchesBranch(invalid, query: "Books"))
+        }
+        XCTAssertTrue(BearyTagPath.matchesBranch("BOOKS/Prince", query: "Books"))
+        XCTAssertFalse(BearyTagPath.matchesBranch("Bookstore/Prince", query: "Books"))
+        XCTAssertFalse(BearyTagPath.matches("Books/Prince", query: "Books", includeDescendants: false))
+    }
+
+    func testCompletePathAndPartialHierarchyDoNotBindParent() {
+        let known = ["\u{4E66}\u{7C4D}", "\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}", "\u{4E66}\u{7C4D}/\u{968F}\u{7B14}"]
+        func tags(_ body: String) -> [String] { BearyTagPath.tokenRanges(body: body, candidates: known).map { $0.name } }
+        XCTAssertEqual(tags("#\u{4E66}\u{7C4D}/"), [])
+        XCTAssertEqual(tags("#\u{4E66}\u{7C4D}/\u{5C0F}"), [])
+        XCTAssertEqual(tags("#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}"), ["\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}"])
+        XCTAssertEqual(tags("#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}/\u{5176}\u{4ED6}"), [])
+        XCTAssertEqual(tags("#\u{4E66}\u{7C4D}  #\u{4E66}\u{7C4D}/\u{968F}\u{7B14}"), ["\u{4E66}\u{7C4D}", "\u{4E66}\u{7C4D}/\u{968F}\u{7B14}"])
+        XCTAssertEqual(tags("@\u{4E66}\u{7C4D} #\u{4E66}\u{7C4D}/\u{968F}\u{7B14}"), ["\u{4E66}\u{7C4D}/\u{968F}\u{7B14}"])
+        XCTAssertEqual(BearyTagPath.tokenRanges(body: "#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}/\u{5176}\u{4ED6}", candidates: ["\u{4E66}\u{7C4D}", "\u{4E66}\u{7C4D}/\u{5C0F}"]).map { $0.name }, [])
+        XCTAssertEqual(BearyTagPath.tokenRanges(body: "#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}", candidates: ["\u{4E66}\u{7C4D}/\u{5C0F}"]).map { $0.name }, [])
+        XCTAssertEqual(BearyTagPath.tokenRanges(body: "#\u{4E66}\u{7C4D}//\u{65E7}", candidates: ["\u{4E66}\u{7C4D}//\u{65E7}"]).map { $0.name }, ["\u{4E66}\u{7C4D}//\u{65E7}"])
+    }
+
+    func testUnicodeEditingQueryAndValidation() {
+        let body = "🙂 #\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}"
+        let query = BearyTagPath.editingQuery(body: body, selection: NSRange(location: (body as NSString).length, length: 0))
+        XCTAssertEqual(query?.text, "\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}")
+        XCTAssertEqual(query.map { (body as NSString).substring(with: $0.range) }, "#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}")
+        XCTAssertTrue(BearyTagPath.acceptsNew("\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}"))
+        for invalid in ["\u{4E66}\u{7C4D}/", "\u{4E66}\u{7C4D}//\u{5C0F}\u{738B}\u{5B50}", "\u{4E66}\u{7C4D}/\u{5C0F} \u{738B}\u{5B50}", "\u{4E66}\u{7C4D}／\u{5C0F}\u{738B}\u{5B50}"] {
+            XCTAssertFalse(BearyTagPath.acceptsNew(invalid))
+        }
+        XCTAssertNil(BearyTagPath.editingQuery(body: "@\u{4E66}\u{7C4D}", selection: NSRange(location: 3, length: 0)))
+        XCTAssertNil(BearyTagPath.editingQuery(body: "#\u{4E66}\u{7C4D}\u{FFFC}", selection: NSRange(location: 4, length: 0)))
+        XCTAssertEqual(BearyTagPath.searchQuery("#\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}"), "\u{4E66}\u{7C4D}/\u{5C0F}\u{738B}\u{5B50}")
+        XCTAssertNil(BearyTagPath.searchQuery("#"))
+    }
+}

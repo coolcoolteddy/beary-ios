@@ -107,12 +107,18 @@ class BearyTimelineViewController: UIViewController {
         let accountId: Int
         let revision: Int
         let bookStamp: String
+        let owner: BearyBookmarkProjection.Owner
+        let clear: BearyLocalClearDurableState.LocalMutationTicket
+        let source: BearyEntrySyncStore.RowSnapshot
+        let complete: Bool
         let entries: [Entry]
     }
     var tagFilterSnapshot: TagFilterSnapshot?
     var tagFilterSnapshotPending = false
     var tagFilterLoadSeq = 0
     var tagFilterLoadKey: String?
+    var tagFilterUnavailableKey: String?
+    var tagFilterRetryScheduled = false
 
     /// 审计 r18 第 37 项：dayKey／组标题缓存——dayKey 只由 createdAt 决定
     /// (创建后不变)，按 entry id／dayKey 缓存后 buildSections 重建时
@@ -470,6 +476,7 @@ class BearyTimelineViewController: UIViewController {
         tagFilterSnapshotPending = false
         tagFilterLoadSeq += 1
         tagFilterLoadKey = nil
+        tagFilterUnavailableKey = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
             selectedTagFilter = nil
@@ -505,6 +512,9 @@ class BearyTimelineViewController: UIViewController {
         guard selectedTagFilter != tag else { return }
         let direction: CGFloat = entryDirection ?? (tag == nil ? -1 : 1)
         selectedTagFilter = tag
+        tagFilterUnavailableKey = nil
+        tagFilterLoadSeq += 1
+        tagFilterLoadKey = nil
         onTagFilterChanged?(tag)
         clearStaggerEntries()
         transitionFilterContent(entryDirection: direction) {
@@ -874,6 +884,7 @@ class BearyTimelineViewController: UIViewController {
                 if name == .bearyUserDidChange || name == .bearyLocalEntriesDidChange
                     || name == .bearyLocalDataDidClear || name == .bearyPeoplePrivacySourcesDidChange {
                     self?.clearVisibleCommentCounts()
+                    self?.retireTagFilterProjectionForSourceChange()
                 }
             }) { [weak self] projection in
                 self?.refreshVisibleBookmarkProjection(projection)
@@ -884,6 +895,10 @@ class BearyTimelineViewController: UIViewController {
         // 清除本机数据：专用广播清内存缓存并重拉空态（同步广播带
         // 单桶号会被真号守卫丢弃，见 bearyLocalDataDidClear）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleLocalDataDidClear), name: .bearyLocalDataDidClear, object: nil)
+        for name in [BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification] { // local-first: allow local invalidation
+            NotificationCenter.default.addObserver(self, selector: #selector(retireTagFilterProjectionForSourceChange), name: name, object: nil)
+        }
+
         // 游客备份卡：在同步页开了 iCloud 后关页不走 viewWillAppear，
         // 靠同步状态发布重评估收卡（判定前置检查便宜，不读盘）。
         NotificationCenter.default.addObserver(self, selector: #selector(refreshGuestBackupCard), name: .bearySyncStateDidPublish, object: nil)
