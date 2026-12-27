@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 // 媒体腿（iCloud CKAsset／LAN 媒体会话按哈希），附件墓碑永不
 // 清理；大附件只同步条显进度（附件腿在途即同步中），不弹窗
 // 不加文案。只留本机篇附件不外发，暗格篇随篇同步。
-// - 草稿期：文件存在草稿附件目录（beary_draft_attachments_<uid>/），
-//   元数据随草稿 JSON（BearyDraft.attachments）。
+// - 草稿和编辑检查点共享 beary_draft_attachments_-1/。文件可先于元数据落盘，
+//   普通草稿恢复时不能按引用差集删除附件。
 // - 发布成功后：文件搬进日记附件目录（beary_entry_attachments_<uid>/<entryId>/），
 //   元数据写同目录 meta.json；详情页只读这里。
 // - 编辑保存后：按编辑器终态重写 meta.json（新增的从草稿目录搬过来，
@@ -1906,38 +1906,5 @@ enum BearyDiaryAttachmentStore {
     /// （草稿附件目录不在此列，见上）。
     static func clearLocalBucketSource() {
         // 单桶后 -1 即活桶，清源等于删活数据；保留空实现防旧调用误删。
-    }
-
-    // MARK: - 无主文件回收
-
-    /// 草稿附件目录的 60 秒保护期（图片 sweep 同款）：刚落盘的新附件可能
-    /// 在草稿写库之前，保护期内的文件一律不删——孤文件晚一轮清理无害，误删有害。
-    private static let sweepGracePeriod: TimeInterval = 60
-
-    /// 清理草稿附件目录里的无主文件（restoreDraft 时随图片 sweep 一起跑）：
-    /// 只留传入的全部草稿记录引用的 storedName，其余过期文件删掉。
-    /// 调用方须传同一次 loadAll 读到的全部草稿（只传当前篇会误删其他篇的附件）；
-    /// 读库失败时调用方直接跳过本轮（宁留孤文件、不误删）。
-    /// 编辑态在途附件不进草稿记录——编辑器单开，恢复时无其他编辑器在途，
-    /// 保护期外的在途文件即已放弃的编辑残留，清掉无害。
-    static func sweep(drafts: [BearyDraft], accountId: Int?) {
-        guard let dir = draftDirectory(forAccount: accountId) else { return }
-        var keep = Set<String>()
-        for draft in drafts {
-            for item in draft.attachments ?? [] {
-                keep.insert(item.storedName)
-            }
-        }
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return }
-        let now = Date()
-        for name in names where !keep.contains(name) {
-            let url = dir.appendingPathComponent(name)
-            // 读属性失败时也跳过（不删），下轮再清。
-            guard let modified = FileManager.default.modificationDate(at: url) else { continue }
-            if now.timeIntervalSince(modified) < sweepGracePeriod {
-                continue
-            }
-            try? FileManager.default.removeItem(at: url)
-        }
     }
 }
