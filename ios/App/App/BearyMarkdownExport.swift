@@ -204,7 +204,7 @@ enum BearyMarkdownExport {
         }
 
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
-            let interval = BearyPerf.begin("export.markdown.collect")
+            let interval = BearyPerf.begin(BearyPerf.Name.exportMarkdownCollect)
             do {
                 try FileManager.ensureDirectory(at: imagesDir)
                 try FileManager.ensureDirectory(at: videosDir)
@@ -292,7 +292,7 @@ enum BearyMarkdownExport {
             }
             group.notify(queue: ioQueue) {
                 BearyPerf.end(interval)
-                completion(BearyPerf.measure("export.markdown.finish") { self.finish() })
+                completion(BearyPerf.measure(BearyPerf.Name.exportMarkdownFinish) { self.finish() })
             }
         }
 

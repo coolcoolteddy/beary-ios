@@ -854,10 +854,10 @@ class BearyProfileViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        mapSource.requestIfNeeded()
         yearReviewPageActive = true
         refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
+        mapSource.requestIfNeeded()
         // r17-C7：回到本页时复核北京时间日期——跨 0 点后「那年今天」换日。
         checkBeijingDayRollover()
         playModulesEntranceIfNeeded()

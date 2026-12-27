@@ -849,7 +849,7 @@ extension BearyComposerViewController {
         }
     }
 
-    /// FAB 打开时的草稿恢复（E1-3）：整库读 + 无主文件回收走 BearyDraftStore.ioQueue，
+    /// FAB 打开时的草稿恢复（E1-3）：整库读与图片、视频回收走 BearyDraftStore.ioQueue，
     /// 本地图解码走图片后台队列，主线程只填字段与建项；恢复完成 350ms 后 toast（网页同款）。
     func restoreDraft() {
         // 审计第 26 项：打开编辑器时记下编辑版本与草稿身份基线（主线程、
@@ -866,12 +866,7 @@ extension BearyComposerViewController {
         let restoreAccountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
         let ticket = editDocumentClearTicket
         BearyDraftStore.ioQueue.async { [weak self] in
-            // P2-10：一次 loadAll 同时取最新草稿与引用集合——旧代码先 load()
-            // （内部又是一次完整 loadAll 再取首项）再 loadAll()，两次读盘
-            // 两倍成本；且两份结果独立，第二次读失败时 sweep 只保留最新一
-            // 篇的图片、误删其他篇图片。恢复与清理现用同一份数据。
-            // 第 11 轮审计 02：读失败时直接跳过恢复与清理（loadAllResult 的
-            // failure 不得当成“无草稿”，见 loadAll 注释）。
+            // 普通草稿快照只用于恢复。读取失败时跳过恢复与清理。
             guard let read = BearyLocalClearDurableState.withLocalMutation(ticket, {
                 BearyDraftStore.loadAllResult(forAccount: restoreAccountId)
             }), case .success(let allDrafts) = read else {
@@ -893,17 +888,14 @@ extension BearyComposerViewController {
                 }
                 return
             }
-            // 回收无主文件（杀 App 后、首存前产生的孤文件）：多槽下必须保留全部草稿
-            // 与全部编辑检查点的引用并集，只留本篇会误删其他篇与检查点的本地图片。
-            // 检查点任一读失败时本轮跳过清理（宁留孤文件、不误删检查点图）。
+            // 只回收图片和视频，引用由草稿库在写锁内重新核对。
+            // 共享附件目录还供编辑检查点和已导入但尚未存稿的文件使用。
+            // 无法从草稿快照或文件年龄证明附件已无主，恢复时不清扫该目录。
             _ = BearyLocalClearDurableState.withLocalMutation(ticket) {
                 BearyDraftStore.withStrictReferencedLocalFiles(forAccount: restoreAccountId) { referenced in
                     BearyDraftImageStore.sweep(keeping: referenced, accountId: restoreAccountId)
                 }
-                BearyDiaryAttachmentStore.sweep(drafts: allDrafts, accountId: restoreAccountId)
             }
-            // 文件附件同款回收（草稿附件目录里的无主文件）：只留全部草稿记录
-            // 引用的 storedName；读库失败时上文已 return，本轮直接跳过清理。
             DispatchQueue.main.async {
                 guard let self = self, self.editDocumentClearIsCurrent else { return }
                 // 52 批补充：恢复竞态门——恢复是异步读盘，落地时用户可能已经打过字；
@@ -1197,6 +1189,8 @@ extension BearyComposerViewController {
         // 先在旧身份下结束撤销缓冲，再解绑旧媒体。
         removeAllImageViews()
         cancelVoiceRecording()
+        voiceImport = nil
+        pendingVoiceCapture = nil
         pendingVoiceItem?.playerView.stopPlayback()
         pendingVoiceItem = nil
         voiceTranscribeAfterFly = false
@@ -1231,7 +1225,9 @@ extension BearyComposerViewController {
     /// 都走同一个入口，不在每条路径分别猜哪些可选字段需清空。
     private func replaceDraftDocument(with draft: BearyDraft?, accountId: Int?, preservingUndoDraftId: String? = nil) {
         beginDraftDocumentReplacement()
-        metadataFreshDocumentOwner = draft == nil ? BearyBookmarkStore.currentOwner() : nil
+        let replacementOwner = BearyBookmarkStore.currentOwner()
+        metadataFreshDocumentOwner = draft == nil ? replacementOwner : nil
+        voiceDocument = .init(draftDocumentIdentity, session: replacementOwner, ticket: editDocumentClearTicket)
         // 新白稿按既有新建规则重取默认日记本，而不是继承旧篇当前字段。
         composerOriginAccountId = accountId
         currentDraftId = draft?.draftId

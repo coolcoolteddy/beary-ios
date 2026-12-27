@@ -521,7 +521,7 @@ extension BearyLANSync {
                       errorCode: "failed", on: connection)
                 return
             }
-            let record = BearyPerf.measure("sync.lan.fetchAttachment.lookup") {
+            let record = BearyPerf.measure(BearyPerf.Name.syncLanFetchAttachmentLookup) {
                 BearyDiaryAttachmentStore.syncRecords(
                     accountId: accountId, excludedEntryIds: excluded)
                     .first { $0.deleted == 0 && $0.contentHash == hash }

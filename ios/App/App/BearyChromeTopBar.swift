@@ -148,7 +148,7 @@ extension BearyChromeViewController {
     /// I17 改（视觉清单第 10 项）：顶栏图标资产缺失回退——资产图优先，缺失时
     /// 用同语义官方资源（小写 icon_*），不再用 SF Symbol 顶替；两源皆空时返回 nil，
     /// 不生成、不绘制任何替代图标（按钮热区与无障碍文案仍在，图标位留空，见 PR 残留风险）。
-    /// 映射：IconSearch→icon_search、emote_wish→emote_wish（官方手绘包，无小写 icon_* 同名资产）、
+    /// 映射：icon_search→icon_search、emote_wish→emote_wish（官方手绘包，无小写 icon_* 同名资产）、
     /// IconHome→icon_home、IconUser→icon_user、IconPlus→icon_plus；
     /// IconTimeline 无小写同名资产，同语义取 icon_calendar（与旧 SF calendar 同义）。
     /// 开发环境下两源皆空记一行缺图告警（正式包无日志、无用户可见变化）。
@@ -312,7 +312,7 @@ extension BearyChromeViewController {
             loginMinWidth,
         ])
         loginButton = login
-        let search = makeTopIconButton(imageName: "IconSearch", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
+        let search = makeTopIconButton(imageName: "icon_search", officialFallback: "icon_search", tint: gray, action: #selector(didTapSearch))
         search.accessibilityLabel = NSLocalizedString("search.placeholder.diary_or_user", comment: "")
         searchButton = search
         // 圣诞活动入口（2026-12-22 Li 定）：原邀请好友礼盒位，

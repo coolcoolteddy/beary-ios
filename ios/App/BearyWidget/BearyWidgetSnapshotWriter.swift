@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import UIKit
 import WidgetKit
@@ -12,21 +13,23 @@ import WidgetKit
 /// - 本地活盘变迁广播 bearyLocalEntriesDidChange（bumpRevision 收口：
 ///   发布／编辑／删除／改暗格／上锁／批量／导入，同步关也刷，去抖合并）；
 /// - 摘录开关变化（设置 → 隐私，立即重写并 reload）。
-/// 全程后台队列读盘（loadAllEntries 是同步读盘，调用方须在后台队列调）；写盘后
-/// 内容变了才调 WidgetCenter.reloadAllTimelines，避免无谓刷新。
+/// 日记与图片在后台构建。主线程串行处理授权变化与最终发布。
 /// 内容口径与 App 内一致：今天按查看设备时区，条目年月日按各篇自身时区
 /// （那年今日同款，见 BearyProfilePersonalLogic.thisDayHistoryByYear）。
-/// 统计与热力只计可见篇：暗格（isArchived）与上锁（isFaceLocked）源头排除，
-/// 全不计、不进回访池、不出缩略图。
+/// 内容排除上锁与暗格。统计沿用 isCountable，计入上锁、排除暗格。
 enum BearyWidgetSnapshotWriter {
     private static let queue = DispatchQueue(label: "com.beary.widget-snapshot", qos: .utility)
     private static var observing = false
     private static var syncObserver: NSObjectProtocol?
-    private static var plusObserver: NSObjectProtocol?
     private static var localEntriesObserver: NSObjectProtocol?
-    private static var pendingRefresh: DispatchWorkItem?
+    private static var pendingRefresh: (id: UUID, work: DispatchWorkItem)?
     private static let pendingLock = NSLock()
-    private static var lastWritten: BearyWidgetSnapshot?
+    private static var identityObservers: [NSObjectProtocol] = []
+    private static let publication = BearyWidgetPublication(storage: { .live }) {
+        WidgetCenter.shared.reloadAllTimelines()
+        queue.async { BearyWidgetShared.live.sweepOrphans() }
+    }
+    private static var attemptAccess: BearyWidgetPublication.Access?
     /// 缩略图异步拉取已尝试集（entryId＋图片 key）：失败不重试，防 refresh 自激循环；
     /// 切号时清空。只在 queue 上读写。
     private static var thumbnailAttempts: Set<String> = []
@@ -41,71 +44,103 @@ enum BearyWidgetSnapshotWriter {
                 refresh()
             }
         }
-        plusObserver = NotificationCenter.default.addObserver(
-            forName: .bearyPlusStatusChanged, object: nil, queue: nil) { _ in
-            // Plus 开通／到期即重写：开通补付费字段，到期剥离并清缩略图。
-            refresh()
-        }
         localEntriesObserver = NotificationCenter.default.addObserver(
             forName: .bearyLocalEntriesDidChange, object: nil, queue: nil) { _ in
             // 本地发布／删除／上锁／进暗格：同步关或状态未变也重算，
             // 不只靠容器回调逐个记得调 refresh（漏一处小组件就留旧图）。
             refresh()
         }
-    }
-
-    /// 注销清小组件快照（本地化批4支14）：快照归属注销账号才擦
-    /// （含缩略图）并刷新时间线；已是游客／其他账号快照不动。
-    /// 与 refresh 同队列串行：注销后 refresh 写游客态在前则本清
-    /// 看到游客快照跳过，在后则先擦旧再写新，两种序都不残留。
-    static func purgeForDeletedAccount(accountId: Int) {
-        queue.async {
-            let snapshot = lastWritten ?? BearyWidgetShared.readSnapshot()
-            // 快照读不出（损坏/解码失败）时磁盘残留也擦：读不出的快照
-            // 本就不可用，留着只会在删号后残留标题摘要与缩略图。
-            if let snapshot = snapshot, snapshot.accountId != accountId { return }
-            BearyWidgetShared.wipeSnapshotAndThumbnails()
-            lastWritten = nil
-            thumbnailAttempts = []
-            WidgetCenter.shared.reloadAllTimelines()
+        // The epoch notification only prompts a local identity check.
+        // Cloud expiry alone is not a local logout.
+        // Local notification posted by BearyAPICore.bumpAuthEpoch on main.
+        let epochChange = Notification.Name("bearyAuthEpochDidChange")
+        let clearBegan = BearyLocalClearDurableState.didBeginNotification
+        for name in [epochChange, .bearyUserDidChange, clearBegan, .bearyLocalDataDidClear, .bearyPlusStatusChanged] {
+            let observer = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                if note.name == clearBegan || note.name == .bearyLocalDataDidClear {
+                    withdrawForClear()
+                    // Completion is also broadcast on failure. Only a successful
+                    // clear can start a fresh projection in the new generation.
+                    if note.name == clearBegan || BearyLocalClearDurableState.hasUnresolved { return }
+                }
+                performRefresh(privacyChangeOnly: true)
+            }
+            identityObservers.append(observer)
         }
+        if BearyLocalClearDurableState.hasUnresolved { withdrawForClear() }
     }
 
-    /// 隐私 b 同步遮蔽补丁（主线程调用，锁屏挂上／进后台／关锁时）：
-    /// 不等后台队列重算——进后台后进程随时被挂起，异步重算可能写不
-    /// 落盘，桌面就会残留解锁前内容。直接改现有快照文件：写遮蔽
-    /// 时刻，锁屏已挂上时同时剥离内容并清缩略图，再 reload 时间线
-    /// 换掉系统缓存的旧渲染。无快照时无事可做（首次写盘自带口径）。
-    /// 解锁恢复内容走 refresh 全量重算，不在此处拼凑。
-    static func applyAppLockStateImmediately() {
-        guard var snapshot = BearyWidgetShared.readSnapshot() else { return }
-        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
-        // 已剥离的锁定快照（遮蔽时刻为过去）转未遮蔽时不直写回：
-        // 内容已被剥掉，写回只会让小组件短暂显残缺快照；等 refresh
-        // 全量重算恢复（解锁／关锁路径都已调 refresh）。
-        if snapshot.appLockRedactAfterMs == 0, redactAfterMs == nil,
-           !BearyAppLockManager.shared.isLocked {
-            refresh()
+    static func purgeForDeletedAccount(accountId: Int) {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { purgeForDeletedAccount(accountId: accountId) }
             return
         }
-        if BearyAppLockManager.shared.isLocked {
-            snapshot = snapshot.redactedForAppLock()
-            BearyWidgetShared.pruneThumbnails(keeping: [])
+        publication.purge(accountId: accountId)
+    }
+
+    /// Revoke or install the real grace deadline synchronously, even when a
+    /// background build is still scanning the journal. Only rebuild if visible.
+    static func applyAppLockStateImmediately() {
+        performRefresh(privacyChangeOnly: true)
+    }
+
+    private static func withdrawForClear() {
+        publication.clear()
+        pendingLock.lock()
+        pendingRefresh?.work.cancel()
+        pendingRefresh = nil
+        pendingLock.unlock()
+        queue.async { thumbnailAttempts = []; attemptAccess = nil }
+    }
+
+    // Both begin (including a synchronous grace rewrite) and commit must
+    // claim the original ticket. Never keep admission over the journal scan.
+    private static func withCurrentAccess(_ proof: BearyLocalClearDurableState.LocalMutationTicket,
+                                          _ body: (BearyWidgetPublication.Access?, Bool) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        _ = BearyLocalClearDurableState.withLocalMutation(proof) {
+            guard !BearyLocalClearDurableState.hasUnresolved else { return }
+            let manager = BearyAppLockManager.shared
+            let deadline = manager.widgetRedactAfterMs
+            let now = Date()
+            let locked = manager.isLocked || BearyWidgetSnapshot.expired(deadline, at: now)
+            body(currentAccess(locked: locked, deadline: deadline, now: now), locked)
         }
-        snapshot.appLockRedactAfterMs = redactAfterMs
-        guard BearyWidgetShared.writeSnapshot(snapshot) else { return }
-        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private static func currentAccess(locked: Bool, deadline: Int?, now: Date) -> BearyWidgetPublication.Access? {
+        guard !locked else { return nil }
+        let session = SessionManager.shared
+        let user = session.currentUser
+        let accountId: Int
+        if let id = user?.id {
+            guard id > 0, session.currentSessionToken() == nil || session.handoffLocalOwner() == id else { return nil }
+            accountId = id
+        } else {
+            guard session.isConfirmedLocalGuest else { return nil }
+            accountId = SessionManager.localAccountId
+        }
+        return BearyWidgetPublication.Access(accountId: accountId, session: session.currentSessionGeneration,
+            isPlus: BearyPlusGate.canUsePlusFeature(user: user), showExcerpts: BearyWidgetExcerpts.isEnabled,
+            locked: locked, redactAfterMs: deadline, now: now)
     }
 
     /// 合并刷新：全量写盘逐日广播时只在尾巴重算一次（0.4s 去抖），
     /// 不逐次 loadAllEntries＋reloadAllTimelines。
     static func refresh() {
         pendingLock.lock()
-        pendingRefresh?.cancel()
-        let work = DispatchWorkItem { performRefresh() }
-        pendingRefresh = work
+        pendingRefresh?.work.cancel()
+        let id = UUID()
+        let work = DispatchWorkItem {
+            pendingLock.lock()
+            let current = pendingRefresh?.id == id
+            if current { pendingRefresh = nil }
+            pendingLock.unlock()
+            if current { performRefresh() }
+        }
+        pendingRefresh = (id, work)
         pendingLock.unlock()
-        queue.asyncAfter(deadline: .now() + 0.4, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     /// R2 G-20：退后台前把去抖窗口里待刷的一笔立即跑掉——删除/进
@@ -116,55 +151,38 @@ enum BearyWidgetSnapshotWriter {
         let pending = pendingRefresh
         pendingRefresh = nil
         pendingLock.unlock()
-        guard pending != nil else { return }
-        pending?.cancel()
+        guard let pending else { return }
+        pending.work.cancel()
         performRefresh()
     }
 
-    private static func performRefresh() {
+    private static func performRefresh(privacyChangeOnly: Bool = false) {
+        guard let proof = BearyLocalClearDurableState.captureLocalMutation(),
+              !BearyLocalClearDurableState.hasUnresolved else {
+            withdrawForClear()
+            return
+        }
+        var issued: BearyWidgetPublication.Ticket?
+        withCurrentAccess(proof) { access, locked in
+            issued = publication.begin(access, confirmedLocked: locked, privacyChangeOnly: privacyChangeOnly)
+        }
+        guard let ticket = issued else {
+            queue.async { thumbnailAttempts = []; attemptAccess = nil }
+            return
+        }
         queue.async {
-            let user = SessionManager.shared.currentUser
-            let accountId = user?.id ?? SessionManager.localAccountId
-            // 磁盘为准：App 锁同步遮蔽补丁（applyAppLockStateImmediately）
-            // 在主线程直写文件，lastWritten 可能落后于磁盘；以磁盘为
-            // previous 才不会把已剥离的快照误判「无变化」跳过重写。
-            var previous = BearyWidgetShared.readSnapshot() ?? lastWritten
-            if let existing = previous, existing.accountId != accountId {
-                // 登出／切号：先擦旧账号快照与缩略图，再写新账号（或游客）态，
-                // 中间不留旧内容可被小组件读到。
-                BearyWidgetShared.wipeSnapshotAndThumbnails()
-                lastWritten = nil
+            guard BearyLocalClearDurableState.acceptsLocalMutation(proof) else { return }
+            if attemptAccess != ticket.access {
                 thumbnailAttempts = []
-                previous = nil
-                WidgetCenter.shared.reloadAllTimelines()
+                attemptAccess = ticket.access
             }
-            guard let built = buildSnapshot(user: user, accountId: accountId, previous: previous) else { return }
-            var snapshot = built.snapshot
-            var thumbnailFileNames = built.thumbnailFileNames
-            // 隐私 b 竞态防线：构建期间 App 可能刚进后台／挂锁屏，
-            // 同步遮蔽补丁已落盘，本次构建读的是旧锁定态。写盘前
-            // 按当前锁定态复核，锁已挂上则剥离再写，不把补丁盖回去。
-            let currentRedactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
-            if BearyAppLockManager.shared.isLocked {
-                // 锁着写盘一律剥离＋清缩略图保留集，不依赖遮蔽时刻
-                // 是否变化；尝试集一并清，解锁重算可重新拉缩略图。
-                snapshot = snapshot.redactedForAppLock()
-                thumbnailFileNames = []
-                thumbnailAttempts = []
-            }
-            snapshot.appLockRedactAfterMs = currentRedactAfterMs
-            if let previous = previous {
-                var normalized = snapshot
-                normalized.updatedAtMs = previous.updatedAtMs
-                if normalized == previous && !built.thumbnailChanged {
-                    return
+            guard let built = buildSnapshot(ticket) else { return }
+            DispatchQueue.main.async {
+                withCurrentAccess(proof) { access, locked in
+                    publication.commit(built.snapshot, thumbnails: built.thumbnails,
+                                       ticket: ticket, current: access, confirmedLocked: locked)
                 }
             }
-            guard BearyWidgetShared.writeSnapshot(snapshot) else { return }
-            lastWritten = snapshot
-            // 快照落盘后再清旧图：保留集只剩本快照引用的缩略图。
-            BearyWidgetShared.pruneThumbnails(keeping: thumbnailFileNames)
-            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
@@ -172,25 +190,20 @@ enum BearyWidgetSnapshotWriter {
 
     private struct Built {
         var snapshot: BearyWidgetSnapshot
-        var thumbnailFileNames: Set<String>
-        var thumbnailChanged: Bool
+        var thumbnails: [String: Data]
     }
 
-    private static func buildSnapshot(user: MeUser?, accountId: Int, previous: BearyWidgetSnapshot?) -> Built? {
+    private static func buildSnapshot(_ ticket: BearyWidgetPublication.Ticket) -> Built? {
+        let accountId = ticket.access.accountId
+        let previous = ticket.previous
         let now = Date()
         let calendar = BearyBeijingDay.deviceCalendar
         let parts = calendar.dateComponents([.year, .month, .day], from: now)
         guard let year = parts.year, let month = parts.month, let day = parts.day,
               let todayNumber = BearyBeijingDay.dayNumber(year: year, month: month, day: day) else { return nil }
         let dayKey = BearyBeijingDay.dayKey(year: year, month: month, day: day)
-        let isPlus = BearyPlusGate.canUsePlusFeature(user: user)
-        let showExcerpts = BearyWidgetExcerpts.isEnabled
-        // 隐私 b：App 锁遮蔽时刻随快照落盘；锁屏正挂着（遮蔽时刻
-        // 已到）时内容在源头剥离——不写回访／那年今日／篇数／热力，
-        // 缩略图保留集为空由 refresh 清理，桌面缓存无残留可渲染。
-        // 后台免验期内遮蔽时刻在未来：内容照写，时间线到点切占位。
-        let redactAfterMs = BearyAppLockManager.shared.widgetRedactAfterMs
-        let appLockedNow = BearyAppLockManager.shared.isLocked
+        let isPlus = ticket.access.isPlus
+        let showExcerpts = ticket.access.showExcerpts
 
         // 游客本地免登：游客读本地 -1 桶，与登录同口径，不写未登录空快照催登录。
         // 未全量同步（loadAllEntries 为 nil）时扫日文件直读（通知 rebuild 同款读法），
@@ -269,28 +282,25 @@ enum BearyWidgetSnapshotWriter {
             previousDay = day
         }
 
-        var thumbnailFileNames: Set<String> = []
-        var thumbnailChanged = false
+        var thumbnails: [String: Data] = [:]
 
         // 记忆回访与那年今日只在 Plus 写；非 Plus 整段剥离（骨架态不露真实卡片）。
         var memory: BearyWidgetMemoryEntry?
         var history: BearyWidgetHistoryEntry?
-        if isPlus && !appLockedNow {
+        if isPlus {
             if let entry = memoryEntry(visible: visible, todayNumber: todayNumber,
                                        dayKey: dayKey, accountId: accountId, previous: previous) {
-                let thumb = showExcerpts ? thumbnail(for: entry, changed: &thumbnailChanged) : nil
-                if let thumb = thumb { thumbnailFileNames.insert(thumb) }
+                let thumb = showExcerpts ? thumbnail(for: entry, ticket: ticket, pending: &thumbnails) : nil
                 memory = memoryRow(for: entry, showExcerpts: showExcerpts, thumbnailFileName: thumb)
             }
             if let recent = BearyProfilePersonalLogic.thisDayInHistory(entries: visible, today: now, calendar: calendar),
                let first = recent.entries.first {
-                let thumb = showExcerpts ? thumbnail(for: first, changed: &thumbnailChanged) : nil
-                if let thumb = thumb { thumbnailFileNames.insert(thumb) }
+                let thumb = showExcerpts ? thumbnail(for: first, ticket: ticket, pending: &thumbnails) : nil
                 history = historyRow(for: first, year: recent.year, showExcerpts: showExcerpts, thumbnailFileName: thumb)
             }
         }
 
-        var snapshot = BearyWidgetSnapshot(
+        let snapshot = BearyWidgetSnapshot(
             version: BearyWidgetShared.snapshotVersion,
             updatedAtMs: Int(now.timeIntervalSince1970 * 1000),
             dayKey: dayKey,
@@ -307,12 +317,8 @@ enum BearyWidgetSnapshotWriter {
             wroteToday: (dayCounts[statsTodayNumber] ?? 0) > 0,
             memory: memory,
             history: history,
-            appLockRedactAfterMs: redactAfterMs)
-        if appLockedNow {
-            snapshot = snapshot.redactedForAppLock()
-            snapshot.appLockRedactAfterMs = redactAfterMs
-        }
-        return Built(snapshot: snapshot, thumbnailFileNames: thumbnailFileNames, thumbnailChanged: thumbnailChanged)
+            appLockRedactAfterMs: ticket.access.redactAfterMs)
+        return Built(snapshot: snapshot, thumbnails: thumbnails)
     }
 
     // MARK: - 记忆回访选篇（确定性）
@@ -422,54 +428,35 @@ enum BearyWidgetSnapshotWriter {
 
     // MARK: - 缩略图（独立文件，不塞 Base64）
 
-    /// 该篇首图缩略图：缓存命中即预缩放 ≤216px 重编码 JPEG（去 EXIF）写 App Group；
-    /// 未命中异步拉一次（每篇每图只试一次），到图后 refresh 补写。
-    /// 无图／拉不到返回 nil，小组件按无图排版，不编造占位图。
-    private static func thumbnail(for entry: Entry, changed: inout Bool) -> String? {
+    /// Stage at most two JPEGs in memory. A late build cannot write to the
+    /// shared container. Reuse only an image named by this owner's valid receipt.
+    private static func thumbnail(for entry: Entry, ticket: BearyWidgetPublication.Ticket,
+                                  pending: inout [String: Data]) -> String? {
         guard let entryId = entry.id, !entryId.isEmpty,
               let imageKey = (entry.images ?? []).first, !imageKey.isEmpty,
               let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) else { return nil }
-        let fileName = BearyWidgetShared.thumbnailPrefix + sanitized(entryId) + ".jpg"
-        guard let fileURL = BearyWidgetShared.thumbnailURL(fileName: fileName) else { return nil }
+        let key = "\(ticket.access.accountId):\(entryId.utf8.count):\(entryId)\(imageKey)"
+        let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+        let fileName = BearyWidgetShared.thumbnailPrefix + digest + ".jpg"
+        guard let fileURL = BearyWidgetShared.live.thumbnailURL(fileName: fileName) else { return nil }
+        let previous = ticket.previous
+        let reusable = previous?.memory?.thumbnailFileName == fileName || previous?.history?.thumbnailFileName == fileName
         if let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 216),
            let data = jpegDataFitting(image, maxPixel: 216) {
-            let existing = try? Data(contentsOf: fileURL)
-            if existing != data {
-                do {
-                    try data.writeAtomically(to: fileURL)
-                    BearyWidgetShared.excludeFromBackup(fileURL)
-                    changed = true
-                } catch {
-                    return nil
-                }
-            } else {
-                // 复用存量缩略图也要补排除，启动 sweep 扫不到 App Group。
-                BearyWidgetShared.excludeFromBackup(fileURL)
-            }
+            if !reusable || FileManager.default.contents(atPath: fileURL.path) != data { pending[fileName] = data }
             return fileName
         }
-        // 已有旧图文件且本轮拉不到新图时沿用旧图（同篇同文件，内容仍是这篇的图）。
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            BearyWidgetShared.excludeFromBackup(fileURL)
-            return fileName
-        }
-        let attemptKey = entryId + "|" + imageKey
-        if !thumbnailAttempts.contains(attemptKey) {
-            thumbnailAttempts.insert(attemptKey)
+        if reusable && FileManager.default.fileExists(atPath: fileURL.path) { return fileName }
+        if thumbnailAttempts.insert(fileName).inserted {
+            let id = ticket.id
             BearyImageLoader.shared.load(url: url, downsampleToWidth: 216) { image in
-                if image != nil { refresh() }
+                guard image != nil else { return }
+                DispatchQueue.main.async {
+                    if publication.acceptsCallback(id) { refresh() }
+                }
             }
         }
         return nil
-    }
-
-    private static func sanitized(_ value: String) -> String {
-        String(value.unicodeScalars.map { scalar -> Character in
-            if CharacterSet.alphanumerics.contains(scalar) || scalar.value == 45 || scalar.value == 95 {
-                return Character(scalar)
-            }
-            return "-"
-        })
     }
 
     /// 等比缩到 maxPixel×maxPixel 内并重编码 JPEG：重编码即去 EXIF，

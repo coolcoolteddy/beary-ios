@@ -844,7 +844,7 @@ public final class BearyEmoteView: UIView {
         imageView.clipsToBounds = false
         imageView.frame = bounds
         imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        if BearyText.eveMoodStaticFrames[emoteKey] != nil {
+        if BearyText.festivalRecommendedStaticFrames[emoteKey] != nil {
             // This pack intentionally ships Lottie only, in both themes.
             // Do not report a missing PNG while its bundled JSON is loading.
             imageView.image = fallbackImageOverride
@@ -1175,9 +1175,9 @@ public final class BearyEmoteView: UIView {
             loopStart = 0
             loopEnd = endFrame
         }
-        // The approved Eve pack supplies a quiet representative frame for
+        // Approved festival packs supply a quiet representative frame for
         // static/Reduce Motion/inline rendering. Its complete loop stays intact.
-        let recommendedStaticFrame = BearyText.eveMoodStaticFrames[key].map { CGFloat($0) }
+        let recommendedStaticFrame = BearyText.festivalRecommendedStaticFrames[key].map { CGFloat($0) }
         return CachedEmote(animation: animation, loopStart: loopStart, loopEnd: loopEnd,
                            endFrame: endFrame, recommendedStaticFrame: recommendedStaticFrame,
                            estimatedCostBytes: estimatedCost)

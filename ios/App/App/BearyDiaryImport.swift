@@ -359,6 +359,10 @@ enum BearyDiaryImport {
     /// 调用方（文件选择器 asCopy 的本地副本）直接传 URL，不要先
     /// Data(contentsOf:) 整份读入再调 parse(data:)。
     static func parse(url: URL, fileName: String) -> ParseResult? {
+        // 导入解析量测：文件入口整腿（含流式解压/识别），
+        // 文本格式转 parse(data:) 时内层同名区间嵌套。
+        let interval = BearyPerf.begin(BearyPerf.Name.importParse)
+        defer { BearyPerf.end(interval) }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         let head = handle.readData(ofLength: 16)
         try? handle.close()
@@ -382,6 +386,8 @@ enum BearyDiaryImport {
     /// 脱敏 AI／手动兜底，避免把说明文件误认成一篇日记。
     /// 返回 nil = 自动识别不认识（调用方再试 inspect，仍 nil 才 toast）。
     static func parse(data: Data, fileName: String) -> ParseResult? {
+        let interval = BearyPerf.begin(BearyPerf.Name.importParse)
+        defer { BearyPerf.end(interval) }
         let lower = fileName.lowercased()
         if data.starts(with: [0x50, 0x4B, 0x03, 0x04]) {
             return parseZip(data: data)

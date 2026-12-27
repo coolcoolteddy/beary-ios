@@ -4,15 +4,15 @@ import UIKit
 /// 默认示例日记（新手教程，feature/sample-diaries）。
 ///
 /// 只在第一次打开、且本地游客桶（−1）一篇日记都没有时出现，老用户不受影响。
-/// 3 篇日期错开在首次打开当天／前一天／大前天，时间线上自然排开。
+/// 3 篇日期错开在首次打开当天／前一天／前两天，时间线上自然排开。
 /// 播种完就是普通本地日记：不打示例标记、不进统计／同步另册、不走一键清空，
 /// 要删走正常删除进回收站；局域网同步按普通本地日记走。
-/// 本文件只编进 App target，不进 BearyCoreTests（它引 SessionManager／
-/// BearyEntrySyncStore，测试 target 不含这些文件，见 #938 教训）。
+/// SessionManager and UI stay in the app target. The shared store also
+/// builds in BearyCoreTests so the installation path can run on fixtures.
 enum BearySampleDiaries {
 
     /// 只跑一次的标记：置位后不再播种；示例删掉后也不再重建。
-    static let seededKey = "beary.sampleDiaries.seeded"
+    static let seededKey = BearyEntrySyncStore.sampleSeededKey
 
     /// 游客本地桶 id（编辑器／草稿同款：未登录时 currentUser?.id ?? -1）。
     static let guestAccountId = -1
@@ -44,22 +44,43 @@ enum BearySampleDiaries {
         return image
     }
 
-    /// 首次打开播种：仅游客、标记未置、−1 桶空时写 3 篇。
-    /// 调用方（时间线 loadTimelineCachedOrRefresh）在读缓存前调一次；
-    /// 幂等，重复调用直接返回。3 篇小 JSON 写盘只在首次打开发生一次。
-    static func ensureSeededIfNeeded(force: Bool = false) {
-        if !force {
-            guard SessionManager.shared.currentUser == nil else { return }
-            guard !UserDefaults.standard.bool(forKey: seededKey) else { return }
-        }
-        let existing = BearyEntrySyncStore.loadReadableEntries(accountId: guestAccountId) ?? []
-        let sampleIds = Entry.sampleEntryIds
-        // 已有真日记不播；只剩部分示例（上次写一半）时补齐缺的，
-        // 不因桶非空永久缺篇。
-        if !force {
-            guard existing.allSatisfy({ sampleIds.contains($0.id ?? "") }) else { return }
-        }
-        let existingIds = Set(existing.compactMap { $0.id })
+    // Capture the actual owner and archive before leaving the caller.
+    // Even a refused or retired attempt must resume the timeline load.
+    static func ensureSeededIfNeeded(completion: @escaping () -> Void) {
+        guard !UserDefaults.standard.bool(forKey: seededKey),
+              SessionManager.shared.isConfirmedLocalGuest else { completion(); return }
+        seed(force: false) { _ in completion() }
+    }
+
+    static func devSeedSamples(completion: @escaping (Bool) -> Void) {
+        seed(force: true, completion: completion)
+    }
+
+    private static func seed(force: Bool, completion: @escaping (Bool) -> Void) {
+        guard let owner = BearyDiaryLock.MutationIdentity(),
+              force || owner.accountId == guestAccountId,
+              let source = BearyEntrySyncStore.RowSnapshot.capture(),
+              let samples = makeSamples() else { completion(false); return }
+        BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId,
+            work: { () -> Int? in
+                BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                    BearyEntrySyncStore.commitSamples(accountId: owner.accountId, samples: samples,
+                        force: force, source: source, authorized: {
+                            owner.active && (force || !UserDefaults.standard.bool(forKey: seededKey))
+                        })
+                } ?? nil
+            }, completion: { result in
+                DispatchQueue.main.async {
+                    guard let publication = result ?? nil,
+                          BearyEntrySyncStore.finishSampleSeed(owner.clear, authorized: {
+                              source.current(at: publication) && owner.active
+                          }) else { completion(false); return }
+                    completion(true)
+                }
+            })
+    }
+
+    private static func makeSamples() -> [Entry]? {
         let now = Date()
         let calendar = Calendar.current
         let tzName = TimeZone.current.identifier
@@ -68,9 +89,9 @@ enum BearySampleDiaries {
             ("sample-2", 1, "sample.2.title", "sample.2.body", "sample.2.tags", [bundleImageKey], "sample.2.location"),
             ("sample-3", 2, "sample.3.title", "sample.3.body", "sample.3.tags", nil, nil),
         ]
-        var seededCount = existingIds.count
-        for spec in specs where !existingIds.contains(spec.id) {
-            guard let day = calendar.date(byAdding: .day, value: -spec.daysAgo, to: now) else { continue }
+        var samples: [Entry] = []
+        for spec in specs {
+            guard let day = calendar.date(byAdding: .day, value: -spec.daysAgo, to: now) else { return nil }
             let ms = Int(day.timeIntervalSince1970 * 1000)
             // 标签／地点／作者名同样走 catalog（i18n-guard：新增行中文一律进 xcstrings，
             // 标签以 | 分隔存一条 key、按 | 拆回数组）。
@@ -86,26 +107,19 @@ enum BearySampleDiaries {
                 tags: tags,
                 images: spec.images,
                 locationName: locationName
-            ) else { continue }
-            if BearyEntrySyncStore.upsertEntry(accountId: guestAccountId, entry: entry) {
-                seededCount += 1
-            }
+            ) else { return nil }
+            samples.append(entry)
         }
-        // 3 篇齐了才置位；写一半下次启动继续补。
-        if seededCount >= specs.count {
-            UserDefaults.standard.set(true, forKey: seededKey)
-        }
-    }
-
-    /// 开发者模式播种：补齐缺的示例篇（已有真日记也补），不覆盖已有示例。
-    static func devSeedSamples() {
-        ensureSeededIfNeeded(force: true)
+        return samples
     }
 
     /// 开发者模式清理：只删 sample-1/2/3，真日记不动；置已播种
     /// 标记防下次启动自动重播。返回实际删掉的篇数。
     @discardableResult
     static func devClearSamples() -> Int {
+        // Retire queued seeds even if there is no file to remove.
+        BearyPeoplePublicationFence.shared.begin()
+        defer { BearyPeoplePublicationFence.shared.end() }
         var removed = 0
         for id in Entry.sampleEntryIds.sorted() {
             if BearyEntrySyncStore.removeEntry(accountId: guestAccountId, entryId: id) {

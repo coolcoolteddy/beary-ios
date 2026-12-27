@@ -764,10 +764,11 @@ extension BearyAPI {
             completion(.success(cached))
             return
         }
-        fetchLocalWeather(latitude: latitude, longitude: longitude, retried: false, completion: completion)
+        fetchLocalWeather(latitude: latitude, longitude: longitude,
+                          requestTimeout: isAutomatic ? 5 : 10, completion: completion)
     }
 
-    private func fetchLocalWeather(latitude: Double?, longitude: Double?, retried: Bool, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
+    private func fetchLocalWeather(latitude: Double?, longitude: Double?, requestTimeout: TimeInterval, completion: @escaping (Result<(weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool), Error>) -> Void) {
         var urlString = "https://api.teddyhn.com/api/weather"
         if let lat = latitude, let lon = longitude, lat.isFinite, lon.isFinite {
             // 精确坐标不外发（纯本地定版）：请求前按 0.1° 取整，
@@ -782,10 +783,9 @@ extension BearyAPI {
         }
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.timeoutInterval = 5 // 纯本地定版：5 秒不重试，失败静默隐藏天气
+        req.timeoutInterval = requestTimeout // 自动取数仍为 5 秒；用户主动点重试为 10 秒，不自动重试。
         URLSession.shared.dataTask(with: req) { data, response, error in
             func fail(_ err: Error) {
-                _ = retried
                 completion(.failure(err))
             }
             if let error = error {

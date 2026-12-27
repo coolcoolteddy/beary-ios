@@ -51,6 +51,56 @@ enum BearyBeijingDay {
         case eve, firstDay
     }
 
+    enum AdditionalFestival: Equatable {
+        case qingming, dongzhi, valentine, duanwu, chongyang
+    }
+
+    // Hong Kong Observatory civil-day conversion tables (2024–2040):
+    // https://www.hko.gov.hk/en/gts/time/conversion.htm
+    // shortcut: the finite verified range; extend from published tables before
+    // 2041. Outside this range no solar-term day is guessed.
+    private static let solarTermDays: [Int: (qingming: Int, dongzhi: Int)] = [
+        2024: (4, 21), 2025: (4, 21), 2026: (5, 22), 2027: (5, 22),
+        2028: (4, 21), 2029: (4, 21), 2030: (5, 22), 2031: (5, 22),
+        2032: (4, 21), 2033: (4, 21), 2034: (5, 22), 2035: (5, 22),
+        2036: (4, 21), 2037: (4, 21), 2038: (5, 22), 2039: (5, 22),
+        2040: (4, 21)
+    ]
+
+    static func additionalSolarFestivalDay(year: Int, festival: AdditionalFestival) -> (month: Int, day: Int)? {
+        guard let terms = solarTermDays[year] else { return nil }
+        switch festival {
+        case .qingming: return (4, terms.qingming)
+        case .dongzhi: return (12, terms.dongzhi)
+        default: return nil
+        }
+    }
+
+    /// Like lunarNewYearHoliday, compare nominal civil dates in the caller's
+    /// time zone. The published solar term day is not a fixed Gregorian guess.
+    static func additionalFestivalHolidays(on date: Date, timeZone: TimeZone,
+                                            lunarComponents: DateComponents? = nil) -> [AdditionalFestival] {
+        var result: [AdditionalFestival] = []
+        var chinese = Calendar(identifier: .chinese)
+        chinese.timeZone = timeZone
+        let lunar = lunarComponents ?? chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
+        if lunar.isLeapMonth != true {
+            if lunar.month == 5, lunar.day == 5 { result.append(.duanwu) }
+            if lunar.month == 9, lunar.day == 9 { result.append(.chongyang) }
+        }
+        let dateParts = calendar(timeZone: timeZone).dateComponents([.year, .month, .day], from: date)
+        if dateParts.month == 2, dateParts.day == 14 { result.append(.valentine) }
+        if let year = dateParts.year {
+            for festival in [AdditionalFestival.qingming, .dongzhi] {
+                if let term = additionalSolarFestivalDay(year: year, festival: festival),
+                   dateParts.month == term.month, dateParts.day == term.day {
+                    result.append(festival)
+                }
+            }
+        }
+        return result
+    }
+
     /// The official civil date boundary is shared by the picker, festival
     /// fall, calendar and annual report. The HKO 2027 conversion table lists
     /// February 5 as lunar December 29 and February 6 as first day; the new

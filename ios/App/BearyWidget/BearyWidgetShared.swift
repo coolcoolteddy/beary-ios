@@ -1,10 +1,11 @@
+import CryptoKit
 import Foundation
 
 /// 主屏幕小组件共享快照（App 写、小组件读；不走网络）。
 ///
 /// 口径：
 /// - 共享容器走 App Groups（group.com.teddyhn.beary），快照是该容器内唯一的
-///   beary-widget-snapshot.json；小组件只读这个文件，不调网络接口、不读 App 沙盒。
+///   beary-widget-snapshot.json；小组件只读快照、可见许可和引用的缩略图。
 /// - Plus 门不在小组件里算：App 侧按 BearyPlusGate.canUsePlusFeature 求值后把
 ///   isPlus 写进快照（见 BearyWidgetSnapshotWriter），小组件只按快照里的值
 ///   决定锁态／内容态——Widget extension 的 Bundle.main 里没有
@@ -55,8 +56,14 @@ struct BearyWidgetSnapshot: Codable, Equatable {
     /// 小组件只渲染锁定占位（不带篇数／时间／图）。写盘方在进后台时
     /// 写入「后台时刻＋免验时长」、锁屏挂上时写入过去时刻并同时剥离
     /// 快照内容本身；解锁后重写为 nil。时间线预生成该时刻的占位条目，
-    /// App 被杀／久未打开时到点自动切换，不靠 App 再运行。
+    /// 到期条目不保留内容，实际缓存切换时机由系统决定。
     var appLockRedactAfterMs: Int?
+    /// Each visible publication has its own receipt. Old timeline entries cannot borrow a later grant.
+    var publicationID: UUID? = nil
+
+    fileprivate var thumbnailNames: Set<String> {
+        Set([memory?.thumbnailFileName, history?.thumbnailFileName].compactMap { $0 })
+    }
 
     /// 连写按条目日期重算（快照过期时）：快照日写了、过期 1 天时
     /// 昨天仍是锚点，连写不变；快照日没写或过期 ≥2 天，中间已有
@@ -76,14 +83,20 @@ struct BearyWidgetSnapshot: Codable, Equatable {
 
     /// 条目日期是否已到遮蔽时刻。
     func isAppLockRedacted(at date: Date) -> Bool {
-        guard let redactAfterMs = appLockRedactAfterMs else { return false }
-        return date.timeIntervalSince1970 * 1000 >= Double(redactAfterMs)
+        Self.expired(appLockRedactAfterMs, at: date)
+    }
+
+    static func expired(_ deadline: Int?, at date: Date) -> Bool {
+        guard let deadline else { return false }
+        return date >= Date(timeIntervalSince1970: Double(deadline) / 1000)
     }
 
     /// 锁定占位副本：篇数／热力／节奏／回访／那年今日全剥离，
     /// 占位渲染与无障碍都读不到真实值（缓存残留防线）。
     func redactedForAppLock() -> BearyWidgetSnapshot {
         var copy = self
+        copy.publicationID = nil
+        copy.appLockRedactAfterMs = 0
         copy.isPlus = false
         copy.showExcerpts = false
         copy.heatmap = ""
@@ -126,80 +139,333 @@ struct BearyWidgetHistoryEntry: Codable, Equatable {
     var thumbnailFileName: String?
 }
 
-enum BearyWidgetShared {
+struct BearyWidgetShared {
     static let appGroupIdentifier = "group.com.teddyhn.beary"
     static let snapshotFileName = "beary-widget-snapshot.json"
-    // v6（2026-12-22 直达编辑器）：删草稿数字段（角标
-    // 已砍）。旧版快照读到即丢弃，升级后小组件先占位、App
-    // 首次写盘后恢复，不残留旧版缓存渲染。
-    static let snapshotVersion = 6
-    /// 缩略图文件名前缀（清理时只删此前缀的 .jpg，不碰容器内其他文件）。
+    static let permitFileName = "beary-widget-visible.v1"
+    // Negative evidence only. An old redacted snapshot may also have come
+    // from a session mismatch or a failed write. It cannot assert a lock.
+    private static let lockedMask = Data(#"{"state":"locked-v1"}"#.utf8)
+    private static let lockedReceipt = Data("locked-v1\n".utf8)
+    // v7 requires a new publication ID and a separate positive receipt.
+    static let snapshotVersion = 7
     static let thumbnailPrefix = "widget-thumb-"
 
-    static func containerURL() -> URL? {
-        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
+    static var live: Self {
+        Self(directory: FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier))
     }
 
-    /// 小组件快照/缩略图可由 App 重写，不进设备备份（App Group 容器
-    /// 默认进备份）。本文件不在主 App 的 FileManager extension 所在
-    /// target 内，内联一份与主实现同口径的小实现；原子写后重设。
-    static func excludeFromBackup(_ url: URL) {
+    private let directory: URL?
+    private let writeData: (Data, URL) throws -> Void
+
+    init(directory: URL?, writeData: @escaping (Data, URL) throws -> Void = { try $0.writeAtomically(to: $1) }) {
+        self.directory = directory
+        self.writeData = writeData
+    }
+
+    private var snapshotURL: URL? { directory?.appendingPathComponent(Self.snapshotFileName) }
+    private var permitURL: URL? { directory?.appendingPathComponent(Self.permitFileName) }
+
+    private func write(_ data: Data, to url: URL) throws {
+        try writeData(data, url)
+        excludeFromBackup(url)
+    }
+
+    private func excludeFromBackup(_ url: URL) {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var mutable = url
         try? mutable.setResourceValues(values)
     }
 
-    static func snapshotURL() -> URL? {
-        containerURL()?.appendingPathComponent(snapshotFileName)
+    // A consistency receipt, not a secret. Hash the exact bytes, including
+    // account, deadline and fresh publication ID. No second JSON encoding.
+    private func permit(for bytes: Data) -> Data {
+        Data("visible-v1\n".utf8) + Data(SHA256.hash(data: bytes))
     }
 
-    static func readSnapshot() -> BearyWidgetSnapshot? {
-        guard let url = snapshotURL(),
-              let data = try? Data(contentsOf: url),
-              let snapshot = try? JSONDecoder().decode(BearyWidgetSnapshot.self, from: data),
-              snapshot.version == snapshotVersion else { return nil }
-        return snapshot
+    private func stored() -> (snapshot: BearyWidgetSnapshot, bytes: Data)? {
+        // Decode legacy references for removal only. Reads below enforce v7.
+        guard let url = snapshotURL, let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(BearyWidgetSnapshot.self, from: data) else { return nil }
+        return (snapshot, data)
     }
 
-    /// 原子写盘（.atomic 先写临时文件再改名，不让小组件读到半截文件）。
-    @discardableResult
-    static func writeSnapshot(_ snapshot: BearyWidgetSnapshot) -> Bool {
-        guard let url = snapshotURL(),
-              let data = try? JSONEncoder().encode(snapshot) else { return false }
+    enum Presentation: Equatable {
+        case unavailable, locked, current
+
+        var inlineCaptureText: String {
+            if self == .locked { return NSLocalizedString("app_lock.locked", comment: "") }
+            return NSLocalizedString("capture.widget.name", comment: "")
+        }
+    }
+
+    private func verified(at date: Date?, now instant: Date?) -> (Presentation, BearyWidgetSnapshot?) {
+        guard let snapshotURL, let permitURL, let bytes = try? Data(contentsOf: snapshotURL) else {
+            return (.unavailable, nil)
+        }
+        if bytes == Self.lockedMask {
+            let receipt = try? Data(contentsOf: permitURL)
+            return (receipt == Self.lockedReceipt ? .locked : .unavailable, nil)
+        }
+        guard let snapshot = try? JSONDecoder().decode(BearyWidgetSnapshot.self, from: bytes),
+              snapshot.version == Self.snapshotVersion, snapshot.publicationID != nil else {
+            return (.unavailable, nil)
+        }
+        let expected = permit(for: bytes)
+        guard let proof = try? Data(contentsOf: permitURL), proof == expected else {
+            return (.unavailable, nil)
+        }
+        let now = instant ?? Date()
+        guard !snapshot.isAppLockRedacted(at: max(date ?? now, now)) else { return (.locked, nil) }
+        return (.current, snapshot)
+    }
+
+    func readSnapshot(now: Date? = nil) -> BearyWidgetSnapshot? {
+        verified(at: nil, now: now).1
+    }
+
+    func presentation(for entry: BearyWidgetSnapshot?, at date: Date, now: Date? = nil) -> Presentation {
+        let (state, live) = verified(at: date, now: now)
+        if state == .current && live != entry { return .unavailable }
+        return state
+    }
+
+    func isCurrent(_ entry: BearyWidgetSnapshot?, now: Date? = nil) -> Bool {
+        guard let entry, entry.publicationID != nil else { return false }
+        return readSnapshot(now: now) == entry
+    }
+
+    func thumbnailURL(fileName: String) -> URL? {
+        guard fileName.hasPrefix(Self.thumbnailPrefix), !fileName.contains("/"),
+              !fileName.contains(".."), fileName.hasSuffix(".jpg") else { return nil }
+        return directory?.appendingPathComponent(fileName)
+    }
+
+    private func removeThumbnails(_ names: Set<String>) {
+        for name in names {
+            guard let url = thumbnailURL(fileName: name) else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
+    // Orphans from interrupted / legacy writes need a directory scan. List
+    // off main, then recheck the current filenames in each small main turn.
+    func sweepOrphans() {
+        guard let directory else { return }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
+            .filter { thumbnailURL(fileName: $0) != nil }
+        for start in stride(from: 0, to: names.count, by: 8) {
+            let batch = Set(names[start...].prefix(8))
+            DispatchQueue.main.async {
+                let keep = self.stored()?.snapshot.thumbnailNames ?? []
+                self.removeThumbnails(batch.subtracting(keep))
+            }
+        }
+    }
+
+    // All mutations below run in the app's short main-queue publication
+    // transaction. No corpus reads, image requests or waits on the build queue.
+    private func revoke() -> Bool {
+        guard let url = permitURL else { return false }
         do {
-            try data.writeAtomically(to: url)
-            excludeFromBackup(url)
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch let error as CocoaError where error.code == .fileNoSuchFile {
             return true
         } catch {
+            // A failed unlink need not mean that atomic replacement fails.
+            do { try write(Data(), to: url); return true } catch { return false }
+        }
+    }
+
+    fileprivate func withdraw(mask: Bool, confirmedLocked: Bool = false) {
+        _ = revoke()
+        guard let url = snapshotURL else { return }
+        let previous = stored()?.snapshot
+        defer { removeThumbnails(previous?.thumbnailNames ?? []) }
+        if confirmedLocked, let permitURL {
+            do {
+                try write(Self.lockedMask, to: url)
+                try write(Self.lockedReceipt, to: permitURL)
+                return
+            } catch { /* no usable pair, remove the snapshot below */ }
+        } else if mask, let snapshot = previous, snapshot.version == Self.snapshotVersion,
+           let bytes = try? JSONEncoder().encode(snapshot.redactedForAppLock()) {
+            do { try write(bytes, to: url); return } catch { /* remove old bytes below */ }
+        }
+        do { try FileManager.default.removeItem(at: url) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { return }
+        catch { try? write(Data(), to: url) }
+    }
+
+    fileprivate func publish(_ snapshot: BearyWidgetSnapshot, thumbnails: [String: Data]) -> Bool {
+        guard let url = snapshotURL, let permitURL, revoke() else {
+            withdraw(mask: true)
+            return false
+        }
+        let oldNames = stored()?.snapshot.thumbnailNames ?? []
+        let keep = snapshot.thumbnailNames
+        do {
+            for name in keep {
+                guard let target = thumbnailURL(fileName: name) else { throw CocoaError(.fileWriteInvalidFileName) }
+                if let data = thumbnails[name] { try write(data, to: target) }
+                else { excludeFromBackup(target) }
+            }
+            let data = try JSONEncoder().encode(snapshot)
+            try write(data, to: url)
+            removeThumbnails(oldNames.subtracting(keep))
+            try write(permit(for: data), to: permitURL)
+            return true
+        } catch {
+            withdraw(mask: false)
+            removeThumbnails(keep.union(oldNames))
             return false
         }
     }
 
-    /// 擦快照与全部缩略图（登出／切号先擦再写新态，旧账号内容不残留）。
-    static func wipeSnapshotAndThumbnails() {
-        if let url = snapshotURL() {
-            try? FileManager.default.removeItem(at: url)
+    fileprivate var storedAccount: Int? { stored()?.snapshot.accountId }
+}
+
+/// Only the app publishes. Main-queue isolation also serializes access to
+/// the real lock overlay and SessionManager. Work leaving this gate gets
+/// one ticket. Reentry after any newer transaction, including A→B→A, fails.
+final class BearyWidgetPublication {
+    struct Access: Equatable {
+        let accountId: Int
+        let session: Int
+        let isPlus: Bool
+        let showExcerpts: Bool
+        let redactAfterMs: Int?
+
+        init?(accountId: Int?, session: Int, isPlus: Bool, showExcerpts: Bool,
+              locked: Bool, redactAfterMs: Int?, now: Date = Date()) {
+            guard let accountId, accountId == -1 || accountId > 0, !locked else { return nil }
+            guard !BearyWidgetSnapshot.expired(redactAfterMs, at: now) else { return nil }
+            self.accountId = accountId
+            self.session = session
+            self.isPlus = isPlus
+            self.showExcerpts = showExcerpts
+            self.redactAfterMs = redactAfterMs
         }
-        pruneThumbnails(keeping: [])
+
+        func matches(_ snapshot: BearyWidgetSnapshot) -> Bool {
+            snapshot.accountId == accountId && snapshot.isPlus == isPlus && snapshot.showExcerpts == showExcerpts
+        }
     }
 
-    /// 缩略图文件 URL：只认 basename 且须带前缀，防快照被改后路径穿越。
-    static func thumbnailURL(fileName: String) -> URL? {
-        guard fileName.hasPrefix(thumbnailPrefix),
-              !fileName.contains("/"), !fileName.contains(".."),
-              fileName.hasSuffix(".jpg") else { return nil }
-        return containerURL()?.appendingPathComponent(fileName)
+    struct Ticket {
+        let id: UUID
+        let access: Access
+        let previous: BearyWidgetSnapshot?
     }
 
-    /// 清理不在保留集里的旧缩略图（无图／摘录关／非 Plus／删篇改暗格后调用）。
-    static func pruneThumbnails(keeping fileNames: Set<String>) {
-        guard let dir = containerURL() else { return }
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in names where name.hasPrefix(thumbnailPrefix) && name.hasSuffix(".jpg") {
-            if !fileNames.contains(name) {
-                try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+    private let storage: () -> BearyWidgetShared
+    private let reload: () -> Void
+    private var generation = UUID()
+    private var active: Access?
+    private var pending = false
+    private var firstRead = true
+
+    init(storage: @escaping () -> BearyWidgetShared, reload: @escaping () -> Void) {
+        self.storage = storage
+        self.reload = reload
+    }
+
+    private func invalidate() {
+        generation = UUID()
+        active = nil
+        pending = false
+        firstRead = false
+    }
+
+    func acceptsCallback(_ id: UUID) -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        return id == generation && active != nil
+    }
+
+    func clear() {
+        dispatchPrecondition(condition: .onQueue(.main))
+        invalidate()
+        storage().withdraw(mask: false)
+        reload()
+    }
+
+    func purge(accountId: Int) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let files = storage()
+        if active?.accountId == accountId { invalidate() }
+        if let stored = files.storedAccount, stored != accountId { return }
+        firstRead = false
+        files.withdraw(mask: false)
+        reload()
+    }
+
+    func begin(_ access: Access?, confirmedLocked: Bool = false,
+               privacyChangeOnly: Bool = false, now: Date = Date()) -> Ticket? {
+        dispatchPrecondition(condition: .onQueue(.main))
+        let former = active
+        let first = firstRead
+        let building = pending
+        invalidate()
+        let files = storage()
+        let locked = confirmedLocked || BearyWidgetSnapshot.expired(access?.redactAfterMs, at: now)
+        guard let access, !locked else {
+            files.withdraw(mask: true, confirmedLocked: locked)
+            reload()
+            return nil
+        }
+        active = access
+        var previous = files.readSnapshot(now: now)
+        if let old = previous, access.matches(old),
+           first || (former?.session == access.session && former?.accountId == access.accountId) {
+            // Only a still-authorized projection may cross a grace change.
+            if old.appLockRedactAfterMs != access.redactAfterMs {
+                var adjusted = old
+                adjusted.appLockRedactAfterMs = access.redactAfterMs
+                adjusted.publicationID = UUID()
+                previous = files.publish(adjusted, thumbnails: [:]) ? adjusted : nil
+                reload()
             }
+        } else {
+            files.withdraw(mask: false)
+            previous = nil
+            reload()
         }
+        // A synchronous lock/grace patch never needs to start an unrelated
+        // journal scan. Replace a superseded build or a missing projection.
+        if privacyChangeOnly && !building && previous != nil { return nil }
+        pending = true
+        return Ticket(id: generation, access: access, previous: previous)
+    }
+
+    @discardableResult
+    func commit(_ snapshot: BearyWidgetSnapshot, thumbnails: [String: Data],
+                ticket: Ticket, current: Access?, confirmedLocked: Bool = false, now: Date = Date()) -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard ticket.id == generation, pending else { return false }
+        pending = false
+        let files = storage()
+        let locked = confirmedLocked || BearyWidgetSnapshot.expired(current?.redactAfterMs, at: now)
+        guard !locked, ticket.access == current, ticket.access.matches(snapshot), snapshot.version == BearyWidgetShared.snapshotVersion,
+              snapshot.appLockRedactAfterMs == ticket.access.redactAfterMs,
+              !snapshot.isAppLockRedacted(at: now) else {
+            active = nil
+            files.withdraw(mask: true, confirmedLocked: locked)
+            reload()
+            return false
+        }
+        if let old = ticket.previous, thumbnails.isEmpty, files.isCurrent(old, now: now) {
+            var normalized = snapshot
+            normalized.updatedAtMs = old.updatedAtMs
+            normalized.publicationID = old.publicationID
+            if normalized == old { return true }
+        }
+        var fresh = snapshot
+        fresh.publicationID = ticket.id
+        let published = files.publish(fresh, thumbnails: thumbnails)
+        if !published { active = nil }
+        reload()
+        return published
     }
 }

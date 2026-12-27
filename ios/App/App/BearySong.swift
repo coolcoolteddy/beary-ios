@@ -124,6 +124,27 @@ final class BearySongPlaybackButton: UIButton {
     private(set) var boundSong: BearySong?
     private(set) var boundEntryID: String?
     private var showsTransportIcon = false
+    // Only the picker supplies its existing cover as the independent playback hit region.
+    weak var pickerArtworkHitView: UIView?
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard showsTransportIcon, isEnabled, let artwork = pickerArtworkHitView,
+              artwork.superview === superview, !artwork.isHidden else {
+            return super.point(inside: point, with: event)
+        }
+        return super.point(inside: point, with: event) || artwork.bounds.contains(convert(point, to: artwork))
+    }
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard showsTransportIcon, isEnabled, let artwork = pickerArtworkHitView,
+                  artwork.superview === superview, !artwork.isHidden, artwork.window != nil else {
+                return super.accessibilityFrame
+            }
+            return super.accessibilityFrame.union(UIAccessibility.convertToScreenCoordinates(artwork.bounds, in: artwork))
+        }
+        set { super.accessibilityFrame = newValue }
+    }
 
     func bind(song: BearySong?, entryID: String? = nil, showsTransportIcon: Bool) {
         boundSong = song
@@ -174,7 +195,14 @@ final class BearySongPlaybackButton: UIButton {
         accessibilityLabel = String(format: NSLocalizedString("song.playback_action_format", comment: ""), name, title)
         isEnabled = action != .unavailable
         if showsTransportIcon {
-            setImage(BearyIconImages.image(named: action == .pause ? "icon_pause" : "icon_play", pointSize: 12), for: .normal)
+            let icon: String
+            switch action {
+            case .play: icon = "icon_song_preview_play"
+            case .pause: icon = "icon_song_preview_pause"
+            case .openExternal: icon = "icon_external_link"
+            case .unavailable: icon = "icon_play" // Keep the existing disabled appearance.
+            }
+            setImage(BearyIconImages.image(named: icon, pointSize: 12), for: .normal)
         }
     }
 }
@@ -353,6 +381,7 @@ final class BearySongCell: UITableViewCell {
         contentView.addSubview(titleLabel)
         contentView.addSubview(artistLabel)
         contentView.addSubview(playButton)
+        playButton.pickerArtworkHitView = artworkView
         NSLayoutConstraint.activate([
             artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
             artworkView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
@@ -606,8 +635,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     /// 目录搜索走 iTunes Search 公开接口：不依赖 MusicKit App 服务/授权/订阅，
-    /// 返回封面、预览音频与 Apple Music 链接。country=CN 的 iTunes 目录恒为空，
-    /// 本地区无结果时按语言兜底到 TW/HK/US（实测 2026-12-23）。
+    /// 返回封面、预览音频与 Apple Music 链接。country=CN 的 iTunes 目录恒为空
+    /// （实测 2026-12-23），地区为 CN 时直接跳过，按语言兜底到 TW/HK/US。
     private struct ITunesResponse: Decodable {
         struct Item: Decodable {
             var trackId: Int?
@@ -621,14 +650,13 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     private static func searchCatalog(term: String) async throws -> [BearySong] {
-        var countries: [String] = []
-        if let region = Locale.current.region?.identifier { countries.append(region) }
-        if Locale.current.language.languageCode?.identifier == "zh" { countries += ["TW", "HK"] }
-        countries.append("US")
-        var seen = Set<String>()
-        countries = countries.filter { seen.insert($0).inserted }
+        let countries = BearySongCatalogLogic.countries(
+            region: Locale.current.region?.identifier,
+            language: Locale.current.language.languageCode?.identifier)
         var lastError: Error?
         for country in countries {
+            // 已取消就不再进下一个国别，取消错误上抛给调用方。
+            try Task.checkCancellation()
             var components = URLComponents(string: "https://itunes.apple.com/search")! // local-first: allow song catalog search
             components.queryItems = [
                 URLQueryItem(name: "term", value: term),
@@ -654,6 +682,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
                 }
                 if !found.isEmpty { return found }
             } catch {
+                if BearySongCatalogLogic.isCancellation(error) { throw error }
+                try Task.checkCancellation()
                 lastError = error
             }
         }

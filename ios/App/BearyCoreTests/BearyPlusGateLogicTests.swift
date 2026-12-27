@@ -33,6 +33,232 @@ final class BearyPlusGateLogicTests: XCTestCase {
             plus: nil, plusFree: false, plusUntil: nil, nowMs: nowMs))
     }
 
+    func testOnlineMCPDoesNotUseOfflineGraceOrExpiredServerFlags() {
+        let now = nowMs
+        XCTAssertFalse(BearyPlusGateLogic.allowsRemoteMCP(plus: nil, plusFree: nil,
+            plusUntil: nil, nowMs: now, storeConfirmed: false))
+        XCTAssertFalse(BearyPlusGateLogic.allowsRemoteMCP(plus: true, plusFree: true,
+            plusUntil: now, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: false, plusFree: false,
+            plusUntil: now + 1, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: true, plusFree: nil,
+            plusUntil: nil, nowMs: now, storeConfirmed: false))
+        XCTAssertTrue(BearyPlusGateLogic.allowsRemoteMCP(plus: nil, plusFree: nil,
+            plusUntil: now - 1, nowMs: now, storeConfirmed: true))
+    }
+
+    @MainActor
+    func testOnlineMCPRequiresOriginalSuccessfulSDKBindingAcrossABA() async throws {
+        let lane = BearyRevenueCatLane()
+        let a = BearyRevenueOwner(accountId: 11, session: 1, epoch: 4)
+        let b = BearyRevenueOwner(accountId: 22, session: 2, epoch: 5)
+        let a2 = BearyRevenueOwner(accountId: 11, session: 3, epoch: 6)
+        let sdkA = BearyRevenueIdentity(appUserID: "11", anonymous: false)
+        let sdkB = BearyRevenueIdentity(appUserID: "22", anonymous: false)
+        let first = try XCTUnwrap(lane.request(a, sdk: sdkA))
+        XCTAssertTrue(lane.finish(first, current: a, success: sdkA))
+        let stamp = UUID()
+        let origin = BearyPlusGateLogic.MCPOrigin(owner: a,
+            store: .init(ticket: first, expirationDate: nil, stamp: stamp))
+        func allowed(_ current: BearyRevenueOwner, _ live: BearyRevenueCatLane.Ticket?) -> Bool {
+            origin.allows(current: current, live: live.map { .init(ticket: $0, expirationDate: nil, stamp: stamp) },
+                          plus: nil, plusFree: nil, plusUntil: nil, nowMs: nowMs)
+        }
+        XCTAssertTrue(allowed(a, lane.accepts(first, current: a, sdk: sdkA) ? first : nil))
+        XCTAssertFalse(allowed(a, nil))
+        let next = try XCTUnwrap(lane.request(b, sdk: sdkA))
+        XCTAssertFalse(lane.finish(next, current: b, success: nil))
+        XCTAssertFalse(lane.finish(next, current: b, success: sdkB))
+        XCTAssertFalse(allowed(b, first))
+        let fresh = try XCTUnwrap(lane.request(a2, sdk: sdkA))
+        XCTAssertTrue(lane.finish(fresh, current: a2, success: sdkA))
+        XCTAssertFalse(allowed(a2, first))
+        XCTAssertFalse(allowed(a2, fresh))
+        lane.invalidate()
+        let rebound = try XCTUnwrap(lane.request(a, sdk: sdkA))
+        XCTAssertTrue(lane.finish(rebound, current: a, success: sdkA))
+        XCTAssertFalse(allowed(a, rebound))
+    }
+
+    func testOnlineMCPServerGrantCannotCrossSessionOrAdoptLaterStoreTicket() {
+        let owner = BearyRevenueOwner(accountId: 11, session: 2, epoch: 3)
+        let grant = BearyPlusGateLogic.MCPOrigin(owner: owner, serverUntil: nil)
+        let later = BearyPlusGateLogic.MCPStoreGrant(ticket: .init(owner: owner, generation: 8),
+                                                      expirationDate: nil, stamp: UUID())
+        XCTAssertTrue(grant.allows(current: owner, live: nil, plus: nil, plusFree: true,
+                                   plusUntil: nil, nowMs: nowMs))
+        XCTAssertFalse(grant.allows(current: owner, live: later, plus: true, plusFree: true,
+                                    plusUntil: nowMs, nowMs: nowMs))
+        for changed in [BearyRevenueOwner(accountId: 11, session: 3, epoch: 3),
+                        BearyRevenueOwner(accountId: 11, session: 2, epoch: 4)] {
+            XCTAssertFalse(grant.allows(current: changed, live: nil, plus: true, plusFree: nil,
+                                        plusUntil: nil, nowMs: nowMs))
+        }
+    }
+
+    func testOnlineMCPOriginalDeadlineWinsOverRenewalAtBothWriterChecks() {
+        let owner = BearyRevenueOwner(accountId: 11, session: 2, epoch: 3)
+        let ticket = BearyRevenueCatLane.Ticket(owner: owner, generation: 8)
+        let deadline = Date(timeIntervalSince1970: Double(nowMs) / 1000)
+        let server = BearyPlusGateLogic.MCPOrigin(owner: owner, serverUntil: nowMs)
+        let store = BearyPlusGateLogic.MCPOrigin(owner: owner,
+            store: .init(ticket: ticket, expirationDate: deadline, stamp: UUID()))
+        for origin in [server, store] {
+            for offset in [-1, 0, 1] {
+                let time = nowMs + offset
+                XCTAssertEqual(origin.permits(at: Date(timeIntervalSince1970: Double(time) / 1000)), offset < 0)
+                XCTAssertEqual(origin.allows(current: owner, live: origin.store, plus: true,
+                    plusFree: true, plusUntil: nowMs + 1000, nowMs: time), offset < 0)
+            }
+            // The clock advances while reading the two tables. Use only
+            // injected storage in this unhosted test, never the app's defaults.
+            var tables: [String: Any] = [:]
+            var posts = 0
+            func tryWrite(first: Date, last: Date) {
+                guard origin.permits(at: first), origin.permits(at: last) else { return }
+                let published = BearyBookmarkSyncStore.publishVerifiedTables(
+                    desired: [("live", ["fixture": 1]), ("removed", [:]),
+                              ("live.bak", ["fixture": 1]), ("removed.bak", [:])],
+                    read: { tables[$0] }, write: { tables[$0] = $1 })
+                if published && origin.permits(at: last) { posts += 1 }
+            }
+            let before = deadline.addingTimeInterval(-0.001)
+            tryWrite(first: deadline, last: deadline)
+            tryWrite(first: before, last: deadline)
+            XCTAssertTrue(tables.isEmpty)
+            XCTAssertEqual(posts, 0)
+            tryWrite(first: before, last: before)
+            XCTAssertEqual(tables["live"] as? [String: Int], ["fixture": 1])
+            XCTAssertEqual(tables.count, 4)
+            XCTAssertEqual(posts, 1)
+        }
+        let renewed = BearyPlusGateLogic.MCPOrigin(owner: owner, serverUntil: nowMs + 1000)
+        XCTAssertTrue(renewed.permits(at: deadline))
+        for unlimited in [BearyPlusGateLogic.MCPOrigin(owner: owner, serverUntil: nil),
+                          BearyPlusGateLogic.MCPOrigin(owner: owner, serverUntil: BearyPlusGateLogic.permanentPlusUntilMs),
+                          BearyPlusGateLogic.MCPOrigin(owner: owner,
+                              store: .init(ticket: ticket, expirationDate: nil, stamp: UUID()))] {
+            XCTAssertTrue(unlimited.permits(at: .distantFuture))
+        }
+    }
+
+    func testOnlineMCPSameTicketShorteningExtensionAndABA() {
+        typealias Grant = BearyPlusGateLogic.MCPStoreGrant
+        typealias Origin = BearyPlusGateLogic.MCPOrigin
+        let owner = BearyRevenueOwner(accountId: 11, session: 2, epoch: 3)
+        let ticket = BearyRevenueCatLane.Ticket(owner: owner, generation: 8)
+        func time(_ seconds: Int) -> Date { Date(timeIntervalSince1970: Double(seconds)) }
+        func grant(_ end: Int?, stamp: UUID = UUID()) -> Grant {
+            Grant(ticket: ticket, expirationDate: end.map(time), stamp: stamp)
+        }
+        let original = grant(100)
+        let old = Origin(owner: owner, store: original)
+        let shorter = grant(10)
+        let unchanged = grant(100, stamp: original.stamp)
+        XCTAssertTrue(old.matchesStore(unchanged, at: time(9)))
+        // Prove independent rejection of a mismatched deadline or stamp.
+        let replaced: [Grant?] = [shorter, grant(10, stamp: original.stamp), grant(100), grant(200), grant(nil), nil]
+        for live in replaced {
+            for t in [1, 9, 10, 100] {
+                XCTAssertFalse(old.matchesStore(live, at: time(t)))
+                XCTAssertFalse(old.allows(current: owner, live: live, plus: true, plusFree: true,
+                                          plusUntil: nil, nowMs: t * 1000))
+            }
+        }
+        let fresh = Origin(owner: owner, store: shorter)
+        XCTAssertTrue(fresh.matchesStore(shorter, at: time(9)))
+        XCTAssertFalse(fresh.matchesStore(shorter, at: time(10)))
+        XCTAssertFalse(fresh.matchesStore(shorter, at: time(11)))
+        let lifetime = grant(nil)
+        let permanent = Origin(owner: owner, store: lifetime)
+        XCTAssertTrue(permanent.matchesStore(lifetime, at: .distantFuture))
+        XCTAssertFalse(permanent.matchesStore(shorter, at: time(1)))
+        XCTAssertFalse(permanent.matchesStore(nil, at: time(1)))
+        let extended = grant(200)
+        XCTAssertTrue(Origin(owner: owner, store: extended).matchesStore(extended, at: time(100)))
+    }
+
+    func testOnlineMCPRecheckBeforeTablePublication() {
+        let owner = BearyRevenueOwner(accountId: 11, session: 2, epoch: 3)
+        let ticket = BearyRevenueCatLane.Ticket(owner: owner, generation: 8)
+        let grant = BearyPlusGateLogic.MCPStoreGrant(ticket: ticket,
+            expirationDate: Date(timeIntervalSince1970: 100), stamp: UUID())
+        let origin = BearyPlusGateLogic.MCPOrigin(owner: owner, store: grant)
+        let shorter = BearyPlusGateLogic.MCPStoreGrant(ticket: ticket,
+            expirationDate: Date(timeIntervalSince1970: 10), stamp: UUID())
+        var tables: [String: Any] = [:]
+        func commit(_ live: BearyPlusGateLogic.MCPStoreGrant?, at now: Date) -> Bool {
+            guard origin.matchesStore(grant, at: Date(timeIntervalSince1970: 9)),
+                  origin.matchesStore(live, at: now) else { return false }
+            return BearyBookmarkSyncStore.publishVerifiedTables(
+                desired: [("live", ["fixture": 1]), ("removed", [:]),
+                          ("live.bak", ["fixture": 1]), ("removed.bak", [:])],
+                read: { tables[$0] }, write: { tables[$0] = $1 })
+        }
+        XCTAssertFalse(commit(shorter, at: Date(timeIntervalSince1970: 9)))
+        XCTAssertFalse(commit(shorter, at: Date(timeIntervalSince1970: 10)))
+        XCTAssertFalse(commit(nil, at: Date(timeIntervalSince1970: 9)))
+        XCTAssertTrue(tables.isEmpty)
+        XCTAssertTrue(commit(grant, at: Date(timeIntervalSince1970: 10)))
+        XCTAssertEqual(tables.count, 4)
+    }
+
+    func testOnlineMCPReadRetryAndLateCallbackRequireTheOriginalSession() {
+        let api = BearyAPI(session: URLSession(configuration: .ephemeral))
+        let a = BearyRevenueOwner(accountId: 11, session: 1, epoch: 4)
+        let grant = BearyPlusGateLogic.MCPOrigin(owner: a, serverUntil: nil)
+        for switched in [true, false] {
+            var current = a
+            var attempts = 0
+            var completions = 0
+            let proof = BearyAPI.MCPRequestAuthorization(epoch: 4) {
+                grant.allows(current: current, live: nil, plus: true, plusFree: nil,
+                             plusUntil: nil, nowMs: self.nowMs) ? "fixture-A" : nil
+            }
+            api.mcpRead(authorization: proof, send: { token, reply in
+                attempts += 1
+                XCTAssertEqual(token, "fixture-A")
+                if attempts == 1 {
+                    if switched {
+                        current = BearyRevenueOwner(accountId: 22, session: 2, epoch: 5)
+                        XCTAssertNil(proof.token())
+                        current = BearyRevenueOwner(accountId: 11, session: 3, epoch: 6)
+                    }
+                    reply(.failure(.network(URLError(.timedOut))))
+                } else {
+                    reply(.success(7))
+                }
+            }) { (result: Result<Int, APIError>) in
+                completions += 1
+                switch (switched, result) {
+                case (true, .failure(.cancelled)), (false, .success(7)): break
+                default: XCTFail("Unexpected MCP read result")
+                }
+            }
+            XCTAssertEqual(attempts, switched ? 1 : 2)
+            XCTAssertEqual(completions, 1)
+        }
+    }
+
+    func testOnlineMCPActualEndpointsRejectMissingProofBeforeSending() {
+        let saved = BearyDevPreviewState.networkSimulation
+        BearyDevPreviewState.networkSimulation = .offline
+        defer { BearyDevPreviewState.networkSimulation = saved }
+        let api = BearyAPI(session: URLSession(configuration: .ephemeral))
+        let denied = BearyAPI.MCPRequestAuthorization(epoch: 4) { nil }
+        var completions = 0
+        func cancelled<T>(_ result: Result<T, APIError>) {
+            completions += 1
+            guard case .failure(.cancelled) = result else { return XCTFail("Missing proof was accepted") }
+        }
+        api.mcpCommandsClaim(authorization: denied, completion: cancelled)
+        api.mcpCommandResult(id: "fixture", status: "done", result: [:], authorization: denied, completion: cancelled)
+        api.mcpInboxList(limit: 1, authorization: denied, completion: cancelled)
+        api.mcpInboxAck(ids: ["fixture"], authorization: denied, completion: cancelled)
+        api.mcpLegacyPage(before: nil, beforeId: nil, authorization: denied, completion: cancelled)
+        XCTAssertEqual(completions, 5)
+    }
+
     // MARK: 离线宽限
 
     func testGraceWithinSevenDays() {

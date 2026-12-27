@@ -2,7 +2,7 @@ import BackgroundTasks
 import Foundation
 import UIKit
 
-// O-2 拆分：发布后补拉待办（自 BearyEntrySync.swift 纯搬移，零行为变化）
+// 发布后单条补拉与本机主档核验。
 
 extension BearyEntrySync {
 
@@ -29,40 +29,81 @@ extension BearyEntrySync {
         return purgeGenerationByAccount[accountId, default: 0]
     }
 
-    /// 补拉失败记待办：入队 + 推主线程快照（时间线标“同步中”）。
-    /// 待办文件读写走同步串行队列（与落盘写同一队列，不另起锁）。
-    func enqueuePendingRefetch(entryId: String, accountId: Int) {
+    /// Captured by the initiating publish/kick before queue hops. The caller and
+    /// the physical device bucket have independent purge counters.
+    struct RefetchOwner {
+        let accountId: Int
+        let session = SessionManager.shared.currentSessionGeneration
+        let auth = SessionManager.shared.currentAuthEpoch
+        let owner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let mutation = BearyLocalClearDurableState.captureLocalMutation()
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        let bucket = BearyEntrySync.shared.purgeGeneration(forAccountId: BearyEntrySyncStore.localBucketAccountId)
+        let purge: Int
+        let admitted: Bool
+        let lan = BearySyncRouter.lanEpoch
+        let cloud = BearySyncRouter.iCloudEpoch
+
+        init(accountId: Int) {
+            self.accountId = accountId
+            purge = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
+            admitted = BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth)
+                && !BearyLocalClearDurableState.hasUnresolved
+        }
+
+        func current() -> Bool {
+            let manager = SessionManager.shared
+            return admitted && BearySyncRouter.matchesRefetchOwner(accountId: accountId, epoch: auth)
+                && manager.currentSessionGeneration == session
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
+                && BearyLocalClearDurableState.acceptsLocalMutation(mutation)
+                && !BearyLocalClearDurableState.hasUnresolved
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: accountId) == purge
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: BearyEntrySyncStore.localBucketAccountId) == bucket
+                && BearySyncRouter.lanEpoch == lan && BearySyncRouter.iCloudEpoch == cloud
+        }
+
+        func commit(_ source: BearyEntrySyncStore.RowSnapshot, road: RefetchRoad? = nil,
+                    install: () -> Bool) -> Bool {
+            BearyLocalClearDurableState.withLocalMutation(mutation) {
+                BearyPeoplePublicationFence.shared.installRefetch(source: source, authorized: {
+                    current() && (road?.current() ?? true)
+                }) {
+                    BearySyncRouter.withRefetchEpochs(lan: lan, cloud: cloud) {
+                        guard let road else { return install() }
+                        if let lifetime = road.transport?.lifecycle {
+                            return lifetime.tryPerformIfActive { road.withSameConnection(install) } ?? false
+                        }
+                        return road.withSameConnection(install)
+                    }
+                }
+            } ?? false
+        }
+    }
+
+    func enqueuePendingRefetch(entryId: String, owner: RefetchOwner) {
+        let now = Date.nowMs
+        guard let day = BearyBeijingDay.dayKey(ofMs: now, tzName: TimeZone.current.identifier) else { return }
         queue.async { [weak self] in
-            guard let self = self else { return }
-            // 待发布回取的当日桶 key：按查看设备时区（与时间线 device-today 一致）。
-            let dayKey = BearyBeijingDay.dayKey(ofMs: Date.nowMs, tzName: TimeZone.current.identifier) ?? ""
-            if BearyEntrySyncStore.addPendingPublishRefetch(accountId: accountId, entryId: entryId, dayKey: dayKey) {
-                BearyLog.debug(tag: "BearyEntrySync", "pending refetch enqueued account=%d entry=%@", accountId, entryId)
-            } else {
-                BearyLog.debug(tag: "BearyEntrySync", "pending refetch enqueue failed account=%d entry=%@", accountId, entryId)
+            guard let self, owner.current(), let source = BearyEntrySyncStore.RowSnapshot.capture(),
+                  let file = BearyEntrySyncStore.pendingFile(accountId: owner.accountId, creating: true),
+                  file.enqueue(id: entryId, day: day, now: now, commit: { owner.commit(source, install: $0) }) != nil
+            else {
+                BearyLog.debug(tag: "BearyEntrySync", "pending refetch enqueue not verified")
+                return
             }
-            self.publishPendingRefetch(accountId: accountId)
+            self.publishPendingRefetch(owner: owner)
         }
     }
 
-    /// 补拉落盘成功摘待办：摘队 + 推主线程快照（时间线清“同步中”并重拉该日）。
-    func dequeuePendingRefetch(entryId: String, accountId: Int) {
-        queue.async { [weak self] in
-            guard let self = self else { return }
-            _ = BearyEntrySyncStore.removePendingPublishRefetch(accountId: accountId, entryId: entryId)
-            self.publishPendingRefetch(accountId: accountId)
-        }
-    }
-
-    /// 待办文件变了之后同步主线程快照（只在同步串行队列上调）：读盘取当日
-    /// 集合，变了才更新并广播——只广播变了的日：新出现的日（resolved=false）
-    /// 与刚清干净的日（resolved=true）；attempts 自增不广播，不扰动时间线。
-    func publishPendingRefetch(accountId: Int) {
-        let items = BearyEntrySyncStore.loadPendingPublishRefetch(accountId: accountId)
+    func publishPendingRefetch(owner: RefetchOwner) {
+        let accountId = owner.accountId
+        guard owner.current(), let items = BearyEntrySyncStore.pendingFile(accountId: accountId)?.items else { return }
         let dayKeys = Set(items.map { $0.dayKey })
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            guard SessionManager.shared.currentUser?.id == accountId else { return }
+            guard owner.current() else { return }
             let oldKeys = self.pendingRefetchAccountId == accountId ? self.pendingRefetchDayKeys : []
             self.pendingRefetchAccountId = accountId
             self.pendingRefetchDayKeys = dayKeys
@@ -73,88 +114,109 @@ extension BearyEntrySync {
         }
     }
 
-    /// 发布后补拉待办重拉（kick / 回前台触发点调；只在同步串行队列上调）：
-    /// 按入队快照逐条单篇拉取，跑完一轮即停；在途不重复触发。
-    func drainPendingRefetch(accountId: Int) {
-        guard !refetchDrainingAccountIds.contains(accountId) else { return }
-        let items = BearyEntrySyncStore.loadPendingPublishRefetch(accountId: accountId)
-        guard !items.isEmpty else { return }
-        refetchDrainingAccountIds.insert(accountId)
-        // 退出清理代次：快照取自 kick 时，写盘前按它复核——退出后才执行的
-        // 写盘一律丢弃，不重建已清缓存（与 runDiaryDiskWrite 同款）。
-        drainPendingRefetchItems(items, index: 0, accountId: accountId, purgeGeneration: purgeGeneration(forAccountId: accountId))
+    // This receipt only resolves a local post-publish GET. A legacy pending row
+    // contains no upload revision. Never overwrite a primary from this callback.
+    func drainPendingRefetch(owner: RefetchOwner, force: Bool) {
+        let accountId = owner.accountId
+        guard refetchAttempts[accountId] == nil, owner.current(),
+              let file = BearyEntrySyncStore.pendingFile(accountId: accountId) else { return }
+        let batch = file.items.filter { force || $0.attempts < BearyEntrySyncStore.publishRefetchMaxAttempts }
+        guard !batch.isEmpty, let source = BearyEntrySyncStore.RowSnapshot.capture(),
+              let directory = BearyEntrySyncStore.accountDir(accountId: accountId),
+              let rows = BearyEntrySyncStore.refetchOriginals(in: directory, ids: Set(batch.map(\.entryId))),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                  expectedSequence: source.trash, expectedPublication: source.publication),
+              source.current() else { return }
+        let grouped = Dictionary(grouping: rows, by: { $0.id ?? "" })
+        let work = batch.compactMap { item -> RefetchWork? in
+            guard !blocked.contains(item.entryId), !trash.contains(item.entryId),
+                  let originals = grouped[item.entryId], originals.count == 1,
+                  let original = originals.first, !original.isPlaceholder, original.updatedAt != nil,
+                  original.createdAt != nil else { return nil }
+            return RefetchWork(item: item, original: original)
+        }
+        fetchNext(work[...], file: file, owner: owner, source: source, sequence: diaryWriteSequence)
     }
 
-    func drainPendingRefetchItems(_ items: [BearyEntrySyncStore.PendingPublishRefetch], index: Int, accountId: Int, purgeGeneration: Int) {
-        // 只在同步串行队列上调；跑完快照即清在途标志。
-        guard index < items.count else {
-            refetchDrainingAccountIds.remove(accountId)
+    private struct RefetchWork {
+        let item: BearyEntrySyncStore.PendingPublishRefetch
+        let original: Entry
+    }
+
+    private func fetchNext(_ work: ArraySlice<RefetchWork>, file: BearyEntrySyncStore.PendingFile,
+                           owner: RefetchOwner, source: BearyEntrySyncStore.RowSnapshot, sequence: Int) {
+        guard owner.current(), source.current(), sequence == diaryWriteSequence else { return }
+        for index in work.indices {
+            let first = work[index]
+            let road: RefetchRoad = refetchRoad(id: first.item.entryId, accountId: owner.accountId)
+            guard RefetchRoad.permitsPending(first.original, kind: road.transport?.transportKind ?? .local),
+                  road.current() else { continue }
+            guard owner.current() else { return }
+            startRefetch(first, rest: work[work.index(after: index)...], road: road, file: file,
+                         owner: owner, source: source, sequence: sequence)
             return
         }
-        let item = items[index]
-        fetchEntryOnRoad(id: item.entryId, accountId: accountId) { [weak self] result in
-            guard let self = self else { return }
-            // 账号守卫在主线程做（与 upsertPublished 同口径）；切号即停整轮。
-            DispatchQueue.main.async {
-                guard SessionManager.shared.currentUser?.id == accountId else {
-                    self.queue.async { self.refetchDrainingAccountIds.remove(accountId) }
-                    return
-                }
-                self.queue.async {
-                    self.finishPendingRefetchItem(item, accountId: accountId, result: result, purgeGeneration: purgeGeneration)
-                    self.drainPendingRefetchItems(items, index: index + 1, accountId: accountId, purgeGeneration: purgeGeneration)
-                }
+    }
+
+    private func startRefetch(_ first: RefetchWork, rest: ArraySlice<RefetchWork>, road: RefetchRoad,
+                              file: BearyEntrySyncStore.PendingFile, owner: RefetchOwner,
+                              source: BearyEntrySyncStore.RowSnapshot, sequence: Int) {
+        let accountId = owner.accountId
+        guard let attempt = refetchAttempts.begin(accountId: accountId, file: file, item: first.item,
+            original: first.original, kind: road.transport?.transportKind ?? .local,
+            current: { [weak self] in
+                guard let self else { return false }
+                return owner.current() && source.current() && self.diaryWriteSequence == sequence && road.current()
+            }, primary: {
+                BearyEntrySyncStore.readCommittedEntry(accountId: accountId, candidate: first.original)
+            }, commit: { owner.commit(source, road: road, install: $0) },
+            advance: { [weak self] next in
+                guard let self else { return }
+                if next.items.count < file.items.count { self.publishPendingRefetch(owner: owner) }
+                self.fetchNext(rest, file: next, owner: owner, source: source, sequence: sequence)
+            }) else { return }
+        queue.asyncAfter(deadline: .now() + Self.legTimeoutSeconds) { [weak self] in
+            self?.refetchAttempts.timeout(accountId: accountId, attempt: attempt)
+        }
+        fetchEntryOnRoad(id: first.item.entryId, accountId: accountId, road: road) { [weak self] result in
+            self?.queue.async { [weak self] in
+                self?.refetchAttempts.finish(accountId: accountId, attempt: attempt, result: result)
             }
         }
     }
 
-    /// 单条重拉收尾（只在同步串行队列上调）：落盘成功或 404（服务端已删）
-    /// 即摘待办；其他失败记一次 attempts，触顶即摘（不再无限重发）。
-    /// 写盘前验退出清理代次并记写盘代际（与 runDiaryDiskWrite 同款，否
-    /// 则全量同步提交守卫看不到这次写盘）。
-    func finishPendingRefetchItem(_ item: BearyEntrySyncStore.PendingPublishRefetch, accountId: Int, result: Result<Entry, APIError>, purgeGeneration: Int) {
-        var items = BearyEntrySyncStore.loadPendingPublishRefetch(accountId: accountId)
-        // 该条可能已被 upsertPublished 成功分支摘掉——不在队里即跳过。
-        guard let idx = items.firstIndex(where: { $0.entryId == item.entryId }) else { return }
-        switch result {
-        case .success(let entry):
-            guard purgeGeneration == self.purgeGeneration(forAccountId: accountId) else { return }
-            diaryWriteSequence += 1
-            if BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) {
-                items.remove(at: idx)
-                _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: accountId, items: items)
-                publishPendingRefetch(accountId: accountId)
-            } else {
-                BearyLog.debug(tag: "BearyEntrySync", "pending refetch upsert failed account=%d entry=%@", accountId, item.entryId)
-                bumpPendingRefetchAttempt(items: &items, index: idx, accountId: accountId)
-            }
-        case .failure(let error):
-            if case .notFound = error {
-                // LAN piece 2：lan id 在云端 404 不代表已删——云端根本没有
-                // 这个 id（只在 peer 上）；记一次 attempts 留待重拉，满了
-                // 再摘（下次全量同步仍会从 peer 拉回）。
-                if BearyLANIdMap.isLanId(item.entryId) {
-                    bumpPendingRefetchAttempt(items: &items, index: idx, accountId: accountId)
-                } else {
-                    items.remove(at: idx)
-                    _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: accountId, items: items)
-                    publishPendingRefetch(accountId: accountId)
-                }
-            } else {
-                bumpPendingRefetchAttempt(items: &items, index: idx, accountId: accountId)
-            }
-        }
-    }
+    // Confined to the sync queue. Only the winning callback owns the captured
+    // batch. Late callbacks and timers retain just their token, never the file.
+    final class RefetchAttempts {
+        private var active: [Int: (id: UUID, complete: (Result<Entry, APIError>) -> Void)] = [:]
 
-    /// 单条重拉失败记一次 attempts（只在同步串行队列上调）：触顶即摘待办，
-    /// 不再无限重发（下次全量同步仍会拉回）；未触顶只存盘、不广播。
-    func bumpPendingRefetchAttempt(items: inout [BearyEntrySyncStore.PendingPublishRefetch], index: Int, accountId: Int) {
-        items[index].attempts += 1
-        if items[index].attempts >= BearyEntrySyncStore.publishRefetchMaxAttempts {
-            BearyLog.debug(tag: "BearyEntrySync", "pending refetch attempts exhausted account=%d entry=%@", accountId, items[index].entryId)
-            items.remove(at: index)
+        subscript(_ accountId: Int) -> UUID? { active[accountId]?.id }
+        func removeAll() { active.removeAll() }
+
+        func begin(accountId: Int, file: BearyEntrySyncStore.PendingFile,
+                   item: BearyEntrySyncStore.PendingPublishRefetch, original: Entry,
+                   kind: BearySyncTransportKind, current: @escaping () -> Bool,
+                   primary: @escaping () -> Entry?, commit: @escaping (() -> Bool) -> Bool,
+                   advance: @escaping (BearyEntrySyncStore.PendingFile) -> Void) -> UUID? {
+            guard active[accountId] == nil else { return nil }
+            let attempt = UUID()
+            active[accountId] = (attempt, { result in
+                guard current(), let next = file.settle(item, original: original, primary: primary(),
+                    result: result, kind: kind, commit: commit) else { return }
+                advance(next)
+            })
+            return attempt
         }
-        _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: accountId, items: items)
-        publishPendingRefetch(accountId: accountId)
+
+        func timeout(accountId: Int, attempt: UUID) {
+            finish(accountId: accountId, attempt: attempt, result: .failure(.network(URLError(.timedOut))))
+        }
+
+        func finish(accountId: Int, attempt: UUID, result: Result<Entry, APIError>) {
+            guard let slot = active[accountId], slot.id == attempt else { return }
+            active.removeValue(forKey: accountId)
+            slot.complete(result)
+        }
     }
 }

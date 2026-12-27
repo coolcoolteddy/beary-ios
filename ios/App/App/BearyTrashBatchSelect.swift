@@ -9,7 +9,7 @@ extension BearyTrashViewController {
             actions: [
                 BearyBatchAction(key: "restore",
                                  title: NSLocalizedString("batch.restore", comment: ""),
-                                 iconName: "icon_restore"),
+                                 iconName: "icon_restore_24"),
                 BearyBatchAction(key: "purge",
                                  title: NSLocalizedString("batch.purge", comment: ""),
                                  iconName: "icon_trash", isDestructive: true),

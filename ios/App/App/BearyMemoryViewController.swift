@@ -40,6 +40,9 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
     func reloadMemory() {
         guard !isReloading else { return }
         isReloading = true
+        // 回顾装配量测：读盘+聚合+渲染整腿，终点在主线程回包；
+        // 换号重算时先收本区间再起新一轮，不叠悬空。
+        let interval = BearyPerf.begin(BearyPerf.Name.reviewReload)
         let accountId = Self.currentAccountId()
         // opt-A9：账号变了（登出／换号／游客登录）先复位筛选与展开态，
         // 不让旧账号的手动筛选套到新账号首屏（可能直接空交集）；旧列表
@@ -65,10 +68,14 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                 && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
             let aggregated = Self.aggregate(entries: loaded ?? [])
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self = self else {
+                    BearyPerf.end(interval)
+                    return
+                }
                 self.isReloading = false
                 // 聚合途中账号变了（登出／登入）：这份按旧号算的作废，按新号重算。
                 guard Self.currentAccountId() == accountId else {
+                    BearyPerf.end(interval)
                     self.reloadMemory()
                     return
                 }
@@ -82,6 +89,7 @@ final class BearyMemoryViewController: UIViewController, UITableViewDataSource, 
                     self.applyProvisionalDefault()
                 }
                 self.render()
+                BearyPerf.end(interval)
                 if failed == false {
                     self.todayWeatherIfNeeded()
                 }
