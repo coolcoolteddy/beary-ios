@@ -31,7 +31,7 @@ extension BearySettingsViewController {
         let languageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         languageDetail.text = languageRowDetailText()
         languageDetailLabel = languageDetail
-        let languageContent = makeRow(title: NSLocalizedString("settings.language.title", comment: ""), detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
+        let languageContent = makeRow(title: NSLocalizedString("settings.language.title", comment: ""), detailLabel: languageDetail, iconName: "icon_language_precise", showChevron: true)
         let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.language.title", comment: ""), accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
         languageRowButton = languageButton
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
@@ -101,7 +101,7 @@ extension BearySettingsViewController {
         let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         qualityDetail.text = uploadQualityDetailText()
         uploadQualityDetailLabel = qualityDetail
-        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
+        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image_quality", showChevron: true)
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
         rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
         rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row)

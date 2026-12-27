@@ -891,7 +891,7 @@ final class BearyDiaryImportRecognizingViewController: UIViewController {
             ("icon_tag", "settings.import.manual_role_tags"),
             ("icon_location", "settings.import.manual_role_location"),
             ("icon_image", "settings.import.recognizing_item_photos"),
-            ("icon_video", "settings.import.recognizing_item_media"),
+            ("icon_import_audio_video", "settings.import.recognizing_item_media"),
         ]
         let grouped = BearySettingsUI.makeGroupCard(
             title: nil,
@@ -954,7 +954,8 @@ final class BearyDiaryImportRecognizingViewController: UIViewController {
         label.textColor = BearyColors.ink
         label.text = NSLocalizedString(titleKey, comment: "")
         label.numberOfLines = 0
-        let pending = UIImageView(image: BearyIconImages.image(named: "icon_check_circle", pointSize: 24))
+        // This controller represents recognition/analysis, never per-item success.
+        let pending = UIImageView(image: BearyIconImages.image(named: "icon_clock", pointSize: 24))
         pending.translatesAutoresizingMaskIntoConstraints = false
         pending.tintColor = BearyColors.gray
         pending.contentMode = .scaleAspectFit

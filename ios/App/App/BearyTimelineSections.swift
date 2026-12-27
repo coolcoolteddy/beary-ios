@@ -338,7 +338,7 @@ extension BearyTimelineViewController {
                 makeEmptyFooter = { [weak self] in
                     self?.emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
                         self?.onRequireLogin?()
-                    }, iconName: "icon_calendar", kind: .login) ?? UIView()
+                    }, iconName: "icon_user", kind: .login) ?? UIView()
                 }
                 newEmptyKind = "login"
                 newEmptySignature = "login"

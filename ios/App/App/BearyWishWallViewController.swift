@@ -407,7 +407,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 kind: .error,
                 title: NSLocalizedString("wishwall.load_failed", comment: ""),
                 subtitle: nil,
-                iconName: "icon_star",
+                iconName: "icon_sparkles",
                 actionTitle: NSLocalizedString("common.retry", comment: ""),
                 actionIconName: "icon_refresh",
                 onAction: { [weak self] in self?.retryTapped() }
@@ -418,7 +418,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
                 kind: .empty,
                 title: NSLocalizedString("wishwall.empty", comment: ""),
                 subtitle: nil,
-                iconName: "icon_star",
+                iconName: "icon_sparkles",
                 actionTitle: nil
             )
             emptyStateView.isHidden = false

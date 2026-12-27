@@ -45,7 +45,7 @@ extension BearyProfilePhotosViewController {
                 kind: .error,
                 title: NSLocalizedString("photowall.load_failed", comment: ""),
                 subtitle: nil,
-                iconName: "icon_image",
+                iconName: "icon_photos",
                 actionTitle: NSLocalizedString("common.retry", comment: ""),
                 actionIconName: "icon_refresh",
                 onAction: { [weak self] in self?.emptyRetryButtonTapped() }
@@ -60,7 +60,7 @@ extension BearyProfilePhotosViewController {
                 kind: .empty,
                 title: NSLocalizedString("profile.photos.empty_title", comment: ""),
                 subtitle: nil,
-                iconName: "icon_image",
+                iconName: "icon_photos",
                 actionTitle: nil
             )
             show(emptyStateView, true)
