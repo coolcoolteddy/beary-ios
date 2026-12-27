@@ -236,6 +236,11 @@ final class BearyTagEntriesViewController: UIViewController {
         }
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        BearyShareImageOptionsViewController.hostDidDisappear(self)
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         responsePicker.presenterWillDisappear()

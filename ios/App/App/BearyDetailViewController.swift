@@ -847,6 +847,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        BearyShareImageOptionsViewController.hostDidDisappear(self)
         // 内联 GIF：离页即停（其上弹灯箱／picker 回页时 viewDidAppear 再起播）。
         bodyGIFOverlay.setVisible(false)
         titleGIFOverlay.setVisible(false)
