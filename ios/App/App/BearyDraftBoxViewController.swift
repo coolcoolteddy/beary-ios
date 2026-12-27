@@ -36,6 +36,17 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
 
     // MARK: - 状态
 
+    // Also covers interactive dismissal with no onNew/onOpen callback.
+    var onBoxDismissed: (() -> Void)?
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        let resume = onBoxDismissed
+        onBoxDismissed = nil
+        DispatchQueue.main.async { resume?() }
+    }
+
     let onNewHandler: () -> Void
     let onOpenHandler: (BearyDraft) -> Void
     var drafts: [BearyDraft] = []

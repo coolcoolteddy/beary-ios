@@ -112,6 +112,291 @@ struct BearyDraftDocumentIdentity {
     }
 }
 
+/// 逐字节点：插入指向左邻，删除用墓碑。种子节点 id 按下标确定，
+/// 两边正文一致时种子完全重合、合并去重。
+struct BearyRealtimeNode: Codable, Equatable {
+    var id: String
+    var left: String?
+    var char: String
+    var deleted: Bool
+}
+
+/// 会话内文档：节点集合并集即合并，同位置并发插入按 id 排序，
+/// 两边结果一致、不丢字。
+struct BearyRealtimeDocument {
+    private(set) var nodes: [String: BearyRealtimeNode] = [:]
+    private var seq = 0
+    let deviceTag: String
+
+    init(text: String, deviceTag: String) {
+        self.deviceTag = deviceTag
+        var left: String? = nil
+        for (index, char) in text.enumerated() {
+            let id = "seed:\(index)"
+            nodes[id] = BearyRealtimeNode(id: id, left: left, char: String(char), deleted: false)
+            left = id
+        }
+    }
+
+    /// 可见节点顺序：从根出发深度优先，子节点按 id 降序
+    /// （新插入的排在左邻之后、旧兄弟之前，RGA 常规序）。
+    var visibleNodes: [BearyRealtimeNode] {
+        var children: [String: [BearyRealtimeNode]] = [:]
+        for node in nodes.values {
+            children[node.left ?? "", default: []].append(node)
+        }
+        for key in children.keys {
+            children[key]?.sort { $0.id > $1.id }
+        }
+        var result: [BearyRealtimeNode] = []
+        // A long seed or a large frame must not exhaust the worker stack.
+        var stack = Array((children[""] ?? []).reversed())
+        while let node = stack.popLast() {
+            guard !node.id.isEmpty else { continue }
+            if !node.deleted { result.append(node) }
+            if let siblings = children[node.id] { stack.append(contentsOf: siblings.reversed()) }
+        }
+        return result
+    }
+
+    var text: String { visibleNodes.map(\.char).joined() }
+
+    /// 本地文本变化 → 逐字操作（公共前缀/后缀差分）。
+    /// 拼音组词由调用方守卫：markedTextRange 非空时不调用，
+    /// 提交后整词一次性进来。
+    mutating func applyLocalChange(newText: String) -> [BearyRealtimeNode] {
+        let old = visibleNodes
+        let oldChars = old.map(\.char)
+        let newChars = newText.map { String($0) }
+        var prefix = 0
+        while prefix < oldChars.count, prefix < newChars.count,
+              oldChars[prefix] == newChars[prefix] { prefix += 1 }
+        var suffix = 0
+        while suffix < oldChars.count - prefix, suffix < newChars.count - prefix,
+              oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] {
+            suffix += 1
+        }
+        var ops: [BearyRealtimeNode] = []
+        for index in prefix..<(oldChars.count - suffix) {
+            var node = old[index]
+            node.deleted = true
+            nodes[node.id] = node
+            ops.append(node)
+        }
+        var left: String? = prefix > 0 ? old[prefix - 1].id : nil
+        for index in prefix..<(newChars.count - suffix) {
+            seq += 1
+            let id = "\(deviceTag):\(seq)"
+            let node = BearyRealtimeNode(id: id, left: left, char: newChars[index], deleted: false)
+            nodes[id] = node
+            ops.append(node)
+            left = id
+        }
+        return ops
+    }
+
+    /// 远端操作合并：集合并集，墓碑优先。
+    mutating func merge(_ incoming: [BearyRealtimeNode]) {
+        for node in incoming {
+            if let existing = nodes[node.id] {
+                if node.deleted, !existing.deleted {
+                    nodes[node.id] = node
+                }
+            } else {
+                nodes[node.id] = node
+            }
+        }
+    }
+
+    /// 光标锚点：光标前一个可见节点 id（文首为 nil）。
+    func anchor(beforeUTF16Offset offset: Int) -> String? {
+        var count = 0
+        var anchor: String? = nil
+        for node in visibleNodes {
+            if count >= offset { break }
+            count += node.char.utf16.count
+            anchor = node.id
+        }
+        return anchor
+    }
+
+    /// 锚点 → UTF-16 偏移（对方光标定位，锚点被删也停在原位附近）。
+    func utf16Offset(afterAnchor anchor: String?) -> Int {
+        guard let anchor else { return 0 }
+        var count = 0
+        for node in visibleNodes {
+            count += node.char.utf16.count
+            if node.id == anchor { return count }
+        }
+        return count
+    }
+}
+
+/// Value snapshots keep the worker's last acknowledged graph separate
+/// from a projection awaiting the editor. Used only on the session queue.
+struct BearyRealtimeReplica {
+    struct Input {
+        let version: UUID
+        let text: String
+        let cursor: Int
+    }
+
+    enum Decision { case acceptedExact, notApplied, unknown }
+    enum Result: Equatable { case committed, retry, retired, freeze, obsolete }
+
+    private struct Stage {
+        let id: UUID
+        let delivery: BearyRealtimeDelivery
+        let graph: BearyRealtimeDocument
+    }
+
+    private(set) var document: BearyRealtimeDocument
+    private(set) var localVersion: UUID
+    private(set) var deferred: Input?
+    private(set) var isFrozen = false
+    private var stage: Stage?
+    var awaitingEditor: Bool { stage != nil }
+
+    init(text: String, tag: String, version: UUID) {
+        document = BearyRealtimeDocument(text: text, deviceTag: tag)
+        localVersion = version
+    }
+
+    // The local version belongs to this subscription, never a connection.
+    // No diff or transmission is allowed during the editor's decision.
+    mutating func record(_ input: Input, live: Bool) -> [BearyRealtimeNode]? {
+        guard !isFrozen else { return nil }
+        guard !awaitingEditor else {
+            deferred = input
+            return nil
+        }
+        let wasDeferred = deferred != nil
+        deferred = nil
+        // Transport changes must not discard node IDs, tombstones or the
+        // device counter. Only transmission depends on readiness.
+        var next = document
+        let ops = next.applyLocalChange(newText: input.text)
+        guard next.text.utf8.elementsEqual(input.text.utf8) else {
+            // Ordinary offline edits can retry with the next full snapshot.
+            // Never transmit an inexact live or deferred diff.
+            if live || wasDeferred { isFrozen = true }
+            return nil
+        }
+        document = next
+        localVersion = input.version
+        return live ? ops : []
+    }
+
+    mutating func project(_ pendingNodes: [BearyRealtimeNode], for delivery: BearyRealtimeDelivery)
+        -> (id: UUID, text: String)? {
+        guard !isFrozen, !awaitingEditor, !pendingNodes.isEmpty else { return nil }
+        var graph = document
+        graph.merge(pendingNodes)
+        let id = UUID()
+        stage = Stage(id: id, delivery: delivery, graph: graph)
+        return (id, graph.text)
+    }
+
+    mutating func acknowledge(_ id: UUID, decision: Decision, active: BearyRealtimeDelivery?) -> Result {
+        guard let current = stage, current.id == id else { return .obsolete }
+        stage = nil
+        guard let active, current.delivery.subscription == active.subscription else { return .obsolete }
+        switch decision {
+        case .unknown:
+            isFrozen = true
+            return .freeze
+        case .notApplied:
+            return current.delivery == active ? .retry : .retired
+        case .acceptedExact:
+            // The editor already displayed this graph. Retiring the transport
+            // revokes ownership of its queue prefix, not the visible node IDs.
+            document = current.graph
+            return current.delivery == active ? .committed : .retired
+        }
+    }
+}
+
+/// A callback belongs to one presentation of one in-memory document.
+/// Owner is the original account/session/clear authority, never reissued here.
+struct BearyRealtimeScope<Owner: Equatable>: Equatable {
+    enum Subject: Equatable {
+        case draft(String, clientReq: String?)
+        case entry(String)
+
+        var key: String {
+            switch self {
+            case .draft(let id, _), .entry(let id): return id
+            }
+        }
+    }
+
+    let subject: Subject
+    let document: Int
+    let presentation: UUID
+    let owner: Owner
+    let lanEpoch: Int
+
+    func accepts(_ current: Self?, subscription: UUID, active: UUID?) -> Bool {
+        self == current && subscription == active
+    }
+}
+
+/// A deferred IME/Writing Tools commit has no text of its own. It may
+/// consume only the operations of the same subscription and connection.
+struct BearyRealtimeDelivery: Equatable {
+    let subscription: UUID
+    let revision: UUID
+
+    func permitsReplacement(active: Self?, local: String, current: String, merged: String) -> Bool {
+        self == active && current.utf8.elementsEqual(local.utf8)
+            && !merged.utf8.elementsEqual(local.utf8)
+    }
+}
+
+/// Immediate revocation across the editor and the serial network queue.
+/// A new connection never inherits queued deliveries from its predecessor.
+final class BearyRealtimeLifetime {
+    let subscription = UUID()
+    private let lock = NSLock()
+    private var revision: UUID? = UUID()
+    private var inputVersion = UUID()
+
+    var localVersion: UUID {
+        lock.lock()
+        defer { lock.unlock() }
+        return inputVersion
+    }
+
+    func noteInput() -> UUID? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard revision != nil else { return nil }
+        inputVersion = UUID()
+        return inputVersion
+    }
+
+    var current: UUID? {
+        lock.lock()
+        defer { lock.unlock() }
+        return revision
+    }
+
+    func rotate() {
+        lock.lock()
+        defer { lock.unlock() }
+        if revision != nil { revision = UUID() }
+    }
+
+    @discardableResult
+    func stop() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard revision != nil else { return false }
+        revision = nil
+        return true
+    }
+}
+
 /// 这一天的歌：本地元信息（不是正文）。
 struct BearySong: Codable, Equatable {
     var id: String
