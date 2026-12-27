@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import UIKit
 import CoreImage
 import AVFoundation
@@ -3666,6 +3667,85 @@ final class BearyVideoPhysicalInventoryTests: XCTestCase {
     }
 }
 
+final class BearyAlbumPickerCapacityTests: XCTestCase {
+    private func capacity(_ count: Int, hasVideo: Bool = false) -> BearyAlbumPickerCapacity {
+        BearyAlbumPickerCapacity(imageCount: count, maxImages: 9, hasVideo: hasVideo)
+    }
+
+    func testFullAndLegacyOverfullRowsOnlyAllowOneVideoOrNoPicker() throws {
+        for count in [9, 10, 11, 30, Int.max] {
+            var budget = capacity(count)
+            let selection = try XCTUnwrap(budget.selection)
+            XCTAssertEqual(budget.imageSlots, 0)
+            XCTAssertEqual(selection.filter, .videos)
+            XCTAssertEqual(selection.limit, 1)
+            XCTAssertFalse(budget.takeImage(current: capacity(0)))
+            XCTAssertTrue(budget.takeVideo(current: capacity(count)))
+            XCTAssertFalse(budget.takeVideo(current: capacity(count)))
+            XCTAssertNil(capacity(count, hasVideo: true).selection)
+        }
+    }
+
+    func testPhotosAndLivePhotosShareSlotsAndCannotBorrowTheVideoSlot() throws {
+        for count in 0..<9 {
+            var budget = capacity(count)
+            let selection = try XCTUnwrap(budget.selection)
+            XCTAssertEqual(selection.filter, .mixed)
+            XCTAssertEqual(selection.limit, 9 - count + 1)
+            for currentCount in count..<9 {
+                XCTAssertTrue(budget.takeImage(current: capacity(currentCount)))
+            }
+            XCTAssertFalse(budget.takeImage(current: capacity(0)))
+            XCTAssertTrue(budget.takeVideo(current: capacity(9)))
+            XCTAssertFalse(budget.takeVideo(current: capacity(9)))
+
+            var photos = capacity(count, hasVideo: true)
+            let imagesOnly = try XCTUnwrap(photos.selection)
+            XCTAssertEqual(imagesOnly.filter, .photos)
+            XCTAssertEqual(imagesOnly.limit, 9 - count)
+            XCTAssertFalse(photos.takeVideo(current: capacity(0)))
+            XCTAssertTrue(photos.takeImage(current: capacity(count, hasVideo: true)))
+        }
+    }
+
+    func testReturningResultsRespectNewPlaceholdersAndConcurrentVideo() {
+        var budget = capacity(4)
+        XCTAssertTrue(budget.takeImage(current: capacity(8)))
+        XCTAssertFalse(budget.takeImage(current: capacity(9)))
+        XCTAssertFalse(budget.takeVideo(current: capacity(9, hasVideo: true)))
+        var videoFirst = capacity(8)
+        XCTAssertTrue(videoFirst.takeVideo(current: capacity(8)))
+        XCTAssertFalse(videoFirst.takeVideo(current: capacity(8)))
+        XCTAssertTrue(videoFirst.takeImage(current: capacity(8)))
+    }
+
+    func testCapacityFollowsOnlyTheBoundControllerAndExpiresOnCancelOrTake() throws {
+        let first = NSObject(), second = NSObject()
+        let a = ObjectIdentifier(first), b = ObjectIdentifier(second)
+        let scope = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: 73,
+            currentAccountId: 73, authEpoch: 4)
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: a, scope: scope, albumCapacity: capacity(10))
+        XCTAssertNil(binding.albumCapacity(for: b))
+        XCTAssertNil(binding.take(controller: b))
+        XCTAssertEqual(binding.albumCapacity(for: a), capacity(10))
+        XCTAssertEqual(binding.take(controller: a), scope)
+        XCTAssertNil(binding.albumCapacity(for: a))
+
+        binding.bind(controller: a, scope: scope, albumCapacity: capacity(10))
+        binding.bind(controller: b, scope: scope, albumCapacity: capacity(8, hasVideo: true))
+        XCTAssertNil(binding.albumCapacity(for: a))
+        XCTAssertNil(binding.take(controller: a))
+        let returned = try XCTUnwrap(binding.albumCapacity(for: b))
+        XCTAssertEqual(returned, capacity(8, hasVideo: true))
+        XCTAssertEqual(binding.take(controller: b), scope)
+        XCTAssertNil(binding.albumCapacity(for: b))
+        XCTAssertNil(binding.take(controller: b))
+        binding.bind(controller: a, scope: scope)
+        XCTAssertNil(binding.albumCapacity(for: a))
+    }
+}
+
 final class BearyVideoPickerBindingTests: XCTestCase {
     func testControllerSpecificSingleUseBindingPreservesOriginalScope() {
         final class Fixture {}
@@ -4447,6 +4527,77 @@ final class BearyPeopleAvatarTests: XCTestCase {
         XCTAssertFalse(requests.consume(next))
     }
 
+    func testAutomaticPortraitRequiresCurrentConfirmedGroupAndExactFeatureSource() throws {
+        var directory = BearyPeopleDirectory(owner: 7)
+        let person = try XCTUnwrap(directory.add("禾", now: 1))
+        let second = BearyFacePhotoRef(entryId: "second", imageKey: "test-second")
+        var group = BearyFaceGroup(id: "g", personId: person.id, photos: [second, ref],
+                                   featureData: Data([1]), ignored: false, featureSource: ref)
+        func source(_ owner: Int = 7) -> BearyFacePhotoRef? {
+            BearyPortraitGroups(raw: [group], owner: 7, allowed: [second, ref])
+                .confirmedSource(for: person, currentOwner: owner)
+        }
+        XCTAssertEqual(source(), ref)
+        XCTAssertNil(source(8))
+        XCTAssertNil(BearyPortraitGroups(raw: [group], owner: 7, allowed: [ref])
+            .confirmedSource(for: person, currentOwner: 7))
+        let clipped = BearyPeopleExposurePolicy.visibleGroups([group], allowed: [second])
+        XCTAssertNil(BearyPortraitGroups(raw: clipped, owner: 7, allowed: [second])
+            .confirmedSource(for: person, currentOwner: 7))
+        group.ignored = true
+        XCTAssertNil(source())
+        group.ignored = false
+        group.personId = nil
+        XCTAssertNil(source())
+        group.personId = "another"
+        XCTAssertNil(source())
+        group.personId = person.id
+        group.featureSource = nil
+        XCTAssertNil(source())
+        group.featureSource = ref
+        group.featureData = nil
+        XCTAssertNil(source())
+        let evidence = BearyPerson(id: BearyMentionIndex.key(person.name, owner: 7),
+                                   name: person.name, reminderOn: false, createdAt: 1)
+        group.featureData = Data([1])
+        group.personId = evidence.id
+        XCTAssertNil(BearyPortraitGroups(raw: [group], owner: 7, allowed: [ref, second])
+            .confirmedSource(for: evidence, currentOwner: 7))
+    }
+
+    func testDetailListAndEditorKeepConflictsOutsideThePhotoDeck() throws {
+        let person = BearyPerson(id: "local.7.a", name: "小楠", reminderOn: false, createdAt: 1)
+        var other = person
+        other.id = "local.7.b"
+        let source = BearyFaceGroup(id: "g", personId: person.id, photos: [ref],
+                                    featureData: Data([1]), ignored: false, featureSource: ref)
+        let hidden = BearyFacePhotoRef(entryId: "locked", imageKey: "hidden")
+        for collision in [other.id, nil, person.id] as [String?] {
+            var second = BearyFaceGroup(id: "g2", personId: collision, photos: [ref, hidden],
+                                        featureData: Data([2]), ignored: false, featureSource: ref)
+            for variant in 0...2 {
+                second.ignored = variant == 1
+                second.id = variant == 2 ? source.id : "g2"
+                let snapshot = BearyPortraitGroups(raw: [source, second], owner: 7, allowed: [ref])
+                XCTAssertEqual(snapshot.visible.count, 2)
+                XCTAssertNil(snapshot.visible.last?.featureData)
+                XCTAssertFalse(snapshot.visible.flatMap(\.photos).contains(hidden))
+                XCTAssertEqual(snapshot.detail(for: person.id).count, collision == person.id && !second.ignored ? 2 : 1)
+                XCTAssertEqual(snapshot.named.count, collision != nil && !second.ignored ? 2 : 1)
+                XCTAssertFalse(snapshot.permits(ref))
+                XCTAssertNil(snapshot.confirmedSource(for: person, currentOwner: 7))
+                XCTAssertNil(snapshot.confirmedSource(for: other, currentOwner: 7))
+            }
+        }
+        let unique = BearyPortraitGroups(raw: [source], owner: 7, allowed: [ref])
+        XCTAssertEqual(unique.confirmedSource(for: person, currentOwner: 7), ref)
+        XCTAssertNil(unique.confirmedSource(for: other, currentOwner: 7))
+        XCTAssertNil(unique.confirmedSource(for: person, currentOwner: 8))
+        let revoked = BearyPortraitGroups(raw: [source], owner: 7, allowed: [])
+        XCTAssertFalse(revoked.permits(ref))
+        XCTAssertNil(revoked.confirmedSource(for: person, currentOwner: 7))
+    }
+
     func testOriginalTicketReadbackAndLogicalHideLeaveMediaIntact() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let files = BearyPersonAvatarFiles(directory: root)
@@ -4487,6 +4638,9 @@ final class BearyPeopleAvatarTests: XCTestCase {
         XCTAssertEqual(BearyPeopleDirectory.read(7, defaults: defaults)?.visible, [person])
         XCTAssertTrue(try files.commit(replacement, replacing: original, owner: 7, id: key) { true })
         XCTAssertTrue(try files.commit(original, replacing: replacement, owner: 7, id: key) { true })
+        XCTAssertTrue(try files.commit(.neutral, replacing: original, owner: 7, id: key) { true })
+        XCTAssertEqual(try files.read(owner: 7, id: key), .neutral)
+        XCTAssertTrue(try files.commit(original, replacing: .neutral, owner: 7, id: key) { true })
         let path = files.location(owner: 7, id: key)
         let invalid = Data([0, 1])
         try invalid.write(to: path)
@@ -4518,17 +4672,18 @@ final class BearyPeopleAvatarTests: XCTestCase {
         let link = BearyPersonAvatar.linked(ref, groupID: "g")
         try files.replace(initial, owner: -1, id: "p")
         let path = files.location(owner: -1, id: "p")
-        let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
-        XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .complete)
+        checkAvatarProtection(at: path, root: root, stage: "initial")
         XCTAssertEqual(try files.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertNil(try files.read(owner: 42, id: "p"))
         XCTAssertNil(try files.read(owner: -1, id: "q"))
         let undo = try files.read(owner: -1, id: "p")
         XCTAssertEqual(undo, initial)
         try files.replace(link, owner: -1, id: "p")
+        checkAvatarProtection(at: path, root: root, stage: "replacement")
         XCTAssertEqual(try files.read(owner: -1, id: "p"), link)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: files.directory.path).count, 1)
         try files.replace(undo, owner: -1, id: "p")
+        checkAvatarProtection(at: path, root: root, stage: "undo")
         XCTAssertThrowsError(try files.replace(.picked(Data(), anchor: nil), owner: -1, id: "p"))
         XCTAssertEqual(try files.read(owner: -1, id: "p"), initial)
         try files.replace(nil, owner: -1, id: "p")
@@ -4538,5 +4693,198 @@ final class BearyPeopleAvatarTests: XCTestCase {
         try files.clear()
         try files.clear()
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
+    }
+
+    private enum ProtectionResult: String {
+        case verified, unobservable, mismatch
+
+        static func assess(avatar: Any?, written: Any?, assigned: Any?) -> Self {
+            #if targetEnvironment(simulator)
+            if avatar == nil && written == nil && assigned == nil { return .unobservable }
+            #endif
+            // A present but unrecognized value must never count as a missing key.
+            for raw in [avatar, written, assigned] {
+                let name = (raw as? FileProtectionType)?.rawValue ?? (raw as? String)
+                guard name == FileProtectionType.complete.rawValue else { return .mismatch }
+            }
+            return .verified
+        }
+    }
+
+    private func checkAvatarProtection(at avatar: URL, root: URL, stage: String, line: UInt = #line) {
+        let manager = FileManager.default
+        let control = root.appendingPathComponent(UUID().uuidString)
+        do {
+            // A sibling of the avatar directory, outside the protected directory's inheritance.
+            try Data([0x41, 0x56]).write(to: control, options: [.atomic, .completeFileProtection])
+            var subject = stat(), probe = stat()
+            guard Darwin.lstat(avatar.path, &subject) == 0, Darwin.lstat(control.path, &probe) == 0,
+                  subject.st_dev == probe.st_dev, subject.st_ino != probe.st_ino else {
+                XCTFail("Expected independent same-volume files (\(stage))", line: line)
+                return
+            }
+            let observed = try manager.attributesOfItem(atPath: avatar.path)[.protectionKey]
+            let written = try manager.attributesOfItem(atPath: control.path)[.protectionKey]
+            try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: control.path)
+            let assigned = try manager.attributesOfItem(atPath: control.path)[.protectionKey]
+            let result = ProtectionResult.assess(avatar: observed, written: written, assigned: assigned)
+            func rawType(_ raw: Any?) -> String {
+                raw.map { String(reflecting: type(of: $0)) } ?? "nil"
+            }
+            let report = "Avatar protection \(stage) \(result.rawValue) — avatar \(rawType(observed)), "
+                + "control write \(rawType(written)), control set \(rawType(assigned))"
+            let attachment = XCTAttachment(string: report)
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            if result == .unobservable {
+                print("\(report). Simulator cannot verify file protection. Device verification required.")
+            } else {
+                XCTAssertEqual(result, .verified, report, line: line)
+            }
+        } catch {
+            XCTFail("Avatar protection probe failed (\(stage), \(type(of: error)))", line: line)
+        }
+    }
+
+    func testAvatarProtectionRequiresCompleteOrSimulatorWithAllThreeKeysMissing() {
+        let complete = FileProtectionType.complete
+        let raw = complete.rawValue
+        XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: raw, assigned: raw as NSString), .verified)
+        XCTAssertEqual(ProtectionResult.assess(avatar: raw as NSString, written: complete, assigned: raw), .verified)
+        for bad in [nil, FileProtectionType.completeUntilFirstUserAuthentication, "unknown", NSNull()] as [Any?] {
+            XCTAssertEqual(ProtectionResult.assess(avatar: bad, written: complete, assigned: complete), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: bad, assigned: complete), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: complete, assigned: bad), .mismatch)
+        }
+        for present in [complete, NSNull()] as [Any] {
+            XCTAssertEqual(ProtectionResult.assess(avatar: present, written: nil, assigned: nil), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: present, assigned: nil), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: present), .mismatch)
+        }
+        #if targetEnvironment(simulator)
+        XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: nil), .unobservable)
+        #else
+        XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: nil), .mismatch)
+        #endif
+    }
+
+    func testAvatarReplaceRequiresAtomicCompleteProtectionAndBackupExclusion() throws {
+        let url = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App/BearyAPIModels.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+
+        // Metadata can be unobservable on Simulator. Pin the actual method body,
+        // including the write arguments. Extra comments, strings or branches cannot
+        // substitute for any statement in this short, straight-line write path.
+        let write = "try data.write(to: url, options: [.atomic, .completeFileProtection])"
+        let expected = """
+        let url = location(owner: owner, id: id)
+        guard let avatar else { try remove(url); return }
+        if case let .picked(bytes, _) = avatar, bytes.isEmpty || bytes.count > BearyPersonAvatar.byteLimit {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let data = try JSONEncoder().encode(avatar)
+        guard data.count <= 2 * BearyPersonAvatar.byteLimit else { throw CocoaError(.fileWriteOutOfSpace) }
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        \(write)
+        """
+        func protectedWriter(in text: String) -> Bool {
+            let files = text.components(separatedBy: "\nstruct BearyPersonAvatarFiles {")
+            guard files.count == 2, let members = files[1].components(separatedBy: "\n}").first else { return false }
+            let methods = members.components(separatedBy:
+                "\n    func replace(_ avatar: BearyPersonAvatar?, owner: Int, id: String) throws {")
+            guard methods.count == 2, let end = methods[1].range(of: "\n    }\n") else { return false }
+            let body = methods[1][..<end.lowerBound]
+            return body.split(whereSeparator: { $0.isWhitespace }) == expected.split(whereSeparator: { $0.isWhitespace })
+        }
+
+        XCTAssertTrue(protectedWriter(in: source), "Review BearyPersonAvatarFiles.replace and its actual write options")
+        let weak = "try data.write(to: url, options: [.atomic])"
+        let mutations = [
+            (write, weak),
+            (write, "try data.write(to: url, options: [.completeFileProtection])"),
+            (write, "// \(write)\n        \(weak)"),
+            (write, "/* \(write) */ \(weak)"),
+            (write, "if false { \(write) }"),
+            ("attributes: [.protectionKey: FileProtectionType.complete]", "attributes: nil"),
+            ("values.isExcludedFromBackup = true", "values.isExcludedFromBackup = false")
+        ]
+        for (original, replacement) in mutations {
+            let mutant = source.replacingOccurrences(of: original, with: replacement)
+            XCTAssertTrue(mutant != source)
+            XCTAssertFalse(protectedWriter(in: mutant), replacement)
+        }
+    }
+}
+
+final class BearyAdditionalFestivalDateTests: XCTestCase {
+    private func civil(_ year: Int, _ month: Int, _ day: Int, hour: Int = 12,
+                       in zone: TimeZone) throws -> Date {
+        try XCTUnwrap(BearyBeijingDay.calendar(timeZone: zone).date(
+            from: DateComponents(year: year, month: month, day: day, hour: hour)))
+    }
+
+    func testSolarTermCivilDatesAndUnsupportedYears() throws {
+        for identifier in ["Asia/Shanghai", "America/Los_Angeles", "Europe/London"] {
+            let zone = try XCTUnwrap(TimeZone(identifier: identifier))
+            for (year, qingming, dongzhi) in [(2024, 4, 21), (2026, 5, 22), (2027, 5, 22),
+                                              (2028, 4, 21), (2039, 5, 22), (2040, 4, 21)] {
+                let qDay = try XCTUnwrap(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .qingming))
+                let wDay = try XCTUnwrap(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .dongzhi))
+                XCTAssertEqual(qDay.month, 4)
+                XCTAssertEqual(qDay.day, qingming)
+                XCTAssertEqual(wDay.month, 12)
+                XCTAssertEqual(wDay.day, dongzhi)
+                let q = try civil(year, 4, qingming, hour: 0, in: zone)
+                let w = try civil(year, 12, dongzhi, hour: 0, in: zone)
+                XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: q, timeZone: zone).contains(.qingming))
+                XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: w, timeZone: zone).contains(.dongzhi))
+                XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+                    on: q.addingTimeInterval(-1), timeZone: zone).contains(.qingming))
+                XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+                    on: w.addingTimeInterval(-1), timeZone: zone).contains(.dongzhi))
+            }
+            for year in [2023, 2041] {
+                XCTAssertNil(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .qingming))
+                XCTAssertNil(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .dongzhi))
+                for day in 4...5 {
+                    let date = try civil(year, 4, day, in: zone)
+                    XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: zone).contains(.qingming))
+                }
+                for day in 21...22 {
+                    let date = try civil(year, 12, day, in: zone)
+                    XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: zone).contains(.dongzhi))
+                }
+            }
+        }
+    }
+
+    func testFixedAndNonLeapLunarDaysAndTimeZoneBoundary() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let west = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let valentine = try civil(2026, 2, 14, hour: 0, in: zone)
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: valentine, timeZone: zone).contains(.valentine))
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: valentine, timeZone: west).contains(.valentine))
+        // Official 2026 conversion table: lunar 5/5 is June 19 and 9/9 October 18.
+        let duanwu = try civil(2026, 6, 19, in: zone)
+        let chongyang = try civil(2026, 10, 18, in: zone)
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: duanwu, timeZone: zone).contains(.duanwu))
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: chongyang, timeZone: zone).contains(.chongyang))
+        var leapMay = DateComponents(month: 5, day: 5)
+        leapMay.isLeapMonth = true
+        var leapSeptember = DateComponents(month: 9, day: 9)
+        leapSeptember.isLeapMonth = true
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+            on: duanwu, timeZone: zone, lunarComponents: leapMay).contains(.duanwu))
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+            on: chongyang, timeZone: zone, lunarComponents: leapSeptember).contains(.chongyang))
     }
 }

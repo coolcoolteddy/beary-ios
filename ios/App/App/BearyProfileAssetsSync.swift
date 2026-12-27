@@ -1012,7 +1012,8 @@ enum BearyProfileAssetsStore {
     /// 本次写入（回 false），不整表覆盖；写成功后存 last-good。
     @discardableResult
     private static func save(_ set: BearyProfileAssetsSet, accountId: Int,
-                             readTicket: BearyLocalClearDurableState.LocalMutationTicket) -> Bool {
+                             readTicket: BearyLocalClearDurableState.LocalMutationTicket,
+                             mayCommit: () -> Bool = { true }) -> Bool {
         // The ticket precedes the caller's locked read; never capture a new
         // generation after constructing a potentially retired replacement.
         // Clear drains this finite admitted write before deleting defaults.
@@ -1024,12 +1025,14 @@ enum BearyProfileAssetsStore {
             if let raw = defaults.object(forKey: storeKey) {
                 guard let previous = raw as? Data,
                       (try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: previous)) != nil else {
-                    guard BearyLocalClearDurableState.acceptsLocalMutation(readTicket),
+                    guard mayCommit(), BearyLocalClearDurableState.acceptsLocalMutation(readTicket),
                           markProfileRecoveryPending(forKey: storeKey) else { return false }
                     _ = BearyAuxStoreGuard.quarantineDefaultsValue(forKey: storeKey)
                     return false
                 }
             }
+            // Encoding and validation can outlive an MCP admission.
+            guard mayCommit() else { return false }
             defaults.set(data, forKey: storeKey)
             BearyAuxStoreGuard.saveDefaultsLastGood(data, forKey: storeKey)
             if !activeCommentDeletions.isEmpty {
@@ -1403,6 +1406,78 @@ enum BearyProfileAssetsStore {
         postChanged()
     }
 
+    enum MCPCommentAction { case add, delete }
+    enum MCPCommentReceipt: Equatable {
+        case changed(BearyCommentSyncRecord)
+        case unchanged(BearyCommentSyncRecord)
+        case conflict
+    }
+
+    /// Use the same primary, lock, stripped tombstone and readback as a
+    /// confirmed UI deletion. An MCP command never registers an undo token.
+    static func commitMCPComment(
+        _ action: MCPCommentAction, expected: BearyCommentSyncRecord, accountId: Int,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        isAuthorized: () -> Bool
+    ) -> MCPCommentReceipt? {
+        BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> MCPCommentReceipt? in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            guard isAuthorized(), let current = completeExportSet(accountId: accountId) else { return nil }
+            return applyMCPComment(action, expected: expected, current: current,
+                isAuthorized: isAuthorized, write: { proposed in
+                    guard save(proposed, accountId: accountId, readTicket: clearTicket,
+                               mayCommit: isAuthorized) else { return false }
+                    postChanged()
+                    return true
+                }, confirms: { confirmsCommentMutationSave($0, accountId: accountId) })
+        } ?? nil
+    }
+
+    /// Called synchronously under mutationLock. A nil outcome leaves the
+    /// command retryable. Only a verified change can survive loss of access.
+    static func applyMCPComment(
+        _ action: MCPCommentAction, expected: BearyCommentSyncRecord, current: BearyProfileAssetsSet,
+        isAuthorized: () -> Bool, write: (BearyProfileAssetsSet) -> Bool,
+        confirms: (BearyProfileAssetsSet) -> Bool
+    ) -> MCPCommentReceipt? {
+        guard expected.uuid.hasPrefix("mcp-"), !expected.entryId.isEmpty else { return .conflict }
+        let matches = current.comments.indices.filter { current.comments[$0].uuid == expected.uuid }
+        guard matches.count <= 1 else { return .conflict }
+        var proposed = current
+        let record: BearyCommentSyncRecord
+        switch action {
+        case .add:
+            guard !expected.deleted, expected.imageHash == nil, expected.anchor == nil,
+                  !expected.content.isEmpty, expected.content.count <= commentMaxContentCount else { return .conflict }
+            if let index = matches.first {
+                let existing = current.comments[index]
+                // A retry derives the same UUID, but its proposed timestamp is new.
+                var retry = expected
+                retry.createdAt = existing.createdAt
+                guard existing == retry else { return .conflict }
+                guard confirms(current), isAuthorized() else { return nil }
+                return .unchanged(existing)
+            }
+            record = expected
+            proposed.comments.append(record)
+            proposed.comments.sort { $0.uuid < $1.uuid }
+        case .delete:
+            guard let index = matches.first else { return .conflict }
+            let original = current.comments[index]
+            record = confirmedCommentTombstone(expected)
+            if original.deleted {
+                guard original == record else { return .conflict }
+                guard confirms(current), isAuthorized() else { return nil }
+                return .unchanged(original)
+            }
+            guard original == expected else { return .conflict }
+            proposed.comments[index] = record
+        }
+        guard isAuthorized(), write(proposed), confirms(proposed) else { return nil }
+        return .changed(record)
+    }
+
     /// Receipt for a confirmed local deletion. The original admission
     /// ticket is retained for undo; neither a cleared table nor a later
     /// deletion of the same UUID authorizes an old toast.
@@ -1456,8 +1531,12 @@ enum BearyProfileAssetsStore {
                                                      accountId: Int) -> Bool {
         let storeKey = key(accountId: accountId)
         let defaults = UserDefaults.standard
-        guard let bytes = defaults.data(forKey: storeKey),
-              bytes == defaults.data(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)),
+        return matchesCommentSave(expected, primary: defaults.data(forKey: storeKey),
+            lastGood: defaults.data(forKey: BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)))
+    }
+
+    static func matchesCommentSave(_ expected: BearyProfileAssetsSet, primary: Data?, lastGood: Data?) -> Bool {
+        guard let bytes = primary, bytes == lastGood,
               !BearyStoreSchema.isNewerThanSupported(bytes),
               let decoded = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: bytes)
         else { return false }

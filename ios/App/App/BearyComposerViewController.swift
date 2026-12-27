@@ -1243,6 +1243,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let transcriptRowView = BearyTranscriptRowView()
     /// 在途录音器（非 nil=正在录音；录音中拦截发布，见 didTapPublish）。
     var voiceRecorder: BearyVoiceRecorder?
+    var voiceDocument: BearyRecordingRecovery.EditorDocument?
+    var voiceImport: (picker: ObjectIdentifier, capture: BearyRecordingRecovery.Capture)?
+    var pendingVoiceCapture: BearyRecordingRecovery.Capture?
     /// 在途录音弹窗（三态曲线版，见 BearyVoiceRecordSheetViewController）。
     var voiceRecordSheet: BearyVoiceRecordSheetViewController?
     /// 录好了待飞进录音行的播放项（弹窗关闭时接管飞卡）。
@@ -1649,6 +1652,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 编辑器打开量测：建页全程，早退 defer 收尾。
+        let openInterval = BearyPerf.begin(BearyPerf.Name.editorOpen)
+        defer { BearyPerf.end(openInterval) }
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-enter")
         // 大致位置权限下一次定位即提示一次（去设置开精确位置；每编辑器只弹
         // 一次，见 didShowReducedAccuracyNotice；deinit 摘掉）。
@@ -1689,10 +1695,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             NotificationCenter.default.addObserver(self, selector: #selector(hideMentionBar), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleExposureDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleGroupsDidChange, object: nil)
         // 第三轮审计第 5 项：打开编辑器即绑定原账号（先于 setupEditContent /
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
         composerOriginAccountId = currentAccountIdForPublish()
+        voiceDocument = .init(draftDocumentIdentity, session: BearyBookmarkStore.currentOwner(),
+                              ticket: editDocumentClearTicket)
         handoffOrigin = BearyHandoffDraftTarget.current(draftId: "")
         videoPreviewOriginSession = SessionManager.shared.currentSessionGeneration
         videoPreviewOriginAuthEpoch = SessionManager.shared.currentAuthEpoch

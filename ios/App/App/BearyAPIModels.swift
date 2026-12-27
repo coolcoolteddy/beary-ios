@@ -621,6 +621,7 @@ enum BearyPickedPortrait {
 
 /// No face inference. A linked photo is a revocable reference, never a copy.
 enum BearyPersonAvatar: Codable, Equatable {
+    case neutral
     case linked(BearyFacePhotoRef, groupID: String?)
     case picked(Data, anchor: String?)
 
@@ -650,6 +651,7 @@ enum BearyPersonAvatar: Codable, Equatable {
             }
         }
         switch self {
+        case .neutral: return true
         case let .picked(bytes, anchor):
             guard !bytes.isEmpty, bytes.count <= Self.byteLimit else { return false }
             guard let anchor else { return manual }
@@ -667,6 +669,51 @@ enum BearyPersonAvatar: Codable, Equatable {
     }
 
     static let byteLimit = 192 * 1024
+}
+
+/// Construct before filtering by person or by naming state. A visible photo
+/// in two groups is ambiguous even when one group is unnamed, clipped,
+/// ignored, or has the same damaged group ID. Keep no hidden photo references.
+struct BearyPortraitGroups {
+    let visible: [BearyFaceGroup]
+    let owner: Int
+    private let allowed: Set<BearyFacePhotoRef>
+    private var conflicts = Set<BearyFacePhotoRef>()
+
+    init(raw: [BearyFaceGroup], owner: Int, allowed: Set<BearyFacePhotoRef>) {
+        self.owner = owner
+        self.allowed = allowed
+        visible = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: allowed)
+        var seen = Set<BearyFacePhotoRef>()
+        for group in visible {
+            for ref in Set(group.photos) where !seen.insert(ref).inserted {
+                conflicts.insert(ref)
+            }
+        }
+    }
+
+    var named: [BearyFaceGroup] { visible.filter { $0.personId != nil && !$0.ignored } }
+
+    func detail(for personID: String) -> [BearyFaceGroup] {
+        visible.filter { $0.personId == personID && !$0.ignored }
+    }
+
+    func permits(_ ref: BearyFacePhotoRef) -> Bool {
+        allowed.contains(ref) && !conflicts.contains(ref)
+    }
+
+    func confirmedSource(for person: BearyPerson, currentOwner: Int) -> BearyFacePhotoRef? {
+        guard owner == currentOwner, !person.isDerived,
+              person.id.hasPrefix(BearyPeopleDirectory(owner: owner).idPrefix) else { return nil }
+        var result: BearyFacePhotoRef?
+        for group in visible where group.personId == person.id && !group.ignored {
+            guard BearyPeopleExposurePolicy.canMatchFeature(group, allowed: allowed),
+                  group.featureData?.isEmpty == false, let source = group.featureSource else { continue }
+            guard permits(source) else { return nil }
+            if result == nil { result = source }
+        }
+        return result
+    }
 }
 
 /// One bounded atomic record per owner and person. No original picked file,

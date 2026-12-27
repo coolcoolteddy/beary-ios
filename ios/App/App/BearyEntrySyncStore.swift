@@ -562,8 +562,8 @@ enum BearyLegacyRetirement {
     }
 }
 
-// Identity checks for sample installation only. Keep the original directory
-// open so that unlink/recreate cannot recycle its inode during staging.
+// No-follow identities for sample installation and full-sync swaps.
+// Sample installation also pins the original directory during staging.
 fileprivate enum SampleNode: Equatable {
     case absent
     case directory(dev_t, ino_t)
@@ -629,6 +629,36 @@ final class BearyPeoplePublicationFence {
     }
 
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
+
+    // Recording recovery stages all bytes outside this lock. Admit only a
+    // prepared renames or a marker unlink against the writer fence,
+    // original owner and clear retirement. No callbacks under the fence.
+    struct VoiceClaim: Equatable {
+        let publication: Int
+        let owner: UInt64
+        let retirement: UInt64
+    }
+
+    func voiceClaim() -> VoiceClaim? {
+        lock.withLock {
+            guard writers == 0 else { return nil }
+            return VoiceClaim(publication: generation, owner: ownerGeneration, retirement: retirement)
+        }
+    }
+
+    func installVoiceRecovery(_ claim: VoiceClaim, staged: URL?, destination: URL,
+                              pending: (URL, URL)?) -> Bool {
+        lock.withLock {
+            guard writers == 0, generation == claim.publication, ownerGeneration == claim.owner,
+                  retirement == claim.retirement else { return false }
+            if let staged {
+                if let pending, Darwin.rename(pending.0.path, pending.1.path) != 0 { return false }
+                return Darwin.rename(staged.path, destination.path) == 0
+            }
+            guard destination.lastPathComponent.hasSuffix(".recording.json") else { return false }
+            return Darwin.unlink(destination.path) == 0
+        }
+    }
 
     // Same lock as begin/end. A retirement races only the last permission
     // check, never blocks on staging, and is not itself an authorization.
@@ -3049,12 +3079,19 @@ enum BearyEntrySyncStore {
     /// 标记只在换盘成功后写（总数 = 本批总篇数），失败时删标记。
     @discardableResult
     static func commitFullSync(accountId: Int, grouped: [String: [Entry]]) -> Bool {
-        // D23：活盘是高版本写的整盘只读，不换盘、不删标记。
-        guard !liveArchiveIsNewerSchema(accountId: accountId) else { return false }
-        recoverIfNeeded(accountId: accountId)
         guard let liveDir = accountDir(accountId: accountId),
               let staging = stagingDir(accountId: accountId),
-              let backup = backupDir(accountId: accountId) else { return false }
+              let backup = backupDir(accountId: accountId),
+              SampleNode.read(liveDir) != nil, SampleNode.read(backup) != nil else { return false }
+        recoverIfNeeded(accountId: accountId)
+        guard let liveNode = SampleNode.read(liveDir), let backupNode = SampleNode.read(backup) else { return false }
+        // A blocker is not a replacement archive. Keep both paths if recovery
+        // could not restore a missing live directory or a file blocks it.
+        if backupNode != .absent {
+            guard case .directory = liveNode else { return false }
+        }
+        // D23：活盘是高版本写的整盘只读，不换盘、不删标记。
+        guard !liveArchiveIsNewerSchema(accountId: accountId) else { return false }
         // 旧 staging 是上次中断的残留，先清掉。
         try? FileManager.default.removeItem(at: staging)
         do {
@@ -3143,21 +3180,22 @@ enum BearyEntrySyncStore {
         // 换盘：活盘 → .bak（保留上一份完整版本），staging → 活盘。
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
-        guard stagePendingRefetch(from: liveDir, to: staging) else {
+        guard stagePendingRefetch(from: liveDir, to: staging),
+              SampleNode.read(liveDir) == liveNode, SampleNode.read(backup) == backupNode else {
+            try? FileManager.default.removeItem(at: staging)
+            if case .directory = liveNode, SampleNode.read(liveDir) == liveNode {
+                removeCompletion(accountId: accountId)
+            }
+            return false
+        }
+        let liveExists = liveNode != .absent
+        do {
+            if backupNode != .absent { try FileManager.default.removeItem(at: backup) }
+            if liveExists { try FileManager.default.moveItem(at: liveDir, to: backup) }
+        } catch {
             try? FileManager.default.removeItem(at: staging)
             removeCompletion(accountId: accountId)
             return false
-        }
-        try? FileManager.default.removeItem(at: backup)
-        let liveExists = FileManager.default.fileExists(atPath: liveDir.path)
-        if liveExists {
-            do {
-                try FileManager.default.moveItem(at: liveDir, to: backup)
-            } catch {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
         }
         do {
             try FileManager.default.moveItem(at: staging, to: liveDir)
@@ -4264,6 +4302,13 @@ enum BearyEntrySyncStore {
     }
 
     static func stagePendingRefetch(from live: URL, to staging: URL) -> Bool {
+        // Only an absent leaf (ENOENT) or a regular file has no child queue.
+        // Never infer either from a failed directory listing or sidecar read.
+        guard let node = SampleNode.read(live) else { return false }
+        switch node {
+        case .absent, .file: return true
+        case .directory: break
+        }
         do {
             let names = try FileManager.default.contentsOfDirectory(atPath: live.path)
             for name in names where name == publishRefetchFileName || name.hasPrefix(publishRefetchFileName + ".bad-") {
@@ -4274,10 +4319,6 @@ enum BearyEntrySyncStore {
                 guard try Data(contentsOf: source) == Data(contentsOf: target) else { return false }
             }
             return true
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain
-            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-            var info = stat()
-            return lstat(live.path, &info) != 0 && errno == ENOENT
         } catch { return false }
     }
 
@@ -5202,6 +5243,10 @@ enum BearyEntrySyncStore {
     /// retirement. Resume exact plans first; never reimport a partial batch.
     @discardableResult
     static func migrateLegacyBucketsToSingleBucket() -> SingleBucketMigrationReport {
+        // 冷启单桶迁移扫描量测：含稳态无存量桶时的全量扫描成本，
+        // 早退路径 defer 同样收尾。
+        let interval = BearyPerf.begin(BearyPerf.Name.launchSingleBucketMigration)
+        defer { BearyPerf.end(interval) }
         var report = singleBucketMigrationReport() ?? SingleBucketMigrationReport()
         let oldDone = UserDefaults.standard.bool(forKey: singleBucketDoneKey)
         let reportedBefore = Set(report.sourceAccountIds).union(report.unverifiedHistoricalSources ?? [])
@@ -5676,14 +5721,19 @@ enum BearySyncConflictSnapshotStore {
     /// read, an unverified write, or an owner/privacy change. Keep the
     /// established conflict writer and its exact queue for this receipt.
     static func saveVerifiedConflictSnapshot(accountId: Int, entryId: String, content: String,
-                                             title: String?, mayCommit: () -> Bool) -> Bool {
+                                             title: String?, didWrite: () -> Void, mayCommit: () -> Bool) -> Bool {
         queue.sync {
             guard mayCommit(), let url = fileURL(accountId: accountId, entryId: entryId),
                   let before = strictConflictSnapshots(at: url, entryId: entryId), mayCommit(),
                   saveConflictSnapshotLocked(accountId: accountId, entryId: entryId,
                       content: content, title: title, verifiedExisting: before, mayCommit: mayCommit),
-                  let after = strictConflictSnapshots(at: url, entryId: entryId), mayCommit() else { return false }
-            return after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+                  let after = strictConflictSnapshots(at: url, entryId: entryId) else { return false }
+            let verified = after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+            guard verified else { return false }
+            // The existing writer also succeeds on a deduplicated backup.
+            if !before.contains(where: { $0.content == content && $0.title == title }) { didWrite() }
+            guard mayCommit() else { return false }
+            return true
         }
     }
 
@@ -5913,6 +5963,18 @@ enum BearySyncConflictSnapshotStore {
 /// 目录：Application Support / beary_trash_sync_<uid>/，单文件 trash.json（[TrashItem]，服务端序 deleted_at DESC, id DESC）。
 /// 空数组文件是有意义的“已同步、回收站为空”，只有文件缺失/损坏才回网络；空了不删文件。
 enum BearyTrashSyncStore {
+    // Voice recovery needs the adopted media and the original owner, not only IDs.
+    static func strictVoiceTrashItems(accountId: Int, expectedSequence: Int, expectedPublication: Int) -> [TrashItem]? {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard currentWriteSequence() == expectedSequence,
+              BearyPeoplePublicationFence.shared.current() == expectedPublication,
+              let rows = completeExportItems(accountId: accountId),
+              currentWriteSequence() == expectedSequence,
+              BearyPeoplePublicationFence.shared.current() == expectedPublication else { return nil }
+        return rows
+    }
+
     static let directoryPrefix = "beary_trash_sync"
     static let localBucketAccountId = -1
 
@@ -6545,7 +6607,7 @@ enum BearyTrashSyncStore {
     /// 恢复/彻底删除：按 id 清桶。返回值：true = 桶状态已正确（无桶可清时
     /// 同样 true，不是失败）；false = 应写未写成。
     @discardableResult
-    static func removeItem(accountId: Int, entryId: String) -> Bool {
+    static func removeItem(accountId: Int, entryId: String, didWrite: () -> Void = {}) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
@@ -6554,7 +6616,9 @@ enum BearyTrashSyncStore {
         items.removeAll { $0.id == entryId }
         guard items.count != beforeCount else { return true }
         noteTrashWrite()
-        return publishTrashFileAtomically(accountId: accountId, items: items)
+        guard publishTrashFileAtomically(accountId: accountId, items: items) else { return false }
+        didWrite()
+        return true
     }
 
     /// Verify the current target before registering a purge. Keep the same

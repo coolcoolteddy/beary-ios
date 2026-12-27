@@ -1,0 +1,453 @@
+import XCTest
+import UIKit
+import LocalAuthentication
+
+// Hostless. No application singleton, credentials, files or policy evaluations.
+final class BearyAppLockSceneTests: XCTestCase {
+    @MainActor
+    func testWarmReplacementKeepsBothWindowsCoveredAndRejectsLateReply() throws {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let a = UIWindow(frame: CGRect(x: 0, y: 0, width: 600, height: 800))
+        let b = UIWindow(frame: CGRect(x: 0, y: 0, width: 360, height: 500))
+        let old = UUID()
+        state.connect(old, to: a)
+        state.activate()
+        let first = state.cover(nil, on: a) { UIView() }
+        let attempt = try XCTUnwrap(state.begin(on: first, automatic: true))
+        state.connect(UUID(), to: b)
+        let second = state.cover(first, on: b) { UIView() }
+        state.disconnect(old)
+        state.activate()
+        XCTAssertTrue(first.superview === a)
+        XCTAssertTrue(second.superview === b)
+        XCTAssertEqual(second.frame, b.bounds)
+        XCTAssertNil(state.begin(on: second, automatic: true))
+        XCTAssertNil(state.begin(on: first, automatic: false))
+        let retry = try XCTUnwrap(state.begin(on: second, automatic: false))
+        state.receive(attempt, on: first) { XCTFail("retired window") }
+        var deliveries = 0
+        state.receive(retry, on: first) { XCTFail("wrong overlay") }
+        state.receive(retry, on: second) { deliveries += 1 }
+        state.receive(retry, on: second) { deliveries += 1 }
+        XCTAssertEqual(deliveries, 1)
+    }
+
+    @MainActor
+    func testReuseRestoresOrderAndDetachedLockWithoutAnotherPrompt() throws {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let window = UIWindow(frame: .zero)
+        let id = UUID()
+        state.connect(id, to: window)
+        let lock = state.cover(nil, on: window) { UIView() }
+        XCTAssertNil(state.begin(on: lock, automatic: true))
+        state.activate()
+        let first = try XCTUnwrap(state.begin(on: lock, automatic: true))
+        window.addSubview(UIView())
+        state.connect(id, to: window)
+        XCTAssertTrue(state.cover(lock, on: window) { UIView() } === lock)
+        XCTAssertTrue(window.subviews.last === lock)
+        XCTAssertNil(state.begin(on: lock, automatic: false))
+        state.receive(first, on: lock) {}
+        XCTAssertNil(state.begin(on: lock, automatic: true))
+        let retry = try XCTUnwrap(state.begin(on: lock, automatic: false))
+        lock.removeFromSuperview()
+        let replacement = state.cover(lock, on: window) { UIView() }
+        XCTAssertTrue(replacement.superview === window)
+        state.receive(retry, on: lock) { XCTFail("detached lock") }
+        XCTAssertNil(state.begin(on: replacement, automatic: true))
+    }
+
+    @MainActor
+    func testInterruptionWaitsForActiveButBackgroundDiscardsSuccess() throws {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let window = UIWindow(frame: .zero)
+        state.connect(UUID(), to: window)
+        let lock = state.cover(nil, on: window) { UIView() }
+        state.activate()
+        var deliveries = 0
+        let first = try XCTUnwrap(state.begin(on: lock, automatic: true))
+        state.resign()
+        state.receive(first, on: lock) { deliveries += 1 }
+        XCTAssertEqual(deliveries, 0)
+        state.activate()
+        state.activate()
+        XCTAssertEqual(deliveries, 1)
+        let retry = try XCTUnwrap(state.begin(on: lock, automatic: false))
+        state.resign()
+        state.receive(retry, on: lock) { XCTFail("backgrounded") }
+        state.background()
+        state.activate()
+        XCTAssertNil(state.begin(on: lock, automatic: true))
+        state.receive(retry, on: lock) { XCTFail("late") }
+        XCTAssertTrue(lock.superview === window)
+        XCTAssertNotNil(state.begin(on: lock, automatic: false))
+    }
+
+    @MainActor
+    func testDisconnectAndReconnectSameWindowRejectsOldAttempt() throws {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let window = UIWindow(frame: .zero)
+        let old = UUID()
+        state.connect(old, to: window)
+        let lock = state.cover(nil, on: window) { UIView() }
+        state.activate()
+        let first = try XCTUnwrap(state.begin(on: lock, automatic: true))
+        state.disconnect(old)
+        XCTAssertTrue(lock.superview === window)
+        state.connect(UUID(), to: window)
+        state.activate()
+        state.receive(first, on: lock) { XCTFail("disconnected") }
+        XCTAssertNotNil(state.begin(on: lock, automatic: false))
+    }
+
+    @MainActor
+    func testLogoutOrAccountChangeRejectsBothImmediateAndDeferredReplies() throws {
+        var generation = 1
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: generation) }
+        let window = UIWindow(frame: .zero)
+        state.connect(UUID(), to: window)
+        let lock = state.cover(nil, on: window) { UIView() }
+        state.activate()
+        let first = try XCTUnwrap(state.begin(on: lock, automatic: true))
+        generation += 1
+        state.receive(first, on: lock) { XCTFail("signed out") }
+        let retry = try XCTUnwrap(state.begin(on: lock, automatic: false))
+        state.resign()
+        state.receive(retry, on: lock) { XCTFail("session changed before activation") }
+        generation += 2
+        state.activate()
+        XCTAssertTrue(lock.superview === window)
+        XCTAssertNil(state.begin(on: lock, automatic: true))
+        XCTAssertNotNil(state.begin(on: lock, automatic: false))
+    }
+
+    @MainActor
+    func testForegroundOnlyUncoversCurrentWindowAfterLockResolution() {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let first = BearyAppLockScene.shield(on: a)
+        let second = BearyAppLockScene.shield(on: b)
+        XCTAssertTrue(second === BearyAppLockScene.shield(on: b))
+        XCTAssertTrue(second.accessibilityViewIsModal)
+        state.connect(UUID(), to: a)
+        state.enterForeground(on: a) {
+            state.connect(UUID(), to: b)
+        }
+        state.enterForeground(on: a) { XCTFail("stale foreground") }
+        XCTAssertTrue(a.subviews.last === first)
+        let lock = UIView()
+        state.enterForeground(on: b) {
+            XCTAssertTrue(b.subviews.last === second)
+            _ = state.cover(nil, on: b) { lock }
+        }
+        XCTAssertNil(second.superview)
+        XCTAssertTrue(b.subviews.last === lock)
+        XCTAssertTrue(a.subviews.last === first)
+    }
+
+    @MainActor
+    func testTransferBeforeFirstActivationKeepsExactlyOneAutomaticAttempt() throws {
+        let state = BearyAppLockScene { BearyAppLockOwner(id: 7, generation: 1) }
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 600))
+        state.connect(UUID(), to: a)
+        let old = state.cover(nil, on: a) { UIView() }
+        state.connect(UUID(), to: b)
+        let lock = state.cover(old, on: b) { UIView() }
+        XCTAssertTrue(lock.autoresizingMask.contains([.flexibleWidth, .flexibleHeight]))
+        state.activate()
+        let attempt = try XCTUnwrap(state.begin(on: lock, automatic: true))
+        state.receive(attempt, on: lock) {}
+        state.activate()
+        XCTAssertNil(state.begin(on: lock, automatic: true))
+        XCTAssertTrue(old.superview === a)
+    }
+}
+
+private final class SyntheticLockEffects: BearyAppLockEffects {
+    var enabled = true
+    var graceSeconds = 900
+    var id: Int? = 7
+    var generation = 1
+    var cloudEpoch = 0
+    var offline = false
+    var active = true
+    var now = ContinuousClock().now
+    var prompts: [(context: LAContext, reply: @MainActor (Bool) -> Void)] = []
+    var failures = 0
+    var redactions = 0
+    var unlocks = 0
+
+    @MainActor var owner: BearyAppLockOwner { BearyAppLockOwner(id: id, generation: generation) }
+    @MainActor func isActive(_ window: UIWindow) -> Bool { active }
+    @MainActor func makeOverlay(for window: UIWindow) -> UIView { UIView(frame: window.bounds) }
+    @MainActor func installed(_ overlay: UIView, in window: UIWindow) {}
+    @MainActor func redact() { redactions += 1 }
+    @MainActor func requestUnlock(_ attempt: LAContext, reply: @escaping @MainActor (Bool) -> Void) {
+        prompts.append((attempt, reply))
+    }
+    @MainActor func failed() { failures += 1 }
+    @MainActor func unlocked(_ overlay: UIView, stillCurrent: @escaping @MainActor () -> Bool) {
+        XCTAssertTrue(stillCurrent())
+        unlocks += 1
+        overlay.removeFromSuperview()
+    }
+}
+
+final class BearyAppLockManagerTests: XCTestCase {
+    @MainActor
+    private func start(_ effects: SyntheticLockEffects, on window: UIWindow) throws -> BearyAppLockManager {
+        let manager = BearyAppLockManager(effects: effects, now: { effects.now })
+        manager.connect(UUID(), to: window) { true }
+        XCTAssertTrue(manager.isColdLocked)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertEqual(manager.widgetRedactAfterMs, 0)
+        XCTAssertTrue(effects.prompts.isEmpty)
+        manager.activate(on: window)
+        let first = try XCTUnwrap(effects.prompts.first)
+        first.reply(true)
+        XCTAssertFalse(manager.isLocked)
+        XCTAssertFalse(manager.isColdLocked)
+        XCTAssertNil(manager.widgetRedactAfterMs)
+        return manager
+    }
+
+    @MainActor
+    func testCloudOnlyExpiryAndOfflineAllowDeferredLocalSuccessAndWarmReconnect() throws {
+        let fx = SyntheticLockEffects()
+        let manager = BearyAppLockManager(effects: fx, now: { fx.now })
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let id = UUID()
+        manager.connect(id, to: a) { true }
+        var cold = 0
+        manager.onUnlocked = { cold += 1 }
+        manager.activate(on: a)
+        let prompt = try XCTUnwrap(fx.prompts.first)
+        manager.resign(on: a)
+        fx.cloudEpoch += 1
+        fx.offline = true
+        manager.retireStaleAuthentication()
+        prompt.reply(true)
+        XCTAssertTrue(manager.isLocked)
+        manager.activate(on: a)
+        XCTAssertEqual(cold, 1)
+        XCTAssertFalse(manager.isLocked)
+        manager.noteEnteredBackground(on: a)
+        let deadline = try XCTUnwrap(manager.widgetRedactAfterMs)
+        manager.disconnect(id)
+        fx.now = fx.now.advanced(by: .seconds(899))
+        manager.connect(UUID(), to: b) { true }
+        XCTAssertFalse(manager.isLocked)
+        XCTAssertEqual(manager.widgetRedactAfterMs, deadline)
+        manager.activate(on: b)
+        XCTAssertNil(manager.widgetRedactAfterMs)
+        XCTAssertEqual(fx.prompts.count, 1)
+        XCTAssertEqual(fx.unlocks, 1)
+    }
+
+    @MainActor
+    func testDeadlineSurvivesMultipleConnectionsAndForegroundRechecksBeforeUnshield() throws {
+        let fx = SyntheticLockEffects()
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let c = UIWindow(frame: .zero)
+        let manager = try start(fx, on: a)
+        manager.noteEnteredBackground(on: a)
+        fx.now = fx.now.advanced(by: .seconds(899))
+        manager.connect(UUID(), to: b) { true }
+        manager.noteEnteredBackground(on: b)
+        manager.connect(UUID(), to: c) { true }
+        XCTAssertFalse(manager.isLocked)
+        fx.now = fx.now.advanced(by: .seconds(1))
+        let shield = BearyAppLockScene.shield(on: c)
+        manager.enterForeground(on: c)
+        XCTAssertNil(shield.superview)
+        XCTAssertNotNil(c.subviews.last)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertFalse(manager.isColdLocked)
+        XCTAssertEqual(manager.widgetRedactAfterMs, 0)
+        manager.activate(on: c)
+        manager.activate(on: c)
+        XCTAssertEqual(fx.prompts.count, 2)
+    }
+
+    @MainActor
+    func testImmediateNeedsRealBackgroundAndTimeoutLocksBeforeVisibility() throws {
+        for grace in [0, 900] {
+            let fx = SyntheticLockEffects()
+            fx.graceSeconds = grace
+            let a = UIWindow(frame: .zero)
+            let b = UIWindow(frame: .zero)
+            let c = UIWindow(frame: .zero)
+            let manager = try start(fx, on: a)
+            manager.resign(on: a)
+            manager.connect(UUID(), to: b) { true }
+            manager.activate(on: b)
+            XCTAssertFalse(manager.isLocked)
+            manager.noteEnteredBackground(on: a)
+            XCTAssertNil(manager.widgetRedactAfterMs)
+            manager.noteEnteredBackground(on: b)
+            fx.now = fx.now.advanced(by: .seconds(grace))
+            manager.connect(UUID(), to: c) { true }
+            XCTAssertTrue(manager.isLocked)
+            XCTAssertFalse(manager.isColdLocked)
+            XCTAssertNotNil(c.subviews.last)
+            XCTAssertEqual(fx.prompts.count, 1)
+        }
+    }
+
+    @MainActor
+    func testPendingWarmCoverAndLateReplyAcrossOverlappingWindows() throws {
+        let fx = SyntheticLockEffects()
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let manager = try start(fx, on: a)
+        fx.graceSeconds = 0
+        manager.noteEnteredBackground(on: a)
+        manager.activate(on: a)
+        let attempt = try XCTUnwrap(fx.prompts.last)
+        let first = try XCTUnwrap(a.subviews.last)
+        let next = UUID()
+        manager.connect(next, to: b) { true }
+        let second = try XCTUnwrap(b.subviews.last)
+        manager.connect(next, to: b) { true }
+        manager.activate(on: b)
+        attempt.reply(true)
+        XCTAssertTrue(first.superview === a)
+        XCTAssertTrue(second.superview === b)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertFalse(manager.isColdLocked)
+        XCTAssertEqual(fx.prompts.count, 2)
+        manager.onUnlocked = { XCTFail("warm lock triggered cold callback") }
+        var delivered = 0
+        manager.onEveryUnlock = { delivered += 1 }
+        manager.retry()
+        let retry = try XCTUnwrap(fx.prompts.last)
+        retry.reply(false)
+        XCTAssertEqual(fx.failures, 1)
+        XCTAssertTrue(manager.isLocked)
+        manager.retry()
+        let last = try XCTUnwrap(fx.prompts.last)
+        last.reply(true)
+        last.reply(true)
+        XCTAssertEqual(delivered, 1)
+        XCTAssertTrue(first.superview === a)
+        XCTAssertNil(second.superview)
+    }
+
+    @MainActor
+    func testLogoutOwnerOrCredentialChangeRetiresContextAndDelayedNoticeKeepsNewAttempt() throws {
+        for (id, generation) in [(8, 1), (7, 2), (-1, 2), (7, 3)] {
+            let fx = SyntheticLockEffects()
+            let window = UIWindow(frame: .zero)
+            let manager = BearyAppLockManager(effects: fx)
+            manager.connect(UUID(), to: window) { true }
+            manager.activate(on: window)
+            let old = try XCTUnwrap(fx.prompts.first)
+            fx.id = id
+            fx.generation = generation
+            manager.retireStaleAuthentication()
+            manager.retry()
+            let retry = try XCTUnwrap(fx.prompts.last)
+            XCTAssertFalse(retry.context === old.context)
+            manager.retireStaleAuthentication()
+            old.reply(true)
+            XCTAssertTrue(manager.isLocked)
+            retry.reply(true)
+            XCTAssertFalse(manager.isLocked)
+            XCTAssertEqual(fx.unlocks, 1)
+        }
+    }
+
+    @MainActor
+    func testUnknownChangedOrReplacedOwnerCannotBorrowGrace() throws {
+        let cases: [(Int?, Int)] = [(nil, 1), (8, 1), (7, 2), (-1, 2)]
+        for (id, generation) in cases {
+            let fx = SyntheticLockEffects()
+            let a = UIWindow(frame: .zero)
+            let b = UIWindow(frame: .zero)
+            let manager = try start(fx, on: a)
+            fx.id = id
+            fx.generation = generation
+            manager.connect(UUID(), to: b) { true }
+            XCTAssertTrue(manager.isLocked)
+            XCTAssertFalse(manager.isColdLocked)
+        }
+    }
+
+    @MainActor
+    func testGuestReconnectOwnerChangeBeforeActivationAndNewProcess() throws {
+        let fx = SyntheticLockEffects()
+        fx.id = -1
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let manager = try start(fx, on: a)
+        manager.connect(UUID(), to: b) { true }
+        manager.enterForeground(on: b)
+        XCTAssertFalse(manager.isLocked)
+        fx.id = 23
+        fx.generation += 1
+        manager.activate(on: b)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertFalse(manager.isColdLocked)
+        let fresh = BearyAppLockManager(effects: fx)
+        fresh.connect(UUID(), to: a) { true }
+        XCTAssertTrue(fresh.isColdLocked)
+    }
+
+    @MainActor
+    func testUnresolvedOwnerMayUseDeviceButCannotTransferItsGrace() throws {
+        let fx = SyntheticLockEffects()
+        fx.id = nil
+        let a = UIWindow(frame: .zero)
+        let b = UIWindow(frame: .zero)
+        let manager = try start(fx, on: a)
+        manager.connect(UUID(), to: b) { true }
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertFalse(manager.isColdLocked)
+    }
+
+    @MainActor
+    func testDelayedLogoutReplyCannotWinEvenBeforeCancellationNotice() throws {
+        let fx = SyntheticLockEffects()
+        let window = UIWindow(frame: .zero)
+        let manager = BearyAppLockManager(effects: fx)
+        manager.connect(UUID(), to: window) { true }
+        manager.activate(on: window)
+        let prompt = try XCTUnwrap(fx.prompts.first)
+        manager.resign(on: window)
+        prompt.reply(true)
+        fx.generation += 1
+        manager.activate(on: window)
+        XCTAssertTrue(manager.isLocked)
+        XCTAssertEqual(fx.prompts.count, 1)
+        XCTAssertEqual(fx.unlocks, 0)
+    }
+
+    @MainActor
+    func testDisabledAndStaleConnectionNeverPrompt() throws {
+        let fx = SyntheticLockEffects()
+        fx.enabled = false
+        let window = UIWindow(frame: .zero)
+        let manager = BearyAppLockManager(effects: fx)
+        manager.connect(UUID(), to: window) { true }
+        manager.activate(on: window)
+        XCTAssertFalse(manager.isLocked)
+        XCTAssertEqual(fx.redactions, 0)
+        XCTAssertTrue(fx.prompts.isEmpty)
+        fx.enabled = true
+        let b = UIWindow(frame: .zero)
+        manager.connect(UUID(), to: b) { true }
+        XCTAssertFalse(manager.isLocked)
+        fx.generation += 1
+        var current = true
+        manager.connect(UUID(), to: window) { current }
+        manager.activate(on: window)
+        let prompt = try XCTUnwrap(fx.prompts.last)
+        current = false
+        prompt.reply(true)
+        XCTAssertTrue(manager.isLocked)
+    }
+}

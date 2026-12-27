@@ -127,6 +127,12 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         let activeSale: BearySale?
         let knownIDs: Set<String>
         let subscriptionID: String?
+        var mcpStamp = UUID()
+
+        var mcpGrant: BearyPlusGateLogic.MCPStoreGrant? {
+            guard let snapshot else { return nil }
+            return .init(ticket: ticket, expirationDate: snapshot.expirationDate, stamp: mcpStamp)
+        }
     }
 
     // Synchronous readers include background Plus gates. Publish all
@@ -151,6 +157,24 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
     func isActive(for accountId: Int?) -> Bool {
         guard let accountId, let current = currentPublication else { return false }
         return current.ticket.owner.accountId == accountId && current.snapshot != nil
+    }
+
+    /// MCP may borrow only the existing live publication. Do not start a
+    /// login, refresh, or second entitlement cache from a background reader.
+    func currentMCPTicket(for owner: BearyRevenueOwner, now: Date) -> BearyPlusGateLogic.MCPStoreGrant? {
+        guard let accountId = owner.accountId, accountId > 0,
+              let current = currentPublication, current.ticket.owner == owner,
+              let grant = current.mcpGrant,
+              grant.expirationDate.map({ $0 > now }) ?? true else { return nil }
+        return grant
+    }
+
+    /// Final cancellation check for an existing origin. Sample the clock
+    /// after any lock wait. Never call out or hold this lock across a write.
+    func isCurrentMCPGrant(_ origin: BearyPlusGateLogic.MCPOrigin) -> Bool {
+        publicationLock.withLock {
+            origin.matchesStore(publication?.mcpGrant, at: Date())
+        }
     }
 
     @MainActor private lazy var lane = BearyRevenueCatLane()
@@ -289,6 +313,13 @@ final class BearyRevenueCat: NSObject, PurchasesDelegate {
         publicationLock.lock()
         let previous = publication
         publication = next
+        // Only a semantically identical refresh keeps the old stamp. Each
+        // newly constructed publication already has a fresh one, even on ABA.
+        if let previous, let next, previous.ticket == next.ticket, previous.sdk == next.sdk,
+           (previous.snapshot != nil) == (next.snapshot != nil),
+           previous.snapshot?.expirationDate == next.snapshot?.expirationDate {
+            publication?.mcpStamp = previous.mcpStamp
+        }
         publicationLock.unlock()
         guard previous?.snapshot != next?.snapshot || previous?.purchasedID != next?.purchasedID
                 || previous?.activeSale != next?.activeSale || previous?.subscriptionID != next?.subscriptionID else { return }

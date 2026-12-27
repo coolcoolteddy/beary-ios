@@ -15,7 +15,7 @@ import UIKit
 // 七夕/中秋走系统农历（Calendar chinese，闰月不算），复活节走
 // Computus 算法，亡灵节 11/1–11/2 且只用花烛类表情、不用骷髅。
 
-/// 十一组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
+/// 十六组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
 /// emote_picker.festival.<id>，不另加 key）。
 enum BearyFestival: String, CaseIterable {
     case newyear
@@ -29,6 +29,11 @@ enum BearyFestival: String, CaseIterable {
     case halloween
     case dayofthedead
     case christmas
+    case qingming
+    case dongzhi
+    case valentine
+    case duanwu
+    case chongyang
 
     /// 节日名文案 key（复用选择器现成 key）。
     var titleKey: String { "emote_picker.festival.\(rawValue)" }
@@ -69,6 +74,16 @@ enum BearyFestival: String, CaseIterable {
         case .christmas:
             return ["christmastree", "snowglobe", "surprisegift", "jinglereindeer",
                     "snowflakecrystal", "twinchristmasbells", "candycanes", "christmasstocking"]
+        case .qingming:
+            return ["qingmingrainumbrella", "qingmingwillowbreeze", "qingmingstonebridge", "qingmingwhitechrysanthemum", "qingmingqingtuan", "qingmingspringtea", "qingmingkite", "qingmingreturningboat"]
+        case .dongzhi:
+            return ["dongzhidumplingsvinegar", "dongzhisweetpotatoballs", "dongzhininenineplum", "dongzhifamilyhotpot", "dongzhiredbeanrice", "dongzhisnowpine", "dongzhiflyingscarf", "dongzhiwontons"]
+        case .valentine:
+            return ["valentineheartarrow", "valentinesinglerose", "valentinelipstickkiss", "valentinechocolatedippedstrawberry", "valentinedessertsfortwo", "valentinecandlelitdinner", "valentineheartballoon", "valentineflyingmessage"]
+        case .duanwu:
+            return ["duanwuwrapzongzi", "duanwueggyolkzongzi", "duanwudragonboat", "duanwudrumming", "duanwudoorartemisia", "duanwusachet", "duanwucolorfulcord", "duanwupomegranateflower"]
+        case .chongyang:
+            return ["chongyangmountainview", "chongyangsteppingstones", "chongyangpottedchrysanthemum", "chongyangchrysanthemumwine", "chongyangcornel", "chongyangchongyangcake", "chongyangsouthboundgeese", "chongyanglongevitynoodles"]
         }
     }
 
@@ -80,27 +95,27 @@ enum BearyFestival: String, CaseIterable {
             return [(255, 205, 110, 150), (230, 80, 90, 40), (90, 140, 255, 34)]
         case .eve, .spring:
             return [(245, 120, 70, 150), (220, 50, 50, 40), (255, 190, 80, 34)]
-        case .lantern:
+        case .lantern, .duanwu:
             return [(255, 170, 80, 150), (230, 70, 60, 40), (255, 210, 110, 34)]
-        case .easter:
+        case .easter, .qingming:
             return [(255, 180, 200, 150), (140, 230, 180, 40), (150, 200, 255, 34)]
         case .children:
             return [(130, 200, 255, 150), (255, 160, 190, 40), (255, 220, 110, 34)]
-        case .qixi:
+        case .qixi, .valentine:
             return [(255, 160, 200, 150), (110, 150, 255, 40), (180, 140, 255, 34)]
-        case .midautumn:
+        case .midautumn, .chongyang:
             return [(255, 214, 140, 150), (240, 170, 80, 40), (170, 200, 240, 34)]
         case .halloween:
             return [(255, 140, 50, 150), (150, 90, 220, 40), (110, 220, 140, 34)]
         case .dayofthedead:
             return [(255, 170, 60, 150), (230, 90, 160, 40), (80, 200, 190, 34)]
-        case .christmas:
+        case .christmas, .dongzhi:
             return [(255, 196, 107, 150), (229, 72, 77, 40), (46, 139, 87, 34)]
         }
     }
 
     /// 某天是哪个节日（本地时区口径）；同一天撞两个节日时农历优先。
-    static func festival(on date: Date, calendar: Calendar = .current) -> BearyFestival? {
+    private static func legacyFestival(on date: Date, calendar: Calendar) -> BearyFestival? {
         // 农历节日：春节正月初一、元宵正月十五、七夕七月初七、中秋八月十五。
         // 闰月同月同日不算（isLeapMonth 时跳过）。
         // 农历日历默认 GMT 时区，必须钉到本地时区，否则东八区节日
@@ -143,6 +158,28 @@ enum BearyFestival: String, CaseIterable {
         return nil
     }
 
+    private static func additionalFestivals(on date: Date, calendar: Calendar) -> [BearyFestival] {
+        BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: calendar.timeZone).map { festival in
+            switch festival {
+            case .qingming: return .qingming
+            case .dongzhi: return .dongzhi
+            case .valentine: return .valentine
+            case .duanwu: return .duanwu
+            case .chongyang: return .chongyang
+            }
+        }
+    }
+
+    // Preserve the prior winner on every overlapping date. The picker is additive.
+    static func festival(on date: Date, calendar: Calendar = .current) -> BearyFestival? {
+        legacyFestival(on: date, calendar: calendar) ?? additionalFestivals(on: date, calendar: calendar).first
+    }
+
+    static func eligiblePickerFestivals(on date: Date, calendar: Calendar = .current) -> [BearyFestival] {
+        let existing = legacyFestival(on: date, calendar: calendar)
+        return (existing.map { [$0] } ?? []) + additionalFestivals(on: date, calendar: calendar)
+    }
+
     /// 复活节（西方教会口径，Anonymous Gregorian Computus）。
     static func easterSunday(year: Int) -> (month: Int, day: Int) {
         let a = year % 19
@@ -168,12 +205,12 @@ extension BearyFestival {
     /// Li 定）：真实节日期间按节日表判定；开发者「节日期间」开关打开时
     /// 视为节日期间——优先用节日飘落开发者开关选中的节日，没选时取
     /// 最近的下一个节日，方便 Li 随时测。
-    static func currentPeriodFestival(now: Date = Date()) -> BearyFestival? {
+    static func currentPeriodFestivals(now: Date = Date()) -> [BearyFestival] {
         if BearyFestivalPeriodDevOverride.isOn {
-            if let selected = BearyFestivalFallDevOverride.selected { return selected }
-            return nextUpcoming(from: now)
+            if let selected = BearyFestivalFallDevOverride.selected { return [selected] }
+            return nextUpcoming(from: now).map { [$0] } ?? []
         }
-        return festival(on: now)
+        return eligiblePickerFestivals(on: now)
     }
 
     /// 最近的下一个节日（今天起往后逐日查节日表，最多查 400 天）。

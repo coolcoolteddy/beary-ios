@@ -4,7 +4,7 @@ import UIKit
 
 extension BearySearchViewController {
 
-    func renderResults(data: SearchResult, query: String, allowEmptyState: Bool = true) {
+    func renderResults(data: SearchResult, query: String, allowEmptyState: Bool = true, bindThumbnails: Bool = true) {
         // 开发者模式强制态：在途搜索回包不接受，按强制态渲染。
         if BearyDevPreviewState.forcedSearch != .none {
             applyDevForcedSearch()
@@ -85,6 +85,7 @@ extension BearySearchViewController {
                 }
             }
         }
+        if bindThumbnails { bindSearchThumbnails(mineEntries) }
         // B2：同关键词重渲时，旧结果提示横幅须重新亮起
         // （clearResultRows / syncResultRowsReuse 已摘旧横幅；新词成功渲染时
         // 本调用自行摘横幅）。放行入场动画之前，横幅先占位、行在其下入场。
@@ -275,6 +276,7 @@ extension BearySearchViewController {
         let pageAnchor = captureFirstVisibleResultAnchor()
         var mineRows: [UIView] = []
         var newEntryIds: [String] = []
+        var inserted: [Entry] = []
         for entry in mine {
             // 与 renderResults 同口径（见 isMineSearchEntry）：私密篇与存活
             // 本地 FTS 命中的本人日记（含已公开篇）同样收；
@@ -284,9 +286,11 @@ extension BearySearchViewController {
             if let row = makeEntryRow(entry: entry, query: query) {
                 mineRows.append(row)
                 newEntryIds.append(entryId)
+                inserted.append(entry)
             }
         }
         insertSectionRows(mineRows, section: 0, title: NSLocalizedString("search.my_diaries", comment: ""))
+        bindSearchThumbnails(inserted)
         // 第七轮 01：先按锚点修正偏移，再给新行动画——动画只动
         // alpha/位移 transform，不改布局帧，恢复不被动画带偏。
         restoreResultAnchor(pageAnchor)

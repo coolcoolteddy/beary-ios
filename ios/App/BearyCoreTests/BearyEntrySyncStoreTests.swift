@@ -370,6 +370,38 @@ final class BearyPendingFileReceiptTests: XCTestCase {
                                                              to: fresh.deletingLastPathComponent()))
     }
 
+    func testSwapOnlyAcceptsMissingFileOrReadableDirectory() throws {
+        let root = try fixture().deletingLastPathComponent()
+        let target = try fixture().deletingLastPathComponent()
+        let live = root.appendingPathComponent("live", isDirectory: true)
+        let fm = FileManager.default
+        XCTAssertTrue(BearyEntrySyncStore.stagePendingRefetch(from: live, to: target))
+        let blocker = Data("block".utf8)
+        XCTAssertTrue(fm.createFile(atPath: live.path, contents: blocker))
+        XCTAssertTrue(BearyEntrySyncStore.stagePendingRefetch(from: live, to: target))
+        // A file in the parent path produces ENOTDIR, not an absent live node.
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: live.appendingPathComponent("child"), to: target))
+        XCTAssertEqual(try Data(contentsOf: live), blocker)
+        try fm.removeItem(at: live)
+        try fm.createDirectory(at: live, withIntermediateDirectories: false)
+        XCTAssertTrue(BearyEntrySyncStore.stagePendingRefetch(from: live, to: target))
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: live.path) }
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: live.path)
+        XCTAssertThrowsError(try fm.contentsOfDirectory(atPath: live.path))
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: live, to: target))
+    }
+
+    func testSwapRejectsLiveSymlinkEvenWhenTargetIsReadableOrMissing() throws {
+        let link = try fixture(), other = try fixture()
+        let target = try fixture().deletingLastPathComponent()
+        let fm = FileManager.default
+        try fm.createSymbolicLink(at: link, withDestinationURL: other.deletingLastPathComponent())
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: link, to: target))
+        try fm.removeItem(at: link)
+        try fm.createSymbolicLink(at: link, withDestinationURL: other)
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: link, to: target))
+    }
+
     func testAnonymousOrQuarantinedDayCannotProvePrimary() throws {
         let dir = try fixture().deletingLastPathComponent()
         let url = dir.appendingPathComponent(day + ".json")
@@ -924,6 +956,53 @@ final class BearyEntrySyncStoreTests: XCTestCase {
         // 换盘成功后完整性标记在位（总数 = 本批总篇数）。
         XCTAssertTrue(BearyEntrySyncStore.isArchiveComplete(accountId: testAccountId))
         XCTAssertEqual(BearyEntrySyncStore.loadCompletion(accountId: testAccountId)?.entryCount, 1)
+    }
+
+    func testCommitFullSyncKeepsRecoverableBackupWhenLiveIsBlocked() throws {
+        let fm = FileManager.default
+        let live = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: testAccountId))
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: testAccountId))
+        let key = "2025-01-01"
+        let row = BearySyncTestHelpers.makeEntry(id: "recoverable", createdAtMs: 1735689600000)
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [key: [row]]))
+        let queue = "beary_publish_refetch.json"
+        let bytes = Data("opaque".utf8)
+        try bytes.write(to: live.appendingPathComponent(queue))
+        try fm.moveItem(at: live, to: backup)
+        let dayFile = backup.appendingPathComponent(key + ".json")
+        let original = try Data(contentsOf: dayFile)
+        let blocker = Data("block".utf8)
+        XCTAssertTrue(fm.createFile(atPath: live.path, contents: blocker))
+        XCTAssertFalse(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [:]))
+        XCTAssertEqual(try Data(contentsOf: live), blocker)
+        XCTAssertEqual(try Data(contentsOf: dayFile), original)
+        XCTAssertEqual(try Data(contentsOf: backup.appendingPathComponent(queue)), bytes)
+        XCTAssertEqual(BearyEntrySyncStore.loadDay(accountId: testAccountId, dayKey: key)?.first?.id, "recoverable")
+
+        // Once unblocked, reuse normal recovery and carry both opaque files through the swap.
+        try fm.removeItem(at: live)
+        let bad = queue + ".bad-old.json"
+        let damaged = Data([0xff, 0, 0x7b])
+        try damaged.write(to: backup.appendingPathComponent(bad))
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [key: [row]]))
+        XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(queue)), bytes)
+        XCTAssertEqual(try Data(contentsOf: live.appendingPathComponent(bad)), damaged)
+        XCTAssertEqual(try Data(contentsOf: dayFile), original)
+    }
+
+    func testCommitFullSyncRejectsLinkedLiveWithoutRemovingTargetMarker() throws {
+        let fm = FileManager.default
+        let live = try XCTUnwrap(BearyEntrySyncStore.accountDir(accountId: testAccountId))
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: dir) }
+        let marker = dir.appendingPathComponent(BearyEntrySyncStore.completionMarkerName)
+        let original = Data("marker".utf8)
+        try original.write(to: marker)
+        try fm.createSymbolicLink(atPath: live.path, withDestinationPath: dir.path)
+        XCTAssertFalse(BearyEntrySyncStore.commitFullSync(accountId: testAccountId, grouped: [:]))
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: live.path), dir.path)
+        XCTAssertEqual(try Data(contentsOf: marker), original)
     }
 
     func testArchiveRevisionStrictlyIncreasesAcrossFullCommit() {

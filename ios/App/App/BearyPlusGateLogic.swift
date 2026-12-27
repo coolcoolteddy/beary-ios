@@ -36,6 +36,70 @@ enum BearyPlusGateLogic {
         return nil
     }
 
+    /// MCP is an online entitlement, not a local capacity feature. A known
+    /// server deadline supersedes stale boolean flags; unknown is not consent.
+    /// A separately confirmed, owner-bound store entitlement may still grant.
+    static func allowsRemoteMCP(plus: Bool?, plusFree: Bool?, plusUntil: Int?,
+                                nowMs: Int, storeConfirmed: Bool) -> Bool {
+        if storeConfirmed { return true }
+        if let until = plusUntil { return until >= permanentPlusUntilMs || until > nowMs }
+        return realPlusState(plus: plus, plusFree: plusFree, plusUntil: nil, nowMs: nowMs) == true
+    }
+
+    /// One value copied from the owner-checked RevenueCat publication.
+    /// The stamp can reject stale work, never authorize a new operation.
+    struct MCPStoreGrant: Equatable {
+        let ticket: BearyRevenueCatLane.Ticket
+        let expirationDate: Date?
+        let stamp: UUID
+    }
+
+    /// Keep the original source through asynchronous work. A new SDK login,
+    /// even for the same account, must start its own work.
+    struct MCPOrigin {
+        let owner: BearyRevenueOwner
+        let store: MCPStoreGrant?
+        private let expirationDate: Date?
+
+        init(owner: BearyRevenueOwner, serverUntil: Int?) {
+            self.owner = owner
+            store = nil
+            if let serverUntil, serverUntil < BearyPlusGateLogic.permanentPlusUntilMs {
+                expirationDate = Date(timeIntervalSince1970: Double(serverUntil) / 1000)
+            } else {
+                expirationDate = nil
+            }
+        }
+
+        init(owner: BearyRevenueOwner, store: MCPStoreGrant) {
+            self.owner = owner
+            self.store = store
+            expirationDate = store.expirationDate
+        }
+
+        // Cheap upper bound for locked writers. A renewal cannot extend
+        // work already admitted under the earlier grant.
+        func permits(at now: Date) -> Bool {
+            expirationDate.map { now < $0 } ?? true
+        }
+
+        // Equality covers the original ticket, exact deadline and stamp.
+        // A nil live value means no verified active publication.
+        func matchesStore(_ live: MCPStoreGrant?, at now: Date) -> Bool {
+            guard let store, store.ticket.owner == owner, live == store else { return false }
+            return permits(at: now)
+        }
+
+        func allows(current: BearyRevenueOwner, live: MCPStoreGrant?,
+                    plus: Bool?, plusFree: Bool?, plusUntil: Int?, nowMs: Int) -> Bool {
+            guard current == owner, let id = owner.accountId, id > 0 else { return false }
+            let now = Date(timeIntervalSince1970: Double(nowMs) / 1000)
+            guard store == nil ? permits(at: now) : matchesStore(live, at: now) else { return false }
+            return BearyPlusGateLogic.allowsRemoteMCP(plus: plus, plusFree: plusFree, plusUntil: plusUntil,
+                                                       nowMs: nowMs, storeConfirmed: store != nil)
+        }
+    }
+
     /// 保管库快照是否在宽限内确认过 Plus：plusUntil 未过期／永久
     /// 本身就是确认，不看快照年龄；否则快照须在宽限期内且本身
     /// 为 Plus。无保存时刻（旧记录）不宽限，保存时刻在未来

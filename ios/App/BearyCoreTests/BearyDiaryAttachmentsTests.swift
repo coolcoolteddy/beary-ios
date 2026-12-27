@@ -2,9 +2,82 @@ import Foundation
 import UniformTypeIdentifiers
 import XCTest
 
-/// 日记文件附件 store 纯逻辑测试（不碰磁盘：只测类型校验、文件名白名单、
-// 编解码与容量常量；目录读写走真机／模拟器人工验）。
+/// 日记文件附件存储与编辑检查点测试。
 final class BearyDiaryAttachmentsTests: XCTestCase {
+
+    // The composer is app-only. The source contract checks its cleanup call site.
+    // Exercise the real checkpoint, media inventory and edit preparation on isolated files.
+    func testCheckpointOnlyDocumentCanStillBePreparedAfterImageCleanup() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let documents = root.appendingPathComponent(BearyDiaryAttachmentStore.draftDirectoryName + "_-1")
+        let images = root.appendingPathComponent(BearyDraftImageStore.directoryName + "_-1")
+        XCTAssertNotEqual(documents, images)
+        try fm.createDirectory(at: documents, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: images, withIntermediateDirectories: true)
+        let old = Date(timeIntervalSinceNow: -3600)
+        func put(_ name: String, in directory: URL, bytes: Data) throws {
+            let url = directory.appendingPathComponent(name)
+            try bytes.write(to: url)
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
+        }
+        func document(_ label: String) throws -> BearyDiaryAttachment {
+            let name = UUID().uuidString + "." + (label as NSString).pathExtension
+            XCTAssertTrue(BearyDiaryAttachmentStore.isAllowedStoredName(name, in: documents))
+            let bytes = Data(label.utf8)
+            try put(name, in: documents, bytes: bytes)
+            return BearyDiaryAttachment(id: UUID().uuidString, fileName: label,
+                storedName: name, size: bytes.count, mimeType: nil)
+        }
+        let added = try document("A.pdf")
+        let ordinary = try document("B.txt")
+        let orphan = try document("C.txt")
+        let original = try document("original.pdf")
+        let draft = BearyDraft(draftId: "draft", content: "B", images: [], attachments: [ordinary],
+            clientReq: "request", updatedAt: 1, quoteImages: [], quoteDeleted: false)
+        var checkpoint = BearyDraftStore.BearyEditCheckpoint(
+            entryId: "edit", accountId: 42, content: "A", title: nil, weather: nil,
+            temperature: nil, locationName: nil, locationDistrict: nil, locationLatitude: nil,
+            locationLongitude: nil, images: [], updatedAt: 1)
+        checkpoint.attachments = [added]
+        checkpoint.attachmentOriginals = [original]
+        let url = root.appendingPathComponent("beary_edit_checkpoint_-1_edit.json")
+        XCTAssertTrue(BearyDraftStore.writeEditCheckpoint(checkpoint, to: url))
+        let pending = try document("pending.pdf")
+        let unusedImage = UUID().uuidString + ".jpg"
+        try put(unusedImage, in: images, bytes: Data([1]))
+        let refs = try XCTUnwrap(BearyDraftStore.strictPhysicalReferences(
+            in: root, drafts: [draft], forLogicalAccountId: 77))
+        let candidates = BearyDraftImageStore.sweepCandidates(in: images, keeping: refs)
+        XCTAssertEqual(candidates, [unusedImage])
+        for name in candidates { try fm.removeItem(at: images.appendingPathComponent(name)) }
+
+        let admission = BearyDraftStore.currentCheckpointClearAdmission()
+        let result = BearyDraftStore.readEditCheckpointAtURL(url, entryId: "edit",
+            accountId: 42, admission: admission)
+        guard case .loaded(let snapshot) = result else { return XCTFail("Checkpoint missing") }
+        XCTAssertEqual(snapshot.checkpoint.attachments, [added])
+        XCTAssertEqual(snapshot.checkpoint.attachmentOriginals, [original])
+        let item = try XCTUnwrap(snapshot.checkpoint.attachments?.first)
+        let source = documents.appendingPathComponent(item.storedName)
+        let target = root.appendingPathComponent("entry").appendingPathComponent(item.storedName)
+        let plan = try XCTUnwrap(BearyEditorPreparedFile.prepare(
+            source: source, target: target, allowReplacement: false, isCurrent: { true }))
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([9]).write(to: target)
+        XCTAssertFalse(plan.install()) // Destination changed after preparation.
+        XCTAssertEqual(try Data(contentsOf: target), Data([9]))
+        for file in [added, ordinary, original, pending, orphan] {
+            XCTAssertEqual(try Data(contentsOf: documents.appendingPathComponent(file.storedName)),
+                           Data(file.fileName.utf8))
+        }
+        try fm.removeItem(at: target)
+        let retry = try XCTUnwrap(BearyEditorPreparedFile.prepare(
+            source: source, target: target, allowReplacement: false, isCurrent: { true }))
+        XCTAssertTrue(retry.install())
+        XCTAssertEqual(try Data(contentsOf: target), Data(added.fileName.utf8))
+    }
 
     func testCompleteExportTombstonesDoesNotHealOrIgnoreRecoveryEvidence() throws {
         let key = "beary.attachment.tombstones.-1"
