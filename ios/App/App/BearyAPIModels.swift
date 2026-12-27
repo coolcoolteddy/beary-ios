@@ -101,6 +101,159 @@ struct EntryVideo: Codable {
     var duration: Int
 }
 
+/// Transient exclusions for optimistic map removal. No positive display authority.
+struct DiaryMapDeleteAttempts {
+    private var pendingDeletes: [String: UUID] = [:]
+    var excluded: Set<String> { Set(pendingDeletes.keys) }
+
+    mutating func begin(_ id: String) -> UUID {
+        let ticket = UUID()
+        pendingDeletes[id] = ticket
+        return ticket
+    }
+
+    mutating func settle(_ id: String, ticket: UUID) -> Bool {
+        guard pendingDeletes[id] == ticket else { return false }
+        pendingDeletes[id] = nil
+        return true
+    }
+}
+
+/// One negative signal, never a source of display fields. Keep the version
+/// floor even after retirement so an older primary cannot replay a clear.
+struct DiaryMapDenial: Equatable {
+    private struct Version: Equatable {
+        let id: String
+        let created: Int
+        let updated: Int
+        let locked: Bool
+        let archived: Bool
+        let lockTime: Int?
+        let archiveTime: Int?
+
+        init?(_ entry: Entry) {
+            guard let id = entry.id, !id.isEmpty, !entry.isPlaceholder, !entry.isSample,
+                  let created = entry.createdAt, let updated = entry.updatedAt, updated > 0,
+                  entry.isFaceLocked || entry.isArchived,
+                  (entry.faceLocked ?? 0) == (entry.isFaceLocked ? 1 : 0),
+                  (entry.archived ?? 0) == (entry.isArchived ? 1 : 0),
+                  (entry.faceLockedAt ?? 0) <= updated, (entry.archivedAt ?? 0) <= updated else { return nil }
+            self.id = id
+            self.created = created
+            self.updated = updated
+            locked = entry.isFaceLocked
+            archived = entry.isArchived
+            lockTime = entry.faceLockedAt
+            archiveTime = entry.archivedAt
+        }
+    }
+
+    // The newest version identifies a cached signal, not the union of
+    // protections. Only a strict primary may acknowledge each one.
+    private enum Requirement: Equatable {
+        case unseen, pending, cleared
+    }
+
+    private struct Observation: Equatable {
+        let revision: Int
+        let publication: Int
+        let attempt: UUID
+        let unlocked: Bool
+        let restored: Bool
+    }
+
+    // Keep only protection metadata. Older pages can repeat any earlier
+    // revision, including one already cleared by a strict read.
+    private var signals: [Int: Version]
+    private var observed: Observation?
+    private var lock: Requirement
+    private var archive: Requirement
+    private let attempt = UUID()
+    private let accountId: Int
+    private let publication: Int?
+    private let version: Version?
+
+    init(_ entry: Entry, accountId: Int, publication: Int?, previous: Self? = nil) {
+        self.accountId = accountId
+        self.publication = publication
+        signals = previous?.signals ?? [:]
+        observed = previous?.observed
+        lock = entry.isFaceLocked ? .pending : (previous?.lock ?? .unseen)
+        archive = entry.isArchived ? .pending : (previous?.archive ?? .unseen)
+        let next = Version(entry)
+        if let previous {
+            // A delayed signal must never lower a newer floor or resolve ambiguity.
+            guard previous.accountId == accountId, let old = previous.version, let next,
+                  previous.publication != nil,
+                  old.id == next.id, old.created == next.created,
+                  previous.signals[next.updated] == nil || previous.signals[next.updated] == next,
+                  old.updated != next.updated || old == next else { version = nil; return }
+            version = old.updated > next.updated ? old : next
+        } else {
+            version = next
+        }
+        if let next { signals[next.updated] = next }
+    }
+
+    func recognizes(_ entry: Entry) -> Bool {
+        guard version != nil, let signal = Version(entry) else { return false }
+        return matches(entry) || signals[signal.updated] == signal
+    }
+
+    /// Raw observations are negative evidence only. Unlike a cache replay,
+    /// a protected primary after a clear is a real withdrawal. Explicit edits
+    /// still create their own attempt even for identical bytes.
+    @discardableResult
+    static func ingest(_ batch: [Entry], accountId: Int, publication: Int, primary: Bool,
+                       into ledger: inout [String: Self]) -> Bool {
+        var changed = false
+        for entry in batch {
+            guard (entry.faceLocked ?? 0) != 0 || (entry.archived ?? 0) != 0,
+                  let id = entry.id, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            let prior = ledger[id]
+            if let prior {
+                // An unversioned or conflicting hold already blocks all reads.
+                guard prior.version != nil else { continue }
+                let reasserted = primary && ((entry.isFaceLocked && prior.lock == .cleared)
+                    || (entry.isArchived && prior.archive == .cleared))
+                if prior.recognizes(entry) && !reasserted { continue }
+            }
+            ledger[id] = Self(entry, accountId: accountId, publication: publication, previous: prior)
+            changed = true
+        }
+        return changed
+    }
+
+    /// Called only for unique eligible rows from the strict primary read.
+    mutating func superseded(by row: Entry, accountId: Int, publication: Int) -> Bool {
+        guard self.accountId == accountId, let prior = self.publication, publication > prior,
+              let version, row.isMapEligible, row.id == version.id, row.createdAt == version.created,
+              let revision = row.updatedAt, revision > version.updated,
+              row.faceLockedAt == nil || lock == .unseen,
+              row.archivedAt == nil || archive == .unseen else { return false }
+        let unlocked = row.faceLocked == 0
+        let restored = row.archived == 0
+        if let observed {
+            // Re-reading identical evidence is safe. Never combine two
+            // conflicting versions of one revision, or replay a prior attempt.
+            let replay = observed.attempt == attempt && revision == observed.revision
+                && publication >= observed.publication
+                && unlocked == observed.unlocked && restored == observed.restored
+            guard replay || (revision > observed.revision && publication > observed.publication) else { return false }
+        }
+        observed = Observation(revision: revision, publication: publication, attempt: attempt,
+                               unlocked: unlocked, restored: restored)
+        if lock == .pending && unlocked { lock = .cleared }
+        if archive == .pending && restored { archive = .cleared }
+        return lock != .pending && archive != .pending
+    }
+
+    func matches(_ cached: Entry) -> Bool {
+        guard let version else { return false }
+        return version == Version(cached)
+    }
+}
+
 struct Entry: Codable {
     var id: String?
     var authorId: Int?
@@ -220,7 +373,7 @@ struct Entry: Codable {
     /// 统计等对外露正文处走这一档（原 isWidgetContentVisible 另不排
     /// 占位，占位本无正文日期，收紧为全排除，内容不因此多露）。
     var isContentExposable: Bool { isContentVisible && !isSample && !isPlaceholder }
-    /// 可计档（热力／篇数／连续／地图）：上锁计入只计篇数日期不露
+    /// 可计档（热力／篇数／连续）：上锁计入只计篇数日期不露
     /// 正文（2026-12-19 Li 定），暗格、占位、示例不计。
     /// 原 isWidgetCountable／isMapCountable 与此逐字同口径，已删名。
     var isCountable: Bool { !isArchived && !isPlaceholder && !isSample }
@@ -261,25 +414,24 @@ struct Entry: Codable {
         guard let id = id, !id.isEmpty else { return false }
         return isContentExposable && !isLocalOnly
     }
-    /// 地图安全投影：上锁篇进地图前剥掉标题/正文/媒体/标签等内容字段，
-    /// 只留 id/日期/时区/地点/锁态——地图 VC 物理上拿不到原文，
-    /// 行渲染只显上锁占位。未上锁篇原样返回。
-    var mapSafeProjection: Entry {
-        guard isFaceLocked else { return self }
-        var copy = self
-        copy.authorName = nil; copy.authorAvatar = nil; copy.authorCover = nil
-        copy.content = nil; copy.title = nil; copy.snippet = nil
-        copy.images = nil; copy.liveVideos = nil
-        copy.videoKey = nil; copy.videoPosterKey = nil; copy.videoDuration = nil
-        copy.videoUrl = nil; copy.videoPosterUrl = nil; copy.imgDims = nil
-        copy.tags = nil; copy.weather = nil; copy.temperatureC = nil
-        copy.quoteId = nil; copy.quote = nil
-        copy.authorHandle = nil; copy.mentionedUserId = nil; copy.mentionedName = nil
-        copy.message = nil; copy.recipientId = nil; copy.recipientName = nil
-        copy.emotes = nil; copy.transcriptText = nil
-        copy.voiceKey = nil; copy.voiceDuration = nil; copy.voiceFileExtension = nil
-        return copy
+    /// 地名、坐标和同组篇数均属内容。旧记录可缺保护位，未知值不展示。
+    /// 只留本机仍可在本机看地图，不复用对外传播条件。
+    var isMapEligible: Bool {
+        isContentExposable && id?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && (faceLocked ?? 0) == 0 && (archived ?? 0) == 0
     }
+
+    static func mapEntries(in primaryRows: [Entry], blockedIds: Set<String>) -> [Entry] {
+        // 先查重再过滤，不能让同 ID 的普通副本盖过上锁行。
+        let counts = primaryRows.reduce(into: [String: Int]()) { counts, row in
+            if let id = row.id { counts[id, default: 0] += 1 }
+        }
+        return primaryRows.filter { entry in
+            guard let id = entry.id, counts[id] == 1, !blockedIds.contains(id) else { return false }
+            return entry.isMapEligible
+        }
+    }
+
     /// 只留在这台手机（2026-12-09 暗格）：纯本地标记，服务端没有这列；
     /// convertFromSnakeCase 直解（device_only），服务端回包不带即 nil。
     /// 打开后这篇不同步到其他设备；同步合并与落盘时以本地值为准，

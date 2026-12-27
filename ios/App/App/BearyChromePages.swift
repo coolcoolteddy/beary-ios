@@ -562,7 +562,7 @@ extension BearyChromeViewController {
     /// 时间线是内存日缓存，冷启动无残留、下次拉取即对齐，不单独处理。
     /// fileprivate：续传触发点在 SceneDelegate（同文件），清理在 Chrome 上。
     func cleanupResumedDelete(entryId: String) {
-        _ = profileVC?.removeDeletedEntry(entryId: entryId)
+        _ = profileVC?.removeDeletedEntry(entryId: entryId, alreadyPersisted: true)
         _ = searchVC?.removeDeletedEntry(entryId: entryId)
         BearyDetailCache.invalidate(bucket: BearyDetailCache.bucket(), entryId: entryId)
         BearyDiaryPin.notePinResult(entryId: entryId, pinned: false)
@@ -648,6 +648,9 @@ extension BearyChromeViewController {
                     self.restoreEntryAfterDeleteFailed(entry, removal: removal)
                     self.showToast(message: NSLocalizedString("trash.toast.delete_failed", comment: ""))
                     return
+                }
+                if let ticket = removal.profile?.mapRemoval {
+                    self.profileVC?.mapSource.didPersistDelete(entryId, accountId: accountId, ticket: ticket)
                 }
                 BearyTombstonePropagation.noteDeleted(entryId: entryId, accountId: accountId, propagate: propagate)
                 BearyImageLoader.shared.evictEntryImages(keys: entry.images ?? [], videoKey: entry.videoKey, posterKey: entry.videoPosterKey)

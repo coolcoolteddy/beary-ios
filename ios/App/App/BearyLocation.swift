@@ -375,6 +375,31 @@ enum BearyLocationDisplayNames {
             try? data.writeAtomically(to: url)
         }
     }
+    /// A map read may reuse an authorized coordinate hit, but must never seed
+    /// another surface's disk cache or join an earlier map's in-flight work.
+    final class MapLookups {
+        fileprivate typealias Names = (name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)
+        fileprivate var submit: ((() -> Void) -> Bool)?
+
+        init(submit: @escaping (() -> Void) -> Bool) {
+            self.submit = submit
+        }
+
+        fileprivate var hits: [String: Names] = [:]
+        fileprivate var failures: [String: TimeInterval] = [:]
+        fileprivate var waiting: [String: [(Names?) -> Void]] = [:]
+        fileprivate var tasks: [String: () -> Void] = [:]
+
+        func cancel() {
+            submit = nil
+            waiting.removeAll()
+            for cancelTask in tasks.values { cancelTask() }
+            tasks.removeAll()
+            hits.removeAll()
+            failures.removeAll()
+        }
+    }
+
     /// 在途解析的回调表：同坐标同语言只发一次请求，多处共用回包。
     private static var pending: [String: [((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void]] = [:]
 
@@ -389,7 +414,7 @@ enum BearyLocationDisplayNames {
     /// 同一行重复渲染共用一次在途请求。调用方须在主线程调用。
     /// userInitiated 只认用户点开详情的单次解析；卡片滚动等自动面
     /// 传 false，过自动定位开关＋负缓存闸（L15-01）。
-    static func resolvedNames(for entry: Entry, userInitiated: Bool = false, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
+    static func resolvedNames(for entry: Entry, userInitiated: Bool = false, map: MapLookups? = nil, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
         // 入库已有地名文本即以入库为准，不二次反解覆盖（2026-12-14 修：
         // 入库时选对的街道会被显示层重新反解成隔壁街；手动选定的地点
         // 更不许覆盖）。只有坐标、无文本的篇才反解补名。
@@ -402,25 +427,30 @@ enum BearyLocationDisplayNames {
             return
         }
         resolvedNames(latitude: lat, longitude: lng,
-                      userInitiated: userInitiated, completion: completion)
+                      userInitiated: userInitiated, map: map, completion: completion)
     }
 
     /// 坐标级收口：条目反解与地图文本编码坐标补层级共用同一份
     /// 成功缓存、负缓存与外发闸，不再各发各的（L15-01 横扫）。
     /// 调用方须在主线程调用，回调总在主线程异步投递。
-    static func resolvedNames(latitude lat: Double, longitude lng: Double, userInitiated: Bool = false, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
+    static func resolvedNames(latitude lat: Double, longitude lng: Double, userInitiated: Bool = false, map: MapLookups? = nil, completion: @escaping ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void) {
         guard (-90...90).contains(lat), (-180...180).contains(lng), (lat != 0 || lng != 0) else {
             DispatchQueue.main.async { completion(nil) }
             return
         }
         loadDiskCacheIfNeeded()
         let key = cacheKey(latitude: lat, longitude: lng)
-        if let cached = cache[key] {
+        if let cached = map?.hits[key] ?? cache[key] {
             DispatchQueue.main.async { completion(cached) }
             return
         }
         // 在途请求共用回包，不新发外发面，开关中途关掉也不拦加入。
-        if pending[key] != nil {
+        if let map {
+            if map.waiting[key] != nil {
+                map.waiting[key]?.append(completion)
+                return
+            }
+        } else if pending[key] != nil {
             pending[key]?.append(completion)
             return
         }
@@ -429,28 +459,42 @@ enum BearyLocationDisplayNames {
         guard BearyGeocodeGate.shouldRequest(
             autoLocationEnabled: BearyAutoFetch.isLocationEnabled,
             userInitiated: userInitiated,
-            negativeFailedAt: negativeCache[key],
+            negativeFailedAt: map?.failures[key] ?? negativeCache[key],
             now: Date().timeIntervalSince1970) else {
             DispatchQueue.main.async { completion(nil) }
             return
         }
         // 记下请求所属账号桶：回包时已切号则不落盘，防坐标键串桶。
         let requestAccountId = loadedAccountId
-        pending[key] = [completion]
         let geocoder = CLGeocoder()
-        geocoder.reverseGeocodeLocation(CLLocation(latitude: lat, longitude: lng)) { placemarks, _ in
+        if let map {
+            map.waiting[key] = [completion]
+            map.tasks[key] = { geocoder.cancelGeocode() }
+        } else {
+            pending[key] = [completion]
+        }
+        let location = CLLocation(latitude: lat, longitude: lng)
+        let receive: CLGeocodeCompletionHandler = { placemarks, _ in
             DispatchQueue.main.async {
-                let callbacks = pending.removeValue(forKey: key) ?? []
+                let callbacks: [(MapLookups.Names?) -> Void]
+                if let map {
+                    guard map.tasks.removeValue(forKey: key) != nil else { return }
+                    callbacks = map.waiting.removeValue(forKey: key) ?? []
+                } else {
+                    callbacks = pending.removeValue(forKey: key) ?? []
+                }
                 loadDiskCacheIfNeeded()
                 let sameAccount = loadedAccountId == requestAccountId
-                guard let placemark = placemarks?.first else {
-                    if sameAccount {
+                func failed() {
+                    if let map {
+                        map.failures[key] = Date().timeIntervalSince1970
+                    } else if sameAccount {
                         negativeCache[key] = Date().timeIntervalSince1970
                         saveDiskCache()
                     }
                     callbacks.forEach { $0(nil) }
-                    return
                 }
+                guard let placemark = placemarks?.first else { failed(); return }
                 // 只有坐标无文本时才走到这里补名：同当前位置口径取最细可得。
                 let name = BearyLocationDisplay.nameForCurrentLocation(from: placemark)
                 let district = BearyLocationDisplay.district(from: placemark)
@@ -459,16 +503,11 @@ enum BearyLocationDisplayNames {
                 let resolved = DiaryLocation(name: name, district: district, latitude: lat, longitude: lng,
                                              country: placemark.country, region: placemark.administrativeArea,
                                              city: placemark.locality, street: placemark.thoroughfare)
-                guard !resolved.isEmpty else {
-                    if sameAccount {
-                        negativeCache[key] = Date().timeIntervalSince1970
-                        saveDiskCache()
-                    }
-                    callbacks.forEach { $0(nil) }
-                    return
-                }
+                guard !resolved.isEmpty else { failed(); return }
                 let names = (name, district, placemark.country, placemark.administrativeArea, placemark.locality, placemark.thoroughfare)
-                if sameAccount {
+                if let map {
+                    map.hits[key] = names
+                } else if sameAccount {
                     cache[key] = names
                     savedAtByKey[key] = Date().timeIntervalSince1970
                     negativeCache[key] = nil
@@ -477,12 +516,22 @@ enum BearyLocationDisplayNames {
                 callbacks.forEach { $0(names) }
             }
         }
+        let start = { geocoder.reverseGeocodeLocation(location, completionHandler: receive) }
+        if let map {
+            guard map.submit?(start) == true else {
+                map.tasks[key] = nil
+                map.waiting[key] = nil
+                return
+            }
+        } else {
+            start()
+        }
     }
 
     /// 当前语言的位置行：有经纬度时逆地理编码取当语言地名，成功即按显示口径算行文；
     /// 失败／无经纬度时回 nil，调用方保留原存文本行。回调总在主线程、总异步投递。
-    static func displayLine(for entry: Entry, userInitiated: Bool = false, completion: @escaping (String?) -> Void) {
-        resolvedNames(for: entry, userInitiated: userInitiated) { names in
+    static func displayLine(for entry: Entry, userInitiated: Bool = false, map: MapLookups? = nil, completion: @escaping (String?) -> Void) {
+        resolvedNames(for: entry, userInitiated: userInitiated, map: map) { names in
             guard let names = names else {
                 completion(nil)
                 return
@@ -608,11 +657,11 @@ struct BearyLocationMapGroup {
 enum BearyLocationMap {
     /// 聚合入口。过滤规则（与展示层同口径）：
     /// - 无位置（名与区双空）不进地图、不留空点；
-    /// - 私密占位（placeholder）不进；
+    /// - 暗格、上锁、示例与私密占位不进；
     /// - 他人视角：只进有效公开篇，且必须有区级（无区级不进不计入）；
     /// - 本人视角：私密 + 公开都进。
     private static func groupDescriptor(entry: Entry, viewerIsAuthor: Bool) -> (id: String, key: String, districtOnly: Bool)? {
-        guard entry.isCountable, viewerIsAuthor || !entry.isFaceLocked else { return nil }
+        guard entry.isMapEligible else { return nil }
         let location = DiaryLocation(entry: entry)
         guard location.hasLocation else { return nil }
         if viewerIsAuthor {

@@ -31,17 +31,31 @@ extension BearyDiaryMapViewController {
         savedNavBarCompactAppearance = nil
     }
 
-    /// 身份变化时立即撤下旧身份地图数据（R15 P1-3）：先清旧标记、列表
-    /// 和选中项，地图外框保留，再用新身份重拉。旧标记不等新一轮拉取
-    /// 成功走到 regroupAndGeocode() 才消失；拉取失败也不留旧身份数据——
-    /// 本函数已先清空 allEntries／groups，fetchEntriesPage“已有数据时
-    /// 网络失败不清空地图”的口径（:355–363）在此路径下无旧数据可保留，
-    /// 失败即走空态失败页。切账号先取消旧身份在途的编码：重拉完成前
-    /// 旧回调不得写回新身份的页面。
+    /// Withdraw the old presentation before scheduling any replacement read.
     func clearMapDataForIdentityChange() {
-        cancelGeocoding()
-        mapView.removeAnnotations(mapView.annotations)
         allEntries = []
+        guard isViewLoaded else { return }
+        mapLookups.cancel()
+        mapLookups = mapSource.makeMapLookups()
+        loadGeneration += 1
+        cancelGeocoding()
+        clearMapReturnContext()
+        fetchCollected = []
+        fetchResumeBefore = nil
+        fetchResumeBeforeId = nil
+        fetchResumePage = 1
+        fetchInterrupted = false
+        fetchCapped = false
+        isLoadingMore = false
+        pendingGeocodeGroupIds.removeAll()
+        regionBeforeFirstGeocode = nil
+        mapView.isHidden = true
+        tableView.isHidden = true
+        tableView.tableFooterView = nil
+        for cell in tableView.visibleCells {
+            cell.contentConfiguration = nil
+            cell.accessibilityLabel = nil
+        }
         groups = []
         unlocatedGroups = []
         transientFailedGroups = []
@@ -50,7 +64,23 @@ extension BearyDiaryMapViewController {
         districtLocaleNamesCache.removeAll()
         groupDisplayNames.removeAll()
         locatedCoordinates.removeAll()
+        for annotation in mapView.annotations {
+            if let marker = mapView.view(for: annotation) as? MKMarkerAnnotationView {
+                marker.glyphText = nil
+                marker.accessibilityLabel = nil
+            }
+        }
+        for pin in clusterAnnotations.values {
+            pin.memberGroupIds = []
+            pin.groupId = ""
+            pin.clusterId = ""
+            pin.totalCount = 0
+            pin.title = nil
+            pin.subtitle = nil
+        }
         clusterAnnotations.removeAll()
+        mapView.removeAnnotations(mapView.annotations)
+        mapView.setVisibleMapRect(.world, animated: false)
         pendingAnnotationFadeIds.removeAll()
         groupHierarchies.removeAll()
         hierarchyResolveAttempted.removeAll()
@@ -73,6 +103,8 @@ extension BearyDiaryMapViewController {
         geocodeGeneration += 1
         activeGeocoder?.cancelGeocode()
         activeGeocoder = nil
+        cancelLocalSearch?()
+        cancelLocalSearch = nil
         return geocodeGeneration
     }
 

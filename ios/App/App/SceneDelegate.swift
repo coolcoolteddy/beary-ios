@@ -1316,6 +1316,8 @@ final class BearyChromeViewController: UIViewController {
             }
             // 登录循环修（401 无限重载）：先记本次用户 id 是否真变了；nil→nil 时
             // 下面三处重载全部跳过，断掉 401→重载→再 401 的循环。
+            // Same-owner credential confirmation does not post a user change.
+            self.profileVC?.mapSource.requestIfNeeded()
             let userChanged = self.lastUserChangedUserId != user?.id
             self.lastUserChangedUserId = user?.id
             // 补缺 P3-38：账号真变时广播（已用上行去重，重复 /me 不误发；通知页据此复位 seen 水印）。

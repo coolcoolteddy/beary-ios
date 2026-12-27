@@ -323,6 +323,7 @@ extension BearyProfileViewController {
     func loadLocalModulesCorpus(generation: Int, profileId: Int, localRecovery: Bool = false) {
         let photoTicket = BearyProfilePhotoSource()
         let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
+        let receiveMapCorpus = mapSource.corpusReceiver(accountId: profileId)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
             let local = completeEntries
@@ -345,6 +346,7 @@ extension BearyProfileViewController {
                     && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
                 strongSelf.yearReviewLocalOwner = bookmarkSourceOwner.accountId == profileId
                     && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
+                receiveMapCorpus(local)
                 strongSelf.modulesLocalCorpus = local
                 BearyDiaryPin.noteEntries(local)
                 if strongSelf.isGuestProfile {
@@ -428,6 +430,7 @@ extension BearyProfileViewController {
                          sourceOwner: BearyBookmarkProjection.Owner? = nil, yearOwnerProofValid: Bool = true) {
         guard let profileId = modulesProfileId, generation == modulesGeneration else { return }
         let requestOwner = sourceOwner ?? BearyBookmarkStore.currentOwner()
+        let receiveMapCorpus = mapSource.corpusReceiver(accountId: profileId)
         let ownerProofValid = yearOwnerProofValid && requestOwner == BearyBookmarkStore.currentOwner()
             && requestOwner.accountId == profileId
         BearyAPI.shared.fetchEntries(scope: .author(profileId), limit: 50, before: before, beforeId: beforeId) { [weak self] result in
@@ -438,6 +441,9 @@ extension BearyProfileViewController {
                 switch result {
                 case .success(let listValue):
                     let fresh = listValue.entries ?? []
+                    if ownerProofValid && requestOwner == BearyBookmarkStore.currentOwner() {
+                        receiveMapCorpus(fresh)
+                    }
                     // 11：seenIds 跨页复用，不再每页从头重建全量集合；
                     // 与 accumulated 同步维护（只进新页条目），代次守卫不动。
                     var seenIds = seenIds
@@ -522,30 +528,8 @@ extension BearyProfileViewController {
         updatePhotoSurfaces()
         // Every render replaces the presentation generation, even when no stats card is shown.
         statsRequest += 1
-        // 地图行显隐（Li 2026-12-17 定版：无带地点日记隐藏）：谓词与地图页
-        // 聚合唯一同源（groups(modulesCorpus)，非 placeholder＋hasLocation），
-        // 不另用 visible 集以免行藏页有图。结果缓存供 frame 布局读，
-        // 布局本身不重算聚合；未到齐分支由 layoutModuleLayer 守卫不露行。
-        mapEntryHasLocatedEntries = BearyLocationMap.hasGroups(entries: modulesCorpus, viewerIsAuthor: isOwnProfile)
-        // 地图小缩略点位：只取可露篇坐标（暗格上锁地点不进，比聚合口径更严）。
-        let mapCoordinates = modulesCorpus.filter { $0.isContentExposable }.compactMap { entry -> CLLocationCoordinate2D? in
-            guard let lat = entry.locationLatitude, let lng = entry.locationLongitude else { return nil }
-            return CLLocationCoordinate2D(latitude: lat, longitude: lng)
-        }
-        if !renderedMapThumbnailCoordinates.elementsEqual(mapCoordinates, by: {
-            $0.latitude == $1.latitude && $0.longitude == $1.longitude
-        }) {
-            renderedMapThumbnailCoordinates = mapCoordinates
-            mapThumbnailView.removeAnnotations(mapThumbnailView.annotations)
-            mapThumbnailView.addAnnotations(mapCoordinates.map { coordinate in
-                let annotation = MKPointAnnotation()
-                annotation.coordinate = coordinate
-                return annotation
-            })
-            if !mapCoordinates.isEmpty {
-                mapThumbnailView.showAnnotations(mapThumbnailView.annotations, animated: false)
-            }
-        }
+        mapSource.requestIfNeeded()
+        refreshMapEntry()
         if modulesLoadFailed || modulesCorpusPartial {
             modulesEmptyStateView.isHidden = true
             // 113 失败态 / 新一轮 06 部分态：已有语料（本轮已拉页、旧全量、
@@ -645,6 +629,33 @@ extension BearyProfileViewController {
             // 不再补一层容器淡入。
             playModulesEntranceIfNeeded()
         }
+    }
+
+    func refreshMapEntry() {
+        let entries = viewerUserIdValue == BearyBookmarkStore.accountId ? mapSource.project(modulesCorpus, includeMissingLocal: true) : []
+        mapEntryHasLocatedEntries = BearyLocationMap.hasGroups(entries: entries, viewerIsAuthor: isOwnProfile)
+        let mapCoordinates = entries.compactMap { entry -> CLLocationCoordinate2D? in
+            guard let lat = entry.locationLatitude, let lng = entry.locationLongitude else { return nil }
+            let coordinate = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            return CLLocationCoordinate2DIsValid(coordinate) ? coordinate : nil
+        }
+        if !renderedMapThumbnailCoordinates.elementsEqual(mapCoordinates, by: {
+            $0.latitude == $1.latitude && $0.longitude == $1.longitude
+        }) {
+            renderedMapThumbnailCoordinates = mapCoordinates
+            mapThumbnailView.removeAnnotations(mapThumbnailView.annotations)
+            mapThumbnailView.addAnnotations(mapCoordinates.map { coordinate in
+                let annotation = MKPointAnnotation()
+                annotation.coordinate = coordinate
+                return annotation
+            })
+            if !mapCoordinates.isEmpty {
+                mapThumbnailView.showAnnotations(mapThumbnailView.annotations, animated: false)
+            } else {
+                mapThumbnailView.setVisibleMapRect(.world, animated: false)
+            }
+        }
+        mapEntryRow.isHidden = !mapEntryHasLocatedEntries
     }
 
     /// 113 失败重试行文案与钮态：加载中显加载态、钮禁用；失败显重试。

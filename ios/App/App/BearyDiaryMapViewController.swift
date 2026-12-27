@@ -34,7 +34,9 @@ import CoreLocation
 // 无图钉时默认视野居中到用户当前城市，不停在整个亚洲。
 
 final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UITableViewDataSource, UITableViewDelegate {
-    var viewerIdAtOpen: Int?
+    let mapSource: DiaryMapSource
+    var mapLookups: BearyLocationDisplayNames.MapLookups
+    var cancelLocalSearch: (() -> Void)?
     var onOpenEntry: ((Entry) -> Void)?
     /// 空态 CTA「写一篇带定位的日记」接线（审查 G16）：本人地图空态时开编辑器；
     /// 由个人页 openDiaryMap 接到容器 presentComposer。
@@ -168,14 +170,14 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 无在途快照时）取，链尾 applyGeocodedGroups 消费后清空。
     var regionBeforeFirstGeocode: MKCoordinateRegion?
 
-    init(initialEntries: [Entry], onOpenEntry: ((Entry) -> Void)?) {
-        self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
-        // 暗格篇不进地图（2026-12-09 暗格）：调用方传进来的旧快照也滤一道。
-        // 上锁篇计入（2026-12-19 Li 定）但只以安全投影进：标题/正文/媒体
-        // 已剥，地图只计篇数日期地点，行显上锁占位（2026-12-20 专家 S1）。
-        self.allEntries = initialEntries.filter { $0.isCountable }.map { $0.mapSafeProjection }
+    init(initialEntries: [Entry], source: DiaryMapSource? = nil, onOpenEntry: ((Entry) -> Void)?) {
+        let authority = source ?? DiaryMapSource()
+        self.mapSource = authority
+        self.mapLookups = authority.makeMapLookups()
+        self.allEntries = authority.project(initialEntries)
         self.onOpenEntry = onOpenEntry
         super.init(nibName: nil, bundle: nil)
+        authority.maps.add(self)
         title = NSLocalizedString("map.title", comment: "")
     }
 
@@ -309,7 +311,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
         if let mapTopBarView { view.bringSubviewToFront(mapTopBarView) }
         // 先用调用方已加载的日记即时成图，再后台拉全量分页替换（不空等）。
-        regroupAndGeocode()
+        if mapSource.isCurrent {
+            regroupAndGeocode()
+        } else {
+            clearMapDataForIdentityChange()
+        }
         // 开发者模式变化：强制空态 / 报错态 / 加载态（见 handleDevModeChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDevModeChanged(_:)), name: .bearyDeveloperModeChanged, object: nil)
         fetchAllEntries()
@@ -371,29 +377,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             savedNavigationBarHidden = navigationController?.isNavigationBarHidden
         }
         navigationController?.setNavigationBarHidden(true, animated: animated)
-        let currentViewerId = SessionManager.shared.currentUser?.id
-        if currentViewerId != viewerIdAtOpen {
-            // 切账号/登录翻转：数据按新账号重算重拉；
-            // 旧 viewer 的内存地理编码缓存一并清掉，不跨账号复用。
-            viewerIdAtOpen = currentViewerId
-            // 先立即撤下旧身份地图数据，再用新身份重拉（见 clearMapDataForIdentityChange）。
+        guard mapSource.isCurrent else {
             clearMapDataForIdentityChange()
-            // 切账号：坐标／聚合标记／层级映射也一并忘掉（旧标记已随
-            // clearMapDataForIdentityChange 撤下；映射不忘，下次重算会把
-            // 旧标记当“已在图”就地更新却不重新上图）。
-            locatedCoordinates.removeAll()
-            clusterAnnotations.removeAll()
-            groupHierarchies.removeAll()
-            hierarchyResolveAttempted.removeAll()
-            lastClusterRawLevel = nil
-            // r17-m3：旧身份的返回记忆一并作废，不带到新身份
-            //（clearMapDataForIdentityChange 已含 cancelGeocoding／
-            // selectedGroup = nil／geocodeCache 清空，分支侧同款调用不再重复）。
-            clearMapReturnContext()
-            fetchAllEntries()
+            mapSource.requestIfNeeded()
+            return
         }
-        // C4：只读返回不重拉（详情真有变化时容器按 id 扇出 applyEditedEntry /
-        // removeDeletedEntry）；切账号是唯一重拉路径，appear 不再无条件刷新。
         // 跳动审计第三批 #6：只读返回当场消费本次恢复——viewWillAppear 在
         // 详情返回时即触发；只靠 regroup 消费时，旗标会一直滞留到下一次
         // 重算才生效，期间用户的新操作会被旧恢复覆盖。已在 regroup 里
@@ -417,6 +405,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     }
 
     deinit {
+        mapLookups.cancel()
+        cancelLocalSearch?()
         activeGeocoder?.cancelGeocode()
     }
 
@@ -472,18 +462,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     var fetchLoadEpoch: Int = 0
     var fetchLoadViewerId: Int?
 
-    /// 乐观删除回滚位点（本批 ①）：remove 时记下的原位；失败时
-    /// restoreDeletedEntry 按位插回（index 为 nil 表示当时不在本页）。
-    struct MapDeleteRemoval {
-        let index: Int?
-    }
-
     /// 拉取 scope（清单第 7 项，Li 拍板）：走 timeline scope（服务端按
     /// session.id 过滤，私密 + 公开 + 投递中全含）；
     /// 2026-12-06 本地优先收窄：他人地图已删，author scope 不再用。
     /// timeline 与 author 同为 created_at DESC
-    /// 游标，分页（before=createdAt + before_id=id）一字不动；切账号后
-    /// fetchAllEntries 自动按新账号重拉。
+    /// 游标，分页（before=createdAt + before_id=id）一字不动。旧页面不跨账号重用。
     var entriesScope: BearyAPI.Scope {
         return .timeline
     }
