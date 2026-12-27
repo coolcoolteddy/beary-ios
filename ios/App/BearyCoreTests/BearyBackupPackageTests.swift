@@ -648,9 +648,16 @@ final class BearyBackupPackageTests: XCTestCase {
         XCTAssertEqual(decodedCount { $0.isArchived }, count { $0.isArchived }, "vault")
         XCTAssertEqual(decodedCount { $0.isPinned }, count { $0.isPinned }, "pinned")
         XCTAssertEqual(decodedCount { $0.isDeviceOnly }, count { $0.isDeviceOnly }, "deviceOnly")
-        XCTAssertEqual(decoded.diaries.flatMap { $0.emotes ?? [] }.compactMap(\.count).reduce(0, +),
-                       payload.diaries.flatMap { $0.emotes ?? [] }.compactMap(\.count).reduce(0, +),
-                       "emote total")
+        func emoteTotal(_ entries: [Entry]) -> Int {
+            var total = 0
+            for entry in entries {
+                for emote in entry.emotes ?? [] {
+                    total += emote.count ?? 0
+                }
+            }
+            return total
+        }
+        XCTAssertEqual(emoteTotal(decoded.diaries), emoteTotal(payload.diaries), "emote total")
         for entry in decoded.diaries {
             XCTAssertTrue(entry.content?.contains("[mood:happy]") == true,
                           "mood marker verbatim \(entry.id ?? "?")")
