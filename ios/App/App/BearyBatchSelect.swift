@@ -61,16 +61,14 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     private var selectAllChecks: [UIImageView] = []
     private var lastAllSelected: Bool?
     private var lastAnnouncedCount: Int?
-    private var entryActionEntryIds: [ObjectIdentifier: String] = [:]
-    private var originalTraits: [ObjectIdentifier: UIAccessibilityTraits] = [:]
     private let actionBar = UIView()
     private var actionButtons: [UIButton] = []
-    private var checkViews: [String: UIView] = [:]
+    private var visibleBindings = Set<BearyBatchRowBinding>()
     private var refreshLink: CADisplayLink?
     /// 上一帧 layoutChecks 签名（性能口径批 20）：可见行 id/视图/
     /// 右移量/选中态无变化时早退，不逐帧重排勾选圈＋bringSubview。
     private var lastLayoutSignature: Int?
-    /// 勾选圈标记：圈挂在可复用行内，复用后靠标记认领孤儿圈清掉。
+    /// 表格内容右移时排除勾选圈，所有权由行绑定维护。
     private static let checkViewTag = 0xBEA12
     /// displayLink 强持有 target，弱代理防控制器被 link 吊住不释放。
     private final class RefreshTarget {
@@ -179,57 +177,41 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
     }
 
     private func refreshAccessibilityEntry() {
-        guard !isActive else { return }
-        for (entryId, _, rowView) in config.visibleRows() {
-            guard let rowView = rowView else { continue }
-            for element in activateElements(in: rowView) {
-                // cell 复用后同一元素换了篇，入口动作须按新 entryId 重挂
-                // （旧闭包预选的是上一行）；同篇不重复挂，防转子每秒重置。
-                guard entryActionEntryIds[ObjectIdentifier(element)] != entryId else { continue }
-                entryActionEntryIds[ObjectIdentifier(element)] = entryId
-                let name = NSLocalizedString("batch.select", comment: "")
-                let actions = (element.accessibilityCustomActions ?? []).filter { $0.name != name }
-                element.accessibilityCustomActions = actions + [UIAccessibilityCustomAction(
-                    name: name) { [weak self] _ in
-                    guard let self = self, !self.isActive else { return false }
-                    self.activate(preselecting: entryId)
-                    return true
-                }]
-            }
+        guard !isActive else {
+            if ownsGlobalSelection { updateAccessibility(visibleBindings) }
+            return
+        }
+        for (id, _, row) in config.visibleRows() {
+            guard let row else { continue }
+            updateAccessibility([BearyBatchRowBinding.bind(row, entryID: id, owner: self)])
         }
     }
 
-    /// 多选态选中读法：元素补 button＋selected trait 与已选/未选值，
-    /// 双击经 Activate 拦截器勾选（与点按同一 toggle）。
-    private func refreshAccessibilitySelection(rows: [(String, CGRect, UIView?)]) {
-        for (entryId, _, rowView) in rows {
-            guard let rowView = rowView else { continue }
-            for element in activateElements(in: rowView) {
-                if originalTraits[ObjectIdentifier(element)] == nil {
-                    originalTraits[ObjectIdentifier(element)] = element.accessibilityTraits
+    private func updateAccessibility(_ bindings: Set<BearyBatchRowBinding>) {
+        let selecting = isActive
+        let name = NSLocalizedString("batch.select", comment: "")
+        for binding in bindings {
+            guard let row = binding.row else { continue }
+            let id = binding.entryID
+            let picked = selected.contains(id)
+            let value = NSLocalizedString(picked ? "tag_picker.selected" : "tag_picker.unselected", comment: "")
+            for element in activateElements(in: row) {
+                binding.update(element, name: name, selected: selecting ? picked : nil,
+                               value: selecting ? value : nil) { [weak self, weak binding] in
+                    guard let self, let row = binding?.row, !self.isExecuting,
+                          self.isActive == selecting,
+                          self.config.visibleRows().contains(where: { $0.0 == id && $0.2 === row }),
+                          self.config.allIds().contains(id) else { return false }
+                    if selecting {
+                        guard self.ownsGlobalSelection else { return false }
+                        self.toggle(id)
+                    } else {
+                        self.activate(preselecting: id)
+                    }
+                    return self.ownsGlobalSelection
                 }
-                var traits = element.accessibilityTraits
-                traits.insert(.button)
-                if selected.contains(entryId) { traits.insert(.selected) } else { traits.remove(.selected) }
-                element.accessibilityTraits = traits
-                element.accessibilityValue = NSLocalizedString(
-                    selected.contains(entryId) ? "tag_picker.selected" : "tag_picker.unselected",
-                    comment: "")
             }
         }
-    }
-
-    private func clearAccessibilitySelection() {
-        for (_, _, rowView) in config.visibleRows() {
-            guard let rowView = rowView else { continue }
-            for element in activateElements(in: rowView) {
-                if let traits = originalTraits[ObjectIdentifier(element)] {
-                    element.accessibilityTraits = traits
-                }
-                element.accessibilityValue = nil
-            }
-        }
-        originalTraits.removeAll()
     }
 
     @objc private func handleEntryLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -325,7 +307,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         isExecuting = false
         config.onActiveChanged?(false)
         lastAnnouncedCount = nil
-        clearAccessibilitySelection()
+        for binding in visibleBindings { binding.clearActions() }
         let releasesGlobal = Self.activeSelector === self && Self.activeActivation == activation
         if releasesGlobal {
             Self.activeSelector = nil
@@ -351,36 +333,26 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 收敛为同钟单转场（进场同口径，见 buildOverlay）。
         // 勾选圈随行同块淡出，不再瞬时消失；动画中重新进入多选时
         // 完成回调不摘新覆盖层（代次守卫），圈由 layoutChecks 接管。
-        // 孤儿圈（淡出中被摘出字典、或随复用行串走）一并收集淡出，
-        // 只清字典会留勾选态在已复位的行上。
-        var fadingChecks = Array(checkViews.values)
-        for (_, _, rowView) in config.visibleRows() {
-            for orphan in rowView?.subviews.filter({ $0.tag == Self.checkViewTag }) ?? []
-            where !fadingChecks.contains(where: { $0 === orphan }) {
-                fadingChecks.append(orphan)
-            }
+        for binding in visibleBindings {
+            hideCheck(binding, exiting: true, animated: !replacing)
         }
+        visibleBindings.removeAll()
         if !replacing, BearyMotion.animated(true), topBar.window != nil {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 self.topBar.alpha = 0
                 self.actionBar.alpha = 0
-                for view in fadingChecks { view.alpha = 0 }
             }, completion: { [weak self] _ in
                 guard let self = self, !self.isActive, self.overlayGeneration == generation else { return }
                 self.topBar.removeFromSuperview()
                 self.actionBar.removeFromSuperview()
                 self.topBar.alpha = 1
                 self.actionBar.alpha = 1
-                for view in fadingChecks { view.removeFromSuperview() }
-                self.checkViews.removeAll()
             })
         } else {
             topBar.removeFromSuperview()
             actionBar.removeFromSuperview()
             topBar.alpha = 1
             actionBar.alpha = 1
-            for view in fadingChecks { view.removeFromSuperview() }
-            checkViews.removeAll()
         }
         // 退出多选恢复容器栏；搜索页本就藏栏（容器切页口径），不误恢复。
         // 不再要求 host 是容器直属页：多选期间 setBarsVisible 仲裁会拦下
@@ -847,6 +819,7 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         // 行触摸门逐帧强制（在签名早退之前）：新滚入/复用行下一帧即禁，
         // 不被签名早退漏掉；签名另含行对象身份，换 cell 不漏。
         enforceRowInteractionGate(rows: rows)
+        var bindings = Set<BearyBatchRowBinding>()
         var hasher = Hasher()
         hasher.combine(host.view.bounds.width)
         hasher.combine(host.view.bounds.height)
@@ -856,6 +829,9 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
             hasher.combine(entryId)
             hasher.combine(selected.contains(entryId))
             if let rowView {
+                let binding = BearyBatchRowBinding.bind(rowView, entryID: entryId, owner: self)
+                bindings.insert(binding)
+                hasher.combine(ObjectIdentifier(binding))
                 hasher.combine(ObjectIdentifier(rowView))
                 for shiftView in shiftViews(for: rowView) {
                     hasher.combine(shiftView.transform.tx)
@@ -866,64 +842,56 @@ final class BearyBatchSelectController: NSObject, UIGestureRecognizerDelegate {
         let signature = hasher.finalize()
         if !animatedShift, signature == lastLayoutSignature { return }
         lastLayoutSignature = signature
-        refreshAccessibilitySelection(rows: rows)
+        for old in visibleBindings.subtracting(bindings) {
+            old.clearActions()
+            old.removeCheck()
+        }
+        visibleBindings = bindings
+        updateAccessibility(bindings)
         applyRowShift(animated: animatedShift, rows: rows)
-        // 清孤儿圈：行复用时 prepareForReuse 复位 transform、圈却
-        // 留在行内串到新条目（日记回原位仍显勾选）。字典外的标记
-        // 圈一律摘；字典内的由下方按选中态处置。
-        let ownedChecks = Set(checkViews.values.map { ObjectIdentifier($0) })
-        for (_, _, rowView) in rows {
-            rowView?.subviews
-                .filter { $0.tag == Self.checkViewTag && !ownedChecks.contains(ObjectIdentifier($0)) }
-                .forEach { $0.removeFromSuperview() }
-        }
-        let visibleIds = Set(rows.map { $0.0 })
-        for (entryId, view) in checkViews
-        where !visibleIds.contains(entryId) || !selected.contains(entryId) {
-            checkViews.removeValue(forKey: entryId)
-            if !selected.contains(entryId), visibleIds.contains(entryId),
-               BearyMotion.animated(true), view.window != nil {
-                // 取消勾选：勾选圈 micro 缩小淡出后摘除；滚出屏的直接摘。
-                UIView.animate(withDuration: BearyMotion.micro, delay: 0, options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
-                    view.alpha = 0
-                    view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
-                }, completion: { _ in view.removeFromSuperview() })
-            } else {
-                view.removeFromSuperview()
+        for binding in bindings {
+            guard let rowView = binding.row else { continue }
+            guard selected.contains(binding.entryID) else {
+                hideCheck(binding, exiting: false, animated: true)
+                continue
             }
-        }
-        for (entryId, _, rowView) in rows where selected.contains(entryId) {
-            guard let rowView = rowView else { continue }
-            let view = checkViews[entryId] ?? makeCheckView()
-            // 勾选圈挂进行 view 本体随滚动同帧移动（2026-12-14 真机：
-            // 挂 host 覆盖层靠定时器追赶，滚动 tracking 中 Timer 停摆，
-            // 圈冻结在旧坐标压错行、还透过半透明顶栏压日历/sticky 头；
-            // 挂行内后由列表自身裁剪与层级管辖）。本地 x 取负让位量
-            // + 左边距，行右移后圈落在屏幕左侧留白区垂直居中。
-            let isNewCheck = checkViews[entryId] == nil
-            if view.superview !== rowView {
-                rowView.addSubview(view)
-                checkViews[entryId] = view
-                if isNewCheck { BearyMotion.popIn(view) }
-            }
-            // 退出淡出中重进：复用的圈 alpha 模型值已被淡出写成 0，
-            // 从呈现值接续淡回，不 snap 也不留隐形圈。
-            if !isNewCheck, view.alpha < 1 {
-                UIView.animate(withDuration: BearyMotion.normal, delay: 0,
-                               options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]) {
+            let previous = binding.check
+            guard let view = binding.showCheck(make: makeCheckView) else { continue }
+            let checkX = rowView is BearyBatchShiftable ? BearySpace.sm : BearySpace.sm - rowShift
+            view.bounds = CGRect(x: 0, y: 0, width: 24, height: 24)
+            view.center = CGPoint(x: checkX + 12, y: rowView.bounds.midY)
+            if view !== previous {
+                BearyMotion.popIn(view)
+            } else if view.alpha < 1 {
+                let restore = {
                     view.alpha = 1
+                    view.transform = CGAffineTransform.identity
+                }
+                if BearyMotion.animated(true), view.window != nil {
+                    UIView.animate(withDuration: BearyMotion.normal, delay: 0,
+                                   options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction],
+                                   animations: restore)
+                } else {
+                    restore()
                 }
             }
-            // 表格行本体不右移，圈落在行内左侧留白；stack 行本体
-            // 右移 rowShift，圈本地 x 须减让位量才落在同一留白区。
-            let checkX = rowView is BearyBatchShiftable
-                ? BearySpace.sm : BearySpace.sm - rowShift
-            let checkFrame = CGRect(x: checkX,
-                                    y: rowView.bounds.midY - 12, width: 24, height: 24)
-            if view.frame != checkFrame { view.frame = checkFrame }
         }
         host.view.bringSubviewToFront(topBar)
         host.view.bringSubviewToFront(actionBar)
+    }
+
+    private func hideCheck(_ binding: BearyBatchRowBinding, exiting: Bool, animated: Bool) {
+        guard let view = binding.check else { return }
+        guard animated, BearyMotion.animated(true), view.window != nil else {
+            binding.removeCheck()
+            return
+        }
+        guard let ticket = binding.beginFade() else { return }
+        UIView.animate(withDuration: exiting ? BearyMotion.normal : BearyMotion.micro, delay: 0,
+                       options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction], animations: {
+            view.alpha = 0
+            if !exiting { view.transform = CGAffineTransform(scaleX: 0.92, y: 0.92) }
+        }, completion: { [weak binding] _ in binding?.finishFade(ticket) })
     }
 
     /// 操作条 L1 影跟随：深浅变了重 apply 换档（深色单层

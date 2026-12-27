@@ -16,6 +16,71 @@ private func bearyDecoder() -> JSONDecoder {
     return d
 }
 
+final class BearyBatchRowBindingTests: XCTestCase {
+    @MainActor
+    func testPinnedAndDatedRowsOwnIndependentChecksDuringInterruptedExit() throws {
+        let owner = NSObject(), pinned = UIView(), dated = UIView()
+        let first = BearyBatchRowBinding.bind(pinned, entryID: "A", owner: owner)
+        let second = BearyBatchRowBinding.bind(dated, entryID: "A", owner: owner)
+        let a = try XCTUnwrap(first.showCheck { UIView() })
+        let b = try XCTUnwrap(second.showCheck { UIView() })
+        XCTAssertTrue(a !== b && a.superview === pinned && b.superview === dated)
+        let old = try XCTUnwrap(first.beginFade())
+        XCTAssertTrue(first.showCheck { UIView() } === a)
+        let latest = try XCTUnwrap(first.beginFade())
+        first.finishFade(old)
+        XCTAssertTrue(a.superview === pinned)
+        first.finishFade(latest)
+        XCTAssertNil(a.superview)
+        XCTAssertTrue(b.superview === dated)
+    }
+
+    @MainActor
+    func testReuseAndSameIDReconfigureRetirePendingFadeImmediately() throws {
+        let row = UIView(), owner = NSObject()
+        for next in ["B", "A"] {
+            let old = BearyBatchRowBinding.bind(row, entryID: "A", owner: owner)
+            let previous = try XCTUnwrap(old.showCheck { UIView() })
+            let fade = try XCTUnwrap(old.beginFade())
+            BearyBatchRowBinding.invalidate(row)
+            XCTAssertNil(previous.superview)
+            let fresh = BearyBatchRowBinding.bind(row, entryID: next, owner: owner)
+            let current = try XCTUnwrap(fresh.showCheck { UIView() })
+            old.finishFade(fade)
+            XCTAssertTrue(current.superview === row)
+            XCTAssertEqual(row.subviews.count, 1)
+        }
+    }
+
+    @MainActor
+    func testActionIdentityAndValuesCannotCrossRebinding() throws {
+        let row = UIView(), owner = NSObject()
+        let a = BearyBatchRowBinding.bind(row, entryID: "A", owner: owner)
+        row.accessibilityTraits = .header
+        row.accessibilityValue = "original"
+        a.update(row, name: "Select", selected: true, value: "picked") { true }
+        let old = try XCTUnwrap(row.accessibilityCustomActions?.first)
+        XCTAssertEqual(old.actionHandler?(old), true)
+        BearyBatchRowBinding.invalidate(row)
+        XCTAssertEqual(row.accessibilityTraits, .header)
+        XCTAssertEqual(row.accessibilityValue, "original")
+        let b = BearyBatchRowBinding.bind(row, entryID: "B", owner: owner)
+        row.accessibilityValue = "new"
+        b.update(row, name: "Select", selected: false, value: "unpicked") { true }
+        XCTAssertEqual(old.actionHandler?(old), false)
+        a.clearActions()
+        XCTAssertEqual(row.accessibilityValue, "unpicked")
+        let replacement = UIAccessibilityCustomAction(name: "Select") { _ in false }
+        row.accessibilityCustomActions = [replacement]
+        row.accessibilityValue = "changed"
+        row.accessibilityTraits = .link
+        b.clearActions()
+        XCTAssertTrue(row.accessibilityCustomActions?.first === replacement)
+        XCTAssertEqual(row.accessibilityValue, "changed")
+        XCTAssertEqual(row.accessibilityTraits, .link)
+    }
+}
+
 final class BearyRouteTests: XCTestCase {
     func testParsePages() {
         XCTAssertEqual(BearyRoute.parse(url: URL(string: "https://teddyhn.com/beary")!), .home)
