@@ -16,6 +16,7 @@ final class DiaryMapSource {
     private var denied: [String: DiaryMapDenial] = [:]
     private var generation = 0
     private var loading = false
+    private var reviewVeto = BearyReviewMapVeto()
     private var tokens: [NSObjectProtocol] = []
     weak var profile: BearyProfileViewController?
     let maps = NSHashTable<BearyDiaryMapViewController>.weakObjects()
@@ -105,13 +106,27 @@ final class DiaryMapSource {
                                     publication: publication, previous: denied[id])
     }
 
+    // This index only vetoes. The existing strict rows dictionary remains the authority.
+    private func corpusVeto() -> Set<String> {
+        guard let profile else { return [] }
+        let revision = profile.reviewPhotoRevision
+        if let value = reviewVeto.value(for: revision) { return value }
+        let value = Set(profile.modulesCorpus.compactMap { veto($0) })
+        reviewVeto = BearyReviewMapVeto(revision: revision, denied: value)
+        return value
+    }
+
+    func reviewEntry(_ candidate: Entry) -> Entry? {
+        guard isCurrent, let id = candidate.id, veto(candidate) == nil,
+              !corpusVeto().contains(id), isCurrent else { return nil }
+        return rows[id]
+    }
+
     func project(_ candidates: [Entry], includeMissingLocal: Bool = false) -> [Entry] {
         guard isCurrent else { return [] }
         // A newer lock may already be present in a page before the primary catches up.
         var protected = Set(candidates.compactMap { veto($0) })
-        if let profile {
-            protected.formUnion(profile.modulesCorpus.compactMap { veto($0) })
-        }
+        protected.formUnion(corpusVeto())
         // A restored row can be absent from an old profile or a complete
         // memory page. Never append it to a partial cursor or a detail lookup.
         if includeMissingLocal {
@@ -182,6 +197,7 @@ final class DiaryMapSource {
         if !sameOwner || !bound { retired = true }
         generation &+= 1
         proof = nil
+        reviewVeto = BearyReviewMapVeto()
         rows.removeAll()
         orderedIds.removeAll()
         for map in maps.allObjects { map.clearMapDataForIdentityChange() }

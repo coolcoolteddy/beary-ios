@@ -6,33 +6,9 @@ import CoreLocation
 
 extension BearyDiaryMapViewController {
 
-    func applyOpaqueNavigationBar() {
-        guard let navigationBar = navigationController?.navigationBar else { return }
-        guard savedNavBarStandardAppearance == nil else { return }
-        savedNavBarStandardAppearance = navigationBar.standardAppearance
-        savedNavBarScrollEdgeAppearance = navigationBar.scrollEdgeAppearance
-        savedNavBarCompactAppearance = navigationBar.compactAppearance
-        let appearance = UINavigationBarAppearance()
-        appearance.configureWithOpaqueBackground()
-        appearance.backgroundColor = BearyColors.bg
-        navigationBar.standardAppearance = appearance
-        navigationBar.scrollEdgeAppearance = appearance
-        navigationBar.compactAppearance = appearance
-    }
-
-    func restoreNavigationBarAppearance() {
-        guard let navigationBar = navigationController?.navigationBar else { return }
-        guard let standard = savedNavBarStandardAppearance else { return }
-        navigationBar.standardAppearance = standard
-        navigationBar.scrollEdgeAppearance = savedNavBarScrollEdgeAppearance
-        navigationBar.compactAppearance = savedNavBarCompactAppearance
-        savedNavBarStandardAppearance = nil
-        savedNavBarScrollEdgeAppearance = nil
-        savedNavBarCompactAppearance = nil
-    }
-
     /// Withdraw the old presentation before scheduling any replacement read.
     func clearMapDataForIdentityChange() {
+        reviewFocusEntryID = nil
         allEntries = []
         guard isViewLoaded else { return }
         mapLookups.cancel()
@@ -53,6 +29,7 @@ extension BearyDiaryMapViewController {
         tableView.isHidden = true
         tableView.tableFooterView = nil
         for cell in tableView.visibleCells {
+            (cell as? BearyReviewMapCell)?.clearPrint()
             cell.contentConfiguration = nil
             cell.accessibilityLabel = nil
         }

@@ -20,6 +20,8 @@ extension BearyProfileViewController {
 
     func refreshReviewBookmarkMarkers(_ projection: BearyBookmarkProjection) {
         bookmarkPresentationProjection = projection
+        reviewMoment.marker.refresh(projection)
+        reviewMoment.marker.updateAccessibilityValue(on: reviewMoment.read)
         if thisDayMainEntry == nil { thisDayBookmarkMarker.clearBinding() }
         else { thisDayBookmarkMarker.refresh(projection) }
         thisDayBookmarkMarker.updateAccessibilityValue(on: thisDayContentStack)
@@ -64,8 +66,10 @@ extension BearyProfileViewController {
     // 切账号 / 换目标：modulesProfileId 变化时语料、随机上一次 id、月历月份、展开态全复位。
 
     func buildPersonalModuleCards() {
-        // —— 写作统计（2026-12-23 Li 定）：只留总篇数+连续
-        // 天数两个大数字无底块，下接本月热力（热力视图自带月/年切换）。
+        thisDayCard.setReviewGlyph(.anniversary)
+        randomCard.setReviewGlyph(.memory)
+        yearCard.setReviewGlyph(.year)
+        // 热力与统计同组，先读日期，再读两个原口径的统计值。
         func makeStatBlock(valueLabel: UILabel, keyText: String) -> UIView {
             let stack = UIStackView(arrangedSubviews: [valueLabel, BearyProfilePersonalModulesCard.statKeyLabel(text: keyText)])
             stack.axis = .vertical
@@ -84,8 +88,6 @@ extension BearyProfileViewController {
         statsGridRowTop = statsRow
         statsCard.useQuietTitle()
         updateStatsGridLayout()
-        statsCard.contentStack.addArrangedSubview(statsRow)
-        statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: statsRow)
         heatmapView.setEmbeddedInCard()
         heatmapView.onSelectDay = { [weak self] dayKey in self?.onOpenTimelineDay?(dayKey) }
         // 本月/全年切换改卡高：脚部 frame 高度须重算（与那年今日展开同款），
@@ -97,7 +99,9 @@ extension BearyProfileViewController {
         heatmapView.onPreparedModelApplied = { [weak self] in
             self?.refreshModulesLayoutPreservingInputFocus()
         }
-        statsCard.contentStack.addArrangedSubview(heatmapView)
+        statsCard.contentStack.insertArrangedSubview(heatmapView, at: 0)
+        statsCard.contentStack.setCustomSpacing(BearySpace.xxl, after: heatmapView)
+        statsCard.contentStack.addArrangedSubview(statsRow)
 
         // —— 那年今日：内容栈（点按进主显篇）+ 展开钮 + 同年多篇列表（展开钮在内容栈外，
         // 避免手势与按钮双触发）。
@@ -118,21 +122,24 @@ extension BearyProfileViewController {
             return true
         }
         thisDayContentStack.bearyAddRowPressFeedback()
-        let thisDayRow = UIStackView(arrangedSubviews: [thisDayContentStack, thisDayThumbView])
-        thisDayRow.axis = .horizontal
-        thisDayRow.spacing = BearySpace.md
-        thisDayRow.alignment = .top
+        reviewSlip.axis = .horizontal
+        reviewSlip.alignment = .center
+        reviewSlip.spacing = BearySpace.lg
+        reviewSlip.addArrangedSubview(thisDayThumbView)
+        reviewSlip.addArrangedSubview(reviewSlipDate)
+        thisDayThumbView.transform = CGAffineTransform(rotationAngle: -0.038)
         NSLayoutConstraint.activate([
-            thisDayThumbView.widthAnchor.constraint(equalToConstant: 72),
-            thisDayThumbView.heightAnchor.constraint(equalToConstant: 72).bearyPriority998(),
+            thisDayThumbView.widthAnchor.constraint(equalTo: reviewSlip.widthAnchor, multiplier: 0.52).bearyPriority998(),
+            thisDayThumbView.heightAnchor.constraint(equalTo: thisDayThumbView.widthAnchor, multiplier: 0.84).bearyPriority998(),
         ])
-        thisDayThumbView.isUserInteractionEnabled = true
-        thisDayCard.contentStack.addArrangedSubview(thisDayRow)
+        thisDayCard.contentStack.addArrangedSubview(reviewYears)
+        thisDayCard.contentStack.addArrangedSubview(reviewSlip)
+        thisDayCard.contentStack.addArrangedSubview(thisDayContentStack)
         thisDayCard.contentStack.addArrangedSubview(thisDayTagsScrollView)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandButton)
         thisDayCard.contentStack.addArrangedSubview(thisDayExpandStack)
         NSLayoutConstraint.activate([
-            thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).bearyPriority998(),
+            thisDayExpandButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
 
         // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
@@ -153,29 +160,20 @@ extension BearyProfileViewController {
             return true
         }
         randomContentStack.bearyAddRowPressFeedback()
-        let randomPhotosRow = UIStackView(arrangedSubviews: [randomThumbView, randomThumbView2])
-        randomPhotosRow.axis = .horizontal
-        randomPhotosRow.alignment = .top
-        randomPhotosRow.distribution = .fill
-        randomPhotosRow.spacing = BearySpace.sm
-        // 每图恒半宽：只有一张时不被 fillEqually 拉满整行。
-        // 高度先用占位，真实尺寸到了再按宽高比改，封顶 240。
+        reviewFragment.spacing = BearySpace.md
+        reviewFragment.alignment = .top
+        reviewFragment.addArrangedSubview(randomContentStack)
+        reviewFragment.addArrangedSubview(randomThumbView)
         let thumbHeight = randomThumbView.heightAnchor.constraint(
             equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
-        let thumb2Height = randomThumbView2.heightAnchor.constraint(
-            equalToConstant: BearyMemoryPhotoLayout.placeholderHeight).bearyPriority998()
         randomThumbHeightConstraint = thumbHeight
-        randomThumb2HeightConstraint = thumb2Height
         NSLayoutConstraint.activate([
-            randomThumbView.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
-            randomThumbView2.widthAnchor.constraint(equalTo: randomPhotosRow.widthAnchor, multiplier: 0.5, constant: -4).bearyPriority998(),
+            randomThumbView.widthAnchor.constraint(equalTo: reviewFragment.widthAnchor, multiplier: 0.33).bearyPriority998(),
             thumbHeight,
-            thumb2Height,
         ])
-        randomThumbView.isUserInteractionEnabled = true
-        randomThumbView2.isUserInteractionEnabled = true
-        randomCard.contentStack.addArrangedSubview(randomContentStack)
-        randomCard.contentStack.addArrangedSubview(randomPhotosRow)
+        randomThumbView.transform = CGAffineTransform(rotationAngle: 0.034)
+        randomThumbView.backgroundColor = .clear
+        randomCard.contentStack.addArrangedSubview(reviewFragment)
         randomCard.contentStack.addArrangedSubview(randomTagsScrollView)
         randomCard.setHeaderAction(randomShuffleButton)
         NSLayoutConstraint.activate([
@@ -526,6 +524,7 @@ extension BearyProfileViewController {
 
     func renderModules() {
         updatePhotoSurfaces()
+        refreshReviewWeek()
         // Every render replaces the presentation generation, even when no stats card is shown.
         statsRequest += 1
         mapSource.requestIfNeeded()
@@ -543,6 +542,8 @@ extension BearyProfileViewController {
             if modulesCorpus.isEmpty {
                 resetRandomPersonMemoryPresentation()
                 if !showingCachedStats {
+                    // Optimistic removal can empty this page before the disk ticket changes.
+                    heatmapView.retirePaperHeatmap()
                     for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                         BearyMotion.setHidden(true, on: card)
                     }
@@ -578,6 +579,7 @@ extension BearyProfileViewController {
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。
             // 模块组无独立组标题行，各卡标题随数据到齐一起出现，不画空卡。
+            heatmapView.retirePaperHeatmap()
             for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                 BearyMotion.setHidden(true, on: card)
             }
@@ -656,6 +658,7 @@ extension BearyProfileViewController {
             }
         }
         mapEntryRow.isHidden = !mapEntryHasLocatedEntries
+        refreshReviewPlaces()
     }
 
     /// 113 失败重试行文案与钮态：加载中显加载态、钮禁用；失败显重试。

@@ -91,6 +91,7 @@ extension BearyEntryImageViewerViewController {
             return
         }
         let point = sender.location(in: view)
+        if chromeVisible && reviewPhotoChrome?.owns(point) == true { return }
         // 重试钮自身 target/action 已处理：舞台手势在此放行，避免同一触摸
         // 再走失败分支重复调 loadCurrent（代次 +1、重复取图）；钮隐藏时
         // 该区域仍走原路径（失败分支／显隐上下栏），行为不变。

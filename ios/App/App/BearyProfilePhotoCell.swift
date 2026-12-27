@@ -69,6 +69,39 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         return labelValue
     }()
 
+    // The feed also uses this cell. A caption exists only in the review contact sheet.
+    private var printCaption: ReviewPrintCaption?
+    private var printBottom: NSLayoutConstraint!
+    var printFrame: CGRect { pressFeedbackView.convert(pressFeedbackView.bounds, to: nil) }
+    var printOrigin: UIView { pressFeedbackView }
+
+    func configurePrint(day: Int?, date: String?, open: @escaping () -> Bool) {
+        printBottom.constant = -ReviewPrintCaption.height
+        photoImageView.layer.cornerRadius = BearyCorners.small
+        printCaption?.isHidden = true
+        printCaption?.open = nil
+        accessibilityCustomActions = nil
+        guard let day, let date else { return }
+        let caption = printCaption ?? ReviewPrintCaption(frame: .zero)
+        if printCaption == nil {
+            printCaption = caption
+            contentView.addSubview(caption)
+            caption.translatesAutoresizingMaskIntoConstraints = false
+            caption.isAccessibilityElement = false
+            NSLayoutConstraint.activate([
+                caption.topAnchor.constraint(equalTo: pressFeedbackView.bottomAnchor),
+                caption.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+                caption.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+                caption.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            ])
+        }
+        caption.day = day
+        caption.open = open
+        caption.isHidden = false
+        let title = NSLocalizedString("trash.restored.view_entry", comment: "") + " · " + date
+        accessibilityCustomActions = [UIAccessibilityCustomAction(name: title) { _ in open() }]
+    }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         // r13-#5：整格即一个无障碍元素（按钮）：序号＋状态进读屏名，
@@ -80,17 +113,18 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         contentView.addSubview(pressFeedbackView)
         pressFeedbackView.addSubview(photoImageView)
         contentView.addSubview(failedLabel)
+        printBottom = pressFeedbackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
         NSLayoutConstraint.activate([
             pressFeedbackView.topAnchor.constraint(equalTo: contentView.topAnchor),
             pressFeedbackView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             pressFeedbackView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            pressFeedbackView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            printBottom,
             photoImageView.topAnchor.constraint(equalTo: pressFeedbackView.topAnchor),
             photoImageView.leadingAnchor.constraint(equalTo: pressFeedbackView.leadingAnchor),
             photoImageView.trailingAnchor.constraint(equalTo: pressFeedbackView.trailingAnchor),
             photoImageView.bottomAnchor.constraint(equalTo: pressFeedbackView.bottomAnchor),
             failedLabel.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            failedLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            failedLabel.centerYAnchor.constraint(equalTo: pressFeedbackView.centerYAnchor),
             failedLabel.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 4),
             failedLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -4),
         ])
@@ -131,6 +165,12 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     }
 
     func discardPhoto() {
+        printCaption?.open = nil
+        printCaption?.isHidden = true
+        printCaption?.day = 0
+        accessibilityCustomActions = nil
+        printBottom.constant = 0
+        photoImageView.layer.cornerRadius = BearyCorners.single
         loadGeneration += 1
         loadingKey = nil
         configuredPhotoID = nil
@@ -283,5 +323,29 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     func retryLoading() {
         guard isFailed, let key = loadingKey else { return }
         configure(imageKey: key, index: photoIndex, total: photoTotal, photoID: configuredPhotoID, sourceIsCurrent: sourceIsCurrent)
+    }
+}
+
+/// Day at the start of each run. VoiceOver gets an action on the existing photo element.
+final class ReviewPrintCaption: UIButton {
+    static var height: CGFloat { max(44, BearyDynamicType.secondaryFont().lineHeight + BearySpace.md) }
+    var day = 0 { didSet { setNeedsDisplay() } }
+    var open: (() -> Bool)? {
+        willSet { if isTracking { cancelTracking(with: nil) } }
+    }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentMode = .redraw
+        addTarget(self, action: #selector(readOriginal), for: .touchUpInside)
+        bearyAddPressFeedback()
+    }
+    required init?(coder: NSCoder) { nil }
+    @objc private func readOriginal() { _ = open?() }
+    override func draw(_ rect: CGRect) {
+        guard day > 0, let c = UIGraphicsGetCurrentContext() else { return }
+        let height = min(bounds.height - BearySpace.sm, BearyDynamicType.secondaryFont().pointSize)
+        BearyReviewInk.digits(String(day), center: CGPoint(x: bounds.midX, y: bounds.midY), height: height,
+                              angle: day.isMultiple(of: 2) ? -3 : 2, color: BearyColors.gray, in: c)
     }
 }

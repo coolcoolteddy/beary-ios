@@ -166,6 +166,7 @@ extension BearyProfileViewController {
     func renderHeatmap(visible: [Entry]) {
         // 无可计篇整卡藏（整页空态接管，不留涟漪空卡＋地图行，2026-12-19 Li 定）。
         heatmapView.isHidden = visible.isEmpty
+        heatmapView.reviewRead = photoSource?.ticketOnly
         heatmapView.configure(entries: visible)
     }
 

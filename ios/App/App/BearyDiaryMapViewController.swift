@@ -51,7 +51,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
     /// 封顶 88% 截住时够不着脚部，故有内容取数失败时状态行旁常驻一个
     /// 重试入口，点按走脚部同款 loadMoreEntries（从中断处续拉）。
     let statusRetryButton = BearyButton.retryInline()
-    let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    let tableView = UITableView(frame: .zero, style: .plain)
+    /// Consumed once, only against the already-authorized location groups.
+    var reviewFocusEntryID: String?
     /// 日记列表底部弹窗（2026-12-01 地图改版）：列表与状态行从页内移进
     /// 系统 sheet（BearySystemSheet：单 custom detent＝内容高、封顶 88%、
     /// 圆角 38pt、抓手下滑／点外收起、无叉叉）；地图铺满整页。
@@ -187,11 +189,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = BearyReviewPaper.page
         // N40 两入口统一顶栏：根页（新导航栈）与 push 路（他人主页栈
-        // 藏导航栏）都走自有 BearyTopBar（玻璃圆＋居中标题浮在地图
-        // 上），系统导航栏两路都藏（viewWillAppear/Disappear 存恢复）。
-        let isRootEntry = navigationController?.viewControllers.count == 1 && presentingViewController != nil
+        // 藏导航栏）都走自有 BearyTopBar（独立于地图的同纸色标题
+        // 和原生返回控件），系统导航栏两路都藏（viewWillAppear/Disappear 存恢复）。
+        let isRootEntry = navigationController?.viewControllers.first === self
         let mapTopBar = BearyTopBar(title: NSLocalizedString("map.title", comment: ""), adaptiveHeight: true) { [weak self] in
             if isRootEntry {
                 self?.didTapClose()
@@ -199,7 +201,11 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
                 self?.didTapPushedBack()
             }
         }
-        mapTopBar.backgroundColor = .clear
+        if isRootEntry {
+            mapTopBar.backButton.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
+            mapTopBar.backButton.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        }
+        mapTopBar.backgroundColor = BearyReviewPaper.page
         mapTopBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(mapTopBar)
         NSLayoutConstraint.activate([
@@ -245,12 +251,16 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         tableView.delaysContentTouches = false
         tableView.showsVerticalScrollIndicator = false
-        // sheet 内列表透出面板 surface3，不用 insetGrouped 默认分组底
-        // （深色与面板、脚部三色分层，2026-12-13 Li 真机报）。
-        tableView.backgroundColor = .clear
+        tableView.backgroundColor = BearyReviewPaper.page
+        tableView.separatorStyle = .none
+        tableView.rowHeight = UITableView.automaticDimension
+        tableView.estimatedRowHeight = 84
+        tableView.sectionHeaderTopPadding = 0
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        BearyReviewPaper.keepTopClear(tableView)
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapCell")
+        tableView.register(BearyReviewMapCell.self, forCellReuseIdentifier: "DiaryMapCell")
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "DiaryMapGroupCell")
         tableView.register(BearySkeletonCell.self, forCellReuseIdentifier: BearySkeletonCell.reuseIdentifier)
         // 同上：tableView 不加进本页，sheet 承载。
@@ -266,7 +276,7 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 本页任数据源／代理，只是不再加进本页视图——弹出 sheet 时由
         // DiaryMapListSheetViewController 承载。
         NSLayoutConstraint.activate([
-            mapView.topAnchor.constraint(equalTo: view.topAnchor),
+            mapView.topAnchor.constraint(equalTo: mapTopBar.bottomAnchor),
             mapView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             mapView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             mapView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -286,7 +296,9 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         var listEntryConfig = UIButton.Configuration.plain()
         listEntryConfig.title = NSLocalizedString("map.list", comment: "")
         listEntryConfig.baseForegroundColor = BearyColors.ink
-        listEntryConfig.background.backgroundColor = BearyColors.surface2
+        listEntryConfig.image = BearyIconImages.image(named: "icon_location", pointSize: 20)
+        listEntryConfig.imagePadding = BearySpace.sm
+        listEntryConfig.background.backgroundColor = BearyReviewPaper.page
         listEntryConfig.background.cornerRadius = 999
         listEntryConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: BearySpace.lg, bottom: 0, trailing: BearySpace.lg)
         listEntryConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
@@ -306,7 +318,8 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         NSLayoutConstraint.activate([
             listEntryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             listEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySpace.lg),
-            listEntryButton.heightAnchor.constraint(equalToConstant: 44),
+            listEntryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            listEntryButton.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor),
         ])
 
         if let mapTopBarView { view.bringSubviewToFront(mapTopBarView) }
@@ -358,7 +371,12 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         // 失败页在位时不弹（失败页须看得见），恢复后由取数成功分支补弹。
         if !hasAutoPresentedListSheet {
             hasAutoPresentedListSheet = true
-            if failureStateView.isHidden {
+            let focus = reviewFocusEntryID
+            reviewFocusEntryID = nil
+            if failureStateView.isHidden, let focus, mapSource.isCurrent,
+               let group = groups.first(where: { $0.entries.contains(where: { $0.id == focus }) }) {
+                selectGroup(group)
+            } else if failureStateView.isHidden {
                 presentListSheet()
             } else {
                 listEntryButton.isHidden = false
@@ -395,7 +413,6 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
             navigationController?.setNavigationBarHidden(savedNavigationBarHidden, animated: animated)
             self.savedNavigationBarHidden = nil
         }
-        restoreNavigationBarAppearance()
         // 页面退出（pop / dismiss）才取消：在途编码换代，CLGeocoder 取消后
         // 的回调即使到达也凭代次丢弃。进详情不算退出，不取消，返回后重拉
         // 完成时 regroup 再换代。
@@ -410,12 +427,15 @@ final class BearyDiaryMapViewController: UIViewController, MKMapViewDelegate, UI
         activeGeocoder?.cancelGeocode()
     }
 
-    /// M-04：地图铺满整页，导航栏默认半透明毛玻璃会透出地图瓦片，
-    /// 深色瓦片下标题对比度不足；本页改不透明底（bg 色），标题始终可读。
-    /// 进页存旧 appearance、出页恢复，全站其他页不受影响。
-    var savedNavBarStandardAppearance: UINavigationBarAppearance?
-    var savedNavBarScrollEdgeAppearance: UINavigationBarAppearance?
-    var savedNavBarCompactAppearance: UINavigationBarAppearance?
+    override func accessibilityPerformEscape() -> Bool {
+        guard presentedViewController == nil else { return false }
+        if navigationController?.viewControllers.first === self {
+            didTapClose()
+        } else {
+            didTapPushedBack()
+        }
+        return true
+    }
     /// N40 统一顶栏与进入前系统导航栏显隐（出页原样恢复）。
     var mapTopBarView: BearyTopBar?
     var savedNavigationBarHidden: Bool?

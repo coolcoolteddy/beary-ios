@@ -13,7 +13,7 @@ def section(source, start, end):
 class ReviewContracts(unittest.TestCase):
     def test_scope_single_update(self):
         source = read("BearyHeatmapView.swift")
-        configure = section(source, "func configure(dayCounts:", "private func beginConfigure()")
+        configure = section(source, "func configure(dayCounts:", "private func beginConfigure(visible: Bool)")
         self.assertIn("heatmapModelQueue.async", configure)
         self.assertIn("BearyHeatmapGridModel.prepare", configure)
         self.assertNotIn("applyScopeState()", configure)
@@ -28,7 +28,10 @@ class ReviewContracts(unittest.TestCase):
 
     def test_year_metadata_eligibility_and_content_privacy(self):
         route = section(read("BearyProfileViewControllerThisDay.swift"), "func openYearReview()", "// MARK: 批 D")
-        self.assertIn("countableEntries", route)
+        self.assertIn("let countable = ticket.proof?.annualRows", route)
+        self.assertIn("opening.readingAnnual(for: account)", route)
+        self.assertIn("row.isCountable", read("BearyProfilePhotoItem.swift"))
+        self.assertNotIn("allEntries: modulesCorpus", route)
         self.assertIn("allEntries: countable", route)
         report = read("BearyYearReviewFancyViewController.swift")
         self.assertIn("$0.isContentExposable", report)

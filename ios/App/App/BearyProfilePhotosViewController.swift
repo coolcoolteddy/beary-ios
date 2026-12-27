@@ -20,7 +20,9 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 本次过滤用的互关态：优先实时值，绝不沿用进页旧值。
     var currentMutualFriend: Bool { mutualFriendProvider?() ?? mutualFriendValue }
     let openingSource: BearyProfilePhotoSource
-    var photoSource: BearyProfilePhotoSource?
+    var photoSource: BearyProfilePhotoSource? {
+        didSet { if photoSource != nil, photoSource !== oldValue { renewPrintDates() } }
+    }
     var photoSourceIsCurrent: Bool {
         openingSource.ownerIsCurrent && photoSource?.isCurrent == true && photoSource?.proof != nil
             && (!ownProfileValue || authorIdValue == nil || authorIdValue == openingSource.owner.accountId)
@@ -143,6 +145,7 @@ final class BearyProfilePhotosViewController: UIViewController {
         })
         // 无障碍：标题允许换到 2 行——长标题＋计数在左右限位内先换行，
         // 而不是单行直接截断；纵向仍由 cappedFont 封顶，见顶栏约束。
+        bar.backgroundColor = BearyReviewPaper.page
         bar.titleLabel.numberOfLines = 2
         return bar
     }()
@@ -154,7 +157,8 @@ final class BearyProfilePhotosViewController: UIViewController {
         layoutValue.sectionInset = UIEdgeInsets(top: 16, left: BearySpace.lg, bottom: 20, right: BearySpace.lg)
         let collectionValue = UICollectionView(frame: .zero, collectionViewLayout: layoutValue)
         collectionValue.translatesAutoresizingMaskIntoConstraints = false
-        collectionValue.backgroundColor = BearyColors.bg
+        collectionValue.backgroundColor = BearyReviewPaper.page
+        BearyReviewPaper.keepTopClear(collectionValue)
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
         collectionValue.delaysContentTouches = false
         collectionValue.delegate = self
@@ -218,7 +222,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// toast＋尾部重试节。
     let photosStatusLabel: UILabel = {
         let labelValue = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray, alignment: .center, lineBreakMode: .byTruncatingTail)
-        labelValue.backgroundColor = BearyColors.bg
+        labelValue.backgroundColor = BearyReviewPaper.page
         return labelValue
     }()
 
@@ -226,6 +230,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 时才出现，单月／无照片时高度 0 不占位）；点按滚到对应月份节头。
     let monthJumpScrollView: BearyTimelineTagsScrollView = {
         let scrollValue = BearyTimelineTagsScrollView()
+        BearyReviewPaper.keepTopClear(scrollValue)
         scrollValue.translatesAutoresizingMaskIntoConstraints = false
         scrollValue.showsHorizontalScrollIndicator = false
         scrollValue.isHidden = true
@@ -244,6 +249,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     var monthJumpHeightConstraint: NSLayoutConstraint?
     /// 上次按月份节建 chip 时的节 key 串——节不变不重建，保跳转条滚动位置。
     var lastMonthJumpKeys = ""
+    var highlightedPrintMonth: Int?
 
     var photosStatusHeightConstraint: NSLayoutConstraint?
 
@@ -251,14 +257,21 @@ final class BearyProfilePhotosViewController: UIViewController {
         super.traitCollectionDidChange(previousTraitCollection)
         // 第 26/27 项：字号档变了重算月份跳转条外层高、刷新月份节头高。
         if isViewLoaded, previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            lastMonthJumpKeys = ""
             updateMonthJumpStrip()
             collectionView.collectionViewLayout.invalidateLayout()
+            collectionView.reloadData()
         }
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        backButtonTapped()
+        return true
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = BearyReviewPaper.page
         view.addSubview(topBarView)
         view.addSubview(collectionView)
         emptyStateView.translatesAutoresizingMaskIntoConstraints = false
@@ -285,8 +298,8 @@ final class BearyProfilePhotosViewController: UIViewController {
             monthJumpStackView.bottomAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.tightGap),
             monthJumpStackView.leadingAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.leadingAnchor, constant: 16),
             monthJumpStackView.trailingAnchor.constraint(equalTo: monthJumpScrollView.contentLayoutGuide.trailingAnchor, constant: -16),
-            // UI 审查二轮第 26 项：chip 行最小 28 随字长，外层高在 updateMonthJumpStrip 同步算。
-            monthJumpStackView.heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
+            // Month links inherit the 44 pt hit target used by the year strip.
+            monthJumpStackView.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
         ])
         // 08：网格不再左右钉满页面——宽约束由 updatePhotosGridWidth 按实宽
         // 定（≥821 取 600 居中，≤820 取全宽），见 viewDidLayoutSubviews。

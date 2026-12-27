@@ -1,0 +1,337 @@
+import UIKit
+
+/// A single print with up to two companions from that same entry. The uneven edge is
+/// an alpha mask on the image. It never captures pixels for a second, stale snapshot.
+final class BearyReviewPrints: UIView {
+    let prints = (0..<3).map { _ in ProfilePhotoButton(type: .custom) }
+    private(set) var ids: [BearyProfilePhotoID] = []
+    private(set) var presented = BearyReviewPrintState<BearyProfilePhotoID>()
+    private var revision: Int { presented.generation }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        for button in prints {
+            button.isHidden = true
+            button.backgroundColor = BearyColors.surface2
+            button.imageView?.contentMode = .scaleAspectFill
+            button.contentHorizontalAlignment = .fill
+            button.contentVerticalAlignment = .fill
+            button.imageView?.clipsToBounds = true
+            button.clipsToBounds = true
+            button.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
+            addSubview(button)
+        }
+        heightAnchor.constraint(equalTo: widthAnchor, multiplier: 2 / 3).bearyPriority998().isActive = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !ids.isEmpty, bounds.width > 0 else { return }
+        let gap = BearySpace.sm
+        let side = bounds.width * 0.28
+        let wide = ids.count == 1 ? bounds.width : bounds.width - side - gap
+        for (index, button) in prints.enumerated() where ids.indices.contains(index) {
+            let h = ids.count == 2 ? bounds.height : (bounds.height - gap) / 2
+            button.frame = index == 0 ? CGRect(x: 0, y: 0, width: wide, height: bounds.height) :
+                CGRect(x: wide + gap, y: CGFloat(index - 1) * (h + gap), width: side, height: h)
+            let path = UIBezierPath()
+            let w = button.bounds.width, height = button.bounds.height
+            let edge: [CGFloat] = [1, 2.2, 0.6, 1.5, 0.3, 2.1, 1.5, 0.5, 1]
+            path.move(to: CGPoint(x: 0, y: edge[0]))
+            for i in 1...8 { path.addLine(to: CGPoint(x: w * CGFloat(i) / 8, y: edge[i])) }
+            for i in (0...8).reversed() {
+                path.addLine(to: CGPoint(x: w * CGFloat(i) / 8, y: height - edge[8 - i]))
+            }
+            path.close()
+            let mask = CAShapeLayer()
+            mask.path = path.cgPath
+            button.layer.mask = mask
+        }
+    }
+
+    func clear() {
+        presented.reset()
+        ids.removeAll()
+        for button in prints {
+            button.layer.removeAllAnimations()
+            button.cancelTracking(with: nil)
+            button.isHidden = true
+            button.photoID = nil
+            button.failed = false
+            button.setImage(nil, for: .normal)
+            button.setTitle(nil, for: .normal)
+            button.accessibilityLabel = nil
+        }
+        isHidden = true
+    }
+
+    func bind(_ photos: [BearyProfilePhotoID], owner: BearyProfileViewController) {
+        clear()
+        guard let source = owner.photoSource?.ticketOnly, source.isCurrent, !photos.isEmpty else { return }
+        let request = revision, epoch = owner.reviewPhotoRevision
+        ids = Array(photos.prefix(prints.count))
+        isHidden = false
+        setNeedsLayout()
+        for (i, id) in ids.enumerated() {
+            let button = prints[i]
+            button.photoID = id
+            button.accessibilityLabel = String(format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), i + 1)
+            button.isHidden = false
+            button.removeTarget(owner, action: #selector(BearyProfileViewController.photosWallButtonTapped(_:)), for: .touchUpInside)
+            button.addTarget(owner, action: #selector(BearyProfileViewController.photosWallButtonTapped(_:)), for: .touchUpInside)
+            guard let url = BearyImageURLs.imageURL(key: id.imageKey, thumb: true) else {
+                button.failed = true
+                button.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+                button.accessibilityLabel = button.currentTitle
+                continue
+            }
+            let width = max(1, owner.headerWidthValue) * traitCollection.displayScale * (i == 0 ? 1 : 0.32)
+            BearyImageLoader.shared.load(url: url, downsampleToWidth: width) { [weak self, weak button, weak owner] image in
+                guard let self, request == self.revision, let button, button.photoID == id,
+                      source.isCurrent, let owner, owner.currentReviewExposure() != nil,
+                      epoch == owner.reviewPhotoRevision, owner.reviewIndex?.offsets[id] != nil,
+                      !self.isHidden, !button.isHidden else { return }
+                button.setImage(image, for: .normal)
+                if self.presented.accept(id, request: request, current: source.isCurrent, loaded: image != nil) {
+                    owner.reviewPrintDidChange()
+                } else if image == nil {
+                    button.failed = true
+                    button.setTitleColor(BearyColors.ink, for: .normal)
+                    button.titleLabel?.font = BearyDynamicType.secondaryFont()
+                    button.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+                    button.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
+                }
+            }
+        }
+    }
+}
+
+final class BearyReviewMomentView: UIStackView {
+    let rail = BearyReviewWeekRail(frame: .zero)
+    let photos = BearyReviewPrints(frame: .zero)
+    let marker = BearyBookmarkMarkerView(frame: .zero)
+    let read = UIControl()
+    let more = BearyHit44Button(type: .system)
+    private let header = UIStackView()
+    private let day = UILabel()
+    private let moment = UIStackView()
+    private let manuscript = BearyReviewInkDate(frame: .zero)
+    private let meta = UILabel()
+    let place = BearyHit44Button(type: .custom)
+    private(set) var placeEntryID: String?
+    private let headline = UILabel()
+    private let excerpt = UILabel()
+    private let tags = UILabel()
+    private let empty = UILabel()
+    private let info = UIStackView()
+    private let text = UIStackView()
+    private let title = UILabel()
+    private let track = UIView()
+    private var trackWidth: NSLayoutConstraint!
+    private var trackHeight: NSLayoutConstraint!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        axis = .vertical
+        spacing = BearySpace.sm
+        header.spacing = BearySpace.sm
+        header.alignment = .center
+        title.text = NSLocalizedString("profile.week.title", comment: "")
+        title.accessibilityTraits.insert(.header)
+        let heading = UIStackView(arrangedSubviews: [BearyReviewPaper.glyph(.week), title])
+        heading.spacing = BearySpace.sm
+        heading.alignment = .center
+        header.addArrangedSubview(heading)
+        header.addArrangedSubview(day)
+        day.textAlignment = .right
+        header.setContentCompressionResistancePriority(.required, for: .vertical)
+        addArrangedSubview(header)
+        track.addSubview(rail)
+        rail.translatesAutoresizingMaskIntoConstraints = false
+        trackWidth = rail.widthAnchor.constraint(equalTo: track.widthAnchor)
+        trackHeight = track.heightAnchor.constraint(equalToConstant: rail.intrinsicContentSize.height)
+        NSLayoutConstraint.activate([
+            trackWidth, trackHeight, rail.topAnchor.constraint(equalTo: track.topAnchor),
+            rail.bottomAnchor.constraint(equalTo: track.bottomAnchor), rail.centerXAnchor.constraint(equalTo: track.centerXAnchor),
+        ])
+        addArrangedSubview(track)
+        moment.axis = .vertical
+        moment.spacing = BearySpace.sm
+        addArrangedSubview(moment)
+        moment.addArrangedSubview(photos)
+        moment.addArrangedSubview(manuscript)
+        moment.addArrangedSubview(info)
+        info.alignment = .center
+        info.spacing = BearySpace.sm
+        info.addArrangedSubview(meta)
+        info.addArrangedSubview(place)
+        place.isHidden = true
+        place.titleLabel?.numberOfLines = 0
+        place.titleLabel?.adjustsFontForContentSizeCategory = true
+        place.contentHorizontalAlignment = .leading
+        place.setImage(BearyIconImages.image(named: "icon_location", pointSize: 16), for: .normal)
+        place.tintColor = BearyColors.ink
+        place.setTitleColor(BearyColors.ink, for: .normal)
+        place.accessibilityHint = NSLocalizedString("map.title", comment: "")
+        place.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
+        place.bearyAddPressFeedback()
+        info.addArrangedSubview(more)
+        more.setContentCompressionResistancePriority(.required, for: .horizontal)
+        more.setContentHuggingPriority(.required, for: .horizontal)
+        more.setTitle(NSLocalizedString("profile.week.read_day", comment: ""), for: .normal)
+        more.setTitleColor(BearyColors.ink, for: .normal)
+        more.setImage(BearyIconImages.image(named: "icon_chevron_right", pointSize: 14), for: .normal)
+        more.tintColor = BearyColors.ink
+        more.semanticContentAttribute = .forceRightToLeft
+        more.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
+        read.isAccessibilityElement = true
+        read.accessibilityTraits = .button
+        read.accessibilityHint = NSLocalizedString("profile.week.read_entry", comment: "")
+        text.axis = .vertical
+        text.spacing = BearySpace.sm
+        text.translatesAutoresizingMaskIntoConstraints = false
+        text.isUserInteractionEnabled = false
+        let titleRow = UIStackView(arrangedSubviews: [headline, marker])
+        titleRow.axis = .horizontal
+        titleRow.spacing = BearySpace.sm
+        titleRow.alignment = .center
+        text.addArrangedSubview(titleRow)
+        text.addArrangedSubview(excerpt)
+        text.addArrangedSubview(tags)
+        read.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: read.leadingAnchor), text.trailingAnchor.constraint(equalTo: read.trailingAnchor),
+            text.topAnchor.constraint(equalTo: read.topAnchor), text.bottomAnchor.constraint(lessThanOrEqualTo: read.bottomAnchor).bearyPriority998(),
+            read.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
+        ])
+        moment.addArrangedSubview(read)
+        empty.textAlignment = .center
+        empty.heightAnchor.constraint(greaterThanOrEqualToConstant: 88).bearyPriority998().isActive = true
+        moment.addArrangedSubview(empty)
+        for label in [title, day, meta, headline, excerpt, tags, empty] {
+            label.textColor = label === title || label === headline || label === excerpt ? BearyColors.ink : BearyColors.gray
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+        }
+        headline.numberOfLines = 2
+        excerpt.numberOfLines = 3
+        tags.numberOfLines = 2
+        headline.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        clear()
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func fit(width: CGFloat, inset: CGFloat = 0) {
+        for group in [header, moment] {
+            group.insetsLayoutMarginsFromSafeArea = false
+            group.isLayoutMarginsRelativeArrangement = true
+            group.layoutMargins = UIEdgeInsets(top: 0, left: inset, bottom: 0, right: inset)
+        }
+        let expanded = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        title.font = BearyDynamicType.titleBoldFont()
+        headline.font = BearyDynamicType.reviewExcerptTitleFont()
+        excerpt.font = BearyDynamicType.diaryBodyFont()
+        day.font = BearyDynamicType.secondaryFont()
+        more.titleLabel?.font = BearyDynamicType.secondaryFont()
+        meta.font = BearyDynamicType.secondaryFont()
+        place.titleLabel?.font = BearyDynamicType.secondaryFont()
+        tags.font = BearyDynamicType.captionFont()
+        empty.font = BearyDynamicType.secondaryFont()
+        let stacked = expanded || title.intrinsicContentSize.width + day.intrinsicContentSize.width + 56 > width - inset * 2
+        header.axis = stacked ? .vertical : .horizontal
+        header.alignment = stacked ? .leading : .center
+        let components: [UIView] = [meta, place, more]
+        let measure = components.filter { !$0.isHidden }.reduce(CGFloat.zero) {
+            $0 + max(0, $1.intrinsicContentSize.width) + BearySpace.sm
+        }
+        let wrap = expanded || measure > width - 2 * inset
+        info.axis = wrap ? .vertical : .horizontal
+        info.alignment = wrap ? .leading : .center
+        trackWidth.constant = max(0, 308 - width)
+        trackHeight.constant = rail.intrinsicContentSize.height
+    }
+
+    func clear() {
+        isHidden = true
+        moment.layer.removeAllAnimations()
+        moment.alpha = 1
+        rail.set([], selected: 0)
+        photos.clear()
+        marker.clearBinding()
+        day.text = nil
+        clearText()
+    }
+
+    func setPlace(_ text: String?, entryID: String?) {
+        if placeEntryID != entryID || text == nil { place.cancelTracking(with: nil) }
+        placeEntryID = text == nil ? nil : entryID
+        place.setTitle(text, for: .normal)
+        place.isHidden = text == nil
+    }
+
+    private func clearText() {
+        setPlace(nil, entryID: nil)
+        for label in [meta, headline, excerpt, tags, empty] { label.attributedText = nil; label.text = nil }
+        read.accessibilityLabel = nil
+        read.accessibilityValue = nil
+        manuscript.text = ""
+        more.cancelTracking(with: nil)
+        read.cancelTracking(with: nil)
+    }
+
+    func render(_ week: BearyReviewWeek, at slot: Int, entry: Entry?, owner: BearyProfileViewController, animate: Bool) {
+        fit(width: bounds.width)
+        let selected = week.days[slot]
+        rail.set(week.days, selected: slot)
+        let crossYear = week.days.first.map { selected.calendar.component(.year, from: $0.date) } !=
+            week.days.last.map { selected.calendar.component(.year, from: $0.date) }
+        day.text = BearyLocalizedDate.formatter(template: crossYear ? "yMMMdEEE" : "MMMdEEE",
+            zhFormat: crossYear ? "yy.MM.dd  EEE" : "M月d日  EEE", timeZone: selected.calendar.timeZone).string(from: selected.date)
+        moment.layer.removeAllAnimations()
+        moment.alpha = 1
+        clearText()
+        photos.clear()
+        marker.clearBinding()
+        isHidden = false
+        empty.isHidden = entry != nil
+        info.isHidden = entry == nil
+        read.isHidden = entry == nil
+        more.isHidden = selected.ids.count < 2
+        manuscript.isHidden = entry == nil || !selected.photos.isEmpty
+        guard let entry else {
+            empty.text = selected.label + "\n" + NSLocalizedString("profile.heatmap.no_entries", comment: "")
+            return
+        }
+        if selected.photos.isEmpty { manuscript.text = selected.ink }
+        else { photos.bind(selected.photos, owner: owner) }
+        let time = entry.createdAt.map {
+            BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: $0), timeZone: entry.diaryCalendar.timeZone)
+        }
+        setPlace(owner.reviewMapPlace(for: entry), entryID: entry.id)
+        meta.text = [time, selected.ids.count > 1 ? selected.count : nil].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        let name = (entry.title ?? "").trimmed
+        headline.attributedText = name.isEmpty ? nil : BearyText.inlineAttributedText(
+            from: name, font: headline.font, color: BearyColors.ink, paragraphStyle: NSMutableParagraphStyle(),
+            dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
+        let body = owner.personalExcerptAttributed(entry: entry, limit: 160, font: excerpt.font)
+        excerpt.attributedText = !name.isEmpty && name == (entry.content ?? "").trimmed ? nil : body
+        excerpt.isHidden = (excerpt.attributedText?.length ?? 0) == 0
+        tags.text = entry.tags?.prefix(3).map { "#" + $0 }.joined(separator: "  ")
+        tags.isHidden = tags.text?.isEmpty != false
+        if name.isEmpty && excerpt.isHidden && tags.isHidden {
+            headline.text = NSLocalizedString("profile.week.read_entry", comment: "")
+        }
+        read.accessibilityLabel = [meta.text, headline.text, excerpt.text, tags.text].compactMap { $0 }.joined(separator: ", ")
+        owner.bindReviewBookmarkMarker(marker, entryId: entry.id, sourceOwner: owner.photoSource?.owner, row: read)
+        if animate && BearyMotion.animated(true) {
+            moment.alpha = 0.76
+            UIView.animate(withDuration: BearyMotion.cardPressRelease, delay: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut]) {
+                self.moment.alpha = 1
+            }
+        }
+    }
+}

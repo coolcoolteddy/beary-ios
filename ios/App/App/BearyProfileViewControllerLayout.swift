@@ -36,13 +36,17 @@ extension BearyProfileViewController {
         guard footerWidth > 0 else { return }
         let photosView = makePhotosFooterView()
         if !mapEntryInternalConstraintsActivated {
+            mapEntryRow.addSubview(mapEntryMark)
             mapEntryRow.addSubview(mapEntryLabel)
             mapEntryRow.addSubview(mapEntryChevronView)
             mapEntryRow.addSubview(mapThumbnailView)
             mapEntryRow.addSubview(mapEntryButton)
             NSLayoutConstraint.activate([
-                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapEntryMark.leadingAnchor.constraint(equalTo: mapEntryRow.leadingAnchor),
+                mapEntryMark.centerYAnchor.constraint(equalTo: mapEntryLabel.centerYAnchor),
+                mapEntryLabel.leadingAnchor.constraint(equalTo: mapEntryMark.trailingAnchor, constant: BearySpace.sm),
                 mapEntryLabel.topAnchor.constraint(equalTo: mapEntryRow.topAnchor),
+                mapEntryLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).bearyPriority998(),
                 mapEntryLabel.trailingAnchor.constraint(lessThanOrEqualTo: mapEntryChevronView.leadingAnchor, constant: -BearySpace.sm),
                 mapEntryChevronView.trailingAnchor.constraint(equalTo: mapEntryRow.trailingAnchor),
                 mapEntryChevronView.centerYAnchor.constraint(equalTo: mapEntryLabel.centerYAnchor),
@@ -187,6 +191,17 @@ extension BearyProfileViewController {
             removeObsoleteViews()
             return
         }
+        if !reviewMoment.isHidden {
+            retain(reviewMoment)
+            let weekWidth = min(footerWidth, max(7 * 44, columnWidth))
+            reviewMoment.fit(width: weekWidth, inset: (weekWidth - columnWidth) / 2)
+            let measured = reviewMoment.systemLayoutSizeFitting(
+                CGSize(width: weekWidth, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            reviewMoment.frame = CGRect(x: (footerWidth - weekWidth) / 2, y: totalHeight,
+                                        width: weekWidth, height: ceil(measured.height))
+            totalHeight += ceil(measured.height) + BearySpace.xxxl
+        }
         if !modulesContainer.isHidden {
             let modulesWidth = columnWidth
             let modulesX = columnX
@@ -220,37 +235,35 @@ extension BearyProfileViewController {
         // 频繁时新建整卡按钮会取消进行中的点按（点不进去）。
         let peopleExposure = BearyPeopleStore.currentExposure()
         if peopleExposure == nil { BearyPeopleStore.requestExposure() }
-        let peopleGroups = BearyPeopleStore.visibleGroups(in: peopleExposure)
-        let peopleEntries = peopleExposure?.entries ?? []
+        let peopleStamp = peopleExposure.flatMap { BearyPeopleStore.PresentationStamp(exposure: $0) }
+        let people = BearyPeopleStore.displayedPeople(in: peopleExposure)
         let scope = peopleExposure?.scope
-        let peopleSignature = "\(BearyPeopleStore.currentGroupsRevision)|\(BearyPeopleStore.currentAvatarRevision)|\(Int(footerWidth))|\(BearyPeopleStore.displayedPeople(in: peopleExposure).map { $0.id + $0.name }.joined(separator: ","))|\(peopleGroups.filter { $0.personId == nil && !$0.ignored }.count)|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
+        let peopleSignature = "\(traitCollection.preferredContentSizeCategory.rawValue)|\(peopleStamp?.groupsGeneration ?? -1)|\(peopleStamp?.groupsRevision ?? -1)|\(peopleStamp?.avatarRevision ?? -1)|\(peopleStamp?.namesRevision ?? -1)|\(peopleStamp?.recognition == true)|\(scope?.ownerGeneration ?? 0)|\(Int(footerWidth))|\(people.map { $0.id + $0.name }.joined(separator: ","))|\(scope?.accountId ?? 0)|\(scope?.authEpoch ?? 0)|\(scope?.sessionGeneration ?? 0)|\(scope?.archiveRevision ?? 0)|\(scope?.trashSequence ?? 0)|\(scope?.tombstoneRevision ?? 0)|\(scope?.publicationGeneration ?? 0)|\(scope?.generation ?? 0)"
         let peopleView: UIView?
-        if cachedPeopleModuleSignature == peopleSignature {
+        if cachedPeopleModuleSignature == peopleSignature, peopleStamp?.isCurrentForPresentation() == true {
             peopleView = cachedPeopleModuleView
         } else {
-            peopleView = BearyPeopleModule.make(entries: peopleEntries, groups: peopleGroups, width: footerWidth) { [weak self] in
-                guard let self = self else { return }
-                let list = BearyPeopleListViewController()
-                let nav = UINavigationController(rootViewController: list)
-                nav.modalPresentationStyle = .fullScreen
-                var presenter: UIViewController = self
-                while let presented = presenter.presentedViewController { presenter = presented }
-                presenter.present(nav, animated: true)
-            }
+            let inset = max(0, columnX - BearySpace.lg)
+            peopleView = BearyPeopleModule.make(proof: peopleExposure, stamp: peopleStamp, people: people,
+                                                 width: footerWidth - 2 * inset,
+                                                 onResize: { [weak self] shelf in
+                guard let self, self.cachedPeopleModuleView === shelf else { return }
+                self.refreshFooter()
+            }, onOpen: { [weak self] person in self?.presentReviewPeople(person) })
             cachedPeopleModuleView = peopleView
             cachedPeopleModuleSignature = peopleSignature
         }
-        if let peopleView {
-            peopleView.frame = CGRect(x: 0, y: totalHeight + 16, width: footerWidth, height: peopleView.frame.height)
+        if let peopleView, !peopleView.isHidden, peopleView.frame.height > 0 {
+            peopleView.frame.origin = CGPoint(x: max(0, columnX - BearySpace.lg), y: totalHeight + BearySpace.xxxl)
             retain(peopleView)
-            totalHeight += 16 + peopleView.frame.height
+            totalHeight = peopleView.frame.maxY
         }
         // 地图行无带地点日记隐藏（Li 2026-12-17 定版）：谓词缓存见
         // renderModules（与地图聚合同源）；加载未到齐不露行（防缓存语料
         // 提前露出再跳位），失败/部分态已加载部分有地点照常显。
         if mapEntryHasLocatedEntries && (modulesCorpusComplete || modulesLoadFailed || modulesCorpusPartial) {
-            let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 16 - BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
-            let mapHeight = max(headerHeight, 16) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
+            let headerHeight = mapEntryLabel.sizeThatFits(CGSize(width: max(columnWidth - 24 - 16 - 2 * BearySpace.sm, 0), height: .greatestFiniteMagnitude)).height
+            let mapHeight = max(headerHeight, 24) + BearySpace.md + 126 // beary-lint: allow — V2 已批准的地图缩略高度
             mapEntryRow.frame = CGRect(x: columnX, y: totalHeight + BearySpace.xxxl, width: columnWidth, height: mapHeight)
             retain(mapEntryRow)
             totalHeight += BearySpace.xxxl + mapHeight

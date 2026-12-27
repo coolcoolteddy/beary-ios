@@ -30,7 +30,8 @@ final class BearyProfilePhotosMonthHeaderView: UICollectionReusableView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(title: String) {
-        titleLabel.text = title
+    func configure(title: NSAttributedString) {
+        titleLabel.accessibilityTraits = .header
+        titleLabel.attributedText = title
     }
 }

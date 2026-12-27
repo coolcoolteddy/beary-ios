@@ -150,7 +150,8 @@ def check(src):
             'bound, !BearyLocalClearDurableState.hasUnresolved else', 'let next = DiaryMapSource(replacing: self)',
             'next.profile = profile\n            profile.mapSource = next\n            next.requestIfNeeded()',
             'self.orderedIds = ordered', 'return orderedIds.compactMap { protected.contains($0) ? nil : rows[$0] }',
-            'protected.formUnion(profile.modulesCorpus', 'guard let proof, isCurrent else',
+            'protected.formUnion(corpusVeto())', 'Set(profile.modulesCorpus.compactMap { veto($0) })',
+            'reviewVeto.value(for: revision)', 'reviewVeto = BearyReviewMapVeto()', 'guard let proof, isCurrent else',
             'self?.submitIfCurrent(start) ?? false',
             'BearyTombstoneStore.performIfPeopleExposureCurrent(proof.tombstoneRevision) {\n'
             '            submitted = BearyPeoplePublicationFence.shared.performIfCurrent(proof.publication, start)\n'

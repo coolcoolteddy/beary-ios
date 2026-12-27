@@ -23,7 +23,8 @@ assert "yearReviewEntrance(countable: countable" in tap
 assert "renderedYearEntrance == entrance" in tap
 assert "renderedYearEntranceOwner == owner" in tap
 assert "guard yearReviewPageActive, isViewLoaded, !view.isHidden" in tap
-assert "modulesCorpusComplete || modulesCorpusPartial || modulesLoadFailed" in tap
+assert "modulesCorpusComplete, !modulesCorpusPartial, !modulesLoadFailed" in tap
+assert "opening.readingAnnual" in tap and "ticket.proof?.annualRows" in tap
 assert "year: entrance.year" in tap and "availableYears.first" not in tap
 cold = snapshot.split("func renderYearFromSnapshot()", 1)[1].split("func refreshYearEntranceForCurrentDate", 1)[0]
 assert "applyYearEntrance(nil, owner: nil, animated: false)" in cold

@@ -29,12 +29,14 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.sheetBackground
+        view.backgroundColor = BearyReviewPaper.page
         attachContentViews()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        // The shared presenter has installed its default by now. Match our reading surface.
+        view.backgroundColor = BearyReviewPaper.page
         // 同一 sheet 实例可多次 present：上次 dismiss 时两个视图已交回，
         // viewDidLoad 不重跑，在这里按需重新挂载。
         if tableView.superview == nil {
@@ -54,15 +56,19 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         statusStackView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusStackView)
         view.addSubview(tableView)
+        let equalWidth = tableView.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor)
+        equalWidth.priority = .defaultHigh
         sheetConstraints = [
             // unslop 26：快照 sheet 同款——状态行顶留抓手避让（顶距＝列表顶留白 6
             // ＋抓手高 4＋16），抓手不再压在状态行文字中间。
-            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + 16),
-            statusStackView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            statusStackView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            statusStackView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.listTopPadding + BearySheetChrome.grabberHeight + BearySpace.lg),
+            statusStackView.leadingAnchor.constraint(equalTo: tableView.leadingAnchor, constant: BearySpace.lg),
+            statusStackView.trailingAnchor.constraint(equalTo: tableView.trailingAnchor, constant: -BearySpace.lg),
             tableView.topAnchor.constraint(equalTo: statusStackView.bottomAnchor, constant: BearySpace.sm),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tableView.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            tableView.widthAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.widthAnchor),
+            tableView.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth),
+            equalWidth,
             tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ]
         NSLayoutConstraint.activate(sheetConstraints)
@@ -114,7 +120,8 @@ final class DiaryMapListSheetViewController: UIViewController, BearySystemSheetS
         let listHeight = tableView.contentSize.height
         // 状态行按实际可用宽（左右各 BearySpace.lg）拟合：compressedSize
         // 不传宽，文案换行时量出的高与实际排版对不上。
-        let statusWidth = max(0, view.bounds.width - BearySpace.lg * 2)
+        let column = tableView.bounds.width > 0 ? tableView.bounds.width : min(view.bounds.width, BearyDesktop.columnWidth)
+        let statusWidth = max(0, column - BearySpace.lg * 2)
         let statusHeight = statusWidth > 0
             ? statusStackView.systemLayoutSizeFitting(
                 CGSize(width: statusWidth, height: UIView.layoutFittingCompressedSize.height),

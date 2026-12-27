@@ -720,7 +720,7 @@ enum BearyPeopleStore {
     /// stop after three valid references, detail retains the full count.
     static func personPresentation(of person: BearyPerson, in exposure: Exposure,
                                    groups: [BearyFaceGroup], portraits: BearyPortraitGroups?, recognition: Bool,
-                                   photoLimit: Int? = nil) -> PersonPresentation {
+                                   photoLimit: Int? = nil, keepOccurrences: Bool = false) -> PersonPresentation {
         if person.isDerived {
             guard exposure.sourceVerified, let evidence = exposure.index.byName[person.name], evidence.id == person.id else {
                 return PersonPresentation(mentions: [], photoRefs: [])
@@ -731,7 +731,7 @@ enum BearyPeopleStore {
                 guard let id = entry.id else { continue }
                 for key in entry.images ?? [] {
                     let ref = BearyFacePhotoRef(entryId: id, imageKey: key)
-                    guard exposure.allowed.contains(ref), seen.insert(key).inserted else { continue }
+                    guard exposure.allowed.contains(ref), keepOccurrences || seen.insert(key).inserted else { continue }
                     photos.append(ref)
                     if let photoLimit, photos.count >= photoLimit { break outer }
                 }
@@ -752,7 +752,7 @@ enum BearyPeopleStore {
                 let ref = BearyFacePhotoRef(entryId: id, imageKey: key)
                 guard exposure.allowed.contains(ref),
                       mentionedIds.contains(id) || groupRefs.contains(ref),
-                      seenImages.insert(key).inserted else { continue }
+                      keepOccurrences || seenImages.insert(key).inserted else { continue }
                 refs.append(ref)
                 if let photoLimit, refs.count >= photoLimit { break photos }
             }
@@ -1094,65 +1094,16 @@ enum BearyPeopleModule {
         return groups.contains { $0.personId == nil && !$0.ignored }
     }
 
-    static func make(entries: [Entry], groups: [BearyFaceGroup], width: CGFloat, onTap: @escaping () -> Void) -> UIView? {
-        let proof = BearyPeopleStore.currentExposure()
-        let people = BearyPeopleStore.displayedPeople(in: proof)
-        let unnamed = groups.filter { $0.personId == nil && !$0.ignored }
-        guard isVisible(people: people, groups: groups) else { return nil }
-        let container = UIView()
-        container.frame = CGRect(x: 0, y: 0, width: width, height: 96)
-        let title = UILabel()
-        title.font = BearyDynamicType.sectionTitleFont()
-        title.adjustsFontForContentSizeCategory = true
-        title.textColor = BearyColors.ink
-        title.text = NSLocalizedString("people.title", comment: "")
-        title.frame = CGRect(x: 20, y: 0, width: width - 64, height: 28)
-        container.addSubview(title)
-        let chevron = BearyIconImageView.make(
-            image: BearyIconImages.image(named: "icon_chevron_right", pointSize: 16))
-        chevron.frame = CGRect(x: width - 36, y: 6, width: 16, height: 16)
-        container.addSubview(chevron)
-        // 内容露出来：最近提及的人物首字圆 + 名字横排，未命名组提示起名。
-        let sorted = people.map { person -> (BearyPerson, Int) in
-            let date = person.isDerived ? person.createdAt
-                : (BearyPeopleStore.mentions(of: person, in: entries).first?.createdAt ?? person.createdAt)
-            return (person, date)
-        }.sorted { $0.1 > $1.1 }.map { $0.0 }
-        var x: CGFloat = 20
-        for person in sorted.prefix(6) {
-            let chip = makeAvatarChip(person: person, proof: proof)
-            chip.frame = CGRect(x: x, y: 36, width: 52, height: 60)
-            container.addSubview(chip)
-            x += 60
-            if x > width - 72 { break }
-        }
-        if sorted.isEmpty {
-            let empty = UILabel()
-            empty.font = BearyDynamicType.secondaryFont()
-            empty.adjustsFontForContentSizeCategory = true
-            empty.textColor = BearyColors.gray
-            empty.text = String(format: NSLocalizedString("people.module.unnamed_format", comment: ""), unnamed.count)
-            empty.frame = CGRect(x: 20, y: 40, width: width - 40, height: 24)
-            container.addSubview(empty)
-        } else if !unnamed.isEmpty {
-            let hint = UILabel()
-            hint.font = BearyDynamicType.captionFont()
-            hint.adjustsFontForContentSizeCategory = true
-            hint.textColor = BearyColors.orange
-            hint.text = String(format: NSLocalizedString("people.module.unnamed_format", comment: ""), unnamed.count)
-            hint.frame = CGRect(x: 20, y: 96 - 20, width: width - 40, height: 18)
-            container.addSubview(hint)
-            container.frame.size.height = 116
-        }
-        let button = UIButton(type: .custom)
-        button.frame = container.bounds
-        button.accessibilityLabel = NSLocalizedString("people.title", comment: "")
-        button.addAction(UIAction { _ in onTap() }, for: .touchUpInside)
-        button.bearyAddPressFeedback()
-        container.addSubview(button)
-        return container
+    @MainActor
+    static func make(proof: BearyPeopleStore.Exposure?, stamp: BearyPeopleStore.PresentationStamp?,
+                     people: [BearyPerson], width: CGFloat,
+                     onResize: @escaping (UIView) -> Void,
+                     onOpen: @escaping (BearyPerson?) -> Void) -> UIView? {
+        guard let proof, let stamp, stamp.scope == proof.scope, stamp.isCurrentForPresentation() else { return nil }
+        let shelf = BearyReviewPeopleShelf(frame: CGRect(x: 0, y: 0, width: width, height: 0))
+        shelf.configure(people: people, proof: proof, stamp: stamp, onResize: onResize, onOpen: onOpen)
+        return shelf
     }
-
     static func makeAvatarChip(person: BearyPerson, proof: BearyPeopleStore.Exposure?) -> UIView {
         let name = person.name
         let chip = UIView()
@@ -1188,6 +1139,148 @@ enum BearyPeopleModule {
         label.frame = CGRect(x: 0, y: 46, width: 52, height: 16)
         chip.addSubview(label)
         return chip
+    }
+}
+
+/// Root excerpt of the existing paper list. Same source, identity, photo limit and gesture as the full list.
+@MainActor
+private final class BearyReviewPeopleShelf: UIView {
+    private var rows: [BearyPersonListCell] = []
+    private var stamp: BearyPeopleStore.PresentationStamp?
+    private var hint: UIButton?
+    private var titleHeight: CGFloat = 44
+
+    func configure(people: [BearyPerson], proof: BearyPeopleStore.Exposure,
+                   stamp: BearyPeopleStore.PresentationStamp, onResize: @escaping (UIView) -> Void,
+                   onOpen: @escaping (BearyPerson?) -> Void) {
+        isHidden = true
+        accessibilityElementsHidden = true
+        let heading = UIButton(type: .custom)
+        heading.setTitle(NSLocalizedString("people.title", comment: ""), for: .normal)
+        heading.setTitleColor(BearyColors.ink, for: .normal)
+        heading.titleLabel?.font = BearyDynamicType.titleBoldFont()
+        heading.titleLabel?.adjustsFontForContentSizeCategory = true
+        heading.titleLabel?.numberOfLines = 0
+        heading.contentHorizontalAlignment = .leading
+        heading.tintColor = BearyColors.ink
+        heading.setImage(BearyReviewPaper.TitleGlyph.people.image, for: .normal)
+        heading.titleEdgeInsets.left = BearySpace.sm
+        heading.accessibilityTraits.insert(.header)
+        heading.addAction(UIAction { _ in onOpen(nil) }, for: .touchUpInside)
+        heading.bearyAddPressFeedback()
+        addSubview(heading)
+        titleHeight = max(44, BearyDynamicType.titleBoldFont().lineHeight.rounded(.up) + BearySpace.sm)
+        heading.frame = CGRect(x: BearySpace.lg, y: 0, width: max(0, bounds.width - 2 * BearySpace.lg), height: titleHeight)
+        let arrow = BearyReviewPaper.glyph("icon_chevron_right")
+        heading.addSubview(arrow)
+        NSLayoutConstraint.activate([
+            arrow.centerYAnchor.constraint(equalTo: heading.centerYAnchor),
+            arrow.trailingAnchor.constraint(equalTo: heading.trailingAnchor),
+        ])
+        self.stamp = stamp
+        for event in BearyProfilePhotoSource.invalidations + [.bearyPeopleExposureDidChange, .bearyPeopleGroupsDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(checkStamp), name: event, object: nil)
+        }
+        let entries = proof.entries
+        BearyPeopleStore.presentationQueue.async { [weak self] in
+            guard stamp.isFullyCurrent() else { return }
+            let ranked = people.map { person -> (BearyPerson, Int) in
+                let date = person.isDerived ? person.createdAt
+                    : (BearyPeopleStore.mentions(of: person, in: entries).first?.createdAt ?? person.createdAt)
+                return (person, date)
+            }.sorted { $0.1 > $1.1 }.prefix(3)
+            // Never pair a freshly sampled stamp/portrait with links from a previous scan.
+            let projection = BearyPeopleStore.detailGroupProjection(in: proof)
+            let scan = BearyReviewScanRevision(generation: stamp.groupsGeneration, revision: stamp.groupsRevision)
+            if let projection, !scan.accepts(projection.generation, projection.revision) { return }
+            guard stamp.isFullyCurrent() else { return }
+            // Unknown group file: manual and explicit mention evidence only.
+            let groups = projection?.groups ?? []
+            let portraits = projection?.portraits
+            guard BearyPeopleModule.isVisible(people: people, groups: groups) else { return }
+            let snapshots = ranked.map { person, _ in
+                (person, BearyPeopleStore.personPresentation(of: person, in: proof,
+                    groups: groups, portraits: portraits, recognition: stamp.recognition, photoLimit: 3))
+            }
+            guard stamp.isFullyCurrent() else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.stamp == stamp, stamp.isFullyCurrent(),
+                      BearyPeopleStore.displayedPeople(in: proof) == people else { return }
+                let unnamed = groups.filter { $0.personId == nil && !$0.ignored }.count
+                if unnamed > 0 {
+                    let button = UIButton(type: .custom)
+                    button.titleLabel?.numberOfLines = 0
+                    button.titleLabel?.font = BearyDynamicType.secondaryFont()
+                    button.titleLabel?.adjustsFontForContentSizeCategory = true
+                    button.contentHorizontalAlignment = .leading
+                    button.setTitleColor(BearyColors.gray, for: .normal)
+                    button.setTitle(String(format: NSLocalizedString("people.module.unnamed_format", comment: ""), unnamed), for: .normal)
+                    button.addAction(UIAction { [weak self] _ in
+                        guard self?.stamp?.isFullyCurrent() == true else { return }
+                        onOpen(nil)
+                    }, for: .touchUpInside)
+                    button.bearyAddPressFeedback()
+                    self.hint = button
+                    self.addSubview(button)
+                }
+                for (person, content) in snapshots {
+                    let cell = BearyPersonListCell(style: .default, reuseIdentifier: nil)
+                    let count = content.mentions.count
+                    let number = count == 0 ? "" : NSString.localizedStringWithFormat(
+                        NSLocalizedString("people.mentions_format", comment: "") as NSString, count) as String
+                    cell.configure(person: person, countText: number, photoRefs: content.photoRefs,
+                                   initialPhoto: nil, proof: proof,
+                                   isCurrent: { [weak self] in self?.stamp == stamp && stamp.isCurrentForPresentation() },
+                                   avatar: content.avatar, onOpen: { [weak self] in
+                        guard self?.stamp == stamp, stamp.isFullyCurrent() else { return }
+                        onOpen(person)
+                    }, onPage: { _ in })
+                    self.rows.append(cell)
+                    self.addSubview(cell)
+                }
+                guard stamp.isCurrentForPresentation() else { self.clearExpiredRows(); return }
+                self.accessibilityElementsHidden = false
+                self.isHidden = false
+                self.measure()
+                onResize(self)
+            }
+        }
+    }
+
+    @objc nonisolated private func checkStamp() {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { clearExpiredRows() }
+        } else {
+            DispatchQueue.main.async { [weak self] in self?.clearExpiredRows() }
+        }
+    }
+
+    private func clearExpiredRows() {
+        guard stamp?.isCurrentForPresentation() != true else { return }
+        isHidden = true
+        accessibilityElementsHidden = true
+        stamp = nil
+        rows.forEach { $0.revokePhotos(); $0.removeFromSuperview() }
+        rows.removeAll()
+        hint?.setTitle(nil, for: .normal)
+        hint?.isHidden = true
+    }
+
+    private func measure() {
+        var y = titleHeight
+        for cell in rows {
+            let fit = cell.contentView.systemLayoutSizeFitting(CGSize(width: bounds.width, height: 0),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            cell.frame = CGRect(x: 0, y: y, width: bounds.width, height: ceil(fit.height))
+            y = cell.frame.maxY
+        }
+        if let hint {
+            let width = max(0, bounds.width - 2 * BearySpace.lg)
+            let size = hint.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+            hint.frame = CGRect(x: BearySpace.lg, y: y, width: width, height: max(44, ceil(size.height)))
+            y = hint.frame.maxY
+        }
+        frame.size.height = y
     }
 }
 
@@ -1358,7 +1451,7 @@ private final class BearyPersonListCell: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = BearyColors.bg
+        backgroundColor = BearyReviewPaper.page
         selectionStyle = .default
         isAccessibilityElement = false
         openButton.translatesAutoresizingMaskIntoConstraints = false
@@ -1504,6 +1597,13 @@ private final class BearyPersonListCell: UITableViewCell {
 }
 
 final class BearyPeopleListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    weak var reviewOwner: BearyProfileViewController?
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard navigationController?.topViewController === self else { return false }
+        dismiss(animated: BearyMotion.animated(true))
+        return true
+    }
     private let tableView = UITableView(frame: .zero, style: .plain)
     private var people: [BearyPerson] = []
     private var unnamed: [BearyFaceGroup] = []
@@ -1537,7 +1637,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        BearyReviewPaper.apply(to: self)
         title = NSLocalizedString("people.title", comment: "")
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .add, target: self, action: #selector(addPersonTapped))
@@ -1545,7 +1645,8 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         let closeButton = BearyButton.closeButton()
         closeButton.addAction(UIAction { [weak self] _ in self?.dismiss(animated: true) }, for: .touchUpInside)
         navigationItem.leftBarButtonItem = UIBarButtonItem(customView: closeButton)
-        tableView.backgroundColor = BearyColors.bg
+        tableView.backgroundColor = BearyReviewPaper.page
+        BearyReviewPaper.keepTopClear(tableView)
         tableView.separatorStyle = .none
         tableView.dataSource = self
         tableView.delegate = self
@@ -1553,12 +1654,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         tableView.rowHeight = UITableView.automaticDimension
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
-        NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        BearyReviewPaper.center(tableView, in: view)
         NotificationCenter.default.addObserver(self, selector: #selector(exposureChanged),
             name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(groupsChanged),
@@ -1719,6 +1815,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
               let person = people.first(where: { $0.id == id }) else { return }
         guard let exposure, exposure.scope.isCurrent(), BearyPeopleStore.displayedPeople(in: exposure).contains(person) else { return }
         let detail = BearyPersonDetailViewController(person: person)
+        detail.reviewOwner = reviewOwner
         navigation.pushViewController(detail, animated: BearyMotion.animated(true))
     }
 
@@ -1756,7 +1853,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
             return row
         }
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        cell.backgroundColor = BearyColors.bg
+        cell.backgroundColor = BearyReviewPaper.page
         cell.textLabel?.font = BearyDynamicType.secondaryFont()
         cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
@@ -1901,6 +1998,37 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     private weak var avatarPicker: PHPickerViewController?
     private var picking: (edit: AvatarEdit, token: UUID)?
 
+    weak var reviewOwner: BearyProfileViewController?
+    weak var reviewViewer: BearyEntryImageViewerViewController?
+    private(set) var reviewBook: BearyReviewPeoplePages?
+    private weak var reviewStrip: UIScrollView?
+
+    func withdrawReviewPrints() {
+        guard reviewBook != nil else { return }
+        reviewBook = nil
+        reviewStrip?.accessibilityElementsHidden = true
+        reviewStrip?.isHidden = true
+        for case let image as UIImageView in reviewStrip?.subviews ?? [] {
+            image.image = nil
+            image.subviews.forEach { $0.removeFromSuperview() }
+        }
+    }
+
+    func reviewPhotosChanged() {
+        guard isViewLoaded, reviewOwner != nil else { return }
+        presentationIdentity = nil
+        refreshExposure()
+    }
+
+    func acceptsReviewPrint(_ id: BearyProfilePhotoID, stamp: BearyPeopleStore.PresentationStamp) -> Bool {
+        let ref = BearyFacePhotoRef(entryId: id.entryId, imageKey: id.imageKey)
+        guard let owner = reviewOwner, let book = reviewBook, owner.photoSourceIsCurrent,
+              book.revision == owner.reviewPhotoRevision, owner.reviewIndex?.offsets[id] != nil,
+              book.pages.index(of: id) != nil, book.links.contains(ref) else { return false }
+        return currentTarget && presentationStamp == stamp && stamp.isCurrentForPresentation()
+            && exposure?.allowed.contains(ref) == true
+    }
+
     private var person: BearyPerson
     private var groupProjection: BearyPeopleStore.DetailGroupProjection?
     private var presentationStamp: BearyPeopleStore.PresentationStamp?
@@ -1982,6 +2110,10 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         let identity = PresentationIdentity(target)
         if validTarget, let stamp, stamp.isCurrentForPresentation(), presentationIdentity == identity,
            pendingStamp == stamp || presentationStamp == stamp { return }
+        reviewViewer?.retireProfilePages()
+        reviewViewer = nil
+        reviewBook = nil
+        reviewOwner?.reviewPeopleDetail = self
         presentationGeneration += 1
         let generation = presentationGeneration
         pendingStamp = validTarget ? stamp : nil
@@ -1997,6 +2129,8 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             BearyPeopleStore.requestExposure()
             return
         }
+        let paper = reviewOwner?.photoSourceIsCurrent == true ? reviewOwner?.reviewIndex : nil
+        let ownerRevision = reviewOwner?.reviewPhotoRevision
         BearyPeopleStore.presentationQueue.async { [weak self] in
             let abandon = { [weak self] in
                 DispatchQueue.main.async { [weak self] in
@@ -2008,8 +2142,16 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             }
             guard stamp.isFullyCurrent() else { abandon(); return }
             let groupProjection = BearyPeopleStore.detailGroupProjection(in: proof, personId: target.id)
+            let scan = BearyReviewScanRevision(generation: stamp.groupsGeneration, revision: stamp.groupsRevision)
+            if let groupProjection, !scan.accepts(groupProjection.generation, groupProjection.revision) {
+                abandon()
+                return
+            }
             let content = BearyPeopleStore.personPresentation(of: target, in: proof,
-                groups: groupProjection?.groups ?? [], portraits: groupProjection?.portraits, recognition: stamp.recognition)
+                groups: groupProjection?.groups ?? [], portraits: groupProjection?.portraits,
+                recognition: stamp.recognition, keepOccurrences: paper != nil)
+            let book = paper.map { BearyReviewPeoplePages(revision: $0.revision, items: $0.items,
+                                                         permitted: content.photoRefs) }
             guard stamp.isFullyCurrent() else { abandon(); return }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.presentationGeneration == generation, self.pendingStamp == stamp else { return }
@@ -2020,19 +2162,22 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
                 self.pendingStamp = nil
                 self.presentationStamp = stamp
                 self.cachedPresentation = content
+                self.reviewBook = self.reviewOwner?.reviewPhotoRevision == ownerRevision
+                    && self.reviewOwner?.photoSourceIsCurrent == true ? book : nil
                 self.groupProjection = groupProjection
                 self.tableView.reloadData()
             }
         }
     }
     private var photoRefs: [BearyFacePhotoRef] {
-        guard presentationStamp?.isCurrentForPresentation() == true else { return [] }
+        guard reviewOwner == nil || reviewBook != nil,
+              presentationStamp?.isCurrentForPresentation() == true else { return [] }
         return cachedPresentation?.photoRefs ?? []
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        BearyReviewPaper.apply(to: self)
         title = nil
         bookmarkPresentationProjection = BearyBookmarkStore.currentProjection()
         bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
@@ -2045,18 +2190,14 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
                 marker.updateAccessibilityValue(on: cell)
             }
         }
-        tableView.backgroundColor = BearyColors.bg
+        tableView.backgroundColor = BearyReviewPaper.page
+        BearyReviewPaper.keepTopClear(tableView)
         tableView.separatorStyle = .none
         tableView.dataSource = self
         tableView.delegate = self
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
-        NSLayoutConstraint.activate([
-            tableView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-            tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
+        BearyReviewPaper.center(tableView, in: view)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshExposure),
             name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshExposure),
@@ -2069,11 +2210,12 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         refreshExposure()
     }
 
-    func numberOfSections(in tableView: UITableView) -> Int { 4 }
+    func numberOfSections(in tableView: UITableView) -> Int { 5 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return !currentTarget || (person.isDerived && !hasPublishedContent) ? 0 : 3
+        case 0: return !currentTarget || (person.isDerived && !hasPublishedContent) ? 0 : 1
+        case 4: return !currentTarget || (person.isDerived && !hasPublishedContent) ? 0 : 2
         case 1: return hasPublishedContent ? 1 : 0
         case 2: return hasPublishedContent ? mentions.count : 0
         default: return hasPublishedContent ? (groups.isEmpty ? 1 : 3) : 0
@@ -2091,7 +2233,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        cell.backgroundColor = BearyColors.bg
+        cell.backgroundColor = BearyReviewPaper.page
         cell.textLabel?.font = BearyDynamicType.secondaryFont()
         cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
@@ -2100,10 +2242,13 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         cell.detailTextLabel?.textColor = BearyColors.gray
         cell.selectionStyle = .none
         if person.isDerived && !hasPublishedContent { return cell }
-        if indexPath.section != 0, !hasPublishedContent { return cell }
+        if indexPath.section != 0, !hasPublishedContent, indexPath.section != 4 { return cell }
         switch (indexPath.section, indexPath.row) {
         case (0, 0):
             cell.textLabel?.text = person.name
+            cell.textLabel?.font = BearyDynamicType.titleBoldFont()
+            cell.textLabel?.numberOfLines = 0
+            cell.detailTextLabel?.numberOfLines = 0
             if hasPublishedContent {
                 cell.selectionStyle = .default
                 cell.accessibilityTraits.insert(.button)
@@ -2121,7 +2266,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
                            Self.dateText($0.createdAt))
                 }
             }
-        case (0, 1):
+        case (4, 0):
             cell.textLabel?.text = NSLocalizedString("people.birthday.title", comment: "")
             if let m = person.birthdayMonth, let d = person.birthdayDay {
                 cell.detailTextLabel?.text = String(
@@ -2131,7 +2276,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             }
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
-        case (0, 2):
+        case (4, 1):
             cell.textLabel?.text = NSLocalizedString("people.birthday.reminder", comment: "")
             let toggle = UISwitch()
             toggle.isOn = person.reminderOn
@@ -2141,19 +2286,48 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             if photoRefs.isEmpty {
                 cell.textLabel?.text = NSLocalizedString("people.detail.no_photos", comment: "")
             } else {
-                cell.textLabel?.text = NSString.localizedStringWithFormat(
+                let count = UILabel()
+                count.text = NSString.localizedStringWithFormat(
                     NSLocalizedString("people.detail.photos_format", comment: "") as NSString, photoRefs.count) as String
+                count.numberOfLines = 0
+                count.font = BearyDynamicType.captionFont()
+                count.adjustsFontForContentSizeCategory = true
+                count.textColor = BearyColors.gray
                 let strip = makePhotoStrip()
-                strip.frame = CGRect(x: 16, y: 44, width: tableView.bounds.width - 32, height: 76)
-                cell.contentView.addSubview(strip)
+                let stack = UIStackView(arrangedSubviews: [strip, count])
+                stack.axis = .vertical
+                stack.spacing = BearySpace.sm
+                stack.translatesAutoresizingMaskIntoConstraints = false
+                cell.contentView.addSubview(stack)
+                cell.isAccessibilityElement = false
+                NSLayoutConstraint.activate([
+                    strip.heightAnchor.constraint(equalToConstant: Self.printHeight).bearyPriority998(),
+                    stack.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: BearySpace.sm),
+                    stack.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -BearySpace.lg),
+                    stack.leadingAnchor.constraint(equalTo: cell.contentView.leadingAnchor, constant: BearySpace.lg),
+                    stack.trailingAnchor.constraint(equalTo: cell.contentView.trailingAnchor, constant: -BearySpace.lg),
+                ])
             }
         case (2, _):
             let currentMentions = mentions
             if currentMentions.indices.contains(indexPath.row) {
                 let entry = currentMentions[indexPath.row]
-                cell.textLabel?.text = Self.dateText(entry.createdAt)
-                cell.detailTextLabel?.text = (entry.title?.isEmpty == false ? entry.title : entry.content)
-                cell.detailTextLabel?.numberOfLines = 2
+                guard entry.isContentExposable else { return cell }
+                cell.textLabel?.font = BearyDynamicType.captionFont()
+                cell.textLabel?.textColor = BearyColors.gray
+                if let time = entry.createdAt {
+                    cell.textLabel?.text = BearyLocalizedDate.yearMonthDayString(
+                        from: Date(millisecondsSince1970: time), timeZone: entry.diaryCalendar.timeZone)
+                }
+                cell.detailTextLabel?.font = BearyDynamicType.reviewExcerptTitleFont()
+                cell.detailTextLabel?.textColor = BearyColors.ink
+                cell.detailTextLabel?.text = entry.title?.isEmpty == false ? entry.title : entry.content
+                cell.detailTextLabel?.numberOfLines = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 0 : 3
+                if reviewOwner != nil {
+                    cell.accessibilityIdentifier = entry.id
+                    cell.accessibilityTraits.insert(.button)
+                    cell.selectionStyle = .default
+                }
                 let marker = BearyBookmarkMarkerView(frame: .zero)
                 if let projection = bookmarkPresentationProjection,
                    canDisplayBookmark(projection) {
@@ -2182,22 +2356,33 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         return cell
     }
 
-    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        if indexPath.section == 1, !photoRefs.isEmpty { return 132 }
-        return UITableView.automaticDimension
+    private static let printHeight: CGFloat = 132
+    private static let printWidth: CGFloat = 108
+
+    func tableView(_ tableView: UITableView, willDisplayHeaderView view: UIView, forSection section: Int) {
+        guard let header = view as? UITableViewHeaderFooterView else { return }
+        var background = UIBackgroundConfiguration.clear()
+        background.backgroundColor = BearyReviewPaper.page
+        header.backgroundConfiguration = background
+        header.textLabel?.textColor = BearyColors.ink
+        header.textLabel?.font = BearyDynamicType.sectionTitleFont()
     }
 
     private func makePhotoStrip() -> UIView {
         let scroll = UIScrollView()
         scroll.showsHorizontalScrollIndicator = false
         var x: CGFloat = 0
-        for ref in photoRefs.prefix(12) {
+        let revision = reviewBook?.revision
+        if revision != nil { reviewStrip = scroll }
+        var occurrences = BearyReviewPeoplePages.Ordinals()
+        for (position, ref) in photoRefs.prefix(12).enumerated() {
+            let id = occurrences.next(ref)
             let imageView = UIImageView()
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = BearyCorners.small
             imageView.backgroundColor = BearyColors.surface2
-            imageView.frame = CGRect(x: x, y: 0, width: 76, height: 76)
+            imageView.frame = CGRect(x: x, y: 0, width: Self.printWidth, height: Self.printHeight)
             scroll.addSubview(imageView)
             if let proof = exposure, let stamp = presentationStamp,
                stamp.isCurrentForPresentation(), proof.allowed.contains(ref),
@@ -2210,23 +2395,44 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
                     DispatchQueue.main.async {
                         guard let self, let imageView, self.presentationGeneration == generation,
                               self.presentationStamp == stamp, stamp.isCurrentForPresentation(),
-                              self.photoRefs.contains(ref) else { return }
+                              self.cachedPresentation?.photoRefs.indices.contains(position) == true,
+                              self.cachedPresentation?.photoRefs[position] == ref,
+                              self.reviewBook?.revision == revision else { return }
+                        let mayOpen = self.acceptsReviewPrint(id, stamp: stamp)
+                        guard revision == nil || mayOpen else { return }
                         imageView.image = image
-                        guard proof.ownedPhotos.contains(ref) else { return }
+                        let mayEdit = proof.ownedPhotos.contains(ref)
+                        guard mayOpen || mayEdit else { return }
                         let button = UIButton(type: .custom)
                         button.frame = imageView.bounds
-                        button.accessibilityLabel = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
-                        button.addAction(UIAction { [weak self] _ in
-                            self?.confirmAvatar(ref, stamp: stamp)
+                        let editLabel = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
+                        button.accessibilityLabel = mayOpen
+                            ? String(format: NSLocalizedString("detail.image_counter_accessibility", comment: ""),
+                                     position + 1, self.photoRefs.count) : editLabel
+                        if mayOpen && mayEdit {
+                            button.menu = UIMenu(children: [UIAction(title: editLabel) { [weak self] _ in
+                                self?.confirmAvatar(ref, stamp: stamp)
+                            }])
+                            button.accessibilityCustomActions = [UIAccessibilityCustomAction(name: editLabel) { [weak self] _ in
+                                guard let self, stamp.isFullyCurrent() else { return false }
+                                self.confirmAvatar(ref, stamp: stamp)
+                                return true
+                            }]
+                        }
+                        button.addAction(UIAction { [weak self, weak imageView] _ in
+                            guard let self, let imageView, stamp.isFullyCurrent(),
+                                  self.reviewBook?.revision == revision else { return }
+                            if mayOpen { self.openReviewPrint(id, imageView: imageView, stamp: stamp) }
+                            else { self.confirmAvatar(ref, stamp: stamp) }
                         }, for: .touchUpInside)
                         imageView.isUserInteractionEnabled = true
                         imageView.addSubview(button)
                     }
                 }
             }
-            x += 84
+            x += Self.printWidth + BearySpace.xs
         }
-        scroll.contentSize = CGSize(width: x, height: 76)
+        scroll.contentSize = CGSize(width: max(0, x - BearySpace.xs), height: Self.printHeight)
         return scroll
     }
 
@@ -2256,7 +2462,17 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         tableView.deselectRow(at: indexPath, animated: true)
         if indexPath.section == 0, indexPath.row == 0 {
             if let cell = tableView.cellForRow(at: indexPath) { showAvatarOptions(from: cell) }
-        } else if indexPath.section == 0, indexPath.row == 1 {
+        } else if indexPath.section == 2 {
+            let current = mentions
+            guard current.indices.contains(indexPath.row), let id = current[indexPath.row].id,
+                  let cell = tableView.cellForRow(at: indexPath), cell.accessibilityIdentifier == id,
+                  let owner = reviewOwner, let stamp = presentationStamp, stamp.isFullyCurrent(),
+                  let proof = owner.liveLeafExposure, proof.scope == stamp.scope,
+                  let row = proof.entries.first(where: { $0.id == id && $0.isContentExposable }),
+                  current[indexPath.row].isContentExposable, stamp.isFullyCurrent(),
+                  navigationController?.topViewController === self, presentedViewController == nil else { return }
+            owner.onOpenEntry?(row)
+        } else if indexPath.section == 4, indexPath.row == 0 {
             if person.isDerived { confirmManualProfile() } else { pickBirthday() }
         } else if indexPath.section == 3, !groups.isEmpty {
             switch indexPath.row {

@@ -3,8 +3,9 @@ import UIKit
 // O-2 拆分：照片墙脚部／灯箱／地图／登录（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 // 2026-12-10：齿轮已撤（设置只从抽屉进），本文件不再有齿轮动作。
 
-private final class ProfilePhotoButton: UIButton {
+final class ProfilePhotoButton: UIButton {
     var photoID: BearyProfilePhotoID?
+    var bindingRevision = 0
     var failed = false
 }
 
@@ -16,11 +17,17 @@ extension BearyProfileViewController {
 
     private func hidePhotoSurfaces() {
         photoWallViewer?.retireProfilePages()
+        reviewPeopleMedia.withdraw()
+        reviewPeopleDetail?.withdrawReviewPrints()
+        for map in mapSource.maps.allObjects { map.withdrawReviewMapPrints() }
+        withdrawReviewWeek()
+        withdrawReviewLeaves()
         presentedPhotosVC?.withdrawPhotos(reloading: photoSource == nil)
         cachedPhotosFooterView?.isHidden = true
         cachedPhotosFooterView = nil
         cachedPhotosFooterSignature = nil
         cachedPhotoIDs = []
+        cachedPreviewIDs = []
     }
 
     @objc func photoAuthorityChanged() {
@@ -49,8 +56,9 @@ extension BearyProfileViewController {
             }
             return
         }
+        guard reviewIndex != nil else { prepareReviewPhotos(); return }
         if let viewer = photoWallViewer {
-            let pages = BearyProfilePhotoPages(photoWallPhotosValue)
+            guard let pages = reviewIndex?.pages else { return }
             if pages != viewer.profilePages { viewer.syncProfilePages(pages, hasMorePages: false) }
         }
         presentedPhotosVC?.refreshFromPhotoSource()
@@ -67,22 +75,28 @@ extension BearyProfileViewController {
     /// 无图时回 nil——整区不出现，不留空标题。墙点按直进大图灯箱（见
     /// presentPhotosLightbox），“更多照片”进全量照片页。
     func makePhotosFooterView() -> UIView? {
-        let photos = photoWallPhotosValue
+        guard photoSourceIsCurrent, let projection = reviewIndex else { return nil }
+        let all = projection.items
+        // Suppress matching artwork on the paper only. Viewer order and occurrence identity stay intact.
+        let shown = reviewPresentedIDs
+        let photos = all.lazy.filter { !shown.contains($0.id) }
         let wall = Array(photos.prefix(6))
-        let ids = wall.map(\.id)
-        if ids != cachedPhotoIDs {
+        let ids = projection.pages.ids
+        let previewIDs = wall.map(\.id)
+        if ids != cachedPhotoIDs || previewIDs != cachedPreviewIDs {
+            cachedPreviewIDs = previewIDs
             cachedPhotosFooterView?.isHidden = true
             cachedPhotosFooterView = nil
             cachedPhotoIDs = ids
         }
-        guard !wall.isEmpty, let source = photoSource?.ticketOnly else {
+        guard !all.isEmpty, let source = photoSource?.ticketOnly else {
             cachedPhotosFooterView = nil
             cachedPhotosFooterSignature = nil
             return nil
         }
         let footerWidth = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
         guard footerWidth > 0 else { return cachedPhotosFooterView }
-        let totalCount = photos.count
+        let totalCount = all.count
         let columnInset = reviewSectionInset
         // 112：签名须含字号档，否则字号变化后 refreshFooter() 仍命中旧缓存、
         // 旧拟合高度原样返回；宽度保持在末尾，列宽后缀守卫（viewDidLayoutSubviews）口径不动。
@@ -92,8 +106,11 @@ extension BearyProfileViewController {
         }
         cachedPhotosFooterView?.isHidden = true
         let container = UIView()
-        container.backgroundColor = BearyColors.bg
+        container.backgroundColor = .clear
         let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.titleBoldFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
+        let mark = BearyReviewPaper.glyph(.photos)
+        container.addSubview(mark)
+        titleLabel.numberOfLines = 0
         titleLabel.text = NSLocalizedString("profile.photos.title", comment: "")
         let moreButton = BearyHit44Button(type: .custom)
         moreButton.translatesAutoresizingMaskIntoConstraints = false
@@ -107,9 +124,8 @@ extension BearyProfileViewController {
         moreButton.titleEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 2) // beary-lint: allow
         moreButton.addTarget(self, action: #selector(morePhotosButtonTapped), for: .touchUpInside)
         moreButton.bearyAddPressFeedback()
-        // 展示审计 G2-07：照片总数 ≤6 时墙已展示全部，「更多」钮隐藏
-        //（点进全量页看到的与墙上完全一致）；超过 6 张才显示。
-        moreButton.isHidden = totalCount <= 6
+        // 完整相册仍包含首屏照片。只在墙上已展示全部时隐藏入口。
+        moreButton.isHidden = totalCount == wall.count
         container.addSubview(titleLabel)
         container.addSubview(moreButton)
         // 40 + 16 = 56：左右各 20 边距＋两道 8 间距；footerWidth 已回退且守卫 > 0，备用宽不触发。
@@ -128,11 +144,10 @@ extension BearyProfileViewController {
                 let photoButton = ProfilePhotoButton(type: .custom)
                 photoButton.translatesAutoresizingMaskIntoConstraints = false
                 photoButton.backgroundColor = BearyColors.surface2
-                photoButton.layer.cornerRadius = BearyCorners.single
+                photoButton.layer.cornerRadius = BearyCorners.small
                 photoButton.clipsToBounds = true
                 photoButton.imageView?.contentMode = .scaleAspectFill
                 photoButton.imageView?.clipsToBounds = true
-                photoButton.tag = photoIndex
                 // 第三轮第 7 项：失败格文案字号（成功格标题恒为空，不受影响）。
                 photoButton.titleLabel?.font = BearyDynamicType.buttonSmallFont()
                 photoButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -151,6 +166,7 @@ extension BearyProfileViewController {
                     photoButton.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
                     let id = wall[photoIndex].id
                     photoButton.photoID = id
+                    photoButton.tag = projection.offsets[id] ?? -1
                     let imageKey = id.imageKey
                     if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                         photoButton.setImage(localImage, for: .normal)
@@ -189,7 +205,7 @@ extension BearyProfileViewController {
                 }
                 NSLayoutConstraint.activate([
                     photoButton.widthAnchor.constraint(equalToConstant: cellSide),
-                    photoButton.heightAnchor.constraint(equalToConstant: cellSide),
+                    photoButton.heightAnchor.constraint(equalToConstant: (cellSide * 1.12).rounded(.down)),
                 ])
                 rowStack.addArrangedSubview(photoButton)
             }
@@ -197,7 +213,9 @@ extension BearyProfileViewController {
             container.addSubview(rowStack)
         }
         var constraints: [NSLayoutConstraint] = [
-            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
+            mark.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
+            mark.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: mark.trailingAnchor, constant: BearySpace.sm),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: moreButton.leadingAnchor, constant: -BearySpace.sm),
             moreButton.topAnchor.constraint(equalTo: container.topAnchor),
             moreButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
@@ -208,7 +226,10 @@ extension BearyProfileViewController {
             gridRows[0].topAnchor.constraint(equalTo: moreButton.bottomAnchor, constant: BearySpace.sm),
             gridRows[0].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
         ]
-        if wall.count > 3 {
+        if wall.isEmpty {
+            for row in gridRows { row.isHidden = true }
+            constraints.append(moreButton.bottomAnchor.constraint(equalTo: container.bottomAnchor))
+        } else if wall.count > 3 {
             constraints += [
                 gridRows[1].topAnchor.constraint(equalTo: gridRows[0].bottomAnchor, constant: 8),
                 gridRows[1].leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: columnInset),
@@ -268,11 +289,25 @@ extension BearyProfileViewController {
 
     @objc func photosWallButtonTapped(_ sender: UIButton) {
         guard let button = sender as? ProfilePhotoButton, let id = button.photoID,
-              let source = photoSource?.ticketOnly, photoSourceIsCurrent, let footer = cachedPhotosFooterView,
-              !footer.isHidden, !button.isHidden, button.isDescendant(of: footer),
-              cachedPhotoIDs.indices.contains(button.tag), cachedPhotoIDs[button.tag] == id else { return }
-        let pages = BearyProfilePhotoPages(photoWallPhotosValue)
-        guard pages.matches(id, at: button.tag) else { return }
+              let source = photoSource?.ticketOnly, photoSourceIsCurrent, !button.isHidden else { return }
+        guard let pages = reviewIndex?.pages else { return }
+        if reviewMoment.photos.prints.contains(where: { $0 === button }) {
+            guard currentReviewExposure() != nil, !reviewMoment.isHidden, !reviewMoment.photos.isHidden,
+                  reviewMoment.photos.ids.contains(id), let index = pages.index(of: id) else { return }
+            button.tag = index
+            if button.failed {
+                reviewMoment.photos.bind(reviewMoment.photos.ids, owner: self)
+                refreshFooter()
+                return
+            }
+        } else if liveReviewPrint(button, id: id), let index = pages.index(of: id) {
+            button.tag = index
+        } else {
+            guard let footer = cachedPhotosFooterView, !footer.isHidden, button.isDescendant(of: footer),
+                  cachedPreviewIDs.contains(id) else { return }
+        }
+        guard cachedPhotoIDs.indices.contains(button.tag), cachedPhotoIDs[button.tag] == id,
+              pages.matches(id, at: button.tag) else { return }
         if button.failed, let url = BearyImageURLs.imageURL(key: id.imageKey, thumb: true) {
             let side = button.bounds.width > 0 ? button.bounds.width : 100
             if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: side * UIScreen.main.scale) {
@@ -295,20 +330,36 @@ extension BearyProfileViewController {
         }
         guard presentedViewController == nil else { return }
         presentImageViewer(imageKeys: pages.imageKeys, startIndex: button.tag, entryIds: pages.entryIds,
-                           thumbnail: button.currentImage, originFrame: button.convert(button.bounds, to: nil)) { [weak self] viewer in
+                           thumbnail: button.currentImage ?? (button.superview as? UIImageView)?.image, originFrame: button.convert(button.bounds, to: nil),
+                           originCornerRadius: button.layer.cornerRadius) { [weak self] viewer in
             self?.photoWallViewer = viewer
             viewer.profilePages = pages
             viewer.profileSourceIsCurrent = { [weak self] in source.isCurrent && self?.photoSourceIsCurrent == true }
+            viewer.reviewPhotoRead = { [weak self, weak viewer] id in
+                guard let self, let viewer, self.photoWallViewer === viewer,
+                      source.isCurrent, self.photoSourceIsCurrent else { return nil }
+                guard let projection = self.reviewIndex, projection.revision == self.reviewPhotoRevision,
+                      let index = projection.offsets[id], projection.pages.matches(id, at: index),
+                      let entry = self.photoSource?.proof?.entry(projection.items[index].entry) else { return nil }
+                return entry
+            }
             viewer.dismissOriginKeyProvider = { [weak self, weak viewer] entryId, imageKey in
                 guard let self, let viewer, self.photoWallViewer === viewer,
                       let id = viewer.profileID(entryId: entryId, imageKey: imageKey),
-                      let index = BearyProfilePhotoPages(self.photoWallPhotosValue).index(of: id),
-                      self.cachedPhotoIDs.indices.contains(index), self.cachedPhotoIDs[index] == id,
-                      let footer = self.cachedPhotosFooterView, !footer.isHidden else { return nil }
-                var stack: [UIView] = [footer]
+                      let index = self.reviewIndex?.offsets[id],
+                      self.cachedPhotoIDs.indices.contains(index), self.cachedPhotoIDs[index] == id else { return nil }
+                var stack: [UIView] = []
+                if let footer = self.cachedPhotosFooterView, !footer.isHidden { stack.append(footer) }
+                if !self.reviewMoment.isHidden, !self.reviewMoment.photos.isHidden,
+                   self.currentReviewExposure() != nil, self.reviewMoment.photos.ids.contains(id) {
+                    stack.append(self.reviewMoment.photos)
+                }
+                for print in [self.pastPrint, self.memoryPrint] where self.liveReviewPrint(print, id: id) {
+                    stack.append(print)
+                }
                 while let view = stack.popLast() {
                     if let button = view as? ProfilePhotoButton, button.photoID == id,
-                       button.tag == index, !button.isHidden {
+                       (button.tag == index || button.isDescendant(of: self.reviewMoment.photos) || self.liveReviewPrint(button, id: id)), !button.isHidden {
                         let frame = button.convert(button.bounds, to: nil)
                         let visible = self.moduleScrollView.convert(self.moduleScrollView.bounds, to: nil)
                         guard visible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { return nil }
@@ -321,16 +372,16 @@ extension BearyProfileViewController {
             viewer.onViewEntryAtKey = { [weak self, weak viewer] entryId, imageKey in
                 guard let self, let viewer, self.photoWallViewer === viewer,
                       let id = viewer.profileID(entryId: entryId, imageKey: imageKey),
-                      BearyProfilePhotoPages(self.photoWallPhotosValue).index(of: id) != nil else { return }
+                      self.reviewIndex?.offsets[id] != nil else { return }
                 let generation = self.modulesGeneration
                 viewer.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
                     guard let self, let entry = id.resolve(
                         request: generation, current: self.modulesGeneration,
                         sourceIsCurrent: source.isCurrent && self.photoSourceIsCurrent,
                         lookup: {
-                            let now = self.photoWallPhotosValue
-                            guard let index = BearyProfilePhotoPages(now).index(of: id) else { return nil }
-                            return now[index].entry
+                            guard let now = self.reviewIndex, now.revision == self.reviewPhotoRevision,
+                                  let index = now.offsets[id], now.pages.matches(id, at: index) else { return nil }
+                            return self.photoSource?.proof?.entry(now.items[index].entry)
                         }) else { return }
                     self.onOpenEntry?(entry)
                 }
@@ -338,7 +389,35 @@ extension BearyProfileViewController {
         }
     }
 
-    @objc func openDiaryMap() {
+    /// A label is a disclosure too. Use the exact same projection as the map pin.
+    func reviewMapPlace(for entry: Entry) -> String? {
+        guard isOwnProfile, viewerUserIdValue == BearyBookmarkStore.accountId, let id = entry.id,
+              let row = mapSource.reviewEntry(entry), row.id == id,
+              BearyLocationMap.hasGroups(entries: [row], viewerIsAuthor: true) else { return nil }
+        return BearyLocationDisplay.display(entry: row)?.trimmed.nilIfEmpty
+    }
+
+    func refreshReviewPlaces() {
+        reviewDaySheet?.refreshPlaces()
+        guard !reviewMoment.isHidden, let week = reviewWeek, week.days.indices.contains(reviewSlot),
+              let id = week.days[reviewSlot].ids.first,
+              let proof = currentReviewExposure(), let entry = week.resolve(id, in: proof)
+        else { reviewMoment.setPlace(nil, entryID: nil); return }
+        reviewMoment.setPlace(reviewMapPlace(for: entry), entryID: id)
+    }
+
+    @objc func openReviewPlace() {
+        guard presentedViewController == nil, !reviewMoment.isHidden,
+              let week = reviewWeek, week.days.indices.contains(reviewSlot),
+              let id = week.days[reviewSlot].ids.first, id == reviewMoment.placeEntryID,
+              let proof = currentReviewExposure(), let entry = week.resolve(id, in: proof),
+              reviewMapPlace(for: entry) != nil else { return }
+        presentDiaryMap(focusing: id)
+    }
+
+    @objc func openDiaryMap() { presentDiaryMap(focusing: nil) }
+
+    private func presentDiaryMap(focusing id: String?) {
         let entries = mapSource.project(modulesCorpus, includeMissingLocal: true)
         guard viewerUserIdValue == BearyBookmarkStore.accountId,
               BearyLocationMap.hasGroups(entries: entries, viewerIsAuthor: isOwnProfile) else {
@@ -350,6 +429,10 @@ extension BearyProfileViewController {
             initialEntries: entries, source: mapSource,
             onOpenEntry: { [weak self] entry in self?.onOpenEntry?(entry) }
         )
+        if let id {
+            guard entries.contains(where: { $0.id == id }) else { return }
+            mapVC.reviewFocusEntryID = id
+        }
         // 审查 G16：地图空态 CTA 经本页 onCompose 转发到容器开编辑器。
         mapVC.onCompose = { [weak self] in self?.onCompose?() }
         if let nav = navigationController {

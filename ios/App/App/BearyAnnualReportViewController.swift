@@ -1828,6 +1828,23 @@ private func bobAnimation(stagger: TimeInterval) -> CAAnimationGroup {
 // MARK: - 报告控制器（v5：18 页；封面不占进度段，段数 = 可见页数 − 1）
 
 final class BearyAnnualReportViewController: UIViewController, UIScrollViewDelegate {
+    var reviewSource: BearyReviewPresentation?
+
+    private weak var reportShareItem: BearyReviewReportItem?
+
+    func withdrawAnnualReport() {
+        reportShareItem?.retire()
+        guard isViewLoaded else { return }
+        scrollView.delegate = nil
+        stopAllEmotes()
+        NotificationCenter.default.removeObserver(self)
+        BearyReviewPresentation.clearOwnedContent(viewIfLoaded)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reviewSource?.check()
+    }
     private enum PageKind {
         case cover, quote, days, dots, words, bars, streak, night, photos, cities, wordsTags,
              hours, longest, seasons, moods, monthly, firstLast, weekday, trivia, final, plusLocked
@@ -1951,6 +1968,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
         view.backgroundColor = AnnualReportPalette.paper
         pages = visiblePages()
         scrollView.translatesAutoresizingMaskIntoConstraints = false
+        BearyReviewPaper.keepTopClear(scrollView)
         scrollView.isPagingEnabled = true
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
@@ -1996,6 +2014,8 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        reviewSource?.check()
+        guard reviewSource?.current != false else { return }
         // 从 Plus 页买完返回：门态翻转即整页重建（锁定页换回真实页，
         // 或反之），停在当前下标不用重进；在锁定页买完正好落到
         // 第一张原锁定页。
@@ -2101,6 +2121,8 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
 
     private func buildTopBar() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
+        // Keep the continuous interpolated page behind the controls while scrubbing.
+        topBar.backgroundColor = .clear
         topBar.isUserInteractionEnabled = false
         view.addSubview(topBar)
         NSLayoutConstraint.activate([
@@ -2400,7 +2422,7 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
             accountKey: accountKey, entries: entries, year: data.year, isOwn: true,
             limit: 5, calendar: data.reviewCalendar
         ) { [weak self] wordprint in
-            guard let self = self else { return }
+            guard let self, self.reviewSource?.current != false else { return }
             self.wordprint = wordprint
             self.applyWordprint(wordprint)
         }
@@ -2491,15 +2513,16 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
     // MARK: 分享（结尾页渲染成图走系统分享；渲染失败回落文字摘要）
 
     @objc private func shareTapped(_ sender: UIButton) {
+        guard let source = reviewSource, source.canShareAnnualReport,
+              presentedViewController == nil, sender.isDescendant(of: view) else { return }
         // 免费档末页是合并锁定页、没有分享钮；万一走到这里也只回落
         // 文字摘要，专用卡绝不绕过 Plus 门把锁定内容渲成清晰图。
         guard !isPlusLocked, pages.last == .final else {
-            shareTextFallback(from: sender)
+            shareTextFallback(from: sender, source: source)
             return
         }
         // 5G 专用分享卡：只渲卡面本身（小熊＋年份标题＋篇数摘要＋
-        // 结尾句＋页脚），不带分享/再次显示按钮；成图进系统分享面板，
-        // 面板顶部即预览，用户看清卡面再决定发不发。
+        // 结尾句＋页脚），不带分享/再次显示按钮。系统发现阶段仅提供空占位。
         let card = makeAnnualShareCard()
         card.frame = CGRect(x: 0, y: 0, width: 360, height: 520)
         card.layoutIfNeeded()
@@ -2508,11 +2531,14 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
             card.layer.render(in: context.cgContext)
         }
         guard let cgImage = image.cgImage, cgImage.width > 0, cgImage.height > 0 else {
-            shareTextFallback(from: sender)
+            shareTextFallback(from: sender, source: source)
             return
         }
-        let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
-        BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
+        BearyReviewHandoff.deliver(image, allowed: {
+            self.reviewSource === source && source.canShareAnnualReport && !self.isPlusLocked && self.pages.last == .final
+        }) { card in
+            presentReportShare(.image(card), source: source, from: sender)
+        }
     }
 
     /// 分享专用卡（离屏渲染，不进页面层级）：明信片描边＋小熊＋
@@ -2589,10 +2615,31 @@ final class BearyAnnualReportViewController: UIViewController, UIScrollViewDeleg
             comment: ""), data.year, data.total, data.writtenDays.count)
     }
 
-    private func shareTextFallback(from sender: UIButton) {
+    private func shareTextFallback(from sender: UIButton, source: BearyReviewPresentation) {
         let summary = shareSummaryText()
-        let activity = UIActivityViewController(activityItems: [summary], applicationActivities: nil)
-        BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) { _, _, _, _ in }
+        BearyReviewHandoff.deliver(summary, allowed: {
+            self.reviewSource === source && source.canShareAnnualReport
+        }) { text in
+            presentReportShare(.text(text), source: source, from: sender)
+        }
+    }
+
+    private func presentReportShare(_ payload: BearyReviewReportItem.Payload,
+                                    source: BearyReviewPresentation, from sender: UIButton) {
+        let item = BearyReviewReportItem(payload) { [weak self, weak source] sheet in
+            guard let self, let source, self.reviewSource === source, !self.isBeingDismissed,
+                  self.presentedViewController === sheet else { return false }
+            return source.canShareAnnualReport
+        }
+        let activity = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        guard reviewSource === source, source.canShareAnnualReport, !isBeingDismissed,
+              presentedViewController == nil, sender.isDescendant(of: view) else { item.finish(); return }
+        reportShareItem?.retire()
+        reportShareItem = item
+        item.bind(activity)
+        BearyShareSheet.present(activity, from: self, sourceView: sender, sourceRect: sender.bounds) {
+            [weak item] _, _, _, _ in item?.finish()
+        }
     }
 }
 
@@ -3175,7 +3222,6 @@ private extension BearyAnnualReportViewController {
         return BuiltPage(view: page, emotes: [], countUps: [], animateIn: animateBars)
     }
 
-    /// 封面：明信片描边框＋4 颗装饰星＋小熊暖光＋创意年份＋波浪线＋标题＋副标题＋出发钮。
     private func buildCover() -> BuiltPage {
         let page = makePage()
         let border = PostcardBorderView()
@@ -4080,7 +4126,7 @@ private extension BearyAnnualReportViewController {
         cell.clipsToBounds = false
         cell.heightAnchor.constraint(equalTo: cell.widthAnchor).isActive = true
         cell.transform = CGAffineTransform(rotationAngle: (month % 2 == 1 ? -1.2 : 1.0) * CGFloat.pi / 180)
-        if let photo = data.monthlyPhotos[month], let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
+        if reviewSource?.current != false, let photo = data.monthlyPhotos[month], photo.entry.isContentExposable, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
             let imageView = UIImageView()
             imageView.translatesAutoresizingMaskIntoConstraints = false
             imageView.contentMode = .scaleAspectFill
@@ -4103,7 +4149,9 @@ private extension BearyAnnualReportViewController {
                 retry.widthAnchor.constraint(equalToConstant: 44),
                 retry.heightAnchor.constraint(equalToConstant: 44),
             ])
-            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360)
+            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360) { [weak self, weak imageView] _ in
+                guard let self, self.reviewSource?.current != false else { imageView?.bearySetImage(url: nil); return }
+            }
         } else {
             cell.backgroundColor = AnnualReportPalette.card
             cell.layer.borderWidth = 0
@@ -4138,6 +4186,7 @@ private extension BearyAnnualReportViewController {
     }
 
     @objc private func photoRetryTapped(_ sender: BearyFeedRetryButton) {
+        guard reviewSource?.current != false, sender.isDescendant(of: view) else { return }
         bearyFeedPerformRetry(sender)
     }
 

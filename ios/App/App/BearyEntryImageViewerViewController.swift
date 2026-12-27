@@ -15,6 +15,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     var imageEntryIds: [String?]
     // Set only by the two profile photo surfaces, before presentation.
     var profilePages: BearyProfilePhotoPages?
+    var reviewPhotoRead: ((BearyProfilePhotoID) -> Entry?)?
+    var reviewPhotoChrome: BearyReviewPhotoChrome?
+    private var reviewLastSize: CGSize = .zero
     var profileSourceIsCurrent: (() -> Bool)?
     var profileIsCurrent: Bool { profileSourceIsCurrent?() ?? true }
 
@@ -315,6 +318,12 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         fatalError("init(coder:) has not been implemented")
     }
 
+    override func accessibilityPerformEscape() -> Bool {
+        guard reviewPhotoChrome != nil else { return super.accessibilityPerformEscape() }
+        dismissViewer()
+        return true
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
         // 灯箱底色 0.92 黑为例外（2026-10-28 定）：透 8% 保留底层上下文，不改纯黑；深色背景纯黑定版不覆盖灯箱。
@@ -464,6 +473,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
         view.addGestureRecognizer(pinch)
         view.addGestureRecognizer(pan)
         view.addGestureRecognizer(livePress)
+        let paper = reviewPhotoRead != nil && profilePages != nil && hasViewEntry
+        if paper {
+            reviewPhotoChrome = BearyReviewPhotoChrome(self, canvas: view)
+        }
         NSLayoutConstraint.activate([
             dismissScrimView.topAnchor.constraint(equalTo: view.topAnchor),
             dismissScrimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -497,16 +510,20 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             counterLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
             counterLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             // 32 清单第 17 项：计数跟随放大后不得压到左上返回钮之下（文案短，平时不触发；极端字号下宁可截尾不断钮）。
-            counterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 8),
-            counterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
+            paper
+                ? counterLabel.trailingAnchor.constraint(lessThanOrEqualTo: closeButton.leadingAnchor, constant: BearySpace.sm * -1)
+                : counterLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: BearySpace.sm),
+            counterLabel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -BearySpace.lg),
             loadMoreStack.topAnchor.constraint(equalTo: counterLabel.bottomAnchor, constant: 8),
             loadMoreStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             dotsStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -24),
             dotsStack.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            closeButton.widthAnchor.constraint(equalToConstant: 40),
-            closeButton.heightAnchor.constraint(equalToConstant: 40),
+            paper
+                ? closeButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.lg)
+                : closeButton.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            closeButton.widthAnchor.constraint(equalToConstant: paper ? 44 : 40),
+            closeButton.heightAnchor.constraint(equalToConstant: paper ? 44 : 40),
         ])
         if hasViewEntry {
             // 审计 8 第 7 项：「查看日记」钮始终锚定同一个安全区位置——
@@ -515,9 +532,9 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
             // 24pt），超 20 张时只隐藏圆点，不再切钮的约束——此前两套
             // 约束正好相差 22pt，追加照片越过 20 张时钮会突然下移。
             NSLayoutConstraint.activate([
-                viewEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -46),
+                viewEntryButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: paper ? -BearySpace.md : -46),
                 viewEntryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                viewEntryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+                viewEntryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: paper ? 44 : 36),
             ])
         }
         if onCropAtIndex != nil {
@@ -568,6 +585,10 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     /// 由动画自身驱动，不干扰；未拖动时相邻图隐藏，本分支自然跳过。
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let reviewPhotoChrome, reviewLastSize != view.bounds.size {
+            reviewLastSize = view.bounds.size
+            reviewPhotoChrome.update()
+        }
         guard scale == 1, neighborIndex != nil, neighborImageView.isHidden == false,
               let pan = panGesture, pan.state == .began || pan.state == .changed else { return }
         let w = pageWidthValue()

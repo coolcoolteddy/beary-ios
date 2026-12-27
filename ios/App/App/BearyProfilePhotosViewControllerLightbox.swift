@@ -34,11 +34,16 @@ extension BearyProfilePhotosViewController {
         guard presentedViewController == nil, let startIndex = pages.index(of: id),
               currentPhotoEntry(id) != nil, let source = photoSource?.ticketOnly else { return }
         presentImageViewer(imageKeys: pages.imageKeys, startIndex: startIndex, entryIds: pages.entryIds,
-                           thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
+                           thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: BearyCorners.small) { [weak self] viewer in
             guard let self else { return }
             self.presentedViewer = viewer
             viewer.profilePages = pages
             viewer.profileSourceIsCurrent = { [weak self] in source.isCurrent && self?.photoSourceIsCurrent == true }
+            viewer.reviewPhotoRead = { [weak self, weak viewer] id in
+                guard let self, let viewer, self.presentedViewer === viewer,
+                      source.isCurrent else { return nil }
+                return self.currentPhotoEntry(id)
+            }
             viewer.hasMorePages = self.photosHasMore
             viewer.onRequestMorePages = { [weak self] in self?.requestNextPageFromLightbox() }
             viewer.dismissOriginKeyProvider = { [weak self, weak viewer] entryId, imageKey in
@@ -49,10 +54,10 @@ extension BearyProfilePhotosViewController {
                 self.collectionView.layoutIfNeeded()
                 guard let cell = self.collectionView.cellForItem(at: path) as? BearyProfilePhotoCell,
                       cell.configuredPhotoID == id, cell.configuredImageKey == imageKey else { return nil }
-                let frame = cell.convert(cell.bounds, to: nil)
+                let frame = cell.printFrame
                 let visible = self.collectionView.convert(self.collectionView.bounds, to: nil)
                 guard visible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { return nil }
-                return (frame: frame, element: cell)
+                return (frame: frame, element: cell.printOrigin)
             }
             viewer.onViewEntryAtKey = { [weak self, weak viewer] entryId, imageKey in
                 guard let self, let viewer, self.presentedViewer === viewer,

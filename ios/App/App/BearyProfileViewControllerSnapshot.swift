@@ -21,9 +21,12 @@ extension BearyProfileViewController {
     func loadStatsSnapshot() {
         guard isOwnProfile, let bucket = profileCacheBucket(),
               let accountId = SessionManager.shared.currentUser?.id else { return }
+        let read = BearyProfilePhotoSource()
         BearyProfileStatsCache.load(bucket: bucket, accountId: accountId, sessionGeneration: SessionManager.shared.currentSessionGeneration) { [weak self] snap in
             guard let self = self, let snap = snap else { return }
             guard !self.modulesCorpusComplete else { return }
+            guard read.isCurrent, read.owner.accountId == accountId else { return }
+            self.heatmapView.reviewRead = read
             self.applyStatsSnapshot(snap)
         }
     }
@@ -77,6 +80,7 @@ extension BearyProfileViewController {
     func renderHeatmapFromSnapshot(_ snap: BearyProfileStatsCache.Snapshot) {
         guard !snap.dayCounts.isEmpty else {
             heatmapView.isHidden = true
+            heatmapView.retirePaperHeatmap()
             return
         }
         heatmapView.isHidden = false
@@ -218,6 +222,9 @@ extension BearyProfileViewController {
     }
 
     func checkBeijingDayRollover() {
+        if let last = reviewWeek?.days.last, BearyReviewMidnight.changed(from: last.date, to: Date(), calendar: last.calendar) {
+            refreshReviewWeek()
+        }
         refreshYearEntranceForCurrentDate()
         let todayBeijing = Self.beijingDateString(from: Date())
         let todayDevice = Self.deviceDateString(from: Date())
@@ -226,6 +233,7 @@ extension BearyProfileViewController {
         lastBeijingDateRendered = todayBeijing
         lastDeviceDateRendered = todayDevice
         guard beijingChanged || deviceChanged else { return }
+        if deviceChanged { reviewPastYear = nil }
         thisDayCard.isHidden = true
         thisDayMainEntry = nil
         cachedStatsSnapshot = nil

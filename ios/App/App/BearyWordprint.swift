@@ -380,7 +380,7 @@ final class BearyWordprintDetailViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        view.backgroundColor = BearyReviewPaper.page
         // 非全屏弹窗右上角统一叉叉：本页是 pageSheet（与年报页同款，年报已是
         // 右上角叉叉），此前是左上角左箭头；现改右上角 icon_close，行为仍是
         // closeTapped 关页。
@@ -394,6 +394,7 @@ final class BearyWordprintDetailViewController: UIViewController {
         view.addSubview(backButton)
 
         let scrollView = UIScrollView()
+        BearyReviewPaper.keepTopClear(scrollView)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         let stack = UIStackView()
@@ -401,6 +402,9 @@ final class BearyWordprintDetailViewController: UIViewController {
         stack.axis = .vertical
         stack.spacing = BearySpace.lg
         scrollView.addSubview(stack)
+        let target = stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor,
+                                                  constant: -2 * BearySpace.xxl)
+        target.priority = .defaultHigh
         NSLayoutConstraint.activate([
             backButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
             backButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
@@ -410,27 +414,29 @@ final class BearyWordprintDetailViewController: UIViewController {
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            stack.topAnchor.constraint(equalTo: scrollView.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor, constant: 16),
-            stack.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor, constant: -16),
-            stack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor, constant: -32),
-            stack.widthAnchor.constraint(equalTo: scrollView.widthAnchor, constant: -32),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: BearySpace.md),
+            stack.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -BearySpace.xxl),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth),
+            stack.widthAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.widthAnchor, constant: -2 * BearySpace.xxl),
+            target,
         ])
 
+        let yearLabel = BearyReviewInkDate()
+        yearLabel.text = String(year)
+        yearLabel.isAccessibilityElement = true
+        yearLabel.accessibilityLabel = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
+        stack.addArrangedSubview(yearLabel)
         let wordLabel = UILabel()
-        wordLabel.font = BearyDynamicType.heroNameFont()
+        wordLabel.font = BearyDynamicType.annualCappedHeroNameFont()
+        wordLabel.accessibilityTraits = .header
         wordLabel.adjustsFontForContentSizeCategory = true
         wordLabel.textColor = BearyColors.ink
         wordLabel.numberOfLines = 0
         wordLabel.text = item.word
         stack.addArrangedSubview(wordLabel)
 
-        let yearLabel = UILabel()
-        yearLabel.font = BearyDynamicType.secondaryFont()
-        yearLabel.adjustsFontForContentSizeCategory = true
-        yearLabel.textColor = BearyColors.gray
-        yearLabel.text = String(format: NSLocalizedString("profile.year_label", comment: ""), year)
-        stack.addArrangedSubview(yearLabel)
 
         stack.addArrangedSubview(bearyMakeWordprintScopeBadge())
 
@@ -467,12 +473,13 @@ final class BearyWordprintDetailViewController: UIViewController {
             monthLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
             monthLabels.append(monthLabel)
             let barBackground = UIView()
-            barBackground.backgroundColor = BearyColors.surface2
+            barBackground.backgroundColor = BearyColors.alpha(BearyColors.ink, 0.06)
             barBackground.layer.cornerRadius = 4 // beary-lint: allow（微元素横条小角）
             barBackground.clipsToBounds = true
             let barFill = UIView()
             barFill.translatesAutoresizingMaskIntoConstraints = false
-            barFill.backgroundColor = BearyColors.alpha(BearyColors.ink, 0.75)
+            barFill.backgroundColor = monthCount == maxMonthCount && monthCount > 0
+                ? BearyColors.orange : BearyColors.alpha(BearyColors.ink, 0.75)
             barBackground.addSubview(barFill)
             if maxMonthCount > 0, monthCount > 0 {
                 NSLayoutConstraint.activate([
@@ -499,6 +506,8 @@ final class BearyWordprintDetailViewController: UIViewController {
             row.addArrangedSubview(monthLabel)
             row.addArrangedSubview(barBackground)
             row.addArrangedSubview(countLabel)
+            row.isAccessibilityElement = true
+            row.accessibilityLabel = [monthLabel.text, countLabel.text].compactMap { $0 }.joined(separator: " · ")
             stack.addArrangedSubview(row)
         }
 
