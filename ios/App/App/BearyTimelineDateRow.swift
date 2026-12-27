@@ -4,6 +4,7 @@ import UIKit
 /// the actual activation label, weather stack, status views and menu button.
 final class BearyTimelineDateRow: UIView {
     struct Layout {
+        let dateHeader: CGRect
         let stamp: CGRect
         let weather: CGRect
         let lock: CGRect
@@ -11,29 +12,57 @@ final class BearyTimelineDateRow: UIView {
         let menu: CGRect
         let height: CGFloat
 
-        init(width: CGFloat, stampSize: CGSize, weatherSize: CGSize, locked: Bool, marked: Bool) {
-            // Keep 8pt on the left of the 28pt glyph box for the button's 44pt hit area.
+        init(width: CGFloat, dateSize: CGSize = .zero, stampSize: CGSize,
+             weatherSize: CGSize, locked: Bool, marked: Bool) {
+            // Day and localized weekday occupy their own line only on rows that
+            // already display a date. The continuation keeps the original height.
+            dateHeader = CGRect(x: 0, y: 0, width: min(width, dateSize.width), height: dateSize.height)
+            let top = dateSize.height > 0 ? dateSize.height + BearySpace.sm : 0
+            // Preserve the 28pt glyph box and its 44pt hit area at the right edge.
             let menuX = width - 28
             let markerX = menuX - 8 - (marked ? 13 : 0)
-            let lockX = markerX - (locked ? 13 : 0) - (locked && marked ? 4 : 0)
-            let available = max(0, lockX - (locked || marked ? 6 : 0))
-            let gap: CGFloat = stampSize.width > 0 ? 8 : 0
+            let rightGap: CGFloat = marked ? (locked ? BearySpace.xs : BearySpace.tightGap) : 0
+            let leftLimit = max(0, markerX - rightGap)
+            let lockGap: CGFloat = locked && (stampSize.width > 0 || weatherSize.width > 0) ? BearySpace.tightGap : 0
+            let available = max(0, leftLimit - (locked ? 13 : 0) - lockGap)
+            let gap: CGFloat = stampSize.width > 0 && weatherSize.width > 0 ? BearySpace.sm : 0
             let wraps = weatherSize.width > 0 && stampSize.width + gap + weatherSize.width > available
             let first = max(28, stampSize.height, wraps ? 0 : weatherSize.height)
-            let mid = first / 2
+            let mid = top + first / 2
             menu = CGRect(x: menuX, y: mid - 14, width: 28, height: 28)
             bookmark = CGRect(x: markerX, y: mid - 6.5, width: 13, height: 13)
-            lock = CGRect(x: lockX, y: mid - 6.5, width: 13, height: 13)
             stamp = CGRect(x: 0, y: mid - stampSize.height / 2,
                            width: min(available, stampSize.width), height: stampSize.height)
-            weather = CGRect(x: wraps ? 0 : stampSize.width + gap,
-                             y: wraps ? first : mid - weatherSize.height / 2,
-                             width: min(weatherSize.width, max(0, menuX - 8)), height: weatherSize.height)
-            height = first + (wraps ? max(24, weatherSize.height + 4) : 0)
+            let weatherX = wraps ? 0 : stamp.maxX + gap
+            weather = weatherSize.width > 0
+                ? CGRect(x: weatherX, y: wraps ? top + first : mid - weatherSize.height / 2,
+                         width: min(weatherSize.width, wraps ? max(0, menuX - 8) : max(0, available - weatherX)),
+                         height: weatherSize.height)
+                : .zero
+            // Lock remains in the left metadata group, never next to the bookmark.
+            // At narrow widths the weather reflows; the lock remains by the time.
+            let leftEnd = !wraps && weatherSize.width > 0 ? weather.maxX : stamp.maxX
+            lock = CGRect(x: leftEnd + lockGap, y: mid - 6.5, width: 13, height: 13)
+            height = top + first + (wraps ? max(24, weatherSize.height + 4) : 0)
         }
     }
 
     private let stamp: UILabel
+    // Visual day header only. VoiceOver retains the single existing activation
+    // target whose combined label includes day, weekday and each entry's time.
+    let dateHeader: UILabel = {
+        let label = UILabel()
+        label.numberOfLines = 1
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.25
+        label.baselineAdjustment = .alignCenters
+        label.textColor = BearyColors.gray
+        label.isAccessibilityElement = false
+        label.accessibilityElementsHidden = true
+        label.isUserInteractionEnabled = false
+        label.isHidden = true
+        return label
+    }()
     private let weather: UIStackView
     private let weatherHost = UIView()
     private let weatherText: UILabel
@@ -43,6 +72,7 @@ final class BearyTimelineDateRow: UIView {
     private var date: String?
     private var weekday: String?
     private var time = ""
+    private var dateSize = CGSize.zero
     private var stampSize = CGSize.zero
     private var weatherSize = CGSize.zero
     private var fittingWidth: CGFloat = 0
@@ -58,7 +88,7 @@ final class BearyTimelineDateRow: UIView {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentCompressionResistancePriority(.required, for: .vertical)
-        // Only the timestamp scales down when even it alone cannot fit.
+        // As before the date or timestamp can scale only if its natural width cannot fit.
         stamp.adjustsFontSizeToFitWidth = true
         stamp.minimumScaleFactor = 0.25
         stamp.baselineAdjustment = .alignCenters
@@ -70,7 +100,7 @@ final class BearyTimelineDateRow: UIView {
         // A stack owns Auto Layout for its arranged subviews. Keep its
         // position in a frame-driven plain view and isolate the stack's
         // internal constraints from the row's absolute frame ownership.
-        for view in [stamp, weatherHost, lock, bookmark, menu] as [UIView] {
+        for view in [dateHeader, stamp, weatherHost, lock, bookmark, menu] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = true
             addSubview(view)
         }
@@ -101,7 +131,9 @@ final class BearyTimelineDateRow: UIView {
     // The activation host may be the body, title or stamp. Never read weather or
     // content into its accessibility label while the card is sealed.
     func activationText(protection: String?, sealed: Bool, title: String? = nil, body: String? = nil) -> String {
-        var parts = [stamp.text, protection]
+        let visualStamp = [dateHeader.text, stamp.text].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        var parts = [visualStamp, protection]
         if !sealed {
             if !weather.isHidden && !weatherText.isHidden { parts.append(weatherText.text) }
             parts.append(title)
@@ -130,10 +162,15 @@ final class BearyTimelineDateRow: UIView {
         let regular = BearyDynamicType.secondaryFont()
         append(date, font: BearyDynamicType.secondarySemiboldFont())
         append(weekday, font: regular)
-        append(time, font: BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular)))
-        stamp.attributedText = result
+        dateHeader.attributedText = NSAttributedString(attributedString: result)
+        dateHeader.isHidden = result.length == 0
+        let dayNatural = dateHeader.isHidden ? CGSize.zero : dateHeader.intrinsicContentSize
+        dateSize = CGSize(width: dayNatural.width, height: ceil(dayNatural.height))
+        stamp.attributedText = NSAttributedString(
+            string: time,
+            attributes: [.font: BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular))])
         weatherText.font = regular
-        let natural = result.length == 0 ? CGSize.zero : stamp.intrinsicContentSize
+        let natural = time.isEmpty ? CGSize.zero : stamp.intrinsicContentSize
         stampSize = CGSize(width: natural.width, height: ceil(natural.height))
         weatherHost.isHidden = weather.isHidden
         let group = weather.isHidden ? CGSize.zero : weatherHost.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
@@ -166,7 +203,7 @@ final class BearyTimelineDateRow: UIView {
     }
 
     private func layout(for width: CGFloat) -> Layout {
-        Layout(width: width, stampSize: stampSize, weatherSize: weatherSize,
+        Layout(width: width, dateSize: dateSize, stampSize: stampSize, weatherSize: weatherSize,
                locked: !lock.isHidden, marked: !bookmark.isHidden)
     }
 
@@ -180,7 +217,10 @@ final class BearyTimelineDateRow: UIView {
         guard bounds.width > 0 else { return }
         prepareForWidth(bounds.width)
         let frames = layout(for: bounds.width)
-        stamp.frame = frames.stamp
+        dateHeader.frame = frames.dateHeader
+        // A legacy panel entry can have a visible day but no actual time.
+        // Keep the existing activation target reachable without inventing time text.
+        stamp.frame = time.isEmpty && !dateHeader.isHidden ? frames.dateHeader : frames.stamp
         if !weather.isHidden {
             weatherHost.frame = frames.weather
             weatherHost.layoutIfNeeded()

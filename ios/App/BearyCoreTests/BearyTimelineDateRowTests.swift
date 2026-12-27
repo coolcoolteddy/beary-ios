@@ -21,7 +21,9 @@ final class BearyTimelineDateRowTests: XCTestCase {
         XCTAssertEqual(wrapped.weather.minY, exact.height)
         XCTAssertEqual(wrapped.height, 52)
         XCTAssertEqual(wrapped.menu, exact.menu)
-        XCTAssertEqual(wrapped.lock, exact.lock)
+        XCTAssertEqual(wrapped.lock.minX, wrapped.stamp.maxX + 6)
+        XCTAssertEqual(wrapped.lock.midY, wrapped.stamp.midY)
+        XCTAssertLessThan(wrapped.lock.maxX, wrapped.bookmark.minX)
         XCTAssertEqual(wrapped.bookmark, exact.bookmark)
         let hit = wrapped.menu.insetBy(dx: -8, dy: -8)
         XCTAssertEqual(hit.size, CGSize(width: 44, height: 44))
@@ -107,23 +109,87 @@ final class BearyTimelineDateRowTests: XCTestCase {
         let rainFixture = "\u{5C0F}\u{96E8}"
         temperature.text = rainFixture
         row.configure(date: "12\u{6708}26\u{65E5}", weekday: "\u{5468}\u{516D}", time: "09:08", locked: false, marked: false)
+        let day = try XCTUnwrap(row.dateHeader.attributedText)
         let attributed = try XCTUnwrap(stamp.attributedText)
-        XCTAssertEqual(attributed.string, "12\u{6708}26\u{65E5} \u{5468}\u{516D} 09:08")
-        func font(_ token: String) -> UIFont? {
+        XCTAssertEqual(day.string, "12\u{6708}26\u{65E5} \u{5468}\u{516D}")
+        XCTAssertEqual(attributed.string, "09:08")
+        XCTAssertFalse(row.dateHeader.isHidden)
+        XCTAssertFalse(row.dateHeader.isAccessibilityElement)
+        XCTAssertTrue(row.dateHeader.accessibilityElementsHidden)
+        func font(_ token: String, in attributed: NSAttributedString) -> UIFont? {
             let index = (attributed.string as NSString).range(of: token).location
             guard index != NSNotFound else { return nil }
             return attributed.attribute(.font, at: index, effectiveRange: nil) as? UIFont
         }
-        XCTAssertEqual(font("12\u{6708}"), BearyDynamicType.secondarySemiboldFont())
-        XCTAssertEqual(font("\u{5468}\u{516D}"), BearyDynamicType.secondaryFont())
-        XCTAssertEqual(font("09:08"), BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular)))
+        XCTAssertEqual(font("12\u{6708}", in: day), BearyDynamicType.secondarySemiboldFont())
+        XCTAssertEqual(font("\u{5468}\u{516D}", in: day), BearyDynamicType.secondaryFont())
+        XCTAssertEqual(font("09:08", in: attributed), BearyDynamicType.scaledFont(for: .monospacedDigitSystemFont(ofSize: 15, weight: .regular)))
         XCTAssertEqual(temperature.font, BearyDynamicType.secondaryFont())
         row.configure(date: nil, weekday: nil, time: "08:01", locked: false, marked: false)
         XCTAssertEqual(stamp.text, "08:01")
+        XCTAssertTrue(row.dateHeader.isHidden)
+        XCTAssertEqual(row.dateHeader.text ?? "", "")
         XCTAssertEqual(row.activationText(protection: nil, sealed: false), "08:01，\u{5C0F}\u{96E8}")
         weather.isHidden = true
         row.configure(date: nil, weekday: nil, time: "07:05", locked: false, marked: false)
         XCTAssertEqual(row.activationText(protection: nil, sealed: false), "07:05")
+    }
+
+    @MainActor
+    func testDayHeaderAndLeftMetadataRemainIndependentOfRightActions() {
+        for width: CGFloat in [288, 343, 361, 568] {
+            let first = BearyTimelineDateRow.Layout(
+                width: width, dateSize: CGSize(width: 130, height: 22),
+                stampSize: CGSize(width: 50, height: 19), weatherSize: CGSize(width: 44, height: 18),
+                locked: true, marked: true)
+            let next = BearyTimelineDateRow.Layout(
+                width: width, stampSize: CGSize(width: 50, height: 19),
+                weatherSize: CGSize(width: 44, height: 18), locked: true, marked: true)
+            XCTAssertEqual(first.dateHeader.minX, first.stamp.minX)
+            XCTAssertEqual(first.dateHeader.maxY + BearySpace.sm + 28, first.height)
+            XCTAssertEqual(first.height - next.height, 22 + BearySpace.sm)
+            XCTAssertEqual(next.dateHeader, .zero)
+            XCTAssertEqual(first.weather.minX, first.stamp.maxX + BearySpace.sm)
+            XCTAssertEqual(first.lock.minX, first.weather.maxX + BearySpace.tightGap)
+            XCTAssertEqual(first.lock.midY, first.stamp.midY)
+            XCTAssertEqual(first.bookmark.midY, first.menu.midY)
+            XCTAssertEqual(first.menu.maxX, width)
+            XCTAssertLessThan(first.lock.maxX, first.bookmark.minX)
+            XCTAssertEqual(first.bookmark.maxX, first.menu.insetBy(dx: -8, dy: -8).minX)
+            XCTAssertEqual(first.menu.insetBy(dx: -8, dy: -8).minY, first.dateHeader.maxY)
+        }
+    }
+
+    @MainActor
+    func testHiddenWeatherDoesNotCreateGapAndLockFollowsTime() {
+        for width: CGFloat in [288, 343, 361, 568] {
+            for marked in [false, true] {
+                let sealed = BearyTimelineDateRow.Layout(
+                    width: width, stampSize: CGSize(width: 50, height: 19),
+                    weatherSize: .zero, locked: true, marked: marked)
+                XCTAssertEqual(sealed.weather, .zero)
+                XCTAssertEqual(sealed.height, 28)
+                XCTAssertEqual(sealed.lock.minX, 50 + BearySpace.tightGap)
+                XCTAssertLessThanOrEqual(sealed.lock.maxX, sealed.menu.insetBy(dx: -8, dy: -8).minX)
+                XCTAssertEqual(sealed.menu.maxX, width)
+            }
+        }
+    }
+
+    @MainActor
+    func testDayWithoutTimestampKeepsActivationFrameWithoutInventingTime() {
+        let stamp = UILabel(), temperature = UILabel(), weather = UIStackView()
+        weather.isHidden = true
+        let row = BearyTimelineDateRow(stamp: stamp, weather: weather, weatherText: temperature,
+                                       lock: UIView(), bookmark: UIView(), menu: UIButton())
+        row.configure(date: "12\u{6708}26\u{65E5}", weekday: "\u{5468}\u{516D}", time: "", locked: false, marked: false)
+        row.prepareForWidth(288)
+        row.frame.size = CGSize(width: 288, height: row.intrinsicContentSize.height)
+        row.layoutSubviews()
+        XCTAssertEqual(stamp.text ?? "", "")
+        XCTAssertEqual(stamp.frame, row.dateHeader.frame)
+        XCTAssertGreaterThan(stamp.frame.width, 0)
+        XCTAssertEqual(row.activationText(protection: nil, sealed: false), "12\u{6708}26\u{65E5} \u{5468}\u{516D}")
     }
 
     @MainActor
