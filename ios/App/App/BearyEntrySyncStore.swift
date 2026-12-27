@@ -5687,14 +5687,19 @@ enum BearySyncConflictSnapshotStore {
     /// read, an unverified write, or an owner/privacy change. Keep the
     /// established conflict writer and its exact queue for this receipt.
     static func saveVerifiedConflictSnapshot(accountId: Int, entryId: String, content: String,
-                                             title: String?, mayCommit: () -> Bool) -> Bool {
+                                             title: String?, didWrite: () -> Void, mayCommit: () -> Bool) -> Bool {
         queue.sync {
             guard mayCommit(), let url = fileURL(accountId: accountId, entryId: entryId),
                   let before = strictConflictSnapshots(at: url, entryId: entryId), mayCommit(),
                   saveConflictSnapshotLocked(accountId: accountId, entryId: entryId,
                       content: content, title: title, verifiedExisting: before, mayCommit: mayCommit),
-                  let after = strictConflictSnapshots(at: url, entryId: entryId), mayCommit() else { return false }
-            return after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+                  let after = strictConflictSnapshots(at: url, entryId: entryId) else { return false }
+            let verified = after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }
+            guard verified else { return false }
+            // The existing writer also succeeds on a deduplicated backup.
+            if !before.contains(where: { $0.content == content && $0.title == title }) { didWrite() }
+            guard mayCommit() else { return false }
+            return true
         }
     }
 
@@ -6556,7 +6561,7 @@ enum BearyTrashSyncStore {
     /// 恢复/彻底删除：按 id 清桶。返回值：true = 桶状态已正确（无桶可清时
     /// 同样 true，不是失败）；false = 应写未写成。
     @discardableResult
-    static func removeItem(accountId: Int, entryId: String) -> Bool {
+    static func removeItem(accountId: Int, entryId: String, didWrite: () -> Void = {}) -> Bool {
         trashFileLock.lock()
         defer { trashFileLock.unlock() }
         // 仅当前完整主桶或确实无桶可确认为已清；旧备份/坏条/未知 schema 均失败。
@@ -6565,7 +6570,9 @@ enum BearyTrashSyncStore {
         items.removeAll { $0.id == entryId }
         guard items.count != beforeCount else { return true }
         noteTrashWrite()
-        return publishTrashFileAtomically(accountId: accountId, items: items)
+        guard publishTrashFileAtomically(accountId: accountId, items: items) else { return false }
+        didWrite()
+        return true
     }
 
     /// Verify the current target before registering a purge. Keep the same

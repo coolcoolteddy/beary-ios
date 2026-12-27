@@ -4,6 +4,106 @@ import XCTest
 // 破平局／远古空记录／墓碑、评论集合并集保全、解码容缺、本地 store。
 // 只碰 BearyProfileAssetsSync.swift 的符号（双 target），不引用 app-only 类型。
 
+final class BearyMCPCommentReceiptTests: XCTestCase {
+    private typealias Store = BearyProfileAssetsStore
+    private let row = BearyCommentSyncRecord(uuid: "mcp-fake", entryId: "entry-A",
+        content: "fixture", imageHash: nil, createdAt: 11, deleted: false)
+
+    private func table(_ rows: [BearyCommentSyncRecord]) -> BearyProfileAssetsSet {
+        BearyProfileAssetsSet(avatar: .empty, comments: rows)
+    }
+
+    func testMCPFailedSaveOrFailedReadbackNeverConfirmsADeletion() throws {
+        let original = table([row])
+        let bytes = try JSONEncoder().encode(original)
+        for saved in [false, true] {
+            var reads = 0
+            var admitted = true
+            let result = Store.applyMCPComment(.delete, expected: row, current: original,
+                isAuthorized: { admitted }, write: { _ in admitted = false; return saved },
+                confirms: { proposed in
+                    reads += 1
+                    return Store.matchesCommentSave(proposed, primary: bytes, lastGood: bytes)
+                })
+            XCTAssertNil(result)
+            XCTAssertEqual(reads, saved ? 1 : 0)
+        }
+        XCTAssertFalse(Store.matchesCommentSave(original, primary: nil, lastGood: nil))
+        XCTAssertFalse(Store.matchesCommentSave(original, primary: bytes, lastGood: nil))
+        XCTAssertFalse(Store.matchesCommentSave(original, primary: bytes, lastGood: Data()))
+        XCTAssertFalse(Store.matchesCommentSave(original, primary: Data(), lastGood: Data()))
+    }
+
+    func testMCPChangedAndRetryUseExactTombstoneAfterLostReply() throws {
+        var expected = row
+        expected.imageHash = "fixture-image"
+        var tombstone = expected
+        tombstone.deleted = true
+        tombstone.content = ""
+        tombstone.imageHash = nil
+        let deleted = table([tombstone])
+        let bytes = try JSONEncoder().encode(deleted)
+        var writes = 0
+        var live = true
+        func attempt(_ current: BearyProfileAssetsSet) -> Store.MCPCommentReceipt? {
+            Store.applyMCPComment(.delete, expected: expected, current: current, isAuthorized: { live },
+                write: { proposed in
+                    XCTAssertEqual(proposed, deleted)
+                    writes += 1
+                    live = false
+                    return true
+                }, confirms: { Store.matchesCommentSave($0, primary: bytes, lastGood: bytes) })
+        }
+        XCTAssertEqual(attempt(table([expected])), .changed(tombstone))
+        XCTAssertNil(attempt(deleted))
+        live = true
+        XCTAssertEqual(attempt(deleted), .unchanged(tombstone))
+        var malformed = tombstone
+        malformed.content = "retained"
+        XCTAssertEqual(attempt(table([malformed])), .conflict)
+        malformed = tombstone
+        malformed.createdAt += 1
+        XCTAssertEqual(attempt(table([malformed])), .conflict)
+        XCTAssertEqual(writes, 1)
+    }
+
+    func testMCPMissingDuplicateCrossEntryAndChangedRowNeverWrite() {
+        var other = row
+        other.entryId = "entry-B"
+        var edited = row
+        edited.content = "changed"
+        for rows in [[], [other], [row, other], [row, row], [edited]] {
+            XCTAssertEqual(Store.applyMCPComment(.delete, expected: row, current: table(rows),
+                isAuthorized: { true }, write: { _ in XCTFail(); return false },
+                confirms: { _ in XCTFail(); return false }), .conflict)
+        }
+        XCTAssertNil(Store.applyMCPComment(.delete, expected: row, current: table([row]),
+            isAuthorized: { false }, write: { _ in XCTFail(); return true }, confirms: { _ in true }))
+    }
+
+    func testMCPAddRetriesOnlyMatchTheOriginalEntryAndBody() {
+        var writes = 0
+        func attempt(_ proposed: BearyCommentSyncRecord, _ existing: [BearyCommentSyncRecord]) -> Store.MCPCommentReceipt? {
+            Store.applyMCPComment(.add, expected: proposed, current: table(existing),
+                isAuthorized: { true }, write: { _ in writes += 1; return true }, confirms: { _ in true })
+        }
+        XCTAssertEqual(attempt(row, []), .changed(row))
+        var retry = row
+        retry.createdAt += 1
+        XCTAssertEqual(attempt(retry, [row]), .unchanged(row))
+        retry.entryId = "entry-B"
+        XCTAssertEqual(attempt(retry, [row]), .conflict)
+        retry = row
+        retry.content = "different"
+        XCTAssertEqual(attempt(retry, [row]), .conflict)
+        retry = row
+        retry.deleted = true
+        XCTAssertEqual(attempt(row, [retry]), .conflict)
+        XCTAssertEqual(attempt(row, [row, row]), .conflict)
+        XCTAssertEqual(writes, 1)
+    }
+}
+
 final class BearyProfileAssetsSyncTests: XCTestCase {
 
     func testGuestAdoptionSkipsSharedBucketBeforeRecovery() throws {

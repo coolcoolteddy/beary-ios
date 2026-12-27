@@ -173,14 +173,96 @@ private struct MCPInboxListResponse: Decodable {
 
 extension BearyAPI {
 
-    func mcpInboxList(limit: Int, completion: @escaping (Result<[MCPInboxItem], APIError>) -> Void) {
-        request("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"]) { (result: Result<MCPInboxListResponse, APIError>) in
+    /// Supplied by the app at the point of use. No saved credential,
+    /// shared-cookie fallback, cross-owner deduplication or cached first page.
+    struct MCPRequestAuthorization {
+        let epoch: Int
+        let token: () -> String?
+    }
+
+    /// Recheck the original proof for every attempt, including the one
+    /// network retry. Preserve the existing read policy and 401 handling.
+    func mcpRead<T>(authorization: MCPRequestAuthorization,
+                    retries: Int = BearyRetryPolicy.readMaxRetries,
+                    send: @escaping (String, @escaping (Result<T, APIError>) -> Void) -> Void,
+                    completion: @escaping (Result<T, APIError>) -> Void) {
+        guard let token = authorization.token() else { completion(.failure(.cancelled)); return }
+        send(token) { [weak self] result in
+            guard let self, authorization.token() != nil else { completion(.failure(.cancelled)); return }
+            if case .failure(.network) = result, retries > 0 {
+                self.mcpRead(authorization: authorization, retries: retries - 1, send: send, completion: completion)
+                return
+            }
+            if case .failure(.unauthorized) = result {
+                self.mcpUnauthorized(authorization, completion: completion)
+                return
+            }
+            completion(result)
+        }
+    }
+
+    private func mcpUnauthorized<T>(_ authorization: MCPRequestAuthorization,
+                                    completion: @escaping (Result<T, APIError>) -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, authorization.epoch == self.authEpoch, authorization.token() != nil else {
+                completion(.failure(.cancelled))
+                return
+            }
+            self.onUnauthorized?()
+            completion(.failure(.unauthorized))
+        }
+    }
+
+    private func mcpPost(_ path: String, body: [String: Any], authorization: MCPRequestAuthorization,
+                         completion: @escaping (Result<Void, APIError>) -> Void) {
+        if BearyDevPreviewState.networkSimulation == .serverError {
+            completion(.failure(.http(500, nil)))
+            return
+        }
+        let slow = BearyDevPreviewState.networkSimulation == .slow
+        guard let token = authorization.token() else { completion(.failure(.cancelled)); return }
+        _ = performIsolated(path, method: "POST", jsonBody: body, token: token) { [weak self] data, status, error in
+            guard let self else { return }
+            let deliver = {
+                guard authorization.token() != nil else { completion(.failure(.cancelled)); return }
+                if let failure = self.mapStatus(status, data: data, error: error, suppressUnauthorized: true) {
+                    if case .unauthorized = failure {
+                        self.mcpUnauthorized(authorization, completion: completion)
+                        return
+                    }
+                    completion(.failure(failure))
+                } else {
+                    completion(.success(Void()))
+                }
+            }
+            if slow { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: deliver) }
+            else { deliver() }
+        }
+    }
+
+    func mcpInboxList(limit: Int, authorization: MCPRequestAuthorization,
+                      completion: @escaping (Result<[MCPInboxItem], APIError>) -> Void) {
+        mcpRead(authorization: authorization, send: { token, reply in
+            _ = self.requestWithToken("/beary/api/mcp-inbox", query: ["limit": "\(min(max(limit, 1), 50))"],
+                                      token: token, completion: reply)
+        }) { (result: Result<MCPInboxListResponse, APIError>) in
             completion(result.map { $0.entries ?? [] })
         }
     }
 
-    func mcpInboxAck(ids: [String], completion: @escaping (Result<Void, APIError>) -> Void) {
-        requestVoid("/beary/api/mcp-inbox/ack", method: "POST", jsonBody: ["ids": ids], completion: completion)
+    func mcpLegacyPage(before: Int?, beforeId: String?, authorization: MCPRequestAuthorization,
+                       completion: @escaping (Result<EntryList, APIError>) -> Void) {
+        mcpRead(authorization: authorization, send: { token, reply in
+            self.fetchEntriesWithToken(token, scope: .timeline, limit: 50, before: before,
+                                       beforeId: beforeId, completion: reply)
+        }) { (result: Result<EntryList, APIError>) in
+            completion(result.map { Self.localLockOverlay?($0) ?? $0 })
+        }
+    }
+
+    func mcpInboxAck(ids: [String], authorization: MCPRequestAuthorization,
+                     completion: @escaping (Result<Void, APIError>) -> Void) {
+        mcpPost("/beary/api/mcp-inbox/ack", body: ["ids": ids], authorization: authorization, completion: completion)
     }
 }
 
@@ -256,9 +338,15 @@ extension BearyAPI {
 extension BearyAPI {
 
     /// 原子 claim 一批待执行指令：回原始 JSON（{commands:[...]}）。
-    func mcpCommandsClaim(completion: @escaping (Result<[String: Any], APIError>) -> Void) {
-        perform("/beary/api/mcp-commands", method: "GET") { [weak self] data, status, error in
-            guard let self = self else { return }
+    func mcpCommandsClaim(authorization: MCPRequestAuthorization,
+                          completion: @escaping (Result<[String: Any], APIError>) -> Void) {
+        guard let token = authorization.token() else { completion(.failure(.cancelled)); return }
+        _ = performIsolated("/beary/api/mcp-commands", method: "GET", token: token) { [weak self] data, status, error in
+            guard let self, authorization.token() != nil else { completion(.failure(.cancelled)); return }
+            if status == 401, error == nil {
+                self.mcpUnauthorized(authorization, completion: completion)
+                return
+            }
             if let e = error {
                 completion(.failure(.network(e)))
                 return
@@ -282,7 +370,7 @@ extension BearyAPI {
 
     /// 回传一条指令结果：{id, command_id, status, ok, result, error}。
     /// id 与 command_id 同值双写，服务端认哪个都行；status=done／failed。
-    func mcpCommandResult(id: String, status: String, result: [String: Any],
+    func mcpCommandResult(id: String, status: String, result: [String: Any], authorization: MCPRequestAuthorization,
                           completion: @escaping (Result<Void, APIError>) -> Void) {
         let ok = status == "done"
         let idValue: Any = Int(id) ?? id
@@ -296,6 +384,6 @@ extension BearyAPI {
         if let error = result["error"] as? String {
             body["error"] = error
         }
-        requestVoid("/beary/api/mcp-commands/result", method: "POST", jsonBody: body, completion: completion)
+        mcpPost("/beary/api/mcp-commands/result", body: body, authorization: authorization, completion: completion)
     }
 }

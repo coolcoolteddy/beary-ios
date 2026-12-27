@@ -915,7 +915,7 @@ enum BearyTombstonePropagation {
 
     /// 恢复：先把篇写回日文件，再清回收站条目。清桶失败整笔
     /// 回滚（摘篇、条目留桶），不留「活篇＋回收站条目」双份态。
-    static func writeRestore(accountId: Int, entry: Entry) -> Bool {
+    static func writeRestore(accountId: Int, entry: Entry, didWrite: () -> Void = {}) -> Bool {
         guard let entryId = entry.id, !entryId.isEmpty,
               BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
         guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
@@ -923,13 +923,14 @@ enum BearyTombstonePropagation {
         if existing.contains(where: { $0.id == entryId }) {
             // An interrupted restore already published the active copy. Retain its
             // potentially newer content while retrying the trash cleanup.
-            return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+            return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId, didWrite: didWrite)
         }
         guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else { return false }
         guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
             _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
             return false
         }
+        didWrite()
         return true
     }
 
