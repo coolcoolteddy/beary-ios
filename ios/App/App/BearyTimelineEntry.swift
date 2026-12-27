@@ -1045,9 +1045,8 @@ extension BearyTimelineViewController {
         SceneDelegate.chrome?.updatePullSyncSeam(progress: progress)
     }
 
-    /// 下拉过阈值松手触发一次同步：缝线进同步中态（主动下拉必给
-    /// 反馈，快完成也画满显「已同步」淡出）；同步中再下拉不重复
-    /// 触发。数据侧照旧重载时间线＋立即同步。
+    /// 下拉过阈值松手触发一次手动同步；状态广播如实接管缝线，
+    /// 不能把本地列表刷新当成同步回执。同步中再下拉不重复触发。
     func beginCustomPullRefresh() {
         if isCustomPullRefreshing || timelineState == .loading
             || BearyEntrySync.shared.displaySyncState == .syncing {
@@ -1055,16 +1054,18 @@ extension BearyTimelineViewController {
             return
         }
         pullSyncRefreshing = true
-        // 节流假完成不算真同步：willSync 为 false 时完成不震（见缝线侧标记）。
+        // 首屏刷新节流只针对本地列表，不得吞掉明确的手动同步意图。
         let throttled = TapThrottle.isThrottled(since: lastTimelineFirstPageSuccessAt, interval: 5) && !timelineEntries.isEmpty
-        SceneDelegate.chrome?.beginPullSyncSeam(willSync: !throttled)
+        let willSync = BearyEntrySync.shared.displayAccountId != nil
+        SceneDelegate.chrome?.beginPullSyncSeam(willSync: willSync)
+        // 继续使用原手动入口的选路与在途去重；身份未确认只刷新本地。
+        if willSync { BearyEntrySync.shared.syncNow() }
         if throttled {
             endCustomPullRefresh()
             return
         }
         pendingEntryJumpCheck = true
         reloadTimeline(keepSelectedDay: true)
-        BearyEntrySync.shared.syncNow()
         refreshHeaderHeight()
     }
 
