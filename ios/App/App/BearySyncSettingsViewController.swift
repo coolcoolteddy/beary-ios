@@ -556,9 +556,16 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
     private let onCancel: () -> Void
     private var resolved = false
     private var selectedScope: BearyDeleteDataScope?
-    private var optionButtons: [UIButton] = []
+    private struct ScopeOption {
+        let scope: BearyDeleteDataScope
+        let control: BearyHit44Control
+        let radio: UIView
+        let dot: UIView
+    }
+    private var scopeOptions: [ScopeOption] = []
     private let deleteButton = BearyHit44Button(type: .system)
     private let heightCache = BearySystemSheet.HeightCache()
+    private let scrollView = UIScrollView()
     private let contentStack = UIStackView()
 
     init(onDelete: @escaping (BearyDeleteDataScope) -> Void, onCancel: @escaping () -> Void) {
@@ -590,12 +597,11 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
             (.cloud, "settings.delete_data.option.cloud.title", "settings.delete_data.option.cloud.detail"),
             (.both, "settings.delete_data.option.both.title", "settings.delete_data.option.both.detail"),
         ]
-        for (index, option) in options.enumerated() {
-            let button = makeOptionButton(titleKey: option.1, detailKey: option.2)
-            button.tag = index
-            button.addTarget(self, action: #selector(optionTapped(_:)), for: .touchUpInside)
-            optionButtons.append(button)
-            contentStack.addArrangedSubview(button)
+        for option in options {
+            let row = makeScopeOption(scope: option.0, titleKey: option.1, detailKey: option.2)
+            row.control.addTarget(self, action: #selector(optionTapped(_:)), for: .touchUpInside)
+            scopeOptions.append(row)
+            contentStack.addArrangedSubview(row.control)
         }
 
         let lanNote = UILabel()
@@ -605,16 +611,12 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
         lanNote.textColor = BearyColors.gray
         lanNote.numberOfLines = 0
         contentStack.addArrangedSubview(lanNote)
-        contentStack.setCustomSpacing(BearySpace.lg, after: lanNote)
-        // 余高出口：detent 比内容高时余高落说明与删除钮之间，
-        // 不拉选项卡（录音钮拉伸同族教训）；量高时归零。
-        let bottomSpacer = UIView()
-        bottomSpacer.setContentHuggingPriority(UILayoutPriority(rawValue: 1), for: .vertical)
-        bottomSpacer.setContentCompressionResistancePriority(UILayoutPriority(rawValue: 1), for: .vertical)
-        bottomSpacer.heightAnchor.constraint(greaterThanOrEqualToConstant: 0).isActive = true
-        BearySheetSizing.pinSpacerHeightToZeroForFitting(bottomSpacer)
-        contentStack.addArrangedSubview(bottomSpacer)
-        contentStack.setCustomSpacing(0, after: bottomSpacer)
+        // The system sheet caps its detent. Keep all scope consequences
+        // scrollable at narrow widths and accessibility text sizes; the
+        // destructive action stays fixed below the viewport.
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.alwaysBounceVertical = false
 
         deleteButton.setTitle(NSLocalizedString("settings.delete_data.action", comment: ""), for: .normal)
         deleteButton.titleLabel?.font = BearyDynamicType.buttonFont()
@@ -626,16 +628,24 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
         deleteButton.bearyApplyUnifiedButtonRules(minimumHeight: BearyHit44.minSize)
         deleteButton.bearyAddPressFeedback()
         deleteButton.addTarget(self, action: #selector(deleteTapped), for: .touchUpInside)
-        contentStack.addArrangedSubview(deleteButton)
-        refreshSelection()
-
-        view.addSubview(contentStack)
+        view.addSubview(scrollView)
+        scrollView.addSubview(contentStack)
+        view.addSubview(deleteButton)
         NSLayoutConstraint.activate([
-            contentStack.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
-            contentStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
-            contentStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
-            contentStack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
+            scrollView.topAnchor.constraint(equalTo: view.topAnchor, constant: BearySheetChrome.titleTopInset),
+            scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: BearySpace.lg),
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -BearySpace.lg),
+            scrollView.bottomAnchor.constraint(equalTo: deleteButton.topAnchor, constant: -BearySpace.lg),
+            contentStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
+            contentStack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
+            contentStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
+            deleteButton.leadingAnchor.constraint(equalTo: scrollView.leadingAnchor),
+            deleteButton.trailingAnchor.constraint(equalTo: scrollView.trailingAnchor),
+            deleteButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -BearySystemSheet.contentBottomPadding),
         ])
+        refreshSelection()
     }
 
     override func viewDidLayoutSubviews() {
@@ -651,8 +661,9 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
             width: width, contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize,
             safeBottom: view.safeAreaInsets.bottom
         ) {
-            BearySheetChrome.titleTopInset + BearySystemSheet.fittingHeights(
-                for: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2)],
+            BearySheetChrome.titleTopInset + BearySpace.lg + BearySystemSheet.fittingHeights(
+                for: [BearySystemSheet.FittingSegment(contentStack, widthInset: BearySpace.lg * 2),
+                      BearySystemSheet.FittingSegment(deleteButton, widthInset: BearySpace.lg * 2)],
                 sheetWidth: width
             ).reduce(0) { $0 + ceil($1) }
         }
@@ -665,15 +676,16 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
     }
 
     /// 选项卡：单选圆＋标题＋后果说明，整卡可点（热区即卡面，≥44）。
-    private func makeOptionButton(titleKey: String, detailKey: String) -> UIButton {
-        let button = UIButton(type: .custom)
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.backgroundColor = BearyColors.surface1
-        button.layer.cornerRadius = BearyCorners.groupedCard
-        button.layer.borderWidth = 1.5
-        button.layer.borderColor = UIColor.clear.cgColor
-        button.bearyAddPressFeedback()
-        button.setContentHuggingPriority(.required, for: .vertical)
+    private func makeScopeOption(scope: BearyDeleteDataScope, titleKey: String, detailKey: String) -> ScopeOption {
+        // Child-owned layout, not UIButton title/image intrinsic sizing.
+        let control = BearyHit44Control()
+        control.translatesAutoresizingMaskIntoConstraints = false
+        control.backgroundColor = BearyColors.surface1
+        control.layer.cornerRadius = BearyCorners.groupedCard
+        control.layer.borderWidth = 1.5
+        control.layer.borderColor = UIColor.clear.cgColor
+        control.bearyAddPressFeedback()
+        control.setContentHuggingPriority(.required, for: .vertical)
 
         let radio = UIView()
         radio.translatesAutoresizingMaskIntoConstraints = false
@@ -706,48 +718,62 @@ final class BearyDeleteDataSheetViewController: UIViewController, BearySystemShe
         detailLabel.isUserInteractionEnabled = false
 
         let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        textStack.translatesAutoresizingMaskIntoConstraints = false
         textStack.axis = .vertical
         textStack.spacing = BearySpace.xs
         textStack.isUserInteractionEnabled = false
+        textStack.accessibilityElementsHidden = true
+        titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+        detailLabel.setContentCompressionResistancePriority(.required, for: .vertical)
 
-        button.addSubview(radio)
-        button.addSubview(textStack)
+        control.addSubview(radio)
+        control.addSubview(textStack)
         NSLayoutConstraint.activate([
             radio.widthAnchor.constraint(equalToConstant: 22),
             radio.heightAnchor.constraint(equalToConstant: 22),
-            radio.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: BearySpace.lg),
-            radio.topAnchor.constraint(equalTo: button.topAnchor, constant: BearySpace.lg),
+            radio.leadingAnchor.constraint(equalTo: control.leadingAnchor, constant: BearySpace.lg),
+            radio.topAnchor.constraint(equalTo: control.topAnchor, constant: BearySpace.lg),
+            radio.bottomAnchor.constraint(lessThanOrEqualTo: control.bottomAnchor, constant: -BearySpace.lg),
             dot.widthAnchor.constraint(equalToConstant: 12),
             dot.heightAnchor.constraint(equalToConstant: 12),
             dot.centerXAnchor.constraint(equalTo: radio.centerXAnchor),
             dot.centerYAnchor.constraint(equalTo: radio.centerYAnchor),
             textStack.leadingAnchor.constraint(equalTo: radio.trailingAnchor, constant: BearySpace.md),
-            textStack.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -BearySpace.lg),
-            textStack.topAnchor.constraint(equalTo: button.topAnchor, constant: BearySpace.lg),
-            textStack.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -BearySpace.lg),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
+            textStack.trailingAnchor.constraint(equalTo: control.trailingAnchor, constant: -BearySpace.lg),
+            textStack.topAnchor.constraint(equalTo: control.topAnchor, constant: BearySpace.lg),
+            textStack.bottomAnchor.constraint(equalTo: control.bottomAnchor, constant: -BearySpace.lg),
+            control.heightAnchor.constraint(greaterThanOrEqualToConstant: BearyHit44.minSize),
         ])
-        button.accessibilityLabel = (titleLabel.text ?? "") + "。" + (detailLabel.text ?? "")
-        return button
+        control.isAccessibilityElement = true
+        control.accessibilityTraits = .button
+        control.accessibilityLabel = (titleLabel.text ?? "") + "。" + (detailLabel.text ?? "")
+        control.accessibilityIdentifier = titleKey
+        return ScopeOption(scope: scope, control: control, radio: radio, dot: dot)
     }
 
-    @objc private func optionTapped(_ sender: UIButton) {
-        selectedScope = [.local, .cloud, .both][sender.tag]
+    @objc private func optionTapped(_ sender: UIControl) {
+        guard !resolved, let row = scopeOptions.first(where: { $0.control === sender }) else { return }
+        selectedScope = row.scope
         refreshSelection()
     }
 
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if isViewLoaded { refreshSelection() }
+    }
+
     private func refreshSelection() {
-        let scopes: [BearyDeleteDataScope] = [.local, .cloud, .both]
-        for (index, button) in optionButtons.enumerated() {
-            let isSelected = selectedScope == scopes[index]
-            button.layer.borderColor = isSelected ? BearyColors.orange.cgColor : UIColor.clear.cgColor
-            button.backgroundColor = isSelected ? BearyColors.profileThemeWarmBackground : BearyColors.surface1
-            // 单选圆内点：radio 是首个子视图、dot 是其首个子视图。
-            button.subviews.first?.subviews.first?.isHidden = !isSelected
+        for row in scopeOptions {
+            let isSelected = selectedScope == row.scope
+            row.control.layer.borderColor = isSelected
+                ? BearyColors.orange.resolvedColor(with: traitCollection).cgColor : UIColor.clear.cgColor
+            row.control.backgroundColor = isSelected ? BearyColors.profileThemeWarmBackground : BearyColors.surface1
+            row.radio.layer.borderColor = BearyColors.gray.resolvedColor(with: traitCollection).cgColor
+            row.dot.isHidden = !isSelected
             if isSelected {
-                button.accessibilityTraits.insert(.selected)
+                row.control.accessibilityTraits.insert(.selected)
             } else {
-                button.accessibilityTraits.remove(.selected)
+                row.control.accessibilityTraits.remove(.selected)
             }
         }
         deleteButton.isEnabled = selectedScope != nil
