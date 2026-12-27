@@ -650,6 +650,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // .bottom 8＋有效安全区 16＝24。
         layout.sectionInset = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
         let collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collection.accessibilityIdentifier = "beary.emotePicker.grid"
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.backgroundColor = .clear
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。

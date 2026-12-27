@@ -13,7 +13,7 @@ import UIKit
 // BearySheetKeyboardAvoidance 做（只跟停靠键盘，浮动/分屏不动，旧口径）；
 // 登录页自带 inset 处理，不动。
 // 背景不缩小（2026-12-16 Li 定，作废此前叠页面才缩的口径）：
-// 弹窗弹出背景页保持原尺寸，只压暗（scrimView）。
+// 保留背景尺寸意图；背景模态隔离及压暗交给 UIKit，具体呈现由系统决定。
 // 面板底色实色 sheetBackground 统一底、不透底（2026-12-16 Li 定统一弹窗底，
 // 作废 2026-11-25 无色液态玻璃口径——玻璃本身半透、透出背后内容；无色
 // 超薄材质背板已删。顶栏／底栏／登录弹窗的玻璃不动，只改底部弹窗）；
@@ -205,12 +205,12 @@ enum BearySystemSheet {
         spc.prefersScrollingExpandsWhenScrolledToEdge = false
         spc.detents = detents(for: sheet)
         spc.selectedDetentIdentifier = spc.detents.first?.identifier
-        // 遮罩改自有 scrim（2026-12-13 Li 真机：系统压暗层出现／
-        // 消失生硬）：公开 API 关系统 dimming，压暗由 FloatingShadowHandler
-        // 的全屏 scrim 随转场进度淡入淡出（拖动下滑同步变淡）；
-        // scrim 本身阻断背后触摸，undimmed 档背景可交互的副作用不外露，
-        // 点外关闭手势挂 container 照常收到。
-        spc.largestUndimmedDetentIdentifier = customDetentIdentifier
+        // Keep every detent modal. An undimmed detent explicitly lets
+        // the presenting content receive touches; an animated scrim is
+        // not a reliable interaction boundary (including cancelled drags).
+        // UIKit owns both modality and dimming; the custom backing draws
+        // only the floating card shadow, never a second full-window veil.
+        spc.largestUndimmedDetentIdentifier = nil
         spc.widthFollowsPreferredContentSizeWhenEdgeAttached = true
     }
 
@@ -550,10 +550,16 @@ enum BearySystemSheet {
         // Li 真机：所有弹窗点外部不能取消）。挂 associated object
         // 到 sheet 上强持有，随 sheet 释放；同一 sheet 再呈现时
         // 新 handler 覆盖旧的，旧手势在旧 container 上一并失效。
+        if let previous = objc_getAssociatedObject(sheet, &outsideTapHandlerKey) as? OutsideTapDismissHandler {
+            previous.remove()
+        }
         objc_setAssociatedObject(sheet, &outsideTapHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         let tap = UITapGestureRecognizer(target: handler, action: #selector(OutsideTapDismissHandler.handleTap(_:)))
-        tap.cancelsTouchesInView = false
+        // We admit only outside taps. Do not let a second recognizer
+        // recognize the same dismissal simultaneously with this one.
+        tap.cancelsTouchesInView = true
         tap.delegate = handler
+        handler.gesture = tap
         containerView.addGestureRecognizer(tap)
     }
 
@@ -561,14 +567,25 @@ enum BearySystemSheet {
     /// 强持有（见 installOutsideTapDismiss）；sheet 只弱引用。
     private final class OutsideTapDismissHandler: NSObject, UIGestureRecognizerDelegate {
         private weak var sheet: UIViewController?
+        weak var gesture: UITapGestureRecognizer?
 
         init(sheet: UIViewController) {
             self.sheet = sheet
         }
 
-        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
-            guard let sheet = sheet, let containerView = gesture.view, let presentedView = sheet.view else { return }
-            let point = gesture.location(in: containerView)
+        func remove() {
+            if let gesture { gesture.view?.removeGestureRecognizer(gesture) }
+        }
+
+        private func dismissableSheet() -> UIViewController? {
+            guard let sheet, sheet.presentingViewController != nil,
+                  sheet.presentedViewController == nil, !sheet.isBeingDismissed,
+                  !sheet.isModalInPresentation else { return nil }
+            return sheet
+        }
+
+        private func isOutside(_ point: CGPoint, in containerView: UIView, sheet: UIViewController) -> Bool {
+            guard let presentedView = sheet.viewIfLoaded else { return false }
             // 悬浮留边（左右下总留边 8pt 透明带）算卡片外，点之关闭；
             // 卡片框内点按仍忽略，按钮／滚动照常。卡框走 container
             // 坐标（presentedView.frame 是宿主内坐标，漏宿主偏移会错位，
@@ -577,7 +594,17 @@ enum BearySystemSheet {
                 sheetView: presentedView, containerView: containerView
             )
             // 按轮廓判内外：圆角镂空区算卡外，点之关闭。
-            guard !BearySheetChrome.floatingCardPath(cardRect: cardFrame).contains(point) else { return }
+            return !BearySheetChrome.floatingCardPath(cardRect: cardFrame).contains(point)
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let sheet = dismissableSheet(), let container = gestureRecognizer.view else { return false }
+            return isOutside(touch.location(in: container), in: container, sheet: sheet)
+        }
+
+        @objc func handleTap(_ gesture: UITapGestureRecognizer) {
+            guard let sheet = dismissableSheet(), let containerView = gesture.view,
+                  isOutside(gesture.location(in: containerView), in: containerView, sheet: sheet) else { return }
             // 登录页等自定义关闭路径：先问 presentationController delegate；
             // delegate 拦下（shouldDismiss=false）时由它自己走取消路径并关闭。
             // shouldDismiss 是 optional 方法：未实现时可选链回 nil、不拦下，直接 dismiss。
@@ -591,9 +618,6 @@ enum BearySystemSheet {
             sheet.dismiss(animated: BearyMotion.animated(true))
         }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            true
-        }
     }
 
     /// 悬浮卡片在 container 坐标系下的框（阴影背板／点外关闭
@@ -627,18 +651,18 @@ enum BearySystemSheet {
         if let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler,
            handler.isInstalled(in: containerView) {
             handler.update()
-            handler.animateScrim(to: 1, sheet: sheet, animated: animated)
+            handler.animateShadow(to: 1, sheet: sheet, animated: animated)
             return
         }
         let handler = FloatingShadowHandler(sheet: sheet, containerView: containerView)
         objc_setAssociatedObject(sheet, &floatingShadowHandlerKey, handler, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        handler.animateScrim(to: 1, sheet: sheet, animated: animated)
+        handler.animateShadow(to: 1, sheet: sheet, animated: animated)
     }
 
-    /// 退场时遮罩随转场淡出（交互下滑拖动同步变淡、取消回滚恢复）。
-    fileprivate static func fadeFloatingScrim(for sheet: UIViewController, animated: Bool) {
+    /// 退场时卡片阴影随转场淡出（交互下滑拖动同步变淡、取消回滚恢复）。
+    fileprivate static func fadeFloatingShadow(for sheet: UIViewController, animated: Bool) {
         guard let handler = objc_getAssociatedObject(sheet, &floatingShadowHandlerKey) as? FloatingShadowHandler else { return }
-        handler.animateScrim(to: 0, sheet: sheet, animated: animated)
+        handler.animateShadow(to: 0, sheet: sheet, animated: animated)
     }
 
     fileprivate static func removeFloatingShadow(for sheet: UIViewController) {
@@ -666,19 +690,12 @@ enum BearySystemSheet {
         /// 静止暂停（补修组 D）：签名连续无变化满 stablePauseInterval
         /// 后 displayLink.isPaused=true，不再每帧空转比签名。恢复
         /// 条件明确：显式 update()（KVO center/bounds/alpha、键盘
-        /// 升降档、install 重入）、animateScrim 转场开始、容器上
+        /// 升降档、install 重入）、animateShadow 转场开始、容器上
         /// pan 观察者 began/changed（下滑拖动/拖 detent 时宿主
         /// presentation 偏移变、sheetView 的 KVO 跟不到，靠它唤醒）。
         private var stableSince: CFTimeInterval?
         private static let stablePauseInterval: CFTimeInterval = 0.4
         private var resumePan: UIPanGestureRecognizer?
-        /// 自有压暗遮罩（系统 dimming 已在 configure 关掉）：全屏
-        /// scrimColor，alpha 由转场 alongside 动画驱动——出现淡入、
-        /// 消失淡出、交互下滑拖动同步变淡、取消回滚恢复；不监听
-        /// center（KVO 只报动画终值、键盘顶升也会误触发）。本身
-        /// 阻断背后触摸（undimmed 档背景可交互，靠它挡），读屏
-        /// modal 防遍历穿到背景。
-        private let scrimView = UIView()
         /// 键盘升档两侧垫色（2026-12-14 Li 定）：放大贴边后卡左右
         /// 留边 8 露系统底板色、与卡面不一致；pad 垫满宿主框、
         /// 色取 sheet 底色，上圆角同卡顶，键盘态显示、收起隐藏，
@@ -698,11 +715,6 @@ enum BearySystemSheet {
             shadowView.isAccessibilityElement = false
             shadowView.alpha = 0
             BearyShadow.applyRaised(to: shadowView.layer, trait: containerView.traitCollection)
-            scrimView.frame = containerView.bounds
-            scrimView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            scrimView.backgroundColor = BearyColors.sheetScrim
-            scrimView.alpha = 0
-            scrimView.isAccessibilityElement = false
             // 专家包 D 组 18-M18-03 三模型复核：模态声明须挂内容容器，
             // 挂在兄弟遮罩上会让读屏忽略其兄弟（含 sheet 本身）。
             sheet.view.accessibilityViewIsModal = true
@@ -714,7 +726,6 @@ enum BearySystemSheet {
             padView.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
             containerView.insertSubview(shadowView, belowSubview: sheet.view)
             containerView.insertSubview(padView, belowSubview: shadowView)
-            containerView.insertSubview(scrimView, belowSubview: padView)
             installKeyboardObserver()
             observations = [
                 sheet.view.observe(\.center, options: [.new]) { [weak self] _, _ in self?.update() },
@@ -781,36 +792,31 @@ enum BearySystemSheet {
             shadowView.superview === containerView
         }
 
-        /// 遮罩（与阴影背板同进度）淡入／淡出：有转场协调器就挂
-        /// alongside 跟弹窗同曲线、交互拖动同步 scrub、取消回滚
-        /// 恢复；减动效／无转场直设终值，不留无遮罩弹窗或残留黑层。
-        func animateScrim(to target: CGFloat, sheet: UIViewController, animated: Bool) {
+        /// 卡片阴影跟转场 alongside 淡入／淡出，交互取消回滚。
+        /// UIKit 的原生压暗层和触摸边界不由本动画管理。
+        func animateShadow(to target: CGFloat, sheet: UIViewController, animated: Bool) {
             // 转场开始（呈现/退场/交互取消回滚）唤醒跟随。
             resumeDisplayLink()
             guard animated, let coordinator = sheet.transitionCoordinator else {
-                scrimView.alpha = target
                 shadowView.alpha = target
                 return
             }
             let registered = coordinator.animate(alongsideTransition: { [weak self] _ in
-                self?.scrimView.alpha = target
                 self?.shadowView.alpha = target
             }, completion: { [weak self, weak sheet] context in
                 // alpha 按最终呈现状态定，不按 1 - target 反推：交互下滑
                 // 取消时 viewWillDisappear 先登记淡出（target 0）、
                 // viewWillAppear 又登记淡入（target 1），两条 completion
                 // 都收到 isCancelled，后登记那条按 1 - target 会把
-                // 还在台上的弹窗遮罩压成 0。取消时最终呈现的是
+                // 还在台上的卡片阴影压成 0。取消时最终呈现的是
                 // from 侧、完成时是 to 侧，sheet 在哪侧 alpha 就定哪边。
                 guard let self = self, let sheet = sheet else { return }
                 let finalPresented = context.isCancelled
                     ? context.viewController(forKey: .from) === sheet
                     : context.viewController(forKey: .to) === sheet
-                self.scrimView.alpha = finalPresented ? 1 : 0
                 self.shadowView.alpha = finalPresented ? 1 : 0
             })
             if !registered {
-                scrimView.alpha = target
                 shadowView.alpha = target
             }
         }
@@ -888,11 +894,8 @@ enum BearySystemSheet {
             if padView.backgroundColor != sheetView.backgroundColor {
                 padView.backgroundColor = sheetView.backgroundColor
             }
-            // shadow alpha 由 animateScrim 与遮罩同进度驱动，不在此
+            // shadow alpha 由 animateShadow 跟转场驱动，不在此
             // 跟 sheet alpha（KVO 终值会把淡入打回全亮、生硬突现）。
-            if scrimView.frame != containerView.bounds {
-                scrimView.frame = containerView.bounds
-            }
             if lastShadowSize != cardFrame.size {
                 lastShadowSize = cardFrame.size
                 shadowView.layer.shadowPath = BearySheetChrome.floatingCardPath(
@@ -983,7 +986,6 @@ enum BearySystemSheet {
             observations = []
             shadowView.removeFromSuperview()
             padView.removeFromSuperview()
-            scrimView.removeFromSuperview()
         }
     }
 }
@@ -1014,7 +1016,7 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
         if !didAppearOnce, triggerElement == nil {
             triggerElement = UIAccessibility.focusedElement(using: nil) as? UIView
         }
-        // 悬浮阴影背板＋遮罩随出现装上，遮罩挂转场 alongside 淡入
+        // 悬浮阴影背板随出现装上，挂转场 alongside 淡入
         // （退场动画期间 KVO 跟随，消失后摘）。
         if let sheet = sheetAncestor {
             BearySystemSheet.installFloatingShadow(for: sheet, animated: animated)
@@ -1024,7 +1026,7 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         // viewWillAppear 时 containerView 若还没就绪，这里补装一次
-        // （幂等；已出现完，遮罩直设终值不重播淡入）。
+        // （幂等；已出现完，阴影直设终值不重播淡入）。
         if let sheet = sheetAncestor {
             BearySystemSheet.installFloatingShadow(for: sheet, animated: false)
         }
@@ -1037,10 +1039,10 @@ private final class SheetAccessibilityFocusViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        // 真退场才淡出遮罩（被上层页面盖住不淡，回来不重播）；
+        // 真退场才淡出阴影（被上层页面盖住不淡，回来不重播）；
         // 交互下滑拖动同步变淡、取消回滚由 alongside 恢复。
         if let sheet = sheetAncestor, sheet.isBeingDismissed {
-            BearySystemSheet.fadeFloatingScrim(for: sheet, animated: animated)
+            BearySystemSheet.fadeFloatingShadow(for: sheet, animated: animated)
         }
     }
 

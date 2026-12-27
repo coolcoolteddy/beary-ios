@@ -535,6 +535,50 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "01-timeline")
     }
 
+    /// Native UI probe: a real response picker must own its gestures.
+    /// A scrollable, DEBUG-only synthetic timeline proves the outside pan
+    /// would actually move the list when the sheet is gone.
+    func testResponseSheetOwnsScrollAndDismissesOutside() {
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySheetModalityProbe"])
+        let row = textContaining(app, "截图测试·时间线")
+        waitForHittable(app, row, name: "sheet-modality-row", timeout: 60)
+        let add = app.buttons["贴一只小熊"].firstMatch
+        waitForHittable(app, add, name: "sheet-modality-add", timeout: 30)
+        sleep(1) // Let any pre-existing scrolling settle before the comparison.
+        let before = row.frame
+        add.tap()
+        let grid = app.collectionViews["beary.emotePicker.grid"]
+        waitForHittable(app, grid, name: "sheet-modality-grid", timeout: 10)
+        let first = grid.cells.firstMatch
+        waitFor(app, first, name: "sheet-modality-cell", timeout: 10)
+        let cellLabel = first.label
+        let cellFrame = first.frame
+        grid.swipeUp()
+        XCTAssertTrue(grid.exists, "The in-sheet drag must not dismiss the sheet")
+        XCTAssertTrue(first.label != cellLabel || abs(first.frame.minY - cellFrame.minY) > 5,
+                      "The in-sheet grid should actually scroll")
+        // Both ends of this drag are above the card, in the dimmed
+        // background area. Use the same drag as a positive control after dismissal.
+        let startY = grid.frame.minY - 95
+        let endY = max(app.frame.minY + 88, startY - 140)
+        XCTAssertGreaterThan(startY - endY, 40, "Need a real outside drag region")
+        let base = app.coordinate(withNormalizedOffset: .zero)
+        let start = base.withOffset(CGVector(dx: app.frame.midX - app.frame.minX, dy: startY - app.frame.minY))
+        let end = base.withOffset(CGVector(dx: app.frame.midX - app.frame.minX, dy: endY - app.frame.minY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(grid.exists, "An outside pan must not dismiss or drive the picker")
+        end.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: grid)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "Outside tap still dismisses")
+        waitForHittable(app, row, name: "sheet-modality-return")
+        sleep(1)
+        XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "Picker and outside drags must not move the presenting timeline")
+        start.press(forDuration: 0.05, thenDragTo: end)
+        sleep(1)
+        XCTAssertTrue(!row.isHittable || abs(row.frame.minY - before.minY) > 8,
+                      "Positive control: the same open-timeline drag must be scrollable")
+    }
+
     /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动统计。
     /// 离线种子只有今天与邻近旧日；碰上周/月边界没有同月可点旧日时跳过。
     func test66CalendarTodayStableHeader() throws {

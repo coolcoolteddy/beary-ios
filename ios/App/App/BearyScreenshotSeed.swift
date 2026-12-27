@@ -466,6 +466,19 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
+        if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
+            e1.isMine = true
+            e1.createdAt = now
+            e1.tzName = TimeZone.current.identifier
+            let rows = (1...12).map { index -> Entry in
+                var fixture = e1
+                fixture.id = "seed-sheet-modality-\(index)"
+                fixture.content = "Modal scroll fixture \(index)"
+                fixture.createdAt = now - index
+                return fixture
+            }
+            return [e1] + rows + [e2, e3]
+        }
         return [e1, e2, e3]
     }
 
@@ -519,7 +532,7 @@ enum BearyScreenshotSeed {
         let bucket = BearyLocalBucket.bucket(userId: seedUserId)
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
-                                counts: TlCounts(total: 3, priv: 0, pub: 3, nextPub: nil))
+                                counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
         if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
             let dayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
             let todays = entries.filter { entry in
