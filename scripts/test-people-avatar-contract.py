@@ -40,6 +40,29 @@ class LocalAvatar:
 
 
 class Portraits(unittest.TestCase):
+    def test_avatar_writer_must_request_complete_protection_even_without_metadata(self):
+        # Check the executable write in replace, not a token elsewhere in the model.
+        # The simulator may expose no protection key even for an explicit control.
+        writer = MODEL.split("struct BearyPersonAvatarFiles {", 1)[1].split(
+            "func replace(_ avatar: BearyPersonAvatar?", 1)[1].split("\n    }", 1)[0]
+        expected = """var folder = directory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.complete])
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
+            try data.write(to: url, options: [.atomic, .completeFileProtection])"""
+
+        def protected(body):
+            return body.count(".write(") == 1 and " ".join(body.split()).endswith(" ".join(expected.split()))
+
+        self.assertTrue(protected(writer))
+        for options in ("[.atomic]", "[.completeFileProtection]", "[]", "[.atomic, .noFileProtection]"):
+            with self.subTest(options=options):
+                mutant = writer.replace("[.atomic, .completeFileProtection]", options)
+                self.assertNotEqual(mutant, writer)
+                self.assertFalse(protected("// .atomic, .completeFileProtection\n" + mutant))
+
     def test_scoped_retirement_replacement_cancel_and_undo(self):
         with tempfile.TemporaryDirectory() as root:
             for owner in (-1, 42):
