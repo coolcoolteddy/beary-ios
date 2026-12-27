@@ -403,7 +403,7 @@ final class BearyArchivedViewController: UIViewController {
         let unarchiveButton = UIButton(type: .custom)
         unarchiveButton.setTitle(NSLocalizedString("diary.unarchive", comment: ""), for: .normal)
         unarchiveButton.setTitleColor(BearyColors.ink, for: .normal)
-        if let archiveImage = BearyIconImages.image(named: "icon_archive", pointSize: 21) {
+        if let archiveImage = BearyIconImages.image(named: "icon_vault_move_out_21", pointSize: 21) {
             unarchiveButton.setImage(archiveImage, for: .normal)
         }
         unarchiveButton.imageView?.contentMode = .scaleAspectFit
@@ -466,7 +466,7 @@ final class BearyArchivedViewController: UIViewController {
         var actions = BearyBatchOperations.standardActions()
         actions[4] = BearyBatchAction(key: "unvault",
                                       title: NSLocalizedString("batch.unvault", comment: ""),
-                                      iconName: "icon_archive")
+                                      iconName: "icon_vault_move_out_24")
         let controller = BearyBatchOperations.makeController(
             host: self, actions: actions, allowsSelectAll: true,
             entries: { [weak self] in self?.archivedEntries ?? [] },
