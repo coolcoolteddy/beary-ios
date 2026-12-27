@@ -305,20 +305,6 @@ enum BearyVoiceStore {
         return nil
     }
 
-    /// 录音文件落库：tmp 里的录音拷进语音库，文件名 <voiceId>.m4a；
-    /// 成功返回 voiceId，失败返回 nil（调用方按保存失败处理）。
-    static func saveRecording(tmpURL: URL, accountId: Int?) -> String? {
-        let voiceId = UUID().uuidString
-        guard let url = fileURL(forVoiceId: voiceId, fileExtension: "m4a", accountId: accountId) else { return nil }
-        do {
-            try FileManager.copyItemReplacing(at: tmpURL, to: url)
-            return voiceId
-        } catch {
-            try? FileManager.default.removeItem(at: url)
-            return nil
-        }
-    }
-
     /// 导入音频落库：源文件拷进语音库，文件名 <voiceId>.<源扩展名>；
     /// 成功返回 (voiceId, ext)，失败返回 nil。
     static func importAudio(from sourceURL: URL, accountId: Int?,
@@ -2744,28 +2730,11 @@ func bearyRenderVoice(entry: Entry, into view: BearyVoicePlayerView) {
 enum BearyVoiceRecovery {
 
     static func runInBackground() {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              let directory = BearyVoiceFileNaming.directory else { return }
         DispatchQueue.global(qos: .utility).async {
-            recoverLegacyTmpRecordings()
+            BearyRecordingRecovery(tmp: BearyPaths.temporary, directory: directory, ticket: ticket).recoverLegacy()
             recoverOrphanReferences()
-        }
-    }
-
-    /// 旧版 tmp 录音残留：有效则搬进当前账号语音库并建恢复草稿。
-    private static func recoverLegacyTmpRecordings() {
-        let tmp = BearyPaths.temporary
-        guard let names = try? FileManager.default.contentsOfDirectory(atPath: tmp.path) else { return }
-        let accountId = BearyDraftStore.currentAccountId ?? -1
-        for name in names where name.hasPrefix("beary-voice-" + "record-") && name.hasSuffix(".m4a") {
-            let url = tmp.appendingPathComponent(name)
-            defer { try? FileManager.default.removeItem(at: url) }
-            guard let duration = BearyVoiceStore.duration(of: url), duration >= 1,
-                  let voiceId = BearyVoiceStore.saveRecording(tmpURL: url, accountId: accountId) else {
-                continue
-            }
-            if !makeRecoveryDraft(voiceId: voiceId, duration: Int(duration.rounded()),
-                                  fileExtension: "m4a", accountId: accountId) {
-                BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
-            }
         }
     }
 

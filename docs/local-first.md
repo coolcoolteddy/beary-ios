@@ -68,3 +68,7 @@
 - BearySnapshot.swift 的记录写入前只读取 `baseDirectory` 构造的本机 JSON 路径，并核 `isFileURL`；无网络发送、接收或回源；读坏则不覆写。只登记该行。
 
 - BearyComposerPublish.swift 原编辑器媒体组装只读 `editorLocalMediaURL` 已有本机候选，额外核 `isFileURL`；不触发回源或无票旧媒体迁移。该行无网络。
+
+## Legacy recording recovery journal (local only)
+
+- `BearyRecordingRecovery.swift`: only the two narrowly marked `Data(contentsOf:)` calls read the local transfer journal in the app-support voice directory, with `isFileURL` verified before read/write. No network, remote lookup, media download or upload. Failed verification or reading retains the source and journal for retry.
