@@ -27,6 +27,8 @@ import UIKit
 
 class BearyTimelineViewController: UIViewController {
     private(set) var responsePicker = BearyBearResponse.Picker()
+    var lockMenu = BearyDiaryLock.LockMenu()
+
 
     /// 时间线空态“写一篇”点按（容器接线：打开编辑器；本文件只定义回调，
     /// 不直接 present 编辑器——编辑器的 centered/sheet
@@ -93,13 +95,52 @@ class BearyTimelineViewController: UIViewController {
     /// 故任何一次读取都不可能读到过期快照。
     var cachedSections: [DaySection]?
 
+    /// 标签筛选命中快照（专家 E 组 07-1）：整桶扫描移后台预计算，
+    /// buildSections 只读快照。快照身份＝标签＋当前本＋账号，失效
+    /// 条件＝归档修订号（活盘日内容变化）或日记本状态文件戳（指派
+    /// 变化）任一不同；失效时旧快照先显、后台重算后 diff 落表，
+    /// 无快照时分区为空且 tagFilterSnapshotPending 为真，空态不得
+    /// 在未就绪时宣称无命中。读写只在主线程，后台只算命中集。
+    struct TagFilterSnapshot {
+        let tag: String
+        let bookId: String?
+        let accountId: Int
+        let revision: Int
+        let bookStamp: String
+        let entries: [Entry]
+    }
+    var tagFilterSnapshot: TagFilterSnapshot?
+    var tagFilterSnapshotPending = false
+    var tagFilterLoadSeq = 0
+    var tagFilterLoadKey: String?
+
     /// 审计 r18 第 37 项：dayKey／组标题缓存——dayKey 只由 createdAt 决定
     /// (创建后不变)，按 entry id／dayKey 缓存后 buildSections 重建时
     /// 不再逐条跑 Date＋Calendar 换算；无 id 的条目仍现算。
     var dayKeyCacheByEntryId: [String: String] = [:]
     var dayTitleCacheByKey: [String: String] = [:]
 
-    var timelineEntries: [Entry] = [] { didSet { cachedSections = nil } }
+    private func revalidateLockMenu() {
+        lockMenu.revalidate { source in
+            func contains(_ rows: [Entry]) -> Bool {
+                rows.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
+            }
+            return contains(timelineEntries) || (selectedDayKey != nil && contains(dayEntries))
+                || (source.isPinned && (contains(dayEntries) || dayEntriesCache.values.contains(where: contains)))
+        }
+    }
+
+    /// timelineEntries 代际：后台合并（mergeLocalOnlyIntoTimeline）
+    /// 以入参快照算 overlay＋签名，回主线程凭代际未变才落模型，
+    /// 期间模型被分页／刷新改过则重算，不拿旧快照盖新模型。
+    var timelineEntriesVersion = 0
+    var timelineEntries: [Entry] = [] {
+        didSet {
+            cachedSections = nil
+            timelineEntriesVersion += 1
+            revalidateLockMenu()
+        }
+    }
     var timelineHasMore = false
     var timelineState = LoadState.idle
     /// 账号隔离：冷启动首帧因身份未确认跳过加载的标记（见 loadTimelineCachedOrRefresh）；
@@ -130,6 +171,8 @@ class BearyTimelineViewController: UIViewController {
     // 无参调用），故陈旧回包不调 completion 是安全的；日后若有调用方传
     // completion，需自行处理陈旧语义。
     var timelineFirstPageSeq = 0
+    // Cache requests may overlap before either starts the first-page fetch.
+    var timelineCacheLoad: UInt64 = 0
     /// 112 分段去重：首屏在途标记（seq 只丢弃旧回包，不阻止重复发请求；
     /// 下拉/重拍/详情回写/静默对齐重叠时曾并发多份同样的 12 条首拉）。
     /// 在途时新调用直接跳过（不 bump seq，否则在途回包会被 seq 守卫丢弃、
@@ -227,15 +270,39 @@ class BearyTimelineViewController: UIViewController {
     var calendarMode: BearyCalendarCardView.ViewMode = .week
     var calendarAnchor: (year: Int, month: Int, day: Int)?
     var calendarDisplayedMonth: (year: Int, month: Int)?
-    var selectedDayKey: String? { didSet { cachedSections = nil } }
+    var selectedDayKey: String? {
+        didSet {
+            cachedSections = nil
+            if oldValue != selectedDayKey {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
+        }
+    }
     /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
     /// 只展示带该标签的本机可见日记（暗格／上锁口径与抽屉篇数一致），
     /// 日历收起，顶部出筛选条。只影响展示，不删数据。
-    var selectedTagFilter: String? { didSet { cachedSections = nil } }
+    var selectedTagFilter: String? {
+        didSet {
+            cachedSections = nil
+            if oldValue != selectedTagFilter {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
+        }
+    }
     /// 当前日记本 id（标签附属当前本，2026-12-13 Li 定）：标签筛选只在
     /// 本内取篇，同名标签在不同本互不影响；nil 为全部范围（含未归本）。
     /// 切换时已选标签重置回「全部」（setBookScope）。
-    var selectedBookId: String? { didSet { cachedSections = nil } }
+    var selectedBookId: String? {
+        didSet {
+            cachedSections = nil
+            if oldValue != selectedBookId {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
+        }
+    }
     /// 筛选切换过渡（预览定版③）：旧内容快照层与代际——快速连切时旧
     /// 快照立即摘掉、新一轮接管，旧 completion 不得摘新快照／复位新行。
     var filterTransitionSnapshot: UIView?
@@ -279,6 +346,7 @@ class BearyTimelineViewController: UIViewController {
     var dayEntries: [Entry] = [] {
         didSet {
             cachedSections = nil
+            revalidateLockMenu()
             dayPanelMutationVersion += 1
         }
     }
@@ -295,7 +363,10 @@ class BearyTimelineViewController: UIViewController {
     /// 缓存是“先显示、后台再对齐”的底子，过期由每次切日的静默刷新纠正，
     /// 不设 TTL（当日数据变化只来自本人的写/删/公开操作，见删除时的清缓存）。
     var dayEntriesCache: [String: [Entry]] = [:] {
-        didSet { dayPanelMutationVersion += 1 }
+        didSet {
+            revalidateLockMenu()
+            dayPanelMutationVersion += 1
+        }
     }
     /// 日缓存版本（key=北京日）：每次经 cacheDayEntries 的权威写缓存都 +1；
     /// 相邻日预取发出时捕获当时版本，回调写缓存前比对——期间主动加载已写过
@@ -380,6 +451,7 @@ class BearyTimelineViewController: UIViewController {
     /// reloadTimeline 之前调用，登录与退出两个方向都覆盖。时间线 VC 换账号
     /// 不重建，故必须显式清，否则新账号当日面板会先闪出旧账号的日缓存。
     func clearDayCacheForAccountChange() {
+        timelineCacheLoad &+= 1
         dayEntriesCache.removeAll()
         dayCacheVersions.removeAll()
         dayPrefetchInFlight.removeAll()
@@ -394,6 +466,10 @@ class BearyTimelineViewController: UIViewController {
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()
         // 切号清当前本与标签筛选：旧号的本与标签不得筛新号日记。
+        tagFilterSnapshot = nil
+        tagFilterSnapshotPending = false
+        tagFilterLoadSeq += 1
+        tagFilterLoadKey = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
             selectedTagFilter = nil
@@ -734,6 +810,7 @@ class BearyTimelineViewController: UIViewController {
     /// configure(), where a section may still belong to a previous session.
     func registerFooterCorpus(entries: [Entry], owner: BearyBookmarkProjection.Owner, replacing: Bool = false) {
         guard owner == BearyBookmarkStore.currentOwner() else { return }
+        lockMenu = lockMenu.bound(to: owner)
         if replacing || footerCorpusIdentity != owner { footerCorpusRows.removeAll() }
         responsePicker = responsePicker.bound(to: owner)
         footerCorpusIdentity = owner
@@ -944,6 +1021,7 @@ class BearyTimelineViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         responsePicker.presenterWillDisappear()
+        lockMenu.leave()
     }
 
 
@@ -1051,6 +1129,7 @@ class BearyTimelineViewController: UIViewController {
 
     func pageDidLeave() {
         responsePicker.leave()
+        lockMenu.leave()
         // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，
         // 正常节日当天已记已飘、不会重复）。
         festivalFallOverlay?.dismiss()

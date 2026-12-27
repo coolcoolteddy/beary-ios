@@ -58,6 +58,22 @@ class ResponseTests(unittest.TestCase):
         self.ordered(read("TagEntriesViewController"), "func handleTagUserChanged", "entries = []",
                      "responsePicker.leave()", "responsePicker = BearyBearResponse.Picker()")
 
+    def test_filter_replacement_retires_both_authorities(self):
+        timeline = read("TimelineViewController")
+        for prop in ("selectedDayKey", "selectedTagFilter", "selectedBookId"):
+            self.ordered(timeline, "var " + prop, "if oldValue != " + prop,
+                         "lockMenu.leave()", "responsePicker.leave()")
+        tag = read("TagEntriesViewController")
+        self.ordered(tag, "var tag:", "if oldValue != tag",
+                     "lockMenu.leave()", "responsePicker.leave()")
+        self.ordered(tag, "func loadFirstPage", "let paintOwner",
+                     "let paintMenu = lockMenu.bound(to: paintOwner)",
+                     "let paintResponse = responsePicker.bound(to: paintOwner)",
+                     "self.tagCacheBucket == paintBucket",
+                     "self.responsePicker !== paintResponse",
+                     "self.lockMenu = paintMenu", "self.responsePicker = paintResponse",
+                     "guard ownerChanged ||", "self.reloadDataPreservingScrollPosition(")
+
     def test_only_receipt_publishes(self):
         sheet = read("EmotePickerSheet")
         self.ordered(sheet, "func begin(", "acceptsLocalMutation(clear)", "ResponseIntent(entry:",
@@ -85,7 +101,12 @@ class ResponseTests(unittest.TestCase):
                      "withLocalMutation(owner.clear)", "commitResponse(", "original: self.intent.entry",
                      "source: self.intent.source", "authorized: { self.active }", "self.active",
                      "self.intent.source.current(at: receipt.publication)", "completion(receipt.entry)")
-        self.ordered(lock, "func setLocked(", "retirePreparedRow()", "revealInstances = revealInstances.filter", "revealedEntryIds.filter")
+        # #4551 now uses one retirement path for both permanent unlock
+        # and lock; prove that the actual paths call it and it fences old reveals.
+        self.ordered(lock, "commitUnlock(", "finishLockChange(id: self.key.entryId",
+                     "private static func lock(entry:", "saveDay(", "finishLockChange(id: id",
+                     "private static func finishLockChange(", "retirePreparedRow()",
+                     "revealInstances = revealInstances.filter", "revealedEntryIds.filter")
 
     def test_reconciled_comment_and_response_use_same_reveal_lifetime(self):
         lock = read("DiaryLock")
@@ -98,8 +119,12 @@ class ResponseTests(unittest.TestCase):
         self.ordered(lock, "func invalidateReveals()", "retirePreparedRow()", "revealedEntryIds.removeAll()",
                      "revealInstances.removeAll()")
         table = read("TimelineTableView")
-        self.ordered(table, "cell.onMoreEntry =", "sourceForCard(entry)", "presentTimelineMoreMenu(entry: source)",
-                     "cell.responsePicker = responsePicker", "cell.onResponseTapped")
+        self.ordered(table, "LockCardProof(configured", "cell.onMoreEntry =", "consumeMenuPress()",
+                     "currentCard(cell", "proof?.resolve(", "source = exact",
+                     "presentTimelineMoreMenu(entry: source", "cell.responsePicker = responsePicker",
+                     "cell.onResponseTapped")
+        self.assertNotIn("sourceForCard(", table.split("cell.onMoreEntry =", 1)[1]
+                         .split("cell.responsePicker =", 1)[0])
         timeline = read("TimelineCell").split("private func configureSealedCard(", 1)[1].split("func guardLockAccessThen", 1)[0]
         self.assertIn("footStack.isHidden = true", timeline)
         diary = read("DiaryCardCellConfigure").split("private func configureSealedCard(", 1)[1]

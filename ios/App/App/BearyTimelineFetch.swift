@@ -617,9 +617,17 @@ extension BearyTimelineViewController {
         }
     }
 
-    func mergeLocalOnlyIntoTimeline(seq: Int, completion: (() -> Void)? = nil) {
+    func mergeLocalOnlyIntoTimeline(seq: Int, completion: (() -> Void)? = nil, retryCount: Int = 0) {
         guard let uid = SessionManager.shared.currentUser?.id else { completion?(); return }
         let authEpoch = SessionManager.shared.currentAuthEpoch
+        // 合并裁决（overlay＋签名）整段移后台（专家 E 组 07-3）：
+        // 入参快照已加载 entries 与模型代际，主线程只 diff 落表。
+        // 期间模型被分页／刷新改过（代际变）则以新模型重算，
+        // 不拿旧快照盖掉新页；重算封顶 3 轮，超限跳过本轮合并
+        // （下一次首屏／增量／翻页触发自会再并），completion 照调。
+        let currentEntries = timelineEntries
+        let currentVersion = timelineEntriesVersion
+        let hasMore = timelineHasMore
         dayDiskReadQueue.async { [weak self] in
             // 本地先行：读全桶而非只读本地独有——写操作已不直写
             // 服务器，服务器旧版同 id 篇的置顶/暗格/标签是旧态，
@@ -627,52 +635,65 @@ extension BearyTimelineViewController {
             // 防后台合并把本地改动盖回去/暗格篇复活。
             let localAll = BearyEntrySyncStore.loadReadableEntries(accountId: uid, requireCompletionMarker: false) ?? []
             let localOnly = localAll.filter { $0.isLocalOnlyEntry }
+            let tailCreatedAt = hasMore ? currentEntries.last?.createdAt : nil
+            let candidates = localOnly.filter { entry in
+                guard let tailCreatedAt = tailCreatedAt else { return true }
+                return (entry.createdAt ?? 0) >= tailCreatedAt
+            }
+            var localById: [String: Entry] = [:]
+            for entry in localAll {
+                if let entryId = entry.id, !entryId.isEmpty, localById[entryId] == nil {
+                    localById[entryId] = entry
+                }
+            }
+            let overlaid = currentEntries.compactMap { server -> Entry? in
+                guard let entryId = server.id, let local = localById[entryId] else { return server }
+                if local.isArchived, (local.updatedAt ?? 0) >= (server.updatedAt ?? 0) { return nil }
+                guard (local.updatedAt ?? 0) > (server.updatedAt ?? 0) else { return server }
+                // 内容指纹相同只是元标记改动（置顶/标签）：字段级
+                // 叠回本地标记，服务器正文不被整条旧版覆盖；
+                // 指纹不同是本地真编辑，本地整条胜。
+                if BearyEntrySyncStore.contentFingerprint(local)
+                    == BearyEntrySyncStore.contentFingerprint(server) {
+                    var winner = server
+                    winner.pinned = local.pinned
+                    winner.pinnedAt = local.pinnedAt
+                    winner.tags = local.tags
+                    winner.updatedAt = local.updatedAt
+                    return winner
+                }
+                return local
+            }
+            let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
+                into: overlaid, existing: candidates)
+            // MCP 止血：同 id 本地已编辑版替换服务端旧版时篇数
+            // 不变，须按 id＋内容指纹判变化，不能只比 count。
+            let mergedSignature = merged.map {
+                "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
+            }
+            let currentSignature = currentEntries.map {
+                "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
+            }
+            let changed = mergedSignature != currentSignature
             DispatchQueue.main.async {
-                defer { completion?() }
                 guard let self = self,
                       seq == self.timelineFirstPageSeq,
                       SessionManager.shared.currentUser?.id == uid,
-                      SessionManager.shared.currentAuthEpoch == authEpoch else { return }
-                let tailCreatedAt = self.timelineHasMore ? self.timelineEntries.last?.createdAt : nil
-                let candidates = localOnly.filter { entry in
-                    guard let tailCreatedAt = tailCreatedAt else { return true }
-                    return (entry.createdAt ?? 0) >= tailCreatedAt
+                      SessionManager.shared.currentAuthEpoch == authEpoch else {
+                    completion?()
+                    return
                 }
-                var localById: [String: Entry] = [:]
-                for entry in localAll {
-                    if let entryId = entry.id, !entryId.isEmpty, localById[entryId] == nil {
-                        localById[entryId] = entry
+                guard self.timelineEntriesVersion == currentVersion else {
+                    if retryCount < 3 {
+                        self.mergeLocalOnlyIntoTimeline(
+                            seq: seq, completion: completion, retryCount: retryCount + 1)
+                    } else {
+                        completion?()
                     }
+                    return
                 }
-                let overlaid = self.timelineEntries.compactMap { server -> Entry? in
-                    guard let entryId = server.id, let local = localById[entryId] else { return server }
-                    if local.isArchived, (local.updatedAt ?? 0) >= (server.updatedAt ?? 0) { return nil }
-                    guard (local.updatedAt ?? 0) > (server.updatedAt ?? 0) else { return server }
-                    // 内容指纹相同只是元标记改动（置顶/标签）：字段级
-                    // 叠回本地标记，服务器正文不被整条旧版覆盖；
-                    // 指纹不同是本地真编辑，本地整条胜。
-                    if BearyEntrySyncStore.contentFingerprint(local)
-                        == BearyEntrySyncStore.contentFingerprint(server) {
-                        var winner = server
-                        winner.pinned = local.pinned
-                        winner.pinnedAt = local.pinnedAt
-                        winner.tags = local.tags
-                        winner.updatedAt = local.updatedAt
-                        return winner
-                    }
-                    return local
-                }
-                let merged = BearyEntrySyncStore.mergingLocalOnlyEntries(
-                    into: overlaid, existing: candidates)
-                // MCP 止血：同 id 本地已编辑版替换服务端旧版时篇数
-                // 不变，须按 id＋内容指纹判变化，不能只比 count。
-                let mergedSignature = merged.map {
-                    "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
-                }
-                let currentSignature = self.timelineEntries.map {
-                    "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0))"
-                }
-                guard mergedSignature != currentSignature else { return }
+                defer { completion?() }
+                guard changed else { return }
                 // 动效 A2：已并入本地篇走分区 diff 局部插入（含新
                 // 日期分区），不再整表 reloadData 硬出现。
                 let oldSections = self.currentSections()

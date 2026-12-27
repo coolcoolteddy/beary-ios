@@ -12,8 +12,22 @@ final class BearyWishWallFormView: UIView {
     /// 说明输入区最小高（网页版 textarea min-height 96 同款）。
     private static let detailMinHeight: CGFloat = 96
 
+    struct Input: Equatable {
+        let revision: UInt64
+        let rawTitle: String
+        let detail: String
+
+        // String 的规范等价和去空白后的标题都不能证明仍是原输入。
+        static func == (lhs: Input, rhs: Input) -> Bool {
+            lhs.revision == rhs.revision
+                && lhs.rawTitle.utf8.elementsEqual(rhs.rawTitle.utf8)
+                && lhs.detail.utf8.elementsEqual(rhs.detail.utf8)
+        }
+    }
+
+    private var editRevision: UInt64 = 0
     var onCancel: (() -> Void)?
-    var onSubmit: ((String, String) -> Void)?
+    var onSubmit: ((Input) -> Void)?
     /// 错误提示显隐改变表单高时通知外层重测表头＋detent。
     var onHeightChange: (() -> Void)?
 
@@ -38,12 +52,9 @@ final class BearyWishWallFormView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    var titleText: String {
-        titleField.text?.trimmed ?? ""
-    }
-
-    var detailText: String {
-        detailTextView.text ?? ""
+    var input: Input? {
+        guard titleField.markedTextRange == nil, detailTextView.markedTextRange == nil else { return nil }
+        return Input(revision: editRevision, rawTitle: titleField.text ?? "", detail: detailTextView.text ?? "")
     }
 
     func focusTitle() {
@@ -51,12 +62,12 @@ final class BearyWishWallFormView: UIView {
     }
 
     func reset() {
+        editRevision &+= 1
         titleField.text = ""
         detailTextView.text = ""
         detailPlaceholderLabel.isHidden = false
         updateCounts()
         hideError()
-        setSubmitting(false)
     }
 
     func showError(_ message: String) {
@@ -223,6 +234,7 @@ final class BearyWishWallFormView: UIView {
     }
 
     @objc private func titleChanged() {
+        editRevision &+= 1
         updateCounts()
     }
 
@@ -231,12 +243,15 @@ final class BearyWishWallFormView: UIView {
     }
 
     @objc private func submitTapped() {
-        onSubmit?(titleText, detailText)
+        guard let input = input else { return }
+        onSubmit?(input)
     }
 }
 
 extension BearyWishWallFormView: UITextFieldDelegate {
     func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+        // 同字替换和截断粘贴可能不触发变更通知。前后回调只用来让旧快照失效。
+        editRevision &+= 1
         let current = textField.text ?? ""
         guard let swiftRange = Range(range, in: current) else { return true }
         let updated = current.replacingCharacters(in: swiftRange, with: string)
@@ -257,6 +272,7 @@ extension BearyWishWallFormView: UITextFieldDelegate {
 
 extension BearyWishWallFormView: UITextViewDelegate {
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        editRevision &+= 1
         let current = textView.text ?? ""
         guard let swiftRange = Range(range, in: current) else { return true }
         let updated = current.replacingCharacters(in: swiftRange, with: text)
@@ -269,6 +285,7 @@ extension BearyWishWallFormView: UITextViewDelegate {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        editRevision &+= 1
         updateCounts()
     }
 }

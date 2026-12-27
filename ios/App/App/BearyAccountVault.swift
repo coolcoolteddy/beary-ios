@@ -256,17 +256,6 @@ final class BearyAccountVault {
 
 // MARK: - 登出待发队列（数据同步审阅 #8）
 
-/// 待发登出项：本地 token 已丢弃、服务端会话尚未注销的登出请求。
-/// 存一份 JSON 数组，单条 Keychain 项（与账号项同 service，
-/// account = "beary.pending-logout"；账号枚举只认 beary.acct. 前缀，
-/// 不会把它当账号读出）。
-struct BearyPendingLogout: Codable {
-    var userId: Int
-    var token: String
-    var enqueuedAtMs: Int
-    var attempts: Int
-}
-
 /// 登出队列：本地 token 无论如何丢弃（批次“不回滚”不动），登出请求
 /// 进持久队列无限重试（退避，不紧循环），下次启动／回前台补发。
 /// 补发走 logoutWithToken（401 算成功）；成功撤条，失败记 attempts
@@ -279,22 +268,19 @@ enum BearyLogoutQueue {
     private static var flushing = false
     private static var retryWorkItem: DispatchWorkItem?
 
-    /// 入队（按 userId 去重，同一账号只留最新 token，attempts 归零）；
-    /// 入队即试发一次。
+    /// 入队（按 token 去重：同账号先后两枚 token 各留一条，互不
+    /// 覆盖；同一枚 token 重入队 attempts 归零）；入队即试发一次。
     static func enqueue(userId: Int, token: String) {
         guard !token.isEmpty else { return }
-        var list = loadAll()
-        list.removeAll { $0.userId == userId }
-        list.append(BearyPendingLogout(userId: userId, token: token, enqueuedAtMs: Date.nowMs, attempts: 0))
-        saveAll(list)
+        saveAll(BearyLogoutQueueLogic.enqueued(loadAll(), userId: userId,
+                                               token: token, nowMs: Date.nowMs))
         flush()
     }
 
-    /// 撤条（本次登出请求落定成功时调；失败不撤，留待重试）。
-    static func remove(userId: Int) {
-        var list = loadAll()
-        list.removeAll { $0.userId == userId }
-        saveAll(list)
+    /// 撤条（本次登出请求落定成功时调；只撤与该 token 一致的
+    /// 条目，失败不撤，留待重试）。
+    static func remove(userId: Int, token: String) {
+        saveAll(BearyLogoutQueueLogic.removing(loadAll(), userId: userId, token: token))
     }
 
     /// 补发：队首逐条发 logoutWithToken；成功撤条并继续下一条；
@@ -309,15 +295,18 @@ enum BearyLogoutQueue {
                 flushing = false
                 switch result {
                 case .success:
-                    remove(userId: first.userId)
+                    remove(userId: first.userId, token: first.token)
                     flush()
                 case .failure:
-                    var list = loadAll()
-                    if let index = list.firstIndex(where: { $0.userId == first.userId }) {
-                        let delay = backoffSeconds[min(list[index].attempts, backoffSeconds.count - 1)]
-                        list[index].attempts += 1
-                        saveAll(list)
-                        scheduleRetry(after: delay)
+                    let recorded = BearyLogoutQueueLogic.recordingFailure(
+                        loadAll(), userId: first.userId, token: first.token)
+                    if let attemptsBefore = recorded.attemptsBefore {
+                        saveAll(recorded.list)
+                        scheduleRetry(after: backoffSeconds[min(attemptsBefore, backoffSeconds.count - 1)])
+                    } else {
+                        // 条目已不在队列（已被撤销确认）：不停链，
+                        // 继续补发下一条。
+                        flush()
                     }
                 }
             }

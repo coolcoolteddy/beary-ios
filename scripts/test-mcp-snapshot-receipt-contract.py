@@ -105,13 +105,18 @@ class Contract(unittest.TestCase):
         self.assertIn('restoreReceiptKey: receipt',MCP)
 
     def test_captured_scope_and_final_post_proof(self):
-        self.assertIn('|| BearyMCPCommandExecutor.isSnapshotCommand(type: command.type)',MCP)
-        self.assertIn('!isProtected || favoriteScope.isCurrent()',MCP)
+        execution=MCP.split('private func execute(_ commands:',1)[1].split('private func post(command:',1)[0]
+        for start,end in [('if let stored = Self.executedResult','self.post(command: command, result: stored'),
+                          ('guard let self = self else { return }','BearyMCPCommandExecutor.execute(commandId:'),
+                          ('Self.recordExecuted','self.post(command: command, result: result')]:
+            self.assertIn('guard favoriteScope.isCurrent()',execution.split(start,1)[1].split(end,1)[0])
+        self.assertNotIn('!isProtected || favoriteScope.isCurrent()',execution)
         proof=MCP.split('struct SnapshotCommandProof',1)[1].split('static func snapshotEntryNoLongerVisible',1)[0]
         self.assertIn('privacy.isCurrent(), scope.isCurrent()',proof)
         self.assertIn('withCurrentMCPRead(receipt',proof)
         self.assertIn('Array($0.prefix(selected.count)) == selected',proof)
         post=MCP.split('private func post(command:',1)[1].split('// MARK: - executed',1)[0]
+        self.assertEqual(post.count('if BearyMCPCommandExecutor.isSnapshotCommand(type: command.type)'),2)
         self.assertLess(post.index('verifiedSnapshotReply'),post.index('mcpCommandResult'))
         self.assertLess(post.index('snapshotProof?.isCurrent'),post.index('mcpCommandResult'))
         self.assertIn('snapshotEntryNoLongerVisible',post)

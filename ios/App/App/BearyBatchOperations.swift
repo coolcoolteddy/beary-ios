@@ -76,6 +76,7 @@ enum BearyBatchOperations {
 
     /// Actual binding boundaries call this before reusing the row.
     static func invalidateRowPresentation(_ view: UIView) {
+        BearyBatchRowBinding.invalidate(view)
         guard let lease = dimLease(on: view) else { return }
         releaseDimLease(lease, on: view)
     }
@@ -138,7 +139,9 @@ enum BearyBatchOperations {
                       !dimmed.contains(where: { $0.view === rowView }) else { continue }
                 if let cell = rowView as? BearyTimelineCell, cell.displayedEntryId != entryId { continue }
                 if let cell = rowView as? BearyDiaryCardCell, cell.currentEntry?.id != entryId { continue }
-                BearyBatchOperations.invalidateRowPresentation(rowView)
+                if let old = BearyBatchOperations.dimLease(on: rowView) {
+                    BearyBatchOperations.releaseDimLease(old, on: rowView)
+                }
                 let lease = RowDimLease(owner: owner, entryId: entryId, initialAlpha: rowView.alpha)
                 objc_setAssociatedObject(rowView, &BearyBatchOperations.rowDimLeaseKey,
                                          lease, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -379,8 +382,10 @@ enum BearyBatchOperations {
                                               reload: @escaping () -> Void, done: @escaping (Bool) -> Void, exit: BatchRowExit) {
         guard exit.isCurrent else { return }
         let days = BearyPlusGate.trashRetentionDays(user: SessionManager.shared.currentUser)
-        let message = NSString.localizedStringWithFormat(NSLocalizedString("batch.delete_confirm_format", comment: "") as NSString,
-                             entries.count, days) as String
+        let format = entries.count == 1
+            ? NSLocalizedString("batch.delete_confirm_one_format", comment: "")
+            : NSLocalizedString("batch.delete_confirm_format", comment: "")
+        let message = NSString.localizedStringWithFormat(format as NSString, entries.count, days) as String
         BearyConfirmSheet.show(from: host, title: NSLocalizedString("batch.delete_title", comment: ""),
                                message: message, actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("diary.delete", comment: ""),
@@ -793,6 +798,10 @@ extension BearyBatchOperations {
         (tableView.indexPathsForVisibleRows ?? []).compactMap { indexPath in
             guard let entryId = entryIdAt(indexPath), !entryId.isEmpty,
                   let cell = tableView.cellForRow(at: indexPath) else { return nil }
+            // Between a data publish and the next layout, an index may
+            // already resolve to B while the physical cell still displays A.
+            if let row = cell as? BearyTimelineCell, row.displayedEntryId != entryId { return nil }
+            if let row = cell as? BearyDiaryCardCell, row.currentEntry?.id != entryId { return nil }
             return (entryId, cell.convert(cell.bounds, to: hostView), cell)
         }
     }

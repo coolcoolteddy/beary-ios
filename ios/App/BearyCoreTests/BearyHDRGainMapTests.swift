@@ -164,4 +164,162 @@ final class BearyHDRGainMapTests: XCTestCase {
     func testDecodedImageIgnoresSDR() throws {
         XCTAssertNil(BearyHDRGainMap.decodedImage(data: try XCTUnwrap(makeJPEGWithGPS()), downsampleToWidth: 32))
     }
+
+    func testSearchPreviewLeavesFullHDRSourceIntact() throws {
+        let original = try makeHDRData()
+        let bytes = Data([UInt8](original))
+        let variant = BearySearchThumbnail(
+            owner: .init(accountId: nil, sessionGeneration: 1, authEpoch: 2), displayScale: 3)
+        let preview = try XCTUnwrap(variant.preview.decode(data: original)?.cgImage)
+        XCTAssertEqual(preview.width, 32)
+        XCTAssertEqual(preview.height, 32)
+        XCTAssertEqual(try XCTUnwrap(variant.decode(data: original)?.cgImage).width, 64)
+        XCTAssertEqual(original, bytes)
+        XCTAssertTrue(BearyHDRGainMap.hasGainMap(original))
+        let full = try XCTUnwrap(BearyHDRGainMap.decodedImage(data: original, downsampleToWidth: nil)?.cgImage)
+        XCTAssertEqual(full.width, 64)
+        XCTAssertEqual(full.height, 64)
+    }
+}
+
+final class BearySearchThumbnailTests: XCTestCase {
+    private typealias Owner = BearySearchPresentationIntent.Owner
+    private let owner = Owner(accountId: 1, sessionGeneration: 2, authEpoch: 3)
+
+    private func fixture(_ width: Int, _ height: Int, type: UTType = .jpeg, orientation: Int = 1) throws -> Data {
+        try autoreleasepool {
+            let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: 4 * width, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+            ctx.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: CGFloat(width) / 2, height: CGFloat(height)))
+            let output = NSMutableData()
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil))
+            let metadata: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
+            CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), metadata as CFDictionary)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return output as Data
+        }
+    }
+
+    func testColdLargeJPEGFillAtTwoAndThreeTimesAndRotatedEXIF() throws {
+        for orientation in [1, 6, 8] {
+            let data = try fixture(4032, 3024, orientation: orientation)
+            let untouched = Data([UInt8](data))
+            for (scale, short, long) in [(2, 88, 118), (3, 132, 176)] {
+                let variant = BearySearchThumbnail(owner: owner, displayScale: CGFloat(scale))
+                XCTAssertEqual(variant.pixels, short)
+                let image = try XCTUnwrap(variant.decode(data: data))
+                XCTAssertEqual(image.imageOrientation, .up)
+                let cg = try XCTUnwrap(image.cgImage)
+                XCTAssertLessThanOrEqual(abs(cg.width - (orientation == 1 ? long : short)), 1)
+                XCTAssertLessThanOrEqual(abs(cg.height - (orientation == 1 ? short : long)), 1)
+                XCTAssertLessThan(cg.bytesPerRow * cg.height, 4032 * 3024 * 4 / 100)
+            }
+            XCTAssertEqual(data, untouched)
+        }
+    }
+
+    func testPNGShortEdgeAndNaturalSizeAndInvalidBytes() throws {
+        let variant = BearySearchThumbnail(owner: owner, displayScale: 3)
+        for (width, height) in [(1920, 1080), (1080, 1920), (40, 30), (256, 256)] {
+            let data = try fixture(width, height, type: .png)
+            let cg = try XCTUnwrap(variant.decode(data: data)?.cgImage)
+            XCTAssertLessThanOrEqual(abs(min(cg.width, cg.height) - min(132, width, height)), 1)
+            XCTAssertLessThanOrEqual(max(cg.width, cg.height), max(width, height) == 1920 ? 235 : 132)
+            XCTAssertEqual(cg.width > cg.height, width > height)
+        }
+        XCTAssertNil(variant.decode(data: Data([0, 1, 2])))
+        XCTAssertEqual(BearySearchThumbnail(owner: owner, displayScale: .nan).pixels, 132)
+    }
+
+    func testCachePartitionsPreserveFullAndHighResolutionKeys() {
+        let url: NSString = "local|synthetic/hash_t"
+        let regular: NSString = "local|synthetic/hash_t|downsample:132.0"
+        let large: NSString = "local|synthetic/hash_t|downsample:1024.0"
+        let triple = BearySearchThumbnail(owner: owner, displayScale: 3)
+        let variants = [
+            triple, triple.preview, BearySearchThumbnail(owner: owner, displayScale: 2),
+            BearySearchThumbnail(owner: Owner(accountId: 4, sessionGeneration: 2, authEpoch: 3), displayScale: 3),
+            BearySearchThumbnail(owner: Owner(accountId: 1, sessionGeneration: 5, authEpoch: 3), displayScale: 3),
+            BearySearchThumbnail(owner: Owner(accountId: 1, sessionGeneration: 2, authEpoch: 6), displayScale: 3),
+        ]
+        let keys = variants.map { $0.memoryKey(base: regular) }
+        XCTAssertEqual(Set(keys + [url, regular, large]).count, variants.count + 3)
+        XCTAssertTrue(keys.allSatisfy { $0.hasPrefix(url as String) })
+    }
+
+    @MainActor
+    func testSameKeyAcrossRowsRapidReuseAccountSwitchAndLockAreOneWay() {
+        let variant = BearySearchThumbnail(owner: owner, displayScale: 2)
+        var active = owner
+        var publication = 7
+        var locked = false
+        var delivered: [String] = []
+        @MainActor func bind(_ id: String) -> BearySearchThumbnail.Binding {
+            let stamp = publication
+            return .init(variant: variant, entryId: id, key: "shared") {
+                active == variant.owner && stamp == publication && !locked
+            }
+        }
+        @MainActor func finish(_ request: BearySearchThumbnail.Binding) {
+            if request.isCurrent { delivered.append(request.entryId) }
+        }
+        let first = bind("a")
+        let other = bind("b")
+        XCTAssertFalse(first.matches(variant: variant, entryId: "b", key: "shared"))
+        XCTAssertFalse(first.matches(variant: variant, entryId: "a", key: "changed"))
+        XCTAssertTrue(first.matches(variant: variant, entryId: "a", key: "shared"))
+        var stale = [first]
+        for _ in 0..<64 {
+            stale.last?.invalidate()
+            stale.append(bind("a"))
+        }
+        for request in stale.reversed() { finish(request) }
+        finish(other)
+        XCTAssertEqual(delivered, ["a", "b"])
+        active = Owner(accountId: 99, sessionGeneration: 3, authEpoch: 4)
+        finish(other)
+        active = owner
+        finish(other)
+        let revoked = bind("a")
+        locked = true
+        finish(revoked)
+        locked = false
+        finish(revoked)
+        publication += 1
+        finish(first)
+        if let latest = stale.last { finish(latest) }
+        XCTAssertEqual(delivered, ["a", "b"])
+        finish(bind("b"))
+        XCTAssertEqual(delivered, ["a", "b", "b"])
+    }
+
+    // The CoreTests target does not link the app's search controller. Check
+    // the real row and both blur-up stages, in addition to running the decoder.
+    func testInitialSearchAndRetryReachBothSearchDecodeStages() throws {
+        let app = URL(fileURLWithPath: #file).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("App")
+        func source(_ file: String) throws -> String {
+            try String(contentsOf: app.appendingPathComponent(file + ".swift"), encoding: .utf8)
+                .replacingOccurrences(of: #"(?s)/\*.*?\*/|//[^\n]*"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+        }
+        let search = try source("BearySearchViewControllerSearch")
+        XCTAssertTrue(search.contains("self.retainedMineSearchSource=self.showingResults?source:nilself.bindSearchThumbnails(mineResult.entries)"))
+        let rows = try source("BearySearchViewControllerRows")
+        XCTAssertTrue(rows.contains("self.bindSearchThumbnail(current,to:row,retry:true)"))
+        XCTAssertTrue(rows.contains("thumb.bearySetImageWithBlurUp(url:url,downsampleToWidth:CGFloat(variant.pixels),"))
+        XCTAssertTrue(rows.contains("},search:binding)"))
+        let blur = try source("BearyNativeImagePrefetch")
+        for call in ["cachedImage", "loadDetailed"] {
+            XCTAssertTrue(blur.contains("\(call)(url:url,downsampleToWidth:32,searchThumbnail:search?.variant.preview)"))
+            XCTAssertTrue(blur.contains("\(call)(url:url,downsampleToWidth:downsampleToWidth,searchThumbnail:search?.variant)"))
+        }
+        let loader = try source("BearyNativeImageLoading")
+        XCTAssertTrue(loader.contains("img=autoreleasepool{searchThumbnail.decode(data:raw.data)}"))
+        XCTAssertEqual(loader.components(separatedBy: "letkey=searchThumbnail?.memoryKey(base:baseKey)??baseKey").count, 3)
+    }
 }

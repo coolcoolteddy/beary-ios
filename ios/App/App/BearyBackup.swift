@@ -103,16 +103,21 @@ enum BearyBackup {
         }
 
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
+            // 备份打包量测：收集+补媒体+打包整腿，每条完成路径
+            // （含失败早退）都先收区间再回调。
+            let interval = BearyPerf.begin(BearyPerf.Name.backupExport)
             do {
                 try FileManager.default.createDirectory(
                     at: stagingDir, withIntermediateDirectories: false,
                     attributes: [.posixPermissions: 0o700])
             } catch {
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.buildFailed))
                 return
             }
             guard collectRecords() else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.incomplete))
                 return
             }
@@ -120,6 +125,7 @@ enum BearyBackup {
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
                     || !payload.collections.isEmpty else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.empty))
                 return
             }
@@ -130,6 +136,7 @@ enum BearyBackup {
             }
             guard hasDiskSpace(forBytes: stagedBytes) else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.diskFull))
                 return
             }
@@ -137,7 +144,9 @@ enum BearyBackup {
             // every admitted media receipt is resolved. The builder does not
             // store the callback; finish runs once on the existing serial queue.
             fetchMissingMedia { [self] in
-                completion(finish())
+                let result = finish()
+                BearyPerf.end(interval)
+                completion(result)
             }
         }
 
@@ -700,6 +709,7 @@ enum BearyBackup {
         shouldContinue: @escaping () -> Bool = { true },
         completion: @escaping (RestoreReport) -> Void
     ) {
+        let draftTicket = BearyLocalClearDurableState.captureLocalMutation()
         let sessionGeneration = SessionManager.shared.currentSessionGeneration
         let authEpoch = SessionManager.shared.currentAuthEpoch
         let purgeGeneration = BearyEntrySync.shared.purgeGeneration(forAccountId: accountId)
@@ -712,7 +722,7 @@ enum BearyBackup {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             var (report, pendingSettings) = restoreSync(
-                package, accountId: accountId, shouldContinue: scopeIsCurrent)
+                package, accountId: accountId, draftTicket: draftTicket, shouldContinue: scopeIsCurrent)
             DispatchQueue.main.async {
                 // 设置副作用（主题／语言／提醒重排）须主线程应用：
                 // R2 P1-15 根除后台 semaphore.wait 等主线程，改在
@@ -975,6 +985,7 @@ enum BearyBackup {
     private static func restoreSync(
         _ package: RestorePackage,
         accountId: Int,
+        draftTicket: BearyLocalClearDurableState.LocalMutationTicket?,
         shouldContinue: () -> Bool
     ) -> (RestoreReport, [(key: String, value: String)]) {
         var report = RestoreReport()
@@ -1198,55 +1209,81 @@ enum BearyBackup {
 
         // 草稿：按 draftId 以 updatedAt 新者为准；文件只随
         // 胜出的草稿落，本地更新的草稿文件不动。
-        let localDrafts = BearyDraftStore.loadAll(forAccount: accountId)
         var draftsById: [String: BearyDraft] = [:]
-        for draft in localDrafts { draftsById[draft.draftId] = draft }
         var winningDraftIds = Set<String>()
         var draftsSaved = false
-        for var draft in payload.drafts {
-            // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
-            if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
-                draft.updatedAt = Date().timeIntervalSince1970
+        func restoreDrafts() {
+            guard !payload.drafts.isEmpty else { return }
+            func isCurrent() -> Bool {
+                shouldContinue() && BearyLocalClearDurableState.acceptsLocalMutation(draftTicket)
             }
-            if var attachments = draft.attachments {
-                for index in attachments.indices {
-                    if let ref = payload.draftFiles.first(where: { $0.kind == "draft-attachment" && $0.name == attachments[index].storedName }),
-                       let source = package.filesOnDisk[ref.path],
-                       let measured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber {
-                        attachments[index].size = measured.intValue
-                    }
+            guard isCurrent(), let source = try? DraftRestoreSource.read(accountId: accountId),
+                  payload.drafts.allSatisfy({ $0.draftId.nonBlank != nil }) else {
+                report.failed += Set(payload.drafts.map(\.draftId)).count
+                return
+            }
+            draftsById = source.rows
+            for var draft in payload.drafts {
+                // N112/N122：updatedAt 非有限/<=0/巨额补恢复时刻，开草稿箱不崩不显 1970。
+                if !draft.updatedAt.isFinite || draft.updatedAt <= 0 || draft.updatedAt > 4_102_444_800 {
+                    draft.updatedAt = Date().timeIntervalSince1970
                 }
-                draft.attachments = attachments
+                if var attachments = draft.attachments {
+                    for index in attachments.indices {
+                        if let ref = payload.draftFiles.first(where: { $0.kind == "draft-attachment" && $0.name == attachments[index].storedName }),
+                           let source = package.filesOnDisk[ref.path],
+                           let measured = (try? FileManager.default.attributesOfItem(atPath: source.path))?[.size] as? NSNumber {
+                            attachments[index].size = measured.intValue
+                        }
+                    }
+                    draft.attachments = attachments
+                }
+                if let local = draftsById[draft.draftId],
+                   local.updatedAt >= draft.updatedAt { continue }
+                for index in draft.images.indices {
+                    draft.images[index].serverKey = remap(draft.images[index].serverKey)
+                    draft.images[index].liveVideoKey = remap(draft.images[index].liveVideoKey)
+                }
+                if var video = draft.video {
+                    video.serverKey = remap(video.serverKey)
+                    video.posterKey = remap(video.posterKey)
+                    draft.video = video
+                }
+                draft = draft.quoteReferenceOnly
+                draftsById[draft.draftId] = draft
+                winningDraftIds.insert(draft.draftId)
             }
-            if let local = draftsById[draft.draftId],
-               local.updatedAt >= draft.updatedAt { continue }
-            for index in draft.images.indices {
-                draft.images[index].serverKey = remap(draft.images[index].serverKey)
-                draft.images[index].liveVideoKey = remap(draft.images[index].liveVideoKey)
+            guard !winningDraftIds.isEmpty else { return }
+            let merged = Array(draftsById.values)
+            guard let expected = DraftRestoreSource.receipt(merged.map(\.quoteReferenceOnly)) else {
+                report.failed += winningDraftIds.count
+                return
             }
-            if var video = draft.video {
-                video.serverKey = remap(video.serverKey)
-                video.posterKey = remap(video.posterKey)
-                draft.video = video
+            let saved = BearyLocalClearDurableState.withLocalMutation(draftTicket) {
+                BearyDraftStore.performAdmittedAsyncMutation(ticket: draftTicket) {
+                    guard isCurrent(), source.isCurrent(), isCurrent() else { return false }
+                    // Preserve the existing file-first policy and separate missingMedia count.
+                    restoreDraftFiles(
+                        package, payload: payload,
+                        winningDraftIds: winningDraftIds,
+                        draftsById: draftsById, accountId: accountId,
+                        report: &report)
+                    guard isCurrent(), source.isCurrent(), isCurrent(),
+                          BearyDraftStore.saveAll(merged, forAccount: accountId),
+                          let verified = try? DraftRestoreSource.read(accountId: accountId),
+                          DraftRestoreSource.receipt(Array(verified.rows.values)) == expected
+                    else { return false }
+                    return isCurrent()
+                }
             }
-            draft = draft.quoteReferenceOnly
-            draftsById[draft.draftId] = draft
-            winningDraftIds.insert(draft.draftId)
-            report.drafts += 1
+            guard saved == true else {
+                report.failed += winningDraftIds.count
+                return
+            }
+            draftsSaved = true
+            report.drafts += winningDraftIds.count
         }
-        if !winningDraftIds.isEmpty {
-            restoreDraftFiles(
-                package, payload: payload,
-                winningDraftIds: winningDraftIds,
-                draftsById: draftsById, accountId: accountId,
-                report: &report)
-            if BearyDraftStore.saveAll(
-                Array(draftsById.values), forAccount: accountId) {
-                draftsSaved = true
-            } else {
-                report.failed += 1
-            }
-        }
+        restoreDrafts()
 
         // R2 P1-16：段前查账号，切号后后续段不再写入。
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
@@ -1455,6 +1492,94 @@ enum BearyBackup {
         guard shouldContinue() else { report.cancelled = true; return (report, []) }
         let pendingSettings = payload.settings.map { (key: $0.key, value: $0.value) }
         return (report, pendingSettings)
+    }
+
+    /// Backup cannot use a cached, normalized, partially salvaged or unowned draft list.
+    private struct DraftRestoreSource {
+        let url: URL
+        let stamp: BearyEditorPreparedFile.Stamp
+        let version: UInt64
+        let rows: [String: BearyDraft]
+        let digest: String?
+
+        enum ReadError: Error {
+            case unreadable, invalidData, unsupportedVersion, ambiguousSource
+        }
+
+        // The shared decoder accepts an absent version for legacy arrays.
+        // An explicit malformed or conflicting version cannot prove write eligibility.
+        private struct Header: Decodable {
+            enum Key: String, CodingKey { case schemaVersion, schema_version }
+
+            init(from decoder: Decoder) throws {
+                if (try? decoder.unkeyedContainer()) != nil { return }
+                let box = try decoder.container(keyedBy: Key.self)
+                let keys: [Key] = [.schemaVersion, .schema_version]
+                let versions = try keys.filter { box.contains($0) }.map { try box.decode(Int.self, forKey: $0) }
+                guard Set(versions).count <= 1 else { throw ReadError.invalidData }
+                guard versions.allSatisfy({ (0...BearyStoreSchema.currentVersion).contains($0) })
+                else { throw ReadError.unsupportedVersion }
+            }
+        }
+
+        static func receipt(_ drafts: [BearyDraft]) -> Data? {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            return try? encoder.encode(drafts.sorted { $0.draftId < $1.draftId })
+        }
+
+        func isCurrent() -> Bool {
+            if let digest {
+                guard let data = FileManager.default.contents(atPath: url.path),
+                      BearyCrypto.sha256Hex(data) == digest else { return false }
+            }
+            guard BearyDraftStore.currentCommittedVersion() == version,
+                  BearyEditorPreparedFile.stamp(url) == stamp,
+                  let global = BearyDraftStore.legacyGlobalFileURL(),
+                  let v2 = BearyDraftStore.legacyV2FileURL(),
+                  BearyEditorPreparedFile.stamp(global) == .absent,
+                  BearyEditorPreparedFile.stamp(v2) == .absent,
+                  UserDefaults.standard.object(forKey: BearyDraftStore.v1Key) == nil else { return false }
+            let directory = url.deletingLastPathComponent()
+            guard let parent = BearyEditorPreparedFile.stamp(directory) else { return false }
+            if parent == .absent { return stamp == .absent }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return false }
+            return ![url, global, v2].contains { file in
+                let prefix = file.lastPathComponent
+                return names.contains { $0 == prefix + ".tmp" || $0.hasPrefix(prefix + ".bad-")
+                    || $0.hasPrefix(prefix + ".corrupt-") }
+            }
+        }
+
+        static func read(accountId: Int) throws -> DraftRestoreSource {
+            BearyDraftStore.writeLock.lock()
+            defer { BearyDraftStore.writeLock.unlock() }
+            guard let url = BearyDraftStore.fileURL(for: accountId, createDirectory: false),
+                  let stamp = BearyEditorPreparedFile.stamp(url) else { throw ReadError.unreadable }
+            let drafts: [BearyDraft]
+            let digest: String?
+            if stamp == .absent {
+                drafts = []
+                digest = nil
+            } else {
+                // Validate and decode the very bytes covered by the source receipt.
+                let data = try Data(contentsOf: url)
+                _ = try JSONDecoder().decode(Header.self, from: data)
+                guard let complete = BearyStoreSchema.decodeArrayForCompleteExport(
+                    BearyDraft.self, from: data, decoder: JSONDecoder()) else { throw ReadError.invalidData }
+                drafts = complete
+                digest = BearyCrypto.sha256Hex(data)
+            }
+            var rows: [String: BearyDraft] = [:]
+            for draft in drafts {
+                guard draft.draftId.nonBlank != nil, rows[draft.draftId] == nil else { throw ReadError.invalidData }
+                rows[draft.draftId] = draft
+            }
+            let source = Self(url: url, stamp: stamp, version: BearyDraftStore.currentCommittedVersion(),
+                              rows: rows, digest: digest)
+            guard source.isCurrent() else { throw ReadError.ambiguousSource }
+            return source
+        }
     }
 
     private static func restoreDraftFiles(

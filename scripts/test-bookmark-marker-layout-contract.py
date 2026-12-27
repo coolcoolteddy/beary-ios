@@ -12,7 +12,11 @@ assert "owner == projection.owner && projection.contains(entryId)" in marker
 assert '"icon_bookmark_fill"' in marker and "BearyColors.bookmarkGold" in marker
 assert "owner = nil" in marker and "entryId = nil" in marker
 cell=read("BearyTimelineCell.swift")
-assert cell.index("metaStack.addArrangedSubview(bookmarkIconView)") < cell.index("metaStack.addArrangedSubview(moreButton)")
+assert "lock: lockIconView, bookmark: bookmarkIconView, menu: moreButton" in cell
+row=read("BearyTimelineDateRow.swift")
+assert "let markerX = menuX - 8 - (marked ? 13 : 0)" in row
+assert "bookmark = CGRect(x: markerX" in row and "menu = CGRect(x: menuX" in row
+assert "bookmark.frame = frames.bookmark" in row
 assert "footStack.addArrangedSubview(bookmarkIconView)" not in cell
 assert "bookmarkIconView.setMarked(false)" in cell
 layout=read("BearyDetailViewControllerLayout.swift")

@@ -222,9 +222,9 @@ extension BearyDraftBoxViewController {
                 let corruptSubtitle = BearyDraftStore.hasCorruptBackup()
                     ? NSLocalizedString("draftbox.corrupt_subtitle_with_backup", comment: "")
                     : NSLocalizedString("draftbox.corrupt_subtitle_no_backup", comment: "")
-                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.corrupt_title", comment: ""), subtitle: corruptSubtitle, iconName: "icon_file_text", actionTitle: NSLocalizedString("draftbox.clear_corrupt_drafts", comment: ""), actionStyle: .destructiveOutline(.regular), onAction: { [weak self] in self?.clearCorruptStoreTapped() })
+                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.corrupt_title", comment: ""), subtitle: corruptSubtitle, iconName: "icon_draft_box_28", actionTitle: NSLocalizedString("draftbox.clear_corrupt_drafts", comment: ""), actionStyle: .destructiveOutline(.regular), onAction: { [weak self] in self?.clearCorruptStoreTapped() })
             } else {
-                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.load_failed_title", comment: ""), subtitle: NSLocalizedString("draftbox.load_failed_subtitle", comment: ""), iconName: "icon_file_text", actionTitle: NSLocalizedString("draftbox.retry_load", comment: ""), onAction: { [weak self] in self?.retryLoadDraftsTapped() })
+                failedStateView.configure(kind: .error, title: NSLocalizedString("draftbox.load_failed_title", comment: ""), subtitle: NSLocalizedString("draftbox.load_failed_subtitle", comment: ""), iconName: "icon_draft_box_28", actionTitle: NSLocalizedString("draftbox.retry_load", comment: ""), onAction: { [weak self] in self?.retryLoadDraftsTapped() })
             }
             listStack.addArrangedSubview(failedStateView)
             return
@@ -232,10 +232,10 @@ extension BearyDraftBoxViewController {
         if drafts.isEmpty {
             updateDraftCountLabel()
             // 整页空态一句定版（2026-12-17）：只留主文案，无副文无按钮；
-            // 图标走统一 BearyStateView，官方 icon_file_text 落暖色圆底＋小物件漂浮。
+            // 图标走统一 BearyStateView，定版 icon_draft_box_28 落暖色圆底＋小物件漂浮。
             let emptyStateView = BearyStateView()
             emptyStateView.translatesAutoresizingMaskIntoConstraints = false
-            emptyStateView.configure(kind: .empty, title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: nil, iconName: "icon_file_text", actionTitle: nil)
+            emptyStateView.configure(kind: .empty, title: NSLocalizedString("draftbox.empty.title", comment: ""), subtitle: nil, iconName: "icon_draft_box_28", actionTitle: nil)
             listStack.addArrangedSubview(emptyStateView)
         } else {
             updateDraftCountLabel()

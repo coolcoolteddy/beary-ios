@@ -137,10 +137,10 @@ final class BearyI18nCatalogTests: XCTestCase {
         XCTAssertFalse(listSource.contains("people.no_mentions"))
         XCTAssertTrue(peopleSource.contains("countLabel.isHidden=countText.isEmpty"))
         XCTAssertTrue(peopleSource.contains("openButton.accessibilityValue=countText.isEmpty?nil:countText"))
-        // Preserve the existing explicit empty timeline only after detail proof.
+        // A zero count has no timeline row or placeholder, including in detail.
         let detailSource = String(peopleSource[detailStart.lowerBound...])
-        XCTAssertTrue(detailSource.contains("case2:returnhasPublishedContent?max(mentions.count,1):0"))
-        XCTAssertTrue(detailSource.contains("if!currentMentions.indices.contains(indexPath.row){cell.textLabel?.text=NSLocalizedString(\"people.no_mentions\",comment:\"\")"))
+        XCTAssertTrue(detailSource.contains("case2:returnhasPublishedContent?mentions.count:0"))
+        XCTAssertFalse(detailSource.contains("people.no_mentions"))
         XCTAssertTrue(peopleSource.contains("ifphotoRefs.isEmpty{cell.textLabel?.text=NSLocalizedString(\"people.detail.no_photos\",comment:\"\")"))
     }
 

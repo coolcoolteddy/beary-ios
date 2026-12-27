@@ -124,19 +124,39 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         }
         cell.onFooterNeedsProjection = { [weak self] in self?.scheduleCardFooterProjection() }
         cell.configure(entry: sections[indexPath.section].entries[entryRow],
-                       showsPinnedDate: isPinnedSection(indexPath.section, in: sections),
+                       datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
                        footerSourceOwner: footerCorpusOwner(for: sections[indexPath.section].entries[entryRow]))
-        cell.setTimelineRowPosition(
-            isFirstInDay: entryRow == 0,
-            isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
-        )
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
-        cell.onMoreEntry = { [weak self] entry, _ in
-            guard let self, let source = self.sourceForCard(entry) else { return }
-            self.presentTimelineMoreMenu(entry: source)
+        let sectionDay = sections[indexPath.section].dayKey
+        let configured = sections[indexPath.section].entries[entryRow]
+        let wasLocked = configured.isFaceLocked
+        let proof = BearyEntrySyncStore.LockCardProof(configured, binding: configured.cardCallbackBinding,
+                                                       row: entryRow, generation: cell.lockBlurView.menuGeneration)
+        cell.onMoreEntry = { [weak self, weak lockMenu, weak cell] callback, _ in
+            guard let lockMenu, self?.lockMenu === lockMenu, let self, let cell else { return }
+            guard cell.lockBlurView.consumeMenuPress() else {
+                BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                return
+            }
+            let source: Entry
+            if wasLocked || callback.isFaceLocked {
+                let current = self.currentSections()
+                guard BearyDiaryLock.LockMenu.currentCard(cell, in: self.tableView, at: indexPath),
+                      current.indices.contains(indexPath.section), current[indexPath.section].dayKey == sectionDay,
+                      let row = self.entryRow(forTableRow: indexPath.row, section: indexPath.section),
+                      let exact = proof?.resolve(current[indexPath.section].entries, at: row,
+                          generation: cell.lockBlurView.menuGeneration, callback: callback) else {
+                    BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                    return
+                }
+                source = exact
+            } else {
+                source = callback
+            }
+            self.presentTimelineMoreMenu(entry: source, at: indexPath, sectionDay: sectionDay, row: entryRow)
         }
         cell.responsePicker = responsePicker
         cell.onResponseTapped = { [weak self] intent in self?.presentTimelineResponsePicker(intent) }
@@ -195,39 +215,34 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         }
     }
 
-    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    // 有条目时日期、星期跟首篇菜单同行；空面板仍用原来的日期头。
+    // 独立状态行保留篇数、同步和失败重试，加载中无文案时不留空行。
+    private func hasPanelHeader(_ section: Int) -> Bool {
         let sections = currentSections()
-        guard section < sections.count else { return nil }
-        // 置顶区无组头（只有一篇也不加标题说明）。
-        if isPinnedSection(section, in: sections) { return nil }
-        let isDayPanel = isDayPanelSection(section, in: sections)
-        // 真实组头与吸顶条共用 BearyTimelineDayHeaderView 同一组件、同一套
-        // 指标（2026-12-17 吸顶重做，单源防漂）：日期组上 18／下 2、当日
-        // 面板上 BearySpace.sm／下 4，左缩进 16，粗体 13 灰整行同款
-        // （2026-12-06 Li 定当日面板头与分区头同一套字），不透明底防透字。
-        let title: String
-        var dayPanelFailed = false
-        if isDayPanel, let dayKey = selectedDayKey {
-            let parts = dayPanelTitleParts(key: dayKey)
-            dayPanelFailed = parts.failed
-            title = parts.head + parts.suffix
-        } else {
-            title = sections[section].title
-        }
-        let header = BearyTimelineDayHeaderView(kind: isDayPanel ? .dayPanel : .date)
-        // R15-L1：当日失败时日期保留、日期旁出文字重试钮（重拉当日，
-        // 不清行）；第 15 项“失败文案本身即重试入口（再点日期）”已废止。
-        header.configure(title: title, showsRetry: isDayPanel && dayPanelFailed)
-        if isDayPanel && dayPanelFailed {
+        guard isDayPanelSection(section, in: sections) else { return false }
+        return sections[section].entries.isEmpty || dayState == .loaded || dayState == .failed
+    }
+
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard hasPanelHeader(section), let dayKey = selectedDayKey else { return nil }
+        let empty = currentSections()[section].entries.isEmpty
+        let parts = dayPanelTitleParts(key: dayKey, includeWeekday: empty)
+        let title = empty ? parts.head + parts.suffix
+            : parts.suffix.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+        let header = BearyTimelineDayHeaderView(kind: .dayPanel)
+        header.configure(title: title, showsRetry: parts.failed)
+        if parts.failed {
             header.onRetry = { [weak self] in self?.retryDayPanel() }
         }
         return header
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        // 置顶区无组头、不占高度。
-        if isPinnedSection(section, in: currentSections()) { return .leastNonzeroMagnitude }
-        return UITableView.automaticDimension
+        hasPanelHeader(section) ? UITableView.automaticDimension : .leastNonzeroMagnitude
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForHeaderInSection section: Int) -> CGFloat {
+        hasPanelHeader(section) ? 40 : .leastNonzeroMagnitude
     }
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {

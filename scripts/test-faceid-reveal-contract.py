@@ -144,7 +144,7 @@ class RevealContracts(unittest.TestCase):
         images = source('DiaryCardCellImages').split('func renderImages(')[1]
         timeline = source('TimelineCell').split('func configure(entry: Entry')[1]
         for block, barrier, read in ((images, 'guard !isLockFoamActive else { return }', 'BearyOwnMediaStore.register'),
-                                     (timeline, 'configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot, showsPinnedDate: showsPinnedDate)', 'let imageKeys =')):
+                                     (timeline, 'configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)', 'let imageKeys =')):
             self.assertLess(block.index(barrier), block.index(read))
             self.assertLess(block.index(barrier), block.index('bearyStripWidth('))
 

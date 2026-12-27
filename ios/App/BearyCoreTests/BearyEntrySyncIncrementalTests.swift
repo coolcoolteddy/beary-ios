@@ -402,6 +402,23 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
 
     // MARK: - 真实进度计数（Li 2026-12-21）
 
+    func testNamesOnlyAndReissuedIDsNeverFillTheLiveSeam() {
+        var work = BearySyncWorkProgress()
+        work.registerUpload(ids: ["upload-only"])
+        work.completeUpload(ids: ["upload-only"])
+        XCTAssertNil(work.seamProgress.uploadFraction)
+        XCTAssertEqual(work.seamProgress.processedCount, 0)
+        work.noteDownloaded(ids: ["mirror"])
+        for _ in 0..<3 {
+            work.registerUpload(ids: ["a"])
+            work.completeUpload(ids: ["a"])
+            work.registerUpload(ids: ["a"])
+            XCTAssertEqual(work.uploadFraction, 1)
+            XCTAssertNil(work.seamProgress.uploadFraction)
+            XCTAssertEqual(work.seamProgress.processedCount, 1)
+        }
+    }
+
     func testSyncWorkProgressUploadFractionAndCounts() {
         var progress = BearySyncWorkProgress()
         // 无待发登记：无分母不画比例，计数为零。
@@ -426,5 +443,63 @@ final class BearyEntrySyncIncrementalTests: XCTestCase {
         // 全部确认才满格。
         progress.completeUpload(ids: ["c", "d", "e", "f", "g", "h"])
         XCTAssertEqual(progress.uploadFraction, 1)
+    }
+}
+
+// In-memory counterexamples. No store access, account purge or network setup.
+final class BearySyncSeamEvidenceTests: XCTestCase {
+    private let save = #"{"entryId":"a","op":"save","attempts":0,"nextRetryAtMs":0,"updatedAtMs":1}"#
+
+    func testConfirmedSaveLeavesAnUndecodableDeleteBehind() throws {
+        let badDelete = #"{"entryId":"b","op":"delete","attempts":"broken"}"#
+        let data = Data("[\(save),\(badDelete)]".utf8)
+        let result = try XCTUnwrap(BearyStoreSchema.decodeArray(
+            BearySyncOutbox.Item.self, from: data, decoder: JSONDecoder()))
+        XCTAssertEqual(result.items.map(\.entryId), ["a"])
+        XCTAssertEqual(result.badRawItems.count, 1)
+        let remaining = result.items.filter { !($0.entryId == "a" && $0.op == .save) }
+        XCTAssertTrue(remaining.isEmpty)
+        XCTAssertThrowsError(try JSONDecoder().decode([BearySyncOutbox.Item].self, from: data))
+    }
+
+    func testDistinctOperationsOnSameIDCollapseInAnIDProjection() throws {
+        let delete = save.replacingOccurrences(of: "save", with: "delete")
+        let data = Data("[\(save),\(delete)]".utf8)
+        let result = try XCTUnwrap(BearyStoreSchema.decodeArray(
+            BearySyncOutbox.Item.self, from: data, decoder: JSONDecoder()))
+        XCTAssertEqual(result.items.map(\.op), [.save, .delete])
+        XCTAssertEqual(Set(result.items.map(\.entryId)).count, 1)
+    }
+
+    func testBrokenAndPartialRefetchAreNotCleanEmptyArrays() throws {
+        typealias Row = BearyEntrySyncStore.PendingPublishRefetch
+        let decoder = JSONDecoder()
+        XCTAssertNil(BearyStoreSchema.decodeArray(Row.self, from: Data("[".utf8), decoder: decoder))
+        let bad = Data(#"{"schemaVersion":1,"items":[{"entryId":"x"}]}"#.utf8)
+        let filtered = try XCTUnwrap(BearyStoreSchema.decodeArray(Row.self, from: bad, decoder: decoder))
+        XCTAssertTrue(filtered.items.isEmpty)
+        XCTAssertEqual(filtered.badRawItems.count, 1)
+        let clean = try XCTUnwrap(BearyStoreSchema.decodeArray(Row.self, from: Data("[]".utf8), decoder: decoder))
+        XCTAssertEqual(clean.items, filtered.items)
+        XCTAssertTrue(clean.badRawItems.isEmpty)
+    }
+
+    func testNameOnlyCompletionCannotDistinguishABAOrDelayedReply() {
+        var work = BearySyncWorkProgress()
+        XCTAssertNil(work.uploadFraction)
+        work.registerUpload(ids: ["same"])
+        work.completeUpload(ids: ["same"])
+        work.registerUpload(ids: ["same"]) // another version of the same record
+        XCTAssertEqual(work.uploadFraction, 1)
+        var newWork = BearySyncWorkProgress()
+        newWork.registerUpload(ids: ["same"])
+        XCTAssertEqual(newWork.uploadFraction, 0) // lost acknowledgement
+        newWork.completeUpload(ids: ["same"]) // old callback only supplies names
+        XCTAssertEqual(newWork, work)
+        let original = BearySyncTaskIdentity(epoch: 3, generation: 1)
+        for generation in 2...4 {
+            XCTAssertFalse(original.matches(epoch: 3, generation: generation))
+        }
+        XCTAssertFalse(original.matches(epoch: 5, generation: 1))
     }
 }

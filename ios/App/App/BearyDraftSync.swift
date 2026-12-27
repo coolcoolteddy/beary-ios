@@ -948,19 +948,26 @@ final class BearyDraftSync {
         return versionedLocalSnapshot(accountId: accountId, shouldContinue: shouldContinue)?.records
     }
 
+    // Shared CloudKit/LAN candidate set. Reject local rows before any media access.
+    static func outboundRecords(_ drafts: [BearyDraft], accountId: Int, shouldContinue: () -> Bool,
+                                materialize: (BearyDraft, Int) -> (draft: BearyDraft, voiceHash: String?))
+        -> [BearyDraftSyncRecord] {
+        drafts.compactMap { draft -> BearyDraftSyncRecord? in
+            guard shouldContinue(), !draft.deviceOnly else { return nil }
+            let materialized = materialize(draft, accountId)
+            return Self.record(
+                for: materialized.draft, voiceHash: materialized.voiceHash)
+        }
+    }
+
     private func versionedLocalSnapshot(accountId: Int, shouldContinue: () -> Bool) -> (records: [BearyDraftSyncRecord], version: UInt64, lease: BearyDraftDeletionLease)? {
         guard shouldContinue(), let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
         let drafts = snapshot.drafts
         // The outgoing snapshot carries both exact persisted journal stamps.
         guard let lease = deletionLease(accountId: accountId) else { return nil }
         let pendingMs = lease.stamps
-        var records = drafts.compactMap { draft -> BearyDraftSyncRecord? in
-            guard shouldContinue(), !draft.deviceOnly else { return nil }
-            let materialized = Self.materializedForSync(
-                draft, accountId: accountId)
-            return Self.record(
-                for: materialized.draft, voiceHash: materialized.voiceHash)
-        }
+        var records = Self.outboundRecords(drafts, accountId: accountId, shouldContinue: shouldContinue,
+                                           materialize: Self.materializedForSync)
         let tombstoneIds = Set(pendingMs.keys)
         records.removeAll { tombstoneIds.contains($0.draftId) }
         for (draftId, ms) in pendingMs {
@@ -1136,7 +1143,9 @@ final class BearyDraftSync {
     func kickIfNeeded(userId: Int, force: Bool = false,
                       road resolvedRoad: (kind: BearySyncTransportKind, transport: BearySyncTransport?)? = nil,
                       bypassLaunchDedupe: Bool = false,
+                      deletionOwner: BearyDraftExchangeOwner? = nil,
                       onWifiBlocked: (() -> Void)? = nil) {
+        if let deletionOwner, deletionOwner.accountId != userId { return }
         // 同步分片（2026-12-19）：草稿接四路 transport——选路与
         // 正文同一口径（resolveRoad 一次定路），非本地路跑交换腿；
         // 仅本机不跑，绝不绕路直连 Beary 服务器（服务器腿只剩
@@ -1152,15 +1161,17 @@ final class BearyDraftSync {
             // 不把没跑的轮次留成失败；在途轮次的登记不动，
             // 等它自己收尾汇报。
             queue.async { [weak self] in
-                guard let self = self, self.syncingAccountId != userId else { return }
+                guard let self = self, deletionOwner?.isCurrent() != false,
+                      self.syncingAccountId != userId else { return }
                 BearyEntrySync.shared.reportLegCleared(.drafts, accountId: userId)
             }
             return
         }
         let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
-        let owner = BearyDraftExchangeOwner(accountId: userId)
+        let owner = deletionOwner ?? BearyDraftExchangeOwner(accountId: userId)
         queue.async { [weak self] in
-            guard let self = self else { return }
+            // 删除请求排队期间可能已切换会话，不能改动新轮次的在途标志。
+            guard let self = self, deletionOwner?.isCurrent() != false else { return }
             if self.syncingAccountId == userId {
                 self.needsKick = true
                 if force { self.needsForceKick = true }
@@ -1272,19 +1283,22 @@ final class BearyDraftSync {
         let resolved = Self.resolvedSyncAccountId(
             accountId, currentUserId: SessionManager.shared.currentUser?.id)
         let stateAccountId = resolved ?? SessionManager.localAccountId
+        let owner = resolved.map { BearyDraftExchangeOwner(accountId: $0) }
         queue.async { [weak self] in
-            guard let self = self else { return }
-            var state = self.loadState(accountId: stateAccountId)
+            guard let self = self, var state = self.strictState(accountId: stateAccountId) else { return }
             if !state.pendingDeletes.contains(draftId) {
                 state.pendingDeletes.append(draftId)
             }
             // 重复记删也刷新删除毫秒（取较新），旧毫秒可能输给远端新版。
             let nowMs = Int64((Date().timeIntervalSince1970 * 1000).rounded())
             state.pendingDeleteMs[draftId] = max(state.pendingDeleteMs[draftId] ?? nowMs, nowMs)
-            self.saveState(state, accountId: stateAccountId)
-        }
-        if let resolved = resolved {
-            kickIfNeeded(userId: resolved)
+            guard self.saveState(state, accountId: stateAccountId),
+                  let owner, owner.isCurrent() else { return }
+            // 仅 WiFi 或本地路可能拦下本次请求，保留下次普通触发的重试机会。
+            if self.syncedAccountIdThisLaunch == owner.accountId {
+                self.syncedAccountIdThisLaunch = nil
+            }
+            self.kickIfNeeded(userId: owner.accountId, bypassLaunchDedupe: true, deletionOwner: owner)
         }
     }
 

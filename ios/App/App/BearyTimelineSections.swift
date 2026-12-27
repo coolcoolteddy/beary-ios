@@ -43,38 +43,17 @@ extension BearyTimelineViewController {
     }
 
     func buildSections() -> [DaySection] {
+        // 首页分区装配量测（缓存命中不进这里，只量真装配）。
+        let interval = BearyPerf.begin(BearyPerf.Name.homeSectionsBuild)
+        defer { BearyPerf.end(interval) }
         // 标签筛选态（2026-12-13 v8）：从本机全量可见日记取带该标签的篇
         // 按日分组——不只过滤已加载分页（稀有标签会漏旧篇），篇数与抽屉
         // 标签行同口径（visibleLocalEntries：暗格／上锁不进）。置顶／
         // 当日面板在筛选态不出现，只留日期分区。
         if let tag = selectedTagFilter {
-            let accountId = SessionManager.shared.currentUser?.id ?? -1
-            // 标签附属当前本：只在本内取篇，同名标签在不同本互不影响；
-            // 全部范围（selectedBookId 为 nil）含未归本日记。
-            let assignments = selectedBookId == nil
-                ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-            let matched = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
-                .filter { entry in
-                    guard (entry.tags ?? []).contains(tag) else { return false }
-                    guard let selectedBookId = selectedBookId else { return true }
-                    guard let entryId = entry.id else { return false }
-                    return assignments[entryId] == selectedBookId
-                }
-                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
-            var filtered: [DaySection] = []
-            var indexByKey: [String: Int] = [:]
-            for entry in matched {
-                guard let createdMs = entry.createdAt,
-                      let key = cachedDayKey(for: entry, createdMs: createdMs) else { continue }
-                if let existing = indexByKey[key] {
-                    filtered[existing].entries.append(entry)
-                } else {
-                    indexByKey[key] = filtered.count
-                    filtered.append(DaySection(dayKey: key, title: cachedDayTitle(for: key, ms: createdMs, tzName: entry.tzName), entries: [entry]))
-                }
-            }
-            return filtered
+            return tagFilterSections(tag: tag)
         }
+        tagFilterSnapshotPending = false
         var sections: [DaySection] = []
         // 置顶区（2026-12-07 Li 定）：置顶篇排在时间线最前面，日历卡下方、
         // 日期分区上方；沿现有分区结构走，不另起布局。无置顶篇时不建分区、
@@ -147,6 +126,116 @@ extension BearyTimelineViewController {
         }
         sections.removeAll { $0.entries.isEmpty && $0.dayKey != Self.pinnedSectionDayKey && $0.dayKey != selectedDayKey }
         return sections
+    }
+
+    /// 日记本状态文件戳（修改时间＋字节数）：指派变化必改文件，
+    /// 一次 stat 判失效，不在主线程读解整个状态文件。全部范围
+    /// 不看指派，恒为空戳。文件不存在记空戳，建文件后戳即不同。
+    static func tagFilterBookStamp(accountId: Int, bookId: String?) -> String {
+        guard bookId != nil,
+              let url = BearyDiaryBookStore.fileURL(accountId: accountId),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let modified = attributes[.modificationDate] as? Date else { return "" }
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        return "\(modified.timeIntervalSince1970)|\(size)"
+    }
+
+    /// 标签筛选分区只读快照：快照身份（标签／当前本／账号）对上
+    /// 且归档修订号与本状态戳未变才算就绪；未就绪时踢后台重算，
+    /// 同身份旧快照先显（数据变化后不闪空），无旧快照回空分区并
+    /// 置 pending，空态据此不宣称无命中。整桶扫描永不进数据源。
+    func tagFilterSections(tag: String) -> [DaySection] {
+        let accountId = SessionManager.shared.currentUser?.id ?? -1
+        let bookId = selectedBookId
+        if let snapshot = tagFilterSnapshot,
+           snapshot.tag == tag, snapshot.bookId == bookId,
+           snapshot.accountId == accountId,
+           snapshot.revision == BearyEntrySyncStore.archiveRevision(accountId: accountId),
+           snapshot.bookStamp == Self.tagFilterBookStamp(accountId: accountId, bookId: bookId) {
+            tagFilterSnapshotPending = false
+            return groupTagFilterEntries(snapshot.entries)
+        }
+        tagFilterSnapshotPending = true
+        refreshTagFilterSnapshot(tag: tag, accountId: accountId, bookId: bookId)
+        if let snapshot = tagFilterSnapshot,
+           snapshot.tag == tag, snapshot.bookId == bookId,
+           snapshot.accountId == accountId {
+            return groupTagFilterEntries(snapshot.entries)
+        }
+        return []
+    }
+
+    /// 后台预计算标签命中集：口径与旧同步路逐字一致（本机全量
+    /// 可见日记，暗格／上锁不进；标签附属当前本，全部范围含未
+    /// 归本），按 createdAt 倒序。修订号与本状态戳在扫描前取，
+    /// 扫描期间数据再变则快照落表后仍判未就绪并再算一轮。
+    /// 同身份在途不重复开扫；seq 守卫丢弃被新筛选顶掉的回包。
+    func refreshTagFilterSnapshot(tag: String, accountId: Int, bookId: String?) {
+        let key = "\(accountId)|\(bookId ?? "")|\(tag)"
+        guard tagFilterLoadKey != key else { return }
+        tagFilterLoadKey = key
+        tagFilterLoadSeq += 1
+        let seq = tagFilterLoadSeq
+        dayDiskReadQueue.async { [weak self] in
+            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
+            let bookStamp = Self.tagFilterBookStamp(accountId: accountId, bookId: bookId)
+            let assignments = bookId == nil
+                ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
+            let matched = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
+                .filter { entry in
+                    guard (entry.tags ?? []).contains(tag) else { return false }
+                    guard let bookId = bookId else { return true }
+                    guard let entryId = entry.id else { return false }
+                    return assignments[entryId] == bookId
+                }
+                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            DispatchQueue.main.async {
+                guard let self = self, seq == self.tagFilterLoadSeq else { return }
+                self.tagFilterLoadKey = nil
+                guard self.selectedTagFilter == tag,
+                      self.selectedBookId == bookId,
+                      (SessionManager.shared.currentUser?.id ?? -1) == accountId else { return }
+                let oldSections = self.cachedSections ?? []
+                self.tagFilterSnapshot = TagFilterSnapshot(
+                    tag: tag, bookId: bookId, accountId: accountId,
+                    revision: revision, bookStamp: bookStamp, entries: matched)
+                self.cachedSections = nil
+                // currentSections 顺带复核就绪态：扫描期间数据再变
+                // 时 pending 保持真并已踢下一轮重算。
+                _ = self.currentSections()
+                if !self.applySectionDiff(oldSections: oldSections) {
+                    self.tableView.reloadData()
+                }
+                self.updateChrome()
+            }
+        }
+    }
+
+    /// 命中集按日分组（主线程只做这一趟，dayKey／标题走既有缓存）。
+    func groupTagFilterEntries(_ matched: [Entry]) -> [DaySection] {
+        var filtered: [DaySection] = []
+        var indexByKey: [String: Int] = [:]
+        for entry in matched {
+            guard let createdMs = entry.createdAt,
+                  let key = cachedDayKey(for: entry, createdMs: createdMs) else { continue }
+            if let existing = indexByKey[key] {
+                filtered[existing].entries.append(entry)
+            } else {
+                indexByKey[key] = filtered.count
+                filtered.append(DaySection(dayKey: key, title: cachedDayTitle(for: key, ms: createdMs, tzName: entry.tzName), entries: [entry]))
+            }
+        }
+        return filtered
+    }
+
+    func datePosition(section: Int, row: Int, in sections: [DaySection]) -> BearyTimelineCell.DatePosition {
+        if isPinnedSection(section, in: sections) { return .pinned(first: row == 0) }
+        guard row == 0 else { return .timeOnly }
+        if isDayPanelSection(section, in: sections) {
+            let parts = dayPanelDateParts(key: sections[section].dayKey)
+            return .panelFirst(parts.head, parts.weekday)
+        }
+        return .day(sections[section].title)
     }
 
     /// 审计 r18 第 37 项：按 entry id 取 dayKey——命中缓存即不跑日历换算；
@@ -244,12 +333,12 @@ extension BearyTimelineViewController {
             // 纯本地直接显示（Li 2026-12-16）：首屏加载不出骨架屏，
             // 本地数据回来直接画行；加载中留空。
             newEmptyKind = "none"
-        } else if timelineState == .failed && timelineEntries.isEmpty && !hasRows {
+        } else if timelineState == .failed && timelineEntries.isEmpty && !hasRows && !tagFilterSnapshotPending {
             if isLoginEmpty {
                 makeEmptyFooter = { [weak self] in
                     self?.emptyView(title: BearyRepeatedCopy.loginRequired, subtitle: NSLocalizedString("timeline.empty.login_subtitle", comment: ""), actionTitle: NSLocalizedString("common.login_action", comment: ""), action: { [weak self] in
                         self?.onRequireLogin?()
-                    }, iconName: "icon_calendar", kind: .login) ?? UIView()
+                    }, iconName: "icon_user", kind: .login) ?? UIView()
                 }
                 newEmptyKind = "login"
                 newEmptySignature = "login"
@@ -274,7 +363,7 @@ extension BearyTimelineViewController {
                 newEmptyKind = "failed"
                 newEmptySignature = isNetworkFailure ? "failed-network" : "failed-server"
             }
-        } else if selectedTagFilter != nil && !hasRows {
+        } else if selectedTagFilter != nil && !hasRows && !tagFilterSnapshotPending {
             // 筛选无命中（标签篇被删／改标签后）：明说并给清除入口，
             // 不出「把日子留在这里」整表空态说谎。
             let tagFilter = selectedTagFilter ?? ""
@@ -288,7 +377,7 @@ extension BearyTimelineViewController {
             }
             newEmptyKind = "tag-filter-empty"
             newEmptySignature = "tag-filter-empty-\(tagFilter)"
-        } else if timelineState == .loaded && !hasRows {
+        } else if timelineState == .loaded && !hasRows && !tagFilterSnapshotPending {
             // B-G9: web renderTimeline empty state uses beary-diary, not tray.
             // 展示审计 G1-14：删副标题，标题「把日子留在这里」一句已够，
             // 无副文无按钮（整页空态定版）。
@@ -346,10 +435,7 @@ extension BearyTimelineViewController {
             guard indexPath.section < sections.count,
                   let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
                   entryRow < sections[indexPath.section].entries.count else { continue }
-            timelineCell.setTimelineRowPosition(
-                isFirstInDay: entryRow == 0,
-                isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
-            )
+            timelineCell.updateDatePosition(datePosition(section: indexPath.section, row: entryRow, in: sections))
         }
         // 追加项二：数据重载后重算悬浮头（滚动事件未必触发时仍跟随）。
         updateStickyHeader()
@@ -495,7 +581,9 @@ extension BearyTimelineViewController {
                     let newEntry = newRows[newRow]
                     // 签名不含暗格／上锁／只留本机，单列比对，免得
                     // 锁态翻转被判无变化、行恒显旧遮罩。
-                    if entrySignature(oldEntry) != entrySignature(newEntry)
+                    if datePosition(section: oldSection, row: oldRow, in: oldSections)
+                        != datePosition(section: newSection, row: newRow, in: newSections)
+                        || entrySignature(oldEntry) != entrySignature(newEntry)
                         || oldEntry.isArchived != newEntry.isArchived
                         || oldEntry.isFaceLocked != newEntry.isFaceLocked
                         || oldEntry.isDeviceOnly != newEntry.isDeviceOnly {
@@ -598,36 +686,22 @@ extension BearyTimelineViewController {
     /// 开关同款），通过后写盘（BearyDiaryLock.setLocked：日文件就地改锁态＋
     /// bump updatedAt，锁态随同步出境），成功后三副本同步＋重刷；写盘失败
     /// 不改界面、只 toast。取消／失败静默留在原地。
-    func handleLockToggle(_ entry: Entry) {
-        guard let entryId = entry.id, !entryId.isEmpty else { return }
-        // 审计 P2-23 同款纵深门控：上锁是作者动作——非作者不执行（时间线本只列
-        // 本人日记，此为纵深门控）。
-        let targetLocked = !entry.isFaceLocked
-        BearyDiaryLock.requestAccessToChange(entry: entry) { [weak self] granted in
-            guard let self = self else { return }
-            guard granted else { return }
-            guard let updated = BearyDiaryLock.setLocked(entry: entry, locked: targetLocked) else {
-                self.showTimelineToast(message: BearyRepeatedCopy.operationFailedRetry)
-                return
-            }
-            self.applyLockChanged(updated)
-        }
-    }
-
     /// 上锁变化同步（2026-12-11 日记上锁；applyVaultChanged 同款三副本口径）：
     /// 时间线／当日面板／日缓存里的副本就地改 faceLocked／faceLockedAt／
     /// updatedAt；改动的日缓存同步写落盘，冷启动快照不复活旧态。改完重建分区
     /// （上锁不离时间线，只换模糊＋小锁；解锁同理）。容器在详情页切换锁态时调。
-    func applyLockChanged(_ updated: Entry) {
+    func applyLockChanged(_ updated: Entry, original: Entry) {
         guard let entryId = updated.id, !entryId.isEmpty else { return }
         // 锁态不改变分区或行序，保留置顶和当日面板中同篇的每个位置。
         let oldSections = currentSections()
         for index in timelineEntries.indices where timelineEntries[index].id == entryId {
+            guard updated.isFaceLocked || BearyEntrySyncStore.sameDisplayedRow(timelineEntries[index], original) else { continue }
             timelineEntries[index].faceLocked = updated.faceLocked
             timelineEntries[index].faceLockedAt = updated.faceLockedAt
             timelineEntries[index].updatedAt = updated.updatedAt
         }
         for index in dayEntries.indices where dayEntries[index].id == entryId {
+            guard updated.isFaceLocked || BearyEntrySyncStore.sameDisplayedRow(dayEntries[index], original) else { continue }
             dayEntries[index].faceLocked = updated.faceLocked
             dayEntries[index].faceLockedAt = updated.faceLockedAt
             dayEntries[index].updatedAt = updated.updatedAt
@@ -636,6 +710,7 @@ extension BearyTimelineViewController {
             var list = dayEntriesCache[key] ?? []
             var changed = false
             for index in list.indices where list[index].id == entryId {
+                guard updated.isFaceLocked || BearyEntrySyncStore.sameDisplayedRow(list[index], original) else { continue }
                 list[index].faceLocked = updated.faceLocked
                 list[index].faceLockedAt = updated.faceLockedAt
                 list[index].updatedAt = updated.updatedAt
@@ -643,7 +718,13 @@ extension BearyTimelineViewController {
             }
             if changed {
                 dayEntriesCache[key] = list
-                cacheDayEntries(key: key, entries: list)
+                if updated.isFaceLocked {
+                    cacheDayEntries(key: key, entries: list)
+                } else {
+                    // Already installed. Retire old reads without enqueuing
+                    // another full-day writer from a presentation cache.
+                    dayCacheVersions[key, default: 0] += 1
+                }
             }
         }
         cachedSections = nil
@@ -744,7 +825,27 @@ extension BearyTimelineViewController {
     /// 2026-12-11：菜单收进共用 builder（BearyDiaryMoreMenu），与详情页
     /// 同一份 8 行，行与图标见该文件；本函数只给回调，顺序/语义不动。
     /// 暗格行随本次统一成进隐私页（时间线原来的一键放进作废）。
-    func presentTimelineMoreMenu(entry: Entry) {
+    func presentTimelineMoreMenu(entry: Entry, at path: IndexPath, sectionDay: String, row: Int) {
+        let handleLockToggle = lockMenu.handler(for: entry, isCurrent: { [weak self] source in
+            guard let self, self.viewIfLoaded?.window != nil else { return false }
+            if source.isFaceLocked {
+                let current = self.currentSections()
+                guard current.indices.contains(path.section), current[path.section].dayKey == sectionDay,
+                      self.entryRow(forTableRow: path.row, section: path.section) == row,
+                      current[path.section].entries.indices.contains(row) else { return false }
+                return BearyEntrySyncStore.sameDisplayedRow(current[path.section].entries[row], source)
+            }
+            return self.currentSections().contains { section in
+                section.entries.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
+            }
+        }, completion: { [weak self] updated in
+            guard let self else { return }
+            guard let updated else {
+                self.showTimelineToast(message: BearyRepeatedCopy.operationFailedRetry)
+                return
+            }
+            self.applyLockChanged(updated, original: entry)
+        })
         let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
             onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
             onEdit: { [weak self] in self?.onEditEntry?(entry) },
@@ -752,7 +853,7 @@ extension BearyTimelineViewController {
             onSnapshot: { [weak self] in self?.presentSnapshotList(entry: entry) },
             onVaultSheet: { [weak self] in self?.presentVaultSheet(entry: entry) },
             isLocked: entry.isFaceLocked,
-            onLockToggle: { [weak self] in self?.handleLockToggle(entry) },
+            onLockToggle: { handleLockToggle(entry) },
             // 保存为图片（opt-A5）：与详情页同一开关页，时间线补接线凑齐 8 行。
             onSaveAsImage: { [weak self] in
                 guard let self = self else { return }

@@ -34,7 +34,7 @@ class ProjectionGeneration(unittest.TestCase):
         self.assertIn("self.pendingStamp = nil", detail)
         self.assertIn("self.refreshExposure()", detail)
         self.assertIn("case 1: return hasPublishedContent ? 1 : 0", detail)
-        self.assertIn("case 2: return hasPublishedContent ? max(mentions.count, 1) : 0", detail)
+        self.assertIn("case 2: return hasPublishedContent ? mentions.count : 0", detail)
         self.assertIn("if indexPath.section != 0, !hasPublishedContent", detail)
         self.assertIn("self.projectionKey = nil", listing)
         self.assertIn("cachedPresentation = nil", detail)

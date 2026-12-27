@@ -27,8 +27,11 @@ extension BearyDetailViewController {
     /// 不占位）；播本地文件，不走服务端（见 BearyVoiceStore）。
     func renderVoice() {
         let expected = entry
-        guard let entryId = entry.id, !entryId.isEmpty,
-              let url = BearyVoiceStore.audioURL(for: entry, accountId: BearyDraftStore.currentAccountId),
+        // Reuse the render lookup, including recordings resolved by ID without a voice key.
+        let id = entry.id.flatMap { $0.isEmpty ? nil : $0 }
+        let audio = id.flatMap { _ in BearyVoiceStore.audioURL(for: expected, accountId: BearyDraftStore.currentAccountId) }
+        paperVoiceAbsentFor = audio == nil ? id : nil
+        guard let entryId = id, let url = audio,
               voicePlayerView.configure(fileURL: url, name: voiceRecordingName(),
                 durationHint: expected.voiceDuration.map { TimeInterval($0) }, savedEntry: expected,
                 mayAccess: { [weak self] in
