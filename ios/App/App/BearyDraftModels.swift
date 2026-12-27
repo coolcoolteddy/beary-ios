@@ -833,15 +833,53 @@ struct BearyVideoPickerPresentation: Equatable {
     }
 }
 
+/// The album picker has one aggregate limit. Keep the two independent
+/// allowances from presentation and also check the editor before each insert.
+struct BearyAlbumPickerCapacity: Equatable {
+    enum Filter: Equatable { case photos, videos, mixed }
+
+    private(set) var imageSlots: Int
+    private(set) var canAddVideo: Bool
+
+    init(imageCount: Int, maxImages: Int, hasVideo: Bool) {
+        imageSlots = max(0, maxImages - imageCount)
+        canAddVideo = !hasVideo
+    }
+
+    var selection: (filter: Filter, limit: Int)? {
+        guard imageSlots > 0 else { return canAddVideo ? (.videos, 1) : nil }
+        return canAddVideo ? (.mixed, imageSlots + 1) : (.photos, imageSlots)
+    }
+
+    mutating func takeImage(current: Self) -> Bool {
+        guard imageSlots > 0, current.imageSlots > 0 else { return false }
+        imageSlots -= 1
+        return true
+    }
+
+    mutating func takeVideo(current: Self) -> Bool {
+        guard canAddVideo, current.canAddVideo else { return false }
+        canAddVideo = false
+        return true
+    }
+}
+
 /// Single-use identity bound when a picker controller is presented, not when
 /// its delegate later returns data. Unrelated controllers cannot consume it.
 struct BearyVideoPickerBinding {
     private var controller: ObjectIdentifier?
     private var scope: BearyVideoPickerPresentation?
+    private var albumCapacity: BearyAlbumPickerCapacity?
 
-    mutating func bind(controller: ObjectIdentifier, scope: BearyVideoPickerPresentation) {
+    mutating func bind(controller: ObjectIdentifier, scope: BearyVideoPickerPresentation,
+                       albumCapacity: BearyAlbumPickerCapacity? = nil) {
         self.controller = controller
         self.scope = scope
+        self.albumCapacity = albumCapacity
+    }
+
+    func albumCapacity(for controller: ObjectIdentifier) -> BearyAlbumPickerCapacity? {
+        self.controller == controller ? albumCapacity : nil
     }
 
     mutating func take(controller: ObjectIdentifier) -> BearyVideoPickerPresentation? {
@@ -849,6 +887,7 @@ struct BearyVideoPickerBinding {
         let result = scope
         self.controller = nil
         self.scope = nil
+        self.albumCapacity = nil
         return result
     }
 }

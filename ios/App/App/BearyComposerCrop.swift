@@ -280,27 +280,27 @@ extension BearyComposerViewController {
     }
 
     @objc func didTapAddImage() {
-        // P2：9 图上限到达时不再完全静默，给 toast（不改按钮置灰口径）。
-        // 9 张只数照片条，自定义表情不占名额（2026-11-20 Li 定；发布时
-        // 服务端同口径，内联 [gif:] key 不进 9 张计数）。
-        // 视频入口已并进本选择器（2026-12-10 Li 定：视频按钮去掉，点图片
-        // 按钮可同时选照片或视频）：9 图满且已有视频时才拦截；图满但无视频
-        // 时仍开选择器供选视频（本轮只接一段视频，见 picker 回调里的视频分流）。
-        if imageItems.count >= BearyComposerViewController.maxImages && videoItem != nil {
+        guard presentedViewController == nil, !isPublishOriginMismatch() else { return }
+        let presentation = currentVideoPickerPresentation(includeLocalPreviewScope: true)
+        guard presentation.localPreviewScope != nil else { return }
+
+        // 旧篇即使超过九图也不裁减。图满时只收一段视频，两个名额都满时不开选择器。
+        let capacity = albumPickerCapacity
+        guard let selection = capacity.selection else {
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
         }
         var config = PHPickerConfiguration()
-        // 无视频时多留 1 个名额给视频；已有视频时不再多留。
-        config.selectionLimit = remainingImageSlots() + (videoItem == nil ? 1 : 0)
-        // 实况：filter 含 livePhotos，实况资产才能以 PHLivePhoto 取到视频部分；
-        // 非实况资产仍走原 UIImage 路径（见 picker 分流），filter 本身不改上限与顺序。
-        // 视频：filter 含 videos，视频资产在回调里按条分流走视频日记路。
-        config.filter = .any(of: [.images, .livePhotos, .videos])
+        config.selectionLimit = selection.limit
+        switch selection.filter {
+        case .videos: config.filter = .videos
+        case .photos: config.filter = .any(of: [.images, .livePhotos])
+        case .mixed: config.filter = .any(of: [.images, .livePhotos, .videos])
+        }
         config.selection = .ordered
         let picker = PHPickerViewController(configuration: config)
         picker.delegate = self
-        bindVideoPicker(picker)
+        videoPickerBinding.bind(controller: ObjectIdentifier(picker), scope: presentation, albumCapacity: capacity)
         present(picker, animated: BearyMotion.animated(true))
     }
 
@@ -551,6 +551,7 @@ extension BearyComposerViewController {
         }
         // The mixed album picker is bound before presentation. Do not turn
         // a pre-clear selection into a new post-clear source when it returns.
+        let initialCapacity = videoPickerBinding.albumCapacity(for: ObjectIdentifier(picker))
         guard let presentation = consumeVideoPicker(picker),
               let pickerPreviewScope = presentation.localPreviewScope,
               pickerPreviewScope == currentPickerPreviewScope() else { return }
@@ -562,9 +563,8 @@ extension BearyComposerViewController {
             }
             return
         }
-        // 视频分流用到的本轮标记：didRouteVideo 本轮已接一段视频；两个 toast
-        // 各只弹一次（多余视频／超限照片都只提示一次，不逐条弹）。
-        var didRouteVideo = false
+        // 同时受打开时的名额和当前附件约束。视频异步准备，路由时就占本轮名额。
+        guard var budget = initialCapacity else { return }
         var didWarnVideoOnlyOne = false
         var didWarnImageLimit = false
         for result in results {
@@ -572,22 +572,22 @@ extension BearyComposerViewController {
             // 视频分流：纯视频资产走视频日记路（单段；已有视频或本轮已接一段
             // 时 toast 说明，不静默替换）。实况照片也带视频资源，用
             // canLoadObject(PHLivePhoto) 排除，仍走下面的实况路。
-            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
-                && !provider.canLoadObject(ofClass: PHLivePhoto.self) {
-                if videoItem != nil || didRouteVideo {
+            let isLivePhoto = provider.canLoadObject(ofClass: PHLivePhoto.self)
+            if provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) && !isLivePhoto {
+                if !budget.takeVideo(current: albumPickerCapacity) {
                     if !didWarnVideoOnlyOne {
                         didWarnVideoOnlyOne = true
                         showToast(message: NSLocalizedString("composer.video.only_one", comment: ""))
                     }
                 } else {
-                    didRouteVideo = true
                     handleVideoPickerResult(result, presentation: presentation)
                 }
                 continue
             }
             // 9 图满时照片不再 break：后面可能还有视频结果要分流；超限照片
             // 只 toast 一次、其余跳过。
-            if imageItems.count >= BearyComposerViewController.maxImages {
+            guard isLivePhoto || provider.canLoadObject(ofClass: UIImage.self) else { continue }
+            if !budget.takeImage(current: albumPickerCapacity) {
                 if !didWarnImageLimit {
                     didWarnImageLimit = true
                     showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
@@ -599,7 +599,7 @@ extension BearyComposerViewController {
             // 取不到 PHLivePhoto 的资产一律走原静态路，下面的静态分支一字不动。
             // 实况视频读不出 / 超 10MB 时占位项直接移除 + toast，不静默降级
             // 为静态图（降级需用户确认，本处不擅自加降级 UI，失败即不发实况）。
-            if provider.canLoadObject(ofClass: PHLivePhoto.self) {
+            if isLivePhoto {
                 let item = createImageItem(localImage: nil, key: nil, uploading: true, localFile: nil, failed: false)
                 item.pickerPreviewOriginScope = pickerPreviewScope
                 insertImageItem(item)
@@ -848,9 +848,6 @@ extension BearyComposerViewController {
                         }
                     }
                 }
-                continue
-            }
-            if !provider.canLoadObject(ofClass: UIImage.self) {
                 continue
             }
             // 先按选择顺序占位建项（转圈态），加载完成后再填图上传：

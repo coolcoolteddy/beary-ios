@@ -3352,6 +3352,85 @@ final class BearyVideoPhysicalInventoryTests: XCTestCase {
     }
 }
 
+final class BearyAlbumPickerCapacityTests: XCTestCase {
+    private func capacity(_ count: Int, hasVideo: Bool = false) -> BearyAlbumPickerCapacity {
+        BearyAlbumPickerCapacity(imageCount: count, maxImages: 9, hasVideo: hasVideo)
+    }
+
+    func testFullAndLegacyOverfullRowsOnlyAllowOneVideoOrNoPicker() throws {
+        for count in [9, 10, 11, 30, Int.max] {
+            var budget = capacity(count)
+            let selection = try XCTUnwrap(budget.selection)
+            XCTAssertEqual(budget.imageSlots, 0)
+            XCTAssertEqual(selection.filter, .videos)
+            XCTAssertEqual(selection.limit, 1)
+            XCTAssertFalse(budget.takeImage(current: capacity(0)))
+            XCTAssertTrue(budget.takeVideo(current: capacity(count)))
+            XCTAssertFalse(budget.takeVideo(current: capacity(count)))
+            XCTAssertNil(capacity(count, hasVideo: true).selection)
+        }
+    }
+
+    func testPhotosAndLivePhotosShareSlotsAndCannotBorrowTheVideoSlot() throws {
+        for count in 0..<9 {
+            var budget = capacity(count)
+            let selection = try XCTUnwrap(budget.selection)
+            XCTAssertEqual(selection.filter, .mixed)
+            XCTAssertEqual(selection.limit, 9 - count + 1)
+            for currentCount in count..<9 {
+                XCTAssertTrue(budget.takeImage(current: capacity(currentCount)))
+            }
+            XCTAssertFalse(budget.takeImage(current: capacity(0)))
+            XCTAssertTrue(budget.takeVideo(current: capacity(9)))
+            XCTAssertFalse(budget.takeVideo(current: capacity(9)))
+
+            var photos = capacity(count, hasVideo: true)
+            let imagesOnly = try XCTUnwrap(photos.selection)
+            XCTAssertEqual(imagesOnly.filter, .photos)
+            XCTAssertEqual(imagesOnly.limit, 9 - count)
+            XCTAssertFalse(photos.takeVideo(current: capacity(0)))
+            XCTAssertTrue(photos.takeImage(current: capacity(count, hasVideo: true)))
+        }
+    }
+
+    func testReturningResultsRespectNewPlaceholdersAndConcurrentVideo() {
+        var budget = capacity(4)
+        XCTAssertTrue(budget.takeImage(current: capacity(8)))
+        XCTAssertFalse(budget.takeImage(current: capacity(9)))
+        XCTAssertFalse(budget.takeVideo(current: capacity(9, hasVideo: true)))
+        var videoFirst = capacity(8)
+        XCTAssertTrue(videoFirst.takeVideo(current: capacity(8)))
+        XCTAssertFalse(videoFirst.takeVideo(current: capacity(8)))
+        XCTAssertTrue(videoFirst.takeImage(current: capacity(8)))
+    }
+
+    func testCapacityFollowsOnlyTheBoundControllerAndExpiresOnCancelOrTake() throws {
+        let first = NSObject(), second = NSObject()
+        let a = ObjectIdentifier(first), b = ObjectIdentifier(second)
+        let scope = BearyVideoPickerPresentation(documentGeneration: 1, ownerAccountId: 73,
+            currentAccountId: 73, authEpoch: 4)
+        var binding = BearyVideoPickerBinding()
+        binding.bind(controller: a, scope: scope, albumCapacity: capacity(10))
+        XCTAssertNil(binding.albumCapacity(for: b))
+        XCTAssertNil(binding.take(controller: b))
+        XCTAssertEqual(binding.albumCapacity(for: a), capacity(10))
+        XCTAssertEqual(binding.take(controller: a), scope)
+        XCTAssertNil(binding.albumCapacity(for: a))
+
+        binding.bind(controller: a, scope: scope, albumCapacity: capacity(10))
+        binding.bind(controller: b, scope: scope, albumCapacity: capacity(8, hasVideo: true))
+        XCTAssertNil(binding.albumCapacity(for: a))
+        XCTAssertNil(binding.take(controller: a))
+        let returned = try XCTUnwrap(binding.albumCapacity(for: b))
+        XCTAssertEqual(returned, capacity(8, hasVideo: true))
+        XCTAssertEqual(binding.take(controller: b), scope)
+        XCTAssertNil(binding.albumCapacity(for: b))
+        XCTAssertNil(binding.take(controller: b))
+        binding.bind(controller: a, scope: scope)
+        XCTAssertNil(binding.albumCapacity(for: a))
+    }
+}
+
 final class BearyVideoPickerBindingTests: XCTestCase {
     func testControllerSpecificSingleUseBindingPreservesOriginalScope() {
         final class Fixture {}

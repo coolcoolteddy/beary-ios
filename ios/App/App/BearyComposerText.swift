@@ -904,8 +904,8 @@ extension BearyComposerViewController {
     }
 
     /// 9 张上限的剩余名额：只数照片条（自定义表情不占名额，2026-11-20 Li 定）。
-    func remainingImageSlots() -> Int {
-        Self.maxImages - imageItems.count
+    var albumPickerCapacity: BearyAlbumPickerCapacity {
+        BearyAlbumPickerCapacity(imageCount: imageItems.count, maxImages: Self.maxImages, hasVideo: videoItem != nil)
     }
 
     func createImageItem(localImage: UIImage?, key: String?, uploading: Bool, localFile: String?, failed: Bool) -> ComposerImageItem {
@@ -1636,7 +1636,7 @@ extension BearyComposerViewController {
         }
         guard let pending = pendingRemovedImage else { return }
         // 满 9 张时不插回：撤销即确认删除，缓冲提交、toast 提示。
-        if remainingImageSlots() <= 0 {
+        if albumPickerCapacity.imageSlots == 0 {
             commitPendingRemoval()
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return
