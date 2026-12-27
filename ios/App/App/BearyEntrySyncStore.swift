@@ -613,6 +613,21 @@ final class BearyPeoplePublicationFence {
 
     fileprivate func notifyInstalledRow() { onChange() }
 
+    func installRefetch(source: BearyEntrySyncStore.RowSnapshot, authorized: () -> Bool,
+                        install: () -> Bool) -> Bool {
+        let checked = beforeRowCheck
+        guard source.current(), authorized() else { return false }
+        var installed = false
+        _ = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstones) {
+            installed = lock.withLock {
+                guard writers == 0, generation == source.publication, retirement == checked else { return false }
+                return install()
+            }
+        }
+        return installed
+    }
+
+
     /// Atomically admit a short, nonblocking external submission against
     /// the same fence used by primary/trash writers. Never perform disk
     /// work or wait for the external callback inside this closure.
@@ -2671,6 +2686,11 @@ enum BearyEntrySyncStore {
         // 换盘：活盘 → .bak（保留上一份完整版本），staging → 活盘。
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
+        guard stagePendingRefetch(from: liveDir, to: staging) else {
+            try? FileManager.default.removeItem(at: staging)
+            removeCompletion(accountId: accountId)
+            return false
+        }
         try? FileManager.default.removeItem(at: backup)
         let liveExists = FileManager.default.fileExists(atPath: liveDir.path)
         if liveExists {
@@ -3573,13 +3593,8 @@ enum BearyEntrySyncStore {
 
     // MARK: - 发布后补拉待办（第三批体验检查第 1 项）
     //
-    // 发布成功先显“已发布”，单篇补拉（upsertPublished）失败时记一笔待办，
-    // 下次 kick / 回前台时重拉并落盘。文件与分批进度文件同款口径：账号桶
-    // 内单文件 beary_publish_refetch.json、原子写；损坏按无待办处理
-    // （下次全量同步仍会拉回，不丢日记数据）。dayKey 是入队时的北京日
-    // （发布当日）：落盘前时间线凭它在当日面板表头标“同步中”，而不是把
-    // 这篇当作不存在。落盘成功 / 404（服务端已删）/ attempts 触顶即摘，
-    // 不无限重发。退出清账号桶时本文件随桶清掉。
+    // 单桶内的发布后 GET 待办。全量换盘原样携带队列与隔离文件。
+    // 不能从 404、失败次数、全量列表或无法解码的队列推导已落盘。
 
     /// 发布后补拉待办单条：entryId + 入队时北京日 + 入队毫秒戳 + 已失败次数。
     struct PendingPublishRefetch: Codable, Equatable {
@@ -3589,7 +3604,7 @@ enum BearyEntrySyncStore {
         var attempts: Int
     }
 
-    /// 单条最多重拉次数：触顶即摘待办（不再无限重发；下次全量同步仍会拉回）。
+    /// 单条最多重拉次数：触顶后仅显式强制 kick 再试。
     /// 口径见 BearyRetryPolicy.refetchMaxAttempts；10 次无退避是刻意的——
     /// attempts 每 kick 最多 +1，不存在紧循环（详见 BearyRetryPolicy）。
     static let publishRefetchMaxAttempts = BearyRetryPolicy.refetchMaxAttempts
@@ -3600,47 +3615,213 @@ enum BearyEntrySyncStore {
         accountDir(accountId: accountId)?.appendingPathComponent(publishRefetchFileName)
     }
 
-    /// 读发布后补拉待办（无文件 / 损坏返回空数组——损坏按无待办处理）。
+    #if DEBUG
+    /// 旧测试的容错读口径。生产读写只认下方完整快照。
     static func loadPendingPublishRefetch(accountId: Int) -> [PendingPublishRefetch] {
         guard let url = publishRefetchURL(accountId: accountId),
               let data = try? Data(contentsOf: url),
               let decoded = decodeArrayPlain(
                 PendingPublishRefetch.self, from: data)
         else { return [] }
-        if !decoded.badRawItems.isEmpty {
-            BearyStoreSchema.quarantineBadItems(decoded.badRawItems, beside: url)
-        }
+        guard decoded.badRawItems.isEmpty else { return [] }
         return decoded.items
     }
 
-    /// 存发布后补拉待办（空数组即清待办；写失败返回 false）。
-    @discardableResult
     static func savePendingPublishRefetch(accountId: Int, items: [PendingPublishRefetch]) -> Bool {
-        guard let url = publishRefetchURL(accountId: accountId),
-              BearyStoreSchema.mayWrite(to: url),
-              let data = encodeArrayPlain(items) else { return false }
-        do {
-            try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
-            try data.writeAtomically(to: url)
-            return true
-        } catch { return false }
+        guard let source = pendingFile(accountId: accountId, creating: true) else { return false }
+        return source.replace(items, commit: { $0() }) != nil
     }
 
-    /// 入队（同 id 已在队里不重复记；返回是否已在队里）。
-    @discardableResult
-    static func addPendingPublishRefetch(accountId: Int, entryId: String, dayKey: String) -> Bool {
-        var items = loadPendingPublishRefetch(accountId: accountId)
-        guard !items.contains(where: { $0.entryId == entryId }) else { return true }
-        items.append(PendingPublishRefetch(entryId: entryId, dayKey: dayKey, enqueuedAtMs: Date.nowMs, attempts: 0))
-        return savePendingPublishRefetch(accountId: accountId, items: items)
-    }
-
-    /// 摘队（不在队里也返回 true）。
-    @discardableResult
     static func removePendingPublishRefetch(accountId: Int, entryId: String) -> Bool {
-        var items = loadPendingPublishRefetch(accountId: accountId)
-        items.removeAll { $0.entryId == entryId }
-        return savePendingPublishRefetch(accountId: accountId, items: items)
+        guard let source = pendingFile(accountId: accountId) else { return false }
+        return source.replace(source.items.filter { $0.entryId != entryId }, commit: { $0() }) != nil
+    }
+
+    static func addPendingPublishRefetch(accountId: Int, entryId: String, dayKey: String) -> Bool {
+        pendingFile(accountId: accountId, creating: true)?
+            .enqueue(id: entryId, day: dayKey, now: Date.nowMs, commit: { $0() }) != nil
+    }
+    #endif
+
+    // Read the physical primary once per batch. Unreadable or quarantined days,
+    // anonymous records and ambiguous IDs cannot supply an original version.
+    static func refetchOriginals(in directory: URL, ids: Set<String>) -> [Entry]? {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return nil }
+        var found: [Entry] = []
+        for name in names {
+            if name.contains(".json.bad-"), isDayKey(String(name.prefix(10))) { return nil }
+            guard name.hasSuffix(".json"), isDayKey(name.droppingJSONSuffix) else { continue }
+            guard case .complete(let entries, _) = strictRepairDayRead(at: directory.appendingPathComponent(name))
+            else { return nil }
+            for entry in entries {
+                guard let id = entry.id, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                if ids.contains(id) { found.append(entry) }
+            }
+        }
+        return found
+    }
+
+    static func matchesRefetch(_ item: PendingPublishRefetch, original: Entry, primary: Entry?,
+                               result: Result<Entry, APIError>, kind: BearySyncTransportKind) -> Bool {
+        guard case .success(let fetched) = result, let primary,
+              !item.entryId.isEmpty, original.id == item.entryId, fetched.id == original.id,
+              !original.isPlaceholder, !fetched.isPlaceholder,
+              let created = original.createdAt, created > 0, fetched.createdAt == created,
+              let version = original.updatedAt, version > 0, fetched.updatedAt == version,
+              sameModels([original], [primary]) else { return false }
+        guard BearyEntrySync.RefetchRoad.permitsPending(original, kind: kind) else { return false }
+        if kind == .iCloud {
+            return sameModels([BearyCloudKitRecord.refetchProjection(original)],
+                              [BearyCloudKitRecord.refetchDefaults(fetched)])
+        }
+        var expected = original
+        if kind == .local {
+            expected.isMine = true
+            expected.placeholder = nil
+        }
+        return sameModels([expected], [fetched])
+    }
+
+    static func pendingFile(accountId: Int, creating: Bool = false) -> PendingFile? {
+        guard let url = publishRefetchURL(accountId: accountId) else { return nil }
+        if creating {
+            do { try FileManager.ensureDirectory(at: url.deletingLastPathComponent()) }
+            catch { return nil }
+        }
+        return PendingFile.read(url)
+    }
+
+    /// Keep the original inode open through the GET. Atomic replacement, even with
+    /// identical bytes, invalidates this process-local attempt. Only the sync queue
+    /// writes this file. This is not an interprocess or crash-durable CAS.
+    struct PendingFile {
+        let items: [PendingPublishRefetch]
+        private let url: URL
+        private let handle: FileHandle?
+        private let bytes: Data?
+
+        // Foundation dictionaries collapse duplicate keys. Count raw object
+        // members too, ignoring escaped strings and colons inside identifiers.
+        private static func memberCount(_ data: Data) -> Int {
+            var quoted = false, escaped = false, count = 0
+            for byte in data {
+                if escaped { escaped = false }
+                else if quoted && byte == 92 { escaped = true }
+                else if byte == 34 { quoted.toggle() }
+                else if !quoted && byte == 58 { count += 1 }
+            }
+            return count
+        }
+
+        private static func validDay(_ key: String) -> Bool {
+            guard key.count == 10, BearyBeijingDay.isDayKey(key),
+                  let day = BearyBeijingDay.parseDayKey(key) else { return false }
+            return DateComponents(calendar: Calendar(identifier: .gregorian), year: day.year,
+                                  month: day.month, day: day.day).isValidDate
+        }
+
+        private static func decode(_ data: Data) -> [PendingPublishRefetch]? {
+            guard let rows = BearyStoreSchema.decodeArrayForCompleteExport(
+                PendingPublishRefetch.self, from: data, decoder: JSONDecoder()),
+                  let root = try? JSONSerialization.jsonObject(with: data),
+                  Set(rows.map(\.entryId)).count == rows.count,
+                  rows.allSatisfy({ !$0.entryId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && validDay($0.dayKey) && $0.enqueuedAtMs > 0 && $0.attempts >= 0 })
+            else { return nil }
+            // Reject unknown fields and non-current envelopes before re-encoding.
+            let encoded = root is [Any] ? (try? JSONEncoder().encode(rows)) : encodeArrayPlain(rows)
+            guard let encoded, memberCount(data) == memberCount(encoded),
+                  let expected = try? JSONSerialization.jsonObject(with: encoded),
+                  let canonical = try? JSONSerialization.data(withJSONObject: expected, options: .sortedKeys),
+                  canonical == (try? JSONSerialization.data(withJSONObject: root, options: .sortedKeys))
+            else { return nil }
+            return rows
+        }
+
+        static func read(_ url: URL) -> Self? {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.deletingLastPathComponent().path),
+                  !names.contains(where: { $0.hasPrefix(url.lastPathComponent + ".bad-") }) else { return nil }
+            var info = stat()
+            if lstat(url.path, &info) != 0 {
+                guard errno == ENOENT else { return nil }
+                return Self(items: [], url: url, handle: nil, bytes: nil)
+            }
+            guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), let handle = try? FileHandle(forReadingFrom: url),
+                  let data = try? handle.readToEnd(), let items = decode(data) else { return nil }
+            let source = Self(items: items, url: url, handle: handle, bytes: data)
+            return source.sameFile() ? source : nil
+        }
+
+        private func sameFile() -> Bool {
+            var live = stat(), held = stat()
+            guard let handle else { return lstat(url.path, &live) != 0 && errno == ENOENT }
+            return fstat(handle.fileDescriptor, &held) == 0 && lstat(url.path, &live) == 0
+                && held.st_dev == live.st_dev && held.st_ino == live.st_ino
+        }
+
+        func enqueue(id: String, day: String, now: Int, commit: (() -> Bool) -> Bool) -> Self? {
+            var next = items
+            var row = PendingPublishRefetch(entryId: id, dayKey: day, enqueuedAtMs: now, attempts: 0)
+            if let index = next.firstIndex(where: { $0.entryId == id }) {
+                guard next[index].enqueuedAtMs < Int.max else { return nil }
+                row.enqueuedAtMs = max(now, next[index].enqueuedAtMs + 1)
+                next[index] = row
+            } else {
+                next.append(row)
+            }
+            return replace(next, commit: commit)
+        }
+
+        func settle(_ item: PendingPublishRefetch, original: Entry, primary: Entry?,
+                    result: Result<Entry, APIError>, kind: BearySyncTransportKind,
+                    commit: (() -> Bool) -> Bool) -> Self? {
+            guard let index = items.firstIndex(of: item), original.id == item.entryId,
+                  BearyEntrySync.RefetchRoad.permitsPending(original, kind: kind),
+                  let primary, sameModels([original], [primary]) else { return nil }
+            var next = items
+            if matchesRefetch(item, original: original, primary: primary, result: result, kind: kind) {
+                next.remove(at: index)
+            } else {
+                guard item.attempts < publishRefetchMaxAttempts else {
+                    // Forced retry at the cap still needs a live batch to advance.
+                    guard let current = Self.read(url), current.bytes == bytes, sameFile(),
+                          commit({ sameFile() }) else { return nil }
+                    return self
+                }
+                next[index].attempts += 1
+            }
+            return replace(next, commit: commit)
+        }
+
+        fileprivate func replace(_ rows: [PendingPublishRefetch], commit: (() -> Bool) -> Bool) -> Self? {
+            let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: staged) }
+            guard let data = encodeArrayPlain(rows), Self.decode(data) == rows else { return nil }
+            do { try data.writeAtomically(to: staged) } catch { return nil }
+            guard (try? Data(contentsOf: staged)) == data, let current = Self.read(url),
+                  current.bytes == bytes, sameFile(),
+                  commit({ sameFile() && Darwin.rename(staged.path, url.path) == 0 }),
+                  let result = Self.read(url), result.bytes == data else { return nil }
+            return result
+        }
+    }
+
+    static func stagePendingRefetch(from live: URL, to staging: URL) -> Bool {
+        do {
+            let names = try FileManager.default.contentsOfDirectory(atPath: live.path)
+            for name in names where name == publishRefetchFileName || name.hasPrefix(publishRefetchFileName + ".bad-") {
+                let source = live.appendingPathComponent(name), target = staging.appendingPathComponent(name)
+                let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
+                guard attrs[.type] as? FileAttributeType == .typeRegular else { return false }
+                try FileManager.default.copyItem(at: source, to: target)
+                guard try Data(contentsOf: source) == Data(contentsOf: target) else { return false }
+            }
+            return true
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            var info = stat()
+            return lstat(live.path, &info) != 0 && errno == ENOENT
+        } catch { return false }
     }
 
     /// 审计 P2-22：退出/注销时清该账号全部日记落盘（活盘 + staging + .bak +

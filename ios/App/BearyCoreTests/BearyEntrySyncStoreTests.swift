@@ -1,3 +1,4 @@
+import CloudKit
 import XCTest
 
 // ===== 第四轮审计 02 / 17：同步存储核单测 =====
@@ -14,6 +15,374 @@ import XCTest
 // 本文件测的是它所依赖的存储核契约（false = 不可记已同步），编排层的
 // 三行门控由代码审查 + PR CI 覆盖，不在此用网络与 SessionManager 搭台测。
 // 测试桶用固定大号测试账号，setUp / tearDown 各清一次，不碰真实账号桶。
+
+// Exercise the production queue on synthetic files only. No SessionManager
+// mutation, keychain, user account directory or transport calls.
+final class BearyPendingFileReceiptTests: XCTestCase {
+    typealias File = BearyEntrySyncStore.PendingFile
+    typealias Row = BearyEntrySyncStore.PendingPublishRefetch
+    private let day = "2026-12-26"
+
+    private func fixture() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        addTeardownBlock { try FileManager.default.removeItem(at: directory) }
+        return directory.appendingPathComponent("beary_publish_refetch.json")
+    }
+
+    private func initial(_ url: URL) throws -> File {
+        try XCTUnwrap(File.read(url)?.enqueue(id: "e1", day: day, now: 100, commit: { $0() }))
+    }
+
+    private func entry() throws -> Entry {
+        try JSONDecoder().decode(Entry.self, from: Data(
+            #"{"id":"e1","createdAt":10,"updatedAt":11,"content":"alpha"}"#.utf8))
+    }
+
+    func testExactReceiptConsumesOnlyRequestedRowAndNeverReplays() throws {
+        let url = try fixture(), value = try entry()
+        let one = try initial(url)
+        let file = try XCTUnwrap(one.enqueue(id: "e2", day: day, now: 101, commit: { $0() }))
+        let item = try XCTUnwrap(file.items.first)
+        let next = try XCTUnwrap(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        XCTAssertEqual(next.items, Array(file.items.dropFirst()))
+        XCTAssertNil(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        XCTAssertEqual(File.read(url)?.items.map(\.entryId), ["e2"])
+    }
+
+    func testSameIDRefreshAndByteIdenticalReplacementRetireOriginal() throws {
+        let url = try fixture(), value = try entry()
+        let old = try initial(url), item = try XCTUnwrap(old.items.first)
+        let new = try XCTUnwrap(old.enqueue(id: "e1", day: day, now: 99, commit: { $0() }))
+        XCTAssertEqual(new.items.first?.enqueuedAtMs, 101)
+        XCTAssertNil(old.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        XCTAssertNil(new.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        let data = try Data(contentsOf: url)
+        try data.write(to: url, options: .atomic)
+        let current = try XCTUnwrap(new.items.first)
+        XCTAssertNil(new.settle(current, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        XCTAssertEqual(try Data(contentsOf: url), data)
+    }
+
+    func testPeerPlaceholderAndDeviceOnlyCannotChangeRoad() throws {
+        var value = try entry()
+        value.id = BearyLANIdMap.lanId(forClientReq: "fixture")
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .local))
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .iCloud))
+        XCTAssertTrue(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .lan))
+        value.id = "e1"
+        value.deviceOnly = true
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .lan))
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .iCloud))
+        XCTAssertTrue(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .local))
+    }
+
+    func testNotFoundAndExhaustionKeepIntentThenValidManualReplyResolves() throws {
+        let url = try fixture(), value = try entry()
+        var file = try initial(url)
+        let cap = BearyEntrySyncStore.publishRefetchMaxAttempts
+        for attempt in 1...(cap + 1) {
+            let item = try XCTUnwrap(file.items.first)
+            file = try XCTUnwrap(file.settle(item, original: value, primary: value,
+                result: .failure(.notFound), kind: .lan, commit: { $0() }))
+            XCTAssertEqual(File.read(url)?.items.first?.attempts, min(attempt, cap))
+        }
+        let item = try XCTUnwrap(file.items.first)
+        XCTAssertNotNil(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { $0() }))
+        XCTAssertEqual(File.read(url)?.items.count, 0)
+    }
+
+    func testSameTimestampDifferentContentsAndNewVersionCannotSettle() throws {
+        let url = try fixture(), value = try entry()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        var changed = value
+        changed.content = "beta"
+        var renamed = value
+        renamed.id = "e2"
+        var updated = value
+        updated.updatedAt = 12
+        var unknown = value
+        unknown.updatedAt = nil
+        for other in [changed, renamed, updated, unknown] {
+            XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: value, primary: other,
+                result: .success(value), kind: .lan))
+            XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: value, primary: value,
+                result: .success(other), kind: .lan))
+        }
+        XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: value, primary: nil,
+            result: .success(value), kind: .lan))
+        var displayed = value
+        displayed.isMine = true
+        XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: value, primary: value,
+            result: .success(displayed), kind: .local))
+        XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: value, primary: value,
+            result: .success(displayed), kind: .lan))
+        var local = value
+        local.authorId = 7
+        local.localOrigin = true
+        XCTAssertTrue(BearyEntrySyncStore.matchesRefetch(item, original: local, primary: local,
+            result: .success(value), kind: .iCloud))
+        XCTAssertFalse(BearyEntrySyncStore.matchesRefetch(item, original: local, primary: local,
+            result: .success(changed), kind: .iCloud))
+    }
+
+    func testOfflineEchoRequiresExplicitDeviceOnlyAndNeverConfirmsPeerID() throws {
+        let url = try fixture()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        var value = try entry()
+        value.localOrigin = true
+        for flag in [nil, false] as [Bool?] {
+            value.deviceOnly = flag
+            var echo = value
+            echo.isMine = true
+            XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .local))
+            XCTAssertNil(file.settle(item, original: value, primary: value,
+                result: .success(echo), kind: .local, commit: { $0() }))
+            XCTAssertEqual(File.read(url)?.items, [item])
+        }
+        value.deviceOnly = true
+        var echo = value
+        echo.isMine = true
+        XCTAssertNil(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .iCloud, commit: { $0() }))
+        XCTAssertNotNil(file.settle(item, original: value, primary: value,
+            result: .success(echo), kind: .local, commit: { $0() }))
+        XCTAssertEqual(File.read(url)?.items.count, 0)
+        value.id = BearyLANIdMap.lanId(forClientReq: "fixture")
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .local))
+        XCTAssertFalse(BearyEntrySync.RefetchRoad.permitsPending(value, kind: .lan))
+    }
+
+    func testCKRecordRoundTripUnlockDefaultsButNeverRealChanges() throws {
+        let url = try fixture()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        var value = try entry()
+        value.createdAt = 1_735_689_600_000
+        value.updatedAt = 1_735_689_600_100
+        value.content = nil
+        value.tags = []
+        value.images = []
+        value.imgDims = [:]
+        value.liveVideos = [:]
+        value.archived = 0
+        value.faceLocked = 0
+        var locked = value
+        locked.faceLocked = 1
+        let record: CKRecord = try XCTUnwrap(BearyCloudKitRecord.record(for: locked))
+        let before = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+        XCTAssertEqual(before.faceLocked, 1)
+        BearyCloudKitRecord.update(record, with: value)
+        let back = try XCTUnwrap(BearyCloudKitRecord.entry(from: record))
+        XCTAssertNil(back.faceLocked)
+        XCTAssertNil(back.archived)
+        XCTAssertNil(back.tags)
+        XCTAssertNil(back.images)
+        XCTAssertNil(back.imgDims)
+        XCTAssertNil(back.liveVideos)
+        XCTAssertEqual(back.content, "")
+        func matches(_ original: Entry, _ primary: Entry, _ fetched: Entry) -> Bool {
+            BearyEntrySyncStore.matchesRefetch(item, original: original, primary: primary,
+                result: .success(fetched), kind: .iCloud)
+        }
+        XCTAssertFalse(matches(value, value, before))
+        XCTAssertFalse(matches(locked, locked, back))
+        XCTAssertFalse(matches(value, back, back))
+        XCTAssertFalse(matches(value, value, value))
+        var archived = back, edited = back, media = back, newer = back
+        archived.archived = 1
+        edited.content = "changed"
+        media.liveVideos = ["still": "motion"]
+        newer.updatedAt = 1_735_689_600_101
+        for changed in [archived, edited, media, newer] {
+            XCTAssertFalse(matches(value, value, changed))
+        }
+        XCTAssertNotNil(file.settle(item, original: value, primary: value,
+            result: .success(back), kind: .iCloud, commit: { $0() }))
+        XCTAssertEqual(File.read(url)?.items.count, 0)
+    }
+
+    func testTimeoutCommitsOnceAndAdvancesToHealthyFollowerDespiteLateReply() throws {
+        let url = try fixture(), first = try entry()
+        var second = first
+        second.id = "e2"
+        let file = try XCTUnwrap(initial(url).enqueue(id: "e2", day: day, now: 101, commit: { $0() }))
+        let attempts = BearyEntrySync.RefetchAttempts()
+        var follower: UUID?
+        var advances = 0
+        let firstID = try XCTUnwrap(attempts.begin(accountId: 7, file: file, item: file.items[0],
+            original: first, kind: .lan, current: { true }, primary: { first }, commit: { $0() },
+            advance: { [weak attempts] next in
+                advances += 1
+                XCTAssertEqual(next.items.map(\.attempts), [1, 0])
+                follower = attempts?.begin(accountId: 7, file: next, item: next.items[1],
+                    original: second, kind: .lan, current: { true }, primary: { second }, commit: { $0() },
+                    advance: { _ in advances += 1 })
+            }))
+        attempts.timeout(accountId: 8, attempt: firstID)
+        XCTAssertEqual(attempts[7], firstID)
+        attempts.timeout(accountId: 7, attempt: firstID)
+        let secondID = try XCTUnwrap(follower)
+        attempts.finish(accountId: 7, attempt: firstID, result: .success(first))
+        attempts.timeout(accountId: 7, attempt: firstID)
+        XCTAssertEqual(attempts[7], secondID)
+        XCTAssertEqual(File.read(url)?.items.map(\.attempts), [1, 0])
+        attempts.finish(accountId: 7, attempt: secondID, result: .success(second))
+        attempts.timeout(accountId: 7, attempt: secondID)
+        XCTAssertEqual(advances, 2)
+        XCTAssertNil(attempts[7])
+        XCTAssertEqual(File.read(url)?.items.map(\.entryId), ["e1"])
+        XCTAssertEqual(File.read(url)?.items.first?.attempts, 1)
+    }
+
+    func testRouteSwitchClearOfflineAndTwoSourcesCannotSpendNewAttempt() throws {
+        let url = try fixture(), value = try entry()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        let attempts = BearyEntrySync.RefetchAttempts()
+        var route = BearySyncTransportKind.lan
+        var epoch = 3, auth = 4, purge = 5
+        var active = true
+        var source = 1
+        var primary = value
+        var commits = true
+        var advances = 0
+        func begin() throws -> UUID {
+            let road = BearyTransportCommitIdentity(accountId: 7, kind: route, routeEpoch: epoch,
+                authEpoch: auth, purgeGeneration: purge)
+            let captured = source
+            return try XCTUnwrap(attempts.begin(accountId: 7, file: file, item: item,
+                original: value, kind: road.kind, current: {
+                    captured == source && road.matches(accountId: 7, kind: route, routeEpoch: epoch,
+                        authEpoch: auth, purgeGeneration: purge, transportActive: active)
+                },
+                primary: { primary }, commit: { commits && $0() }, advance: { _ in advances += 1 }))
+        }
+        let lan = try begin()
+        route = .iCloud
+        attempts.finish(accountId: 7, attempt: lan, result: .success(value))
+        let cloud = try begin()
+        source += 1
+        attempts.timeout(accountId: 7, attempt: cloud)
+        let reconnected = try begin()
+        epoch += 1
+        attempts.finish(accountId: 7, attempt: reconnected, result: .success(value))
+        let signedOut = try begin()
+        auth += 1
+        attempts.timeout(accountId: 7, attempt: signedOut)
+        let purged = try begin()
+        purge += 1
+        attempts.finish(accountId: 7, attempt: purged, result: .success(value))
+        let lost = try begin()
+        active = false
+        attempts.timeout(accountId: 7, attempt: lost)
+        active = true
+        let cleared = try begin()
+        attempts.removeAll()
+        let current = try begin()
+        for old in [lan, cloud, reconnected, signedOut, purged, lost, cleared] {
+            attempts.finish(accountId: 7, attempt: old, result: .success(value))
+        }
+        XCTAssertEqual(attempts[7], current)
+        primary.content = "changed"
+        attempts.timeout(accountId: 7, attempt: current)
+        primary = value
+        commits = false
+        attempts.timeout(accountId: 7, attempt: try begin())
+        XCTAssertEqual(advances, 0)
+        XCTAssertEqual(File.read(url)?.items, [item])
+        commits = true
+        attempts.finish(accountId: 7, attempt: try begin(), result: .failure(.network(URLError(.notConnectedToInternet))))
+        XCTAssertEqual(advances, 1)
+        XCTAssertEqual(File.read(url)?.items.first?.attempts, 1)
+    }
+
+    func testForcedTimeoutAtCapCannotAdvanceReplacedFile() throws {
+        let url = try fixture(), value = try entry()
+        var file = try initial(url)
+        for _ in 0..<BearyEntrySyncStore.publishRefetchMaxAttempts {
+            file = try XCTUnwrap(file.settle(file.items[0], original: value, primary: value,
+                result: .failure(.notFound), kind: .lan, commit: { $0() }))
+        }
+        let attempts = BearyEntrySync.RefetchAttempts()
+        let id = try XCTUnwrap(attempts.begin(accountId: 7, file: file, item: file.items[0],
+            original: value, kind: .lan, current: { true }, primary: { value }, commit: { $0() },
+            advance: { _ in XCTFail("stale batch advanced") }))
+        let fresh = try XCTUnwrap(file.enqueue(id: "e1", day: day, now: 102, commit: { $0() }))
+        attempts.timeout(accountId: 7, attempt: id)
+        XCTAssertEqual(File.read(url)?.items, fresh.items)
+        XCTAssertEqual(fresh.items.first?.attempts, 0)
+    }
+
+    func testDeniedCommitAndRetirementDuringCheckKeepOriginalBytes() throws {
+        let url = try fixture(), value = try entry()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        let data = try Data(contentsOf: url)
+        XCTAssertNil(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { _ in false }))
+        XCTAssertNil(file.settle(item, original: value, primary: value,
+            result: .success(value), kind: .lan, commit: { install in
+                do { try data.write(to: url, options: .atomic) } catch { XCTFail(); return false }
+                return install()
+            }))
+        XCTAssertEqual(try Data(contentsOf: url), data)
+    }
+
+    func testCorruptMixedDuplicateUnknownAndQuarantinedQueueNeverRewritten() throws {
+        let url = try fixture(), value = try entry()
+        let file = try initial(url), item = try XCTUnwrap(file.items.first)
+        let valid = String(decoding: try JSONEncoder().encode(item), as: UTF8.self)
+        for raw in ["[", "[\(valid),{}]", "[\(valid),\(valid)]",
+                    "{\"schemaVersion\":9,\"items\":[\(valid)]}",
+                    "{\"schemaVersion\":1,\"items\":[],\"items\":[]}",
+                    "[\(valid.replacingOccurrences(of: day, with: "2026-02-30"))]"] {
+            let data = Data(raw.utf8)
+            try data.write(to: url)
+            XCTAssertNil(File.read(url))
+            XCTAssertNil(file.settle(item, original: value, primary: value,
+                result: .success(value), kind: .lan, commit: { $0() }))
+            XCTAssertEqual(try Data(contentsOf: url), data)
+        }
+        try Data("[\(valid)]".utf8).write(to: url)
+        XCTAssertEqual(File.read(url)?.items, [item])
+        try Data("[]".utf8).write(to: url.appendingPathExtension("bad-old.json"))
+        XCTAssertNil(File.read(url))
+    }
+
+    func testSwapCopiesOpaqueQueueAndQuarantineButRejectsUnreadableInput() throws {
+        let url = try fixture(), staged = try fixture()
+        let sidecar = url.appendingPathExtension("bad-old.json")
+        try Data("[".utf8).write(to: url)
+        try Data("bad".utf8).write(to: sidecar)
+        let dir = url.deletingLastPathComponent(), target = staged.deletingLastPathComponent()
+        XCTAssertTrue(BearyEntrySyncStore.stagePendingRefetch(from: dir, to: target))
+        XCTAssertEqual(try Data(contentsOf: staged), try Data(contentsOf: url))
+        XCTAssertEqual(try Data(contentsOf: staged.appendingPathExtension("bad-old.json")), try Data(contentsOf: sidecar))
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: dir, to: target))
+        let bad = try fixture(), fresh = try fixture()
+        try FileManager.default.createDirectory(at: bad, withIntermediateDirectories: false)
+        XCTAssertNil(File.read(bad))
+        XCTAssertFalse(BearyEntrySyncStore.stagePendingRefetch(from: bad.deletingLastPathComponent(),
+                                                             to: fresh.deletingLastPathComponent()))
+    }
+
+    func testAnonymousOrQuarantinedDayCannotProvePrimary() throws {
+        let dir = try fixture().deletingLastPathComponent()
+        let url = dir.appendingPathComponent(day + ".json")
+        let data = try BearyJSON.encoder.encode([entry()])
+        try data.write(to: url)
+        XCTAssertEqual(BearyEntrySyncStore.refetchOriginals(in: dir, ids: ["e1"])?.count, 1)
+        try Data("[{}]".utf8).write(to: url)
+        XCTAssertNil(BearyEntrySyncStore.refetchOriginals(in: dir, ids: ["e1"]))
+        try data.write(to: url)
+        try Data("[]".utf8).write(to: url.appendingPathExtension("bad-old.json"))
+        XCTAssertNil(BearyEntrySyncStore.refetchOriginals(in: dir, ids: ["e1"]))
+    }
+}
 
 /// Isolated repair receipts use only a UUID temporary fixture, never the
 /// shared app bucket or a real diary.
