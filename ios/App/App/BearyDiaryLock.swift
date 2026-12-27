@@ -1098,7 +1098,7 @@ final class BearyDiaryLockBlurView: UIView {
 
     fileprivate func acknowledgeSealedTouch() {
         guard lockedState == true, visible, visibleRow != nil else { return }
-        slot.artwork.acknowledgeTouch()
+        slot.artwork.acknowledgeTouch(allowed: BearyMotion.allowsPersistentAnimation)
     }
 
     func playDissolve(completion: @escaping (Bool) -> Void) {

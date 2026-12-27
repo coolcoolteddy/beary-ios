@@ -98,8 +98,10 @@ final class BearySealArtwork: UIView {
 
     // A single sparse synthetic overlay contracts towards the lock side.
     // It never alters the underlying concealment or its layout.
-    func acknowledgeTouch() {
-        guard BearyMotion.allowsPersistentAnimation, bounds.width > 0 else { return }
+    // The app supplies its existing motion-policy decision. This renderer
+    // is also compiled in the isolated CoreTests target without app chrome.
+    func acknowledgeTouch(allowed: Bool) {
+        guard allowed, bounds.width > 0 else { return }
         setBreathing(false)
         touchInk.removeAnimation(forKey: Self.touchKey)
         let path = CGMutablePath()

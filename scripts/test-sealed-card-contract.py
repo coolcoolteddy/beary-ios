@@ -91,6 +91,19 @@ class SealedRows(unittest.TestCase):
         self.assertIn('func reset() {\n        stopAmbient()', art)
         self.assertIn('func beginDissolve(reduced: Bool) {\n        stopAmbient()', art)
 
+    def test_renderer_uses_caller_gate_not_app_only_dependency(self):
+        art = source('SealArtwork')
+        lock = source('DiaryLock')
+        self.assertNotIn('BearyMotion', art)
+        self.assertIn('func acknowledgeTouch(allowed: Bool)', art)
+        self.assertIn('guard allowed, bounds.width > 0 else { return }', art)
+        self.assertIn('slot.artwork.acknowledgeTouch(allowed: BearyMotion.allowsPersistentAnimation)', lock)
+        project = (APP.parent / 'App.xcodeproj/project.pbxproj').read_text(encoding='utf8')
+        core_sources = project.split('086862ECCB8678A68C4B37AB /* Sources */ = {', 1)[1].split('runOnlyForDeploymentPostprocessing', 1)[0]
+        self.assertIn('BearySealArtwork.swift in Sources', core_sources)
+        self.assertIn('BearySealArtworkTests.swift in Sources', core_sources)
+        self.assertNotIn('BearyNativeDesign.swift in Sources', core_sources)
+
     def test_shared_motion_lifecycle_not_authority(self):
         lock = source('DiaryLock')
         coordinator = lock.split('final class BearySealedMotion:', 1)[1].split('extension Entry', 1)[0]
