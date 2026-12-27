@@ -142,6 +142,9 @@ final class SessionManager {
             defer { sessionGenerationLock.unlock() }
             BearyPeoplePublicationFence.shared.retirePreparedRow()
             _sessionGeneration = newValue
+            // Recheck the live attempt on main after the mutation. A delayed
+            // notification must never cancel a newer owner's device prompt.
+            DispatchQueue.main.async { BearyAppLockManager.shared.retireStaleAuthentication() }
         }
     }
     /// 会话代次只读口径：磁盘快照读取时校验——与账号 id 一起构成账号+会话
