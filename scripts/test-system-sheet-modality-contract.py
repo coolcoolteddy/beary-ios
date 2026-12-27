@@ -71,26 +71,36 @@ class SheetModality(unittest.TestCase):
         self.assertIn('collection.accessibilityIdentifier = "beary.emotePicker.grid"', picker)
         self.assertIn('if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe")', seed)
         self.assertIn("#if DEBUG", seed)
-        # The combined timeline body is a real accessibility button.
-        # Reusing the staticTexts helper silently searches a different AX type.
+        # Both the diary and grid are real AX controls; do not require the
+        # scroll containers to be hittable or exist in a flattened AX tree.
         timeline_cell = (APP / "BearyTimelineCell.swift").read_text()
         self.assertIn("label.accessibilityTraits = label === host ? .button : []", timeline_cell)
-        self.assertIn('let anchors = app.buttons.matching(marker)', probe)
-        self.assertNotIn('textContaining(app, "截图测试·时间线")', probe)
-        self.assertIn('guard anchors.count == 1', probe)
-        self.assertIn("table.cells.allElementsBoundByIndex.filter", probe)
-        self.assertIn("cell.frame.contains(anchorCenter)", probe)
-        self.assertIn("button.isHittable && card.frame.contains", probe)
-        self.assertIn("candidates.count == 1", probe)
-        self.assertIn("XCTAssertNotNil(targetAdd()", probe)
-        self.assertNotIn("!row.isHittable", probe)
-        self.assertIn("row.exists && abs(row.frame.minY - before.minY) > 8", probe)
-        self.assertIn("!row.exists && laterRows.allElementsBoundByIndex.contains", probe)
-        for required in ('seeded: true', 'app.buttons.matching(identifier: "贴一只小熊")', 'grid.swipeUp()',
+        self.assertIn("accessibilityTraits = [.button]", picker)
+        helper = seed.split("static var isSheetModalityProbe:", 1)[1].split("///", 1)[0]
+        for token in ('requestedPage == .timeline && isSeedEnabled', '"-BearySheetModalityProbe"',
+                      'entry.authorId == seedUserId', '"seed-entry-1"', '"seed-sheet-modality-"',
+                      '"beary.sheetProbe.response."'):
+            self.assertIn(token, helper)
+        actual_add = timeline_cell.split("let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()", 1)[1].split("footStack.addArrangedSubview(add)", 1)[0]
+        for token in ("#if DEBUG", "BearyScreenshotSeed.sheetModalityResponseIdentifier(entry: entry)",
+                      "add.accessibilityIdentifier = identifier", "#endif", "#selector(responseTapped)"):
+            self.assertIn(token, actual_add)
+        self.assertIn('#if DEBUG\n        if BearyScreenshotSeed.isSheetModalityProbe {\n            titleLabel.accessibilityIdentifier = "beary.sheetProbe.title"', picker)
+        self.assertIn('#if DEBUG\n        if BearyScreenshotSeed.isSheetModalityProbe {\n            cell.accessibilityIdentifier = "beary.sheetProbe.item.', picker)
+        for forbidden in ("app.tables", "grid.cells", "waitForHittable(app, grid", "textContaining(app,", "row.isHittable", "XCTSkip", "table.coordinate"):
+            self.assertNotIn(forbidden, probe)
+        for required in ('seeded: true', 'app.buttons[responsePrefix + "seed-entry-1"]',
+                         'element.isHittable', 'waitForHittable(app, add', 'add.tap()',
+                         'coordinate(bottom).press(forDuration: 0.05, thenDragTo: coordinate(CGPoint(x: bottom.x, y: top.y)))',
+                         'bottom.y - top.y > 40', 'moved(initialItems, scrolledItems)',
                          'start.press(forDuration: 0.05, thenDragTo: end)',
-                         "end.tap()", "XCTAssertEqual(row.frame.minY, before.minY",
-                         "Positive control"):
+                         'XCTAssertEqual(Set(scrolledItems.keys), Set(afterOutside.keys)',
+                         'end.tap()', 'XCTAssertEqual(add.frame.minY, before.minY',
+                         'XCTAssertTrue(moved(timelineBefore, visibleFrames(responses))',
+                         'guard let current = after[identifier] else { return false }',
+                         'abs(current.minY - previous.minY) > 8', "Positive control"):
             self.assertIn(required, probe)
+        self.assertEqual(probe.count("start.press(forDuration: 0.05, thenDragTo: end)"), 2)
 
 
 if __name__ == "__main__":

@@ -640,6 +640,11 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         titleLabel.text = NSLocalizedString("emote_picker.sticker_title", comment: "")
         // 审计 D-13：标题跟系统字号（原 15pt 固定）；标题长高时下方列表顶约束同步下移。
         BearySheetChrome.configureTitle(titleLabel)
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe {
+            titleLabel.accessibilityIdentifier = "beary.sheetProbe.title"
+        }
+        #endif
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
         let layout = UICollectionViewFlowLayout()
@@ -794,6 +799,11 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         }
         let key = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
         cell.configure(key: key, isRecent: pageSections()[indexPath.section] == .recent, isSelected: key == selectedKey)
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe {
+            cell.accessibilityIdentifier = "beary.sheetProbe.item.\(indexPath.section).\(indexPath.item)"
+        }
+        #endif
         return cell
     }
 

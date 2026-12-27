@@ -80,6 +80,22 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    // Only the synthetic timeline gesture probe gets extra identifiers on
+    // the existing controls. No accessibility role or presentation changes.
+    static var isSheetModalityProbe: Bool {
+        requestedPage == .timeline && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe")
+    }
+
+    static func sheetModalityResponseIdentifier(entry: Entry) -> String? {
+        guard isSheetModalityProbe, entry.authorId == seedUserId, let id = entry.id else { return nil }
+        let prefix = "seed-sheet-modality-"
+        guard id == "seed-entry-1"
+            || (id.hasPrefix(prefix) && Int(id.dropFirst(prefix.count)).map { (1...12).contains($0) } == true)
+        else { return nil }
+        return "beary.sheetProbe.response." + id
+    }
+
     /// 矩阵维度启动参数（截图测试 47–55）：-BearyScreenshotAppearance dark
     /// 深色、-BearyScreenshotContentSize ax3 最大字号、
     /// -BearyScreenshotForcedState empty|error 时间线强制空／失败态。
