@@ -179,6 +179,7 @@ extension BearyEntrySync {
             }
             return
         }
+        let refetchOwner = RefetchOwner(accountId: userId)
         queue.async { [weak self] in
             guard let self = self else { return }
             // LAN piece 2: the road is resolved ONCE per kick and both legs
@@ -374,8 +375,10 @@ extension BearyEntrySync {
             // 发布后补拉待办：与全量同步守卫无关——本启动已同步过也照样重拉
             // （回前台 / 下拉刷新都经 kickForCurrentUser 进这里）；先推主线
             // 程快照（跨启动残留的待办也要在当日面板标“同步中”），再重拉。
-            self.publishPendingRefetch(accountId: userId)
-            self.drainPendingRefetch(accountId: userId)
+            if refetchOwner.current() {
+                self.publishPendingRefetch(owner: refetchOwner)
+                self.drainPendingRefetch(owner: refetchOwner, force: force)
+            }
             self.publishCombinedSyncState(for: userId)
         }
     }
@@ -458,9 +461,9 @@ extension BearyEntrySync {
             self.profileAssetsSyncIdentity.removeAll()
             // LAN piece 2：登出即停全部 LAN 连接（轮次失效已在调用时做过）。
             BearySyncRouter.stopAllLANTransports()
-            // 发布后补拉待办：退出即停整轮重拉（在途回包由主线程账号守卫拦下）；
+            // 发布后补拉待办：退出即停整轮重拉（在途回包须匹配原请求和账号代际）；
             // 待办文件随账号桶由 purgeAccount 清掉，主线程快照同步清空。
-            self.refetchDrainingAccountIds.removeAll()
+            self.refetchAttempts.removeAll()
             // outbox 退避定时器：登出全取消，不替旧账号在后台重试
             // （脏表本身保留，下次登录 kick 按表恢复退避判定）。
             for work in self.outboxRetryWorkItems.values { work.cancel() }

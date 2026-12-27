@@ -36,7 +36,7 @@ enum BearyPlusBenefitsProjection {
     static let defaultSpecs: [Spec] = [
         Spec(id: "video_size", icon: "icon_video", order: 1),
         Spec(id: "image", icon: "icon_image", order: 2),
-        Spec(id: "privacy_shield", icon: "icon_eye_off", order: 3),
+        Spec(id: "privacy_shield", icon: "icon_shield", order: 3),
         Spec(id: "pin", icon: "icon_pin", order: 4),
         Spec(id: "chart", icon: "icon_chart", order: 5),
         Spec(id: "tags", icon: "icon_tag", order: 6),
@@ -44,11 +44,11 @@ enum BearyPlusBenefitsProjection {
         Spec(id: "beta", icon: "icon_bolt", order: 8),
         Spec(id: "snapshot_retention", icon: "icon_history", order: 9),
         Spec(id: "diary_books", icon: "icon_diary", order: 10),
-        Spec(id: "mcp", icon: "icon_key", order: 11),
+        Spec(id: "mcp", icon: "icon_link", order: 11),
         Spec(id: "support", icon: "icon_heart", order: 12),
         Spec(id: "transcribe", icon: "icon_mic", order: 13),
-        Spec(id: "app_icon", icon: "icon_mood", order: 14),
-        Spec(id: "widget", icon: "icon_widget", order: 15),
+        Spec(id: "app_icon", icon: "icon_app_icon_custom", order: 14),
+        Spec(id: "widget", icon: "icon_widget_panel", order: 15),
     ]
 
     static var catalogIDs: Set<String> {

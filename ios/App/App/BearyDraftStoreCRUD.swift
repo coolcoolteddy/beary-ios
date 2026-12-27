@@ -31,11 +31,13 @@ extension BearyDraftStore {
     /// 捕获账号版增改（saveAsync 系专用）：读库、归一化、写盘全程用捕获账号。
     @discardableResult
     static func save(_ draft: BearyDraft, forAccount accountId: Int?) -> Bool {
+        save(draft, files: .live(accountId))
+    }
+
+    static func save(_ draft: BearyDraft, files: CommitFiles) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard case .success(let all) = loadAllResult(forAccount: accountId) else {
-            return false
-        }
+        guard let all = files.load() else { return false }
         var draft = draft
         if let prior = all.first(where: { $0.draftId == draft.draftId && $0.clientReq == draft.clientReq }) {
             draft.committedReceipt = draft.committedReceipt ?? prior.committedReceipt
@@ -45,11 +47,9 @@ extension BearyDraftStore {
             kept.append(existing)
         }
         kept.append(draft)
-        let ok = saveAll(kept, forAccount: accountId)
-        // 草稿同步：本地改动成功落盘即记一笔，防抖后推上服务端。
-        if ok {
-            BearyDraftSync.shared.noteLocalSave(draftId: draft.draftId, accountId: accountId)
-        }
+        let affected = all.filter { $0.draftId == draft.draftId } + [draft]
+        let ok = saveAll(kept, files: files, affected: affected)
+        if ok { files.localSave(draft.draftId) }
         return ok
     }
 
@@ -117,7 +117,10 @@ extension BearyDraftStore {
         defer { writeLock.unlock() }
         guard case .success(var all) = loadAllResult(forAccount: accountId),
               let index = all.firstIndex(where: { $0.draftId == draftId && $0.clientReq == receipt.clientReq }) else { return false }
-        if let existing = all[index].committedReceipt { return existing == receipt }
+        if let existing = all[index].committedReceipt, existing != receipt { return false }
+        guard BearyRecordingRecovery.Marker.claimPublication(all[index], receipt: receipt, accountId: accountId)
+        else { return false }
+        if all[index].committedReceipt != nil { return true }
         all[index].committedReceipt = receipt
         return saveAll(all, forAccount: accountId)
     }
@@ -128,6 +131,18 @@ extension BearyDraftStore {
     /// the primary callback returns so its fingerprint cannot be replaced meanwhile.
     static func commitLocalPublicationIntent(draftId: String, receipt: BearyPublishReceipt,
         forAccount accountId: Int, writePrimary: () -> Bool) -> Bool {
+        commitLocalPublicationIntent(draftId: draftId, receipt: receipt, forAccount: accountId,
+            directory: BearyVoiceFileNaming.directory, load: {
+                guard case .success(let rows) = loadAllResult(forAccount: accountId) else { return nil }
+                return rows
+            }, save: { saveAll($0, forAccount: accountId) }, writePrimary: writePrimary)
+    }
+
+    // Keep the receipt, its original draft and the first primary under one lock.
+    // Tests redirect only the file operations to a temporary synthetic store.
+    static func commitLocalPublicationIntent(draftId: String, receipt: BearyPublishReceipt,
+        forAccount accountId: Int, directory: URL?, load: () -> [BearyDraft]?,
+        save: ([BearyDraft]) -> Bool, writePrimary: () -> Bool) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard receipt.accountId == accountId,
@@ -135,12 +150,14 @@ extension BearyDraftStore {
               receipt.primaryFingerprint != nil,
               receipt.createdAt != nil, receipt.updatedAt != nil,
               let fingerprint = receipt.draftFingerprint,
-              case .success(var all) = loadAllResult(forAccount: accountId),
+              var all = load(),
               let index = all.firstIndex(where: { $0.draftId == draftId && $0.clientReq == receipt.clientReq }),
               all[index].committedReceipt == nil,
-              all[index].publicationFingerprint == fingerprint else { return false }
+              all[index].publicationFingerprint == fingerprint,
+              BearyRecordingRecovery.Marker.claimPublication(all[index], receipt: receipt, accountId: accountId, in: directory)
+        else { return false }
         all[index].committedReceipt = receipt
-        guard saveAll(all, forAccount: accountId) else { return false }
+        guard save(all) else { return false }
         // Missing primary after this point can mean a crash, deletion or lost data.
         // Keep the intent and original draft on failure, never clear and replay it.
         return writePrimary()
@@ -172,6 +189,9 @@ extension BearyDraftStore {
         // 草稿同步：只对库里真有的一篇记删除（库里没有=没删到东西，不推墓碑，
         // 否则会误删其他设备上的同名草稿）。
         let existed = all.contains(where: { $0.draftId == draftId })
+        for draft in all where draft.draftId == draftId {
+            guard BearyRecordingRecovery.Marker.withdraw(draft.voice?.voiceId) else { return false }
+        }
         let doomedAttachments = all.first(where: { $0.draftId == draftId })?.attachments ?? []
         var kept: [BearyDraft] = []
         for draftValue in all where draftValue.draftId != draftId {
@@ -204,7 +224,8 @@ extension BearyDraftStore {
                 return false
             }
         }
-        let ok = saveAll(kept, forAccount: accountId)
+        // The outgoing recording was already fenced above, including the last-row path.
+        let ok = saveAll(kept, files: .live(accountId), affected: [])
         if ok {
             // 写盘成功才清附件文件；写盘失败时草稿还在，文件留着。
             BearyDiaryAttachmentStore.deleteDraftFiles(doomedAttachments, accountId: accountId)
@@ -228,13 +249,17 @@ extension BearyDraftStore {
     /// save/delete 的同步通知（避免远端合并且回推成“本地改动”造成往返）。
     /// 成功返回 true；库损坏/写盘失败返回 false（调用方下次 kick 重试）。
     static func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String], forAccount accountId: Int?, expectedVersion: UInt64) -> Bool {
+        applySyncedDrafts(upserts: upserts, deletedIds: deletedIds, files: .live(accountId), expectedVersion: expectedVersion)
+    }
+
+    static func applySyncedDrafts(upserts: [BearyDraft], deletedIds: [String], files: CommitFiles, expectedVersion: UInt64) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
         // 不以新读出的库承载基于旧快照计算的合并结果：本地编辑/删除
         // 已提交则整批拒绝，调用方不确认墓碑、不推进水位，下轮重算。
-        guard currentCommittedVersion() == expectedVersion,
-              case .success(let all) = loadAllResult(forAccount: accountId),
-              currentCommittedVersion() == expectedVersion else { return false }
+        guard files.version() == expectedVersion,
+              let all = files.load(),
+              files.version() == expectedVersion else { return false }
         let deletedSet = Set(deletedIds)
         var kept: [BearyDraft] = []
         for existing in all where !deletedSet.contains(existing.draftId) {
@@ -244,23 +269,25 @@ extension BearyDraftStore {
             kept.removeAll(where: { $0.draftId == draft.draftId })
             kept.append(draft)
         }
+        let changed = deletedSet.union(upserts.map(\.draftId))
+        let affected = all.filter { changed.contains($0.draftId) } + upserts
         if kept.isEmpty {
             // 与 delete 的删空口径一致：直接删文件，不留空数组文件。
-            guard let url = fileURL(for: accountId) else { return false }
+            guard let url = files.destination(), files.retire(affected) else { return false }
             if !FileManager.default.fileExists(atPath: url.path) {
-                noteCommittedWrite()
+                files.committed()
                 return true
             }
             guard BearyStoreSchema.mayWrite(to: url) else { return false }
             do {
                 try FileManager.default.removeItem(at: url)
-                noteCommittedWrite()
+                files.committed()
                 return true
             } catch {
                 return false
             }
         }
-        return saveAll(kept, forAccount: accountId)
+        return saveAll(kept, files: files, affected: affected)
     }
 
     /// 整库清空（删全部草稿文件）：日常丢弃与发布成功只用 delete(draftId:)，
@@ -268,7 +295,9 @@ extension BearyDraftStore {
     static func clear() {
         writeLock.lock()
         defer { writeLock.unlock() }
-        guard let url = fileURL(), BearyStoreSchema.mayWrite(to: url) else { return }
+        let files = CommitFiles.live(currentAccountId)
+        guard let url = files.destination(), BearyStoreSchema.mayWrite(to: url),
+              let all = files.existingRows(), files.retire(all) else { return }
         // 重新判断磁盘真值；即使清除失败也不能用旧缓存掩盖。
         invalidateDraftClearStateUnderWriteLock()
         defer { invalidateDraftClearStateUnderWriteLock() }

@@ -325,7 +325,7 @@ extension BearySettingsViewController {
         let syncContent = makeRow(title: NSLocalizedString("settings.sync.title", comment: ""), iconName: "icon_refresh", showChevron: true)
         let syncButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.sync.title", comment: ""), target: self, action: #selector(openSyncSettingsPage))
         let storageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
-        let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), detailLabel: storageDetail, iconName: "icon_device", showChevron: true)
+        let storageContent = makeRow(title: NSLocalizedString("settings.storage_space.title", comment: ""), detailLabel: storageDetail, iconName: "icon_storage_capacity", showChevron: true)
         let storageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.storage_space.title", comment: ""), accessibilityValue: storageDetail.text, target: self, action: #selector(openStorageSettingsPage))
         // 用量后台测量（与存储子页同口径，只读 appTotal），不堵首帧。
         DispatchQueue.global(qos: .userInitiated).async { [weak storageDetail, weak storageButton] in

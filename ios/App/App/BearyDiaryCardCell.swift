@@ -632,6 +632,7 @@ class BearyDiaryCardCell: UITableViewCell {
         btn.tintColor = BearyColors.gray
         btn.widthAnchor.constraint(equalToConstant: 28).isActive = true
         btn.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        lockBlurView.trackMenuPress(on: btn)
         btn.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         btn.bearyAddPressFeedback()
         btn.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")

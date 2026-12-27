@@ -461,6 +461,9 @@ struct AnnualReportData {
     let writtenFestivals: [AnnualReportFestival]
 
     init(entries: [Entry], year: Int) {
+        // 年度报告聚合量测：全量条目统计整段。
+        let interval = BearyPerf.begin(BearyPerf.Name.annualReportAggregate)
+        defer { BearyPerf.end(interval) }
         let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
         reviewCalendar = calendar
         let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year, calendar: calendar)
@@ -887,8 +890,8 @@ struct AnnualReportData {
     private static func festivalDefs(year: Int) -> [FestivalDef] {
         // 表情 key：与时间线月历节日角标同款（Li 2026-12-20 定最明显的一个：
         // 元宵兔灯／复活节彩蛋／七夕银河／中秋月饼已换款，格内与节日行同步）；
-        // 11 组节日库里有专属组的用该组代表款；没有专属组的 8 个节日
-        // （端午／国庆／情人节／愚人节／母亲节／父亲节／感恩节／重阳）取意思
+        // 节日库里有专属组的用该组代表款；没有专属组的节日
+        // （国庆／愚人节／母亲节／父亲节／感恩节）取意思
         // 最贴的现成款，见 PR 说明，Li 可纠。
         var defs: [FestivalDef] = []
         func add(_ id: String, _ emoteKey: String, _ window: ClosedRange<Int>?) {
@@ -898,6 +901,10 @@ struct AnnualReportData {
         func single(_ n: Int?) -> ClosedRange<Int>? {
             guard let n = n else { return nil }
             return n...n
+        }
+        func solar(_ festival: BearyBeijingDay.AdditionalFestival) -> ClosedRange<Int>? {
+            guard let day = BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: festival) else { return nil }
+            return single(dayOrdinal(year: year, month: day.month, day: day.day))
         }
         add("newyear", "clockstrikesmidnight", single(dayOrdinal(year: year, month: 1, day: 1)))
         let festivalZone = BearyBeijingDay.calendar.timeZone
@@ -910,13 +917,14 @@ struct AnnualReportData {
             }
         }
         add("lantern", "rabbitpaperlantern", single(lunarDayNumber(year: year, month: 1, day: 15)))
-        add("valentine", "silkthreadsknot", single(dayOrdinal(year: year, month: 2, day: 14)))
+        add("valentine", "valentineheartarrow", single(dayOrdinal(year: year, month: 2, day: 14)))
         if let easter = easterDayNumber(year: year) {
             add("easter", "paintedeasteregg", (easter - 1)...(easter + 1))
         }
         add("aprilfools", "bearjackinbox", single(dayOrdinal(year: year, month: 4, day: 1)))
+        add("qingming", "qingmingrainumbrella", solar(.qingming))
         if let start = lunarDayNumber(year: year, month: 5, day: 4) {
-            add("duanwu", "dragondance", start...(start + 2))
+            add("duanwu", "duanwudragonboat", start...(start + 2))
         }
         add("mothersday", "marigoldbloom", single(nthWeekdayNumber(year: year, month: 5, weekday: 1, ordinal: 2)))
         add("qixi", "milkywaytwoshores", single(lunarDayNumber(year: year, month: 7, day: 7)))
@@ -924,7 +932,7 @@ struct AnnualReportData {
         if let start = lunarDayNumber(year: year, month: 8, day: 14) {
             add("midautumn", "splitmooncake", start...(start + 2))
         }
-        add("chongyang", "osmanthusinbreeze", single(lunarDayNumber(year: year, month: 9, day: 9)))
+        add("chongyang", "chongyangmountainview", single(lunarDayNumber(year: year, month: 9, day: 9)))
         if let start = dayOrdinal(year: year, month: 10, day: 1) {
             add("guoqing", "newyearfirework", start...(start + 6))
         }
@@ -932,17 +940,17 @@ struct AnnualReportData {
             add("halloween", "pumpkin", start...(start + 3))
         }
         add("thanksgiving", "persimmononbranch", single(nthWeekdayNumber(year: year, month: 11, weekday: 5, ordinal: 4)))
+        add("dongzhi", "dongzhidumplingsvinegar", solar(.dongzhi))
         if let start = dayOrdinal(year: year, month: 12, day: 20) {
             add("christmas", "christmastree", start...(start + 6))
         }
         return defs
     }
 
-    /// 节日名 key：11 组节日库里有的 9 个复用 emote_picker.festival.*，
-    /// 其余 8 个（情人节／愚人节／端午／母亲节／父亲节／重阳／国庆／感恩节）走 annual_report.festival.*。
+    /// 节日名 key：已有的年报文案保持原键，新增节气复用选择器文案。
     private static func festivalNameKey(for id: String) -> String {
         switch id {
-        case "newyear", "eve", "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "christmas":
+        case "newyear", "eve", "spring", "lantern", "easter", "qixi", "midautumn", "halloween", "christmas", "qingming", "dongzhi":
             return "emote_picker.festival.\(id)"
         default:
             return "annual_report.festival.\(id)"

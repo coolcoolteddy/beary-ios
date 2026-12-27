@@ -102,7 +102,7 @@ extension BearyEntrySync {
                                        excluded: Set<String>)?
 
     static func attachmentExcludedEntryIds(accountId: Int) -> Set<String>? {
-        let interval = BearyPerf.begin("sync.attachment.excluded")
+        let interval = BearyPerf.begin(BearyPerf.Name.syncAttachmentExcluded)
         defer { BearyPerf.end(interval) }
         // 日文件损坏/缺篇时可读子集会漏掉只留本机篇、附件
         // fail-open 外发（2026-12-20 严重1）：存档不完整

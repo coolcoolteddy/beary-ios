@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import Foundation
 import CloudKit
 
@@ -1290,5 +1291,974 @@ final class BearyDraftSendCycleTests: XCTestCase {
         let next = BearyDraftSendCycle(engine: engine)
         XCTAssertNotEqual(next.token, cycle.token)
         XCTAssertTrue(next.permits(engine: engine, token: next.token))
+    }
+}
+
+// The production worker runs on synthetic files, with its draft store redirected.
+final class BearyRecordingRecoveryTests: XCTestCase {
+    private var root: URL!
+    private var tmp: URL { root.appendingPathComponent("tmp") }
+    private var library: URL { root.appendingPathComponent("voice") }
+    private var store: URL { root.appendingPathComponent("drafts.json") }
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for url in [tmp, library] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        try write([])
+    }
+
+    override func tearDownWithError() throws { try fm.removeItem(at: root) }
+
+    private func write(_ drafts: [BearyDraft]) throws {
+        try XCTUnwrap(BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder())).writeAtomically(to: store)
+    }
+
+    private func read() -> [BearyDraft]? {
+        guard let bytes = try? Data(contentsOf: store) else { return nil }
+        return BearyStoreSchema.decodeArrayForCompleteExport(BearyDraft.self, from: bytes, decoder: JSONDecoder())
+    }
+
+    private func recovery(userId: Int? = nil) -> BearyRecordingRecovery {
+        var worker = BearyRecordingRecovery(tmp: tmp, directory: library,
+            ticket: BearyLocalClearDurableState.captureLocalMutation())
+        worker.readDrafts = { self.read() }
+        worker.fence = BearyPeoplePublicationFence()
+        worker.owner = .init(userId: userId, resolvedGuest: userId == nil, bucket: -1, fence: worker.fence)
+        worker.draftDestination = { self.store }
+        worker.readEntries = { _ in [] }
+        worker.readTrash = { [] }
+        worker.writeDrafts = { rows in (try? self.write(rows)) != nil }
+        return worker
+    }
+
+    private func recording() throws -> URL {
+        let url = tmp.appendingPathComponent("beary-voice-record-" + UUID().uuidString + ".m4a")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 132300))
+        samples.frameLength = 132300
+        let channel = try XCTUnwrap(samples.floatChannelData?[0])
+        for i in 0..<132300 { channel[i] = Float(sin(Double(i) * 0.03) * 0.05) }
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1
+        ])
+        try file.write(from: samples)
+        return url
+    }
+
+    func testLegacyCopySaveReadbackAndRestart() throws {
+        for failure in ["copy", "save", "readback", "metadata"] {
+            let source = try recording()
+            let bytes = try Data(contentsOf: source)
+            let previous = Set(try XCTUnwrap(read()).map { $0.draftId })
+            var first = recovery()
+            switch failure {
+            case "copy": first.copy = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+            case "save": first.writeDrafts = { _ in false }
+            case "readback":
+                var written = false
+                first.writeDrafts = { rows in written = true; return (try? self.write(rows)) != nil }
+                first.readDrafts = { written ? nil : self.read() }
+            default: first.duration = { _ in nil }
+            }
+            first.recoverLegacy()
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+            XCTAssertEqual(read()?.count, previous.count + (failure == "readback" ? 1 : 0))
+            recovery().recoverLegacy()
+            recovery().recoverLegacy()
+            let rows = try XCTUnwrap(read()).filter { !previous.contains($0.draftId) }
+            XCTAssertEqual(rows.count, 1)
+            let row = try XCTUnwrap(rows.first)
+            let voice = try XCTUnwrap(row.voice)
+            XCTAssertEqual(voice.duration, 3)
+            XCTAssertTrue(row.deviceOnly)
+            XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent(voice.voiceId + ".m4a")), bytes)
+            XCTAssertFalse(fm.fileExists(atPath: source.path))
+        }
+    }
+
+    func testCompletedStageSurvivesInterruptedRenameAndTmpPurge() throws {
+        let source = try recording()
+        let original = try Data(contentsOf: source)
+        var first = recovery()
+        first.copy = { src, dst in
+            try self.fm.copyItem(at: src, to: dst)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        first.recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        try fm.removeItem(at: source)
+        recovery().recoverLegacy()
+        let voice = try XCTUnwrap(read()?.first?.voice)
+        XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent(voice.voiceId + ".m4a")), original)
+        XCTAssertEqual(read()?.count, 1)
+    }
+
+    func testIdenticalLegacyBytesAreTwoSourcesAndClearRetiresFailedTransfers() throws {
+        let original = try recording()
+        try fm.copyItem(at: original, to: tmp.appendingPathComponent("beary-voice-record-other.m4a"))
+        recovery().recoverLegacy()
+        XCTAssertEqual(Set(try XCTUnwrap(read()).compactMap { $0.voice?.voiceId }).count, 2)
+        let pending = try recording()
+        var first = recovery()
+        first.writeDrafts = { _ in false }
+        first.recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: pending.path))
+        let empty = tmp.appendingPathComponent("beary-voice-record-empty.m4a")
+        try Data().write(to: empty)
+        XCTAssertEqual(BearyRecordingRecovery.clearLegacy(in: tmp), 0)
+        XCTAssertFalse(fm.fileExists(atPath: empty.path))
+        try fm.removeItem(at: library)
+        try write([])
+        recovery().recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+    }
+
+    func testUncertainReceiptCannotRecreateDeletedDraftOrRemoveChangedBytes() throws {
+        let source = try recording()
+        var first = recovery()
+        var written = false
+        first.writeDrafts = { rows in written = true; return (try? self.write(rows)) != nil }
+        first.readDrafts = { written ? nil : self.read() }
+        first.recoverLegacy()
+        let row = try XCTUnwrap(read()?.first)
+        let audio = library.appendingPathComponent(try XCTUnwrap(row.voice).voiceId + ".m4a")
+        try write([])
+        recovery().recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
+        try write([row, row])
+        recovery().recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
+        try write([row])
+        try Data([1, 2, 3]).writeAtomically(to: audio)
+        recovery().recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
+    }
+
+    private typealias Origin = BearyRecordingRecovery.Origin
+
+    private func marked(_ origin: Origin?) throws -> (voice: BearyDraftVoiceItem, url: URL, audio: URL) {
+        let id = UUID().uuidString
+        let audio = library.appendingPathComponent(id + ".m4a")
+        let url = library.appendingPathComponent(id + BearyRecordingRecovery.suffix)
+        try fm.moveItem(at: recording(), to: audio)
+        if let origin {
+            XCTAssertTrue(BearyRecordingRecovery.Marker.begin(voiceId: id, createdAtMs: 5_000,
+                accountId: origin.accountId, origin: origin, at: url))
+            BearyRecordingRecovery.Marker.bindUnpublishedAudio(audio)
+        } else {
+            try BearyRecordingRecovery.Marker(voiceId: id, createdAtMs: 5_000,
+                version: nil, origin: nil).write(to: url)
+        }
+        return (BearyDraftVoiceItem(voiceId: id, duration: 3), url, audio)
+    }
+
+    private func localEntry() throws -> Entry {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(Entry.self, from: Data(
+            #"{"id":"old","content":"original","device_only":true,"created_at":1000}"#.utf8))
+    }
+
+    // Same pre-materialization gate, CK mapper, LAN encoder and hash extractor as production.
+    // A non-private control must reach the byte reader so an empty spy cannot pass by accident.
+    private func checkOutbound(_ rows: [BearyDraft], audio: URL, expected: Int = 0) throws {
+        var bytes = 0
+        var expectedHashes: [String] = []
+        let records = BearyDraftSync.outboundRecords(rows, accountId: -1, shouldContinue: { true }) { row, _ in
+            guard let data = try? Data(contentsOf: audio) else { XCTFail("fixture missing"); return (row, nil) }
+            let hash = BearyCrypto.sha256Hex(data)
+            bytes += data.count
+            expectedHashes.append(hash)
+            return (row, hash)
+        }
+        let cloud = records.map { BearyCloudKitRecord.record(forDraftRecord: $0) }
+        let lan = try XCTUnwrap(BearyLANJSON.array(from: records))
+        let hashes = records.flatMap { BearyDraftSync.mediaHashes(inPayload: $0.payload) }
+        XCTAssertEqual(cloud.count, expected)
+        XCTAssertEqual(lan.count, expected)
+        XCTAssertEqual(hashes, expectedHashes)
+        XCTAssertEqual(hashes.count, expected)
+        if expected == 0 { XCTAssertEqual(bytes, 0) }
+        else { XCTAssertEqual(bytes, try Data(contentsOf: audio).count) }
+    }
+
+    func testDeviceOnlyEditCheckpointSurvivesRestartWithoutOutboundDraft() throws {
+        var entry = try localEntry()
+        entry.authorId = 73
+        XCTAssertTrue(entry.isDeviceOnly)
+        let worker = recovery(userId: 73)
+        let document = BearyRecordingRecovery.EditorDocument(BearyDraftDocumentIdentity(),
+            session: .init(accountId: 73, sessionGeneration: 1, authEpoch: 1), ticket: worker.ticket, fence: worker.fence)
+        let capture = try XCTUnwrap(document.capture(.microphone, accountId: 73, fresh: nil,
+            owner: worker.owner, entry: entry, draftId: nil, request: nil, deviceOnly: entry.isDeviceOnly))
+        let media = try marked(capture.origin)
+        let original = try Data(contentsOf: media.audio)
+        let url = root.appendingPathComponent("beary_edit_checkpoint_-1_old.json")
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: "old", accountId: 73,
+            content: "edited text", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [],
+            voice: media.voice, updatedAt: 7)
+        XCTAssertTrue(BearyDraftStore.writeEditCheckpoint(checkpoint, to: url))
+        let saved = try Data(contentsOf: url)
+        for _ in 0..<2 {
+            var restarted = recovery(userId: 73)
+            restarted.readEntries = { [entry] _ in [entry] }
+            restarted.recoverReferences(before: 10_000)
+            let rows = try XCTUnwrap(read())
+            XCTAssertTrue(rows.isEmpty)
+            try checkOutbound(rows, audio: media.audio)
+            XCTAssertEqual(try Data(contentsOf: url), saved)
+            XCTAssertEqual(try Data(contentsOf: media.audio), original)
+            XCTAssertEqual(entry.content, "original")
+            XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+        }
+    }
+
+    func testUncertainCheckpointOwnerArchiveAndLegacyNeverCreateAnOutgoingRow() throws {
+        let unknown = try marked(nil)
+        let edit = try marked(Origin(kind: .entry, documentId: "old", accountId: -1, deviceOnly: true))
+        let fresh = try marked(Origin.composer(.microphone, accountId: -1, owner: recovery().owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        let bad = root.appendingPathComponent("beary_edit_checkpoint_-1_unrelated.json")
+        try Data("{".utf8).write(to: bad)
+        recovery().recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        try fm.removeItem(at: bad)
+        var unreadable = recovery()
+        unreadable.readEntries = { _ in nil }
+        unreadable.recoverReferences(before: 10_000)
+        unreadable = recovery()
+        unreadable.readDrafts = { nil }
+        unreadable.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertTrue(fm.fileExists(atPath: fresh.url.path))
+        for _ in 0..<2 { recovery().recoverReferences(before: 10_000) }
+        for held in [unknown, edit] {
+            XCTAssertTrue(fm.fileExists(atPath: held.url.path))
+            XCTAssertTrue(fm.fileExists(atPath: held.audio.path))
+        }
+        let rows = try XCTUnwrap(read())
+        XCTAssertEqual(rows.count, 1)
+        var control = try XCTUnwrap(rows.first)
+        XCTAssertEqual(control.voice?.voiceId, fresh.voice.voiceId)
+        XCTAssertTrue(control.deviceOnly)
+        XCTAssertFalse(fm.fileExists(atPath: fresh.url.path))
+        try checkOutbound(rows, audio: fresh.audio)
+        control.deviceOnly = false
+        try checkOutbound([control], audio: fresh.audio, expected: 1)
+    }
+
+    func testExistingDraftAndPublishedOwnerOnlyRetireTheirMarkers() throws {
+        let draft = try marked(Origin.composer(.microphone, accountId: -1, owner: recovery().owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        var row = BearyRecordingRecovery.localDraft(draft.voice, id: UUID().uuidString,
+                                                     request: BearyDraftStore.newClientReq())
+        row.content = "existing"
+        row.deviceOnly = false
+        try write([row])
+        var entry = try localEntry()
+        let published = try marked(Origin(kind: .entry, documentId: entry.id, accountId: -1, deviceOnly: true))
+        entry.voiceKey = BearyCrypto.sha256Hex(try Data(contentsOf: published.audio))
+        var worker = recovery()
+        worker.readEntries = { [entry] _ in [entry] }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.map { $0.content }, ["existing"])
+        for media in [draft, published] {
+            XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+            XCTAssertTrue(fm.fileExists(atPath: media.audio.path))
+        }
+    }
+
+    func testCheckpointOwnerMismatchAndDeletedRecoveryStayPending() throws {
+        let entry = try localEntry()
+        let media = try marked(Origin(kind: .entry, documentId: entry.id, accountId: 10, deviceOnly: true))
+        let url = root.appendingPathComponent("beary_edit_checkpoint_-1_old.json")
+        let checkpoint = BearyDraftStore.BearyEditCheckpoint(entryId: "old", accountId: 11,
+            content: "other owner", title: nil, weather: nil, temperature: nil, locationName: nil,
+            locationDistrict: nil, locationLatitude: nil, locationLongitude: nil, images: [],
+            voice: media.voice, updatedAt: 7)
+        XCTAssertTrue(BearyDraftStore.writeEditCheckpoint(checkpoint, to: url))
+        var worker = recovery(userId: 10)
+        worker.readEntries = { _ in [entry] }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        XCTAssertEqual(read()?.count, 0)
+        let fresh = try marked(Origin.composer(.microphone, accountId: 10, owner: recovery(userId: 10).owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: true))
+        worker.readDrafts = {
+            guard let rows = self.read(), !rows.contains(where: { $0.voice?.voiceId == fresh.voice.voiceId })
+            else { return nil }
+            return rows
+        }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 1)
+        try write([])
+        recovery(userId: 10).recoverReferences(before: 10_000)
+        XCTAssertTrue(fm.fileExists(atPath: fresh.url.path))
+        XCTAssertTrue(fm.fileExists(atPath: fresh.audio.path))
+        XCTAssertEqual(read()?.count, 0)
+    }
+
+    func testMarkerFailureRetryReadbackAndClear() throws {
+        let media = try marked(Origin.composer(.microphone, accountId: -1, owner: recovery().owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: true))
+        let retired = BearyRecordingRecovery(tmp: tmp, directory: library, ticket: nil)
+        retired.recoverReferences(before: 10_000)
+        recovery().recoverReferences(before: 5_000)
+        var failed = recovery()
+        failed.draftDestination = { nil }
+        failed.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        var reads = 0
+        var uncertain = recovery()
+        uncertain.readDrafts = { reads += 1; return reads == 1 ? self.read() : nil }
+        uncertain.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        recovery().recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 1)
+        XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+        try fm.removeItem(at: library)
+        try write([])
+        recovery().recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertFalse(fm.fileExists(atPath: library.path))
+    }
+
+    func testResetAndFirstOpenUseEditorProofThroughCaptureFilesAndRestart() throws {
+        typealias Marker = BearyRecordingRecovery.Marker
+        for user in [Int(73), nil] {
+            let worker = recovery(userId: user)
+            let session = BearyBookmarkProjection.Owner(accountId: user ?? -1, sessionGeneration: 4, authEpoch: 7)
+            var identity = BearyDraftDocumentIdentity()
+            for reset in [false, true] {
+                if reset { identity.replace() }
+                let document = BearyRecordingRecovery.EditorDocument(identity, session: session,
+                    ticket: worker.ticket, fence: worker.fence)
+                for action in [Origin.Action.microphone, .imported] {
+                    let capture = try XCTUnwrap(document.capture(action, accountId: reset ? nil : session.accountId,
+                        fresh: reset ? session : nil, owner: worker.owner, entry: nil, draftId: nil,
+                        request: nil, deviceOnly: false))
+                    XCTAssertEqual(capture.origin.localOwner, session.accountId)
+                    XCTAssertTrue(capture.document.accepts(identity, current: session, ticket: worker.ticket, fence: worker.fence))
+                    let source = try recording()
+                    let id: String
+                    if action == .microphone {
+                        let reserved = BearyLocalClearDurableState.withLocalMutation(capture.document.ticket) {
+                            Marker.reserve(in: library, accountId: capture.origin.accountId, origin: capture.origin, ext: "m4a")
+                        }
+                        let file = try XCTUnwrap(reserved ?? nil)
+                        id = file.voiceId
+                        try fm.copyItem(at: source, to: file.url)
+                        Marker.bindUnpublishedAudio(file.url)
+                    } else {
+                        let file = try XCTUnwrap(Marker.importAudio(from: source, accountId: capture.origin.accountId,
+                            origin: capture.origin, clearTicket: capture.document.ticket) { self.library })
+                        id = file.voiceId
+                    }
+                    let marker = library.appendingPathComponent(id + BearyRecordingRecovery.suffix)
+                    let audio = library.appendingPathComponent(id + ".m4a")
+                    let initial = try Data(contentsOf: marker)
+                    let count = try XCTUnwrap(read()).count
+                    recovery(userId: 99).recoverReferences(before: Int.max)
+                    XCTAssertEqual(read()?.count, count)
+                    XCTAssertEqual(try Data(contentsOf: marker), initial)
+                    for _ in 0..<2 {
+                        recovery(userId: user).recoverReferences(before: Int.max)
+                        let rows = try XCTUnwrap(read())
+                        let row = try XCTUnwrap(rows.first { $0.voice?.voiceId == id })
+                        XCTAssertEqual(rows.count, count + 1)
+                        XCTAssertTrue(row.hasContent && row.deviceOnly)
+                        XCTAssertFalse(fm.fileExists(atPath: marker.path))
+                        XCTAssertEqual(try Data(contentsOf: audio), try Data(contentsOf: source))
+                        try checkOutbound(rows, audio: audio)
+                    }
+                }
+            }
+        }
+    }
+
+    func testEditorProofCannotBeReboundByPermissionOrPickerCallbacks() throws {
+        typealias Session = BearyBookmarkProjection.Owner
+        let account = Session(accountId: 73, sessionGeneration: 1, authEpoch: 4)
+        let other = Session(accountId: 99, sessionGeneration: 2, authEpoch: 5)
+        var identity = BearyDraftDocumentIdentity()
+        identity.replace()
+        let worker = recovery(userId: 73)
+        let document = BearyRecordingRecovery.EditorDocument(identity, session: account,
+            ticket: worker.ticket, fence: worker.fence)
+        for action in [Origin.Action.microphone, .imported] {
+            func start(_ id: Int?, fresh: Session?) -> BearyRecordingRecovery.Capture? {
+                document.capture(action, accountId: id, fresh: fresh, owner: worker.owner, entry: nil,
+                                 draftId: nil, request: nil, deviceOnly: false)
+            }
+            XCTAssertNil(start(nil, fresh: nil))
+            XCTAssertNil(start(-1, fresh: account))
+            XCTAssertNil(start(nil, fresh: other))
+            XCTAssertNil(start(99, fresh: nil))
+            let capture = try XCTUnwrap(start(nil, fresh: account))
+            for invalid in [other, Session(accountId: 73, sessionGeneration: 2, authEpoch: 4),
+                            Session(accountId: 73, sessionGeneration: 1, authEpoch: 6)] {
+                XCTAssertFalse(capture.document.accepts(identity, current: invalid, ticket: worker.ticket, fence: worker.fence))
+            }
+            XCTAssertFalse(capture.document.accepts(identity, current: account, ticket: nil, fence: worker.fence))
+            var next = identity
+            next.replace()
+            XCTAssertFalse(capture.document.accepts(next, current: account, ticket: worker.ticket, fence: worker.fence))
+        }
+        let draft = try XCTUnwrap(document.capture(.imported, accountId: 73, fresh: nil, owner: worker.owner,
+            entry: nil, draftId: "existing", request: "original", deviceOnly: true))
+        XCTAssertEqual(draft.origin.kind, .draft)
+        XCTAssertEqual(draft.origin.clientReq, "original")
+        let entry = try localEntry()
+        let edit = try XCTUnwrap(document.capture(.microphone, accountId: 73, fresh: nil, owner: worker.owner,
+            entry: entry, draftId: nil, request: nil, deviceOnly: false))
+        XCTAssertTrue(edit.origin.owns(entry))
+        worker.fence.retirePreparedRow(ownerChanged: true)
+        XCTAssertFalse(edit.document.accepts(identity, current: account, ticket: worker.ticket, fence: worker.fence))
+        XCTAssertFalse(draft.document.accepts(identity, current: account, ticket: worker.ticket, fence: worker.fence))
+        let source = try recording()
+        XCTAssertNil(BearyRecordingRecovery.Marker.importAudio(from: source, accountId: 73, origin: draft.origin,
+            clearTicket: nil) { self.library })
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: library.path).isEmpty)
+    }
+
+    func testNewComposerCaptureBeforeFirstSaveForSignedInAndNilGuest() throws {
+        for user in [Int(73), nil] {
+            let worker = recovery(userId: user)
+            let owner = try XCTUnwrap(worker.owner)
+            for action in [Origin.Action.microphone, .imported] {
+                let origin = Origin.composer(action, accountId: user, owner: owner, entry: nil,
+                                             draftId: nil, request: nil, deviceOnly: false)
+                let media = try marked(origin)
+                let bytes = try Data(contentsOf: media.audio)
+                let count = try XCTUnwrap(read()).count
+                recovery(userId: 99).recoverReferences(before: 10_000)
+                XCTAssertEqual(read()?.count, count)
+                XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+                for _ in 0..<2 {
+                    recovery(userId: user).recoverReferences(before: 10_000)
+                    let rows = try XCTUnwrap(read())
+                    XCTAssertEqual(rows.count, count + 1)
+                    let row = try XCTUnwrap(rows.first { $0.voice?.voiceId == media.voice.voiceId })
+                    XCTAssertTrue(row.deviceOnly && row.hasContent && row.committedReceipt == nil)
+                    XCTAssertEqual(try Data(contentsOf: media.audio), bytes)
+                    XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+                    try checkOutbound(rows, audio: media.audio)
+                }
+            }
+        }
+    }
+
+    func testDraftSourceRequestAndPrivateTextSurviveRecovery() throws {
+        for user in [Int(73), nil] {
+            let worker = recovery(userId: user)
+            let request = BearyDraftStore.newClientReq()
+            let session = BearyBookmarkProjection.Owner(accountId: user ?? -1, sessionGeneration: 1, authEpoch: 1)
+            let document = BearyRecordingRecovery.EditorDocument(BearyDraftDocumentIdentity(), session: session,
+                ticket: worker.ticket, fence: worker.fence)
+            let capture = try XCTUnwrap(document.capture(.imported, accountId: session.accountId, fresh: nil,
+                owner: worker.owner, entry: nil, draftId: "same", request: request, deviceOnly: true))
+            let media = try marked(capture.origin)
+            var source = BearyRecordingRecovery.localDraft(media.voice, id: "same", request: "other")
+            source.content = "synthetic private text"
+            source.updatedAt = 1
+            source.voice = nil
+            try write([source])
+            worker.recoverReferences(before: 10_000)
+            XCTAssertNil(read()?.first?.voice)
+            XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+            source.clientReq = request
+            try write([source])
+            for _ in 0..<2 {
+                recovery(userId: user).recoverReferences(before: 10_000)
+                let rows = try XCTUnwrap(read())
+                XCTAssertEqual(rows.count, 1)
+                XCTAssertEqual(rows.first?.content, source.content)
+                XCTAssertEqual(rows.first?.clientReq, request)
+                XCTAssertEqual(rows.first?.voice?.voiceId, media.voice.voiceId)
+                try checkOutbound(rows, audio: media.audio)
+            }
+        }
+    }
+
+    func testNoOwnerProofAndUncheckpointedEditRemainHeld() throws {
+        var worker = recovery(userId: 73)
+        var entry = try localEntry()
+        entry.authorId = 73
+        worker.readEntries = { [entry] _ in [entry] }
+        let unresolved = BearyRecordingRecovery.Owner(userId: nil, resolvedGuest: false, bucket: -1)
+        XCTAssertNil(unresolved)
+        let guest = try marked(Origin.composer(.microphone, accountId: nil, owner: unresolved,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        let edit = try marked(Origin.composer(.imported, accountId: 73, owner: worker.owner,
+            entry: entry, draftId: nil, request: nil, deviceOnly: true))
+        let old = try marked(Origin(kind: .newDraft, documentId: nil, accountId: nil, deviceOnly: false))
+        for _ in 0..<2 {
+            worker.recoverReferences(before: 10_000)
+            recovery().recoverReferences(before: 10_000)
+        }
+        for item in [guest, edit, old] {
+            XCTAssertTrue(fm.fileExists(atPath: item.url.path))
+            XCTAssertTrue(fm.fileExists(atPath: item.audio.path))
+        }
+        XCTAssertEqual(read()?.count, 0)
+        try checkOutbound(try XCTUnwrap(read()), audio: edit.audio)
+    }
+
+    func testChangedEntryOwnerDuringProbeOrBeforeRetirementCannotConsumeMarker() throws {
+        var worker = recovery(userId: 73)
+        var entry = try localEntry()
+        entry.authorId = 73
+        let media = try marked(Origin.composer(.imported, accountId: 73, owner: worker.owner,
+            entry: entry, draftId: nil, request: nil, deviceOnly: true))
+        entry.voiceKey = BearyCrypto.sha256Hex(try Data(contentsOf: media.audio))
+        var other = entry
+        other.authorId = 99
+        other.updatedAt = 6_000
+        var reads = 0
+        worker.readEntries = { _ in reads += 1; return reads == 1 ? [entry] : [other] }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertEqual(reads, 2)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        worker.readEntries = { _ in [other] }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        worker.readEntries = { _ in [entry] }
+        let fence = worker.fence
+        worker.beforeInstall = { _ in fence.begin(); fence.end() }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        worker.beforeInstall = nil
+        worker.recoverReferences(before: 10_000)
+        XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+        XCTAssertTrue(fm.fileExists(atPath: media.audio.path))
+        XCTAssertEqual(read()?.count, 0)
+    }
+
+    func testOwnerPublicationAndClearRetirementRejectStagedDraftAndAllowSafeRestart() throws {
+        let media = try marked(Origin.composer(.microphone, accountId: 73, owner: recovery(userId: 73).owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        let initial = try Data(contentsOf: media.url)
+        for scenario in 0..<3 {
+            var worker = recovery(userId: 73)
+            let fence = worker.fence
+            var attempted = false
+            worker.beforeInstall = { _ in
+                attempted = true
+                switch scenario {
+                case 0: fence.begin(); fence.end()
+                case 1: fence.retirePreparedRow(ownerChanged: true)
+                default: fence.retirePreparedRow() // same invalidation used by markUnresolved
+                }
+            }
+            worker.recoverReferences(before: 10_000)
+            XCTAssertTrue(attempted)
+            XCTAssertEqual(read()?.count, 0)
+            XCTAssertEqual(try Data(contentsOf: media.url), initial)
+        }
+        var worker = recovery(userId: 73)
+        let fence = worker.fence
+        worker.beforeInstall = { url in
+            if url == media.url { fence.retirePreparedRow(ownerChanged: true) }
+        }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        recovery(userId: 99).recoverReferences(before: 10_000)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        recovery(userId: 73).recoverReferences(before: 10_000)
+        XCTAssertFalse(fm.fileExists(atPath: media.url.path))
+        XCTAssertEqual(read()?.count, 1)
+        try checkOutbound(try XCTUnwrap(read()), audio: media.audio)
+    }
+
+    func testSyncableSourceNeverReceivesRecoveredMediaOrLosesText() throws {
+        let worker = recovery(userId: 73)
+        let request = BearyDraftStore.newClientReq()
+        let media = try marked(Origin.composer(.microphone, accountId: 73, owner: worker.owner,
+            entry: nil, draftId: "source", request: request, deviceOnly: false))
+        var source = BearyRecordingRecovery.localDraft(media.voice, id: "source", request: request)
+        source.voice = nil
+        source.content = "synthetic original"
+        source.updatedAt = 1
+        source.deviceOnly = false
+        try write([source])
+        worker.recoverReferences(before: 10_000)
+        let rows = try XCTUnwrap(read())
+        XCTAssertEqual(rows.count, 2)
+        let preserved = try XCTUnwrap(rows.first { $0.draftId == "source" })
+        XCTAssertNil(preserved.voice)
+        XCTAssertEqual(preserved.content, source.content)
+        XCTAssertFalse(preserved.deviceOnly)
+        let restored = try XCTUnwrap(rows.first { $0.voice?.voiceId == media.voice.voiceId })
+        XCTAssertTrue(restored.deviceOnly && restored.hasContent)
+        try checkOutbound([restored], audio: media.audio)
+    }
+
+    private typealias DraftFiles = BearyDraftStore.CommitFiles
+    private typealias ProofMarker = BearyRecordingRecovery.Marker
+
+    private func temporaryDraftFiles() -> DraftFiles {
+        var version: UInt64 = 0
+        return DraftFiles(destination: { self.store }, voiceDirectory: library, load: {
+            if !self.fm.fileExists(atPath: self.store.path) { return [] }
+            return self.read()
+        }, version: { version }, committed: { version += 1 }, localSave: { _ in })
+    }
+
+    private func syncableRecording(_ id: String, request: String = BearyDraftStore.newClientReq()) throws
+        -> (draft: BearyDraft, marker: ProofMarker, audio: URL, url: URL) {
+        let media = try marked(Origin.composer(.microphone, accountId: 73, owner: recovery(userId: 73).owner,
+            entry: nil, draftId: nil, request: request, deviceOnly: false))
+        var draft = BearyRecordingRecovery.localDraft(media.voice, id: id, request: request)
+        draft.deviceOnly = false
+        draft.content = "local text"
+        let marker = try JSONDecoder().decode(ProofMarker.self, from: Data(contentsOf: media.url))
+        XCTAssertTrue(marker.isUnpublished(media.audio))
+        return (draft, marker, media.audio, media.url)
+    }
+
+    private func applyRemote(_ draft: BearyDraft, deleted: Bool, files: DraftFiles) throws -> Bool {
+        let snapshot = try XCTUnwrap(files.load())
+        let record = BearyDraftSyncRecord(draftId: draft.draftId, title: draft.title, content: draft.content,
+            payload: try XCTUnwrap(BearyDraftSync.payloadJSON(for: draft)),
+            updatedAt: BearyDraftSync.updatedAtMs(of: draft) + 1000, deleted: deleted ? 1 : 0)
+        let outcome = BearyDraftSync.merge(records: [record], localDrafts: snapshot)
+        if deleted { XCTAssertEqual(outcome.deletedIds, [draft.draftId]) }
+        else { XCTAssertEqual(outcome.upserts.first?.voice?.voiceId, draft.voice?.voiceId) }
+        return BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: outcome.deletedIds,
+            files: files, expectedVersion: files.version())
+    }
+
+    func testSaveWithFailedProofUnlinkThenRemoteDeleteAndRestart() throws {
+        let source = try syncableRecording("first")
+        let bytes = try Data(contentsOf: source.audio)
+        var files = temporaryDraftFiles()
+        var attempts = 0
+        files.unlinkProof = { url in
+            attempts += 1
+            XCTAssertTrue(self.fm.fileExists(atPath: url.path))
+            XCTAssertEqual(self.read()?.count, attempts == 1 ? 0 : 1)
+            return false
+        }
+        XCTAssertTrue(BearyDraftStore.save(source.draft, files: files))
+        XCTAssertEqual(read()?.first?.deviceOnly, false)
+        XCTAssertFalse(source.marker.isUnpublished(source.audio))
+        XCTAssertTrue(try applyRemote(source.draft, deleted: true, files: files))
+        XCTAssertEqual(attempts, 2)
+        let capture = try XCTUnwrap(source.marker.captureId)
+        let receipt = root.appendingPathComponent("voice.retired-" + capture.uuidString)
+        XCTAssertEqual(try Data(contentsOf: receipt), Data(capture.uuidString.utf8))
+        XCTAssertEqual(files.version(), 2)
+        XCTAssertFalse(fm.fileExists(atPath: store.path))
+        // A missing last-row store is an empty store, not a failed read.
+        let reopened = temporaryDraftFiles()
+        for account in [73, 99, 73] {
+            var worker = recovery(userId: account)
+            worker.readDrafts = reopened.load
+            worker.recoverReferences(before: 10_000)
+            XCTAssertFalse(self.fm.fileExists(atPath: store.path))
+        }
+        XCTAssertEqual(try Data(contentsOf: source.audio), bytes)
+        XCTAssertTrue(fm.fileExists(atPath: source.url.path))
+        try checkOutbound(try XCTUnwrap(reopened.load()), audio: source.audio)
+    }
+
+    func testRemoteReplacementAndDeletionFenceBothOwnersButNotIndependentCapture() throws {
+        let old = try syncableRecording("same")
+        let newer = try syncableRecording("same", request: old.draft.clientReq)
+        let separate = try syncableRecording("other")
+        let files = temporaryDraftFiles()
+        try write([old.draft]) // previous release left a live proof on disk
+        XCTAssertFalse(BearyDraftStore.applySyncedDrafts(upserts: [], deletedIds: ["same"],
+            files: files, expectedVersion: 1))
+        XCTAssertTrue(old.marker.isUnpublished(old.audio))
+        XCTAssertTrue(try applyRemote(newer.draft, deleted: false, files: files))
+        XCTAssertEqual(read()?.first?.voice?.voiceId, newer.marker.voiceId)
+        XCTAssertFalse(old.marker.isUnpublished(old.audio))
+        XCTAssertFalse(newer.marker.isUnpublished(newer.audio))
+        XCTAssertTrue(try applyRemote(newer.draft, deleted: true, files: files))
+        XCTAssertTrue(separate.marker.isUnpublished(separate.audio))
+        for account in [99, 73, 73] {
+            var worker = recovery(userId: account)
+            worker.readDrafts = files.load
+            worker.recoverReferences(before: 10_000)
+            let rows = try XCTUnwrap(files.load())
+            XCTAssertEqual(rows.compactMap { $0.voice?.voiceId }, account == 99 ? [] : [separate.marker.voiceId])
+            XCTAssertTrue(rows.allSatisfy { $0.deviceOnly })
+            try checkOutbound(rows, audio: separate.audio)
+        }
+        for source in [old, newer, separate] { XCTAssertTrue(fm.fileExists(atPath: source.audio.path)) }
+    }
+
+    func testFailedStagingAndBlockedRetirementPreserveOldRowAndNewAudio() throws {
+        let old = try syncableRecording("edit")
+        let edited = try syncableRecording("edit", request: old.draft.clientReq)
+        try write([old.draft])
+        var files = temporaryDraftFiles()
+        let bytes = try Data(contentsOf: edited.audio)
+        let staged = store.appendingPathExtension("tmp")
+        try fm.createDirectory(at: staged, withIntermediateDirectories: false)
+        XCTAssertFalse(BearyDraftStore.save(edited.draft, files: files))
+        XCTAssertTrue(edited.marker.isUnpublished(edited.audio))
+        XCTAssertTrue(old.marker.isUnpublished(old.audio))
+        let capture = try XCTUnwrap(old.marker.captureId)
+        let blocked = root.appendingPathComponent("voice.retired-" + capture.uuidString)
+        try fm.createDirectory(at: blocked, withIntermediateDirectories: false)
+        files.unlinkProof = { _ in false }
+        XCTAssertFalse(try applyRemote(old.draft, deleted: true, files: files))
+        XCTAssertEqual(files.version(), 0)
+        XCTAssertEqual(read()?.first?.voice?.voiceId, old.marker.voiceId)
+        XCTAssertEqual(read()?.first?.content, "local text")
+        XCTAssertEqual(try Data(contentsOf: edited.audio), bytes)
+        XCTAssertTrue(fm.fileExists(atPath: edited.url.path))
+        XCTAssertFalse(old.marker.isUnpublished(old.audio))
+        try fm.removeItem(at: blocked)
+        XCTAssertTrue(BearyDraftStore.save(edited.draft, files: files))
+        XCTAssertEqual(read()?.first?.voice?.voiceId, edited.marker.voiceId)
+        XCTAssertFalse(old.marker.isUnpublished(old.audio))
+        XCTAssertFalse(edited.marker.isUnpublished(edited.audio))
+    }
+
+    func testMissingStagedFileAfterWithdrawalLeavesSourceIntactForExplicitRetry() throws {
+        let source = try syncableRecording("retry")
+        let bytes = try Data(contentsOf: source.audio)
+        var files = temporaryDraftFiles()
+        files.unlinkProof = { proof in
+            let tmp = self.store.appendingPathExtension("tmp")
+            XCTAssertTrue(self.fm.fileExists(atPath: tmp.path))
+            try? self.fm.removeItem(at: tmp)
+            return ProofMarker.unlinkProof(proof)
+        }
+        XCTAssertFalse(BearyDraftStore.save(source.draft, files: files))
+        XCTAssertEqual(files.version(), 0)
+        XCTAssertEqual(try Data(contentsOf: source.audio), bytes)
+        XCTAssertTrue(fm.fileExists(atPath: source.url.path))
+        XCTAssertFalse(source.marker.isUnpublished(source.audio))
+        files.unlinkProof = ProofMarker.unlinkProof
+        XCTAssertTrue(BearyDraftStore.save(source.draft, files: files))
+        XCTAssertEqual(read()?.first?.voice?.voiceId, source.marker.voiceId)
+    }
+
+    func testBulkRestoreReplacementAndOlderRemoteTombstoneLeaveNoAutoClaim() throws {
+        let source = try syncableRecording("restore")
+        let replacement = try syncableRecording("restore")
+        let files = temporaryDraftFiles()
+        let corrupt = Data("[".utf8)
+        try corrupt.writeAtomically(to: store)
+        XCTAssertFalse(BearyDraftStore.saveAll([replacement.draft], files: files))
+        XCTAssertEqual(try Data(contentsOf: store), corrupt)
+        XCTAssertTrue(replacement.marker.isUnpublished(replacement.audio))
+        try write([source.draft])
+        XCTAssertTrue(BearyDraftStore.saveAll([replacement.draft], files: files))
+        XCTAssertFalse(source.marker.isUnpublished(source.audio))
+        XCTAssertFalse(replacement.marker.isUnpublished(replacement.audio))
+        let stale = try syncableRecording("stale")
+        try write([replacement.draft, stale.draft])
+        XCTAssertTrue(try applyRemote(stale.draft, deleted: true, files: files))
+        XCTAssertFalse(stale.marker.isUnpublished(stale.audio))
+        XCTAssertTrue(BearyDraftStore.saveAll([], files: files))
+        for _ in 0..<2 { recovery(userId: 73).recoverReferences(before: 10_000) }
+        XCTAssertEqual(read()?.count, 0)
+        for item in [source, replacement, stale] {
+            XCTAssertTrue(fm.fileExists(atPath: item.audio.path))
+        }
+    }
+
+    func testPublicationIntentAndAdoptionSurviveSkippedCleanupTrashAndPurge() throws {
+        typealias Marker = BearyRecordingRecovery.Marker
+        let request = BearyDraftStore.newClientReq()
+        let media = try marked(Origin.composer(.microphone, accountId: 73, owner: recovery(userId: 73).owner,
+            entry: nil, draftId: nil, request: request, deviceOnly: true))
+        let source = try Data(contentsOf: media.audio)
+        let markerData = try Data(contentsOf: media.url)
+        let marker = try JSONDecoder().decode(Marker.self, from: markerData)
+        XCTAssertTrue(marker.isUnpublished(media.audio))
+        let draft = BearyRecordingRecovery.localDraft(media.voice, id: "source", request: request)
+        try write([draft])
+        var entry = try localEntry()
+        entry.id = request
+        entry.authorId = 73
+        entry.voiceKey = BearyCrypto.sha256Hex(source)
+        entry.voiceFileExtension = "m4a"
+        let receipt = BearyPublishReceipt(entryId: request, clientReq: request, accountId: 73,
+            draftFingerprint: draft.publicationFingerprint, expectedEntry: entry)
+        XCTAssertTrue(receipt.permitsInitialLocalWrite(accountId: 73, clientReq: request,
+            draftFingerprint: draft.publicationFingerprint, entry: entry, existingRemainderIsClear: true))
+        XCTAssertFalse(Marker.claimPublication(draft, receipt: receipt, accountId: 99, in: library))
+        XCTAssertTrue(marker.isUnpublished(media.audio))
+        let primary = root.appendingPathComponent("entry.json")
+        XCTAssertTrue(BearyDraftStore.commitLocalPublicationIntent(draftId: draft.draftId, receipt: receipt,
+            forAccount: 73, directory: library, load: read, save: { rows in
+                XCTAssertFalse(marker.isUnpublished(media.audio))
+                return (try? self.write(rows)) != nil
+            }, writePrimary: {
+                XCTAssertEqual(self.read()?.first?.committedReceipt, receipt)
+                return (try? JSONEncoder().encode(entry).writeAtomically(to: primary)) != nil
+            }))
+        let target = library.appendingPathComponent(BearyVoiceFileNaming.sanitizedId(request) + ".m4a")
+        XCTAssertTrue(Marker.copyForCommit(source: media.audio, target: target) {
+            BearyVoiceWaveform.hashFile($0, isCurrent: { true })
+        })
+        XCTAssertEqual(try Data(contentsOf: target), source)
+        try write([]) // publish deleted the draft but its asynchronous cleanup never ran
+        let stored = try JSONDecoder().decode(Entry.self, from: Data(contentsOf: primary))
+        let item = TrashItem(id: request, content: stored.content, createdAt: stored.createdAt, publishAt: nil,
+            deletedAt: 9_000, daysLeft: 30, isDeviceOnly: true, entrySnapshot: stored)
+        let trash = root.appendingPathComponent("trash.json")
+        try JSONEncoder().encode([item]).writeAtomically(to: trash)
+        try fm.removeItem(at: primary)
+        for purged in [false, true] {
+            if purged {
+                try fm.removeItem(at: target)
+                try JSONEncoder().encode([TrashItem]()).writeAtomically(to: trash)
+            }
+            for _ in 0..<2 {
+                var worker = recovery(userId: 73)
+                worker.readTrash = { try? JSONDecoder().decode([TrashItem].self, from: Data(contentsOf: trash)) }
+                worker.recoverReferences(before: 10_000)
+                XCTAssertEqual(read()?.count, 0)
+                XCTAssertEqual(try Data(contentsOf: media.url), markerData)
+                XCTAssertEqual(try Data(contentsOf: media.audio), source)
+                try checkOutbound(try XCTUnwrap(read()), audio: media.audio)
+            }
+        }
+    }
+
+    func testTrashVoicePhysicalAdoptionAndUncertainSnapshotsCannotCreateDraft() throws {
+        var worker = recovery(userId: 73)
+        let media = try marked(Origin.composer(.imported, accountId: 73, owner: worker.owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        var entry = try localEntry()
+        let bytes = try Data(contentsOf: media.audio)
+        let target = library.appendingPathComponent("old.m4a")
+        var item = TrashItem(id: "old", content: nil, createdAt: 1000, publishAt: nil, deletedAt: 7_000, daysLeft: nil)
+        worker.readTrash = { nil }
+        worker.recoverReferences(before: 10_000)
+        worker.readTrash = { [item] in [item] }
+        worker.recoverReferences(before: 10_000)
+        entry.voiceKey = BearyCrypto.sha256Hex(bytes)
+        item.entrySnapshot = entry
+        worker.readTrash = { [item] in [item] }
+        worker.recoverReferences(before: 10_000)
+        entry.voiceKey = nil
+        item.entrySnapshot = entry
+        try fm.copyItem(at: media.audio, to: target)
+        worker.readTrash = { [item] in [item] }
+        worker.recoverReferences(before: 10_000)
+        try fm.removeItem(at: target)
+        var reads = 0
+        worker.readTrash = { [item] in reads += 1; return reads == 1 ? [] : [item] }
+        worker.recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertEqual(try Data(contentsOf: media.audio), bytes)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        worker.readTrash = { [] }
+        worker.beforeInstall = { _ in
+            XCTAssertTrue(BearyRecordingRecovery.Marker.withdraw(media.voice.voiceId, in: self.library))
+        }
+        worker.recoverReferences(before: 10_000)
+        recovery(userId: 73).recoverReferences(before: 10_000)
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+    }
+
+    func testReplacedSourceAndPreProofMarkerDoNotAuthorizeRecovery() throws {
+        let owner = recovery(userId: 73).owner
+        let origin = Origin.composer(.microphone, accountId: 73, owner: owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: true)
+        let stale = try marked(origin)
+        let replaced = try marked(origin)
+        try BearyRecordingRecovery.Marker(voiceId: stale.voice.voiceId, createdAtMs: 5_000,
+            version: 3, origin: origin).write(to: stale.url)
+        try fm.moveItem(at: replaced.audio, to: tmp.appendingPathComponent("moved.m4a"))
+        try fm.copyItem(at: stale.audio, to: replaced.audio)
+        let first = try marked(origin)
+        let second = try XCTUnwrap(BearyRecordingRecovery.Marker.reserve(in: library,
+            accountId: 73, origin: origin, ext: "m4a"))
+        try fm.copyItem(at: first.audio, to: second.url)
+        BearyRecordingRecovery.Marker.bindUnpublishedAudio(second.url)
+        for _ in 0..<2 {
+            recovery(userId: 73).recoverReferences(before: Int.max)
+            let rows = try XCTUnwrap(read())
+            XCTAssertEqual(rows.count, 2)
+            XCTAssertEqual(Set(rows.compactMap { $0.voice?.voiceId }), Set([first.voice.voiceId, second.voiceId]))
+            for held in [stale, replaced] {
+                XCTAssertTrue(fm.fileExists(atPath: held.url.path))
+                XCTAssertTrue(fm.fileExists(atPath: held.audio.path))
+            }
+            try checkOutbound(rows, audio: first.audio)
+        }
+    }
+
+    func testOfflineCaptureStaysWithItsDocumentAndNeverAcquiresLaterOwner() throws {
+        typealias Marker = BearyRecordingRecovery.Marker
+        typealias Session = BearyBookmarkProjection.Owner
+        for (id, resolved, unknown, expired) in [(Int?.none, false, true, false), (73, true, true, false),
+                                                (73, true, false, true), (nil, false, false, false)] {
+            let worker = recovery(userId: id)
+            let owner = BearyRecordingRecovery.Owner.resolved(userId: id, identityResolved: resolved,
+                authUnknown: unknown, expired: expired, bucket: -1)
+            XCTAssertNil(owner)
+            let session = Session(accountId: id ?? -1, sessionGeneration: 1, authEpoch: 1)
+            var identity = BearyDraftDocumentIdentity()
+            for action in [Origin.Action.microphone, .imported] {
+                identity.replace()
+                let document = BearyRecordingRecovery.EditorDocument(identity, session: session,
+                    ticket: worker.ticket, fence: worker.fence)
+                let capture = try XCTUnwrap(document.capture(action, accountId: action == .imported ? nil : session.accountId,
+                    fresh: session, owner: owner, entry: nil, draftId: nil, request: nil, deviceOnly: true))
+                XCTAssertTrue(document.accepts(identity, current: session, ticket: worker.ticket, fence: worker.fence))
+                XCTAssertFalse(document.accepts(identity, current: Session(accountId: 99, sessionGeneration: 2, authEpoch: 2),
+                    ticket: worker.ticket, fence: worker.fence))
+                XCTAssertFalse(document.accepts(identity, current: session, ticket: nil, fence: worker.fence))
+                let source = try recording()
+                let voiceId: String
+                if action == .microphone {
+                    let file = try XCTUnwrap(Marker.reserve(in: library, accountId: capture.origin.accountId,
+                        origin: capture.origin, ext: "m4a"))
+                    try fm.copyItem(at: source, to: file.url)
+                    Marker.bindUnpublishedAudio(file.url)
+                    voiceId = file.voiceId
+                } else {
+                    voiceId = try XCTUnwrap(Marker.importAudio(from: source, accountId: capture.origin.accountId,
+                        origin: capture.origin, clearTicket: worker.ticket) { self.library }).voiceId
+                }
+                let audio = library.appendingPathComponent(voiceId + ".m4a")
+                let markerURL = library.appendingPathComponent(voiceId + BearyRecordingRecovery.suffix)
+                let marker = try JSONDecoder().decode(Marker.self, from: Data(contentsOf: markerURL))
+                XCTAssertEqual(marker.origin?.unresolved, true)
+                XCTAssertNil(marker.origin?.localOwner)
+                XCTAssertFalse(marker.isUnpublished(audio))
+                let voice = BearyDraftVoiceItem(voiceId: voiceId, duration: 3)
+                try write([BearyRecordingRecovery.localDraft(voice, id: "local", request: "offline")])
+                XCTAssertEqual(read()?.first?.voice?.voiceId, voiceId)
+                try checkOutbound(try XCTUnwrap(read()), audio: audio)
+                try write([])
+                for user in [id, 99, nil] { recovery(userId: user).recoverReferences(before: Int.max) }
+                XCTAssertEqual(read()?.count, 0)
+                XCTAssertEqual(try Data(contentsOf: audio), try Data(contentsOf: source))
+                XCTAssertTrue(fm.fileExists(atPath: markerURL.path))
+            }
+        }
+    }
+
+    func testNewPublishedOwnerDuringProbeDoesNotCreateSecondDraft() throws {
+        var worker = recovery(userId: 73)
+        let media = try marked(Origin.composer(.imported, accountId: 73, owner: worker.owner,
+            entry: nil, draftId: nil, request: nil, deviceOnly: false))
+        var entry = try localEntry()
+        entry.voiceKey = BearyCrypto.sha256Hex(try Data(contentsOf: media.audio))
+        var probes = 0
+        worker.readEntries = { _ in probes += 1; return probes == 1 ? [] : [entry] }
+        for _ in 0..<2 { worker.recoverReferences(before: 10_000) }
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertTrue(fm.fileExists(atPath: media.url.path))
+        XCTAssertTrue(fm.fileExists(atPath: media.audio.path))
+        try checkOutbound(try XCTUnwrap(read()), audio: media.audio)
     }
 }

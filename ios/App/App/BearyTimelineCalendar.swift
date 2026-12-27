@@ -277,8 +277,8 @@ enum BearyCalendarFestivalBadge {
     }
 
     /// 同日多节日优先级显式定表：农历强节日（春节／元宵／七夕／中秋）＞
-    /// 公历固定强节日 ＞ 复活节／指定星期节日 ＞ 弱项三节（无视觉标记，
-    /// 永不压制有标记的节日，如 2010-02-14 情人节撞春节、2020-10-01
+    /// 公历固定强节日 ＞ 复活节／指定星期节日 ＞ 新增节日代表图（不压制
+    /// 原有强标记，如 2010-02-14 情人节撞春节、2020-10-01
     /// 国庆撞中秋）；读屏报全同日节日名，视觉贴最优先一款。
     private static func computeBadge(year: Int, month: Int, day: Int) -> Badge? {
         var candidates: [Candidate] = []
@@ -286,8 +286,6 @@ enum BearyCalendarFestivalBadge {
         switch (month, day) {
         case (1, 1):
             candidates.append(Candidate(priority: 1, nameKey: "emote_picker.festival.newyear", emoteKey: "clockstrikesmidnight"))
-        case (2, 14):
-            candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.valentine", emoteKey: nil))
         case (4, 1):
             candidates.append(Candidate(priority: 1, nameKey: "annual_report.festival.aprilfools", emoteKey: "bearjackinbox"))
         case (10, 1):
@@ -335,30 +333,43 @@ enum BearyCalendarFestivalBadge {
         }
         // 农历正日：目标公历日按北京时间换农历月日（闰月不算，与年报同口径）；
         // 4 月与 12 月不可能落农历节日正日，跳过换算。
-        if month != 4, month != 12,
-           let date = beijingCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
-            let comps = chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: date)
-            switch BearyBeijingDay.lunarNewYearHoliday(on: date, timeZone: beijingCalendar.timeZone, lunarComponents: comps) {
-            case .eve:
-                candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.eve", emoteKey: "evecouplet"))
-            case .firstDay:
-                candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.spring", emoteKey: "lantern"))
-            case nil: break
+        if let date = beijingCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
+            let lunar = month != 4 && month != 12
+                ? chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: date) : nil
+            if let comps = lunar {
+                switch BearyBeijingDay.lunarNewYearHoliday(on: date, timeZone: beijingCalendar.timeZone, lunarComponents: comps) {
+                case .eve:
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.eve", emoteKey: "evecouplet"))
+                case .firstDay:
+                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.spring", emoteKey: "lantern"))
+                case nil: break
+                }
+                if comps.isLeapMonth != true, let lunarMonth = comps.month, let lunarDay = comps.day {
+                    switch (lunarMonth, lunarDay) {
+                    case (1, 15):
+                        candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.lantern", emoteKey: "rabbitpaperlantern"))
+                    case (7, 7):
+                        candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.qixi", emoteKey: "milkywaytwoshores"))
+                    case (8, 15):
+                        candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.midautumn", emoteKey: "splitmooncake"))
+                    default:
+                        break
+                    }
+                }
             }
-            if comps.isLeapMonth != true, let lunarMonth = comps.month, let lunarDay = comps.day {
-                switch (lunarMonth, lunarDay) {
-                case (1, 15):
-                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.lantern", emoteKey: "rabbitpaperlantern"))
-                case (5, 5):
-                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.duanwu", emoteKey: nil))
-                case (7, 7):
-                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.qixi", emoteKey: "milkywaytwoshores"))
-                case (8, 15):
-                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.midautumn", emoteKey: "splitmooncake"))
-                case (9, 9):
-                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.chongyang", emoteKey: nil))
-                default:
-                    break
+            for festival in BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: beijingCalendar.timeZone,
+                                                                       lunarComponents: lunar) {
+                switch festival {
+                case .valentine:
+                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.valentine", emoteKey: "valentineheartarrow"))
+                case .duanwu:
+                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.duanwu", emoteKey: "duanwudragonboat"))
+                case .chongyang:
+                    candidates.append(Candidate(priority: 3, nameKey: "annual_report.festival.chongyang", emoteKey: "chongyangmountainview"))
+                case .qingming:
+                    candidates.append(Candidate(priority: 3, nameKey: "emote_picker.festival.qingming", emoteKey: "qingmingrainumbrella"))
+                case .dongzhi:
+                    candidates.append(Candidate(priority: 3, nameKey: "emote_picker.festival.dongzhi", emoteKey: "dongzhidumplingsvinegar"))
                 }
             }
         }

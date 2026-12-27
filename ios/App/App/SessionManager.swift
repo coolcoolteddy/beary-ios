@@ -41,6 +41,10 @@ final class SessionManager {
     /// 读写同锁、每次访问各自加锁解锁；API 形状不变（仍 private(set)），
     /// 调用方一字不动。写法同 BearyImageLoader.currentAccountId（第七轮 #6）。
     private let currentUserLock = NSLock()
+    // Cancellation only. It never grants Plus. Background MCP readers must
+    // see a denial even if /me has already recovered in the same login.
+    private var mcpRevision = UUID()
+    var mcpSessionRevision: UUID { currentUserLock.withLock { mcpRevision } }
     private var _currentUser: MeUser?
     private(set) var currentUser: MeUser? {
         get {
@@ -53,6 +57,10 @@ final class SessionManager {
             defer { currentUserLock.unlock() }
             if _currentUser?.id != newValue?.id {
                 BearyPeoplePublicationFence.shared.retirePreparedRow(ownerChanged: true)
+            }
+            if _currentUser?.id != newValue?.id || _currentUser?.plus != newValue?.plus
+                || _currentUser?.plusFree != newValue?.plusFree || _currentUser?.plusUntil != newValue?.plusUntil {
+                mcpRevision = UUID()
             }
             _currentUser = newValue
         }
@@ -99,17 +107,44 @@ final class SessionManager {
     /// 失败时 currentUser 保持旧值不动，同样不得按游客渲染）。
     /// 5-29：5xx 与解析失败与网络失败同口径（同置未知、同调
     /// onNetworkUnstable），仍不按游客处理、不弹登录页。
-    private(set) var authUnknown: Bool = false
+    private var _authUnknown = false
+    private(set) var authUnknown: Bool {
+        get { currentUserLock.withLock { _authUnknown } }
+        set {
+            currentUserLock.withLock {
+                _authUnknown = newValue
+                if newValue { mcpRevision = UUID() }
+            }
+        }
+    }
     /// 云端会话已过期（401/封禁）：只标云端失效待重登，本地用户态
     /// 与本地数据保留，不切游客桶、不自动弹登录（纯本地定版）。
     /// refreshMe 成功确认用户或显式退出时清零。
-    private(set) var cloudSessionExpired: Bool = false
+    private var _cloudSessionExpired = false
+    private(set) var cloudSessionExpired: Bool {
+        get { currentUserLock.withLock { _cloudSessionExpired } }
+        set {
+            currentUserLock.withLock {
+                _cloudSessionExpired = newValue
+                if newValue { mcpRevision = UUID() }
+            }
+        }
+    }
     /// 账号隔离：最近一次 /me 是否已回包确认过身份。成功（含 success(nil)
     /// 的游客确认）与 authFailure（封禁/踢下线/过期，清态即确认未登录）
     /// 均算确认；网络/5xx/解析失败/业务码/取消不算，身份仍未知。
     /// 时间线/广场首帧凭它区分“已确认游客”与“身份未知”——后者绝不
     /// 渲染 lastKnownUserId 桶（冷启动登 demo 号却看到自己号数据的根因）。
-    private(set) var identityResolved: Bool = false
+    private var _identityResolved = false
+    private(set) var identityResolved: Bool {
+        get { currentUserLock.withLock { _identityResolved } }
+        set {
+            currentUserLock.withLock {
+                _identityResolved = newValue
+                if !newValue { mcpRevision = UUID() }
+            }
+        }
+    }
     /// G26：网络失败时的回调（容器可接 toast；默认不弹登录页）。
     var onNetworkUnstable: (() -> Void)?
 
@@ -142,6 +177,9 @@ final class SessionManager {
             defer { sessionGenerationLock.unlock() }
             BearyPeoplePublicationFence.shared.retirePreparedRow()
             _sessionGeneration = newValue
+            // Recheck the live attempt on main after the mutation. A delayed
+            // notification must never cancel a newer owner's device prompt.
+            DispatchQueue.main.async { BearyAppLockManager.shared.retireStaleAuthentication() }
         }
     }
     /// 会话代次只读口径：磁盘快照读取时校验——与账号 id 一起构成账号+会话
@@ -160,7 +198,15 @@ final class SessionManager {
     private typealias MeWaiter = (Result<MeUser?, APIError>) -> Void
     private var meFlights = BearyMeFlightRegistry<MeWaiter>()
     private var meCredentialObservation = BearyMeCredentialObservation(token: nil)
-    private var confirmedMeCredential: BearyMeConfirmedCredential?
+    private var confirmedMeCredential: BearyMeConfirmedCredential? {
+        didSet {
+            // Retire queued MCP work if the original /me proof itself is
+            // withdrawn, even when the visible profile has not changed.
+            if oldValue != confirmedMeCredential {
+                currentUserLock.withLock { mcpRevision = UUID() }
+            }
+        }
+    }
     // Historical vault data may restore a local profile but is not a
     // current-process cloud credential proof.
     private var restoredLocalProfileBinding: (accountId: Int, token: String)?
@@ -268,6 +314,12 @@ final class SessionManager {
               currentUser?.id == accountId, api.authAccountId == accountId,
               api.authEpoch == epoch, let credential = confirmedMeCredential else { return false }
         return credential.matches(accountId: accountId, token: currentSessionToken())
+    }
+
+    /// Also bind the exact cookie observed by MCP, not a second jar read.
+    func confirmsMCPCredential(_ token: String, accountId: Int, epoch: Int) -> Bool {
+        hasCurrentConfirmedMeCredential(accountId: accountId, epoch: epoch)
+            && confirmedMeCredential?.matches(accountId: accountId, token: token) == true
     }
 
     /// Handoff may use a locally restored profile only when the installed
@@ -707,7 +759,7 @@ final class SessionManager {
         // （含用户起的 key 名）失效删除、去重记录整键删除；旧按
         // 账号分桶的最近搜索键精确删除（防 id 前缀误伤）。
         BearyMCPKeyMetadataCache.invalidate(accountId: accountId)
-        UserDefaults.standard.removeObject(forKey: "beary.mcp.executed.\(accountId)")
+        BearyMCPCommandSync.clearExecutedForDeletedAccount(accountId: accountId)
         UserDefaults.standard.removeObject(forKey: "bearyRecentSearches_\(accountId)")
     }
 

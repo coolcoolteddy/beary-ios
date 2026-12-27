@@ -110,6 +110,19 @@ enum BearySyncRouter {
         epochLock.unlock()
     }
 
+    static func matchesRefetchOwner(accountId: Int, epoch: Int) -> Bool {
+        SessionManager.shared.currentUser?.id == accountId && BearyAPI.shared.authAccountId == accountId
+            && SessionManager.shared.currentAuthEpoch == epoch
+    }
+
+    // Final refetch rename only. Never resolve a transport or read an epoch under this lock.
+    static func withRefetchEpochs(lan: Int, cloud: Int, commit: () -> Bool) -> Bool {
+        guard epochLock.try() else { return false }
+        defer { epochLock.unlock() }
+        guard _lanEpoch == lan, _iCloudEpoch == cloud else { return false }
+        return commit()
+    }
+
     // MARK: - iCloud run identity
 
     private static var _iCloudEpoch = 0
@@ -638,19 +651,28 @@ enum BearyDeviceOnlyRemotePurge {
     /// 已生效（可能留有副本）的路：iCloud 看账号 token（开关关了也
     /// 删——副本可能在关开关前同步上去的）；WebDAV 看是否配过；
     /// 局域网看是否有配对对端；服务端由调用方按登录态决定。
-    private static func applicableRoads(accountId: Int, includeServer: Bool) -> [Road] {
+    private static func applicableRoads(accountId: Int, includeServer: Bool, discoverPeers: Bool) -> [Road] {
         var roads: [Road] = []
-        if FileManager.default.ubiquityIdentityToken != nil { roads.append(.iCloud) }
-        if !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty { roads.append(.lan) }
+        if discoverPeers, FileManager.default.ubiquityIdentityToken != nil { roads.append(.iCloud) }
+        if discoverPeers, !BearyLANPairingManager.shared.pairedDevices(accountId: accountId).isEmpty { roads.append(.lan) }
         if includeServer { roads.append(.server) }
         return roads
+    }
+
+    // Per-request test probe. It can hold the real verification job and observe
+    // its result, but cannot supply proof, send a request or acknowledge deletion.
+    struct VerificationProbe {
+        let capture: ((@escaping () -> Void) -> Void)?
+        let didVerify: (BearyPrivateReplicaSafety.Status) -> Void
+        let wouldSend: (Road) -> Void
     }
 
     /// 打开只留本机时调用：对每条已生效的路发删除，删不掉的记
     /// pending 并经 completion 回报剩余的路。
     static func purge(entryId: String, accountId: Int, includeServer: Bool,
-                      completion: (([Road]) -> Void)? = nil) {
-        let roads = applicableRoads(accountId: accountId, includeServer: includeServer)
+                      probe: VerificationProbe? = nil, completion: (([Road]) -> Void)? = nil) {
+        let roads = applicableRoads(accountId: accountId, includeServer: includeServer,
+                                    discoverPeers: probe == nil)
         lock.lock()
         var pending = loadPending(accountId: accountId)
         let merged = Array(Set((pending[entryId] ?? []) + roads.map { $0.rawValue }))
@@ -659,7 +681,7 @@ enum BearyDeviceOnlyRemotePurge {
         lock.unlock()
         attempt(entryId: entryId, accountId: accountId,
                 roads: merged.compactMap { Road(rawValue: $0) },
-                includeServer: includeServer, completion: completion)
+                includeServer: includeServer, probe: probe, completion: completion)
     }
 
     /// 重试全部 pending（对端连上／iCloud 变可用／隐私页打开时）。
@@ -677,15 +699,22 @@ enum BearyDeviceOnlyRemotePurge {
     }
 
     private static func attempt(entryId: String, accountId: Int, roads: [Road],
-                                includeServer: Bool, completion: (([Road]) -> Void)?) {
-        verificationQueue.async {
+                                includeServer: Bool, probe: VerificationProbe? = nil,
+                                completion: (([Road]) -> Void)?) {
+        let verify = {
             self.attemptVerified(entryId: entryId, accountId: accountId, roads: roads,
-                                 includeServer: includeServer, completion: completion)
+                                 includeServer: includeServer, probe: probe, completion: completion)
+        }
+        if let capture = probe?.capture {
+            capture(verify)
+        } else {
+            verificationQueue.async { verify() }
         }
     }
 
     private static func attemptVerified(entryId: String, accountId: Int, roads: [Road],
-                                        includeServer: Bool, completion: (([Road]) -> Void)?) {
+                                        includeServer: Bool, probe: VerificationProbe?,
+                                        completion: (([Road]) -> Void)?) {
         guard BearyEntrySync.accountMatchesCurrentUser(accountId) else {
             completion?(roads)
             return
@@ -693,6 +722,7 @@ enum BearyDeviceOnlyRemotePurge {
         // Only an explicitly committed ordinary state cancels intent.
         // Missing, corrupt or still-downloading state leaves pending intact.
         let status = BearyPrivateReplicaSafety.localStatus(entryId: entryId, accountId: accountId)
+        probe?.didVerify(status)
         if status == .ordinary {
             cancel(entryId: entryId, accountId: accountId)
             completion?([])
@@ -715,7 +745,7 @@ enum BearyDeviceOnlyRemotePurge {
         let toTry = roads.filter { $0 != .server || includeServer }
         let kept = roads.filter { $0 == .server && !includeServer }
         attemptNext(entryId: entryId, accountId: accountId, roads: toTry, remaining: kept,
-                    flightKey: flightKey, flightGeneration: flightGeneration) { remaining in
+                    flightKey: flightKey, flightGeneration: flightGeneration, probe: probe) { remaining in
             lock.lock()
             inFlight.remove(flightKey)
             // 代次变了（中途 cancel）：不回写 pending——cancel 已清、
@@ -736,7 +766,7 @@ enum BearyDeviceOnlyRemotePurge {
 
     private static func attemptNext(entryId: String, accountId: Int, roads: [Road],
                                     remaining: [Road], flightKey: String, flightGeneration: Int,
-                                    completion: @escaping ([Road]) -> Void) {
+                                    probe: VerificationProbe?, completion: @escaping ([Road]) -> Void) {
         guard let road = roads.first else {
             completion(remaining)
             return
@@ -755,6 +785,11 @@ enum BearyDeviceOnlyRemotePurge {
             completion(remaining + roads)
             return
         }
+        if let probe {
+            probe.wouldSend(road)
+            completion(remaining + roads)
+            return
+        }
         purgeOnRoad(road, entryId: entryId, accountId: accountId,
                     stillAuthorized: stillAuthorized) { success in
             verificationQueue.async {
@@ -762,7 +797,7 @@ enum BearyDeviceOnlyRemotePurge {
                             roads: Array(roads.dropFirst()),
                             remaining: success ? remaining : remaining + [road],
                             flightKey: flightKey, flightGeneration: flightGeneration,
-                            completion: completion)
+                            probe: probe, completion: completion)
             }
         }
     }
@@ -880,7 +915,7 @@ enum BearyTombstonePropagation {
 
     /// 恢复：先把篇写回日文件，再清回收站条目。清桶失败整笔
     /// 回滚（摘篇、条目留桶），不留「活篇＋回收站条目」双份态。
-    static func writeRestore(accountId: Int, entry: Entry) -> Bool {
+    static func writeRestore(accountId: Int, entry: Entry, didWrite: () -> Void = {}) -> Bool {
         guard let entryId = entry.id, !entryId.isEmpty,
               BearyTrashSyncStore.completeExportItems(accountId: accountId) != nil else { return false }
         guard let existing = BearyEntrySyncStore.loadEntries(accountId: accountId, byIds: [entryId])
@@ -888,13 +923,14 @@ enum BearyTombstonePropagation {
         if existing.contains(where: { $0.id == entryId }) {
             // An interrupted restore already published the active copy. Retain its
             // potentially newer content while retrying the trash cleanup.
-            return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId)
+            return BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId, didWrite: didWrite)
         }
         guard BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entry) else { return false }
         guard BearyTrashSyncStore.removeItem(accountId: accountId, entryId: entryId) else {
             _ = BearyEntrySyncStore.removeEntry(accountId: accountId, entryId: entryId)
             return false
         }
+        didWrite()
         return true
     }
 

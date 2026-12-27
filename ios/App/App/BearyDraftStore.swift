@@ -407,7 +407,7 @@ enum BearyDraftStore {
                     // 好草稿随 partialSaveFailed 带回供草稿箱先预览（见下）。
                     lastPartialRecovery = (kept: good.count, skipped: skipped)
                     let backup = backupCorruptFile(at: url)
-                    if backup != nil, saveAll(good, forAccount: accountId) {
+                    if backup != nil, saveAll(good, files: .live(accountId), affected: good) {
                         BearyLog.debug(tag: "BearyDraft", message: "partial v3 store recovered: kept \(good.count), skipped \(skipped), backup=\(backup?.path ?? "nil")")
                         lastLoadError = nil
                         return .success(sortedNormalized(good, forAccount: accountId))
@@ -528,7 +528,7 @@ enum BearyDraftStore {
     /// Deletion settlement needs a physical complete source, including proof
     /// that an ordinary earlier read did not salvage away a damaged row.
     /// Recovery evidence is conservatively unresolved, never an empty store.
-    static func strictDeletionSettlementDrafts(forAccount accountId: Int) -> [BearyDraft]? {
+    static func strictDeletionSettlementDrafts(forAccount accountId: Int, requireOwnedFile: Bool = false) -> [BearyDraft]? {
         writeLock.lock()
         defer { writeLock.unlock() }
         guard let current = fileURL(for: accountId, createDirectory: false),
@@ -537,14 +537,15 @@ enum BearyDraftStore {
         do {
             let names = try FileManager.default.contentsOfDirectory(atPath: current.deletingLastPathComponent().path)
             guard !names.contains(where: { name in
-                prefixes.contains { name.hasPrefix($0 + ".bad-") || name.hasPrefix($0 + ".corrupt-") }
+                prefixes.contains { name.hasPrefix($0 + ".bad-") || name.hasPrefix($0 + ".corrupt-") ||
+                    (requireOwnedFile && name == $0 + ".tmp") }
             }) else { return nil }
         } catch let error as NSError where error.domain == NSCocoaErrorDomain
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
             // Entire directory absent; completeExportDrafts still verifies
             // every current and legacy source (including UserDefaults v1).
         } catch { return nil }
-        return completeExportDrafts(forAccount: accountId)
+        return completeExportDrafts(forAccount: accountId, requireOwnedFile: requireOwnedFile)
     }
 
     /// 读全部（兼容老调用方）：失败时返回 []，但 lastLoadError 会置失败标记，
@@ -721,19 +722,73 @@ enum BearyDraftStore {
         return saveAll(drafts, forAccount: currentAccountId)
     }
 
+    // The same locked transaction is used by the live store and temporary
+    // test libraries. Nothing is installed until ownership has been fenced.
+    struct CommitFiles {
+        let destination: () -> URL?
+        let voiceDirectory: URL?
+        let load: () -> [BearyDraft]?
+        let version: () -> UInt64
+        let committed: () -> Void
+        let localSave: (String) -> Void
+        var unlinkProof: (URL) -> Bool = BearyRecordingRecovery.Marker.unlinkProof
+
+        static func live(_ accountId: Int?) -> Self {
+            Self(destination: { BearyDraftStore.fileURL(for: accountId) },
+                 voiceDirectory: BearyVoiceFileNaming.directory,
+                 load: { try? BearyDraftStore.loadAllResult(forAccount: accountId).get() },
+                 version: BearyDraftStore.currentCommittedVersion,
+                 committed: BearyDraftStore.noteCommittedWrite,
+                 localSave: { BearyDraftSync.shared.noteLocalSave(draftId: $0, accountId: accountId) })
+        }
+
+        // An outgoing row is evidence even when a previous build failed
+        // to withdraw at first save. Never infer ownership from equal bytes.
+        func retire(_ rows: [BearyDraft]) -> Bool {
+            Set(rows.compactMap { $0.voice?.voiceId }).allSatisfy {
+                BearyRecordingRecovery.Marker.withdraw($0, in: voiceDirectory, unlink: unlinkProof)
+            }
+        }
+
+        // Bulk writers (including backup restore) need the actual outgoing
+        // file under the lock, not a merge snapshot taken before staging.
+        // Salvage still quarantines bad rows and retains its original backup.
+        func existingRows() -> [BearyDraft]? {
+            guard let destination = destination(), destination.isFileURL else { return nil }
+            do {
+                let data = try Data(contentsOf: destination) // local-first: allow local draft ownership inventory
+                return BearyStoreSchema.decodeArrayForCompleteExport(BearyDraft.self, from: data, decoder: JSONDecoder())
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain &&
+                [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+                return []
+            } catch { return nil }
+        }
+    }
+
     static func saveAll(_ drafts: [BearyDraft], forAccount accountId: Int?) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
-        // D23：高版本草稿文件只读不写；落盘带 schemaVersion 信封。
-        guard let url = fileURL(for: accountId),
+        return saveAll(drafts, files: .live(accountId))
+    }
+
+    static func saveAll(_ drafts: [BearyDraft], files: CommitFiles, affected: [BearyDraft]? = nil) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard let url = files.destination(),
               BearyStoreSchema.mayWrite(to: url),
-              let data = BearyStoreSchema.encodeArray(drafts.map(\.quoteReferenceOnly), encoder: JSONEncoder()) else { return false }
+              let data = BearyStoreSchema.encodeArray(drafts.map(\.quoteReferenceOnly), encoder: JSONEncoder()),
+              let transitions = affected ?? files.existingRows().map({ $0 + drafts }) else { return false }
         let tmp = url.appendingPathExtension("tmp")
         do {
             try data.writeAtomically(to: tmp)
+            // A failed final swap can leave an inert marker. Do not reissue
+            // the proof on ambiguous failure. The original audio stays intact.
+            guard files.retire(transitions) else {
+                try? FileManager.default.removeItem(at: tmp)
+                return false
+            }
             try FileManager.replaceItemOrMove(at: tmp, to: url)
-            // B5：写盘成功即新提交版本，旧快照失效。
-            noteCommittedWrite()
+            files.committed()
             return true
         } catch {
             try? FileManager.default.removeItem(at: tmp)

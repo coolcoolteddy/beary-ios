@@ -68,6 +68,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // background launches and a previous interrupted index must also
         // take the existing domain back before any new projection.
         BearySpotlightIndex.install()
+        BearyPeopleStore.reconcileBirthdayPrivacy()
         BearySpotlightIndex.refreshIfNeeded()
         return true
     }

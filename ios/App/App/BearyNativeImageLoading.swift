@@ -1047,6 +1047,10 @@ final class BearyImageLoader {
     /// 最长边 + 方向变换 + 立即缓存），不再直接返回懒解码的 UIImage(data:)——
     /// 否则回主线程首次渲染时仍会在主线程解压整图；属性读不到时回退旧行为。
     private static func decodedImage(data: Data, downsampleToWidth: CGFloat?) -> UIImage? {
+        // 图片解码量测：全部解码的唯一漏斗，缓存命中不进这里，
+        // 一次真解码一个区间；不带图标识与尺寸。
+        let interval = BearyPerf.begin(BearyPerf.Name.imageDecode)
+        defer { BearyPerf.end(interval) }
         // DNG 原图（2026-12-11 ProRAW/DNG 支持）：ImageIO 缩略图不保证解
         // DNG，走 CIRAWFilter 解 RAW 出预览（BearyRAWImage）；卡片走
         // _t 缩略图不进这里，详情/灯箱取 DNG 原图 key 时进这里。
@@ -1158,11 +1162,12 @@ final class BearyImageLoader {
     /// B5 灯箱回绕交接：同步读内存缓存（只读内存，不读磁盘、不发网络；
     /// 过期／代次已变视为未命中，与 cachedMemoryEntry 同口径）。
     /// 目标图已被相邻预取暖过缓存时，调用方直接用它交接，不等一次异步回包。
-    func cachedImage(url: URL, downsampleToWidth: CGFloat? = nil) -> UIImage? {
+    func cachedImage(url: URL, downsampleToWidth: CGFloat? = nil, searchThumbnail: BearySearchThumbnail? = nil) -> UIImage? {
         // 第七轮 #6：与 loadDetailed 同口径——入口只读一次账号快照，
         // 键生成与内存读共用它（主线后加的 B5 调用方，分支基线时没有）。
         let accountSnapshot = currentAccountId
-        let key = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
+        let baseKey = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
+        let key = searchThumbnail?.memoryKey(base: baseKey) ?? baseKey
         return cachedMemoryEntry(forKey: key, bucket: accountSnapshot)?.image
     }
 
@@ -1669,12 +1674,13 @@ final class BearyImageLoader {
     }
 
     @discardableResult
-    func loadDetailed(url: URL, downsampleToWidth: CGFloat? = nil, completion: @escaping (Result<UIImage, BearyImageLoadError>) -> Void) -> URLSessionDataTask? {
+    func loadDetailed(url: URL, downsampleToWidth: CGFloat? = nil, searchThumbnail: BearySearchThumbnail? = nil, completion: @escaping (Result<UIImage, BearyImageLoadError>) -> Void) -> URLSessionDataTask? {
         // 第七轮 #6：入口只读一次账号快照，整条链路（键生成、内存读、
         // 磁盘读 / 网络写盘）都用它；后台预热与主线程 setAccount 交错
         // 时，一次加载内不再出现新旧两个桶。
         let accountSnapshot = currentAccountId
-        let key = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
+        let baseKey = memoryKey(for: url, downsampleToWidth: downsampleToWidth, bucket: accountSnapshot)
+        let key = searchThumbnail?.memoryKey(base: baseKey) ?? baseKey
         // S2：请求发起时固定 bucket，整条链路（磁盘读 / 网络写盘）都用它；
         // 内存快路的交付复核同样认它。
         let bucket = accountSnapshot
@@ -1766,9 +1772,32 @@ final class BearyImageLoader {
                     // 这里只解码、存内存、交付，不再重复校验与写盘。
                     Self.diskAndDecodeQueue.async { [weak self, weak entry] in
                         guard let self = self, let entry = entry else { return }
+                        // Last subscriber can go away while queued or while ImageIO runs.
+                        func stillRequested() -> Bool {
+                            self.inFlightLock.lock()
+                            defer { self.inFlightLock.unlock() }
+                            return self.inFlight[key] === entry && !entry.subscribers.isEmpty
+                        }
                         _ = Self.networkDecodeSemaphore.wait()
-                        let img = BearyImageLoader.decodedImage(data: raw.data, downsampleToWidth: downsampleToWidth)
+                        let img: UIImage?
+                        if let searchThumbnail {
+                            guard stillRequested() else {
+                                Self.networkDecodeSemaphore.signal()
+                                return
+                            }
+                            img = autoreleasepool { searchThumbnail.decode(data: raw.data) }
+                        } else {
+                            img = BearyImageLoader.decodedImage(data: raw.data, downsampleToWidth: downsampleToWidth)
+                        }
                         Self.networkDecodeSemaphore.signal()
+                        if searchThumbnail != nil {
+                            guard stillRequested() else { return }
+                            guard self.currentAccountId == bucket else {
+                                self.finishDelivery(entry: entry, key: key, bucket: bucket, capturedGeneration: capturedGeneration,
+                                                    expiresAt: nil, result: .failure(.cancelled))
+                                return
+                            }
+                        }
                         guard let img = img else {
                             if attempt == 0 {
                                 self.inFlightLock.lock()

@@ -219,7 +219,7 @@ class BearyEditProfileViewController: UIViewController {
     }()
 
 
-    /// F14：头像包容器（80 头像 + 相机角标）；头像点按钮
+    /// F14：头像包容器（80 头像 + 图片角标），头像点按钮
     /// 为 scrollView 级覆盖层（约束锚头像框，见 buildLayout 末尾）。
     let avatarWrap = UIView()
 
@@ -235,7 +235,7 @@ class BearyEditProfileViewController: UIViewController {
         return imageViewValue
     }()
 
-    /// F14：相机角标（网页 ed-ava-cam 口径：27 圆、ink 底、内 14 相机图；
+    /// F14：图片角标（网页 ed-ava-cam 口径：27 圆、ink 底、内 14 图片图标，
     /// 2026-11-06 改令：去掉 2pt 白圈描边，角标直接贴底）。
     let avatarCamBadge: UIView = {
         let badge = UIView()
@@ -245,7 +245,7 @@ class BearyEditProfileViewController: UIViewController {
         badge.clipsToBounds = true
         badge.isUserInteractionEnabled = false
         let icon = BearyIconImageView.make(
-            image: BearyIconImages.image(named: "icon_camera", pointSize: 14),
+            image: BearyIconImages.image(named: "icon_image", pointSize: 14),
             tintColor: BearyColors.bg)
         badge.addSubview(icon)
         NSLayoutConstraint.activate([

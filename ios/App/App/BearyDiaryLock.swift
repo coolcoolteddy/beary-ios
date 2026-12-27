@@ -306,6 +306,145 @@ enum BearyDiaryLock {
         }
     }
 
+    // A controller can receive a new corpus. Old cells must never borrow
+    // its identity. Only replace this object when accepting a new source.
+    final class LockMenu {
+        private let owner = BearyBookmarkStore.currentOwner()
+        private let clear = BearyLocalClearDurableState.captureLocalMutation()
+        private weak var pending: UnlockRequest?
+
+        deinit { pending?.invalidate() }
+
+        func leave() {
+            pending?.invalidate()
+            pending = nil
+        }
+
+        // Main-thread models can change while the disk queue is waiting.
+        // No UI access from the worker, and no reads unless a menu is live.
+        func revalidate(_ contains: (Entry) -> Bool) {
+            if let pending, !contains(pending.original) { leave() }
+        }
+
+        func bound(to original: BearyBookmarkProjection.Owner) -> LockMenu {
+            guard original == BearyBookmarkStore.currentOwner(),
+                  owner != original || !BearyLocalClearDurableState.acceptsLocalMutation(clear)
+            else { return self }
+            leave()
+            return LockMenu()
+        }
+
+        static func currentCard(_ cell: UITableViewCell, in table: UITableView, at path: IndexPath) -> Bool {
+            cell.window != nil && !table.hasUncommittedUpdates &&
+                table.indexPath(for: cell) == path && table.cellForRow(at: path) === cell
+        }
+
+        static func refreshAfterRejectedTap(in table: UITableView) {
+            // Never replay the tap or use its now-stale index path.
+            guard table.window != nil, !table.hasUncommittedUpdates else { return }
+            table.reloadData()
+        }
+
+        func handler(for original: Entry, isCurrent: @escaping (Entry) -> Bool,
+                     completion: @escaping (Entry?) -> Void) -> (Entry) -> Void {
+            leave()
+            let request = original.isFaceLocked ? UnlockRequest(original) : nil
+            pending = request
+            return { [weak self] entry in
+                guard let self, self.owner == BearyBookmarkStore.currentOwner(),
+                      BearyLocalClearDurableState.acceptsLocalMutation(self.clear),
+                      BearyEntrySyncStore.sameDisplayedRow(entry, original), isCurrent(original)
+                else { return }
+                if original.isFaceLocked {
+                    guard let request, self.pending === request, self.clear == request.owner.clear
+                    else { completion(nil); return }
+                    request.submit(isCurrent: isCurrent, completion: completion)
+                } else {
+                    // Locking may still seed a remote-only entry, exactly as before.
+                    requestAccessToChange(entry: original) { [weak self] granted in
+                        guard let self, granted, self.owner == BearyBookmarkStore.currentOwner(),
+                              BearyLocalClearDurableState.acceptsLocalMutation(self.clear),
+                              isCurrent(original) else { return }
+                        completion(lock(entry: original))
+                    }
+                }
+            }
+        }
+    }
+
+    // Permanent unlock always requires its own explicit verification. An
+    // existing reveal is a lifetime constraint only, never a substitute.
+    private final class UnlockRequest {
+        let original: Entry
+        let owner: MutationIdentity
+        private let source: BearyEntrySyncStore.RowSnapshot
+        private let key: RevealKey
+        private let instance: UUID?
+        private var live = true
+        private var submitted = false
+
+        init?(_ entry: Entry) {
+            guard Thread.isMainThread, entry.isFaceLocked, !entry.isPlaceholder,
+                  let owner = MutationIdentity(), let key = revealKey(entry: entry),
+                  owner.accountId == key.accountId, let source = BearyEntrySyncStore.RowSnapshot.capture()
+            else { return nil }
+            self.original = entry
+            self.owner = owner
+            self.key = key
+            self.source = source
+            instance = revealLock.withLock { revealInstances[key] }
+        }
+
+        func invalidate() {
+            revealLock.withLock {
+                guard live else { return }
+                BearyPeoplePublicationFence.shared.retirePreparedRow()
+                live = false
+            }
+        }
+
+        private var active: Bool {
+            owner.active && revealLock.withLock { live && revealInstances[key] == instance }
+        }
+
+        func submit(isCurrent: @escaping (Entry) -> Bool, completion: @escaping (Entry?) -> Void) {
+            guard Thread.isMainThread, !submitted else { return }
+            submitted = true
+            guard active, source.current(), revealKey(entry: original) == key else { completion(nil); return }
+            BearyAppLockSettings.evaluateOutcome(
+                reason: NSLocalizedString("diary.lock.change_reason", comment: "")) { [self] outcome in
+                guard active, isCurrent(original), revealKey(entry: original) == key else { return }
+                if outcome == .failed { BearyAppLockSettings.showVerificationFailedToast() }
+                guard outcome == .granted else { return }
+                guard source.current() else { completion(nil); return }
+                install(isCurrent: isCurrent, completion: completion)
+            }
+        }
+
+        private func install(isCurrent: @escaping (Entry) -> Bool, completion: @escaping (Entry?) -> Void) {
+            BearyEntrySync.shared.runDiaryDiskWriteResult(accountId: owner.accountId,
+                work: { [self] () -> BearyEntrySyncStore.RowReceipt? in
+                    BearyLocalClearDurableState.withLocalMutation(owner.clear) {
+                        BearyEntrySyncStore.commitUnlock(accountId: owner.accountId, original: original,
+                            source: source, authorized: { self.active })
+                    } ?? nil
+                }, completion: { [self] result in
+                    DispatchQueue.main.async {
+                        guard self.active, isCurrent(self.original),
+                              revealKey(entry: self.original) == self.key else { return }
+                        guard let receipt = result ?? nil, self.source.current(at: receipt.publication)
+                        else { completion(nil); return }
+                        finishLockChange(id: self.key.entryId, accountId: self.owner.accountId, owner: self.owner)
+                        // Clearing the reveal consumes our old instance. Refreshes
+                        // can re-enter UI code, so recheck before delivery.
+                        guard self.owner.active, revealLock.withLock({ self.live && revealInstances[self.key] == nil }),
+                              isCurrent(self.original), self.source.current(at: receipt.publication) else { return }
+                        completion(receipt.entry)
+                    }
+                })
+        }
+    }
+
     // Main-thread capture. No biometric request, refresh or archive grant here.
     // A late callback may only ask about the exact original reveal.
     final class CommentAccess {
@@ -366,6 +505,7 @@ enum BearyDiaryLock {
 
     private static func markRevealed(key: RevealKey) {
         revealLock.withLock {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
             revealedEntryIds.insert(key)
             revealInstances[key] = UUID()
         }
@@ -591,9 +731,9 @@ enum BearyDiaryLock {
         }
     }
 
-    /// 改锁态前验锁：上锁与取消上锁都要验（应用锁开关同款：防别人在已解锁
+    /// 上锁前验锁。取消上锁由 UnlockRequest 独立验锁（应用锁开关同款：防别人在已解锁
     /// 的手机上改状态），通过调 completion(true)，取消／失败调 completion(false)。
-    static func requestAccessToChange(entry: Entry, completion: @escaping (Bool) -> Void) {
+    private static func requestAccessToChange(entry: Entry, completion: @escaping (Bool) -> Void) {
         guard let key = revealKey(entry: entry),
               let ticket = BearyLocalClearDurableState.captureLocalMutation() else { completion(false); return }
         ensureRevealResetObserver()
@@ -610,31 +750,35 @@ enum BearyDiaryLock {
         }
     }
 
-    /// 写锁态：日文件就地改 faceLocked／faceLockedAt，并把 updatedAt bump 到
+    /// 仅上锁：日文件就地改 faceLocked／faceLockedAt，并把 updatedAt bump 到
     /// 同一毫秒——CloudKit pushThenPull 只认 updatedAt 变大才推，锁态靠它出境。
     /// MCP 止血：上锁强制先落本地——篇只在服务端库、本地无副本时
     /// 先把显示版落成本地副本（localOrigin＋基线）再上锁，不再因
     /// 本地没有这篇而上锁失败；取消上锁不落副本（无副本即无锁）。
     /// 成功返回改后的 Entry，失败（无 id／落本地失败／写盘失败）
     /// 返回 nil，调用方不改界面、只 toast。
-    static func setLocked(entry: Entry, locked: Bool) -> Entry? {
-        guard let id = entry.id, !id.isEmpty,
+    private static func lock(entry: Entry) -> Entry? {
+        guard !entry.isFaceLocked, let id = entry.id, !id.isEmpty,
               let createdAt = entry.createdAt,
               let dayKey = BearyBeijingDay.dayKey(ofMs: createdAt, tzName: entry.tzName) else { return nil }
         let accountId = currentAccountId
-        if locked {
-            guard BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: accountId, entry: entry)
-            else { return nil }
-        }
+        guard BearyEntrySyncStore.seedLocalCopyIfAbsent(accountId: accountId, entry: entry)
+        else { return nil }
         guard var dayEntries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: dayKey),
               let index = dayEntries.firstIndex(where: { $0.id == id }) else { return nil }
         let now = Date.nowMs
-        dayEntries[index].faceLocked = locked ? 1 : 0
-        dayEntries[index].faceLockedAt = locked ? now : nil
+        dayEntries[index].faceLocked = 1
+        dayEntries[index].faceLockedAt = now
         dayEntries[index].updatedAt = now
         guard BearyEntrySyncStore.saveDay(accountId: accountId, dayKey: dayKey, entries: dayEntries) else { return nil }
+        finishLockChange(id: id, accountId: accountId)
+        return dayEntries[index]
+    }
+
+    private static func finishLockChange(id: String, accountId: Int, owner: MutationIdentity? = nil) {
         // 锁态变更即清揭示态：刚上锁的篇不得凭旧揭示继续露，取消上锁同理清账。
         revealLock.withLock {
+            BearyPeoplePublicationFence.shared.retirePreparedRow()
             revealInstances = revealInstances.filter { $0.key.entryId != id || $0.key.accountId != accountId }
             revealedEntryIds = Set(revealedEntryIds.filter { $0.entryId != id || $0.accountId != accountId })
         }
@@ -646,9 +790,9 @@ enum BearyDiaryLock {
         // 那年今日通知（排程后状态变化靠此处撤除，投递前无法重验）。
         BearyLocalNotifications.shared.refreshAll(force: true)
         DispatchQueue.main.async {
+            guard owner?.active != false else { return }
             BearyEntrySync.shared.kickForCurrentUser(force: true)
         }
-        return dayEntries[index]
     }
 
     /// 磁盘快照叠加当前隐私态：快照存的是旧副本，存下之后才上锁／进
@@ -732,6 +876,28 @@ final class BearyDiaryLockBlurView: UIView {
     private var session: Int?
     private var auth: Int?
     private(set) var bindingGeneration = 0
+    // The viewer may keep its binding across a repaint. A menu must
+    // distinguish even two configurations with the same lock revision.
+    private(set) var menuGeneration = 0
+    private var pressedMenuGeneration: Int?
+
+    // A reconfiguration can replace the callback between touchDown and
+    // touchUpInside. Keep the physical press independent of that callback.
+    func trackMenuPress(on button: UIButton) {
+        button.addTarget(self, action: #selector(beginMenuPress), for: .touchDown)
+        button.addTarget(self, action: #selector(cancelMenuPress), for: [.touchCancel, .touchUpOutside])
+    }
+
+    @objc private func beginMenuPress() { pressedMenuGeneration = menuGeneration }
+    @objc private func cancelMenuPress() { pressedMenuGeneration = nil }
+
+    func consumeMenuPress() -> Bool {
+        defer { pressedMenuGeneration = nil }
+        // VoiceOver can activate the current button without a touchDown.
+        guard let pressedMenuGeneration else { return true }
+        return pressedMenuGeneration == menuGeneration
+    }
+
     private var dissolveCompletion: ((Bool) -> Void)?
     private var generation = 0
     private var committing = false
@@ -865,6 +1031,7 @@ final class BearyDiaryLockBlurView: UIView {
     }
 
     func bind(_ entry: Entry, sealedMedia: Bool = false, host: UIView? = nil, fading targets: [UIView] = []) {
+        menuGeneration &+= 1
         let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
         let entryId = entry.id
         let revision = entry.faceLockedAt
@@ -937,6 +1104,7 @@ final class BearyDiaryLockBlurView: UIView {
     }
 
     func resetForReuse() {
+        menuGeneration &+= 1
         BearyDiaryLock.cancelPendingOpen(from: self)
         committing = false
         bindingGeneration &+= 1
