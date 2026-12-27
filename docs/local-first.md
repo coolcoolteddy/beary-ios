@@ -72,3 +72,8 @@
 ## Legacy recording recovery journal (local only)
 
 - `BearyRecordingRecovery.swift`: only the two narrowly marked `Data(contentsOf:)` calls read the local transfer journal in the app-support voice directory, with `isFileURL` verified before read/write. No network, remote lookup, media download or upload. Failed verification or reading retains the source and journal for retry.
+
+## Editor recording recovery (local only)
+
+- On action or restart, only the marked read in BearyRecordingRecovery.localReferenceData reads local recording markers, single-use unpublished capture proofs, retirement receipts or editor checkpoints. It requires a file URL under the local store supplied by the caller. No network request, download or upload. Unknown or unreadable evidence leaves the marker and audio in place.
+- BearyDraftStore.CommitFiles.existingRows reads only the current local draft file under the write lock before bulk replacement. Recording retirement receipts live beside the local voice directory under its existing clear prefix. They contain only the random capture identifier.
