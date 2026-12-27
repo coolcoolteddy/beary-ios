@@ -406,9 +406,40 @@ final class BearyBackupPackageTests: XCTestCase {
         let unicode = "fixture \u{85CF}\u{5B57} 👩🏽‍💻 e\u{0301} / \"quoted\" \\ newline\n"
         payload.diaries = (0..<diaryCount).map { index in
             var entry = BearySyncTestHelpers.makeEntry(id: "fixture-\(index)", createdAtMs: 1735689600000 + index)
+            // 心情回应与 GIF 记号原文进正文（专家14 N14-1 止血）：
+            // 此前 fixture 两者皆为 0，包层往返也断言不到。
             entry.content = String(repeating: unicode, count: 128 + (index % 7))
+                + " [mood:happy] [gif:fixturegif1]"
             entry.title = unicode
             entry.tags = [unicode, "fixture-tag"]
+            entry.images = ["fixture-image-\(index)", "fixture-image-live-\(index)"]
+            entry.liveVideos = ["fixture-image-live-\(index)": "fixture-image-live-\(index)_live"]
+            entry.imgDims = ["fixture-image-\(index)": [4032, 3024]]
+            entry.videoKey = "fixture-video-\(index)"
+            entry.videoPosterKey = "fixture-video-poster-\(index)"
+            entry.videoDuration = 42
+            entry.voiceKey = "fixture-voice-\(index)"
+            entry.voiceDuration = 17
+            entry.voiceFileExtension = "m4a"
+            entry.transcriptText = unicode
+            entry.emotes = [EmoteCount(emote: "happy", count: 2, mine: true),
+                            EmoteCount(emote: "hug", count: 1, mine: false)]
+            if index == 0 {
+                // 上锁／暗格（archived）／置顶／仅本机同篇：包层只验
+                // 字段往返；暗格＋仅本机的导出排除在收集层
+                // （BearyBackup／导出 VC，不在单测编译面），包层
+                // Payload 无排除计数字段，此处不断言排除计数。
+                entry.faceLocked = 1
+                entry.faceLockedAt = 1735689600100
+                entry.archived = 1
+                entry.archivedAt = 1735689600200
+                entry.pinned = 1
+                entry.pinnedAt = 1735689600300
+                entry.deviceOnly = true
+            }
+            if index == 1 {
+                entry.localOrigin = true
+            }
             return entry
         }
         let attachment = BearyDiaryAttachment(id: "file", fileName: unicode, storedName: "item.bin",
@@ -425,7 +456,10 @@ final class BearyBackupPackageTests: XCTestCase {
         payload.trash = [trash]
         payload.templates = [BearyDiaryTemplate(id: "t", name: unicode, body: unicode, createdAt: 12, updatedAt: 34)]
         payload.settings = [.init(key: "literal_key", value: unicode)]
-        payload.media = [.init(key: "hash", path: "media/01")]
+        payload.media = [.init(key: "hash", path: "media/01"),
+                         .init(key: "fixture-image-0", path: "media/02"),
+                         .init(key: "fixture-video-0", path: "media/03"),
+                         .init(key: "fixturegif1", path: "media/04")]
         payload.attachments = [.init(entryId: "fixture-0", item: attachment, path: "attachments/01")]
         payload.voice = [.init(entryId: "fixture-0", fileExtension: "m4a", path: "voice/01")]
         payload.draftFiles = [.init(kind: "draft-attachment", name: "item.bin", path: "draft-files/01")]
@@ -436,10 +470,10 @@ final class BearyBackupPackageTests: XCTestCase {
         snapshot.id = -123
         snapshot.entryId = "fixture-0"
         snapshot.title = unicode
-        snapshot.content = unicode
+        snapshot.content = unicode + " [mood:hug] [gif:fixturegif1]"
         snapshot.createdAt = 1735689600000
         payload.collections.comments = [BearyCommentSyncRecord(uuid: "c", entryId: "fixture-0",
-            content: unicode, imageHash: "aCamelKey", createdAt: 123, deleted: false)]
+            content: unicode + " [mood:happy]", imageHash: "aCamelKey", createdAt: 123, deleted: false)]
         let data = Data((0..<65536).map { UInt8($0 % 251) }).base64EncodedString()
         payload.collections.commentImageData = ["aCamelKey": data, "a_camel_key": "AAE=",
                                                 "Unicode\u{9375}/\"": "AAAA"]
@@ -455,8 +489,94 @@ final class BearyBackupPackageTests: XCTestCase {
         return payload
     }
 
+    /// 逐字段比对解回的 Payload（专家14 N14-1 止血）：整包
+    /// NSDictionary 相等之外再逐个点名字段，fixture 日后被
+    /// 缩水或某字段被编解码静默丢掉时，失败信息能指到字段。
+    private func assertRoundTrippedFields(_ expected: BearyBackupPackage.Payload,
+                                          _ actual: BearyBackupPackage.Payload) {
+        XCTAssertEqual(actual.diaries.count, expected.diaries.count, "diaries")
+        XCTAssertEqual(actual.drafts.count, expected.drafts.count, "drafts")
+        XCTAssertEqual(actual.trash.count, expected.trash.count, "trash")
+        XCTAssertEqual(actual.templates.count, expected.templates.count, "templates")
+        XCTAssertEqual(actual.settings.count, expected.settings.count, "settings")
+        XCTAssertEqual(actual.media.count, expected.media.count, "media")
+        XCTAssertEqual(actual.attachments.count, expected.attachments.count, "attachments")
+        XCTAssertEqual(actual.voice.count, expected.voice.count, "voice")
+        XCTAssertEqual(actual.draftFiles.count, expected.draftFiles.count, "draftFiles")
+        XCTAssertEqual(actual.attachmentTombstones.count,
+                       expected.attachmentTombstones.count, "attachmentTombstones")
+        XCTAssertEqual(actual.transcriptSidecars?.count,
+                       expected.transcriptSidecars?.count, "transcriptSidecars")
+        XCTAssertEqual(actual.avatar?.hash, expected.avatar?.hash, "avatar.hash")
+        XCTAssertEqual(actual.avatar?.updatedAt, expected.avatar?.updatedAt, "avatar.updatedAt")
+        XCTAssertEqual(actual.collections.comments.count,
+                       expected.collections.comments.count, "comments")
+        XCTAssertEqual(actual.collections.commentImageData.count,
+                       expected.collections.commentImageData.count, "commentImageData")
+        XCTAssertEqual(actual.collections.snapshots.flatMap(\.snapshots).count,
+                       expected.collections.snapshots.flatMap(\.snapshots).count, "snapshots")
+        XCTAssertEqual(actual.collections.books.count,
+                       expected.collections.books.count, "books")
+        XCTAssertEqual(actual.collections.bookCoverImageData.count,
+                       expected.collections.bookCoverImageData.count, "bookCoverImageData")
+        XCTAssertEqual(actual.collections.bookAssignments.count,
+                       expected.collections.bookAssignments.count, "bookAssignments")
+        XCTAssertEqual(actual.collections.bookmarks.count,
+                       expected.collections.bookmarks.count, "bookmarks")
+        XCTAssertEqual(actual.collections.entryFiles.count,
+                       expected.collections.entryFiles.count, "entryFiles")
+        XCTAssertEqual(actual.collections.defaultsSeeded,
+                       expected.collections.defaultsSeeded, "defaultsSeeded")
+        for (want, got) in zip(expected.diaries, actual.diaries) {
+            let id = want.id ?? "?"
+            XCTAssertEqual(got.id, want.id, "id \(id)")
+            XCTAssertEqual(got.content, want.content, "content \(id)")
+            XCTAssertEqual(got.title, want.title, "title \(id)")
+            XCTAssertEqual(got.tags, want.tags, "tags \(id)")
+            XCTAssertEqual(got.images, want.images, "images \(id)")
+            XCTAssertEqual(got.liveVideos, want.liveVideos, "liveVideos \(id)")
+            XCTAssertEqual(got.imgDims, want.imgDims, "imgDims \(id)")
+            XCTAssertEqual(got.videoKey, want.videoKey, "videoKey \(id)")
+            XCTAssertEqual(got.videoPosterKey, want.videoPosterKey, "videoPosterKey \(id)")
+            XCTAssertEqual(got.videoDuration, want.videoDuration, "videoDuration \(id)")
+            XCTAssertEqual(got.voiceKey, want.voiceKey, "voiceKey \(id)")
+            XCTAssertEqual(got.voiceDuration, want.voiceDuration, "voiceDuration \(id)")
+            XCTAssertEqual(got.voiceFileExtension, want.voiceFileExtension,
+                           "voiceFileExtension \(id)")
+            XCTAssertEqual(got.transcriptText, want.transcriptText, "transcriptText \(id)")
+            XCTAssertEqual(got.faceLocked, want.faceLocked, "faceLocked \(id)")
+            XCTAssertEqual(got.faceLockedAt, want.faceLockedAt, "faceLockedAt \(id)")
+            XCTAssertEqual(got.archived, want.archived, "archived(vault) \(id)")
+            XCTAssertEqual(got.archivedAt, want.archivedAt, "archivedAt \(id)")
+            XCTAssertEqual(got.pinned, want.pinned, "pinned \(id)")
+            XCTAssertEqual(got.pinnedAt, want.pinnedAt, "pinnedAt \(id)")
+            XCTAssertEqual(got.deviceOnly, want.deviceOnly, "deviceOnly \(id)")
+            XCTAssertEqual(got.localOrigin, want.localOrigin, "localOrigin \(id)")
+            XCTAssertEqual(got.emotes?.count, want.emotes?.count, "emotes.count \(id)")
+            for (wantEmote, gotEmote) in zip(want.emotes ?? [], got.emotes ?? []) {
+                XCTAssertEqual(gotEmote.emote, wantEmote.emote, "emote \(id)")
+                XCTAssertEqual(gotEmote.count, wantEmote.count, "emote.count \(id)")
+                XCTAssertEqual(gotEmote.mine, wantEmote.mine, "emote.mine \(id)")
+            }
+        }
+        for (want, got) in zip(expected.collections.comments,
+                               actual.collections.comments) {
+            XCTAssertEqual(got.uuid, want.uuid, "comment.uuid")
+            XCTAssertEqual(got.content, want.content, "comment.content")
+            XCTAssertEqual(got.imageHash, want.imageHash, "comment.imageHash")
+        }
+        for (want, got) in zip(expected.collections.snapshots.flatMap(\.snapshots),
+                               actual.collections.snapshots.flatMap(\.snapshots)) {
+            XCTAssertEqual(got.entryId, want.entryId, "snapshot.entryId")
+            XCTAssertEqual(got.content, want.content, "snapshot.content")
+            XCTAssertEqual(got.title, want.title, "snapshot.title")
+        }
+    }
+
+    @discardableResult
     private func assertSameV1Metadata(_ payload: BearyBackupPackage.Payload,
-                                      file: URL, byteLimit: Int = BearyBackupPackage.maxDataBytes) throws {
+                                      file: URL, byteLimit: Int = BearyBackupPackage.maxDataBytes) throws
+        -> BearyBackupPackage.Payload {
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
         encoder.outputFormatting = [.sortedKeys]
@@ -482,6 +602,8 @@ final class BearyBackupPackageTests: XCTestCase {
         let roundtripOld = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(decodedOld)) as? NSDictionary)
         let roundtripNew = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(decodedNew)) as? NSDictionary)
         XCTAssertEqual(roundtripOld, roundtripNew)
+        assertRoundTrippedFields(payload, decodedNew)
+        return decodedNew
     }
 
     func testMetadataStreamSameActualV1PayloadIncludingAllFieldsAndOptionalOmission() throws {
@@ -492,6 +614,53 @@ final class BearyBackupPackageTests: XCTestCase {
         explicitEmpty.avatar = nil
         explicitEmpty.transcriptSidecars = []
         try assertSameV1Metadata(explicitEmpty, file: tempDir.appendingPathComponent("optional.json"))
+    }
+
+    /// 专家14 N14-1 止血：fixture 覆盖面本身先断言非零
+    /// （上锁／暗格／置顶／转录／视频／语音／图片／快照／
+    /// 评论／心情回应／GIF 记号），再验包层往返后计数与
+    /// 记号原文都在。导出→导入、Markdown 导回、备份恢复
+    /// 的收集与合并两端不在单测编译面，根治抽取待 Li 定，
+    /// 本测只卡包格式层，不冒充全链往返。暗格＋仅本机
+    /// 排除计数同理在收集层，包层无此字段，跳过并明说。
+    func testFullMetadataFixtureCoversSensitiveFieldsAndMarkersRoundTrip() throws {
+        let payload = fullMetadataFixture()
+        func count(_ pick: (Entry) -> Bool) -> Int { payload.diaries.filter(pick).count }
+        XCTAssertGreaterThan(count { $0.isFaceLocked }, 0, "locked")
+        XCTAssertGreaterThan(count { $0.isArchived }, 0, "vault")
+        XCTAssertGreaterThan(count { $0.isPinned }, 0, "pinned")
+        XCTAssertGreaterThan(count { $0.transcriptText?.isEmpty == false }, 0, "transcript")
+        XCTAssertGreaterThan(count { $0.videoKey != nil }, 0, "video")
+        XCTAssertGreaterThan(count { $0.voiceKey != nil }, 0, "voice")
+        XCTAssertGreaterThan(count { $0.images?.isEmpty == false }, 0, "image")
+        XCTAssertGreaterThan(count { $0.emotes?.isEmpty == false }, 0, "emote")
+        XCTAssertGreaterThan(count { $0.content?.contains("[mood:happy]") == true }, 0, "mood marker")
+        XCTAssertGreaterThan(count { $0.content?.contains("[gif:fixturegif1]") == true }, 0, "gif marker")
+        XCTAssertGreaterThan(payload.collections.snapshots.flatMap(\.snapshots).count, 0, "snapshot")
+        XCTAssertGreaterThan(payload.collections.comments.count, 0, "comment")
+        XCTAssertGreaterThan(payload.voice.count, 0, "voice refs")
+        XCTAssertGreaterThan(payload.transcriptSidecars?.count ?? 0, 0, "transcript sidecars")
+
+        let decoded = try assertSameV1Metadata(
+            payload, file: tempDir.appendingPathComponent("coverage.json"))
+        func decodedCount(_ pick: (Entry) -> Bool) -> Int { decoded.diaries.filter(pick).count }
+        XCTAssertEqual(decodedCount { $0.isFaceLocked }, count { $0.isFaceLocked }, "locked")
+        XCTAssertEqual(decodedCount { $0.isArchived }, count { $0.isArchived }, "vault")
+        XCTAssertEqual(decodedCount { $0.isPinned }, count { $0.isPinned }, "pinned")
+        XCTAssertEqual(decodedCount { $0.isDeviceOnly }, count { $0.isDeviceOnly }, "deviceOnly")
+        XCTAssertEqual(decoded.diaries.flatMap { $0.emotes ?? [] }.compactMap(\.count).reduce(0, +),
+                       payload.diaries.flatMap { $0.emotes ?? [] }.compactMap(\.count).reduce(0, +),
+                       "emote total")
+        for entry in decoded.diaries {
+            XCTAssertTrue(entry.content?.contains("[mood:happy]") == true,
+                          "mood marker verbatim \(entry.id ?? "?")")
+            XCTAssertTrue(entry.content?.contains("[gif:fixturegif1]") == true,
+                          "gif marker verbatim \(entry.id ?? "?")")
+        }
+        XCTAssertTrue(decoded.collections.snapshots.flatMap(\.snapshots)
+            .allSatisfy { $0.content?.contains("[gif:fixturegif1]") == true }, "snapshot gif marker")
+        XCTAssertTrue(decoded.collections.comments
+            .allSatisfy { $0.content.contains("[mood:happy]") }, "comment mood marker")
     }
 
     func testLargeMetadataWritesBoundedPiecesAndZipRoundTripsVerifiedBytes() throws {
