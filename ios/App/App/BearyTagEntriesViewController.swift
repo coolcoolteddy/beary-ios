@@ -9,10 +9,16 @@ import UIKit
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 final class BearyTagEntriesViewController: UIViewController {
+    private(set) var responsePicker = BearyBearResponse.Picker()
     private var lockMenu = BearyDiaryLock.LockMenu()
 
     var tag: String {
-        didSet { if oldValue != tag { lockMenu.leave() } }
+        didSet {
+            if oldValue != tag {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
+        }
     }
 
     /// 行点按／图片／九宫格／引用卡进详情（容器接线：首页 onEntrySelected、个人页 onOpenEntry）。
@@ -206,6 +212,7 @@ final class BearyTagEntriesViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
         lockMenu.leave()
         if isMovingFromParent || isBeingDismissed { batchSelect?.deactivate() }
         // 真正离开本页（pop／modal 关）且本页置顶／归档成功过时，通知容器
@@ -352,6 +359,8 @@ final class BearyTagEntriesViewController: UIViewController {
         lockMenu.leave()
         lockMenu = BearyDiaryLock.LockMenu()
         entries = []
+        responsePicker.leave()
+        responsePicker = BearyBearResponse.Picker()
         hasMore = true
         loadFailed = false
         loadMoreFailed = false
@@ -384,7 +393,9 @@ final class BearyTagEntriesViewController: UIViewController {
         // 只滤暗格、上锁照显（与时间线统一，卡片显泡泡占位）。
         let paintTag = tag
         let paintBucket = tagCacheBucket
-        let paintMenu = lockMenu.bound(to: BearyBookmarkStore.currentOwner())
+        let paintOwner = BearyBookmarkStore.currentOwner()
+        let paintMenu = lockMenu.bound(to: paintOwner)
+        let paintResponse = responsePicker.bound(to: paintOwner)
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let localResult = BearyDiaryBookStore.visibleLocalEntriesWithCompleteness(
                 accountId: SessionManager.localAccountId, includingFaceLocked: true)
@@ -458,8 +469,9 @@ final class BearyTagEntriesViewController: UIViewController {
                         "\($0.id ?? ""):\(BearyEntrySyncStore.contentFingerprint($0)):\($0.updatedAt ?? 0):\($0.pinned ?? 0):\(($0.tags ?? []).joined(separator: ","))"
                     }
                 }
-                let ownerChanged = self.lockMenu !== paintMenu
+                let ownerChanged = self.lockMenu !== paintMenu || self.responsePicker !== paintResponse
                 self.lockMenu = paintMenu
+                self.responsePicker = paintResponse
                 guard ownerChanged || signature(merged) != signature(self.entries) else {
                     self.refreshStateLabel()
                     self.updateLoadMoreFooter()
@@ -870,16 +882,23 @@ final class BearyTagEntriesViewController: UIViewController {
             guard presentedViewController == nil else { return }
             BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
         }
-        cell.onEmoteChanged = { [weak self] changedEntryId, emotes in
-            guard let self = self,
-                  let index = self.entries.firstIndex(where: { $0.id == changedEntryId }),
-                  let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell else { return }
-            self.entries[index].emotes = emotes
-            visible.syncInteraction(entryId: changedEntryId, emotes: emotes)
+        cell.onEmoteChanged = { [weak self] original, saved in
+            guard let self, let index = self.entries.firstIndex(where: {
+                $0.id == original.id && BearyEntrySyncStore.sameDisplayedRow($0, original)
+            }) else { return }
+            self.entries[index] = saved
+            let path = IndexPath(row: index, section: 0)
+            if let visible = self.tableView.cellForRow(at: path) as? BearyDiaryCardCell,
+               let current = visible.currentEntry, BearyEntrySyncStore.sameDisplayedRow(current, original) {
+                visible.syncInteraction(entry: saved, interactionDisabled: visible.profileDisabled, animatedEmoteLayout: true)
+            }
         }
-        cell.onEmoteAddRequested = { [weak self] in
-            guard let entry = resolve(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
-            self?.presentEmotePicker(entry: entry)
+        cell.responsePicker = responsePicker
+        cell.onEmoteAddRequested = { [weak self, weak cell] intent in
+            guard let self, let apply = cell?.onEmoteChanged else { return }
+            self.responsePicker.present(intent, from: self, matches: { [weak self] in
+                self?.entries.contains(where: { intent.matches($0) }) == true
+            }, apply: { saved in apply(intent.entry, saved) })
         }
         cell.onEmoteFailed = { [weak self] in
             guard let self = self else { return }
@@ -904,40 +923,6 @@ final class BearyTagEntriesViewController: UIViewController {
             next.onVaultChanged = self.onVaultChanged
             self.navigationController?.pushViewController(next, animated: BearyMotion.animated(true))
         }
-    }
-
-    /// 小熊回应弹窗（与时间线／详情同口径）：单贴，点新替换、点已贴
-    /// 的取消；选定回 cell.chooseEmote 先行渲染＋落盘，模型经
-    /// onEmoteChanged 回写本页。弹窗期间行已复用／滑走时按 id 找回
-    /// 可见 cell，找不到只落盘不渲染（滑回 configure 取新值）。
-    private func presentEmotePicker(entry: Entry) {
-        guard presentedViewController == nil, let entryId = entry.id, !entryId.isEmpty else { return }
-        let sheet = BearyEmotePickerSheetViewController()
-        sheet.selectedKey = BearyBearResponse.currentKey(entry: entry)
-        sheet.onPick = { [weak self] pickedKey in
-            guard let self = self else { return }
-            self.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-                guard let self = self else { return }
-                if let index = self.entries.firstIndex(where: { $0.id == entryId }),
-                   let visible = self.tableView.cellForRow(at: IndexPath(row: index, section: 0)) as? BearyDiaryCardCell {
-                    visible.handleEmoteSheetPick(entryIdValue: entryId, key: pickedKey)
-                } else if let index = self.entries.firstIndex(where: { $0.id == entryId }) {
-                    let previous = self.entries[index]
-                    let updated = BearyBearResponse.applying(key: pickedKey, to: previous)
-                    self.entries[index] = updated
-                    BearyBearResponse.persist(entry: updated)
-                    BearyHaptics.selection()
-                    BearyBearResponse.submit(previous: previous, updated: updated) { [weak self] rollback in
-                        guard let self = self, let rollback = rollback,
-                              let index = self.entries.firstIndex(where: { $0.id == entryId }) else { return }
-                        self.entries[index].emotes = rollback.emotes
-                        BearyBearResponse.persist(entry: rollback)
-                        BearyToast.show(in: self.view, message: BearyRepeatedCopy.operationFailedRetry)
-                    }
-                }
-            }
-        }
-        BearySystemSheet.present(sheet, from: self)
     }
 
     /// 菜单置顶入口（时间线 handlePinToggle 同款：只对本人篇；已满 3 篇时

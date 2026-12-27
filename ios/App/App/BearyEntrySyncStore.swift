@@ -2548,6 +2548,15 @@ enum BearyEntrySyncStore {
             didInstall: { bumpRevision(accountId: accountId) })
     }
 
+    static func commitResponse(accountId: Int, original: Entry, source: RowSnapshot,
+                               mine: String?, authorized: () -> Bool) -> RowReceipt? {
+        guard let directory = admittedDirectory(accountId: accountId, original: original,
+                                                source: source, authorized: authorized) else { return nil }
+        return installChange(.response(mine), in: directory, original: original, source: source, fence: .shared,
+            authorized: { authorized() && source.current() },
+            didInstall: { bumpRevision(accountId: accountId) })
+    }
+
     static func commitUnlock(accountId: Int, original: Entry, source: RowSnapshot,
                                authorized: () -> Bool) -> RowReceipt? {
         guard let directory = admittedDirectory(accountId: accountId, original: original,
@@ -2626,12 +2635,15 @@ enum BearyEntrySyncStore {
 
     private enum RowChange {
         case unarchive
+        case response(String?)
         case unlock
     }
 
     // Keep the original envelope, sibling rows and unknown fields.
+    // Only edit the requested fields. In particular, retain raw non-mine
+    // response objects including keys unknown to this version of the app.
     private static func changedBytes(_ bytes: Data, index: Int, expected: [Entry],
-                                     change: RowChange) -> Data? {
+                                     change: RowChange, original: Entry) -> Data? {
         guard let object = try? JSONSerialization.jsonObject(with: bytes) else { return nil }
         var envelope = object as? [String: Any]
         guard var items = (envelope?["items"] ?? object) as? [[String: Any]],
@@ -2642,6 +2654,16 @@ enum BearyEntrySyncStore {
             guard items[index]["archivedAt"] == nil else { return nil }
             items[index]["archived"] = 0
             items[index].removeValue(forKey: "archived_at")
+        case .response(let mine):
+            guard items[index]["archivedAt"] == nil else { return nil }
+            let prior = original.emotes ?? []
+            let raw = items[index]["emotes"]
+            guard raw == nil || raw is NSNull || raw is [[String: Any]] else { return nil }
+            let objects = (raw as? [[String: Any]]) ?? []
+            guard objects.count == prior.count else { return nil }
+            var kept = objects.indices.filter { prior[$0].mine != true }.map { objects[$0] }
+            if let mine { kept.append(["emote": mine, "count": 1, "mine": true]) }
+            items[index]["emotes"] = kept
         case .unlock:
             guard items[index]["faceLocked"] == nil, items[index]["faceLockedAt"] == nil,
                   items[index]["face_locked"] as? Int == 1 else { return nil }
@@ -2690,6 +2712,13 @@ enum BearyEntrySyncStore {
         case .unarchive:
             rows[index].archived = 0
             rows[index].archivedAt = nil
+        case .response(let mine):
+            var kept = (rows[index].emotes ?? []).filter { $0.mine != true }
+            if let mine {
+                guard !mine.isEmpty else { return nil }
+                kept.append(EmoteCount(emote: mine, count: 1, mine: true))
+            }
+            rows[index].emotes = kept
         case .unlock:
             guard original.isFaceLocked, rows[index].isFaceLocked else { return nil }
             rows[index].faceLocked = 0
@@ -2697,7 +2726,7 @@ enum BearyEntrySyncStore {
         }
         rows[index].updatedAt = max(Date.nowMs, revision + 1)
         guard let intended = changedBytes(bytes, index: index, expected: rows,
-                                          change: change) else { return nil }
+                                          change: change, original: original) else { return nil }
         // The temp file is outside live, backup and sync staging. No
         // directory creation, fallback reconstruction or quarantine.
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -2737,9 +2766,19 @@ enum BearyEntrySyncStore {
                                 authorized: authorized, didInstall: didInstall)
     }
 
-    static func testUnlock(in directory: URL, original: Entry, source: RowSnapshot,
+    static func testResponse(in directory: URL, original: Entry, source: RowSnapshot, mine: String?,
                              fence: BearyPeoplePublicationFence, authorized: () -> Bool,
                              didInstall: () -> Void) -> RowReceipt? {
+        let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
+              fence !== BearyPeoplePublicationFence.shared else { return nil }
+        return installChange(.response(mine), in: directory, original: original, source: source,
+                             fence: fence, authorized: authorized, didInstall: didInstall)
+    }
+
+    static func testUnlock(in directory: URL, original: Entry, source: RowSnapshot,
+                           fence: BearyPeoplePublicationFence, authorized: () -> Bool,
+                           didInstall: () -> Void) -> RowReceipt? {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
         guard directory.resolvingSymlinksInPath().path.hasPrefix(root + "/"),
               fence !== BearyPeoplePublicationFence.shared else { return nil }

@@ -23,6 +23,27 @@ enum BearyDiaryVaultGate {
     private static var verifiedOwner: BearyDiaryLock.MutationIdentity?
     private static var evaluatingOwner: BearyDiaryLock.MutationIdentity?
 
+    // Detail already verified the vault before opening, including diaries
+    // that are also locked. Do not grant an ordinary card reveal for them.
+    struct DetailAccess {
+        fileprivate let owner: BearyDiaryLock.MutationIdentity
+        fileprivate let id: String
+        fileprivate let archivedAt, lockRevision: Int?
+        fileprivate let locked: Bool
+
+        func permits(_ entry: Entry) -> Bool {
+            entry.isArchived && entry.id == id && entry.archivedAt == archivedAt
+                && entry.isFaceLocked == locked && entry.faceLockedAt == lockRevision && owner.active
+        }
+    }
+
+    static func detailAccess(for entry: Entry) -> DetailAccess? {
+        guard Thread.isMainThread, entry.isArchived, let id = entry.id, !id.isEmpty,
+              let verifiedOwner, verifiedOwner.active else { return nil }
+        return DetailAccess(owner: verifiedOwner, id: id, archivedAt: entry.archivedAt,
+                            lockRevision: entry.faceLockedAt, locked: entry.isFaceLocked)
+    }
+
     // Initializer restricted to this file. The original identity survives
     // list reloads. Each individual loading lifetime retires separately.
     final class Grant {

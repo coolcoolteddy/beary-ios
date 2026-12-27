@@ -35,6 +35,8 @@ import Photos
 import QuickLook
 
 final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
+    let responsePicker = BearyBearResponse.Picker()
+    let responseVaultAccess: BearyDiaryVaultGate.DetailAccess?
     let lockMenu = BearyDiaryLock.LockMenu()
 
 
@@ -80,6 +82,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onCloseRequest: (() -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        responsePicker.leave()
         lockMenu.leave()
         if let onCloseRequest = onCloseRequest {
             onCloseRequest()
@@ -577,6 +580,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
         lockMenu.leave()
         // An owned fullscreen picker temporarily covers this page.
         if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true
@@ -685,6 +689,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     init(entry: Entry) {
         self.entry = entry
         self.bookmarkEntryOwner = BearyBookmarkStore.currentOwner()
+        self.responseVaultAccess = BearyDiaryVaultGate.detailAccess(for: entry)
         // R22-A1：落盘桶按进页时账号钉住（let 属性须在 super.init 前初始化）。
         self.snapshotBucket = BearyDetailCache.bucket()
         super.init(nibName: nil, bundle: nil)

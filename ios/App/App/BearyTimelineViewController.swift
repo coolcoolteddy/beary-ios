@@ -26,6 +26,7 @@ import UIKit
 // MARK: - 时间线页
 
 class BearyTimelineViewController: UIViewController {
+    private(set) var responsePicker = BearyBearResponse.Picker()
     var lockMenu = BearyDiaryLock.LockMenu()
 
 
@@ -272,7 +273,10 @@ class BearyTimelineViewController: UIViewController {
     var selectedDayKey: String? {
         didSet {
             cachedSections = nil
-            if oldValue != selectedDayKey { lockMenu.leave() }
+            if oldValue != selectedDayKey {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
         }
     }
     /// 标签筛选（2026-12-13 整理负一屏 v8）：nil 为全部；非 nil 时时间线
@@ -281,7 +285,10 @@ class BearyTimelineViewController: UIViewController {
     var selectedTagFilter: String? {
         didSet {
             cachedSections = nil
-            if oldValue != selectedTagFilter { lockMenu.leave() }
+            if oldValue != selectedTagFilter {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
         }
     }
     /// 当前日记本 id（标签附属当前本，2026-12-13 Li 定）：标签筛选只在
@@ -290,7 +297,10 @@ class BearyTimelineViewController: UIViewController {
     var selectedBookId: String? {
         didSet {
             cachedSections = nil
-            if oldValue != selectedBookId { lockMenu.leave() }
+            if oldValue != selectedBookId {
+                lockMenu.leave()
+                responsePicker.leave()
+            }
         }
     }
     /// 筛选切换过渡（预览定版③）：旧内容快照层与代际——快速连切时旧
@@ -802,6 +812,7 @@ class BearyTimelineViewController: UIViewController {
         guard owner == BearyBookmarkStore.currentOwner() else { return }
         lockMenu = lockMenu.bound(to: owner)
         if replacing || footerCorpusIdentity != owner { footerCorpusRows.removeAll() }
+        responsePicker = responsePicker.bound(to: owner)
         footerCorpusIdentity = owner
         footerCorpusRows.formUnion(entries.compactMap(BearyBookmarkStore.CardRowSource.init))
         scheduleCardFooterProjection()
@@ -1009,6 +1020,7 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        responsePicker.presenterWillDisappear()
         lockMenu.leave()
     }
 
@@ -1116,6 +1128,7 @@ class BearyTimelineViewController: UIViewController {
 
 
     func pageDidLeave() {
+        responsePicker.leave()
         lockMenu.leave()
         // 离页即收掉飘落，回来按判定重新决定（开发者指定会再飘，
         // 正常节日当天已记已飘、不会重复）。
