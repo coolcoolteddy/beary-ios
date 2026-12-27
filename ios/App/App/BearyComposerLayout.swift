@@ -298,7 +298,7 @@ extension BearyComposerViewController {
             v.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(v)
         }
-        // v6-3：草稿 pill 文字 → 纯图标：官方 icon_tray 托盘形 24pt 墨色（深色反白），
+        // v6-3：草稿 pill 文字 → 纯图标：定版 icon_draft_box_24 24pt 墨色（深色反白），
         // 2026-12-14 Li 定去玻璃圆底裸图标（玻璃只留返回/保存），
         // 无文字、无数量角标、44pt 热区，位置仍在发布钮左边；行为全保留（点开草稿箱、
         // 引用面板打开时随发布钮同藏、iPad 动作表单锚点仍为本钮，见 didTapDraftBox
@@ -307,7 +307,7 @@ extension BearyComposerViewController {
         // 隐藏且宽度收 0（refreshDraftPillWidth），标题右缘随之伸到保存钮边。
         draftPillButton.setTitle(nil, for: .normal)
         draftPillButton.setAttributedTitle(nil, for: .normal)
-        draftPillButton.setImage(BearyIconImages.image(named: "icon_tray", pointSize: 24), for: .normal)
+        draftPillButton.setImage(BearyIconImages.image(named: "icon_draft_box_24", pointSize: 24), for: .normal)
         draftPillButton.tintColor = BearyColors.ink
         draftPillButton.accessibilityLabel = NSLocalizedString("settings.data_status.drafts", comment: "")
         draftPillButton.titleEdgeInsets = .zero

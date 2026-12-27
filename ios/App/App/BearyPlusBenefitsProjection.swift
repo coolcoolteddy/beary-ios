@@ -47,8 +47,8 @@ enum BearyPlusBenefitsProjection {
         Spec(id: "mcp", icon: "icon_link", order: 11),
         Spec(id: "support", icon: "icon_heart", order: 12),
         Spec(id: "transcribe", icon: "icon_mic", order: 13),
-        Spec(id: "app_icon", icon: "icon_mood", order: 14),
-        Spec(id: "widget", icon: "icon_widget", order: 15),
+        Spec(id: "app_icon", icon: "icon_app_icon_custom", order: 14),
+        Spec(id: "widget", icon: "icon_widget_panel", order: 15),
     ]
 
     static var catalogIDs: Set<String> {

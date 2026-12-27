@@ -253,7 +253,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         repairText.axis = .vertical
         repairText.spacing = BearySpace.xs
         repairText.alignment = .fill
-        let repairContent = UIStackView(arrangedSubviews: [BearySettingsUI.makeRowIcon("icon_file_check"), repairText, bearySettingsRowSpacer(), bearySettingsRowChevron()])
+        let repairContent = UIStackView(arrangedSubviews: [BearySettingsUI.makeRowIcon("icon_repair_document"), repairText, bearySettingsRowSpacer(), bearySettingsRowChevron()])
         repairContent.axis = .horizontal
         repairContent.spacing = BearySpace.md
         repairContent.alignment = .center
