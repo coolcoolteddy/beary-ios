@@ -132,17 +132,41 @@ final class BearyHeatmapGridModelTests: XCTestCase {
 
     func testConfigureAppliesModelOffMainAndDropsStaleResult() throws {
         let source = try heatmapSource()
-        let configure = try section(source, from: "func configure(dayCounts:", to: "private func beginConfigure()")
+        let configure = try section(source, from: "func configure(dayCounts:", to: "private func beginConfigure(visible:")
+        // Both entry points prepare on the model queue and publish only on main.
         XCTAssertTrue(configure.contains("heatmapModelQueue.async"))
         XCTAssertTrue(configure.contains("BearyHeatmapGridModel.prepare"))
+        XCTAssertTrue(configure.contains("DispatchQueue.main.async"))
         XCTAssertFalse(configure.contains("applyScopeState()"))
-        let apply = try section(source, from: "private func applyPreparedModel", to: "private static func displayMonths")
-        XCTAssertTrue(apply.contains("BearyHeatmapGridModel.accepts"))
-        XCTAssertTrue(apply.contains("applyScopeState()"))
-        XCTAssertTrue(apply.contains("onPreparedModelApplied"))
         let entries = try section(source, from: "func configure(entries:", to: "func configure(dayCounts:")
         XCTAssertTrue(entries.contains("heatmapModelQueue.async"))
         XCTAssertTrue(entries.contains("BearyHeatmapProjection.make"))
+        XCTAssertTrue(entries.contains("BearyHeatmapGridModel.prepare"))
+        XCTAssertTrue(entries.contains("DispatchQueue.main.async"))
+        XCTAssertFalse(entries.contains("applyScopeState()"))
+
+        let begin = try section(source, from: "private func beginConfigure(visible:", to: "private func applyPreparedModel")
+        XCTAssertTrue(begin.contains("configureGeneration += 1"))
+        XCTAssertTrue(begin.contains("pendingRead = reviewRead"))
+        XCTAssertTrue(begin.contains("admission.begin"))
+        XCTAssertTrue(begin.contains("modelRead?.isCurrent != true"))
+        XCTAssertTrue(begin.contains("concealExpiredModel()"))
+        XCTAssertTrue(begin.contains("isHidden = true"))
+
+        let apply = try section(source, from: "private func applyPreparedModel", to: "private static func displayMonths")
+        XCTAssertTrue(apply.contains("BearyHeatmapGridModel.accepts"))
+        XCTAssertTrue(apply.contains("pendingRead.isCurrent"))
+        XCTAssertTrue(apply.contains("admission.mayShow"))
+        XCTAssertTrue(apply.contains("current: reviewRead === pendingRead"))
+        XCTAssertTrue(apply.contains("retirePaperHeatmap()"))
+        XCTAssertTrue(apply.contains("applyScopeState()"))
+        XCTAssertTrue(apply.contains("onPreparedModelApplied"))
+        let admitted = try XCTUnwrap(apply.range(of: "admission.mayShow"))
+        let published = try XCTUnwrap(apply.range(of: "preparedModel = model"))
+        XCTAssertLessThan(admitted.lowerBound, published.lowerBound)
+        let current = try XCTUnwrap(apply.range(of: "modelRead?.isCurrent == true"))
+        let visible = try XCTUnwrap(apply.range(of: "isHidden = false"))
+        XCTAssertLessThan(current.lowerBound, visible.lowerBound)
     }
 
     func testCachedGridKeepsDotsAndOnlyLongPressRevealsMoods() throws {

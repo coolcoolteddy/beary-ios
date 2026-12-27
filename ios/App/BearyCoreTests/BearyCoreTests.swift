@@ -3279,23 +3279,43 @@ final class BearyPeopleModuleVisibilityTests: XCTestCase {
         XCTAssertTrue(peopleSource.contains("if!people.isEmpty{returntrue}"))
         XCTAssertTrue(peopleSource.contains(
             "returngroups.contains{$0.personId==nil&&!$0.ignored}"))
+        // R2 creates a hidden shelf and makes the empty decision only after
+        // a generation-bound background projection has been verified.
         XCTAssertTrue(peopleSource.contains(
-            "guardisVisible(people:people,groups:groups)else{returnnil}"))
+            "guardletproof,letstamp,stamp.scope==proof.scope,stamp.isCurrentForPresentation()else{returnnil}"))
         XCTAssertTrue(peopleSource.contains(")->UIView?"))
         XCTAssertFalse(peopleSource.contains("people.module.empty"))
         XCTAssertTrue(peopleSource.contains("people.module.unnamed_format"))
         XCTAssertTrue(peopleSource.contains("people.title"))
+        let shelfStart = try XCTUnwrap(peopleSource.range(of: "privatefinalclassBearyReviewPeopleShelf:UIView"))
+        let shelfEnd = try XCTUnwrap(peopleSource.range(of: "privatefinalclassBearyPersonPaperDeck:", range: shelfStart.upperBound..<peopleSource.endIndex))
+        let shelf = String(peopleSource[shelfStart.lowerBound..<shelfEnd.lowerBound])
+        let hidden = try XCTUnwrap(shelf.range(of: "isHidden=trueaccessibilityElementsHidden=true"))
+        let worker = try XCTUnwrap(shelf.range(of: "BearyPeopleStore.presentationQueue.async"))
+        let visible = try XCTUnwrap(shelf.range(of: "guardBearyPeopleModule.isVisible(people:people,groups:groups)else{return}"))
+        let main = try XCTUnwrap(shelf.range(of: "DispatchQueue.main.async"))
+        let publish = try XCTUnwrap(shelf.range(of: "self.accessibilityElementsHidden=falseself.isHidden=false"))
+        XCTAssertLessThan(hidden.lowerBound, worker.lowerBound)
+        XCTAssertLessThan(worker.lowerBound, visible.lowerBound)
+        XCTAssertLessThan(visible.lowerBound, main.lowerBound)
+        XCTAssertLessThan(main.lowerBound, publish.lowerBound)
+        XCTAssertTrue(shelf.contains("ifletprojection,!scan.accepts(projection.generation,projection.revision){return}"))
+        XCTAssertTrue(shelf.contains("self.stamp==stamp,stamp.isFullyCurrent(),BearyPeopleStore.displayedPeople(in:proof)==peopleelse{return}"))
+        XCTAssertTrue(shelf.contains("guardstamp.isCurrentForPresentation()else{self.clearExpiredRows();return}"))
+        XCTAssertTrue(shelf.contains("guardstamp?.isCurrentForPresentation()!=trueelse{return}isHidden=trueaccessibilityElementsHidden=true"))
+        XCTAssertTrue(shelf.contains("rows.forEach{$0.revokePhotos();$0.removeFromSuperview()}"))
 
         XCTAssertTrue(layoutSource.contains("letpeopleView:UIView?"))
-        XCTAssertTrue(layoutSource.contains("ifletpeopleView{"))
-        XCTAssertTrue(layoutSource.contains("totalHeight+=16+peopleView.frame.height"))
+        XCTAssertTrue(layoutSource.contains("ifletpeopleView,!peopleView.isHidden,peopleView.frame.height>0{"))
+        XCTAssertTrue(layoutSource.contains("retain(peopleView)totalHeight=peopleView.frame.maxY"))
         XCTAssertFalse(layoutSource.contains("letpeopleView:UIView="))
-        XCTAssertTrue(layoutSource.contains("ifletpeopleView{peopleView.frame="))
+        XCTAssertTrue(layoutSource.contains("cachedPeopleModuleSignature==peopleSignature,peopleStamp?.isCurrentForPresentation()==true"))
+        XCTAssertTrue(layoutSource.contains("guardletself,self.cachedPeopleModuleView===shelfelse{return}self.refreshFooter()"))
 
-        // Exposure refresh must update the named-memory projection without
-        // losing the existing footer refresh and visible-page scanner.
+        // Exposure refresh updates both projections, the footer, and the
+        // visible-page scanner without depending on a currently visible shelf.
         XCTAssertTrue(profileSource.contains(
-            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshRandomPersonMemory()refreshFooter()startPeopleRecognitionIfNeeded()}"))
+            "@objcprivatefunchandlePeopleExposureChanged(){guardisViewLoadedelse{return}refreshReviewWeek()refreshRandomPersonMemory()refreshFooter()startPeopleRecognitionIfNeeded()}"))
         // An initially hidden module cannot launch its own scanner. The visible
         // Review page must start the same authorized scan without requiring a module.
         XCTAssertTrue(profileSource.contains("@objcfuncstartPeopleRecognitionIfNeeded(){guardyearReviewPageActive,isOwnProfile,isViewLoaded,!view.isHidden,view.window!=nil,UIApplication.shared.applicationState==.activeelse{return}"))

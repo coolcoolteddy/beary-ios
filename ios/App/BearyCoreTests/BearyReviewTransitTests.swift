@@ -339,7 +339,10 @@ extension BearyReviewTransitTests {
     func testOffMainReportRequestDoesNotReadAuthorityOrBlockMain() async {
         var checks = 0
         let item = BearyReviewReportItem(.text("synthetic")) { _ in checks += 1; return true }
-        let sheet = UIActivityViewController(activityItems: [item], applicationActivities: nil)
+        // This test invokes the real item-source callback directly. Keep UIKit
+        // from independently querying the tested item while main awaits the
+        // background callback; integration with [item] is tested separately.
+        let sheet = UIActivityViewController(activityItems: ["synthetic placeholder"], applicationActivities: nil)
         item.bind(sheet)
         let target = UIActivity.ActivityType(rawValue: "test.report.background")
         let denied: Bool = await withCheckedContinuation { continuation in
@@ -351,6 +354,7 @@ extension BearyReviewTransitTests {
         XCTAssertTrue(denied)
         XCTAssertEqual(checks, 0)
         XCTAssertEqual(item.activityViewController(sheet, itemForActivityType: target) as? String, "synthetic")
+        XCTAssertEqual(checks, 1)
         item.finish()
     }
 }
