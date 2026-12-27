@@ -683,7 +683,7 @@ extension BearyPlantOnboardingViewController {
         ])
 
         configureTool(dateChip, icon: "icon_calendar", label: "onboarding.plant.date_tool_v2", action: #selector(dateChipTapped))
-        configureTool(weatherChip, icon: "icon_weather_tool", label: "timeline.composer.add_weather", action: nil)
+        configureTool(weatherChip, icon: "icon_weather_tool_refined", label: "timeline.composer.add_weather", action: nil)
         weatherChip.menu = makeWeatherMenu()
         weatherChip.showsMenuAsPrimaryAction = true
         configureTool(photoButton, icon: "icon_image", label: "onboarding.plant.add_photo", action: #selector(photoTapped))
