@@ -59,9 +59,9 @@ class Safety(unittest.TestCase):
                 self.assertNotIn('.button', interactivity)
                 self.assertNotIn('accessibilityActivate()', source)
         manual = part(timeline, 'func beginCustomPullRefresh()', 'func endCustomPullRefresh()')
-        self.assertIn('beginPullSyncSeam(willSync: !throttled)', manual)
-        self.assertIn('BearyEntrySync.shared.syncNow()', manual)
-        self.assertLess(manual.index('if throttled'), manual.index('BearyEntrySync.shared.syncNow()'))
+        self.assertIn('beginPullSyncSeam(willSync: willSync)', manual)
+        self.assertIn('if willSync { BearyEntrySync.shared.syncNow() }', manual)
+        self.assertLess(manual.index('BearyEntrySync.shared.syncNow()'), manual.index('if throttled'))
         self.assertIn('extraLegRoadKinds[key] = nil', runner)
 
     def test_local_and_throttled_completion_not_success(self):
@@ -72,8 +72,41 @@ class Safety(unittest.TestCase):
         self.assertNotIn('BearyHaptics.selection', finish)
         self.assertIn('guard willSync, !syncSeamOffline', begin)
         self.assertIn('if !syncSeamShownSyncing { syncSeamManualPullHapticPending = false }', finish)
-        self.assertIn('beginPullSyncSeam(willSync: !throttled)', timeline)
-        self.assertLess(timeline.index('if throttled {\n            endCustomPullRefresh()'), timeline.index('BearyEntrySync.shared.syncNow()'))
+        self.assertIn('beginPullSyncSeam(willSync: willSync)', timeline)
+        self.assertLess(timeline.index('BearyEntrySync.shared.syncNow()'), timeline.index('if throttled {\n            endCustomPullRefresh()'))
+
+    def test_recent_list_read_does_not_consume_a_manual_sync(self):
+        manual = part(timeline, 'func beginCustomPullRefresh()', 'func endCustomPullRefresh()')
+        self.assertIn('if isCustomPullRefreshing || timelineState == .loading', manual)
+        self.assertIn('BearyEntrySync.shared.displaySyncState == .syncing', manual)
+        self.assertIn('lastTimelineFirstPageSuccessAt, interval: 5', manual)
+        self.assertEqual(manual.count('BearyEntrySync.shared.syncNow()'), 1)
+        # The parent returns before dispatch; this exact causal ordering
+        # must reverse independently of identity or presentation assertions.
+        self.assertLess(manual.index('BearyEntrySync.shared.syncNow()'), manual.index('if throttled'))
+        self.assertIn('let willSync = BearyEntrySync.shared.displayAccountId != nil', manual)
+        self.assertIn('if willSync { BearyEntrySync.shared.syncNow() }', manual)
+        self.assertLess(manual.index('if throttled'), manual.index('reloadTimeline(keepSelectedDay: true)'))
+        self.assertIn('if throttled {\n            endCustomPullRefresh()\n            return', manual)
+        # Synthetic gesture policy, not a transport receipt: manual admission
+        # is independent of first-page freshness, actual running legs stay
+        # deduplicated, and an unresolved identity never starts a sync.
+        def gesture(*, recent_page=False, has_rows=True, state='usingLocal',
+                    busy=False, loading=False, account=42):
+            if busy or loading or state == 'syncing':
+                return (0, 0)
+            return (int(account is not None), int(not (recent_page and has_rows)))
+        for state in ('usingLocal', 'failed', 'synced'):
+            self.assertEqual(gesture(recent_page=True, state=state), (1, 0))
+            self.assertEqual(gesture(recent_page=False, state=state), (1, 1))
+        self.assertEqual(gesture(recent_page=True, has_rows=False), (1, 1))
+        self.assertEqual(gesture(recent_page=True, account=-1), (1, 0))
+        self.assertEqual(gesture(recent_page=True, account=None), (0, 0))
+        self.assertEqual(gesture(account=None), (0, 1))
+        for state in ('usingLocal', 'failed', 'synced'):
+            self.assertEqual(gesture(state=state, busy=True), (0, 0))
+            self.assertEqual(gesture(state=state, loading=True), (0, 0))
+        self.assertEqual(gesture(state='syncing'), (0, 0))
 
     def test_scope_current_snapshot_before_notification(self):
         self.assertIn('sync.publishedSyncStates[$0]', source)
