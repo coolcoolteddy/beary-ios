@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import UIKit
 import CoreImage
 import AVFoundation
@@ -4203,17 +4204,18 @@ final class BearyPeopleAvatarTests: XCTestCase {
         let link = BearyPersonAvatar.linked(ref, groupID: "g")
         try files.replace(initial, owner: -1, id: "p")
         let path = files.location(owner: -1, id: "p")
-        let attrs = try FileManager.default.attributesOfItem(atPath: path.path)
-        XCTAssertEqual(attrs[.protectionKey] as? FileProtectionType, .complete)
+        checkAvatarProtection(at: path, root: root, stage: "initial")
         XCTAssertEqual(try files.directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
         XCTAssertNil(try files.read(owner: 42, id: "p"))
         XCTAssertNil(try files.read(owner: -1, id: "q"))
         let undo = try files.read(owner: -1, id: "p")
         XCTAssertEqual(undo, initial)
         try files.replace(link, owner: -1, id: "p")
+        checkAvatarProtection(at: path, root: root, stage: "replacement")
         XCTAssertEqual(try files.read(owner: -1, id: "p"), link)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: files.directory.path).count, 1)
         try files.replace(undo, owner: -1, id: "p")
+        checkAvatarProtection(at: path, root: root, stage: "undo")
         XCTAssertThrowsError(try files.replace(.picked(Data(), anchor: nil), owner: -1, id: "p"))
         XCTAssertEqual(try files.read(owner: -1, id: "p"), initial)
         try files.replace(nil, owner: -1, id: "p")
@@ -4223,5 +4225,134 @@ final class BearyPeopleAvatarTests: XCTestCase {
         try files.clear()
         try files.clear()
         XCTAssertFalse(FileManager.default.fileExists(atPath: files.directory.path))
+    }
+
+    private enum ProtectionResult: String {
+        case verified, unobservable, mismatch
+
+        static func assess(avatar: Any?, written: Any?, assigned: Any?) -> Self {
+            #if targetEnvironment(simulator)
+            if avatar == nil && written == nil && assigned == nil { return .unobservable }
+            #endif
+            // A present but unrecognized value must never count as a missing key.
+            for raw in [avatar, written, assigned] {
+                let name = (raw as? FileProtectionType)?.rawValue ?? (raw as? String)
+                guard name == FileProtectionType.complete.rawValue else { return .mismatch }
+            }
+            return .verified
+        }
+    }
+
+    private func checkAvatarProtection(at avatar: URL, root: URL, stage: String, line: UInt = #line) {
+        let manager = FileManager.default
+        let control = root.appendingPathComponent(UUID().uuidString)
+        do {
+            // A sibling of the avatar directory, outside the protected directory's inheritance.
+            try Data([0x41, 0x56]).write(to: control, options: [.atomic, .completeFileProtection])
+            var subject = stat(), probe = stat()
+            guard Darwin.lstat(avatar.path, &subject) == 0, Darwin.lstat(control.path, &probe) == 0,
+                  subject.st_dev == probe.st_dev, subject.st_ino != probe.st_ino else {
+                XCTFail("Expected independent same-volume files (\(stage))", line: line)
+                return
+            }
+            let observed = try manager.attributesOfItem(atPath: avatar.path)[.protectionKey]
+            let written = try manager.attributesOfItem(atPath: control.path)[.protectionKey]
+            try manager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: control.path)
+            let assigned = try manager.attributesOfItem(atPath: control.path)[.protectionKey]
+            let result = ProtectionResult.assess(avatar: observed, written: written, assigned: assigned)
+            func rawType(_ raw: Any?) -> String {
+                raw.map { String(reflecting: type(of: $0)) } ?? "nil"
+            }
+            let report = "Avatar protection \(stage) \(result.rawValue) — avatar \(rawType(observed)), "
+                + "control write \(rawType(written)), control set \(rawType(assigned))"
+            let attachment = XCTAttachment(string: report)
+            attachment.lifetime = .keepAlways
+            add(attachment)
+            if result == .unobservable {
+                print("\(report). Simulator cannot verify file protection. Device verification required.")
+            } else {
+                XCTAssertEqual(result, .verified, report, line: line)
+            }
+        } catch {
+            XCTFail("Avatar protection probe failed (\(stage), \(type(of: error)))", line: line)
+        }
+    }
+
+    func testAvatarProtectionRequiresCompleteOrSimulatorWithAllThreeKeysMissing() {
+        let complete = FileProtectionType.complete
+        let raw = complete.rawValue
+        XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: raw, assigned: raw as NSString), .verified)
+        XCTAssertEqual(ProtectionResult.assess(avatar: raw as NSString, written: complete, assigned: raw), .verified)
+        for bad in [nil, FileProtectionType.completeUntilFirstUserAuthentication, "unknown", NSNull()] as [Any?] {
+            XCTAssertEqual(ProtectionResult.assess(avatar: bad, written: complete, assigned: complete), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: bad, assigned: complete), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: complete, written: complete, assigned: bad), .mismatch)
+        }
+        for present in [complete, NSNull()] as [Any] {
+            XCTAssertEqual(ProtectionResult.assess(avatar: present, written: nil, assigned: nil), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: present, assigned: nil), .mismatch)
+            XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: present), .mismatch)
+        }
+        #if targetEnvironment(simulator)
+        XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: nil), .unobservable)
+        #else
+        XCTAssertEqual(ProtectionResult.assess(avatar: nil, written: nil, assigned: nil), .mismatch)
+        #endif
+    }
+
+    func testAvatarReplaceRequiresAtomicCompleteProtectionAndBackupExclusion() throws {
+        let url = URL(fileURLWithPath: #file)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("App/BearyAPIModels.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+            .replacingOccurrences(of: "\r\n", with: "\n")
+
+        // Metadata can be unobservable on Simulator. Pin the actual method body,
+        // including the write arguments. Extra comments, strings or branches cannot
+        // substitute for any statement in this short, straight-line write path.
+        let write = "try data.write(to: url, options: [.atomic, .completeFileProtection])"
+        let expected = """
+        let url = location(owner: owner, id: id)
+        guard let avatar else { try remove(url); return }
+        if case let .picked(bytes, _) = avatar, bytes.isEmpty || bytes.count > BearyPersonAvatar.byteLimit {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        let data = try JSONEncoder().encode(avatar)
+        guard data.count <= 2 * BearyPersonAvatar.byteLimit else { throw CocoaError(.fileWriteOutOfSpace) }
+        var folder = directory
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+            attributes: [.protectionKey: FileProtectionType.complete])
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        \(write)
+        """
+        func protectedWriter(in text: String) -> Bool {
+            let files = text.components(separatedBy: "\nstruct BearyPersonAvatarFiles {")
+            guard files.count == 2, let members = files[1].components(separatedBy: "\n}").first else { return false }
+            let methods = members.components(separatedBy:
+                "\n    func replace(_ avatar: BearyPersonAvatar?, owner: Int, id: String) throws {")
+            guard methods.count == 2, let end = methods[1].range(of: "\n    }\n") else { return false }
+            let body = methods[1][..<end.lowerBound]
+            return body.split(whereSeparator: { $0.isWhitespace }) == expected.split(whereSeparator: { $0.isWhitespace })
+        }
+
+        XCTAssertTrue(protectedWriter(in: source), "Review BearyPersonAvatarFiles.replace and its actual write options")
+        let weak = "try data.write(to: url, options: [.atomic])"
+        let mutations = [
+            (write, weak),
+            (write, "try data.write(to: url, options: [.completeFileProtection])"),
+            (write, "// \(write)\n        \(weak)"),
+            (write, "/* \(write) */ \(weak)"),
+            (write, "if false { \(write) }"),
+            ("attributes: [.protectionKey: FileProtectionType.complete]", "attributes: nil"),
+            ("values.isExcludedFromBackup = true", "values.isExcludedFromBackup = false")
+        ]
+        for (original, replacement) in mutations {
+            let mutant = source.replacingOccurrences(of: original, with: replacement)
+            XCTAssertTrue(mutant != source)
+            XCTAssertFalse(protectedWriter(in: mutant), replacement)
+        }
     }
 }

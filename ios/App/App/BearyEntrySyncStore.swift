@@ -562,8 +562,8 @@ enum BearyLegacyRetirement {
     }
 }
 
-// Identity checks for sample installation only. Keep the original directory
-// open so that unlink/recreate cannot recycle its inode during staging.
+// No-follow identities for sample installation and full-sync swaps.
+// Sample installation also pins the original directory during staging.
 fileprivate enum SampleNode: Equatable {
     case absent
     case directory(dev_t, ino_t)
@@ -3049,12 +3049,19 @@ enum BearyEntrySyncStore {
     /// 标记只在换盘成功后写（总数 = 本批总篇数），失败时删标记。
     @discardableResult
     static func commitFullSync(accountId: Int, grouped: [String: [Entry]]) -> Bool {
-        // D23：活盘是高版本写的整盘只读，不换盘、不删标记。
-        guard !liveArchiveIsNewerSchema(accountId: accountId) else { return false }
-        recoverIfNeeded(accountId: accountId)
         guard let liveDir = accountDir(accountId: accountId),
               let staging = stagingDir(accountId: accountId),
-              let backup = backupDir(accountId: accountId) else { return false }
+              let backup = backupDir(accountId: accountId),
+              SampleNode.read(liveDir) != nil, SampleNode.read(backup) != nil else { return false }
+        recoverIfNeeded(accountId: accountId)
+        guard let liveNode = SampleNode.read(liveDir), let backupNode = SampleNode.read(backup) else { return false }
+        // A blocker is not a replacement archive. Keep both paths if recovery
+        // could not restore a missing live directory or a file blocks it.
+        if backupNode != .absent {
+            guard case .directory = liveNode else { return false }
+        }
+        // D23：活盘是高版本写的整盘只读，不换盘、不删标记。
+        guard !liveArchiveIsNewerSchema(accountId: accountId) else { return false }
         // 旧 staging 是上次中断的残留，先清掉。
         try? FileManager.default.removeItem(at: staging)
         do {
@@ -3143,21 +3150,22 @@ enum BearyEntrySyncStore {
         // 换盘：活盘 → .bak（保留上一份完整版本），staging → 活盘。
         BearyPeoplePublicationFence.shared.begin()
         defer { BearyPeoplePublicationFence.shared.end() }
-        guard stagePendingRefetch(from: liveDir, to: staging) else {
+        guard stagePendingRefetch(from: liveDir, to: staging),
+              SampleNode.read(liveDir) == liveNode, SampleNode.read(backup) == backupNode else {
+            try? FileManager.default.removeItem(at: staging)
+            if case .directory = liveNode, SampleNode.read(liveDir) == liveNode {
+                removeCompletion(accountId: accountId)
+            }
+            return false
+        }
+        let liveExists = liveNode != .absent
+        do {
+            if backupNode != .absent { try FileManager.default.removeItem(at: backup) }
+            if liveExists { try FileManager.default.moveItem(at: liveDir, to: backup) }
+        } catch {
             try? FileManager.default.removeItem(at: staging)
             removeCompletion(accountId: accountId)
             return false
-        }
-        try? FileManager.default.removeItem(at: backup)
-        let liveExists = FileManager.default.fileExists(atPath: liveDir.path)
-        if liveExists {
-            do {
-                try FileManager.default.moveItem(at: liveDir, to: backup)
-            } catch {
-                try? FileManager.default.removeItem(at: staging)
-                removeCompletion(accountId: accountId)
-                return false
-            }
         }
         do {
             try FileManager.default.moveItem(at: staging, to: liveDir)
@@ -4264,6 +4272,13 @@ enum BearyEntrySyncStore {
     }
 
     static func stagePendingRefetch(from live: URL, to staging: URL) -> Bool {
+        // Only an absent leaf (ENOENT) or a regular file has no child queue.
+        // Never infer either from a failed directory listing or sidecar read.
+        guard let node = SampleNode.read(live) else { return false }
+        switch node {
+        case .absent, .file: return true
+        case .directory: break
+        }
         do {
             let names = try FileManager.default.contentsOfDirectory(atPath: live.path)
             for name in names where name == publishRefetchFileName || name.hasPrefix(publishRefetchFileName + ".bad-") {
@@ -4274,10 +4289,6 @@ enum BearyEntrySyncStore {
                 guard try Data(contentsOf: source) == Data(contentsOf: target) else { return false }
             }
             return true
-        } catch let error as NSError where error.domain == NSCocoaErrorDomain
-            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
-            var info = stat()
-            return lstat(live.path, &info) != 0 && errno == ENOENT
         } catch { return false }
     }
 
