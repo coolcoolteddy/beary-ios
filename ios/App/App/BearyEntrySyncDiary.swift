@@ -295,18 +295,7 @@ extension BearyEntrySync {
                             self.scheduleOutboxRetry(accountId: run.accountId, atMs: retryAtMs)
                         }
                     }
-                    // 发布后补拉待办：本轮全量同步已拉回的篇不再待补拉——
-                    // 把已在拉到集合里的待办摘掉（“同步中”后缀随之清掉，
-                    // 不等下次 kick 的重拉）；本轮没拉到的待办留待重拉。
-                    if !fetchedIds.isEmpty {
-                        var pending = BearyEntrySyncStore.loadPendingPublishRefetch(accountId: run.accountId)
-                        let before = pending.count
-                        pending.removeAll { fetchedIds.contains($0.entryId) }
-                        if pending.count != before {
-                            _ = BearyEntrySyncStore.savePendingPublishRefetch(accountId: run.accountId, items: pending)
-                            self.publishPendingRefetch(accountId: run.accountId)
-                        }
-                    }
+                    // fetchedIds has no pre-GET intent or version. Only the pinned refetch may dequeue.
                 } else {
                     self.diaryFailedAccountId = run.accountId
                 }

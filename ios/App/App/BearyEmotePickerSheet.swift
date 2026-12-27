@@ -77,7 +77,7 @@ private enum BearyEmoteRecentStore {
     }
 }
 
-/// 节日组（composer 模式新增节）：11 组×20 款，与 BearyText.festivalMoodKeys 同表。
+/// 节日组（composer 模式新增节）：16 组×20 款，与 BearyText.festivalMoodKeys 同表。
 /// 组名走本地化（emote_picker.festival.<id>），英文为 agent 译法、非 Li 定版。
 private struct BearyEmoteFestivalGroup {
     let id: String
@@ -98,6 +98,11 @@ private let bearyEmoteFestivalGroups: [BearyEmoteFestivalGroup] = [
     BearyEmoteFestivalGroup(id: "halloween", titleKey: "emote_picker.festival.halloween", keys: BearyText.halloweenMoodKeys, representativeKey: "pumpkin"),
     BearyEmoteFestivalGroup(id: "dayofthedead", titleKey: "emote_picker.festival.dayofthedead", keys: BearyText.dayofthedeadMoodKeys, representativeKey: "marigoldbloom"),
     BearyEmoteFestivalGroup(id: "christmas", titleKey: "emote_picker.festival.christmas", keys: BearyText.christmasMoodKeys, representativeKey: "christmastree"),
+    BearyEmoteFestivalGroup(id: "qingming", titleKey: "emote_picker.festival.qingming", keys: BearyText.qingmingMoodKeys, representativeKey: "qingmingrainumbrella"),
+    BearyEmoteFestivalGroup(id: "dongzhi", titleKey: "emote_picker.festival.dongzhi", keys: BearyText.dongzhiMoodKeys, representativeKey: "dongzhidumplingsvinegar"),
+    BearyEmoteFestivalGroup(id: "valentine", titleKey: "emote_picker.festival.valentine", keys: BearyText.valentineMoodKeys, representativeKey: "valentineheartarrow"),
+    BearyEmoteFestivalGroup(id: "duanwu", titleKey: "emote_picker.festival.duanwu", keys: BearyText.duanwuMoodKeys, representativeKey: "duanwudragonboat"),
+    BearyEmoteFestivalGroup(id: "chongyang", titleKey: "emote_picker.festival.chongyang", keys: BearyText.chongyangMoodKeys, representativeKey: "chongyangmountainview"),
 ]
 
 
@@ -358,20 +363,23 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     private var capsuleBar: BearyEmoteCapsuleBarView?
 
     /// 页划分（2026-12-15 Li 定）：平时只有小熊一页（40 只）；节日期间
-    /// 底部多一栏当天节日（该节日全部表情），过节消失。节日判定复用
+    /// 底部增加当天适用的节日栏（各组全部表情），过节消失。节日判定复用
     /// 节日飘落的 BearyFestival 表（含开发者「节日期间」开关）。
     private enum Page: Equatable {
         case builtin
         case festivalGroup(Int)
     }
-    private var pages: [Page] {
+    // Freeze category identities for this sheet, including days with two eligible
+    // festivals. A midnight rollover cannot invalidate an active collection index.
+    private lazy var pages: [Page] = {
         var result: [Page] = [.builtin]
-        if let festival = BearyFestival.currentPeriodFestival(),
-           let index = bearyEmoteFestivalGroups.firstIndex(where: { $0.id == festival.rawValue }) {
-            result.append(.festivalGroup(index))
+        for festival in BearyFestival.currentPeriodFestivals() {
+            if let index = bearyEmoteFestivalGroups.firstIndex(where: { $0.id == festival.rawValue }) {
+                result.append(.festivalGroup(index))
+            }
         }
         return result
-    }
+    }()
     /// 当前页下标；打开默认小熊表情页（composer 第 1 页、回应第 0 页）。
     private var currentPageIndex = 0
     private var hasRecentSection: Bool { !recentEmoteKeys.isEmpty }
@@ -396,7 +404,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
 
     /// 底部悬浮胶囊分类条：唯一分类入口（2026-11-27 Li 定合并：节日组 pill 行
     /// 并进本条，上面那排删掉）。一排横向可滑，放下所有分类：自定义／内置／
-    /// 节日 11 组（自定义最左；节日项由单项展开成 11 组；最近使用不进本条，
+    /// 节日组（最近使用不进本条，
     /// 它在小熊表情页顶部）；不足 2 类（无可切换对象）时不建条。胶囊项与页
     /// 一一对应，下标即页下标。分类名：custom 复用既有 key；builtin 无既有
     /// key，新加 emote_picker.section.builtin（英文为 agent 译法、非 Li 定版）；
@@ -928,8 +936,8 @@ final class BearyEmotePickerSheetCell: UICollectionViewCell {
 
 /// 底部悬浮胶囊分类条（2026-11-25 Li 定，预览定版；2026-11-27 Li 定合并：
 /// 节日组 pill 行并进本条，底下单一一排分类）：圆角胶囊钉在 sheet 底部，
-/// 分类图标一排横向可滑（自定义／内置／节日 11 组，自定义最左；节日项由单项
-/// 展开成 11 组；最近使用不进本条，它在小熊表情页顶部），选中图标上抬 14pt
+/// 分类图标一排横向可滑（内置／当天节日；最近使用不进本条，
+/// 它在小熊表情页顶部），选中图标上抬 14pt
 /// ＋下方小圆点；点按切到对应页；条常驻底部，网格在条下滚动，末行由底
 /// contentInset 顶到条上方。项少放得下时按可用宽均分，放不下时每项 60pt
 /// 横向可滑。

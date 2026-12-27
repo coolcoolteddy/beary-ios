@@ -4,6 +4,22 @@ import UIKit
 
 final class BearySearchBookmarkRow: UIButton {
     let bookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
+    weak var thumbnail: UIImageView?
+    weak var thumbnailRetry: BearyFeedRetryButton?
+    var thumbnailBinding: BearySearchThumbnail.Binding?
+
+    func retireThumbnail() {
+        guard let binding = thumbnailBinding else { return }
+        binding.invalidate()
+        thumbnailBinding = nil
+        thumbnailRetry?.isHidden = true
+        thumbnail?.bearySetImageWithBlurUp(url: nil)
+    }
+
+    override func willMove(toSuperview newSuperview: UIView?) {
+        if newSuperview == nil { retireThumbnail() }
+        super.willMove(toSuperview: newSuperview)
+    }
 }
 
 extension BearySearchViewController {
@@ -117,10 +133,7 @@ extension BearySearchViewController {
             thumb.layer.cornerRadius = BearyCorners.single
             thumb.accessibilityIgnoresInvertColors = true
             thumb.layer.masksToBounds = true
-            // 搜索首图重试走共享 bearyFeedLoadImage（BearyFeedRetryButton 型）：
-            // 视觉一字不动——仍是 24pt icon_refresh、ink 色、无底色、无圆角、
-            // 44×44 居中压图；不用共享 bearyFeedRetryButton() 工厂（它带 bg 底色
-            // 与 gray 色，44 框下会盖住缩略图）。
+            // Keep the original retry icon and 44 pt hit area.
             let thumbRetryButton = BearyFeedRetryButton(type: .custom)
             thumbRetryButton.translatesAutoresizingMaskIntoConstraints = false
             thumbRetryButton.setImage(BearyIconImages.image(named: "icon_refresh", pointSize: 24), for: .normal)
@@ -128,7 +141,15 @@ extension BearySearchViewController {
             thumbRetryButton.isHidden = true
             thumbRetryButton.accessibilityLabel = NSLocalizedString("common.retry", comment: "")
             thumbRetryButton.accessibilityHint = NSLocalizedString("search.thumb_retry_hint", comment: "")
-            thumbRetryButton.addTarget(self, action: #selector(thumbRetryTapped(_:)), for: .touchUpInside)
+            thumbRetryButton.addAction(UIAction { [weak self, weak row] _ in
+                guard let row else { return }
+                guard let self, self.entryRowById[entryId] === row,
+                      let current = self.entryForRowId(entryId) else {
+                    row.retireThumbnail()
+                    return
+                }
+                self.bindSearchThumbnail(current, to: row, retry: true)
+            }, for: .touchUpInside)
             thumbRetryButton.bearyAddPressFeedback()
             let thumbWrap = UIView()
             thumbWrap.translatesAutoresizingMaskIntoConstraints = false
@@ -144,15 +165,16 @@ extension BearySearchViewController {
                 thumbRetryButton.widthAnchor.constraint(equalToConstant: 44),
                 thumbRetryButton.heightAnchor.constraint(equalToConstant: 44),
             ])
-            // blurUp: true 与 #2183 改走 BlurUp 后的 load() 同口径；重试由
-            // bearyFeedPerformRetry（forceRetry）接管，代次守卫不再需要
-            // （见文件末尾注释）。
-            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
-                thumb.image = localImage
-                thumbRetryButton.isHidden = true
-                thumbRetryButton.retryURL = nil
-            } else {
-                bearyFeedLoadImage(into: thumb, url: BearyImageURLs.imageURL(key: firstKey, thumb: true), retryButton: thumbRetryButton, blurUp: true)
+            row.thumbnail = thumb
+            row.thumbnailRetry = thumbRetryButton
+            row.registerForTraitChanges([UITraitDisplayScale.self]) { [weak self] (row: BearySearchBookmarkRow, _: UITraitCollection) in
+                guard row.thumbnailBinding != nil else { return }
+                guard let self, self.entryRowById[entryId] === row,
+                      let current = self.entryForRowId(entryId) else {
+                    row.retireThumbnail()
+                    return
+                }
+                self.bindSearchThumbnail(current, to: row)
             }
             thumbWrapView = thumbWrap
             bodyRow.addArrangedSubview(thumbWrap)
@@ -243,8 +265,8 @@ extension BearySearchViewController {
             separator.bottomAnchor.constraint(equalTo: row.bottomAnchor),
         ]
         if let thumbWrap = thumbWrapView {
-            constraints.append(thumbWrap.widthAnchor.constraint(equalToConstant: 44))
-            constraints.append(thumbWrap.heightAnchor.constraint(equalToConstant: 44))
+            constraints.append(thumbWrap.widthAnchor.constraint(equalToConstant: BearySearchThumbnail.points))
+            constraints.append(thumbWrap.heightAnchor.constraint(equalToConstant: BearySearchThumbnail.points))
         }
         // 8-15：日记行最小 44 高约束（现行行高远超 44，视觉不变，只保热区下限）。
         constraints.append(row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44))
@@ -293,9 +315,47 @@ extension BearySearchViewController {
         return row
     }
 
-    /// 首图重试（卡片 cell feedRetryTapped 同款）：共享入口接管重载与显隐。
-    @objc func thumbRetryTapped(_ sender: BearyFeedRetryButton) {
-        bearyFeedPerformRetry(sender)
+    /// The initial render commits the owner and page stamp after laying out
+    /// the rows. Only a committed page may start a request or use cached pixels.
+    func bindSearchThumbnails(_ entries: [Entry]) {
+        var seen = Set<String>()
+        for entry in entries {
+            guard isMineSearchEntry(entry), let id = entry.id, seen.insert(id).inserted,
+                  let row = entryRowById[id] as? BearySearchBookmarkRow else { continue }
+            bindSearchThumbnail(entry, to: row)
+        }
+    }
+
+    private func bindSearchThumbnail(_ entry: Entry, to row: BearySearchBookmarkRow, retry: Bool = false) {
+        guard let thumb = row.thumbnail, let button = row.thumbnailRetry else { return }
+        guard entry.isContentVisible, let id = entry.id, let key = entry.images?.first, !key.isEmpty,
+              showingResults, entryRowById[id] === row,
+              let owner = retainedSearchDisplayOwner, owner == currentSearchPresentationOwner(),
+              let source = retainedMineSearchSource,
+              source.accountId == (owner.accountId ?? SessionManager.localAccountId),
+              source.isCurrentForPresentation() else {
+            row.retireThumbnail()
+            return
+        }
+        let scale = row.window == nil ? traitCollection.displayScale : row.traitCollection.displayScale
+        let variant = BearySearchThumbnail(owner: owner, displayScale: scale)
+        if !retry, row.thumbnailBinding?.matches(variant: variant, entryId: id, key: key) == true { return }
+        row.retireThumbnail()
+        let binding = BearySearchThumbnail.Binding(variant: variant, entryId: id, key: key) { [weak self, weak row] in
+            guard let self, let row else { return false }
+            return self.showingResults && self.entryRowById[id] === row
+                && self.retainedSearchDisplayOwner == owner && self.currentSearchPresentationOwner() == owner
+                && self.retainedMineSearchSource == source && source.isCurrentForPresentation()
+        }
+        row.thumbnailBinding = binding
+        if let sample = BearySampleDiaries.bundledImage(forKey: key) {
+            if binding.isCurrent { thumb.image = sample }
+            return
+        }
+        let url = BearyImageURLs.imageURL(key: key, thumb: true)
+        thumb.bearySetImageWithBlurUp(url: url, downsampleToWidth: CGFloat(variant.pixels), onFailure: { [weak button] _ in
+            button?.isHidden = false
+        }, search: binding)
     }
 
     // MARK: - 行点按（只回调，容器接线）

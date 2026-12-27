@@ -19,7 +19,7 @@ class PeoplePaperList(unittest.TestCase):
         self.assertIn("for entry in exposure.entries", projection)
         self.assertIn("BearyPeopleStore.personPresentation(of: person, in: proof,", listing)
         self.assertIn("photoLimit: 3", listing)
-        self.assertIn("let visibleGroups = BearyPeopleStore.visibleGroups(in: proof)", listing)
+        self.assertIn("let portraits = BearyPeopleStore.detailGroupProjection(in: proof)?.portraits", listing)
         self.assertIn("BearyPeopleStore.personPresentation(of: target, in: proof,", detail)
         self.assertIn("cachedPresentation?.photoRefs", detail)
     def test_reuse_async_and_revocation(self):

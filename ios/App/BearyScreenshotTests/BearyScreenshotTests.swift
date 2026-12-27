@@ -594,6 +594,28 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "05-detail")
     }
 
+    func testBatchTagRowToggleCancelAndReenter() {
+        let app = launch(page: "tag", seeded: true)
+        let row = textContaining(app, "截图测试·标签日记")
+        waitForHittable(app, row, name: "batch-tag")
+        let point = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let action = app.buttons["移除此标签"]
+        for _ in 0..<2 {
+            point.press(forDuration: 0.65)
+            XCTAssertTrue(action.waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["已选 1 篇"].waitForExistence(timeout: 3))
+            point.tap()
+            XCTAssertTrue(app.staticTexts["已选 0 篇"].waitForExistence(timeout: 3))
+            XCTAssertFalse(action.isEnabled)
+            point.tap()
+            XCTAssertTrue(app.staticTexts["已选 1 篇"].waitForExistence(timeout: 3))
+            XCTAssertTrue(action.isEnabled)
+            app.buttons["完成"].tap()
+            let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: action)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 3), .completed)
+        }
+    }
+
     func test06Tag() {
         let app = launch(page: "tag", seeded: true)
         waitFor(app, textContaining(app, "截图测试·标签日记"), name: "06-tag")

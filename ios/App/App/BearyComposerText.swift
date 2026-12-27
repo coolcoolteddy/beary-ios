@@ -121,7 +121,10 @@ extension BearyComposerViewController: NSTextStorageDelegate {
     func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
         guard textStorage === textView.textStorage, editedMask.contains(.editedCharacters) else { return }
+        // 组词、粘贴、占位填入与程序化回填也先撤掉天气，不等高度或保存回调。
+        if textStorage.length > 0 { stopWeatherIntro() }
         indentationEdits.recordCharacters(in: editedRange)
+        textView.fusion.edited(range: editedRange, delta: delta)
     }
 }
 
@@ -134,6 +137,18 @@ extension BearyComposerViewController {
     /// 回车落点：标题回车跳正文、不插换行；正文里标签浮条开着时
     /// 回车选第一条（不插换行）；其余正文回车照常换行。
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        if textView === self.textView {
+            let fusion = self.textView.fusion
+            fusion.cancel()
+            if text.isEmpty, textView.selectedRange.length == 0,
+               range.length > 0, NSMaxRange(range) == textView.selectedRange.location,
+               let group = fusion.deletion(at: NSMaxRange(range)), range.location > group.location,
+               textView.undoManager?.isUndoing != true, textView.undoManager?.isRedoing != true {
+                textView.selectedRange = group
+                textView.deleteBackward()
+                return false
+            }
+        }
         if text == "\n" {
             if textView === headlineField {
                 self.textView.becomeFirstResponder()
@@ -146,7 +161,17 @@ extension BearyComposerViewController {
         return true
     }
 
+    func textViewDidChangeSelection(_ textView: UITextView) {
+        if textView === self.textView, !writingToolsSessionActive {
+            self.textView.fusion.selectionChanged()
+        }
+    }
+
     func textViewDidChange(_ textView: UITextView) {
+        stopWeatherIntro()
+        if textView === self.textView {
+            self.textView.fusion.changed(font: effectiveBodyFont, composing: writingToolsSessionActive)
+        }
         if deferredRealtimeStart == realtimePresentation { startRealtimeEditorIfEligible() }
         // 审计二轮 08：组词落字后补执行被跳过的主题换色（两处 marked 都空才补；
         // refresh 内已清标记，程序化重建不触发本回调，不会重入）。
@@ -255,6 +280,11 @@ extension BearyComposerViewController {
         }
     }
 
+    @available(iOS 18.0, *)
+    func textViewWritingToolsWillBegin(_ textView: UITextView) {
+        self.textView.fusion.cancel()
+    }
+
     /// Writing Tools 会话结束：补做会话期间延后的程序化改文。
     /// 派到下一拍再跑，等 isWritingToolsActive 落定为 false。
     @available(iOS 18.0, *)
@@ -267,6 +297,9 @@ extension BearyComposerViewController {
             if self.deferredRealtimeStart == presentation { self.startRealtimeEditorIfEligible() }
             self.flushDeferredProgrammaticBodyEdits(includeRealtime: self.realtimePresentation == presentation
                 && self.pendingRealtime == pending)
+            if !self.writingToolsSessionActive {
+                self.textView.fusion.restore(font: self.effectiveBodyFont)
+            }
         }
     }
 
@@ -458,7 +491,20 @@ extension BearyComposerViewController {
     /// edit when paragraph styles alone have changed.
     func installFormattedBody(_ styled: NSMutableAttributedString, font: UIFont) {
         BearyEditorPrefs.applyFirstLineIndent(styled, font: font)
-        textView.attributedText = styled
+        if let layout = textView.layoutManager as? BearyFusionLayout, !layout.runs.isEmpty,
+           styled.string.utf16.elementsEqual(textView.textStorage.string.utf16) {
+            // Attribute-only changes (notably emoji-only zoom) must not reset native undo.
+            let storage = textView.textStorage
+            storage.beginEditing()
+            styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { attrs, range, _ in
+                storage.setAttributes(attrs, range: range)
+            }
+            storage.endEditing()
+            textView.fusion.restyle(font: font)
+        } else {
+            textView.attributedText = styled
+            textView.fusion.restore(font: font)
+        }
         indentationEdits.didFormatFull(fontSize: font.pointSize, enabled: BearyEditorPrefs.firstLineIndent)
     }
 
@@ -513,6 +559,8 @@ extension BearyComposerViewController {
             return
         }
         inlineMoodRefreshPending = false
+        textView.fusion.cancel()
+        textView.fusion.restyle(font: effectiveBodyFont)
         // 无内联心情时不重建：重建会把非心情附件（如粘贴进来的图片）
         // 经 inlinePlainText 丢掉，还会把选区压成光标；只有真有熊脸附件
         // 时才需要换深浅变体（动态墨色本身随主题自动解析，无需重建）。
@@ -790,6 +838,7 @@ extension BearyComposerViewController {
         // （UITextView 不可编辑时仍可选区复制），各入口钮同禁。
         let frozen = isPublishing || isDraftExitSaving || isClosing || editOriginFrozen
         if frozen { invalidateSavedVideoPreview() }
+        if frozen { textView.fusion.cancel() }
         textView.isEditable = !frozen
         headlineField.isEditable = !frozen
         // P1-14：冻结清单补齐全部入口——草稿 pill、引用钮、已选 Chip（写给）、
@@ -874,8 +923,8 @@ extension BearyComposerViewController {
     }
 
     /// 9 张上限的剩余名额：只数照片条（自定义表情不占名额，2026-11-20 Li 定）。
-    func remainingImageSlots() -> Int {
-        Self.maxImages - imageItems.count
+    var albumPickerCapacity: BearyAlbumPickerCapacity {
+        BearyAlbumPickerCapacity(imageCount: imageItems.count, maxImages: Self.maxImages, hasVideo: videoItem != nil)
     }
 
     func createImageItem(localImage: UIImage?, key: String?, uploading: Bool, localFile: String?, failed: Bool) -> ComposerImageItem {
@@ -1606,7 +1655,7 @@ extension BearyComposerViewController {
         }
         guard let pending = pendingRemovedImage else { return }
         // 满 9 张时不插回：撤销即确认删除，缓冲提交、toast 提示。
-        if remainingImageSlots() <= 0 {
+        if albumPickerCapacity.imageSlots == 0 {
             commitPendingRemoval()
             showToast(message: NSLocalizedString("timeline.toast.max_images", comment: ""))
             return

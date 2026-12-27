@@ -103,16 +103,21 @@ enum BearyBackup {
         }
 
         func run(completion: @escaping (Result<ExportReport, Error>) -> Void) {
+            // 备份打包量测：收集+补媒体+打包整腿，每条完成路径
+            // （含失败早退）都先收区间再回调。
+            let interval = BearyPerf.begin(BearyPerf.Name.backupExport)
             do {
                 try FileManager.default.createDirectory(
                     at: stagingDir, withIntermediateDirectories: false,
                     attributes: [.posixPermissions: 0o700])
             } catch {
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.buildFailed))
                 return
             }
             guard collectRecords() else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.incomplete))
                 return
             }
@@ -120,6 +125,7 @@ enum BearyBackup {
                     || !payload.trash.isEmpty || !payload.templates.isEmpty
                     || !payload.collections.isEmpty else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.empty))
                 return
             }
@@ -130,6 +136,7 @@ enum BearyBackup {
             }
             guard hasDiskSpace(forBytes: stagedBytes) else {
                 cleanup()
+                BearyPerf.end(interval)
                 completion(.failure(ExportError.diskFull))
                 return
             }
@@ -137,7 +144,9 @@ enum BearyBackup {
             // every admitted media receipt is resolved. The builder does not
             // store the callback; finish runs once on the existing serial queue.
             fetchMissingMedia { [self] in
-                completion(finish())
+                let result = finish()
+                BearyPerf.end(interval)
+                completion(result)
             }
         }
 

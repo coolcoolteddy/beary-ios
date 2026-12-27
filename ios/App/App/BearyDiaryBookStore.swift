@@ -790,7 +790,8 @@ enum BearyDiaryBookStore {
 
     /// 写日记时选本：发布成功后按 entryId 落映射；bookId 为 nil 即不归属任何本。
     @discardableResult
-    static func assign(accountId: Int, entryId: String, bookId: String?) -> Bool {
+    static func assign(accountId: Int, entryId: String, bookId: String?,
+                       didWrite: () -> Void = {}) -> Bool {
         guard !entryId.isEmpty else { return false }
         guard var state = loadStateStrict(accountId: accountId) else { return false }
         if let bookId = bookId {
@@ -805,6 +806,7 @@ enum BearyDiaryBookStore {
         // 指派与解绑都记一笔改动时间（毫秒），同步推墓碑/指派都按它判定新旧。
         state.assignmentUpdatedAt[entryId] = Int64((Date().timeIntervalSince1970 * 1000).rounded())
         guard saveState(accountId: accountId, state: state) else { return false }
+        didWrite()
         // 日记本同步：本地改动成功落盘即记一笔，防抖后推上服务端。
         BearyBookSync.shared.noteLocalChange(accountId: accountId)
         return true

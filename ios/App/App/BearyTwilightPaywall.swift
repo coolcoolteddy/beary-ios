@@ -177,7 +177,8 @@ enum BearyTwilightCopy {
                 Button { send(.restore) } label: {
                     ViewThatFits(in: .horizontal) {
                         Text(l("plus.restore")).font(.footnote.bold()).fixedSize()
-                        Image(systemName: "arrow.clockwise")
+                        Image(decorative: "icon_refresh").renderingMode(.template).resizable().scaledToFit()
+                            .frame(width: 24, height: 24)
                     }.frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).frame(maxWidth: 84, alignment: .leading)
                     .accessibilityLabel(l("plus.restore")).disabled(s.busy)
@@ -361,7 +362,8 @@ enum BearyTwilightCopy {
             }.safeAreaInset(edge: .bottom, spacing: 0) { footer(compact: inline, columnMax: columnMax) }
             .overlay(alignment: .topTrailing) {
                 Button { send(.close) } label: {
-                    Image(systemName: "xmark").font(.system(size: 17)).frame(width: 44, height: 44)
+                    Image(decorative: "icon_close").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 24, height: 24).frame(width: 44, height: 44)
                         .foregroundStyle(.white).shadow(color: .black.opacity(0.65), radius: 1).contentShape(Rectangle())
                 }.padding(6).accessibilityLabel(l("common.close")).disabled(s.busy)
             }

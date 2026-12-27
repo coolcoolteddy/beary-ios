@@ -38,7 +38,7 @@ enum BearyTimelineCache {
     private static let generationLock = NSLock()
     private static var generations: [String: UInt64] = [:]
 
-    private static func generation(for bucket: String) -> UInt64 {
+    static func generation(for bucket: String) -> UInt64 {
         generationLock.lock()
         defer { generationLock.unlock() }
         return generations[bucket] ?? 0

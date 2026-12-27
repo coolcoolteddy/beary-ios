@@ -30,6 +30,9 @@
 		6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */; };
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
+		B005A1000000000000000001 /* BearyAppLockScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000004 /* BearyAppLockScene.swift */; };
+		B005A1000000000000000002 /* BearyAppLockScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000004 /* BearyAppLockScene.swift */; };
+		B005A1000000000000000003 /* BearyAppLockSceneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000005 /* BearyAppLockSceneTests.swift */; };
 		147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */; };
 		66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */; };
 		80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */; };
@@ -38,6 +41,7 @@
 		EE8168E1B5225DD7E3877F3B /* BearySyncTestHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BFB373405BA6CF231670C3B /* BearySyncTestHelpers.swift */; };
 		E12300000000000000000002 /* BearyDailyReminderProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12300000000000000000001 /* BearyDailyReminderProjection.swift */; };
 		E12300000000000000000003 /* BearyDailyReminderProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12300000000000000000001 /* BearyDailyReminderProjection.swift */; };
+		EAB404000200000000000002 /* BearyBatchRowBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAB404000200000000000003 /* BearyBatchRowBinding.swift */; };
 		49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
 		05061F0ED798B5140CDBC1AE /* BearyLegalNoticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */; };
 		0AE525783AE25521F9B8940C /* BearyLegalNoticeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */; };
@@ -52,6 +56,11 @@
 		43B946906C4ED44FAB9FAA64 /* BearyMineSearchIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6E20A51980730923E35F26C /* BearyMineSearchIndex.swift */; };
 		4A6A8110E7E124EE2B45B4B4 /* BearySpotlightIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BED0B6884DE5565F62073BE /* BearySpotlightIndex.swift */; };
 		13FC1A9F34F131E29764A616 /* BearyEntrySyncStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB7E26C7A8336188526E5B68 /* BearyEntrySyncStoreTests.swift */; };
+		A78EC8C654DF3B1CF96C38D3 /* BearyFusionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D500120B18D897418F6393C1 /* BearyFusionTests.swift */; };
+		DAAA3C98C93597B37EFE0C7D /* FusionArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34410854AC266152895BDEF6 /* FusionArt.swift */; };
+		9C614C8C2A70999607312853 /* BearyFusionRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6DE5342EDE738F4FB7AA63 /* BearyFusionRun.swift */; };
+		2F085318059D56F10215EC18 /* BearyFusionLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54AEB790A07984F991E117EA /* BearyFusionLayout.swift */; };
+		3C6B19A9D5F05EAF71DAEE3C /* BearyBodyFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2540FD42F0042FE3468C9D44 /* BearyBodyFusion.swift */; };
 		33FA4916D2BCEF604D3A557E /* BearyDiaryBookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50291B980C23514B17FAB267 /* BearyDiaryBookStore.swift */; };
 		7A9634FB1D43414481F8BE7A /* BearyDiaryTemplateStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E88B94098ED401AA6F47979 /* BearyDiaryTemplateStore.swift */; };
 		4B51CEE3607543BAB5BE0EA1 /* BearyBookSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62515112B71B4B308A938759 /* BearyBookSync.swift */; };
@@ -188,6 +197,10 @@
 		ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */; };
 		87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */; };
 		DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */; };
+		F2CE42ED8BE444C47140C31E /* FusionArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34410854AC266152895BDEF6 /* FusionArt.swift */; };
+		BFDB96A1EB268CF089A8249D /* BearyFusionRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6DE5342EDE738F4FB7AA63 /* BearyFusionRun.swift */; };
+		1E8CFD015ACBCE0152818BF5 /* BearyFusionLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54AEB790A07984F991E117EA /* BearyFusionLayout.swift */; };
+		F20A7D3317C3F1F2291358F3 /* BearyBodyFusion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2540FD42F0042FE3468C9D44 /* BearyBodyFusion.swift */; };
 		8FEE96A6C69A4A95AD9FED27 /* BearyComposerAccounting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B76C50E0988646289D1C0D42 /* BearyComposerAccounting.swift */; };
 		0F8CF5DDD1504F57AB91D977 /* BearyAccountingParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 594400F0C92B4D9C8EE0023D /* BearyAccountingParser.swift */; };
 		475EC65917AC743FE1DD0271 /* BearyComposerCrop.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */; };
@@ -216,6 +229,7 @@
 		1728B5587282ABC27075AD29 /* BearySettingsSyncMerge.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3F7852AC3E997A82A407CBA /* BearySettingsSyncMerge.swift */; };
 		2C67B7195A21C6F20152CA77 /* BearySettingsSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1072EFC22F683226AE8907EB /* BearySettingsSync.swift */; };
 		AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */; };
+		EAB404000200000000000001 /* BearyBatchRowBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAB404000200000000000003 /* BearyBatchRowBinding.swift */; };
 		C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */; };
 		AAAF244BC0ADADEFB434B6DD /* BearyEntrySyncStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF9342D327334807DB97719 /* BearyEntrySyncStore.swift */; };
 		4A23F8EE24D7F6E2DE5D31B4 /* BearyRetryPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79D53E5745574A516693AD40 /* BearyRetryPolicy.swift */; };
@@ -406,8 +420,10 @@
 		FE4E78CF51A540AD82B9CDC8 /* BearyVideoDiary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 408A28A266454357BD651576 /* BearyVideoDiary.swift */; };
 		DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */; };
 		5ABD18758A9A4CE3975B8949 /* BearyVoiceWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */; };
+		F71534C8F24E412DB95AD7B1 /* BearyRecordingRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */; };
 		DCD526B8793A49DAB75209B7 /* BearyVoicePlaybackControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */; };
 		90812472195B4E6FB7BB91B6 /* BearyVoiceWaveform.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */; };
+		F71534C8F24E412DB95AD7B2 /* BearyRecordingRecovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */; };
 		BB7E339C44F3425AAF402C6C /* BearyVoiceWaveformTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */; };
 		B5F536317CB382C84598F2FE /* BearyVoiceTranscription.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */; };
 		89C3C81A21AAA90C750829DC /* BearyLocationPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */; };
@@ -481,8 +497,11 @@
 		E21B00000000000000000002 /* BearySettingsIconChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21B00000000000000000001 /* BearySettingsIconChange.swift */; };
 		E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */ = {isa = PBXBuildFile; fileRef = E21B00000000000000000001 /* BearySettingsIconChange.swift */; };
 		E25B00000000000000000002 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
+		B4A41E000000000000000002 /* BearyComposerWeatherIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */; };
 		E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000001 /* BearyEditorIndentation.swift */; };
+		B4A41E000000000000000003 /* BearyComposerWeatherIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */; };
 		E25B00000000000000000005 /* BearyEditorIndentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E25B00000000000000000004 /* BearyEditorIndentationTests.swift */; };
+		B4A41E000000000000000005 /* BearyComposerWeatherIntroTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4A41E000000000000000004 /* BearyComposerWeatherIntroTests.swift */; };
 		E26D00000000000000000005 /* BearyEditorTokenFidelityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */; };
 		CDF477EC6E1785967F6F7A9C /* BearySettingsStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */; };
 		F608EB181590FA961077F15A /* BearySettingsSubpages2.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */; };
@@ -624,8 +643,11 @@
 		150E6D032BCD74BDF587616F /* BearySearchViewControllerAnimate.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4CBBDFB9B24E8A341AB3EB2 /* BearySearchViewControllerAnimate.swift */; };
 		07AA7D8A4C7496F6ACE0F102 /* BearySearchViewControllerRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA8F8381D739B6A0C2B1B87F /* BearySearchViewControllerRows.swift */; };
 		7DE061FB4238F6B50BDBF0AF /* BearySearchSnippet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */; };
+		B1450026C17200B7DC000002 /* BearySearchThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */; };
 		CCA23CB18E2D3906E336A60B /* BearySearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */; };
 		2CBF1CE1903EE4D32504EF25 /* BearySearchSnippet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */; };
+		B1450026C17200B7DC000003 /* BearySearchThumbnail.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */; };
+		B1450026C17200B7DC000004 /* BearyRAWImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEBA78EE433BD458446E8DCA /* BearyRAWImage.swift */; };
 		3676D0A958C4459385831062 /* BearyInlineToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */; };
 		3559D1F6960C4F91B865030B /* BearyInlineToken.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */; };
 		9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */; };
@@ -692,6 +714,7 @@
 		1938F81450975213C5CE2010 /* japan-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = B18573473A12570FBD9DB089 /* japan-poster.png */; };
 		C73ABC14EF8C1B595064A827 /* usa-poster.png in Resources */ = {isa = PBXBuildFile; fileRef = 95FB0D0AFDFEF9F5C38C947B /* usa-poster.png */; };
 		3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */ = {isa = PBXBuildFile; fileRef = C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */; };
+		531E0B9773E8DC35B5EEB577 /* Motion.json in Resources */ = {isa = PBXBuildFile; fileRef = A0792A4767EF792E044F1183 /* Motion.json */; };
 		4497343DBC967B83178641E1 /* agree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 37B9943EDEF2C3A792782E9E /* agree_dark.json */; };
 		CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */; };
 		D1D37120B0ABFA1D37D14D65 /* altarclothunrolls.json in Resources */ = {isa = PBXBuildFile; fileRef = 92C65765D2650E6997B9E778 /* altarclothunrolls.json */; };
@@ -756,6 +779,210 @@
 		217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */; };
 		86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */ = {isa = PBXBuildFile; fileRef = DDC075B758BAC6D599D38699 /* christmaswreath.json */; };
 		EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */; };
+		136D316A7AD7CB27052AA437 /* starwishjar.json in Resources */ = {isa = PBXBuildFile; fileRef = 2E5FF04DAAB0E50CB166D276 /* starwishjar.json */; };
+		4F41A6653E2B34DD0075AEA8 /* starwishjar_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 952B04E90955A8EDB6269F6B /* starwishjar_dark.json */; };
+		3EB76422DB323544914A7EB7 /* stackedblocksfall.json in Resources */ = {isa = PBXBuildFile; fileRef = F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */; };
+		6CD9F4C91B91120C8FE981A3 /* stackedblocksfall_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */; };
+		A9B75F0B02AFC4FDA2C26D6C /* qingmingrainumbrella.json in Resources */ = {isa = PBXBuildFile; fileRef = 489C637D694E0F5A1967C492 /* qingmingrainumbrella.json */; };
+		1D020B63A110B9DEC3B8A4FA /* qingmingrainumbrella_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 38F29E69ABA022AC892ECB7D /* qingmingrainumbrella_dark.json */; };
+		488BE35E0BD88DF164FD0BA5 /* qingmingpapermoney.json in Resources */ = {isa = PBXBuildFile; fileRef = 23D2A61B18B3312F7EC4D54A /* qingmingpapermoney.json */; };
+		BDB3F70CC003FEDF3BC367E2 /* qingmingpapermoney_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7E2B323169F07966D4B13017 /* qingmingpapermoney_dark.json */; };
+		A11BB99F9FFE82C79633FBD5 /* qingminggravesoil.json in Resources */ = {isa = PBXBuildFile; fileRef = 36C097C8DD3E5E4A122D83B5 /* qingminggravesoil.json */; };
+		46CCEC74BEB0576555A749F4 /* qingminggravesoil_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = FFFBE4522C3FDC49F8BDA099 /* qingminggravesoil_dark.json */; };
+		2C943BAA7F8A63A789A11BB4 /* qingmingwillowbreeze.json in Resources */ = {isa = PBXBuildFile; fileRef = 15C4E9746336DD4713F62B87 /* qingmingwillowbreeze.json */; };
+		7CF657C2E96412E49503A16C /* qingmingwillowbreeze_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9F9C547B1FD9E2B89D3EFA31 /* qingmingwillowbreeze_dark.json */; };
+		31B4266D95FB23186D3F2AA1 /* qingmingstonebridge.json in Resources */ = {isa = PBXBuildFile; fileRef = 7B0BD40C0B23CBC96E989D6C /* qingmingstonebridge.json */; };
+		B295ACD49008A6489590BBDE /* qingmingstonebridge_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4FB5393DCA01AFC1EB49FCCC /* qingmingstonebridge_dark.json */; };
+		CF55D8E493E73AA633A38566 /* qingmingsweptleaves.json in Resources */ = {isa = PBXBuildFile; fileRef = 263FD835652F23E304AEB808 /* qingmingsweptleaves.json */; };
+		EAC8AE5782C63C1B64455354 /* qingmingsweptleaves_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = AC5AE6B37644E757A2B5CC58 /* qingmingsweptleaves_dark.json */; };
+		DC24E84356445CFC76759970 /* qingmingwhitechrysanthemum.json in Resources */ = {isa = PBXBuildFile; fileRef = 6EF703F440491862F49D37F5 /* qingmingwhitechrysanthemum.json */; };
+		1E92C068B577309D7F01EA2F /* qingmingwhitechrysanthemum_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = C1E23E9CD99F447FFB920D30 /* qingmingwhitechrysanthemum_dark.json */; };
+		EBC08883134F299542565857 /* qingminghillsidememorial.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E45086B1C3D893DDCDE27DD /* qingminghillsidememorial.json */; };
+		008C0F1089F01550174FD237 /* qingminghillsidememorial_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 3FBAFFA9145FF1D42B1525C4 /* qingminghillsidememorial_dark.json */; };
+		D7CAE734EBC71A0BCA969A7E /* qingmingincense.json in Resources */ = {isa = PBXBuildFile; fileRef = 58AC6D6A2A9E28D85B5A6F0B /* qingmingincense.json */; };
+		ADFF494CAB65EAAC7A52D3C6 /* qingmingincense_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 00B9B6D04A1BD84A563DAE23 /* qingmingincense_dark.json */; };
+		2D904D5F2815D33BA8C274D5 /* qingmingmemorialwine.json in Resources */ = {isa = PBXBuildFile; fileRef = EFC57F829FFE3AAD4E23AA17 /* qingmingmemorialwine.json */; };
+		A384B52A5D831A60EAD62022 /* qingmingmemorialwine_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 81787A43EA028B705611F523 /* qingmingmemorialwine_dark.json */; };
+		07C44EF018AAA18926961954 /* qingmingmugwort.json in Resources */ = {isa = PBXBuildFile; fileRef = C9A9BA93FA2BA021E92ED937 /* qingmingmugwort.json */; };
+		BEEF4D34BD3FDBE0F7B62009 /* qingmingmugwort_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = DBF26FA118A31F0540A1C3A4 /* qingmingmugwort_dark.json */; };
+		C5CDDBB50FB8F1A2CC5ABCED /* qingmingqingtuan.json in Resources */ = {isa = PBXBuildFile; fileRef = 1E26048360BC006F13199F12 /* qingmingqingtuan.json */; };
+		C44F9F3705A288B9F9784C91 /* qingmingqingtuan_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 3888B38B3DB53EF38851F2CA /* qingmingqingtuan_dark.json */; };
+		A81467399B1F2B27B4B13493 /* qingmingspringtea.json in Resources */ = {isa = PBXBuildFile; fileRef = 30F13026340DD28F184D6BB5 /* qingmingspringtea.json */; };
+		EEB153B0281C70993C04C29E /* qingmingspringtea_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 0DE7091815DA4472EDBD9F80 /* qingmingspringtea_dark.json */; };
+		8C79DD3494B1FB6AD9304CC2 /* qingmingapricotvillage.json in Resources */ = {isa = PBXBuildFile; fileRef = 37BE13A06574653AC34AE7FF /* qingmingapricotvillage.json */; };
+		B72EBA9D472946F760578B51 /* qingmingapricotvillage_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A9E98E195FBE392CB7189F61 /* qingmingapricotvillage_dark.json */; };
+		FE44A5DE96EA8A5D4B1CE222 /* qingmingbambooshoot.json in Resources */ = {isa = PBXBuildFile; fileRef = D519BCA8A797C7D327706EE9 /* qingmingbambooshoot.json */; };
+		F858D16B9CD8C6F2D2BAD609 /* qingmingbambooshoot_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9A8A7DE06CE54FAC58504B25 /* qingmingbambooshoot_dark.json */; };
+		AF724E53495C457A74E798AE /* qingmingkite.json in Resources */ = {isa = PBXBuildFile; fileRef = 9EBC87B0ADD44DC3E817AF06 /* qingmingkite.json */; };
+		7E66B1C45714F84B80B6166C /* qingmingkite_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A6EAB89D27D8AD678C84A356 /* qingmingkite_dark.json */; };
+		B7F69A4AE4A9BFBC33862AC2 /* qingmingflowerswing.json in Resources */ = {isa = PBXBuildFile; fileRef = C4817DF1A40089992EA217CB /* qingmingflowerswing.json */; };
+		0A7BC8A210BFD344887DD2BC /* qingmingflowerswing_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7428112E43C1EF726B0F084D /* qingmingflowerswing_dark.json */; };
+		696A4F4DA1080CA899AACF04 /* qingmingshepherdflute.json in Resources */ = {isa = PBXBuildFile; fileRef = 8C96B79BAB85AFC975B60A0C /* qingmingshepherdflute.json */; };
+		7CD37BA155578799D91858F8 /* qingmingshepherdflute_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 708DB2BDF7A99C6314A968F9 /* qingmingshepherdflute_dark.json */; };
+		07263B6F9433CEF10AD46829 /* qingmingswallowbranch.json in Resources */ = {isa = PBXBuildFile; fileRef = 24F06DF665F0EF9A2A099238 /* qingmingswallowbranch.json */; };
+		66F9E57C32115B4E956D6598 /* qingmingswallowbranch_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 180C31CD04A50320C305E9A5 /* qingmingswallowbranch_dark.json */; };
+		33CDB541F9AA5A53424E3261 /* qingmingreturningboat.json in Resources */ = {isa = PBXBuildFile; fileRef = 95602392A40D362741840AD8 /* qingmingreturningboat.json */; };
+		D449CC7A1A915605BDF23228 /* qingmingreturningboat_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D67E95048871DB57C33F5600 /* qingmingreturningboat_dark.json */; };
+		B3C62F625016EF6A5083C8E3 /* dongzhidumplingsvinegar.json in Resources */ = {isa = PBXBuildFile; fileRef = 4830912CB51EA03D6BF033D5 /* dongzhidumplingsvinegar.json */; };
+		EAF168C66964876D687BCB4B /* dongzhidumplingsvinegar_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4E5DBC80358D1EC8A8506DE5 /* dongzhidumplingsvinegar_dark.json */; };
+		A2F5CBDAC12A1B7DB4D0890D /* dongzhisweetpotatoballs.json in Resources */ = {isa = PBXBuildFile; fileRef = 2064097DE62455B965B7D301 /* dongzhisweetpotatoballs.json */; };
+		02503223A2A40D630A132D8F /* dongzhisweetpotatoballs_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4D61304247C94BFF4AB55CBC /* dongzhisweetpotatoballs_dark.json */; };
+		FE9FF365DF6E9F23CFDA1B06 /* dongzhininenineplum.json in Resources */ = {isa = PBXBuildFile; fileRef = 5D000613256AF394B9BCBC40 /* dongzhininenineplum.json */; };
+		54CA7EA350643882E5402069 /* dongzhininenineplum_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 317C5D83417A1CD4F4464291 /* dongzhininenineplum_dark.json */; };
+		2B36167FEC1330703CE0EB73 /* dongzhilongshadow.json in Resources */ = {isa = PBXBuildFile; fileRef = F9115C3A8692F02FFABEC2C2 /* dongzhilongshadow.json */; };
+		96155583E2599F20AC3B4816 /* dongzhilongshadow_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A2A7DE745C0F94C0136F76A6 /* dongzhilongshadow_dark.json */; };
+		BCB577273A5AD77C627AA4EE /* dongzhipoundingrice.json in Resources */ = {isa = PBXBuildFile; fileRef = DE756D175BDFB3A714E29FAB /* dongzhipoundingrice.json */; };
+		731F3D55AA19834B8AA2A1C0 /* dongzhipoundingrice_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = C5CB903B62E9EA3ABA9C5156 /* dongzhipoundingrice_dark.json */; };
+		9DD88454B1F4B337A831639E /* dongzhiosmanthuswine.json in Resources */ = {isa = PBXBuildFile; fileRef = B31C23D2E01E6D9EB188BB6D /* dongzhiosmanthuswine.json */; };
+		EDC033D09E96A8A328AAE188 /* dongzhiosmanthuswine_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7F3C0050BC0D6DDE754F1861 /* dongzhiosmanthuswine_dark.json */; };
+		FF97486778932855D53727A3 /* dongzhifamilyhotpot.json in Resources */ = {isa = PBXBuildFile; fileRef = 6E64E1C8045E7DB249578219 /* dongzhifamilyhotpot.json */; };
+		EC1A498B3F65AD88EEB12915 /* dongzhifamilyhotpot_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 795CA278E8D598A599B0CBCE /* dongzhifamilyhotpot_dark.json */; };
+		8AF4F04AFD17F2EB7DADEF4D /* dongzhiredbeanrice.json in Resources */ = {isa = PBXBuildFile; fileRef = 31896D5DFEE655CFB0EC15CB /* dongzhiredbeanrice.json */; };
+		6A62A74233B1D42800B03C20 /* dongzhiredbeanrice_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = BCCC8206517EDD386171E53A /* dongzhiredbeanrice_dark.json */; };
+		7552419028E4CD16649C3271 /* dongzhifrostpersimmon.json in Resources */ = {isa = PBXBuildFile; fileRef = FABCD6A2BD4E92FFD5F058EB /* dongzhifrostpersimmon.json */; };
+		81BD865F496E72FEA10F39AA /* dongzhifrostpersimmon_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = B8885C3CE819C5CE89649F06 /* dongzhifrostpersimmon_dark.json */; };
+		CB0DE73A72B9FA3DFA6CD0EA /* dongzhigiftslippers.json in Resources */ = {isa = PBXBuildFile; fileRef = C431A1F641960BB24066EC54 /* dongzhigiftslippers.json */; };
+		3CF171256B9C8FA7C1BBCBEF /* dongzhigiftslippers_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1C2D9B1C7B2BF5304CF6326B /* dongzhigiftslippers_dark.json */; };
+		0C56E7A5680D0DE875D4D471 /* dongzhiearmuffs.json in Resources */ = {isa = PBXBuildFile; fileRef = 1EC54B389FE0F019EC47C697 /* dongzhiearmuffs.json */; };
+		DACA2C077CFFE7BCA10F5B6C /* dongzhiearmuffs_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 534D3BE29E155325AD6857E3 /* dongzhiearmuffs_dark.json */; };
+		3BB7DAEBB3A7FF8315AF08CF /* dongzhichestnut.json in Resources */ = {isa = PBXBuildFile; fileRef = F1FF3F6BD9D0B1BA166E2D34 /* dongzhichestnut.json */; };
+		547A83BDB5DAF16F239CFE40 /* dongzhichestnut_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 28C90EA12BAF720D639AA9FC /* dongzhichestnut_dark.json */; };
+		1916B0CB3C34E1E29D5DB3A6 /* dongzhisnowpine.json in Resources */ = {isa = PBXBuildFile; fileRef = A056D19B667C078E2A598EFE /* dongzhisnowpine.json */; };
+		EFC71D20B0421BBCCD81AB65 /* dongzhisnowpine_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 53A55656D3C3A00ABECBE464 /* dongzhisnowpine_dark.json */; };
+		06238EFA4564B805079FFECF /* dongzhideershedsantler.json in Resources */ = {isa = PBXBuildFile; fileRef = 1F1D14DD45679314FC9BA57F /* dongzhideershedsantler.json */; };
+		0D70ADA07DCA75D56B21C8E6 /* dongzhideershedsantler_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4FA0CF16C0E220D117DACF08 /* dongzhideershedsantler_dark.json */; };
+		0EF559B57C9F6FE7F44E12F5 /* dongzhispringwater.json in Resources */ = {isa = PBXBuildFile; fileRef = 922FCF01883BFBD2FE825F51 /* dongzhispringwater.json */; };
+		FAECABA3ECF2B2C07FA72B20 /* dongzhispringwater_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1EA0BE2822304C9C7025C8DB /* dongzhispringwater_dark.json */; };
+		1D55CA998CA44AD1FD30AEC7 /* dongzhilongestnight.json in Resources */ = {isa = PBXBuildFile; fileRef = AA9F94DF52588EB5DA7CEE92 /* dongzhilongestnight.json */; };
+		F515F1EF3D0A259EC61272AB /* dongzhilongestnight_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = FFA2A269A22F9A1E2C2DF4A5 /* dongzhilongestnight_dark.json */; };
+		751F8C97D256EE07944809CE /* dongzhiflyingscarf.json in Resources */ = {isa = PBXBuildFile; fileRef = A4D8BF418024E05A7467B3D3 /* dongzhiflyingscarf.json */; };
+		C5DE935D8E71123F57F59FDB /* dongzhiflyingscarf_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 933771AABCAC0390F817CF3A /* dongzhiflyingscarf_dark.json */; };
+		3E3A57D221F2F0FAE1DC2DB7 /* dongzhiwarmorange.json in Resources */ = {isa = PBXBuildFile; fileRef = 6B4E4195CAB797D55CDE7128 /* dongzhiwarmorange.json */; };
+		383A2AE66042AD5E108657FC /* dongzhiwarmorange_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 02251FA950E33C6737B2126C /* dongzhiwarmorange_dark.json */; };
+		B61A5727767CF74926076954 /* dongzhisnowywindow.json in Resources */ = {isa = PBXBuildFile; fileRef = 4A8DDE3287B93EEBE1FE4135 /* dongzhisnowywindow.json */; };
+		7AAD1AEA66B100C484DF240A /* dongzhisnowywindow_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = F92EE2CFE8EC82F6A4098905 /* dongzhisnowywindow_dark.json */; };
+		3457C8D7A4540C1DCDB72771 /* dongzhiwontons.json in Resources */ = {isa = PBXBuildFile; fileRef = 4B110256A376EDA806B76B3D /* dongzhiwontons.json */; };
+		3FD6901323AAD0DED8D6EB38 /* dongzhiwontons_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 8E3E7E6A7D6D42237976D0C0 /* dongzhiwontons_dark.json */; };
+		790DB3E17455E100233FDEEE /* valentineheartarrow.json in Resources */ = {isa = PBXBuildFile; fileRef = 9F198C897795F3B5069EB59E /* valentineheartarrow.json */; };
+		4E3E67A0F37D57ADBDEE111C /* valentineheartarrow_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = EF0A91E812C5309A6041BC2D /* valentineheartarrow_dark.json */; };
+		12E75B40A6C9301A2961EC0F /* valentinesinglerose.json in Resources */ = {isa = PBXBuildFile; fileRef = 756DA50E37C0140EF8F115E0 /* valentinesinglerose.json */; };
+		402DD26EBF95912F96ADD8CC /* valentinesinglerose_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = B82EE784393E12127EBFC372 /* valentinesinglerose_dark.json */; };
+		A52E0325021667C65976A572 /* valentinelipstickkiss.json in Resources */ = {isa = PBXBuildFile; fileRef = A87934DBFE2C0C60329DBB8A /* valentinelipstickkiss.json */; };
+		74C38CA4966E48A48980CBB8 /* valentinelipstickkiss_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = EEBA7B3E3A4B1556F7467D2F /* valentinelipstickkiss_dark.json */; };
+		F02E550D979E8630F97DACFD /* valentineheartseal.json in Resources */ = {isa = PBXBuildFile; fileRef = 5CF73DA7CD328C87282B4837 /* valentineheartseal.json */; };
+		B852D15F4BCEC6928759D607 /* valentineheartseal_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1C0B100AF4851A46D0B73E8D /* valentineheartseal_dark.json */; };
+		28B025FAA68D4C65E61D714D /* valentinestolenchocolate.json in Resources */ = {isa = PBXBuildFile; fileRef = 897CF870336881FC9B9BB430 /* valentinestolenchocolate.json */; };
+		27F50294E011138E814145C0 /* valentinestolenchocolate_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E56AA4977BC02600C891CBE5 /* valentinestolenchocolate_dark.json */; };
+		CB9FB997E751F84228A19558 /* valentinechocolatedippedstrawberry.json in Resources */ = {isa = PBXBuildFile; fileRef = 32F3BA10FD43C4DF16A74FB6 /* valentinechocolatedippedstrawberry.json */; };
+		3D09D1E699AB40A89E2DF6B9 /* valentinechocolatedippedstrawberry_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 01906B364F03357DD2A40CF7 /* valentinechocolatedippedstrawberry_dark.json */; };
+		F31DA04D92D7F26F7C6DB90E /* valentinedessertsfortwo.json in Resources */ = {isa = PBXBuildFile; fileRef = 3859FC116CD91A6BD87917E5 /* valentinedessertsfortwo.json */; };
+		D497970B31090F83D5D02B08 /* valentinedessertsfortwo_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1D8B67CD71A4667D7541402E /* valentinedessertsfortwo_dark.json */; };
+		87ADB0471551131A09179B1F /* valentinetwostraws.json in Resources */ = {isa = PBXBuildFile; fileRef = 9002F6965D1F1C841107C356 /* valentinetwostraws.json */; };
+		84FB866CD884CD2E0D654807 /* valentinetwostraws_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = BBB8101C2B1FE4C931D15FC9 /* valentinetwostraws_dark.json */; };
+		E7132BFB8DD683548F57080F /* valentineperfume.json in Resources */ = {isa = PBXBuildFile; fileRef = 7F0ABBC6C3A588B66AE211C7 /* valentineperfume.json */; };
+		9D5400E2B69C3CD5E8FAE86F /* valentineperfume_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 87F761DAB783143FFEA7B2E0 /* valentineperfume_dark.json */; };
+		F4EC5FF1770354B3CC99BDB3 /* valentinesidebysidechairs.json in Resources */ = {isa = PBXBuildFile; fileRef = 67471548C1E464F1E3CE9A2A /* valentinesidebysidechairs.json */; };
+		D02D0DEACAFD0C7C26FA5F10 /* valentinesidebysidechairs_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 2DF59B65EB655ECC0938783C /* valentinesidebysidechairs_dark.json */; };
+		88C3D892560E9B727990218C /* valentinelovesong.json in Resources */ = {isa = PBXBuildFile; fileRef = 2FE923680BB7F45B996F740F /* valentinelovesong.json */; };
+		BA72A4B2346985D8862FE884 /* valentinelovesong_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = CBBA30E4FB148D4A9281970E /* valentinelovesong_dark.json */; };
+		C9D5C13FB3CC999062E70EF5 /* valentinecandlelitdinner.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D457E157DCF53A7FBDB9ECF /* valentinecandlelitdinner.json */; };
+		59B234187F6A57C0FDA9925C /* valentinecandlelitdinner_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 508112847AEFD4280D69EAB7 /* valentinecandlelitdinner_dark.json */; };
+		B333D13C9F3BAAF274EBF962 /* valentineattractinghearts.json in Resources */ = {isa = PBXBuildFile; fileRef = B2C16AD1B11FD0159F1CED1A /* valentineattractinghearts.json */; };
+		8A60A151763E8C071C4F21CA /* valentineattractinghearts_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A235F2D80B9283FB7891582F /* valentineattractinghearts_dark.json */; };
+		D67E0DE100EA9258E33974CD /* valentineheartballoon.json in Resources */ = {isa = PBXBuildFile; fileRef = 190076CB9B51D81E549D083D /* valentineheartballoon.json */; };
+		3C77A7BA1DEE81D987F85532 /* valentineheartballoon_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 8FF0E90E18F5EB9282EAACC7 /* valentineheartballoon_dark.json */; };
+		8621161347195D12004AE980 /* valentinecouplephoto.json in Resources */ = {isa = PBXBuildFile; fileRef = 30CCB47FD9FA75DDC1606B40 /* valentinecouplephoto.json */; };
+		F6CAD65B416CE2EA84E5FA0D /* valentinecouplephoto_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = EE105E6E1369559F16A5A06A /* valentinecouplephoto_dark.json */; };
+		CBD268A6563CBC845EB539D0 /* valentineopeninggift.json in Resources */ = {isa = PBXBuildFile; fileRef = F1EC97BD6BA7E70EDCC7DAA0 /* valentineopeninggift.json */; };
+		ADFC4B670182591A3068C9BF /* valentineopeninggift_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 12D271057E04ED56E0735F0D /* valentineopeninggift_dark.json */; };
+		170BEDD111EBF051C476D73D /* valentineheartlock.json in Resources */ = {isa = PBXBuildFile; fileRef = D0A8FC1F9FD484E169C73C7B /* valentineheartlock.json */; };
+		54988854D791CB120CF5024A /* valentineheartlock_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4B21B73033AE14564DDB4815 /* valentineheartlock_dark.json */; };
+		E32B1FF1A8084B6FBC8EFFBC /* valentineheartglasses.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D883EBF376275F0484FB60C /* valentineheartglasses.json */; };
+		5A44D2B15A050F042E2BA049 /* valentineheartglasses_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D2A9E14444C6BDCAFC879717 /* valentineheartglasses_dark.json */; };
+		7B73A4FAC421EAB6EDDF0D41 /* valentineringbox.json in Resources */ = {isa = PBXBuildFile; fileRef = A1BF284065CC4ABE1B3B59F7 /* valentineringbox.json */; };
+		9612EB64444076DDB5A07A41 /* valentineringbox_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = C23311855E206784F4A6ECFE /* valentineringbox_dark.json */; };
+		87E4BE9D5B3DA9A23C4795B8 /* valentineflyingmessage.json in Resources */ = {isa = PBXBuildFile; fileRef = AF213192717B0060F621EF41 /* valentineflyingmessage.json */; };
+		8B2352155478FE07CFE06E4F /* valentineflyingmessage_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D9AA75784943FE1CB96B478E /* valentineflyingmessage_dark.json */; };
+		EFE4DF1AF5543786118567D8 /* duanwuwrapzongzi.json in Resources */ = {isa = PBXBuildFile; fileRef = 2323CA92036A28C8A9AFC33F /* duanwuwrapzongzi.json */; };
+		EBE6F33BA8B31E9FBD144B78 /* duanwuwrapzongzi_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E03BB634441E83095A7C4AB7 /* duanwuwrapzongzi_dark.json */; };
+		D14D7E443A9938A3785AB8EE /* duanwuricetoleaf.json in Resources */ = {isa = PBXBuildFile; fileRef = C5CC82FE72FBFE513BB5F3CC /* duanwuricetoleaf.json */; };
+		00A39D5F4C2EFC8313DF9905 /* duanwuricetoleaf_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 2D1140FB793CA7A72CE14F4F /* duanwuricetoleaf_dark.json */; };
+		0D1A7EEA91F397797835C22C /* duanwueggyolkzongzi.json in Resources */ = {isa = PBXBuildFile; fileRef = EB00C77D2B0BD9E59B663EAB /* duanwueggyolkzongzi.json */; };
+		DBEB598CC1CD3195919548BC /* duanwueggyolkzongzi_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 01F5BB8383FEB38292542151 /* duanwueggyolkzongzi_dark.json */; };
+		D6F5207C33A22053F16786D7 /* duanwusaltedegg.json in Resources */ = {isa = PBXBuildFile; fileRef = 3B7316C26613F1D9CBDB858A /* duanwusaltedegg.json */; };
+		C2B7A9012FD30ABABB9E4150 /* duanwusaltedegg_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 78A73C6AE230A5639B697EBA /* duanwusaltedegg_dark.json */; };
+		C4BDF58A2FA48AE0717EB808 /* duanwudragonboat.json in Resources */ = {isa = PBXBuildFile; fileRef = D4510A19F603524D5BEF80C2 /* duanwudragonboat.json */; };
+		34FB30BA6A3BCB840EA1E750 /* duanwudragonboat_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 46846A192E090D29902B60DA /* duanwudragonboat_dark.json */; };
+		17F58D22430BF3159395DEA0 /* duanwudrumming.json in Resources */ = {isa = PBXBuildFile; fileRef = D3585D568EE60B4F394DBBD9 /* duanwudrumming.json */; };
+		B60856BFF96AB35733BB5652 /* duanwudrumming_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4DD410763D3C6759985B5B7C /* duanwudrumming_dark.json */; };
+		C03A50E6BD538D2E22D6625B /* duanwupaddle.json in Resources */ = {isa = PBXBuildFile; fileRef = 657EC2D393DD971BC0BF0E13 /* duanwupaddle.json */; };
+		2B12B42A92578773C0F9D797 /* duanwupaddle_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 453800C7FAFF8367451402B2 /* duanwupaddle_dark.json */; };
+		C96F5155855930048244E013 /* duanwugong.json in Resources */ = {isa = PBXBuildFile; fileRef = 2CF344DB42C4BD72A6EB77B1 /* duanwugong.json */; };
+		702582ACD2BF76C5B52B9F8D /* duanwugong_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A90A2946C95ED3FDB4C94893 /* duanwugong_dark.json */; };
+		41CB7DE28A37EFA13E5E607D /* duanwudoorartemisia.json in Resources */ = {isa = PBXBuildFile; fileRef = 435ADBB6A1661D0DEC817C59 /* duanwudoorartemisia.json */; };
+		FCC3547DCE3206E87FD537CF /* duanwudoorartemisia_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 6C910BDD363FD2FA09694C20 /* duanwudoorartemisia_dark.json */; };
+		CA2B35319C00CA2D20DBBDED /* duanwusachet.json in Resources */ = {isa = PBXBuildFile; fileRef = 5F5132CB8EF62B8D54EC8650 /* duanwusachet.json */; };
+		804BFBD50E2EC9F57BF0606C /* duanwusachet_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E17ABE8F86628F0D0F3AFC8E /* duanwusachet_dark.json */; };
+		B14A116507EC0CFF4C35D751 /* duanwucolorfulcord.json in Resources */ = {isa = PBXBuildFile; fileRef = 72AF9CC26003E13909CB6D39 /* duanwucolorfulcord.json */; };
+		5E4C9F37886D85DD17CADC6E /* duanwucolorfulcord_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D1078644AE9BF3A26DF157CF /* duanwucolorfulcord_dark.json */; };
+		3D486A2CC9BDD03FD989566A /* duanwueggnet.json in Resources */ = {isa = PBXBuildFile; fileRef = 7971FF9D6F694D9B33A8AFC1 /* duanwueggnet.json */; };
+		3195AAB10791C262E68F5BC4 /* duanwueggnet_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = B57F0595E2759C9BA5F3AD43 /* duanwueggnet_dark.json */; };
+		BDEE1BFC14D6FC3A65A36D73 /* duanwucalamussword.json in Resources */ = {isa = PBXBuildFile; fileRef = 85A14250A35FCC6307A448A1 /* duanwucalamussword.json */; };
+		05C1CB74E6D9E1B7509832D0 /* duanwucalamussword_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 20792975B6112C46DCEA8A24 /* duanwucalamussword_dark.json */; };
+		34B6315266D9C7DC5D22E602 /* duanwumugwortgourd.json in Resources */ = {isa = PBXBuildFile; fileRef = 90A60A097AF7F265A4A4DCCA /* duanwumugwortgourd.json */; };
+		437910C1D5E697ED47454BD4 /* duanwumugwortgourd_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = CF962D9396EE13FA82A7F17A /* duanwumugwortgourd_dark.json */; };
+		5EDE3EF44DDF4E2E01DDB391 /* duanwuorchidbath.json in Resources */ = {isa = PBXBuildFile; fileRef = CAEDA00FA339E0C6BD676BB1 /* duanwuorchidbath.json */; };
+		8115095586CAF029B9CBD30B /* duanwuorchidbath_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 32FC3DFD6AEF4FE04E5E159B /* duanwuorchidbath_dark.json */; };
+		28F826E749F843CF1DAD0EEA /* duanwupomegranateflower.json in Resources */ = {isa = PBXBuildFile; fileRef = 12770B12123403AE574D5756 /* duanwupomegranateflower.json */; };
+		EDE1E2AF8C15D0CD2BD06B83 /* duanwupomegranateflower_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A164C463B83ACF3BE247FF70 /* duanwupomegranateflower_dark.json */; };
+		E2DA5C49CC0AC2D9E657C95D /* duanwuwinejar.json in Resources */ = {isa = PBXBuildFile; fileRef = 167E57F9C8BEE2B88DD53896 /* duanwuwinejar.json */; };
+		3D48EBC534DF9E9651AC8000 /* duanwuwinejar_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 4B5931AF702BEF4708621F74 /* duanwuwinejar_dark.json */; };
+		3BEAACB57B2E70F6B905E084 /* duanwugiftfan.json in Resources */ = {isa = PBXBuildFile; fileRef = C5934900422B8FE023E0B556 /* duanwugiftfan.json */; };
+		E1B6A8B22B703100B30E5481 /* duanwugiftfan_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = A632CF90BC1A21F09B6BDD8F /* duanwugiftfan_dark.json */; };
+		ED7C80C07C07A9575F562289 /* duanwuwillowarchery.json in Resources */ = {isa = PBXBuildFile; fileRef = 6EC82BE35F7B90934A721AAB /* duanwuwillowarchery.json */; };
+		67B2585BA53C8444F2501E72 /* duanwuwillowarchery_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 8FCAF955DED45F8F9BBDFF31 /* duanwuwillowarchery_dark.json */; };
+		11371C36F68DE9813E865589 /* duanwunoonwater.json in Resources */ = {isa = PBXBuildFile; fileRef = 1E089AB539CC4041D7C77D33 /* duanwunoonwater.json */; };
+		92C368CA966AF2522BE5905F /* duanwunoonwater_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1DDCC6276E1204F0CDD0AD7F /* duanwunoonwater_dark.json */; };
+		559E6E9892B4A14963D6E574 /* chongyangmountainview.json in Resources */ = {isa = PBXBuildFile; fileRef = 3985E4FFB5CC3709D84EEE21 /* chongyangmountainview.json */; };
+		40E4F0AB5F68BE13BFCB7A19 /* chongyangmountainview_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D178218CA15F0D965F1B16F6 /* chongyangmountainview_dark.json */; };
+		883931EBF1139555D02586A9 /* chongyangbambooandflask.json in Resources */ = {isa = PBXBuildFile; fileRef = 915FFD52A697C866A2373B10 /* chongyangbambooandflask.json */; };
+		27D818378C6CEF0C30F2943D /* chongyangbambooandflask_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = B3B7681E6B27319D677708F3 /* chongyangbambooandflask_dark.json */; };
+		44823EB7AEFF0D942139BA00 /* chongyangsteppingstones.json in Resources */ = {isa = PBXBuildFile; fileRef = D56466910C65F17184DEC012 /* chongyangsteppingstones.json */; };
+		8676205816C811660A9C0A15 /* chongyangsteppingstones_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1023BD116B18F351BF6286FF /* chongyangsteppingstones_dark.json */; };
+		847210EC0902FF8F0B650115 /* chongyanghillpavilion.json in Resources */ = {isa = PBXBuildFile; fileRef = BD46041FAA3BBA7381FF352F /* chongyanghillpavilion.json */; };
+		B739A76DF6EF6AEB0968247C /* chongyanghillpavilion_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 218BA3C360A7CC40F4BABA0D /* chongyanghillpavilion_dark.json */; };
+		192E79BFB72941429B9AEEAC /* chongyangpottedchrysanthemum.json in Resources */ = {isa = PBXBuildFile; fileRef = 446F8427ED72D180AA384B18 /* chongyangpottedchrysanthemum.json */; };
+		19B88018836DE0F94CECEE78 /* chongyangpottedchrysanthemum_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 1EB701526A85AB341811B054 /* chongyangpottedchrysanthemum_dark.json */; };
+		333B895124636D74072573C4 /* chongyangpickingchrysanthemum.json in Resources */ = {isa = PBXBuildFile; fileRef = 1B4D79F9F811EBE81E1C08AD /* chongyangpickingchrysanthemum.json */; };
+		49C71CC3097EE70A654BDAAC /* chongyangpickingchrysanthemum_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D75B01F678B2D1904088787 /* chongyangpickingchrysanthemum_dark.json */; };
+		BB4B0453CD4848C39CD98A3B /* chongyangchrysanthemumcomb.json in Resources */ = {isa = PBXBuildFile; fileRef = 9505B6BCB0C94014ED4D6DA3 /* chongyangchrysanthemumcomb.json */; };
+		D828C8A5732A3132B30DB8E5 /* chongyangchrysanthemumcomb_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9D24CC856B2E700BD784ECA7 /* chongyangchrysanthemumcomb_dark.json */; };
+		FD4390F797C01B9B4BDEDEB2 /* chongyangchrysanthemumwine.json in Resources */ = {isa = PBXBuildFile; fileRef = 6E0EF30FFB6804E65C43FBC2 /* chongyangchrysanthemumwine.json */; };
+		07336725294577709534D816 /* chongyangchrysanthemumwine_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 430973149772769223491F3C /* chongyangchrysanthemumwine_dark.json */; };
+		B9468C2032DCCC5A6F3275BD /* chongyangcornel.json in Resources */ = {isa = PBXBuildFile; fileRef = CA03B5B11B3BE0AA96270941 /* chongyangcornel.json */; };
+		01BCFFA80A960A7D2E4571D1 /* chongyangcornel_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 2206B045B7F4E5F4EE95ADAE /* chongyangcornel_dark.json */; };
+		E685A92D428FFBB157A943A5 /* chongyangwindblownhat.json in Resources */ = {isa = PBXBuildFile; fileRef = 7185B40B49D3E248ABCA2EAE /* chongyangwindblownhat.json */; };
+		E2DDBB7759A943BCF22472EE /* chongyangwindblownhat_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 7BA413251F657BE95715867F /* chongyangwindblownhat_dark.json */; };
+		18382805E62D9DA83843D086 /* chongyangchongyangcake.json in Resources */ = {isa = PBXBuildFile; fileRef = 7A8631E8D17C5360C7FD8B7C /* chongyangchongyangcake.json */; };
+		0A8EBFABB9B769CCF5966C3B /* chongyangchongyangcake_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 88D1EE64ED92A9680A99D91A /* chongyangchongyangcake_dark.json */; };
+		D8A8E782A736ED9FFCF08462 /* chongyangjujubecake.json in Resources */ = {isa = PBXBuildFile; fileRef = 721882FBA4C18970A5F30F90 /* chongyangjujubecake.json */; };
+		843C8D2E66E4B31C1F71D680 /* chongyangjujubecake_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 5B539CF8AD9F97574BB5A84C /* chongyangjujubecake_dark.json */; };
+		A08CFA49CA51FBE7D1EA60E8 /* chongyangsouthboundgeese.json in Resources */ = {isa = PBXBuildFile; fileRef = 829FEF3CF20D23CC219DF5C0 /* chongyangsouthboundgeese.json */; };
+		676CF345014160C8263D15F0 /* chongyangsouthboundgeese_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = CF997D1D481BC705979937A2 /* chongyangsouthboundgeese_dark.json */; };
+		3B06D6F7FA0F938FBBB25DD1 /* chongyangfrostedmaple.json in Resources */ = {isa = PBXBuildFile; fileRef = 0465AC4F2142ACF5540EE44F /* chongyangfrostedmaple.json */; };
+		94D9269A989A9FE10D9F1E25 /* chongyangfrostedmaple_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 021193506C11888BE169B126 /* chongyangfrostedmaple_dark.json */; };
+		61E653D135BC5B3EE80E8414 /* chongyangginkgoleaves.json in Resources */ = {isa = PBXBuildFile; fileRef = 18A9967A4484BFB11A1049FB /* chongyangginkgoleaves.json */; };
+		4D052E72B95764A52AD7803B /* chongyangginkgoleaves_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 0689C83C81F3769A818849D2 /* chongyangginkgoleaves_dark.json */; };
+		CD372210B374010FB8A9C3BC /* chongyangdryingpersimmon.json in Resources */ = {isa = PBXBuildFile; fileRef = 7097E1045D770D05B5FD1B86 /* chongyangdryingpersimmon.json */; };
+		E2D9A7EA6DD16DBA979684F4 /* chongyangdryingpersimmon_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 6B1676C8203979832CDB1C38 /* chongyangdryingpersimmon_dark.json */; };
+		77D09E9EEF862FB82CBE808A /* chongyanglongevitynoodles.json in Resources */ = {isa = PBXBuildFile; fileRef = 171520D409C7000DC921684C /* chongyanglongevitynoodles.json */; };
+		936FC7FA7830FC5BB586BC0E /* chongyanglongevitynoodles_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 75EAEE23BFE4DBA426C9FA5B /* chongyanglongevitynoodles_dark.json */; };
+		A9E1B4A5B5A78C2527980B04 /* chongyangreadingtogether.json in Resources */ = {isa = PBXBuildFile; fileRef = ED118B98D8864C7D52FC2996 /* chongyangreadingtogether.json */; };
+		AFF66C78D6A9DEA09AB10CEF /* chongyangreadingtogether_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = EC27292B12E30CE5F42EE192 /* chongyangreadingtogether_dark.json */; };
+		848010BE68DC56E9AB619F64 /* chongyanglongevitypeach.json in Resources */ = {isa = PBXBuildFile; fileRef = B78F510834D6AAF4D1170807 /* chongyanglongevitypeach.json */; };
+		D95A92B30DD0A4A4749905A7 /* chongyanglongevitypeach_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D2A8E0E2E05CB5489B2D7FBC /* chongyanglongevitypeach_dark.json */; };
+		4E6701793095818E66912DBC /* chongyangpinecrane.json in Resources */ = {isa = PBXBuildFile; fileRef = B941F91E2BDA4DB7776315E5 /* chongyangpinecrane.json */; };
+		4C858352C7CCC322F9D4FEED /* chongyangpinecrane_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E7564F22141014BA2072F22 /* chongyangpinecrane_dark.json */; };
 		301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */ = {isa = PBXBuildFile; fileRef = 2503DA200370B916C8115817 /* evecouplet.json */; };
 		E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */; };
 		67567966AF790FD74F49A646 /* evepapercut.json in Resources */ = {isa = PBXBuildFile; fileRef = 83FF88EE45FC735352760A0E /* evepapercut.json */; };
@@ -1251,6 +1478,7 @@
 		6F500E21655B7B42A6B2F8F0 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
 		FE949E15241B43C4446D5782 /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
+		B011BEA91D62ACA2BF7C5140 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
 		480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E33919DCC36DF17B7E92CD /* BearyWidgetSnapshotWriter.swift */; };
 		E5EFF4398F06520C236D172A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A4E69B83441E8B29B21503B /* Assets.xcassets */; };
 		CCECB1355AF6AB84F9668483 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
@@ -1264,12 +1492,20 @@
 		A12207010000000000000003 /* BearyDistributionChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000001 /* BearyDistributionChannel.swift */; };
 		A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207010000000000000004 /* BearyDistributionChannelTests.swift */; };
 		A12207020000000000000002 /* BearyPlusGateLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000001 /* BearyPlusGateLogic.swift */; };
+		E3C001AB0000000000000002 /* BearyRevenueCatLane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C001AB0000000000000001 /* BearyRevenueCatLane.swift */; };
 		P12225010000000000000002 /* BearyPlusBenefitsProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */; };
 		A12226090000000000000002 /* BearyTwilightComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000001 /* BearyTwilightComparison.swift */; };
 		A12207020000000000000003 /* BearyPlusGateLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000001 /* BearyPlusGateLogic.swift */; };
+		E3C001AB0000000000000003 /* BearyRevenueCatLane.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C001AB0000000000000001 /* BearyRevenueCatLane.swift */; };
 		P12225010000000000000003 /* BearyPlusBenefitsProjection.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */; };
 		A12226090000000000000003 /* BearyTwilightComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000001 /* BearyTwilightComparison.swift */; };
 		A12207020000000000000005 /* BearyPlusGateLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12207020000000000000004 /* BearyPlusGateLogicTests.swift */; };
+		D27C12270000000000000002 /* BearyLogoutQueueLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27C12270000000000000001 /* BearyLogoutQueueLogic.swift */; };
+		D27C12270000000000000003 /* BearyLogoutQueueLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27C12270000000000000001 /* BearyLogoutQueueLogic.swift */; };
+		D27C12271000000000000002 /* BearySongCatalogLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27C12271000000000000001 /* BearySongCatalogLogic.swift */; };
+		D27C12271000000000000003 /* BearySongCatalogLogic.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27C12271000000000000001 /* BearySongCatalogLogic.swift */; };
+		D27C12272000000000000005 /* BearyLogoutSongLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D27C12272000000000000004 /* BearyLogoutSongLogicTests.swift */; };
+		E3C001AB0000000000000005 /* BearyRevenueCatLaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3C001AB0000000000000004 /* BearyRevenueCatLaneTests.swift */; };
 		P12225010000000000000005 /* BearyPlusBenefitsProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */; };
 		A12226090000000000000005 /* BearyTwilightComparisonTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12226090000000000000004 /* BearyTwilightComparisonTests.swift */; };
 		T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */; };
@@ -1502,6 +1738,10 @@
 		6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerMedia.swift; sourceTree = "<group>"; };
 		B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerToolbar.swift; sourceTree = "<group>"; };
 		8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerText.swift; sourceTree = "<group>"; };
+		34410854AC266152895BDEF6 /* FusionArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FusionArt.swift; sourceTree = "<group>"; };
+		2E6DE5342EDE738F4FB7AA63 /* BearyFusionRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFusionRun.swift; sourceTree = "<group>"; };
+		54AEB790A07984F991E117EA /* BearyFusionLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFusionLayout.swift; sourceTree = "<group>"; };
+		2540FD42F0042FE3468C9D44 /* BearyBodyFusion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBodyFusion.swift; sourceTree = "<group>"; };
 		C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerCrop.swift; sourceTree = "<group>"; };
 		13C8EE1B50BA2CD8E3CBD67C /* BearyComposerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerDraft.swift; sourceTree = "<group>"; };
 		E17EC6851D0B589A9516768D /* BearyComposerPublish.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerPublish.swift; sourceTree = "<group>"; };
@@ -1531,6 +1771,7 @@
 		A6E20A51980730923E35F26C /* BearyMineSearchIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyMineSearchIndex.swift; sourceTree = "<group>"; };
 		0BED0B6884DE5565F62073BE /* BearySpotlightIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySpotlightIndex.swift; sourceTree = "<group>"; };
 		E12300000000000000000001 /* BearyDailyReminderProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDailyReminderProjection.swift; sourceTree = "<group>"; };
+		EAB404000200000000000003 /* BearyBatchRowBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBatchRowBinding.swift; sourceTree = "<group>"; };
 		1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyBeijingDay.swift; sourceTree = "<group>"; };
 		24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLegalNoticeStore.swift; sourceTree = "<group>"; };
 		4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAnnualReportFillLogic.swift; sourceTree = "<group>"; };
@@ -1539,6 +1780,7 @@
 		F8C33A93E5EC45389D0B51EA /* BearyGuestPublishPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyGuestPublishPolicy.swift; sourceTree = "<group>"; };
 		0DD53746C0D811F9C2869860 /* BearySyncOutbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySyncOutbox.swift; sourceTree = "<group>"; };
 		FB7E26C7A8336188526E5B68 /* BearyEntrySyncStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEntrySyncStoreTests.swift; sourceTree = "<group>"; };
+		D500120B18D897418F6393C1 /* BearyFusionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyFusionTests.swift; sourceTree = "<group>"; };
 		A8D981C895510D29738F1C7F /* BearyDiaryBookStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryBookStoreTests.swift; sourceTree = "<group>"; };
 		B95A0EF3489D4663853C84E3 /* BearyDiaryTemplateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryTemplateStoreTests.swift; sourceTree = "<group>"; };
 		17279961B5DC4C6E92051E69 /* BearyAccountingParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAccountingParserTests.swift; sourceTree = "<group>"; };
@@ -1691,6 +1933,7 @@
 		408A28A266454357BD651576 /* BearyVideoDiary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVideoDiary.swift; sourceTree = "<group>"; };
 		8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceDiary.swift; sourceTree = "<group>"; };
 		ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceWaveform.swift; sourceTree = "<group>"; };
+		F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRecordingRecovery.swift; sourceTree = "<group>"; };
 		5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoicePlaybackControls.swift; sourceTree = "<group>"; };
 		B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceWaveformTests.swift; sourceTree = "<group>"; };
 		909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyVoiceTranscription.swift; sourceTree = "<group>"; };
@@ -1711,6 +1954,8 @@
 		8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerPullRefresh.swift; sourceTree = "<group>"; };
 		8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDynamicBorder.swift; sourceTree = "<group>"; };
 
+		B005A1000000000000000004 /* BearyAppLockScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLockScene.swift; sourceTree = "<group>"; };
+		B005A1000000000000000005 /* BearyAppLockSceneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLockSceneTests.swift; sourceTree = "<group>"; };
 		21955294922741C28B91ED0E /* BearyAppLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLock.swift; sourceTree = "<group>"; };
 		BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDashedBorderView.swift; sourceTree = "<group>"; };
 		B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAccountVault.swift; sourceTree = "<group>"; };
@@ -1765,7 +2010,9 @@
 		C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsPreferences.swift; sourceTree = "<group>"; };
 		E21B00000000000000000001 /* BearySettingsIconChange.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsIconChange.swift; sourceTree = "<group>"; };
 		E25B00000000000000000001 /* BearyEditorIndentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentation.swift; sourceTree = "<group>"; };
+		B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerWeatherIntro.swift; sourceTree = "<group>"; };
 		E25B00000000000000000004 /* BearyEditorIndentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorIndentationTests.swift; sourceTree = "<group>"; };
+		B4A41E000000000000000004 /* BearyComposerWeatherIntroTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyComposerWeatherIntroTests.swift; sourceTree = "<group>"; };
 		E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEditorTokenFidelityTests.swift; sourceTree = "<group>"; };
 		D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsStorage.swift; sourceTree = "<group>"; };
 		F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySettingsSubpages2.swift; sourceTree = "<group>"; };
@@ -1901,6 +2148,7 @@
 		F4CBBDFB9B24E8A341AB3EB2 /* BearySearchViewControllerAnimate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchViewControllerAnimate.swift; sourceTree = "<group>"; };
 		BA8F8381D739B6A0C2B1B87F /* BearySearchViewControllerRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchViewControllerRows.swift; sourceTree = "<group>"; };
 		3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchSnippet.swift; sourceTree = "<group>"; };
+		B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchThumbnail.swift; sourceTree = "<group>"; };
 		31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyInlineToken.swift; sourceTree = "<group>"; };
 		9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySearchField.swift; sourceTree = "<group>"; };
 		B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyEmoteImages.swift; sourceTree = "<group>"; };
@@ -1960,6 +2208,7 @@
 		83F9E849A8524DB6B1B70A05 /* marigold-petal-3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/marigold-petal-3.png; sourceTree = "<group>"; };
 		6D27C7127DA84CBEA31FF651 /* marigold-petal-4.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = ProfileCovers/marigold-petal-4.png; sourceTree = "<group>"; };
 		C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = BearyFestivalWallpapers.json; sourceTree = "<group>"; };
+		A0792A4767EF792E044F1183 /* Motion.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = Motion.json; sourceTree = "<group>"; };
 		37B9943EDEF2C3A792782E9E /* agree_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/agree_dark.json; sourceTree = "<group>"; };
 		92C65765D2650E6997B9E778 /* altarclothunrolls.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/altarclothunrolls.json; sourceTree = "<group>"; };
 		7CD94D4555B44908D47C98D2 /* altarclothunrolls_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/altarclothunrolls_dark.json; sourceTree = "<group>"; };
@@ -2027,6 +2276,210 @@
 		2489D099F2F8832D0A50B2BE /* christmaspostbox_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmaspostbox_dark.json; sourceTree = "<group>"; };
 		67FEC5844850B430CF2A50E7 /* christmasstocking.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking.json; sourceTree = "<group>"; };
 		E8972C3A1C6D49C21E73130F /* christmasstocking_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking_dark.json; sourceTree = "<group>"; };
+		2E5FF04DAAB0E50CB166D276 /* starwishjar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/starwishjar.json; sourceTree = "<group>"; };
+		952B04E90955A8EDB6269F6B /* starwishjar_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/starwishjar_dark.json; sourceTree = "<group>"; };
+		F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/stackedblocksfall.json; sourceTree = "<group>"; };
+		0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/stackedblocksfall_dark.json; sourceTree = "<group>"; };
+		489C637D694E0F5A1967C492 /* qingmingrainumbrella.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingrainumbrella.json; sourceTree = "<group>"; };
+		38F29E69ABA022AC892ECB7D /* qingmingrainumbrella_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingrainumbrella_dark.json; sourceTree = "<group>"; };
+		23D2A61B18B3312F7EC4D54A /* qingmingpapermoney.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingpapermoney.json; sourceTree = "<group>"; };
+		7E2B323169F07966D4B13017 /* qingmingpapermoney_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingpapermoney_dark.json; sourceTree = "<group>"; };
+		36C097C8DD3E5E4A122D83B5 /* qingminggravesoil.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingminggravesoil.json; sourceTree = "<group>"; };
+		FFFBE4522C3FDC49F8BDA099 /* qingminggravesoil_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingminggravesoil_dark.json; sourceTree = "<group>"; };
+		15C4E9746336DD4713F62B87 /* qingmingwillowbreeze.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingwillowbreeze.json; sourceTree = "<group>"; };
+		9F9C547B1FD9E2B89D3EFA31 /* qingmingwillowbreeze_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingwillowbreeze_dark.json; sourceTree = "<group>"; };
+		7B0BD40C0B23CBC96E989D6C /* qingmingstonebridge.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingstonebridge.json; sourceTree = "<group>"; };
+		4FB5393DCA01AFC1EB49FCCC /* qingmingstonebridge_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingstonebridge_dark.json; sourceTree = "<group>"; };
+		263FD835652F23E304AEB808 /* qingmingsweptleaves.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingsweptleaves.json; sourceTree = "<group>"; };
+		AC5AE6B37644E757A2B5CC58 /* qingmingsweptleaves_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingsweptleaves_dark.json; sourceTree = "<group>"; };
+		6EF703F440491862F49D37F5 /* qingmingwhitechrysanthemum.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingwhitechrysanthemum.json; sourceTree = "<group>"; };
+		C1E23E9CD99F447FFB920D30 /* qingmingwhitechrysanthemum_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingwhitechrysanthemum_dark.json; sourceTree = "<group>"; };
+		5E45086B1C3D893DDCDE27DD /* qingminghillsidememorial.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingminghillsidememorial.json; sourceTree = "<group>"; };
+		3FBAFFA9145FF1D42B1525C4 /* qingminghillsidememorial_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingminghillsidememorial_dark.json; sourceTree = "<group>"; };
+		58AC6D6A2A9E28D85B5A6F0B /* qingmingincense.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingincense.json; sourceTree = "<group>"; };
+		00B9B6D04A1BD84A563DAE23 /* qingmingincense_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingincense_dark.json; sourceTree = "<group>"; };
+		EFC57F829FFE3AAD4E23AA17 /* qingmingmemorialwine.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingmemorialwine.json; sourceTree = "<group>"; };
+		81787A43EA028B705611F523 /* qingmingmemorialwine_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingmemorialwine_dark.json; sourceTree = "<group>"; };
+		C9A9BA93FA2BA021E92ED937 /* qingmingmugwort.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingmugwort.json; sourceTree = "<group>"; };
+		DBF26FA118A31F0540A1C3A4 /* qingmingmugwort_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingmugwort_dark.json; sourceTree = "<group>"; };
+		1E26048360BC006F13199F12 /* qingmingqingtuan.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingqingtuan.json; sourceTree = "<group>"; };
+		3888B38B3DB53EF38851F2CA /* qingmingqingtuan_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingqingtuan_dark.json; sourceTree = "<group>"; };
+		30F13026340DD28F184D6BB5 /* qingmingspringtea.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingspringtea.json; sourceTree = "<group>"; };
+		0DE7091815DA4472EDBD9F80 /* qingmingspringtea_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingspringtea_dark.json; sourceTree = "<group>"; };
+		37BE13A06574653AC34AE7FF /* qingmingapricotvillage.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingapricotvillage.json; sourceTree = "<group>"; };
+		A9E98E195FBE392CB7189F61 /* qingmingapricotvillage_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingapricotvillage_dark.json; sourceTree = "<group>"; };
+		D519BCA8A797C7D327706EE9 /* qingmingbambooshoot.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingbambooshoot.json; sourceTree = "<group>"; };
+		9A8A7DE06CE54FAC58504B25 /* qingmingbambooshoot_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingbambooshoot_dark.json; sourceTree = "<group>"; };
+		9EBC87B0ADD44DC3E817AF06 /* qingmingkite.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingkite.json; sourceTree = "<group>"; };
+		A6EAB89D27D8AD678C84A356 /* qingmingkite_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingkite_dark.json; sourceTree = "<group>"; };
+		C4817DF1A40089992EA217CB /* qingmingflowerswing.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingflowerswing.json; sourceTree = "<group>"; };
+		7428112E43C1EF726B0F084D /* qingmingflowerswing_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingflowerswing_dark.json; sourceTree = "<group>"; };
+		8C96B79BAB85AFC975B60A0C /* qingmingshepherdflute.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingshepherdflute.json; sourceTree = "<group>"; };
+		708DB2BDF7A99C6314A968F9 /* qingmingshepherdflute_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingshepherdflute_dark.json; sourceTree = "<group>"; };
+		24F06DF665F0EF9A2A099238 /* qingmingswallowbranch.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingswallowbranch.json; sourceTree = "<group>"; };
+		180C31CD04A50320C305E9A5 /* qingmingswallowbranch_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingswallowbranch_dark.json; sourceTree = "<group>"; };
+		95602392A40D362741840AD8 /* qingmingreturningboat.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingreturningboat.json; sourceTree = "<group>"; };
+		D67E95048871DB57C33F5600 /* qingmingreturningboat_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/qingmingreturningboat_dark.json; sourceTree = "<group>"; };
+		4830912CB51EA03D6BF033D5 /* dongzhidumplingsvinegar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhidumplingsvinegar.json; sourceTree = "<group>"; };
+		4E5DBC80358D1EC8A8506DE5 /* dongzhidumplingsvinegar_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhidumplingsvinegar_dark.json; sourceTree = "<group>"; };
+		2064097DE62455B965B7D301 /* dongzhisweetpotatoballs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisweetpotatoballs.json; sourceTree = "<group>"; };
+		4D61304247C94BFF4AB55CBC /* dongzhisweetpotatoballs_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisweetpotatoballs_dark.json; sourceTree = "<group>"; };
+		5D000613256AF394B9BCBC40 /* dongzhininenineplum.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhininenineplum.json; sourceTree = "<group>"; };
+		317C5D83417A1CD4F4464291 /* dongzhininenineplum_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhininenineplum_dark.json; sourceTree = "<group>"; };
+		F9115C3A8692F02FFABEC2C2 /* dongzhilongshadow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhilongshadow.json; sourceTree = "<group>"; };
+		A2A7DE745C0F94C0136F76A6 /* dongzhilongshadow_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhilongshadow_dark.json; sourceTree = "<group>"; };
+		DE756D175BDFB3A714E29FAB /* dongzhipoundingrice.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhipoundingrice.json; sourceTree = "<group>"; };
+		C5CB903B62E9EA3ABA9C5156 /* dongzhipoundingrice_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhipoundingrice_dark.json; sourceTree = "<group>"; };
+		B31C23D2E01E6D9EB188BB6D /* dongzhiosmanthuswine.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiosmanthuswine.json; sourceTree = "<group>"; };
+		7F3C0050BC0D6DDE754F1861 /* dongzhiosmanthuswine_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiosmanthuswine_dark.json; sourceTree = "<group>"; };
+		6E64E1C8045E7DB249578219 /* dongzhifamilyhotpot.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhifamilyhotpot.json; sourceTree = "<group>"; };
+		795CA278E8D598A599B0CBCE /* dongzhifamilyhotpot_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhifamilyhotpot_dark.json; sourceTree = "<group>"; };
+		31896D5DFEE655CFB0EC15CB /* dongzhiredbeanrice.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiredbeanrice.json; sourceTree = "<group>"; };
+		BCCC8206517EDD386171E53A /* dongzhiredbeanrice_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiredbeanrice_dark.json; sourceTree = "<group>"; };
+		FABCD6A2BD4E92FFD5F058EB /* dongzhifrostpersimmon.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhifrostpersimmon.json; sourceTree = "<group>"; };
+		B8885C3CE819C5CE89649F06 /* dongzhifrostpersimmon_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhifrostpersimmon_dark.json; sourceTree = "<group>"; };
+		C431A1F641960BB24066EC54 /* dongzhigiftslippers.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhigiftslippers.json; sourceTree = "<group>"; };
+		1C2D9B1C7B2BF5304CF6326B /* dongzhigiftslippers_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhigiftslippers_dark.json; sourceTree = "<group>"; };
+		1EC54B389FE0F019EC47C697 /* dongzhiearmuffs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiearmuffs.json; sourceTree = "<group>"; };
+		534D3BE29E155325AD6857E3 /* dongzhiearmuffs_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiearmuffs_dark.json; sourceTree = "<group>"; };
+		F1FF3F6BD9D0B1BA166E2D34 /* dongzhichestnut.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhichestnut.json; sourceTree = "<group>"; };
+		28C90EA12BAF720D639AA9FC /* dongzhichestnut_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhichestnut_dark.json; sourceTree = "<group>"; };
+		A056D19B667C078E2A598EFE /* dongzhisnowpine.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisnowpine.json; sourceTree = "<group>"; };
+		53A55656D3C3A00ABECBE464 /* dongzhisnowpine_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisnowpine_dark.json; sourceTree = "<group>"; };
+		1F1D14DD45679314FC9BA57F /* dongzhideershedsantler.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhideershedsantler.json; sourceTree = "<group>"; };
+		4FA0CF16C0E220D117DACF08 /* dongzhideershedsantler_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhideershedsantler_dark.json; sourceTree = "<group>"; };
+		922FCF01883BFBD2FE825F51 /* dongzhispringwater.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhispringwater.json; sourceTree = "<group>"; };
+		1EA0BE2822304C9C7025C8DB /* dongzhispringwater_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhispringwater_dark.json; sourceTree = "<group>"; };
+		AA9F94DF52588EB5DA7CEE92 /* dongzhilongestnight.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhilongestnight.json; sourceTree = "<group>"; };
+		FFA2A269A22F9A1E2C2DF4A5 /* dongzhilongestnight_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhilongestnight_dark.json; sourceTree = "<group>"; };
+		A4D8BF418024E05A7467B3D3 /* dongzhiflyingscarf.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiflyingscarf.json; sourceTree = "<group>"; };
+		933771AABCAC0390F817CF3A /* dongzhiflyingscarf_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiflyingscarf_dark.json; sourceTree = "<group>"; };
+		6B4E4195CAB797D55CDE7128 /* dongzhiwarmorange.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiwarmorange.json; sourceTree = "<group>"; };
+		02251FA950E33C6737B2126C /* dongzhiwarmorange_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiwarmorange_dark.json; sourceTree = "<group>"; };
+		4A8DDE3287B93EEBE1FE4135 /* dongzhisnowywindow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisnowywindow.json; sourceTree = "<group>"; };
+		F92EE2CFE8EC82F6A4098905 /* dongzhisnowywindow_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhisnowywindow_dark.json; sourceTree = "<group>"; };
+		4B110256A376EDA806B76B3D /* dongzhiwontons.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiwontons.json; sourceTree = "<group>"; };
+		8E3E7E6A7D6D42237976D0C0 /* dongzhiwontons_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/dongzhiwontons_dark.json; sourceTree = "<group>"; };
+		9F198C897795F3B5069EB59E /* valentineheartarrow.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartarrow.json; sourceTree = "<group>"; };
+		EF0A91E812C5309A6041BC2D /* valentineheartarrow_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartarrow_dark.json; sourceTree = "<group>"; };
+		756DA50E37C0140EF8F115E0 /* valentinesinglerose.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinesinglerose.json; sourceTree = "<group>"; };
+		B82EE784393E12127EBFC372 /* valentinesinglerose_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinesinglerose_dark.json; sourceTree = "<group>"; };
+		A87934DBFE2C0C60329DBB8A /* valentinelipstickkiss.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinelipstickkiss.json; sourceTree = "<group>"; };
+		EEBA7B3E3A4B1556F7467D2F /* valentinelipstickkiss_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinelipstickkiss_dark.json; sourceTree = "<group>"; };
+		5CF73DA7CD328C87282B4837 /* valentineheartseal.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartseal.json; sourceTree = "<group>"; };
+		1C0B100AF4851A46D0B73E8D /* valentineheartseal_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartseal_dark.json; sourceTree = "<group>"; };
+		897CF870336881FC9B9BB430 /* valentinestolenchocolate.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinestolenchocolate.json; sourceTree = "<group>"; };
+		E56AA4977BC02600C891CBE5 /* valentinestolenchocolate_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinestolenchocolate_dark.json; sourceTree = "<group>"; };
+		32F3BA10FD43C4DF16A74FB6 /* valentinechocolatedippedstrawberry.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinechocolatedippedstrawberry.json; sourceTree = "<group>"; };
+		01906B364F03357DD2A40CF7 /* valentinechocolatedippedstrawberry_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinechocolatedippedstrawberry_dark.json; sourceTree = "<group>"; };
+		3859FC116CD91A6BD87917E5 /* valentinedessertsfortwo.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinedessertsfortwo.json; sourceTree = "<group>"; };
+		1D8B67CD71A4667D7541402E /* valentinedessertsfortwo_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinedessertsfortwo_dark.json; sourceTree = "<group>"; };
+		9002F6965D1F1C841107C356 /* valentinetwostraws.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinetwostraws.json; sourceTree = "<group>"; };
+		BBB8101C2B1FE4C931D15FC9 /* valentinetwostraws_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinetwostraws_dark.json; sourceTree = "<group>"; };
+		7F0ABBC6C3A588B66AE211C7 /* valentineperfume.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineperfume.json; sourceTree = "<group>"; };
+		87F761DAB783143FFEA7B2E0 /* valentineperfume_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineperfume_dark.json; sourceTree = "<group>"; };
+		67471548C1E464F1E3CE9A2A /* valentinesidebysidechairs.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinesidebysidechairs.json; sourceTree = "<group>"; };
+		2DF59B65EB655ECC0938783C /* valentinesidebysidechairs_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinesidebysidechairs_dark.json; sourceTree = "<group>"; };
+		2FE923680BB7F45B996F740F /* valentinelovesong.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinelovesong.json; sourceTree = "<group>"; };
+		CBBA30E4FB148D4A9281970E /* valentinelovesong_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinelovesong_dark.json; sourceTree = "<group>"; };
+		7D457E157DCF53A7FBDB9ECF /* valentinecandlelitdinner.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinecandlelitdinner.json; sourceTree = "<group>"; };
+		508112847AEFD4280D69EAB7 /* valentinecandlelitdinner_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinecandlelitdinner_dark.json; sourceTree = "<group>"; };
+		B2C16AD1B11FD0159F1CED1A /* valentineattractinghearts.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineattractinghearts.json; sourceTree = "<group>"; };
+		A235F2D80B9283FB7891582F /* valentineattractinghearts_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineattractinghearts_dark.json; sourceTree = "<group>"; };
+		190076CB9B51D81E549D083D /* valentineheartballoon.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartballoon.json; sourceTree = "<group>"; };
+		8FF0E90E18F5EB9282EAACC7 /* valentineheartballoon_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartballoon_dark.json; sourceTree = "<group>"; };
+		30CCB47FD9FA75DDC1606B40 /* valentinecouplephoto.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinecouplephoto.json; sourceTree = "<group>"; };
+		EE105E6E1369559F16A5A06A /* valentinecouplephoto_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentinecouplephoto_dark.json; sourceTree = "<group>"; };
+		F1EC97BD6BA7E70EDCC7DAA0 /* valentineopeninggift.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineopeninggift.json; sourceTree = "<group>"; };
+		12D271057E04ED56E0735F0D /* valentineopeninggift_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineopeninggift_dark.json; sourceTree = "<group>"; };
+		D0A8FC1F9FD484E169C73C7B /* valentineheartlock.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartlock.json; sourceTree = "<group>"; };
+		4B21B73033AE14564DDB4815 /* valentineheartlock_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartlock_dark.json; sourceTree = "<group>"; };
+		7D883EBF376275F0484FB60C /* valentineheartglasses.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartglasses.json; sourceTree = "<group>"; };
+		D2A9E14444C6BDCAFC879717 /* valentineheartglasses_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineheartglasses_dark.json; sourceTree = "<group>"; };
+		A1BF284065CC4ABE1B3B59F7 /* valentineringbox.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineringbox.json; sourceTree = "<group>"; };
+		C23311855E206784F4A6ECFE /* valentineringbox_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineringbox_dark.json; sourceTree = "<group>"; };
+		AF213192717B0060F621EF41 /* valentineflyingmessage.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineflyingmessage.json; sourceTree = "<group>"; };
+		D9AA75784943FE1CB96B478E /* valentineflyingmessage_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/valentineflyingmessage_dark.json; sourceTree = "<group>"; };
+		2323CA92036A28C8A9AFC33F /* duanwuwrapzongzi.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwrapzongzi.json; sourceTree = "<group>"; };
+		E03BB634441E83095A7C4AB7 /* duanwuwrapzongzi_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwrapzongzi_dark.json; sourceTree = "<group>"; };
+		C5CC82FE72FBFE513BB5F3CC /* duanwuricetoleaf.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuricetoleaf.json; sourceTree = "<group>"; };
+		2D1140FB793CA7A72CE14F4F /* duanwuricetoleaf_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuricetoleaf_dark.json; sourceTree = "<group>"; };
+		EB00C77D2B0BD9E59B663EAB /* duanwueggyolkzongzi.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwueggyolkzongzi.json; sourceTree = "<group>"; };
+		01F5BB8383FEB38292542151 /* duanwueggyolkzongzi_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwueggyolkzongzi_dark.json; sourceTree = "<group>"; };
+		3B7316C26613F1D9CBDB858A /* duanwusaltedegg.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwusaltedegg.json; sourceTree = "<group>"; };
+		78A73C6AE230A5639B697EBA /* duanwusaltedegg_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwusaltedegg_dark.json; sourceTree = "<group>"; };
+		D4510A19F603524D5BEF80C2 /* duanwudragonboat.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudragonboat.json; sourceTree = "<group>"; };
+		46846A192E090D29902B60DA /* duanwudragonboat_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudragonboat_dark.json; sourceTree = "<group>"; };
+		D3585D568EE60B4F394DBBD9 /* duanwudrumming.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudrumming.json; sourceTree = "<group>"; };
+		4DD410763D3C6759985B5B7C /* duanwudrumming_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudrumming_dark.json; sourceTree = "<group>"; };
+		657EC2D393DD971BC0BF0E13 /* duanwupaddle.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwupaddle.json; sourceTree = "<group>"; };
+		453800C7FAFF8367451402B2 /* duanwupaddle_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwupaddle_dark.json; sourceTree = "<group>"; };
+		2CF344DB42C4BD72A6EB77B1 /* duanwugong.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwugong.json; sourceTree = "<group>"; };
+		A90A2946C95ED3FDB4C94893 /* duanwugong_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwugong_dark.json; sourceTree = "<group>"; };
+		435ADBB6A1661D0DEC817C59 /* duanwudoorartemisia.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudoorartemisia.json; sourceTree = "<group>"; };
+		6C910BDD363FD2FA09694C20 /* duanwudoorartemisia_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwudoorartemisia_dark.json; sourceTree = "<group>"; };
+		5F5132CB8EF62B8D54EC8650 /* duanwusachet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwusachet.json; sourceTree = "<group>"; };
+		E17ABE8F86628F0D0F3AFC8E /* duanwusachet_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwusachet_dark.json; sourceTree = "<group>"; };
+		72AF9CC26003E13909CB6D39 /* duanwucolorfulcord.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwucolorfulcord.json; sourceTree = "<group>"; };
+		D1078644AE9BF3A26DF157CF /* duanwucolorfulcord_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwucolorfulcord_dark.json; sourceTree = "<group>"; };
+		7971FF9D6F694D9B33A8AFC1 /* duanwueggnet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwueggnet.json; sourceTree = "<group>"; };
+		B57F0595E2759C9BA5F3AD43 /* duanwueggnet_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwueggnet_dark.json; sourceTree = "<group>"; };
+		85A14250A35FCC6307A448A1 /* duanwucalamussword.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwucalamussword.json; sourceTree = "<group>"; };
+		20792975B6112C46DCEA8A24 /* duanwucalamussword_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwucalamussword_dark.json; sourceTree = "<group>"; };
+		90A60A097AF7F265A4A4DCCA /* duanwumugwortgourd.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwumugwortgourd.json; sourceTree = "<group>"; };
+		CF962D9396EE13FA82A7F17A /* duanwumugwortgourd_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwumugwortgourd_dark.json; sourceTree = "<group>"; };
+		CAEDA00FA339E0C6BD676BB1 /* duanwuorchidbath.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuorchidbath.json; sourceTree = "<group>"; };
+		32FC3DFD6AEF4FE04E5E159B /* duanwuorchidbath_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuorchidbath_dark.json; sourceTree = "<group>"; };
+		12770B12123403AE574D5756 /* duanwupomegranateflower.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwupomegranateflower.json; sourceTree = "<group>"; };
+		A164C463B83ACF3BE247FF70 /* duanwupomegranateflower_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwupomegranateflower_dark.json; sourceTree = "<group>"; };
+		167E57F9C8BEE2B88DD53896 /* duanwuwinejar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwinejar.json; sourceTree = "<group>"; };
+		4B5931AF702BEF4708621F74 /* duanwuwinejar_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwinejar_dark.json; sourceTree = "<group>"; };
+		C5934900422B8FE023E0B556 /* duanwugiftfan.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwugiftfan.json; sourceTree = "<group>"; };
+		A632CF90BC1A21F09B6BDD8F /* duanwugiftfan_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwugiftfan_dark.json; sourceTree = "<group>"; };
+		6EC82BE35F7B90934A721AAB /* duanwuwillowarchery.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwillowarchery.json; sourceTree = "<group>"; };
+		8FCAF955DED45F8F9BBDFF31 /* duanwuwillowarchery_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwuwillowarchery_dark.json; sourceTree = "<group>"; };
+		1E089AB539CC4041D7C77D33 /* duanwunoonwater.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwunoonwater.json; sourceTree = "<group>"; };
+		1DDCC6276E1204F0CDD0AD7F /* duanwunoonwater_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/duanwunoonwater_dark.json; sourceTree = "<group>"; };
+		3985E4FFB5CC3709D84EEE21 /* chongyangmountainview.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangmountainview.json; sourceTree = "<group>"; };
+		D178218CA15F0D965F1B16F6 /* chongyangmountainview_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangmountainview_dark.json; sourceTree = "<group>"; };
+		915FFD52A697C866A2373B10 /* chongyangbambooandflask.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangbambooandflask.json; sourceTree = "<group>"; };
+		B3B7681E6B27319D677708F3 /* chongyangbambooandflask_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangbambooandflask_dark.json; sourceTree = "<group>"; };
+		D56466910C65F17184DEC012 /* chongyangsteppingstones.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangsteppingstones.json; sourceTree = "<group>"; };
+		1023BD116B18F351BF6286FF /* chongyangsteppingstones_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangsteppingstones_dark.json; sourceTree = "<group>"; };
+		BD46041FAA3BBA7381FF352F /* chongyanghillpavilion.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanghillpavilion.json; sourceTree = "<group>"; };
+		218BA3C360A7CC40F4BABA0D /* chongyanghillpavilion_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanghillpavilion_dark.json; sourceTree = "<group>"; };
+		446F8427ED72D180AA384B18 /* chongyangpottedchrysanthemum.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpottedchrysanthemum.json; sourceTree = "<group>"; };
+		1EB701526A85AB341811B054 /* chongyangpottedchrysanthemum_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpottedchrysanthemum_dark.json; sourceTree = "<group>"; };
+		1B4D79F9F811EBE81E1C08AD /* chongyangpickingchrysanthemum.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpickingchrysanthemum.json; sourceTree = "<group>"; };
+		7D75B01F678B2D1904088787 /* chongyangpickingchrysanthemum_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpickingchrysanthemum_dark.json; sourceTree = "<group>"; };
+		9505B6BCB0C94014ED4D6DA3 /* chongyangchrysanthemumcomb.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchrysanthemumcomb.json; sourceTree = "<group>"; };
+		9D24CC856B2E700BD784ECA7 /* chongyangchrysanthemumcomb_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchrysanthemumcomb_dark.json; sourceTree = "<group>"; };
+		6E0EF30FFB6804E65C43FBC2 /* chongyangchrysanthemumwine.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchrysanthemumwine.json; sourceTree = "<group>"; };
+		430973149772769223491F3C /* chongyangchrysanthemumwine_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchrysanthemumwine_dark.json; sourceTree = "<group>"; };
+		CA03B5B11B3BE0AA96270941 /* chongyangcornel.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangcornel.json; sourceTree = "<group>"; };
+		2206B045B7F4E5F4EE95ADAE /* chongyangcornel_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangcornel_dark.json; sourceTree = "<group>"; };
+		7185B40B49D3E248ABCA2EAE /* chongyangwindblownhat.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangwindblownhat.json; sourceTree = "<group>"; };
+		7BA413251F657BE95715867F /* chongyangwindblownhat_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangwindblownhat_dark.json; sourceTree = "<group>"; };
+		7A8631E8D17C5360C7FD8B7C /* chongyangchongyangcake.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchongyangcake.json; sourceTree = "<group>"; };
+		88D1EE64ED92A9680A99D91A /* chongyangchongyangcake_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangchongyangcake_dark.json; sourceTree = "<group>"; };
+		721882FBA4C18970A5F30F90 /* chongyangjujubecake.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangjujubecake.json; sourceTree = "<group>"; };
+		5B539CF8AD9F97574BB5A84C /* chongyangjujubecake_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangjujubecake_dark.json; sourceTree = "<group>"; };
+		829FEF3CF20D23CC219DF5C0 /* chongyangsouthboundgeese.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangsouthboundgeese.json; sourceTree = "<group>"; };
+		CF997D1D481BC705979937A2 /* chongyangsouthboundgeese_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangsouthboundgeese_dark.json; sourceTree = "<group>"; };
+		0465AC4F2142ACF5540EE44F /* chongyangfrostedmaple.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangfrostedmaple.json; sourceTree = "<group>"; };
+		021193506C11888BE169B126 /* chongyangfrostedmaple_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangfrostedmaple_dark.json; sourceTree = "<group>"; };
+		18A9967A4484BFB11A1049FB /* chongyangginkgoleaves.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangginkgoleaves.json; sourceTree = "<group>"; };
+		0689C83C81F3769A818849D2 /* chongyangginkgoleaves_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangginkgoleaves_dark.json; sourceTree = "<group>"; };
+		7097E1045D770D05B5FD1B86 /* chongyangdryingpersimmon.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangdryingpersimmon.json; sourceTree = "<group>"; };
+		6B1676C8203979832CDB1C38 /* chongyangdryingpersimmon_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangdryingpersimmon_dark.json; sourceTree = "<group>"; };
+		171520D409C7000DC921684C /* chongyanglongevitynoodles.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanglongevitynoodles.json; sourceTree = "<group>"; };
+		75EAEE23BFE4DBA426C9FA5B /* chongyanglongevitynoodles_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanglongevitynoodles_dark.json; sourceTree = "<group>"; };
+		ED118B98D8864C7D52FC2996 /* chongyangreadingtogether.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangreadingtogether.json; sourceTree = "<group>"; };
+		EC27292B12E30CE5F42EE192 /* chongyangreadingtogether_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangreadingtogether_dark.json; sourceTree = "<group>"; };
+		B78F510834D6AAF4D1170807 /* chongyanglongevitypeach.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanglongevitypeach.json; sourceTree = "<group>"; };
+		D2A8E0E2E05CB5489B2D7FBC /* chongyanglongevitypeach_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyanglongevitypeach_dark.json; sourceTree = "<group>"; };
+		B941F91E2BDA4DB7776315E5 /* chongyangpinecrane.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpinecrane.json; sourceTree = "<group>"; };
+		5E7564F22141014BA2072F22 /* chongyangpinecrane_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/chongyangpinecrane_dark.json; sourceTree = "<group>"; };
 		2503DA200370B916C8115817 /* evecouplet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet.json; sourceTree = "<group>"; };
 		D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet_dark.json; sourceTree = "<group>"; };
 		83FF88EE45FC735352760A0E /* evepapercut.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepapercut.json; sourceTree = "<group>"; };
@@ -2539,9 +2992,14 @@
 		A12207010000000000000001 /* BearyDistributionChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDistributionChannel.swift; sourceTree = "<group>"; };
 		A12207010000000000000004 /* BearyDistributionChannelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDistributionChannelTests.swift; sourceTree = "<group>"; };
 		A12207020000000000000001 /* BearyPlusGateLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogic.swift; sourceTree = "<group>"; };
+		E3C001AB0000000000000001 /* BearyRevenueCatLane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRevenueCatLane.swift; sourceTree = "<group>"; };
 		P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsProjection.swift; sourceTree = "<group>"; };
 		A12226090000000000000001 /* BearyTwilightComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTwilightComparison.swift; sourceTree = "<group>"; };
 		A12207020000000000000004 /* BearyPlusGateLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusGateLogicTests.swift; sourceTree = "<group>"; };
+		D27C12270000000000000001 /* BearyLogoutQueueLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLogoutQueueLogic.swift; sourceTree = "<group>"; };
+		D27C12271000000000000001 /* BearySongCatalogLogic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearySongCatalogLogic.swift; sourceTree = "<group>"; };
+		D27C12272000000000000004 /* BearyLogoutSongLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyLogoutSongLogicTests.swift; sourceTree = "<group>"; };
+		E3C001AB0000000000000004 /* BearyRevenueCatLaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyRevenueCatLaneTests.swift; sourceTree = "<group>"; };
 		P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyPlusBenefitsProjectionTests.swift; sourceTree = "<group>"; };
 		A12226090000000000000004 /* BearyTwilightComparisonTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTwilightComparisonTests.swift; sourceTree = "<group>"; };
 		T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyTrashRestoreStaleTests.swift; sourceTree = "<group>"; };
@@ -2739,6 +3197,10 @@
 				6DAECBE566623A7FCC28604C /* BearyComposerMedia.swift */,
 				B1A2ABA53DFD6C981B2C8A31 /* BearyComposerToolbar.swift */,
 				8C50F2B2BAE81A67FC122262 /* BearyComposerText.swift */,
+				34410854AC266152895BDEF6 /* FusionArt.swift */,
+				2E6DE5342EDE738F4FB7AA63 /* BearyFusionRun.swift */,
+				54AEB790A07984F991E117EA /* BearyFusionLayout.swift */,
+				2540FD42F0042FE3468C9D44 /* BearyBodyFusion.swift */,
 				C1518BD9018DBE00E519D768 /* BearyComposerCrop.swift */,
 				13C8EE1B50BA2CD8E3CBD67C /* BearyComposerDraft.swift */,
 				E17EC6851D0B589A9516768D /* BearyComposerPublish.swift */,
@@ -2766,6 +3228,7 @@
 				1072EFC22F683226AE8907EB /* BearySettingsSync.swift */,
 				A473F465C45046F3BE1529E1 /* BearyMCPInboxSync.swift */,
 				E12300000000000000000001 /* BearyDailyReminderProjection.swift */,
+				EAB404000200000000000003 /* BearyBatchRowBinding.swift */,
 				1D645AE2AFF2E373B5E32D6E /* BearyBeijingDay.swift */,
 				24CD3AED8F9E374037703A52 /* BearyLegalNoticeStore.swift */,
 				4FB2B38BE90B38AAEA572331 /* BearyAnnualReportFillLogic.swift */,
@@ -2823,6 +3286,7 @@
 				D041B25C74C0DEB0BECC18CC /* BearyFestivalWallpaperView.swift */,
 				196C9B4834CFFEBAD600AA0F /* BearyFestivalFall.swift */,
 				C69BECF80F639F3B86A1C5F7 /* BearyFestivalWallpapers.json */,
+				A0792A4767EF792E044F1183 /* Motion.json */,
 				7B1C032A6C0F4B51BD65D3E6 /* BearyQuoteCardView.swift */,
 				009D1C4789D54436BA953274 /* BearyEmoteFlowView.swift */,
 				16C3C0A0F75C4251A59FA4F6 /* BearyEmotePickerSheet.swift */,
@@ -2909,6 +3373,7 @@
 				408A28A266454357BD651576 /* BearyVideoDiary.swift */,
 				8B91F6E2E9DAE97EA1472797 /* BearyVoiceDiary.swift */,
 				ED440E941AD746E3A2A17125 /* BearyVoiceWaveform.swift */,
+				F71534C8F24E412DB95AD7B0 /* BearyRecordingRecovery.swift */,
 				5D14EBE58CD14AC097E83026 /* BearyVoicePlaybackControls.swift */,
 				909F6877444EE62460E48BB0 /* BearyVoiceTranscription.swift */,
 				02763A6E9B117474CCEE8630 /* BearyLocationPickerSheet.swift */,
@@ -2928,6 +3393,7 @@
 				8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */,
 				8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */,
 
+				B005A1000000000000000004 /* BearyAppLockScene.swift */,
 				21955294922741C28B91ED0E /* BearyAppLock.swift */,
 				BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */,
 				B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */,
@@ -2975,6 +3441,7 @@
 				C014A6682DE7917B023E5DC1 /* BearySettingsPreferences.swift */,
 				E21B00000000000000000001 /* BearySettingsIconChange.swift */,
 				E25B00000000000000000001 /* BearyEditorIndentation.swift */,
+				B4A41E000000000000000001 /* BearyComposerWeatherIntro.swift */,
 				D8EFF9AAD77CAA11F999115E /* BearySettingsStorage.swift */,
 				F8275FED7DF5F0A2F4E491DF /* BearySettingsSubpages2.swift */,
 				63A91710B42D40078B81CF31 /* BearySyncSettingsViewController.swift */,
@@ -3039,6 +3506,9 @@
 				8358C7E879AA484EBE9B32CD /* BearyDiaryImportDesensitize.swift */,
 				A12207010000000000000001 /* BearyDistributionChannel.swift */,
 				A12207020000000000000001 /* BearyPlusGateLogic.swift */,
+				D27C12270000000000000001 /* BearyLogoutQueueLogic.swift */,
+				D27C12271000000000000001 /* BearySongCatalogLogic.swift */,
+				E3C001AB0000000000000001 /* BearyRevenueCatLane.swift */,
 				P12225010000000000000001 /* BearyPlusBenefitsProjection.swift */,
 				A12226090000000000000001 /* BearyTwilightComparison.swift */,
 				C12212220000000000000001 /* BearyChristmasActivityLogic.swift */,
@@ -3116,6 +3586,7 @@
 				F4CBBDFB9B24E8A341AB3EB2 /* BearySearchViewControllerAnimate.swift */,
 				BA8F8381D739B6A0C2B1B87F /* BearySearchViewControllerRows.swift */,
 				3DC3274BD92C06DB991B1BB0 /* BearySearchSnippet.swift */,
+				B1450026C17200B7DC000001 /* BearySearchThumbnail.swift */,
 				31015A2DEEF94A6A8F842770 /* BearyInlineToken.swift */,
 				9FFF07C4E9F4FC8129CE389E /* BearySearchField.swift */,
 				B67362B50D4D2A91E59412D2 /* BearyEmoteImages.swift */,
@@ -3199,6 +3670,210 @@
 				9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */,
 				DDC075B758BAC6D599D38699 /* christmaswreath.json */,
 				E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */,
+				2E5FF04DAAB0E50CB166D276 /* starwishjar.json */,
+				952B04E90955A8EDB6269F6B /* starwishjar_dark.json */,
+				F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */,
+				0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */,
+				489C637D694E0F5A1967C492 /* qingmingrainumbrella.json */,
+				38F29E69ABA022AC892ECB7D /* qingmingrainumbrella_dark.json */,
+				23D2A61B18B3312F7EC4D54A /* qingmingpapermoney.json */,
+				7E2B323169F07966D4B13017 /* qingmingpapermoney_dark.json */,
+				36C097C8DD3E5E4A122D83B5 /* qingminggravesoil.json */,
+				FFFBE4522C3FDC49F8BDA099 /* qingminggravesoil_dark.json */,
+				15C4E9746336DD4713F62B87 /* qingmingwillowbreeze.json */,
+				9F9C547B1FD9E2B89D3EFA31 /* qingmingwillowbreeze_dark.json */,
+				7B0BD40C0B23CBC96E989D6C /* qingmingstonebridge.json */,
+				4FB5393DCA01AFC1EB49FCCC /* qingmingstonebridge_dark.json */,
+				263FD835652F23E304AEB808 /* qingmingsweptleaves.json */,
+				AC5AE6B37644E757A2B5CC58 /* qingmingsweptleaves_dark.json */,
+				6EF703F440491862F49D37F5 /* qingmingwhitechrysanthemum.json */,
+				C1E23E9CD99F447FFB920D30 /* qingmingwhitechrysanthemum_dark.json */,
+				5E45086B1C3D893DDCDE27DD /* qingminghillsidememorial.json */,
+				3FBAFFA9145FF1D42B1525C4 /* qingminghillsidememorial_dark.json */,
+				58AC6D6A2A9E28D85B5A6F0B /* qingmingincense.json */,
+				00B9B6D04A1BD84A563DAE23 /* qingmingincense_dark.json */,
+				EFC57F829FFE3AAD4E23AA17 /* qingmingmemorialwine.json */,
+				81787A43EA028B705611F523 /* qingmingmemorialwine_dark.json */,
+				C9A9BA93FA2BA021E92ED937 /* qingmingmugwort.json */,
+				DBF26FA118A31F0540A1C3A4 /* qingmingmugwort_dark.json */,
+				1E26048360BC006F13199F12 /* qingmingqingtuan.json */,
+				3888B38B3DB53EF38851F2CA /* qingmingqingtuan_dark.json */,
+				30F13026340DD28F184D6BB5 /* qingmingspringtea.json */,
+				0DE7091815DA4472EDBD9F80 /* qingmingspringtea_dark.json */,
+				37BE13A06574653AC34AE7FF /* qingmingapricotvillage.json */,
+				A9E98E195FBE392CB7189F61 /* qingmingapricotvillage_dark.json */,
+				D519BCA8A797C7D327706EE9 /* qingmingbambooshoot.json */,
+				9A8A7DE06CE54FAC58504B25 /* qingmingbambooshoot_dark.json */,
+				9EBC87B0ADD44DC3E817AF06 /* qingmingkite.json */,
+				A6EAB89D27D8AD678C84A356 /* qingmingkite_dark.json */,
+				C4817DF1A40089992EA217CB /* qingmingflowerswing.json */,
+				7428112E43C1EF726B0F084D /* qingmingflowerswing_dark.json */,
+				8C96B79BAB85AFC975B60A0C /* qingmingshepherdflute.json */,
+				708DB2BDF7A99C6314A968F9 /* qingmingshepherdflute_dark.json */,
+				24F06DF665F0EF9A2A099238 /* qingmingswallowbranch.json */,
+				180C31CD04A50320C305E9A5 /* qingmingswallowbranch_dark.json */,
+				95602392A40D362741840AD8 /* qingmingreturningboat.json */,
+				D67E95048871DB57C33F5600 /* qingmingreturningboat_dark.json */,
+				4830912CB51EA03D6BF033D5 /* dongzhidumplingsvinegar.json */,
+				4E5DBC80358D1EC8A8506DE5 /* dongzhidumplingsvinegar_dark.json */,
+				2064097DE62455B965B7D301 /* dongzhisweetpotatoballs.json */,
+				4D61304247C94BFF4AB55CBC /* dongzhisweetpotatoballs_dark.json */,
+				5D000613256AF394B9BCBC40 /* dongzhininenineplum.json */,
+				317C5D83417A1CD4F4464291 /* dongzhininenineplum_dark.json */,
+				F9115C3A8692F02FFABEC2C2 /* dongzhilongshadow.json */,
+				A2A7DE745C0F94C0136F76A6 /* dongzhilongshadow_dark.json */,
+				DE756D175BDFB3A714E29FAB /* dongzhipoundingrice.json */,
+				C5CB903B62E9EA3ABA9C5156 /* dongzhipoundingrice_dark.json */,
+				B31C23D2E01E6D9EB188BB6D /* dongzhiosmanthuswine.json */,
+				7F3C0050BC0D6DDE754F1861 /* dongzhiosmanthuswine_dark.json */,
+				6E64E1C8045E7DB249578219 /* dongzhifamilyhotpot.json */,
+				795CA278E8D598A599B0CBCE /* dongzhifamilyhotpot_dark.json */,
+				31896D5DFEE655CFB0EC15CB /* dongzhiredbeanrice.json */,
+				BCCC8206517EDD386171E53A /* dongzhiredbeanrice_dark.json */,
+				FABCD6A2BD4E92FFD5F058EB /* dongzhifrostpersimmon.json */,
+				B8885C3CE819C5CE89649F06 /* dongzhifrostpersimmon_dark.json */,
+				C431A1F641960BB24066EC54 /* dongzhigiftslippers.json */,
+				1C2D9B1C7B2BF5304CF6326B /* dongzhigiftslippers_dark.json */,
+				1EC54B389FE0F019EC47C697 /* dongzhiearmuffs.json */,
+				534D3BE29E155325AD6857E3 /* dongzhiearmuffs_dark.json */,
+				F1FF3F6BD9D0B1BA166E2D34 /* dongzhichestnut.json */,
+				28C90EA12BAF720D639AA9FC /* dongzhichestnut_dark.json */,
+				A056D19B667C078E2A598EFE /* dongzhisnowpine.json */,
+				53A55656D3C3A00ABECBE464 /* dongzhisnowpine_dark.json */,
+				1F1D14DD45679314FC9BA57F /* dongzhideershedsantler.json */,
+				4FA0CF16C0E220D117DACF08 /* dongzhideershedsantler_dark.json */,
+				922FCF01883BFBD2FE825F51 /* dongzhispringwater.json */,
+				1EA0BE2822304C9C7025C8DB /* dongzhispringwater_dark.json */,
+				AA9F94DF52588EB5DA7CEE92 /* dongzhilongestnight.json */,
+				FFA2A269A22F9A1E2C2DF4A5 /* dongzhilongestnight_dark.json */,
+				A4D8BF418024E05A7467B3D3 /* dongzhiflyingscarf.json */,
+				933771AABCAC0390F817CF3A /* dongzhiflyingscarf_dark.json */,
+				6B4E4195CAB797D55CDE7128 /* dongzhiwarmorange.json */,
+				02251FA950E33C6737B2126C /* dongzhiwarmorange_dark.json */,
+				4A8DDE3287B93EEBE1FE4135 /* dongzhisnowywindow.json */,
+				F92EE2CFE8EC82F6A4098905 /* dongzhisnowywindow_dark.json */,
+				4B110256A376EDA806B76B3D /* dongzhiwontons.json */,
+				8E3E7E6A7D6D42237976D0C0 /* dongzhiwontons_dark.json */,
+				9F198C897795F3B5069EB59E /* valentineheartarrow.json */,
+				EF0A91E812C5309A6041BC2D /* valentineheartarrow_dark.json */,
+				756DA50E37C0140EF8F115E0 /* valentinesinglerose.json */,
+				B82EE784393E12127EBFC372 /* valentinesinglerose_dark.json */,
+				A87934DBFE2C0C60329DBB8A /* valentinelipstickkiss.json */,
+				EEBA7B3E3A4B1556F7467D2F /* valentinelipstickkiss_dark.json */,
+				5CF73DA7CD328C87282B4837 /* valentineheartseal.json */,
+				1C0B100AF4851A46D0B73E8D /* valentineheartseal_dark.json */,
+				897CF870336881FC9B9BB430 /* valentinestolenchocolate.json */,
+				E56AA4977BC02600C891CBE5 /* valentinestolenchocolate_dark.json */,
+				32F3BA10FD43C4DF16A74FB6 /* valentinechocolatedippedstrawberry.json */,
+				01906B364F03357DD2A40CF7 /* valentinechocolatedippedstrawberry_dark.json */,
+				3859FC116CD91A6BD87917E5 /* valentinedessertsfortwo.json */,
+				1D8B67CD71A4667D7541402E /* valentinedessertsfortwo_dark.json */,
+				9002F6965D1F1C841107C356 /* valentinetwostraws.json */,
+				BBB8101C2B1FE4C931D15FC9 /* valentinetwostraws_dark.json */,
+				7F0ABBC6C3A588B66AE211C7 /* valentineperfume.json */,
+				87F761DAB783143FFEA7B2E0 /* valentineperfume_dark.json */,
+				67471548C1E464F1E3CE9A2A /* valentinesidebysidechairs.json */,
+				2DF59B65EB655ECC0938783C /* valentinesidebysidechairs_dark.json */,
+				2FE923680BB7F45B996F740F /* valentinelovesong.json */,
+				CBBA30E4FB148D4A9281970E /* valentinelovesong_dark.json */,
+				7D457E157DCF53A7FBDB9ECF /* valentinecandlelitdinner.json */,
+				508112847AEFD4280D69EAB7 /* valentinecandlelitdinner_dark.json */,
+				B2C16AD1B11FD0159F1CED1A /* valentineattractinghearts.json */,
+				A235F2D80B9283FB7891582F /* valentineattractinghearts_dark.json */,
+				190076CB9B51D81E549D083D /* valentineheartballoon.json */,
+				8FF0E90E18F5EB9282EAACC7 /* valentineheartballoon_dark.json */,
+				30CCB47FD9FA75DDC1606B40 /* valentinecouplephoto.json */,
+				EE105E6E1369559F16A5A06A /* valentinecouplephoto_dark.json */,
+				F1EC97BD6BA7E70EDCC7DAA0 /* valentineopeninggift.json */,
+				12D271057E04ED56E0735F0D /* valentineopeninggift_dark.json */,
+				D0A8FC1F9FD484E169C73C7B /* valentineheartlock.json */,
+				4B21B73033AE14564DDB4815 /* valentineheartlock_dark.json */,
+				7D883EBF376275F0484FB60C /* valentineheartglasses.json */,
+				D2A9E14444C6BDCAFC879717 /* valentineheartglasses_dark.json */,
+				A1BF284065CC4ABE1B3B59F7 /* valentineringbox.json */,
+				C23311855E206784F4A6ECFE /* valentineringbox_dark.json */,
+				AF213192717B0060F621EF41 /* valentineflyingmessage.json */,
+				D9AA75784943FE1CB96B478E /* valentineflyingmessage_dark.json */,
+				2323CA92036A28C8A9AFC33F /* duanwuwrapzongzi.json */,
+				E03BB634441E83095A7C4AB7 /* duanwuwrapzongzi_dark.json */,
+				C5CC82FE72FBFE513BB5F3CC /* duanwuricetoleaf.json */,
+				2D1140FB793CA7A72CE14F4F /* duanwuricetoleaf_dark.json */,
+				EB00C77D2B0BD9E59B663EAB /* duanwueggyolkzongzi.json */,
+				01F5BB8383FEB38292542151 /* duanwueggyolkzongzi_dark.json */,
+				3B7316C26613F1D9CBDB858A /* duanwusaltedegg.json */,
+				78A73C6AE230A5639B697EBA /* duanwusaltedegg_dark.json */,
+				D4510A19F603524D5BEF80C2 /* duanwudragonboat.json */,
+				46846A192E090D29902B60DA /* duanwudragonboat_dark.json */,
+				D3585D568EE60B4F394DBBD9 /* duanwudrumming.json */,
+				4DD410763D3C6759985B5B7C /* duanwudrumming_dark.json */,
+				657EC2D393DD971BC0BF0E13 /* duanwupaddle.json */,
+				453800C7FAFF8367451402B2 /* duanwupaddle_dark.json */,
+				2CF344DB42C4BD72A6EB77B1 /* duanwugong.json */,
+				A90A2946C95ED3FDB4C94893 /* duanwugong_dark.json */,
+				435ADBB6A1661D0DEC817C59 /* duanwudoorartemisia.json */,
+				6C910BDD363FD2FA09694C20 /* duanwudoorartemisia_dark.json */,
+				5F5132CB8EF62B8D54EC8650 /* duanwusachet.json */,
+				E17ABE8F86628F0D0F3AFC8E /* duanwusachet_dark.json */,
+				72AF9CC26003E13909CB6D39 /* duanwucolorfulcord.json */,
+				D1078644AE9BF3A26DF157CF /* duanwucolorfulcord_dark.json */,
+				7971FF9D6F694D9B33A8AFC1 /* duanwueggnet.json */,
+				B57F0595E2759C9BA5F3AD43 /* duanwueggnet_dark.json */,
+				85A14250A35FCC6307A448A1 /* duanwucalamussword.json */,
+				20792975B6112C46DCEA8A24 /* duanwucalamussword_dark.json */,
+				90A60A097AF7F265A4A4DCCA /* duanwumugwortgourd.json */,
+				CF962D9396EE13FA82A7F17A /* duanwumugwortgourd_dark.json */,
+				CAEDA00FA339E0C6BD676BB1 /* duanwuorchidbath.json */,
+				32FC3DFD6AEF4FE04E5E159B /* duanwuorchidbath_dark.json */,
+				12770B12123403AE574D5756 /* duanwupomegranateflower.json */,
+				A164C463B83ACF3BE247FF70 /* duanwupomegranateflower_dark.json */,
+				167E57F9C8BEE2B88DD53896 /* duanwuwinejar.json */,
+				4B5931AF702BEF4708621F74 /* duanwuwinejar_dark.json */,
+				C5934900422B8FE023E0B556 /* duanwugiftfan.json */,
+				A632CF90BC1A21F09B6BDD8F /* duanwugiftfan_dark.json */,
+				6EC82BE35F7B90934A721AAB /* duanwuwillowarchery.json */,
+				8FCAF955DED45F8F9BBDFF31 /* duanwuwillowarchery_dark.json */,
+				1E089AB539CC4041D7C77D33 /* duanwunoonwater.json */,
+				1DDCC6276E1204F0CDD0AD7F /* duanwunoonwater_dark.json */,
+				3985E4FFB5CC3709D84EEE21 /* chongyangmountainview.json */,
+				D178218CA15F0D965F1B16F6 /* chongyangmountainview_dark.json */,
+				915FFD52A697C866A2373B10 /* chongyangbambooandflask.json */,
+				B3B7681E6B27319D677708F3 /* chongyangbambooandflask_dark.json */,
+				D56466910C65F17184DEC012 /* chongyangsteppingstones.json */,
+				1023BD116B18F351BF6286FF /* chongyangsteppingstones_dark.json */,
+				BD46041FAA3BBA7381FF352F /* chongyanghillpavilion.json */,
+				218BA3C360A7CC40F4BABA0D /* chongyanghillpavilion_dark.json */,
+				446F8427ED72D180AA384B18 /* chongyangpottedchrysanthemum.json */,
+				1EB701526A85AB341811B054 /* chongyangpottedchrysanthemum_dark.json */,
+				1B4D79F9F811EBE81E1C08AD /* chongyangpickingchrysanthemum.json */,
+				7D75B01F678B2D1904088787 /* chongyangpickingchrysanthemum_dark.json */,
+				9505B6BCB0C94014ED4D6DA3 /* chongyangchrysanthemumcomb.json */,
+				9D24CC856B2E700BD784ECA7 /* chongyangchrysanthemumcomb_dark.json */,
+				6E0EF30FFB6804E65C43FBC2 /* chongyangchrysanthemumwine.json */,
+				430973149772769223491F3C /* chongyangchrysanthemumwine_dark.json */,
+				CA03B5B11B3BE0AA96270941 /* chongyangcornel.json */,
+				2206B045B7F4E5F4EE95ADAE /* chongyangcornel_dark.json */,
+				7185B40B49D3E248ABCA2EAE /* chongyangwindblownhat.json */,
+				7BA413251F657BE95715867F /* chongyangwindblownhat_dark.json */,
+				7A8631E8D17C5360C7FD8B7C /* chongyangchongyangcake.json */,
+				88D1EE64ED92A9680A99D91A /* chongyangchongyangcake_dark.json */,
+				721882FBA4C18970A5F30F90 /* chongyangjujubecake.json */,
+				5B539CF8AD9F97574BB5A84C /* chongyangjujubecake_dark.json */,
+				829FEF3CF20D23CC219DF5C0 /* chongyangsouthboundgeese.json */,
+				CF997D1D481BC705979937A2 /* chongyangsouthboundgeese_dark.json */,
+				0465AC4F2142ACF5540EE44F /* chongyangfrostedmaple.json */,
+				021193506C11888BE169B126 /* chongyangfrostedmaple_dark.json */,
+				18A9967A4484BFB11A1049FB /* chongyangginkgoleaves.json */,
+				0689C83C81F3769A818849D2 /* chongyangginkgoleaves_dark.json */,
+				7097E1045D770D05B5FD1B86 /* chongyangdryingpersimmon.json */,
+				6B1676C8203979832CDB1C38 /* chongyangdryingpersimmon_dark.json */,
+				171520D409C7000DC921684C /* chongyanglongevitynoodles.json */,
+				75EAEE23BFE4DBA426C9FA5B /* chongyanglongevitynoodles_dark.json */,
+				ED118B98D8864C7D52FC2996 /* chongyangreadingtogether.json */,
+				EC27292B12E30CE5F42EE192 /* chongyangreadingtogether_dark.json */,
+				B78F510834D6AAF4D1170807 /* chongyanglongevitypeach.json */,
+				D2A8E0E2E05CB5489B2D7FBC /* chongyanglongevitypeach_dark.json */,
+				B941F91E2BDA4DB7776315E5 /* chongyangpinecrane.json */,
+				5E7564F22141014BA2072F22 /* chongyangpinecrane_dark.json */,
 				2503DA200370B916C8115817 /* evecouplet.json */,
 				D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */,
 				83FF88EE45FC735352760A0E /* evepapercut.json */,
@@ -3752,9 +4427,11 @@
 		D05045A39C0D4EB2ADE47183 /* BearyCoreTests */ = {
 			isa = PBXGroup;
 			children = (
+				B005A1000000000000000005 /* BearyAppLockSceneTests.swift */,
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
 				B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */,
 				E25B00000000000000000004 /* BearyEditorIndentationTests.swift */,
+				B4A41E000000000000000004 /* BearyComposerWeatherIntroTests.swift */,
 				E26D00000000000000000004 /* BearyEditorTokenFidelityTests.swift */,
 				D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */,
 				5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */,
@@ -3762,6 +4439,7 @@
 				8974385353F0483D1744DE60 /* BearySyncEncryptionTests.swift */,
 				BD0589967ACD8229095F054C /* BearyProfileAssetsSyncTests.swift */,
 				FB7E26C7A8336188526E5B68 /* BearyEntrySyncStoreTests.swift */,
+				D500120B18D897418F6393C1 /* BearyFusionTests.swift */,
 				A8D981C895510D29738F1C7F /* BearyDiaryBookStoreTests.swift */,
 				B95A0EF3489D4663853C84E3 /* BearyDiaryTemplateStoreTests.swift */,
 				D91519DB92409F1AAB48ECF9 /* BearyBackupPackageTests.swift */,
@@ -3774,6 +4452,8 @@
 				A12207040000000000000001 /* BearyMigrationCorpusTests.swift */,
 				A12207010000000000000004 /* BearyDistributionChannelTests.swift */,
 				A12207020000000000000004 /* BearyPlusGateLogicTests.swift */,
+				D27C12272000000000000004 /* BearyLogoutSongLogicTests.swift */,
+				E3C001AB0000000000000004 /* BearyRevenueCatLaneTests.swift */,
 				P12225010000000000000004 /* BearyPlusBenefitsProjectionTests.swift */,
 				A12226090000000000000004 /* BearyTwilightComparisonTests.swift */,
 				T12225030000000000000001 /* BearyTrashRestoreStaleTests.swift */,
@@ -4079,6 +4759,7 @@
 				925D172940F3988068B7F344 /* PrivacyInfo.xcprivacy in Resources */,
 				93F45F628E22C5045A1EF58F /* agree.json in Resources */,
 				3A970A89A5411DB05EA8D92C /* BearyFestivalWallpapers.json in Resources */,
+				531E0B9773E8DC35B5EEB577 /* Motion.json in Resources */,
 				4497343DBC967B83178641E1 /* agree_dark.json in Resources */,
 				CDA0A2B54ACB1DC177AE9866 /* altarclothunrolls_dark.json in Resources */,
 				D1D37120B0ABFA1D37D14D65 /* altarclothunrolls.json in Resources */,
@@ -4143,6 +4824,210 @@
 				217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */,
 				86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */,
 				EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */,
+				136D316A7AD7CB27052AA437 /* starwishjar.json in Resources */,
+				4F41A6653E2B34DD0075AEA8 /* starwishjar_dark.json in Resources */,
+				3EB76422DB323544914A7EB7 /* stackedblocksfall.json in Resources */,
+				6CD9F4C91B91120C8FE981A3 /* stackedblocksfall_dark.json in Resources */,
+				A9B75F0B02AFC4FDA2C26D6C /* qingmingrainumbrella.json in Resources */,
+				1D020B63A110B9DEC3B8A4FA /* qingmingrainumbrella_dark.json in Resources */,
+				488BE35E0BD88DF164FD0BA5 /* qingmingpapermoney.json in Resources */,
+				BDB3F70CC003FEDF3BC367E2 /* qingmingpapermoney_dark.json in Resources */,
+				A11BB99F9FFE82C79633FBD5 /* qingminggravesoil.json in Resources */,
+				46CCEC74BEB0576555A749F4 /* qingminggravesoil_dark.json in Resources */,
+				2C943BAA7F8A63A789A11BB4 /* qingmingwillowbreeze.json in Resources */,
+				7CF657C2E96412E49503A16C /* qingmingwillowbreeze_dark.json in Resources */,
+				31B4266D95FB23186D3F2AA1 /* qingmingstonebridge.json in Resources */,
+				B295ACD49008A6489590BBDE /* qingmingstonebridge_dark.json in Resources */,
+				CF55D8E493E73AA633A38566 /* qingmingsweptleaves.json in Resources */,
+				EAC8AE5782C63C1B64455354 /* qingmingsweptleaves_dark.json in Resources */,
+				DC24E84356445CFC76759970 /* qingmingwhitechrysanthemum.json in Resources */,
+				1E92C068B577309D7F01EA2F /* qingmingwhitechrysanthemum_dark.json in Resources */,
+				EBC08883134F299542565857 /* qingminghillsidememorial.json in Resources */,
+				008C0F1089F01550174FD237 /* qingminghillsidememorial_dark.json in Resources */,
+				D7CAE734EBC71A0BCA969A7E /* qingmingincense.json in Resources */,
+				ADFF494CAB65EAAC7A52D3C6 /* qingmingincense_dark.json in Resources */,
+				2D904D5F2815D33BA8C274D5 /* qingmingmemorialwine.json in Resources */,
+				A384B52A5D831A60EAD62022 /* qingmingmemorialwine_dark.json in Resources */,
+				07C44EF018AAA18926961954 /* qingmingmugwort.json in Resources */,
+				BEEF4D34BD3FDBE0F7B62009 /* qingmingmugwort_dark.json in Resources */,
+				C5CDDBB50FB8F1A2CC5ABCED /* qingmingqingtuan.json in Resources */,
+				C44F9F3705A288B9F9784C91 /* qingmingqingtuan_dark.json in Resources */,
+				A81467399B1F2B27B4B13493 /* qingmingspringtea.json in Resources */,
+				EEB153B0281C70993C04C29E /* qingmingspringtea_dark.json in Resources */,
+				8C79DD3494B1FB6AD9304CC2 /* qingmingapricotvillage.json in Resources */,
+				B72EBA9D472946F760578B51 /* qingmingapricotvillage_dark.json in Resources */,
+				FE44A5DE96EA8A5D4B1CE222 /* qingmingbambooshoot.json in Resources */,
+				F858D16B9CD8C6F2D2BAD609 /* qingmingbambooshoot_dark.json in Resources */,
+				AF724E53495C457A74E798AE /* qingmingkite.json in Resources */,
+				7E66B1C45714F84B80B6166C /* qingmingkite_dark.json in Resources */,
+				B7F69A4AE4A9BFBC33862AC2 /* qingmingflowerswing.json in Resources */,
+				0A7BC8A210BFD344887DD2BC /* qingmingflowerswing_dark.json in Resources */,
+				696A4F4DA1080CA899AACF04 /* qingmingshepherdflute.json in Resources */,
+				7CD37BA155578799D91858F8 /* qingmingshepherdflute_dark.json in Resources */,
+				07263B6F9433CEF10AD46829 /* qingmingswallowbranch.json in Resources */,
+				66F9E57C32115B4E956D6598 /* qingmingswallowbranch_dark.json in Resources */,
+				33CDB541F9AA5A53424E3261 /* qingmingreturningboat.json in Resources */,
+				D449CC7A1A915605BDF23228 /* qingmingreturningboat_dark.json in Resources */,
+				B3C62F625016EF6A5083C8E3 /* dongzhidumplingsvinegar.json in Resources */,
+				EAF168C66964876D687BCB4B /* dongzhidumplingsvinegar_dark.json in Resources */,
+				A2F5CBDAC12A1B7DB4D0890D /* dongzhisweetpotatoballs.json in Resources */,
+				02503223A2A40D630A132D8F /* dongzhisweetpotatoballs_dark.json in Resources */,
+				FE9FF365DF6E9F23CFDA1B06 /* dongzhininenineplum.json in Resources */,
+				54CA7EA350643882E5402069 /* dongzhininenineplum_dark.json in Resources */,
+				2B36167FEC1330703CE0EB73 /* dongzhilongshadow.json in Resources */,
+				96155583E2599F20AC3B4816 /* dongzhilongshadow_dark.json in Resources */,
+				BCB577273A5AD77C627AA4EE /* dongzhipoundingrice.json in Resources */,
+				731F3D55AA19834B8AA2A1C0 /* dongzhipoundingrice_dark.json in Resources */,
+				9DD88454B1F4B337A831639E /* dongzhiosmanthuswine.json in Resources */,
+				EDC033D09E96A8A328AAE188 /* dongzhiosmanthuswine_dark.json in Resources */,
+				FF97486778932855D53727A3 /* dongzhifamilyhotpot.json in Resources */,
+				EC1A498B3F65AD88EEB12915 /* dongzhifamilyhotpot_dark.json in Resources */,
+				8AF4F04AFD17F2EB7DADEF4D /* dongzhiredbeanrice.json in Resources */,
+				6A62A74233B1D42800B03C20 /* dongzhiredbeanrice_dark.json in Resources */,
+				7552419028E4CD16649C3271 /* dongzhifrostpersimmon.json in Resources */,
+				81BD865F496E72FEA10F39AA /* dongzhifrostpersimmon_dark.json in Resources */,
+				CB0DE73A72B9FA3DFA6CD0EA /* dongzhigiftslippers.json in Resources */,
+				3CF171256B9C8FA7C1BBCBEF /* dongzhigiftslippers_dark.json in Resources */,
+				0C56E7A5680D0DE875D4D471 /* dongzhiearmuffs.json in Resources */,
+				DACA2C077CFFE7BCA10F5B6C /* dongzhiearmuffs_dark.json in Resources */,
+				3BB7DAEBB3A7FF8315AF08CF /* dongzhichestnut.json in Resources */,
+				547A83BDB5DAF16F239CFE40 /* dongzhichestnut_dark.json in Resources */,
+				1916B0CB3C34E1E29D5DB3A6 /* dongzhisnowpine.json in Resources */,
+				EFC71D20B0421BBCCD81AB65 /* dongzhisnowpine_dark.json in Resources */,
+				06238EFA4564B805079FFECF /* dongzhideershedsantler.json in Resources */,
+				0D70ADA07DCA75D56B21C8E6 /* dongzhideershedsantler_dark.json in Resources */,
+				0EF559B57C9F6FE7F44E12F5 /* dongzhispringwater.json in Resources */,
+				FAECABA3ECF2B2C07FA72B20 /* dongzhispringwater_dark.json in Resources */,
+				1D55CA998CA44AD1FD30AEC7 /* dongzhilongestnight.json in Resources */,
+				F515F1EF3D0A259EC61272AB /* dongzhilongestnight_dark.json in Resources */,
+				751F8C97D256EE07944809CE /* dongzhiflyingscarf.json in Resources */,
+				C5DE935D8E71123F57F59FDB /* dongzhiflyingscarf_dark.json in Resources */,
+				3E3A57D221F2F0FAE1DC2DB7 /* dongzhiwarmorange.json in Resources */,
+				383A2AE66042AD5E108657FC /* dongzhiwarmorange_dark.json in Resources */,
+				B61A5727767CF74926076954 /* dongzhisnowywindow.json in Resources */,
+				7AAD1AEA66B100C484DF240A /* dongzhisnowywindow_dark.json in Resources */,
+				3457C8D7A4540C1DCDB72771 /* dongzhiwontons.json in Resources */,
+				3FD6901323AAD0DED8D6EB38 /* dongzhiwontons_dark.json in Resources */,
+				790DB3E17455E100233FDEEE /* valentineheartarrow.json in Resources */,
+				4E3E67A0F37D57ADBDEE111C /* valentineheartarrow_dark.json in Resources */,
+				12E75B40A6C9301A2961EC0F /* valentinesinglerose.json in Resources */,
+				402DD26EBF95912F96ADD8CC /* valentinesinglerose_dark.json in Resources */,
+				A52E0325021667C65976A572 /* valentinelipstickkiss.json in Resources */,
+				74C38CA4966E48A48980CBB8 /* valentinelipstickkiss_dark.json in Resources */,
+				F02E550D979E8630F97DACFD /* valentineheartseal.json in Resources */,
+				B852D15F4BCEC6928759D607 /* valentineheartseal_dark.json in Resources */,
+				28B025FAA68D4C65E61D714D /* valentinestolenchocolate.json in Resources */,
+				27F50294E011138E814145C0 /* valentinestolenchocolate_dark.json in Resources */,
+				CB9FB997E751F84228A19558 /* valentinechocolatedippedstrawberry.json in Resources */,
+				3D09D1E699AB40A89E2DF6B9 /* valentinechocolatedippedstrawberry_dark.json in Resources */,
+				F31DA04D92D7F26F7C6DB90E /* valentinedessertsfortwo.json in Resources */,
+				D497970B31090F83D5D02B08 /* valentinedessertsfortwo_dark.json in Resources */,
+				87ADB0471551131A09179B1F /* valentinetwostraws.json in Resources */,
+				84FB866CD884CD2E0D654807 /* valentinetwostraws_dark.json in Resources */,
+				E7132BFB8DD683548F57080F /* valentineperfume.json in Resources */,
+				9D5400E2B69C3CD5E8FAE86F /* valentineperfume_dark.json in Resources */,
+				F4EC5FF1770354B3CC99BDB3 /* valentinesidebysidechairs.json in Resources */,
+				D02D0DEACAFD0C7C26FA5F10 /* valentinesidebysidechairs_dark.json in Resources */,
+				88C3D892560E9B727990218C /* valentinelovesong.json in Resources */,
+				BA72A4B2346985D8862FE884 /* valentinelovesong_dark.json in Resources */,
+				C9D5C13FB3CC999062E70EF5 /* valentinecandlelitdinner.json in Resources */,
+				59B234187F6A57C0FDA9925C /* valentinecandlelitdinner_dark.json in Resources */,
+				B333D13C9F3BAAF274EBF962 /* valentineattractinghearts.json in Resources */,
+				8A60A151763E8C071C4F21CA /* valentineattractinghearts_dark.json in Resources */,
+				D67E0DE100EA9258E33974CD /* valentineheartballoon.json in Resources */,
+				3C77A7BA1DEE81D987F85532 /* valentineheartballoon_dark.json in Resources */,
+				8621161347195D12004AE980 /* valentinecouplephoto.json in Resources */,
+				F6CAD65B416CE2EA84E5FA0D /* valentinecouplephoto_dark.json in Resources */,
+				CBD268A6563CBC845EB539D0 /* valentineopeninggift.json in Resources */,
+				ADFC4B670182591A3068C9BF /* valentineopeninggift_dark.json in Resources */,
+				170BEDD111EBF051C476D73D /* valentineheartlock.json in Resources */,
+				54988854D791CB120CF5024A /* valentineheartlock_dark.json in Resources */,
+				E32B1FF1A8084B6FBC8EFFBC /* valentineheartglasses.json in Resources */,
+				5A44D2B15A050F042E2BA049 /* valentineheartglasses_dark.json in Resources */,
+				7B73A4FAC421EAB6EDDF0D41 /* valentineringbox.json in Resources */,
+				9612EB64444076DDB5A07A41 /* valentineringbox_dark.json in Resources */,
+				87E4BE9D5B3DA9A23C4795B8 /* valentineflyingmessage.json in Resources */,
+				8B2352155478FE07CFE06E4F /* valentineflyingmessage_dark.json in Resources */,
+				EFE4DF1AF5543786118567D8 /* duanwuwrapzongzi.json in Resources */,
+				EBE6F33BA8B31E9FBD144B78 /* duanwuwrapzongzi_dark.json in Resources */,
+				D14D7E443A9938A3785AB8EE /* duanwuricetoleaf.json in Resources */,
+				00A39D5F4C2EFC8313DF9905 /* duanwuricetoleaf_dark.json in Resources */,
+				0D1A7EEA91F397797835C22C /* duanwueggyolkzongzi.json in Resources */,
+				DBEB598CC1CD3195919548BC /* duanwueggyolkzongzi_dark.json in Resources */,
+				D6F5207C33A22053F16786D7 /* duanwusaltedegg.json in Resources */,
+				C2B7A9012FD30ABABB9E4150 /* duanwusaltedegg_dark.json in Resources */,
+				C4BDF58A2FA48AE0717EB808 /* duanwudragonboat.json in Resources */,
+				34FB30BA6A3BCB840EA1E750 /* duanwudragonboat_dark.json in Resources */,
+				17F58D22430BF3159395DEA0 /* duanwudrumming.json in Resources */,
+				B60856BFF96AB35733BB5652 /* duanwudrumming_dark.json in Resources */,
+				C03A50E6BD538D2E22D6625B /* duanwupaddle.json in Resources */,
+				2B12B42A92578773C0F9D797 /* duanwupaddle_dark.json in Resources */,
+				C96F5155855930048244E013 /* duanwugong.json in Resources */,
+				702582ACD2BF76C5B52B9F8D /* duanwugong_dark.json in Resources */,
+				41CB7DE28A37EFA13E5E607D /* duanwudoorartemisia.json in Resources */,
+				FCC3547DCE3206E87FD537CF /* duanwudoorartemisia_dark.json in Resources */,
+				CA2B35319C00CA2D20DBBDED /* duanwusachet.json in Resources */,
+				804BFBD50E2EC9F57BF0606C /* duanwusachet_dark.json in Resources */,
+				B14A116507EC0CFF4C35D751 /* duanwucolorfulcord.json in Resources */,
+				5E4C9F37886D85DD17CADC6E /* duanwucolorfulcord_dark.json in Resources */,
+				3D486A2CC9BDD03FD989566A /* duanwueggnet.json in Resources */,
+				3195AAB10791C262E68F5BC4 /* duanwueggnet_dark.json in Resources */,
+				BDEE1BFC14D6FC3A65A36D73 /* duanwucalamussword.json in Resources */,
+				05C1CB74E6D9E1B7509832D0 /* duanwucalamussword_dark.json in Resources */,
+				34B6315266D9C7DC5D22E602 /* duanwumugwortgourd.json in Resources */,
+				437910C1D5E697ED47454BD4 /* duanwumugwortgourd_dark.json in Resources */,
+				5EDE3EF44DDF4E2E01DDB391 /* duanwuorchidbath.json in Resources */,
+				8115095586CAF029B9CBD30B /* duanwuorchidbath_dark.json in Resources */,
+				28F826E749F843CF1DAD0EEA /* duanwupomegranateflower.json in Resources */,
+				EDE1E2AF8C15D0CD2BD06B83 /* duanwupomegranateflower_dark.json in Resources */,
+				E2DA5C49CC0AC2D9E657C95D /* duanwuwinejar.json in Resources */,
+				3D48EBC534DF9E9651AC8000 /* duanwuwinejar_dark.json in Resources */,
+				3BEAACB57B2E70F6B905E084 /* duanwugiftfan.json in Resources */,
+				E1B6A8B22B703100B30E5481 /* duanwugiftfan_dark.json in Resources */,
+				ED7C80C07C07A9575F562289 /* duanwuwillowarchery.json in Resources */,
+				67B2585BA53C8444F2501E72 /* duanwuwillowarchery_dark.json in Resources */,
+				11371C36F68DE9813E865589 /* duanwunoonwater.json in Resources */,
+				92C368CA966AF2522BE5905F /* duanwunoonwater_dark.json in Resources */,
+				559E6E9892B4A14963D6E574 /* chongyangmountainview.json in Resources */,
+				40E4F0AB5F68BE13BFCB7A19 /* chongyangmountainview_dark.json in Resources */,
+				883931EBF1139555D02586A9 /* chongyangbambooandflask.json in Resources */,
+				27D818378C6CEF0C30F2943D /* chongyangbambooandflask_dark.json in Resources */,
+				44823EB7AEFF0D942139BA00 /* chongyangsteppingstones.json in Resources */,
+				8676205816C811660A9C0A15 /* chongyangsteppingstones_dark.json in Resources */,
+				847210EC0902FF8F0B650115 /* chongyanghillpavilion.json in Resources */,
+				B739A76DF6EF6AEB0968247C /* chongyanghillpavilion_dark.json in Resources */,
+				192E79BFB72941429B9AEEAC /* chongyangpottedchrysanthemum.json in Resources */,
+				19B88018836DE0F94CECEE78 /* chongyangpottedchrysanthemum_dark.json in Resources */,
+				333B895124636D74072573C4 /* chongyangpickingchrysanthemum.json in Resources */,
+				49C71CC3097EE70A654BDAAC /* chongyangpickingchrysanthemum_dark.json in Resources */,
+				BB4B0453CD4848C39CD98A3B /* chongyangchrysanthemumcomb.json in Resources */,
+				D828C8A5732A3132B30DB8E5 /* chongyangchrysanthemumcomb_dark.json in Resources */,
+				FD4390F797C01B9B4BDEDEB2 /* chongyangchrysanthemumwine.json in Resources */,
+				07336725294577709534D816 /* chongyangchrysanthemumwine_dark.json in Resources */,
+				B9468C2032DCCC5A6F3275BD /* chongyangcornel.json in Resources */,
+				01BCFFA80A960A7D2E4571D1 /* chongyangcornel_dark.json in Resources */,
+				E685A92D428FFBB157A943A5 /* chongyangwindblownhat.json in Resources */,
+				E2DDBB7759A943BCF22472EE /* chongyangwindblownhat_dark.json in Resources */,
+				18382805E62D9DA83843D086 /* chongyangchongyangcake.json in Resources */,
+				0A8EBFABB9B769CCF5966C3B /* chongyangchongyangcake_dark.json in Resources */,
+				D8A8E782A736ED9FFCF08462 /* chongyangjujubecake.json in Resources */,
+				843C8D2E66E4B31C1F71D680 /* chongyangjujubecake_dark.json in Resources */,
+				A08CFA49CA51FBE7D1EA60E8 /* chongyangsouthboundgeese.json in Resources */,
+				676CF345014160C8263D15F0 /* chongyangsouthboundgeese_dark.json in Resources */,
+				3B06D6F7FA0F938FBBB25DD1 /* chongyangfrostedmaple.json in Resources */,
+				94D9269A989A9FE10D9F1E25 /* chongyangfrostedmaple_dark.json in Resources */,
+				61E653D135BC5B3EE80E8414 /* chongyangginkgoleaves.json in Resources */,
+				4D052E72B95764A52AD7803B /* chongyangginkgoleaves_dark.json in Resources */,
+				CD372210B374010FB8A9C3BC /* chongyangdryingpersimmon.json in Resources */,
+				E2D9A7EA6DD16DBA979684F4 /* chongyangdryingpersimmon_dark.json in Resources */,
+				77D09E9EEF862FB82CBE808A /* chongyanglongevitynoodles.json in Resources */,
+				936FC7FA7830FC5BB586BC0E /* chongyanglongevitynoodles_dark.json in Resources */,
+				A9E1B4A5B5A78C2527980B04 /* chongyangreadingtogether.json in Resources */,
+				AFF66C78D6A9DEA09AB10CEF /* chongyangreadingtogether_dark.json in Resources */,
+				848010BE68DC56E9AB619F64 /* chongyanglongevitypeach.json in Resources */,
+				D95A92B30DD0A4A4749905A7 /* chongyanglongevitypeach_dark.json in Resources */,
+				4E6701793095818E66912DBC /* chongyangpinecrane.json in Resources */,
+				4C858352C7CCC322F9D4FEED /* chongyangpinecrane_dark.json in Resources */,
 				301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */,
 				E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */,
 				67567966AF790FD74F49A646 /* evepapercut.json in Resources */,
@@ -4826,6 +5711,10 @@
 				ADA7E0AC363E1EC064DA1837 /* BearyComposerMedia.swift in Sources */,
 				87A5F7319EC25CBC859D996E /* BearyComposerToolbar.swift in Sources */,
 				DDE5C4C8BAB9D0E33DDD62BE /* BearyComposerText.swift in Sources */,
+				F2CE42ED8BE444C47140C31E /* FusionArt.swift in Sources */,
+				BFDB96A1EB268CF089A8249D /* BearyFusionRun.swift in Sources */,
+				1E8CFD015ACBCE0152818BF5 /* BearyFusionLayout.swift in Sources */,
+				F20A7D3317C3F1F2291358F3 /* BearyBodyFusion.swift in Sources */,
 				8FEE96A6C69A4A95AD9FED27 /* BearyComposerAccounting.swift in Sources */,
 				0F8CF5DDD1504F57AB91D977 /* BearyAccountingParser.swift in Sources */,
 				475EC65917AC743FE1DD0271 /* BearyComposerCrop.swift in Sources */,
@@ -4855,6 +5744,7 @@
 				2C67B7195A21C6F20152CA77 /* BearySettingsSync.swift in Sources */,
 				AD2BB732247042B6A2445B1E /* BearyMCPInboxSync.swift in Sources */,
 				E12300000000000000000002 /* BearyDailyReminderProjection.swift in Sources */,
+				EAB404000200000000000001 /* BearyBatchRowBinding.swift in Sources */,
 				C40CD9008A7AE33094E95FD4 /* BearyBeijingDay.swift in Sources */,
 				05061F0ED798B5140CDBC1AE /* BearyLegalNoticeStore.swift in Sources */,
 				A8B9A921FDEDE5E1F8D6013B /* BearyAnnualReportFillLogic.swift in Sources */,
@@ -4995,6 +5885,7 @@
 				FE4E78CF51A540AD82B9CDC8 /* BearyVideoDiary.swift in Sources */,
 				DE8DD7C89DF232FC3DB4875B /* BearyVoiceDiary.swift in Sources */,
 				5ABD18758A9A4CE3975B8949 /* BearyVoiceWaveform.swift in Sources */,
+				F71534C8F24E412DB95AD7B1 /* BearyRecordingRecovery.swift in Sources */,
 				DCD526B8793A49DAB75209B7 /* BearyVoicePlaybackControls.swift in Sources */,
 				B5F536317CB382C84598F2FE /* BearyVoiceTranscription.swift in Sources */,
 				89C3C81A21AAA90C750829DC /* BearyLocationPickerSheet.swift in Sources */,
@@ -5014,6 +5905,7 @@
 				CC092CBDB07AD71C5D60B3B9 /* BearyDiaryMapViewControllerPullRefresh.swift in Sources */,
 				0784198F166F926746DBBD8F /* BearyDynamicBorder.swift in Sources */,
 
+				B005A1000000000000000001 /* BearyAppLockScene.swift in Sources */,
 				A293773BB5954D87B34F6907 /* BearyAppLock.swift in Sources */,
 				0953EBE59CDE4004A8245CA8 /* BearyDashedBorderView.swift in Sources */,
 				B1A2C3D4E5F64711A2B3C4D5 /* BearyAccountVault.swift in Sources */,
@@ -5056,6 +5948,7 @@
 				53AFC00F70D71F1911FB91BA /* BearySettingsPreferences.swift in Sources */,
 				E21B00000000000000000002 /* BearySettingsIconChange.swift in Sources */,
 				E25B00000000000000000002 /* BearyEditorIndentation.swift in Sources */,
+				B4A41E000000000000000002 /* BearyComposerWeatherIntro.swift in Sources */,
 				CDF477EC6E1785967F6F7A9C /* BearySettingsStorage.swift in Sources */,
 				F608EB181590FA961077F15A /* BearySettingsSubpages2.swift in Sources */,
 				D18BA93DC4D443718F37D7E5 /* BearySyncSettingsViewController.swift in Sources */,
@@ -5188,6 +6081,7 @@
 				150E6D032BCD74BDF587616F /* BearySearchViewControllerAnimate.swift in Sources */,
 				07AA7D8A4C7496F6ACE0F102 /* BearySearchViewControllerRows.swift in Sources */,
 				7DE061FB4238F6B50BDBF0AF /* BearySearchSnippet.swift in Sources */,
+				B1450026C17200B7DC000002 /* BearySearchThumbnail.swift in Sources */,
 				3676D0A958C4459385831062 /* BearyInlineToken.swift in Sources */,
 				CCA23CB18E2D3906E336A60B /* BearySearchField.swift in Sources */,
 				43B946906C4ED44FAB9FAA64 /* BearyMineSearchIndex.swift in Sources */,
@@ -5208,6 +6102,9 @@
 				4B0F3054D22947E89916186D /* BearyScreenshotSeed.swift in Sources */,
 				A12207010000000000000002 /* BearyDistributionChannel.swift in Sources */,
 				A12207020000000000000002 /* BearyPlusGateLogic.swift in Sources */,
+				D27C12270000000000000002 /* BearyLogoutQueueLogic.swift in Sources */,
+				D27C12271000000000000002 /* BearySongCatalogLogic.swift in Sources */,
+				E3C001AB0000000000000002 /* BearyRevenueCatLane.swift in Sources */,
 				P12225010000000000000002 /* BearyPlusBenefitsProjection.swift in Sources */,
 				A12226090000000000000002 /* BearyTwilightComparison.swift in Sources */,
 				C12212220000000000000002 /* BearyChristmasActivityLogic.swift in Sources */,
@@ -5222,13 +6119,18 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B005A1000000000000000002 /* BearyAppLockScene.swift in Sources */,
+				B005A1000000000000000003 /* BearyAppLockSceneTests.swift in Sources */,
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
 				90812472195B4E6FB7BB91B6 /* BearyVoiceWaveform.swift in Sources */,
+				F71534C8F24E412DB95AD7B2 /* BearyRecordingRecovery.swift in Sources */,
 				BB7E339C44F3425AAF402C6C /* BearyVoiceWaveformTests.swift in Sources */,
 				F67680000000000000000003 /* BearyFeedbackExportAuthority.swift in Sources */,
 				E21B00000000000000000003 /* BearySettingsIconChange.swift in Sources */,
 				E25B00000000000000000003 /* BearyEditorIndentation.swift in Sources */,
+				B4A41E000000000000000003 /* BearyComposerWeatherIntro.swift in Sources */,
 				E25B00000000000000000005 /* BearyEditorIndentationTests.swift in Sources */,
+				B4A41E000000000000000005 /* BearyComposerWeatherIntroTests.swift in Sources */,
 				E26D00000000000000000005 /* BearyEditorTokenFidelityTests.swift in Sources */,
 				66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */,
 				80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */,
@@ -5236,6 +6138,7 @@
 				FEEADEB472BA8FF080C7267F /* BearySyncEncryptionTransportTests.swift in Sources */,
 				00E697F243B19A40C0587F22 /* BearySyncEncryptionTests.swift in Sources */,
 				E12300000000000000000003 /* BearyDailyReminderProjection.swift in Sources */,
+				EAB404000200000000000002 /* BearyBatchRowBinding.swift in Sources */,
 				49F9088AA0BEE72A92CEA33D /* BearyBeijingDay.swift in Sources */,
 				0AE525783AE25521F9B8940C /* BearyLegalNoticeStore.swift in Sources */,
 				8C68447E7FD70C71721BB324 /* BearyAnnualReportFillLogic.swift in Sources */,
@@ -5250,12 +6153,18 @@
 				E9ACA10FDF698A9A997B73B5 /* BearyLog.swift in Sources */,
 				549A367F4C3AD9888584D30B /* BearyBroadcast.swift in Sources */,
 				13FC1A9F34F131E29764A616 /* BearyEntrySyncStoreTests.swift in Sources */,
+				A78EC8C654DF3B1CF96C38D3 /* BearyFusionTests.swift in Sources */,
+				DAAA3C98C93597B37EFE0C7D /* FusionArt.swift in Sources */,
+				9C614C8C2A70999607312853 /* BearyFusionRun.swift in Sources */,
+				2F085318059D56F10215EC18 /* BearyFusionLayout.swift in Sources */,
+				3C6B19A9D5F05EAF71DAEE3C /* BearyBodyFusion.swift in Sources */,
 				7E808717DACFDE2BB8D81B29 /* BearyDiaryBookStoreTests.swift in Sources */,
 				C8765B25A98F46A188B093B1 /* BearyDiaryTemplateStoreTests.swift in Sources */,
 				C1B27E9C6813E2C2966B879E /* BearyBackupPackage.swift in Sources */,
 				93A2A3043F88CA615375CB04 /* BearyBackupPackageTests.swift in Sources */,
 				C5D2358365954C24A2093AC2 /* BearyAccountingParserTests.swift in Sources */,
 				8B132872700D423198568B7C /* BearyWidgetPrivacyTests.swift in Sources */,
+				B011BEA91D62ACA2BF7C5140 /* BearyWidgetShared.swift in Sources */,
 				B3A2AF322C0A412CB7CAAB03 /* BearySealArtworkTests.swift in Sources */,
 				B3A2AF322C0A412CB7CAAB05 /* BearySealArtwork.swift in Sources */,
 				B3A2AF322C0A412CB7CAAC05 /* BearySealRows.swift in Sources */,
@@ -5293,6 +6202,8 @@
 				1B50DA7B9E7F15A31D20D4B0 /* BearyAPIMCP.swift in Sources */,
 				722625DB58B39914CB0979E7 /* BearyAPIMisc.swift in Sources */,
 				2CBF1CE1903EE4D32504EF25 /* BearySearchSnippet.swift in Sources */,
+				B1450026C17200B7DC000003 /* BearySearchThumbnail.swift in Sources */,
+				B1450026C17200B7DC000004 /* BearyRAWImage.swift in Sources */,
 				3559D1F6960C4F91B865030B /* BearyInlineToken.swift in Sources */,
 				9F2B9A63AF072EF63676224D /* BearySearchField.swift in Sources */,
 				3F827102C2CA45E1AFCE2A7F /* BearyTemplateSync.swift in Sources */,
@@ -5385,9 +6296,14 @@
 				A12207010000000000000003 /* BearyDistributionChannel.swift in Sources */,
 				A12207010000000000000005 /* BearyDistributionChannelTests.swift in Sources */,
 				A12207020000000000000003 /* BearyPlusGateLogic.swift in Sources */,
+				D27C12270000000000000003 /* BearyLogoutQueueLogic.swift in Sources */,
+				D27C12271000000000000003 /* BearySongCatalogLogic.swift in Sources */,
+				E3C001AB0000000000000003 /* BearyRevenueCatLane.swift in Sources */,
 				P12225010000000000000003 /* BearyPlusBenefitsProjection.swift in Sources */,
 				A12226090000000000000003 /* BearyTwilightComparison.swift in Sources */,
 				A12207020000000000000005 /* BearyPlusGateLogicTests.swift in Sources */,
+				D27C12272000000000000005 /* BearyLogoutSongLogicTests.swift in Sources */,
+				E3C001AB0000000000000005 /* BearyRevenueCatLaneTests.swift in Sources */,
 				P12225010000000000000005 /* BearyPlusBenefitsProjectionTests.swift in Sources */,
 				A12226090000000000000005 /* BearyTwilightComparisonTests.swift in Sources */,
 				T12225030000000000000002 /* BearyTrashRestoreStaleTests.swift in Sources */,

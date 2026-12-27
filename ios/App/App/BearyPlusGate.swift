@@ -71,8 +71,7 @@ enum BearyPlusGate {
         guard user != nil else {
             return BearyDeveloperMode.effectivePlus(false)
         }
-        let revenueCatPlus = BearyRevenueCat.shared.hasSyncedEntitlement
-            && BearyRevenueCat.shared.isPlusActive
+        let revenueCatPlus = BearyRevenueCat.shared.isActive(for: user?.id)
         let serverPlus = realPlusState(user: user) ?? false
         return BearyDeveloperMode.effectivePlus(revenueCatPlus || serverPlus)
     }

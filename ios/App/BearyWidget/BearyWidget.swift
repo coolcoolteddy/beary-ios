@@ -86,24 +86,40 @@ struct BearyWidget: Widget {
 }
 
 struct BearyWidgetTimelineEntry: TimelineEntry {
-    var date: Date
-    var snapshot: BearyWidgetSnapshot?
+    let date: Date
+    let snapshot: BearyWidgetSnapshot?
+    let isPreview: Bool
+
+    init(date: Date, snapshot: BearyWidgetSnapshot?, isPreview: Bool = false) {
+        self.date = date
+        self.isPreview = isPreview
+        self.snapshot = !isPreview && snapshot?.isAppLockRedacted(at: date) == false ? snapshot : nil
+    }
+
+    var presentation: BearyWidgetShared.Presentation {
+        guard !isPreview else { return .unavailable }
+        return BearyWidgetShared.live.presentation(for: snapshot, at: date)
+    }
 }
 
 struct BearyWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> BearyWidgetTimelineEntry {
         // 占位态会出现在小组件画廊与加载占位里，不放真实内容（隐私）。
-        BearyWidgetTimelineEntry(date: Date(), snapshot: nil)
+        BearyWidgetTimelineEntry(date: Date(), snapshot: nil, isPreview: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (BearyWidgetTimelineEntry) -> Void) {
         // 画廊预览（isPreview）同样不露真实内容；真机快照才读共享快照。
-        let snapshot = context.isPreview ? nil : BearyWidgetShared.readSnapshot()
-        completion(BearyWidgetTimelineEntry(date: Date(), snapshot: snapshot))
+        let snapshot = context.isPreview ? nil : BearyWidgetShared.live.readSnapshot()
+        completion(BearyWidgetTimelineEntry(date: Date(), snapshot: snapshot, isPreview: context.isPreview))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BearyWidgetTimelineEntry>) -> Void) {
-        let snapshot = BearyWidgetShared.readSnapshot()
+        if context.isPreview {
+            completion(Timeline(entries: [placeholder(in: context)], policy: .never))
+            return
+        }
+        let snapshot = BearyWidgetShared.live.readSnapshot()
         let calendar = Calendar.current
         let now = Date()
         let todayStart = calendar.startOfDay(for: now)
@@ -119,13 +135,12 @@ struct BearyWidgetProvider: TimelineProvider {
             BearyWidgetTimelineEntry(date: tomorrowStart, snapshot: snapshot),
         ]
         // 隐私 b：遮蔽时刻在未来（后台免验期内）时预生成到点占位
-        // 条目——App 被杀／久未打开，系统到点自动切锁定占位，
-        // 不带篇数／时间／图；解锁后 App reload 换回内容时间线。
+        // 条目，不带篇数／时间／图。已渲染缓存的切换由系统调度。
         if let snapshot = snapshot, let redactAfterMs = snapshot.appLockRedactAfterMs {
             let redactDate = Date(timeIntervalSince1970: TimeInterval(redactAfterMs) / 1000)
-            if redactDate > now {
+            if redactDate > now && redactDate != tomorrowStart {
                 entries.append(BearyWidgetTimelineEntry(
-                    date: redactDate, snapshot: snapshot.redactedForAppLock()))
+                    date: redactDate, snapshot: nil))
                 entries.sort { $0.date < $1.date }
             }
         }
@@ -160,10 +175,13 @@ struct BearyWidgetEntryView: View {
 
     var body: some View {
         Group {
-            if let snapshot = entry.snapshot, snapshot.isAppLockRedacted(at: entry.date) {
-                // 隐私 b：App 锁定时三尺寸统一锁定占位，不带篇数／
-                // 时间／图，点按进 App 走解锁（深链排队等解锁后落点）。
+            let state = entry.presentation
+            let visible = state == .current && entry.snapshot?.isAppLockRedacted(at: entry.date) == false
+            if state == .locked {
                 appLockedView
+            } else if !entry.isPreview && !visible {
+                placeholderView(locked: false)
+                    .accessibilityLabel(NSLocalizedString("widget.empty.hint", comment: ""))
             } else {
                 let days = entry.snapshot.flatMap { Self.forwardDays(from: $0.dayKey, to: entry.date) }
                 switch family {
@@ -182,29 +200,36 @@ struct BearyWidgetEntryView: View {
     }
 
     private var appLockedView: some View {
+        placeholderView(locked: true)
+            .accessibilityLabel(NSLocalizedString("app_lock.locked", comment: ""))
+    }
+
+    private func placeholderView(locked: Bool) -> some View {
         // 大号与内容/骨架同档（padding 18/headline），其余 14/subheadline，
         // 锁定切换时标题不跳位。
         let large = family == .systemLarge
+        let label = NSLocalizedString(locked ? "app_lock.locked" : "widget.empty.hint", comment: "")
         return VStack(alignment: .leading, spacing: 8) {
             Text("Beary")
                 .font((large ? Font.headline : Font.subheadline).monospacedDigit())
                 .fontWeight(.bold)
                 .foregroundColor(Color(BearyColors.ink))
             Spacer(minLength: 0)
-            Text(NSLocalizedString("app_lock.locked", comment: ""))
+            Text(label)
                 .font(Font.caption.monospacedDigit())
                 .fontWeight(.semibold)
                 .foregroundColor(Color(BearyColors.gray))
-            Text(NSLocalizedString("app_lock.unlock", comment: ""))
-                .font(Font.caption.monospacedDigit())
-                .fontWeight(.semibold)
-                .foregroundColor(Color(BearyColors.deepOrangeText))
+            if locked {
+                Text(NSLocalizedString("app_lock.unlock", comment: ""))
+                    .font(Font.caption.monospacedDigit())
+                    .fontWeight(.semibold)
+                    .foregroundColor(Color(BearyColors.deepOrangeText))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(large ? 18 : 14)
         .widgetURL(URL(string: "beary://timeline"))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(NSLocalizedString("app_lock.locked", comment: ""))
     }
 
     // MARK: 小号（免费）
@@ -562,9 +587,10 @@ struct BearyWidgetEntryView: View {
     }
 
     private func thumbnailImage(fileName: String?) -> UIImage? {
-        guard let fileName = fileName,
-              let url = BearyWidgetShared.thumbnailURL(fileName: fileName) else { return nil }
-        return UIImage(contentsOfFile: url.path)
+        let files = BearyWidgetShared.live
+        guard let fileName, let url = files.thumbnailURL(fileName: fileName),
+              let bytes = FileManager.default.contents(atPath: url.path), files.isCurrent(entry.snapshot) else { return nil }
+        return UIImage(data: bytes)
     }
 
     private func excerptText(excerpt: String?, hasImages: Bool) -> String {
@@ -800,10 +826,6 @@ struct BearyCaptureWidgetView: View {
     var entry: BearyWidgetTimelineEntry
     @Environment(\.widgetFamily) private var family
 
-    private var isLocked: Bool {
-        entry.snapshot?.isAppLockRedacted(at: entry.date) ?? false
-    }
-
     var body: some View {
         Group {
             switch family {
@@ -919,15 +941,8 @@ struct BearyCaptureWidgetView: View {
     }
 
     private var inlineView: some View {
-        Text(inlineText)
+        Text(entry.presentation.inlineCaptureText)
             .widgetURL(URL(string: "beary://capture/text"))
-    }
-
-    private var inlineText: String {
-        if isLocked {
-            return NSLocalizedString("app_lock.locked", comment: "")
-        }
-        return NSLocalizedString("capture.widget.name", comment: "")
     }
 }
 

@@ -31,7 +31,7 @@ extension BearySettingsViewController {
         let languageDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         languageDetail.text = languageRowDetailText()
         languageDetailLabel = languageDetail
-        let languageContent = makeRow(title: NSLocalizedString("settings.language.title", comment: ""), detailLabel: languageDetail, iconName: "icon_language", showChevron: true)
+        let languageContent = makeRow(title: NSLocalizedString("settings.language.title", comment: ""), detailLabel: languageDetail, iconName: "icon_language_precise", showChevron: true)
         let languageButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.language.title", comment: ""), accessibilityValue: languageDetail.text, target: self, action: #selector(openLanguageSettingsPage))
         languageRowButton = languageButton
         // 2026-10-29 音效包接入：音效开关行（默认开，关后全部音效静默；只门控音效，不动震动）。
@@ -41,8 +41,8 @@ extension BearySettingsViewController {
         let soundSwitchRow = soundSwitch.row
         // 2026-12-13 Li 定：振动开关与音效同组（默认开，关后全部触感反馈停，
         // 见 BearyHaptics 门控）。官方手绘包无振动图标，2026-12-14 Li 指出行缺图标，
-        // 按手绘包笔触自绘 icon_haptics（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
-        let hapticsSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics", target: self, action: #selector(hapticsSwitchValueChanged(_:)))
+        // 按手绘包笔触定版 icon_haptics_refined（窄手机＋两侧震动弧，与音效/铃铛/设备手机不撞）。
+        let hapticsSwitch = BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.haptics.title", comment: ""), detail: nil, isOn: BearyHaptics.isEnabled, iconName: "icon_haptics_refined", target: self, action: #selector(hapticsSwitchValueChanged(_:)))
         hapticsToggle = hapticsSwitch.toggle
         let hapticsSwitchRow = hapticsSwitch.row
         // 通知行：点进通知子页（写日记提醒、那年今日、
@@ -101,7 +101,7 @@ extension BearySettingsViewController {
         let qualityDetail = BearySettingsUI.makeLabel(font: BearyDynamicType.secondaryFont(), color: BearyColors.gray)
         qualityDetail.text = uploadQualityDetailText()
         uploadQualityDetailLabel = qualityDetail
-        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image", showChevron: true)
+        let qualityContent = makeRow(title: NSLocalizedString("settings.upload_quality.title", comment: ""), detailLabel: qualityDetail, iconName: "icon_image_quality", showChevron: true)
         let qualityButton = BearySettingsUI.makeCoverButton(accessibilityLabel: NSLocalizedString("settings.upload_quality.title", comment: ""), accessibilityValue: qualityDetail.text, target: self, action: #selector(uploadQualityRowTapped))
         rows.append(makeSettingsTappableRow(content: qualityContent, button: qualityButton))
         rows.append(BearySettingsUI.makeSwitchRow(title: NSLocalizedString("settings.autoplay_live_photo", comment: ""), detail: NSLocalizedString("settings.livephoto_autoplay_detail", comment: ""), isOn: BearyLivePhotoAutoplay.isEnabled, iconName: "icon_play", target: self, action: #selector(autoplaySwitchChanged(_:))).row)
