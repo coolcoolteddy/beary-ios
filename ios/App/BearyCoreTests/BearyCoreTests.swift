@@ -4133,6 +4133,77 @@ final class BearyPeopleAvatarTests: XCTestCase {
         XCTAssertFalse(requests.consume(next))
     }
 
+    func testAutomaticPortraitRequiresCurrentConfirmedGroupAndExactFeatureSource() throws {
+        var directory = BearyPeopleDirectory(owner: 7)
+        let person = try XCTUnwrap(directory.add("禾", now: 1))
+        let second = BearyFacePhotoRef(entryId: "second", imageKey: "test-second")
+        var group = BearyFaceGroup(id: "g", personId: person.id, photos: [second, ref],
+                                   featureData: Data([1]), ignored: false, featureSource: ref)
+        func source(_ owner: Int = 7) -> BearyFacePhotoRef? {
+            BearyPortraitGroups(raw: [group], owner: 7, allowed: [second, ref])
+                .confirmedSource(for: person, currentOwner: owner)
+        }
+        XCTAssertEqual(source(), ref)
+        XCTAssertNil(source(8))
+        XCTAssertNil(BearyPortraitGroups(raw: [group], owner: 7, allowed: [ref])
+            .confirmedSource(for: person, currentOwner: 7))
+        let clipped = BearyPeopleExposurePolicy.visibleGroups([group], allowed: [second])
+        XCTAssertNil(BearyPortraitGroups(raw: clipped, owner: 7, allowed: [second])
+            .confirmedSource(for: person, currentOwner: 7))
+        group.ignored = true
+        XCTAssertNil(source())
+        group.ignored = false
+        group.personId = nil
+        XCTAssertNil(source())
+        group.personId = "another"
+        XCTAssertNil(source())
+        group.personId = person.id
+        group.featureSource = nil
+        XCTAssertNil(source())
+        group.featureSource = ref
+        group.featureData = nil
+        XCTAssertNil(source())
+        let evidence = BearyPerson(id: BearyMentionIndex.key(person.name, owner: 7),
+                                   name: person.name, reminderOn: false, createdAt: 1)
+        group.featureData = Data([1])
+        group.personId = evidence.id
+        XCTAssertNil(BearyPortraitGroups(raw: [group], owner: 7, allowed: [ref, second])
+            .confirmedSource(for: evidence, currentOwner: 7))
+    }
+
+    func testDetailListAndEditorKeepConflictsOutsideThePhotoDeck() throws {
+        let person = BearyPerson(id: "local.7.a", name: "小楠", reminderOn: false, createdAt: 1)
+        var other = person
+        other.id = "local.7.b"
+        let source = BearyFaceGroup(id: "g", personId: person.id, photos: [ref],
+                                    featureData: Data([1]), ignored: false, featureSource: ref)
+        let hidden = BearyFacePhotoRef(entryId: "locked", imageKey: "hidden")
+        for collision in [other.id, nil, person.id] as [String?] {
+            var second = BearyFaceGroup(id: "g2", personId: collision, photos: [ref, hidden],
+                                        featureData: Data([2]), ignored: false, featureSource: ref)
+            for variant in 0...2 {
+                second.ignored = variant == 1
+                second.id = variant == 2 ? source.id : "g2"
+                let snapshot = BearyPortraitGroups(raw: [source, second], owner: 7, allowed: [ref])
+                XCTAssertEqual(snapshot.visible.count, 2)
+                XCTAssertNil(snapshot.visible.last?.featureData)
+                XCTAssertFalse(snapshot.visible.flatMap(\.photos).contains(hidden))
+                XCTAssertEqual(snapshot.detail(for: person.id).count, collision == person.id && !second.ignored ? 2 : 1)
+                XCTAssertEqual(snapshot.named.count, collision != nil && !second.ignored ? 2 : 1)
+                XCTAssertFalse(snapshot.permits(ref))
+                XCTAssertNil(snapshot.confirmedSource(for: person, currentOwner: 7))
+                XCTAssertNil(snapshot.confirmedSource(for: other, currentOwner: 7))
+            }
+        }
+        let unique = BearyPortraitGroups(raw: [source], owner: 7, allowed: [ref])
+        XCTAssertEqual(unique.confirmedSource(for: person, currentOwner: 7), ref)
+        XCTAssertNil(unique.confirmedSource(for: other, currentOwner: 7))
+        XCTAssertNil(unique.confirmedSource(for: person, currentOwner: 8))
+        let revoked = BearyPortraitGroups(raw: [source], owner: 7, allowed: [])
+        XCTAssertFalse(revoked.permits(ref))
+        XCTAssertNil(revoked.confirmedSource(for: person, currentOwner: 7))
+    }
+
     func testOriginalTicketReadbackAndLogicalHideLeaveMediaIntact() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let files = BearyPersonAvatarFiles(directory: root)
@@ -4173,6 +4244,9 @@ final class BearyPeopleAvatarTests: XCTestCase {
         XCTAssertEqual(BearyPeopleDirectory.read(7, defaults: defaults)?.visible, [person])
         XCTAssertTrue(try files.commit(replacement, replacing: original, owner: 7, id: key) { true })
         XCTAssertTrue(try files.commit(original, replacing: replacement, owner: 7, id: key) { true })
+        XCTAssertTrue(try files.commit(.neutral, replacing: original, owner: 7, id: key) { true })
+        XCTAssertEqual(try files.read(owner: 7, id: key), .neutral)
+        XCTAssertTrue(try files.commit(original, replacing: .neutral, owner: 7, id: key) { true })
         let path = files.location(owner: 7, id: key)
         let invalid = Data([0, 1])
         try invalid.write(to: path)

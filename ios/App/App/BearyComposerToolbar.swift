@@ -2274,13 +2274,22 @@ extension BearyComposerViewController {
         return nil
     }
 
+    // These epochs were captured when this composer opened. Never acquire
+    // a fresh People edit for an old document after re-login or clear.
+    private var mentionOriginIsCurrent: Bool {
+        editDocumentClearIsCurrent
+            && videoPreviewOriginSession == SessionManager.shared.currentSessionGeneration
+            && videoPreviewOriginAuthEpoch == SessionManager.shared.currentAuthEpoch
+            && videoPreviewOriginClearEpoch == BearyCloudKitCheckpointStore.currentClearEpoch
+    }
+
     @objc func refreshMentionProof() {
         hideMentionBar()
         if textView.isFirstResponder, BearyPeopleStore.currentExposure() != nil { updateMentionBar() }
     }
 
     func updateMentionBar() {
-        guard let query = currentMentionQuery() else {
+        guard mentionOriginIsCurrent, let query = currentMentionQuery() else {
             hideMentionBar()
             return
         }
@@ -2292,7 +2301,10 @@ extension BearyComposerViewController {
             return
         }
         mentionEdit = edit
-        var names = BearyPeopleStore.displayedPeople(in: proof).map { $0.name }
+        let profiles = BearyPeopleStore.displayedPeople(in: proof)
+        let byName = Dictionary(grouping: profiles, by: { $0.name })
+        var seen = Set<String>()
+        var names = profiles.map { $0.name }.filter { seen.insert($0).inserted }
             .filter { q.isEmpty || $0.hasPrefix(q) }
         names = Array(names.prefix(5))
         // 没建档的名字也能 @：最后一枚新建并关联。
@@ -2311,6 +2323,16 @@ extension BearyComposerViewController {
             let chip = BearyHit44Button(type: .system)
             BearyPillButton.configureDisplay(chip)
             chip.setTitle("@" + name, for: .normal)
+            if let matches = byName[name], matches.count == 1, let person = matches.first {
+                chip.setImage(mentionPortrait(name: name, image: nil), for: .normal)
+                BearyPeopleStore.loadPortrait(for: person, in: proof, target: chip) { [weak self] target, image in
+                    guard let self, self.mentionOriginIsCurrent, let button = target as? UIButton,
+                          self.mentionEdit?.scope == proof.scope,
+                          self.mentionEdit?.active == true, self.mentionStackView.arrangedSubviews.contains(where: { $0 === button })
+                    else { return }
+                    button.setImage(self.mentionPortrait(name: name, image: image), for: .normal)
+                }
+            }
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.accessibilityLabel = name
             chip.tag = idx
@@ -2324,6 +2346,30 @@ extension BearyComposerViewController {
             mentionBar.isHidden = false
             refreshTransientBarContainer()
         }
+    }
+
+    private func mentionPortrait(name: String, image: UIImage?) -> UIImage {
+        let side: CGFloat = 22
+        let circle = CGRect(x: 0, y: 0, width: side, height: side)
+        let size = CGSize(width: side + 5, height: side)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            UIBezierPath(ovalIn: circle).addClip()
+            BearyColors.surface1.setFill()
+            UIRectFill(circle)
+            if let image, image.size.width > 0, image.size.height > 0 {
+                let factor = side / min(image.size.width, image.size.height)
+                let width = image.size.width * factor
+                let height = image.size.height * factor
+                image.draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
+            } else {
+                let text = String(name.prefix(1)) as NSString
+                let attributes: [NSAttributedString.Key: Any] = [.font: BearyDynamicType.captionFont(),
+                                                                .foregroundColor: BearyColors.ink]
+                let bounds = text.size(withAttributes: attributes)
+                text.draw(at: CGPoint(x: (side - bounds.width) / 2, y: (side - bounds.height) / 2),
+                          withAttributes: attributes)
+            }
+        }.withRenderingMode(.alwaysOriginal)
     }
 
     @objc func hideMentionBar() {
@@ -2369,7 +2415,8 @@ extension BearyComposerViewController {
             hideMentionBar()
             return
         }
-        guard let edit = mentionEdit, edit.active, edit.revision == BearyPeopleStore.currentPeopleNameRevision,
+        guard mentionOriginIsCurrent, let edit = mentionEdit, edit.active,
+              edit.revision == BearyPeopleStore.currentPeopleNameRevision,
               mentionStackView.arrangedSubviews.contains(where: { $0 === sender }),
               currentMentionQuery()?.range == range, composerOriginAccountId == edit.scope.accountId else {
             hideMentionBar()
