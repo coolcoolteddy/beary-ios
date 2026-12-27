@@ -20,6 +20,50 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
     private var isLoading = false
     private var loadFailed = false
     private var isFormOpen = false
+    private var pageID: UUID?
+    private var formID = UUID()
+    private enum PendingWish: Equatable {
+        case posting(UUID)
+        case checking(UUID)
+    }
+    private var pendingWish: PendingWish?
+    // 仅在本控制器内记住重开后未编辑原稿的结果，不写草稿或账号存储。
+    private var preservedResult: (request: WishSubmission, confirmed: Bool)?
+
+    // 仅限定回包能否操作原界面。发布仍走匿名请求，不传账号或会话信息。
+    private struct WishSession {
+        let accountID = SessionManager.shared.currentUser?.id
+        let generation = SessionManager.shared.currentSessionGeneration
+        let authEpoch = SessionManager.shared.currentAuthEpoch
+        let clearTicket = BearyLocalClearDurableState.captureLocalMutation()
+
+        var isCurrent: Bool {
+            accountID == SessionManager.shared.currentUser?.id
+                && generation == SessionManager.shared.currentSessionGeneration
+                && authEpoch == SessionManager.shared.currentAuthEpoch
+                && BearyLocalClearDurableState.acceptsLocalMutation(clearTicket)
+        }
+    }
+
+    private struct WishSubmission {
+        let id = UUID()
+        let session = WishSession()
+        let pageID: UUID
+        let formID: UUID
+        let input: BearyWishWallFormView.Input
+
+        // 60 秒内同设备同标题会返回旧行。仅凭 POST 的 id 无法确认后来改过的说明。
+        func matches(_ rows: [BearyWish], rowID: Int) -> Bool {
+            // 只回 ok 时仍按成功刷新，但不能用墙上已有的同文愿望替本次确认。
+            guard rowID > 0 else { return false }
+            let candidates = rows.filter { $0.id == rowID }
+            guard candidates.count == 1, let row = candidates.first,
+                  (row.authorId ?? 0) == 0, row.blockKey == nil || row.isMine else { return false }
+            return row.title.utf8.elementsEqual(input.rawTitle.trimmed.utf8)
+                && (row.detail ?? "").utf8.elementsEqual(input.detail.utf8)
+        }
+    }
+
     private var expandedWishIds = Set<Int>()
     private var voteBusyWishIds = Set<Int>()
     /// 拉黑服务端记账在途的愿望 id，防进墙重试与手动拉黑同条并发。
@@ -56,6 +100,16 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         }
         loadWishes()
         retryPendingBlockSyncs()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        pageID = UUID()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        pageID = nil
+        super.viewWillDisappear(animated)
     }
 
     override func viewDidLayoutSubviews() {
@@ -131,7 +185,7 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
         formView.isHidden = true
         formView.onCancel = { [weak self] in self?.setFormOpen(false) }
-        formView.onSubmit = { [weak self] title, detail in self?.submitWish(title: title, detail: detail) }
+        formView.onSubmit = { [weak self] input in self?.submitWish(input) }
         formView.onHeightChange = { [weak self] in
             self?.updateHeaderView()
             self?.updatePreferredContentSize()
@@ -262,10 +316,11 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
 
     private func setFormOpen(_ open: Bool) {
         guard isFormOpen != open else { return }
+        formID = UUID()
         isFormOpen = open
         if !open {
             // 收起／取消只藏表单、不清内容：写一半误点收起，重开
-            // 还在；发布成功后才 reset（submitWish 成功分支）。
+            // 还在；发布成功后才 reset（verifySubmission 核实后）。
             view.endEditing(true)
         }
         startButton.setTitle(
@@ -285,17 +340,37 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         updatePreferredContentSize()
     }
 
-    private func loadWishes() {
-        guard !isLoading else { return }
+    private func loadWishes(checking submission: (request: WishSubmission, rowID: Int)? = nil) {
+        // 已在途的旧列表不能证明后发的写入。沿用原来的单次刷新，不额外请求。
+        guard !isLoading else {
+            if let submission {
+                verifySubmission(submission.request, rowID: submission.rowID, rows: nil)
+            }
+            return
+        }
         isLoading = true
-        loadFailed = false
-        loadingIndicator.startAnimating()
-        refreshEmptyState()
+        let presents = submission == nil || submission?.request.pageID == pageID
+        if presents {
+            loadFailed = false
+            loadingIndicator.startAnimating()
+            refreshEmptyState()
+        }
         BearyWishWallAPI.fetchWishes { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
+                if let submission, self.pendingWish != .checking(submission.request.id) { return }
                 self.isLoading = false
-                self.loadingIndicator.stopAnimating()
+                if presents { self.loadingIndicator.stopAnimating() }
+                defer {
+                    if let submission {
+                        self.verifySubmission(submission.request, rowID: submission.rowID, rows: try? result.get())
+                    }
+                }
+                // 离页又返回，原请求仍可核实是否已提交，但不把旧列表或提示装到新页面。
+                if let submission, self.pageID != submission.request.pageID || !submission.request.session.isCurrent {
+                    if presents { self.refreshEmptyState() }
+                    return
+                }
                 switch result {
                 case .success(let wishes):
                     self.loadFailed = false
@@ -352,7 +427,21 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
         }
     }
 
-    private func submitWish(title: String, detail: String) {
+    private func submitWish(_ input: BearyWishWallFormView.Input) {
+        guard let pageID = pageID, isFormOpen, pendingWish == nil else { return }
+        if let result = preservedResult, result.request.session.isCurrent, result.request.input == input {
+            if result.confirmed {
+                formView.showError(NSLocalizedString("wishwall.already_submitted", comment: ""))
+            } else {
+                // 退页时没机会看到结果。先告知尚未确认，用户看过后仍能明确重试。
+                preservedResult = nil
+                formView.showError(NSLocalizedString("wishwall.publish_unconfirmed", comment: ""))
+            }
+            return
+        }
+        preservedResult = nil
+        let title = input.rawTitle.trimmed
+        let detail = input.detail
         if title.isEmpty {
             formView.showError(NSLocalizedString("wishwall.error_empty_title", comment: ""))
             return
@@ -361,33 +450,74 @@ final class BearyWishWallViewController: UIViewController, BearySystemSheetSizin
             formView.showError(NSLocalizedString("wishwall.error_length", comment: ""))
             return
         }
+        let request = WishSubmission(pageID: pageID, formID: formID, input: input)
+        pendingWish = .posting(request.id)
         formView.hideError()
         formView.setSubmitting(true)
         BearyWishWallAPI.createWish(title: title, detail: detail) { [weak self] result in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.formView.setSubmitting(false)
+                guard let self = self, self.pendingWish == .posting(request.id) else { return }
+                guard request.session.isCurrent else {
+                    self.finishSubmission()
+                    return
+                }
                 switch result {
-                case .success:
-                    self.formView.reset()
-                    self.setFormOpen(false)
-                    self.loadWishes()
+                case .success(let rowID):
+                    self.pendingWish = .checking(request.id)
+                    self.loadWishes(checking: (request, rowID))
                 case .failure(let error):
-                    switch error {
-                    case _ where error.isDisabled:
-                        // 关停停发：输入保留在表单里，只明示维护中。
-                        self.formView.showError(NSLocalizedString("common.feature_maintenance", comment: ""))
-                    case .rateLimited:
-                        self.formView.showError(NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
-                    case .badWish:
-                        self.formView.showError(NSLocalizedString("wishwall.error_length", comment: ""))
-                    case .contentBlocked:
-                        self.formView.showError(NSLocalizedString("wishwall.error_content_blocked", comment: ""))
-                    default:
-                        self.formView.showError(NSLocalizedString("wishwall.error_publish_failed", comment: ""))
+                    defer { self.finishSubmission() }
+                    if self.ownsForm(request) {
+                        self.showSubmissionError(error, sameInput: self.formView.input == request.input)
+                    } else if error.isUnconfirmed, self.formView.input == request.input {
+                        self.preservedResult = (request, false)
                     }
                 }
             }
+        }
+    }
+
+    private func ownsForm(_ request: WishSubmission) -> Bool {
+        pageID == request.pageID && isFormOpen && formID == request.formID
+    }
+
+    private func verifySubmission(_ request: WishSubmission, rowID: Int, rows: [BearyWish]?) {
+        guard pendingWish == .checking(request.id) else { return }
+        defer { finishSubmission() }
+        guard request.session.isCurrent else { return }
+        let confirmed = rows.map { request.matches($0, rowID: rowID) } ?? false
+        guard ownsForm(request) else {
+            if formView.input == request.input { preservedResult = (request, confirmed) }
+            return
+        }
+        guard confirmed else {
+            formView.showError(NSLocalizedString("wishwall.publish_unconfirmed", comment: ""))
+            return
+        }
+        guard formView.input == request.input else { return }
+        formView.reset()
+        setFormOpen(false)
+    }
+
+    private func finishSubmission() {
+        pendingWish = nil
+        formView.setSubmitting(false)
+    }
+
+    private func showSubmissionError(_ error: BearyWishWallError, sameInput: Bool) {
+        switch error {
+        case _ where error.isDisabled:
+            formView.showError(NSLocalizedString("common.feature_maintenance", comment: ""))
+        case .rateLimited:
+            formView.showError(NSLocalizedString("repeated.too_frequent_retry_later", comment: ""))
+        case .badWish where sameInput:
+            formView.showError(NSLocalizedString("wishwall.error_length", comment: ""))
+        case .contentBlocked where sameInput:
+            formView.showError(NSLocalizedString("wishwall.error_content_blocked", comment: ""))
+        case _ where error.isUnconfirmed:
+            formView.showError(NSLocalizedString("wishwall.publish_unconfirmed", comment: ""))
+        default:
+            formView.showError(NSLocalizedString("wishwall.error_publish_failed", comment: ""))
         }
     }
 
