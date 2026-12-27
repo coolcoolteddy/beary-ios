@@ -408,7 +408,34 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         fatalError("init(coder:) has not been implemented")
     }
 
-    private let titleLabel = UILabel()
+    #if DEBUG
+    // Keep the real title/role/frame. Only the isolated UI probe reads
+    // live diagnostic state through its accessibility value.
+    private final class SheetModalityProbeTitleLabel: UILabel {
+        var readback: (() -> String?)?
+        override var accessibilityValue: String? {
+            get { readback?() ?? super.accessibilityValue }
+            set { super.accessibilityValue = newValue }
+        }
+        // Some XCTest snapshots omit the value attribute of a static
+        // header. Keep the real title as a prefix, with the same read-only
+        // diagnostic as a fallback in this probe only.
+        override var accessibilityLabel: String? {
+            get {
+                let title = super.accessibilityLabel ?? text ?? ""
+                guard let payload = readback?() else { return title }
+                return title + "\n[SheetModality]" + payload
+            }
+            set { super.accessibilityLabel = newValue }
+        }
+    }
+    #endif
+    private let titleLabel: UILabel = {
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe { return SheetModalityProbeTitleLabel() }
+        #endif
+        return UILabel()
+    }()
     /// 持有 collection 引用：高度按内容算（见 updatePreferredContentSize）。
     private var emoteCollectionView: UICollectionView?
     /// 视觉批 2-2：本次打开时读到的最近使用列表（倒序、最多 8 个）；空时不建
@@ -418,6 +445,61 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     /// 上面节日组 pill 行并进本条，底下单一一排分类）：分类切换的唯一入口，
     /// 点按切页；不足 2 类（无可切换对象）时不建条。
     private var capsuleBar: BearyEmoteCapsuleBarView?
+
+    #if DEBUG
+    private var probePanBegan = 0
+    private var probePanChanged = 0
+    private var probePanEnded = 0
+    private var probePanCancelled = 0
+    private var probePanTranslationY: CGFloat = 0
+
+    // Read the actual mounted UICollectionView and hit-test the proposed
+    // interior path. This is diagnostic data on the existing title, not an
+    // input proxy: no scrolling, gesture injection, or layout mutation here.
+    private func sheetModalityProbeReadback() -> String? {
+        guard Thread.isMainThread, BearyScreenshotSeed.isSheetModalityProbe,
+              let collection = emoteCollectionView, let window = collection.window,
+              !collection.bounds.isEmpty else { return nil }
+        let bounds = collection.bounds
+        let lower = min(bounds.maxY - 20,
+            capsuleBar.map { $0.convert($0.bounds, to: collection).minY - 16 } ?? bounds.maxY - 20)
+        let upper = bounds.minY + 20
+        let height = max(0, lower - upper)
+        let start = CGPoint(x: bounds.midX, y: upper + height * 0.78)
+        let end = CGPoint(x: bounds.midX, y: upper + height * 0.22)
+        func hitAt(_ point: CGPoint) -> UIView? {
+            window.hitTest(collection.convert(point, to: window), with: nil)
+        }
+        func receivesCollectionPan(_ hit: UIView?) -> Bool {
+            guard let hit else { return false }
+            return hit === collection || hit.isDescendant(of: collection)
+        }
+        let startHit = hitAt(start)
+        let endHit = hitAt(end)
+        func screenPoint(_ point: CGPoint) -> [Double] {
+            let rect = UIAccessibility.convertToScreenCoordinates(CGRect(origin: point, size: CGSize(width: 1, height: 1)), in: collection)
+            return [Double(rect.minX), Double(rect.minY)]
+        }
+        let card = UIAccessibility.convertToScreenCoordinates(view.bounds, in: view)
+        let maxOffset = max(-collection.adjustedContentInset.top,
+                            collection.contentSize.height - bounds.height + collection.adjustedContentInset.bottom)
+        let snapshot: [String: Any] = [
+            "start": screenPoint(start), "end": screenPoint(end),
+            "startHitsGrid": receivesCollectionPan(startHit), "endHitsGrid": receivesCollectionPan(endHit),
+            "startHitClass": startHit.map { String(describing: type(of: $0)) } ?? "none",
+            "endHitClass": endHit.map { String(describing: type(of: $0)) } ?? "none",
+            "cardTop": Double(card.minY), "offsetY": Double(collection.contentOffset.y),
+            "maxOffsetY": Double(maxOffset), "contentHeight": Double(collection.contentSize.height),
+            "viewportHeight": Double(bounds.height), "scrollEnabled": collection.isScrollEnabled,
+            "panEnabled": collection.panGestureRecognizer.isEnabled, "panState": collection.panGestureRecognizer.state.rawValue,
+            "dragging": collection.isDragging, "decelerating": collection.isDecelerating,
+            "began": probePanBegan, "changed": probePanChanged, "ended": probePanEnded,
+            "cancelled": probePanCancelled, "translationY": Double(probePanTranslationY)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: snapshot, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    #endif
 
     /// 页划分（2026-12-15 Li 定）：平时只有小熊一页（40 只）；节日期间
     /// 底部增加当天适用的节日栏（各组全部表情），过节消失。节日判定复用
@@ -558,6 +640,18 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
     @objc private func handleCollectionPan(_ gesture: UIPanGestureRecognizer) {
         guard let collection = emoteCollectionView else { return }
         let translation = gesture.translation(in: collection)
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe {
+            switch gesture.state {
+            case .began: probePanBegan += 1
+            case .changed: probePanChanged += 1
+            case .ended: probePanEnded += 1
+            case .cancelled, .failed: probePanCancelled += 1
+            default: break
+            }
+            probePanTranslationY = translation.y
+        }
+        #endif
         switch gesture.state {
         case .changed:
             // polish-p2-26：横向占主导时网格跟手位移（到头阻尼），
@@ -640,6 +734,14 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         titleLabel.text = NSLocalizedString("emote_picker.sticker_title", comment: "")
         // 审计 D-13：标题跟系统字号（原 15pt 固定）；标题长高时下方列表顶约束同步下移。
         BearySheetChrome.configureTitle(titleLabel)
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe {
+            titleLabel.accessibilityIdentifier = "beary.sheetProbe.title"
+            (titleLabel as? SheetModalityProbeTitleLabel)?.readback = { [weak self] in
+                self?.sheetModalityProbeReadback()
+            }
+        }
+        #endif
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(titleLabel)
         let layout = UICollectionViewFlowLayout()
@@ -650,6 +752,7 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         // .bottom 8＋有效安全区 16＝24。
         layout.sectionInset = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.lg, bottom: BearySpace.sm, right: BearySpace.lg)
         let collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collection.accessibilityIdentifier = "beary.emotePicker.grid"
         collection.translatesAutoresizingMaskIntoConstraints = false
         collection.backgroundColor = .clear
         // 116 后扫查：与广场/个人页同口径——关掉 delaysContentTouches，滚动容器里的点按立即响应，不等滚动判定。
@@ -793,6 +896,11 @@ final class BearyEmotePickerSheetViewController: UIViewController, UICollectionV
         }
         let key = emoteKeys(forPageSection: pageSections()[indexPath.section])[indexPath.item]
         cell.configure(key: key, isRecent: pageSections()[indexPath.section] == .recent, isSelected: key == selectedKey)
+        #if DEBUG
+        if BearyScreenshotSeed.isSheetModalityProbe {
+            cell.accessibilityIdentifier = "beary.sheetProbe.item.\(indexPath.section).\(indexPath.item)"
+        }
+        #endif
         return cell
     }
 

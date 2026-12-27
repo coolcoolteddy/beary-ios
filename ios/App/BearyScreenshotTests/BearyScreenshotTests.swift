@@ -535,6 +535,149 @@ final class BearyScreenshotTests: XCTestCase {
         capture(app, name: "01-timeline")
     }
 
+    /// Native UI probe: a real response picker must own its gestures.
+    /// A scrollable, DEBUG-only synthetic timeline proves the outside pan
+    /// would actually move the list when the sheet is gone.
+    func testResponseSheetOwnsScrollAndDismissesOutside() throws {
+        let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySheetModalityProbe"])
+        // A UITableView/UICollectionView is a container, not a tappable
+        // accessibility element. Probe the actual controls it renders;
+        // DEBUG identifiers are attached to those controls, not proxy views.
+        let responsePrefix = "beary.sheetProbe.response."
+        let itemPrefix = "beary.sheetProbe.item."
+        let add = app.buttons[responsePrefix + "seed-entry-1"]
+        let title = app.descendants(matching: .any)["beary.sheetProbe.title"]
+        let responses = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", responsePrefix))
+        let items = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", itemPrefix))
+        func visibleFrames(_ query: XCUIElementQuery) -> [String: CGRect] {
+            var result: [String: CGRect] = [:]
+            for element in query.allElementsBoundByIndex where element.isHittable {
+                result[element.identifier] = element.frame
+            }
+            return result
+        }
+        func coordinate(_ point: CGPoint) -> XCUICoordinate {
+            app.coordinate(withNormalizedOffset: .zero).withOffset(
+                CGVector(dx: point.x - app.frame.minX, dy: point.y - app.frame.minY))
+        }
+        func moved(_ before: [String: CGRect], _ after: [String: CGRect]) -> Bool {
+            before.contains { identifier, previous in
+                guard let current = after[identifier] else { return false }
+                return abs(current.minY - previous.minY) > 8
+            }
+        }
+        // Wait for a real seeded timeline control, not its scroll container.
+        // Scroll only if needed to bring the named diary's actual + into view.
+        waitFor(app, responses.firstMatch, name: "sheet-modality-timeline-ready", timeout: 60)
+        for _ in 0..<3 {
+            if add.exists && add.isHittable { break }
+            let lower = coordinate(CGPoint(x: app.frame.midX, y: app.frame.minY + app.frame.height * 0.72))
+            let upper = coordinate(CGPoint(x: app.frame.midX, y: app.frame.minY + app.frame.height * 0.48))
+            lower.press(forDuration: 0.05, thenDragTo: upper)
+            sleep(1)
+        }
+        waitForHittable(app, add, name: "sheet-modality-card-add", timeout: 30)
+        sleep(1)
+        let before = add.frame
+        XCTAssertFalse(before.isEmpty)
+        add.tap()
+
+        // XCUI's hittable option may be partially clipped or lie behind
+        // the floating capsule; its raw frame center is not a valid pan
+        // origin. Read actual UIKit viewport geometry and hit-tested
+        // interior points from the real title's DEBUG diagnostics.
+        struct PickerReadback: Decodable {
+            let start: [Double]
+            let end: [Double]
+            let startHitsGrid: Bool
+            let endHitsGrid: Bool
+            let cardTop: Double
+            let offsetY: Double
+            let maxOffsetY: Double
+            let contentHeight: Double
+            let viewportHeight: Double
+            let scrollEnabled: Bool
+            let panEnabled: Bool
+            let began: Int
+            let changed: Int
+            let ended: Int
+            let cancelled: Int
+            let translationY: Double
+        }
+        func readback(_ phase: String) throws -> PickerReadback {
+            let value = title.value as? String
+            let fallback = title.label.components(separatedBy: "[SheetModality]").dropFirst().first
+            let payload = try XCTUnwrap(value?.hasPrefix("{") == true ? value : fallback,
+                                       "Missing actual collection diagnostics: \(phase)")
+            print("[SheetModality] \(phase): \(payload)")
+            return try JSONDecoder().decode(PickerReadback.self, from: Data(payload.utf8))
+        }
+        waitFor(app, title, name: "sheet-modality-title", timeout: 10)
+        waitFor(app, items.firstMatch, name: "sheet-modality-item", timeout: 10)
+        let initialItems = visibleFrames(items)
+        XCTAssertFalse(initialItems.isEmpty)
+        let initial = try readback("before-inside-pan")
+        XCTAssertTrue(initial.scrollEnabled && initial.panEnabled)
+        XCTAssertGreaterThan(initial.maxOffsetY - initial.offsetY, 40, "Picker must have actual vertical scroll range")
+        XCTAssertEqual(initial.start.count, 2)
+        XCTAssertEqual(initial.end.count, 2)
+        XCTAssertTrue(initial.startHitsGrid && initial.endHitsGrid, "Both interior points must hit the actual grid, not a clipped cell or capsule")
+        let insideStart = CGPoint(x: CGFloat(initial.start[0]), y: CGFloat(initial.start[1]))
+        let insideEnd = CGPoint(x: CGFloat(initial.end[0]), y: CGFloat(initial.end[1]))
+        XCTAssertTrue(app.frame.contains(insideStart) && app.frame.contains(insideEnd))
+        XCTAssertEqual(insideStart.x, insideEnd.x, accuracy: 1)
+        XCTAssertGreaterThan(insideStart.y - insideEnd.y, 40)
+        coordinate(insideStart).press(forDuration: 0.05, thenDragTo: coordinate(insideEnd),
+                                      withVelocity: .slow, thenHoldForDuration: 0.2)
+        sleep(1)
+        XCTAssertTrue(title.exists, "The in-sheet drag must not dismiss the sheet")
+        let scrolledItems = visibleFrames(items)
+        XCTAssertFalse(scrolledItems.isEmpty)
+        let scrolled = try readback("after-inside-pan")
+        if scrolled.began <= initial.began || scrolled.changed <= initial.changed || scrolled.offsetY - initial.offsetY <= 8 {
+            diagnose(app, name: "sheet-modality-real-grid-did-not-scroll")
+        }
+        XCTAssertGreaterThan(scrolled.began, initial.began, "Actual collection pan must begin")
+        XCTAssertGreaterThan(scrolled.changed, initial.changed, "Actual collection pan must change")
+        // Authoritative real UIScrollView offset, not just the AX item list.
+        // Report actual visible geometry too, for diagnosing AX snapshots.
+        print("[SheetModality] option frame change: \(moved(initialItems, scrolledItems)), new IDs: \(Set(scrolledItems.keys).subtracting(initialItems.keys))")
+        XCTAssertGreaterThan(scrolled.offsetY - initial.offsetY, 8, "Real picker collection must scroll")
+
+        // Derive the outside drag from the actual mounted sheet top.
+        let startY = CGFloat(scrolled.cardTop) - 24
+        let endY = max(app.frame.minY + 88, startY - 140)
+        XCTAssertGreaterThan(startY - endY, 40, "Need a real outside drag region")
+        let start = coordinate(CGPoint(x: app.frame.midX, y: startY))
+        let end = coordinate(CGPoint(x: app.frame.midX, y: endY))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        sleep(1)
+        XCTAssertTrue(title.exists, "An outside pan must not dismiss the picker")
+        let afterOutside = visibleFrames(items)
+        let outside = try readback("after-outside-pan")
+        XCTAssertEqual(outside.offsetY, scrolled.offsetY, accuracy: 3, "Outside pan must not change actual collection offset")
+        XCTAssertEqual(outside.began, scrolled.began, "Outside pan must not enter the actual collection recognizer")
+        XCTAssertEqual(Set(scrolledItems.keys), Set(afterOutside.keys), "Outside pan must not scroll picker options")
+        XCTAssertFalse(moved(scrolledItems, afterOutside))
+        end.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: title)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "Outside tap still dismisses")
+        waitForHittable(app, add, name: "sheet-modality-return")
+        sleep(1)
+        XCTAssertEqual(add.frame.minY, before.minY, accuracy: 3, "Picker and outside drags must not move the presenting diary")
+
+        // Positive control: same physical screen drag must demonstrably
+        // displace at least one identical synthetic diary response control.
+        // Disappearance / hit-test failure alone cannot pass.
+        let timelineBefore = visibleFrames(responses)
+        XCTAssertTrue(timelineBefore.keys.contains(responsePrefix + "seed-entry-1"))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        sleep(1)
+        XCTAssertTrue(moved(timelineBefore, visibleFrames(responses)),
+                      "Positive control: the same open-timeline drag must actually move a diary")
+
+    }
+
     /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动统计。
     /// 离线种子只有今天与邻近旧日；碰上周/月边界没有同月可点旧日时跳过。
     func test66CalendarTodayStableHeader() throws {

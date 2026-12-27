@@ -80,6 +80,22 @@ enum BearyScreenshotSeed {
         ProcessInfo.processInfo.arguments.contains("-BearyScreenshotSeed")
     }
 
+    // Only the synthetic timeline gesture probe gets extra identifiers on
+    // the existing controls. No accessibility role or presentation changes.
+    static var isSheetModalityProbe: Bool {
+        requestedPage == .timeline && isSeedEnabled
+            && ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe")
+    }
+
+    static func sheetModalityResponseIdentifier(entry: Entry) -> String? {
+        guard isSheetModalityProbe, entry.authorId == seedUserId, let id = entry.id else { return nil }
+        let prefix = "seed-sheet-modality-"
+        guard id == "seed-entry-1"
+            || (id.hasPrefix(prefix) && Int(id.dropFirst(prefix.count)).map { (1...12).contains($0) } == true)
+        else { return nil }
+        return "beary.sheetProbe.response." + id
+    }
+
     /// 矩阵维度启动参数（截图测试 47–55）：-BearyScreenshotAppearance dark
     /// 深色、-BearyScreenshotContentSize ax3 最大字号、
     /// -BearyScreenshotForcedState empty|error 时间线强制空／失败态。
@@ -119,6 +135,13 @@ enum BearyScreenshotSeed {
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
     static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        // This probe starts with an already-onboarded, synthetic diary.
+        // Prepare before Chrome captures launch eligibility; otherwise the
+        // full-screen first-run plant flow covers the timeline under test.
+        if requestedPage == .timeline, isSeedEnabled,
+           ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
+            BearyImportOnboarding.markSeen()
+        }
         // 离线模拟：/me、列表、历史等全部请求直接失败、不发包；各页只读种子缓存。
         BearyDevPreviewState.networkSimulation = .offline
         // 矩阵空／失败态（53／54）：借开发者模式强制态，须在容器
@@ -466,6 +489,19 @@ enum BearyScreenshotSeed {
         e3.isPublic = true
         e3.visibility = "public"
         e3.tzName = "Asia/Shanghai"
+        if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
+            e1.isMine = true
+            e1.createdAt = now
+            e1.tzName = TimeZone.current.identifier
+            let rows = (1...12).map { index -> Entry in
+                var fixture = e1
+                fixture.id = "seed-sheet-modality-\(index)"
+                fixture.content = "Modal scroll fixture \(index)"
+                fixture.createdAt = now - index
+                return fixture
+            }
+            return [e1] + rows + [e2, e3]
+        }
         return [e1, e2, e3]
     }
 
@@ -519,7 +555,7 @@ enum BearyScreenshotSeed {
         let bucket = BearyLocalBucket.bucket(userId: seedUserId)
         // 时间线：快照＋当天 day 桶（日历面板读 day 桶）。
         BearyTimelineCache.save(bucket: bucket, entries: entries, hasMore: false, trashCount: 0,
-                                counts: TlCounts(total: 3, priv: 0, pub: 3, nextPub: nil))
+                                counts: TlCounts(total: entries.count, priv: 0, pub: entries.count, nextPub: nil))
         if let today = BearyBeijingDay.todayComponents(timeZone: .current) {
             let dayKey = BearyBeijingDay.dayKey(year: today.year, month: today.month, day: today.day)
             let todays = entries.filter { entry in

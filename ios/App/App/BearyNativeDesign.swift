@@ -820,10 +820,11 @@ enum BearyScrollAnchor {
 // MARK: - Sheet/居中模态统一口径（B 批）
 
 /// 底 sheet 与居中模态的共享 chrome：悬浮圆角上 37 下同心（2026-12-20 Li 定 C 版，见下 token）、抓手 40×4（顶距 10、圆角 2）、
-/// 遮罩走 BearyColors.sheetScrim 浅 0.32／深 0.45（2026-12-14 Li 定调暗融合：浅色遮罩加深
-/// 反而拉大与卡的明度差更脱离，浅色减淡、深色不动）。改一处即全跟走。
+/// 自绘居中模态遮罩走 BearyColors.sheetScrim 浅 0.32／深 0.45；系统底 sheet 由 UIKit 模态压暗。
+/// 2026-12-14 Li 定调暗融合：浅色遮罩加深
+/// 反而拉大与卡的明度差更脱离，浅色减淡、深色不动。
 /// 2026-10-28 Li 令：回应 Sheet 与草稿箱 Sheet 统一走本 chrome（此前草稿箱遮罩全透明、
-/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）；遮罩出现时 normal 淡入。
+/// 回应 Sheet 圆角 22 / 抓手 38×4 的例外一律撤销）。
 /// 注意：CenteredModal 旧值 UIColor(white: 0, alpha: 0.45) 与 sheetScrim 深色档等值。
 /// 面板阴影（2026-11-01 清理批：此前各面板自写两组数值，现统一于此，视觉不变）：
 /// 底 sheet（手机布局、Composer 底 sheet、草稿箱 sheet）0.22 / radius 16 / offset (0, -12)。

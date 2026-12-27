@@ -1346,6 +1346,11 @@ final class BearyTimelineCell: UITableViewCell {
             responseChipView = chip
         } else {
             let add = BearyDiaryCardDashedAddButton.makeEmoteAddButton()
+            #if DEBUG
+            if let identifier = BearyScreenshotSeed.sheetModalityResponseIdentifier(entry: entry) {
+                add.accessibilityIdentifier = identifier
+            }
+            #endif
             add.addTarget(self, action: #selector(responseTapped), for: .touchUpInside)
             footStack.addArrangedSubview(add)
             responseChipView = add
