@@ -540,12 +540,51 @@ final class BearyScreenshotTests: XCTestCase {
     /// would actually move the list when the sheet is gone.
     func testResponseSheetOwnsScrollAndDismissesOutside() {
         let app = launch(page: "timeline", seeded: true, extraArgs: ["-BearySheetModalityProbe"])
-        let row = textContaining(app, "截图测试·时间线")
-        waitForHittable(app, row, name: "sheet-modality-row", timeout: 60)
-        let add = app.buttons["贴一只小熊"].firstMatch
-        waitForHittable(app, add, name: "sheet-modality-add", timeout: 30)
+        // Timeline's date/title/body are one accessible activation button,
+        // not a static text. Select the unique seeded diary, then its real
+        // response button in the same table cell (never another row's +).
+        let marker = NSPredicate(format: "label CONTAINS %@", "截图测试·时间线")
+        let anchors = app.buttons.matching(marker)
+        let row = anchors.firstMatch
+        let table = app.tables.firstMatch
+        waitForHittable(app, table, name: "sheet-modality-table", timeout: 60)
+        func targetCard() -> XCUIElement? {
+            guard anchors.count == 1, !row.frame.isEmpty else { return nil }
+            let anchorCenter = CGPoint(x: row.frame.midX, y: row.frame.midY)
+            // Some UIKit AX snapshots flatten the children; geometric
+            // containment still ties the two actual controls to one row.
+            let containingCards = table.cells.allElementsBoundByIndex.filter { cell in
+                cell.frame.contains(anchorCenter)
+            }
+            guard containingCards.count == 1 else { return nil }
+            return containingCards[0]
+        }
+        func targetAdd() -> XCUIElement? {
+            guard let card = targetCard(), table.frame.intersects(row.frame) else { return nil }
+            let candidates = app.buttons.matching(identifier: "贴一只小熊").allElementsBoundByIndex.filter { button in
+                button.isHittable && card.frame.contains(CGPoint(x: button.frame.midX, y: button.frame.midY))
+            }
+            return candidates.count == 1 ? candidates[0] : nil
+        }
+        // A header may initially leave the target footer below the fold.
+        // Scroll the real table a bounded distance, not a test-only layout.
+        for _ in 0..<3 {
+            if targetAdd() != nil { break }
+            let upper = table.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.48))
+            let lower = table.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+            lower.press(forDuration: 0.05, thenDragTo: upper)
+            sleep(1)
+        }
+        guard let add = targetAdd() else {
+            diagnose(app, name: "sheet-modality-card-add")
+            XCTFail("Unique seeded diary and same-card response button must be visible and tappable")
+            return
+        }
         sleep(1) // Let any pre-existing scrolling settle before the comparison.
+        XCTAssertEqual(anchors.count, 1)
+        XCTAssertTrue(add.isHittable)
         let before = row.frame
+        XCTAssertFalse(before.isEmpty)
         add.tap()
         let grid = app.collectionViews["beary.emotePicker.grid"]
         waitForHittable(app, grid, name: "sheet-modality-grid", timeout: 10)
@@ -570,13 +609,20 @@ final class BearyScreenshotTests: XCTestCase {
         end.tap()
         let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: grid)
         XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 5), .completed, "Outside tap still dismisses")
-        waitForHittable(app, row, name: "sheet-modality-return")
+        waitFor(app, row, name: "sheet-modality-return")
         sleep(1)
+        XCTAssertEqual(anchors.count, 1)
+        XCTAssertNotNil(targetAdd(), "The same real diary and response control must return")
         XCTAssertEqual(row.frame.minY, before.minY, accuracy: 3, "Picker and outside drags must not move the presenting timeline")
         start.press(forDuration: 0.05, thenDragTo: end)
         sleep(1)
-        XCTAssertTrue(!row.isHittable || abs(row.frame.minY - before.minY) > 8,
-                      "Positive control: the same open-timeline drag must be scrollable")
+        // A failed hit test alone can mean an overlay still covers the row.
+        // The control must prove displacement, or actual virtualization out
+        // of view while another synthetic diary is now visible.
+        let laterRows = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Modal scroll fixture"))
+        XCTAssertTrue((row.exists && abs(row.frame.minY - before.minY) > 8)
+                      || (!row.exists && laterRows.allElementsBoundByIndex.contains(where: { $0.isHittable })),
+                      "Positive control: the same open-timeline drag must actually move the diary")
     }
 
     /// 日历返回今天：同一个可见月份中，显隐按钮不能挤动统计。

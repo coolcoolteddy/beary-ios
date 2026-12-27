@@ -71,7 +71,22 @@ class SheetModality(unittest.TestCase):
         self.assertIn('collection.accessibilityIdentifier = "beary.emotePicker.grid"', picker)
         self.assertIn('if isSeedEnabled, ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe")', seed)
         self.assertIn("#if DEBUG", seed)
-        for required in ('seeded: true', 'app.buttons["贴一只小熊"]', 'grid.swipeUp()',
+        # The combined timeline body is a real accessibility button.
+        # Reusing the staticTexts helper silently searches a different AX type.
+        timeline_cell = (APP / "BearyTimelineCell.swift").read_text()
+        self.assertIn("label.accessibilityTraits = label === host ? .button : []", timeline_cell)
+        self.assertIn('let anchors = app.buttons.matching(marker)', probe)
+        self.assertNotIn('textContaining(app, "截图测试·时间线")', probe)
+        self.assertIn('guard anchors.count == 1', probe)
+        self.assertIn("table.cells.allElementsBoundByIndex.filter", probe)
+        self.assertIn("cell.frame.contains(anchorCenter)", probe)
+        self.assertIn("button.isHittable && card.frame.contains", probe)
+        self.assertIn("candidates.count == 1", probe)
+        self.assertIn("XCTAssertNotNil(targetAdd()", probe)
+        self.assertNotIn("!row.isHittable", probe)
+        self.assertIn("row.exists && abs(row.frame.minY - before.minY) > 8", probe)
+        self.assertIn("!row.exists && laterRows.allElementsBoundByIndex.contains", probe)
+        for required in ('seeded: true', 'app.buttons.matching(identifier: "贴一只小熊")', 'grid.swipeUp()',
                          'start.press(forDuration: 0.05, thenDragTo: end)',
                          "end.tap()", "XCTAssertEqual(row.frame.minY, before.minY",
                          "Positive control"):
