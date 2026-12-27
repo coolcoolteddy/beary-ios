@@ -6,6 +6,9 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1] / "ios/App/App"
 DAY = (ROOT / "BearyTimelineDayPanel.swift").read_text()
 VC = (ROOT / "BearyTimelineViewController.swift").read_text()
+FETCH = (ROOT / "BearyTimelineFetch.swift").read_text()
+ENTRY = (ROOT / "BearyTimelineEntry.swift").read_text()
+
 
 class DayPanelContracts(unittest.TestCase):
     def test_fresh_worker_carries_disk_and_guards_every_stale_boundary(self):
@@ -60,7 +63,14 @@ class DayPanelContracts(unittest.TestCase):
         self.assertIn("dayFileFingerprint(accountId: accountId, dayKey: key) == fingerprint", DAY)
         self.assertIn("disk.matchesCurrentFile(key: key) ? disk : nil", DAY)
         self.assertIn("dayFileFingerprint(accountId: uid, dayKey: key)", DAY)
-        self.assertIn("return BearyEntrySyncStore.loadDay", helper)
+        # A fresh disk read now registers its original footer owner before returning.
+        read = helper.index("let entries = BearyEntrySyncStore.loadDay(accountId: accountId, dayKey: key)")
+        guard = helper.index("if let entries, sourceOwner.accountId == accountId")
+        register = helper.index("registerFooterCorpus(entries: entries, owner: sourceOwner)")
+        self.assertLess(helper.index("return disk.entries"), read)
+        self.assertLess(read, guard)
+        self.assertLess(guard, register)
+        self.assertLess(register, helper.index("return entries"))
         self.assertNotIn("dayEntriesCache", helper)
         self.assertIn("let usableDisk = dayPanelMutationVersion == renderedVersion ? freshDisk : nil", DAY)
 
@@ -73,7 +83,34 @@ class DayPanelContracts(unittest.TestCase):
         self.assertEqual(DAY.count("if hasAlreadyPainted(local, accountId: uid) { return }"), 2)
         self.assertIn("paintedLocalDay && !hasAlreadyPainted(localDay, accountId: localAccountId)", DAY)
 
-    def test_derivation_merges_once_with_raw_write(self):
+    def test_pull_local_first_page_only_updates_projection(self):
+        pull = ENTRY.split("func beginCustomPullRefresh()", 1)[1].split("func endCustomPullRefresh()", 1)[0]
+        self.assertLess(pull.index("reloadTimeline(keepSelectedDay: true)"),
+                        pull.index("BearyEntrySync.shared.syncNow()"))
+        terminal = FETCH.split("private func loadTimelineLocalFirstPage(", 1)[1].split(
+            "private func loadTimelineLocalNextPage", 1)[0]
+        self.assertIn("deriveDayPanelFromFirstPageIfCovered(key: deferredKey, source: .localArchive)", terminal)
+        derive = DAY.split("func deriveDayPanelFromFirstPageIfCovered", 1)[1].split("func firstPageCoversDay", 1)[0]
+        self.assertIn("guard selectedDayKey == key", derive)
+        self.assertIn("fetchDayEntries(key: key, clear: false)", derive)
+        local, server = derive.split("case .server:", 1)
+        self.assertIn("case .localArchive:", local)
+        self.assertIn("cacheProjectedDay(key: key, entries: derived)", local)
+        self.assertIn("cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)", server)
+        project = DAY.split("func cacheProjectedDay(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("dayCacheVersions[key, default: 0] += 1", project)
+        self.assertIn("dayEntriesCache[key] = entries", project)
+        overlay = FETCH.split("func mergeLocalOnlyIntoTimeline(", 1)[1].split("// MARK:", 1)[0]
+        self.assertIn("self.mergingDiskLocalOnly(key: key, entries: self.dayEntries)", overlay)
+        self.assertIn("self.cacheProjectedDay(key: key, entries: self.dayEntries)", overlay)
+        for branch in (terminal, local, project, overlay):
+            for write in ("cacheDayEntries(", "runDiaryDiskWrite", "saveDay", "diaryWriteSequence", "BearySyncOutbox"):
+                self.assertNotIn(write, branch)
+
+    def test_server_derivation_merges_once_with_raw_write(self):
+        server = FETCH.split("private func fetchTimelineFirstPageFromServer(", 1)[1].split(
+            "private func loadTimelineLocalFirstPage(", 1)[0]
+        self.assertEqual(server.count("deriveDayPanelFromFirstPageIfCovered(key: deferredKey, source: .server)"), 2)
         derive = DAY.split("func deriveDayPanelFromFirstPageIfCovered",1)[1].split("func firstPageCoversDay",1)[0]
         self.assertIn("mergingDiskLocalOnly(key: key, entries: derivedFromTimeline)", derive)
         self.assertIn("cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)", derive)

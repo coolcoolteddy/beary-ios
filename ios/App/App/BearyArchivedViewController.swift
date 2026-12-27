@@ -7,7 +7,7 @@ import UIKit
 // 同款列宽（宽 ≥821 取 600 居中、其余全宽减 32）。不另造一套视觉。
 // 数据走本地：BearyEntrySyncStore.loadAllEntries（全量同步已把 archived 字段
 // 整行 upsert 下来，iPhone 归档后 iPad 同步后这里同样列出）；不发网络请求，
-// 离线也能看。移出暗格走 POST /unarchive，乐观从列表移除、失败插回＋toast。
+// 离线也能看。移出暗格经本地原行比对及回读，成功后移除。
 // 进页先过 Face ID 门（容器 presentArchived 里验，见 BearyChromePostRegistration）；
 // 行点按开详情（容器 presentDetail，走本地 Entry，离线可用）；切后台即关，
 // 回来须重新验证才进（详情页暗格篇同款重锁）。
@@ -28,6 +28,8 @@ final class BearyArchivedViewController: UIViewController {
 
     // MARK: - 状态
 
+    var vaultScope: BearyDiaryVaultGate.Grant?
+    private var page: BearyDiaryLock.MutationPage?
     private var archivedEntries: [Entry] = []
     private var batchSelect: BearyBatchSelectController?
     private var archivedLoading = false
@@ -36,6 +38,7 @@ final class BearyArchivedViewController: UIViewController {
     private var unarchiveBusyIds: Set<String> = []
     private var unarchiveButtons: [(button: UIButton, entry: Entry)] = []
     private var rowViewsByIdentifier: [String: UIView] = [:]
+    private var renderedPublication: Int?
     private var rowSignatures: [String: String] = [:]
     /// 行摘要内联 GIF 覆盖层（卡片同款）：按行视图登记，行移除时一并清理。
     private var rowGIFOverlays: [ObjectIdentifier: BearyInlineGIFOverlay] = [:]
@@ -73,7 +76,22 @@ final class BearyArchivedViewController: UIViewController {
         closeTapped()
     }
 
+    private func retireLoad() {
+        page?.invalidate()
+        page = nil
+        unarchiveBusyIds.removeAll()
+        archivedLoading = false
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        renderedPublication = nil
+        retireLoad()
+    }
+
     deinit {
+        page?.invalidate()
+        vaultScope?.invalidate()
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
     }
 
@@ -224,6 +242,8 @@ final class BearyArchivedViewController: UIViewController {
     // MARK: - 交互
 
     @objc private func closeTapped() {
+        vaultScope?.invalidate()
+        retireLoad()
         if let handler = onClose {
             handler()
         } else {
@@ -236,15 +256,16 @@ final class BearyArchivedViewController: UIViewController {
     /// 读本地全量归档（同步读盘，放后台队列；会话过期未登录时即空列表，
     /// 从未登录过的游客读本地 −1 桶，审计 B4，与收藏/草稿同口径）。
     private func loadArchived() {
-        guard !archivedLoading else { return }
-        let accountId = SessionManager.shared.currentUser?.id
-            ?? (SessionManager.shared.hasPriorSession ? nil : SessionManager.localAccountId)
-        guard let accountId = accountId else {
+        guard !archivedLoading, unarchiveBusyIds.isEmpty else { return }
+        retireLoad()
+        guard let source = vaultScope?.openPage() else {
             archivedEntries = []
-            archivedLoadFailed = false
+            archivedLoadFailed = true
             renderList()
             return
         }
+        page = source
+        let accountId = source.owner.accountId
         archivedLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let loaded = BearyEntrySyncStore.loadAllEntries(accountId: accountId)
@@ -254,10 +275,11 @@ final class BearyArchivedViewController: UIViewController {
                 && BearyEntrySyncStore.hasUnreadableLocalArchive(accountId: accountId, includeMissingMarker: true)
             let archived = (loaded ?? []).filter { $0.isArchived }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self = self, self.page === source else { return }
+                let valid = source.snapshotCurrent
                 self.archivedLoading = false
-                self.archivedEntries = archived
-                self.archivedLoadFailed = loadFailed
+                self.archivedEntries = valid ? archived : []
+                self.archivedLoadFailed = !valid || loadFailed
                 self.renderList()
             }
         }
@@ -269,7 +291,10 @@ final class BearyArchivedViewController: UIViewController {
         let oldRows = rowViewsByIdentifier
         let oldOverlays = rowGIFOverlays
         let oldButtons = unarchiveButtons
-        let previousSignatures = rowSignatures
+        // Never transfer an old button or VoiceOver action to a new
+        // publication, even when the row summary still looks identical.
+        let previousSignatures = renderedPublication == page?.publication ? rowSignatures : [:]
+        renderedPublication = page?.publication
         var newSignatures: [String: String] = [:]
         for entry in archivedEntries {
             if let entryId = entry.id { newSignatures[entryId] = rowSignature(entry) }
@@ -506,41 +531,23 @@ final class BearyArchivedViewController: UIViewController {
     @objc private func unarchiveTapped(_ sender: UIButton) {
         guard let entry = unarchiveButtons.first(where: { $0.button === sender })?.entry,
               let entryId = entry.id, !entryId.isEmpty else { return }
-        guard !unarchiveBusyIds.contains(entryId) else { return }
+        guard !archivedLoading, unarchiveBusyIds.isEmpty, batchSelect?.isActive != true,
+              let source = page, renderedPublication == source.publication else { return }
         unarchiveBusyIds.insert(entryId)
-        // 乐观：先从列表摘行；失败插回原位＋toast（时间线归档同款口径）。
-        guard let removedIndex = archivedEntries.firstIndex(where: { $0.id == entryId }) else {
-            unarchiveBusyIds.remove(entryId)
-            return
-        }
-        var removed = archivedEntries.remove(at: removedIndex)
-        removeRow(entryId: entryId)
-        // 本地先行（批2 D）：移出暗格统一落本地桶（本页数据源即
-        // 本地桶），不调服务器；落盘成功才算移出并 kick 同步路，
-        // 落盘失败才插回原位 + toast，不谎报。
-        removed.archived = 0
-        removed.archivedAt = nil
-        removed.updatedAt = max(Date.nowMs, (removed.updatedAt ?? 0) + 1)
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
-        let entryToSave = removed
-        BearyEntrySync.shared.runDiaryDiskWrite(accountId: accountId) { [weak self] in
-            let ok = BearyEntrySyncStore.upsertEntry(accountId: accountId, entry: entryToSave)
-            DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                strongSelf.unarchiveBusyIds.remove(entryId)
-                if ok {
-                    BearyEntrySync.shared.kickForCurrentUser(force: true)
-                    // 隐私 a/b：移出暗格即重排通知＋重算小组件（此前两处
-                    // 都没刷，移出篇要等回前台才进那年今日／小组件口径）。
-                    BearyLocalNotifications.shared.refreshAll(force: true)
-                    BearyWidgetSnapshotWriter.refresh()
-                    strongSelf.onUnarchived?(removed)
-                } else {
-                    strongSelf.archivedEntries.insert(removed, at: min(removedIndex, strongSelf.archivedEntries.count))
-                    strongSelf.renderList()
-                    strongSelf.showToast(message: NSLocalizedString("diary.unarchive.failed", comment: ""))
-                }
+        source.unarchive(entry) { [weak self] saved in
+            guard let self = self, self.page === source else { return }
+            self.unarchiveBusyIds.remove(entryId)
+            if let saved = saved {
+                self.archivedEntries.removeAll { $0.id == entryId }
+                self.removeRow(entryId: entryId)
+                BearyEntrySync.shared.kickForCurrentUser(force: true)
+                BearyLocalNotifications.shared.refreshAll(force: true)
+                BearyWidgetSnapshotWriter.refresh()
+                self.onUnarchived?(saved)
+            } else {
+                self.showToast(message: NSLocalizedString("diary.unarchive.failed", comment: ""))
             }
+            if self.page === source { self.loadArchived() }
         }
     }
 

@@ -16,6 +16,7 @@ extension BearyDiaryCardCell {
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取槽位在 window 下的矩形与焦点视图；
     /// 槽位隐藏（未用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
     func imageSlotOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        guard !isLockFoamActive else { return nil }
         // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
         if !inlineGridView.isHidden {
             return inlineGridView.origin(at: index)
@@ -118,6 +119,7 @@ extension BearyDiaryCardCell {
     /// 实况：调用方传本条 entry.liveVideos；无实况的图映射里无项，覆盖层
     /// 即清掉（旧静态图、纯静态新图一律走这里，不动原静态加载）。
     func renderImages(keys: [String], dims: [String: [Int]]?, liveVideos: [String: String]? = nil) {
+        guard !isLockFoamActive else { return }
         // 本地化批4支17：本人篇登记媒体进账号持久库（暗格篇反向逐出）。
         if let entry = currentEntry {
             BearyOwnMediaStore.register(entry: entry, accountId: BearyImageLoader.shared.currentAccountId)
@@ -133,13 +135,11 @@ extension BearyDiaryCardCell {
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
         // 左右横滑切图、下方小圆点指示当前页；单图不受影响，仍走图片条。
-        let locked = currentEntry.map { BearyDiaryLock.isLockedUnrevealed(entry: $0) } ?? false
-        if locked { inlineGridView.configure(imageKeys: []) }
-        let useGrid = !locked && BearyImageLayout.current == .grid && keys.count > 1
-        let useCarousel = !locked && BearyImageLayout.current == .carousel && keys.count > 1
+        let useGrid = BearyImageLayout.current == .grid && keys.count > 1
+        let useCarousel = BearyImageLayout.current == .carousel && keys.count > 1
         // 单图跟版式（与时间线／详情同口径）：九宫格／轮播档单图完整显示
         // （fit＋暖底＋统一高、列宽），不出圆点、不分页；横列单图仍图片条。
-        let fitSingle = !locked && keys.count == 1 && BearyImageLayout.current != .row
+        let fitSingle = keys.count == 1 && BearyImageLayout.current != .row
         inlineGridView.isHidden = !useGrid
         if useGrid {
             imagesScrollView.isHidden = true
@@ -207,16 +207,6 @@ extension BearyDiaryCardCell {
             // blurUp 随之关掉（判定见 shouldUseThumbnailOnly）。
             // 默认示例日记：bundle: 图直接读本地，不走服务端 URL、不挂重试钮。
             // 锁态槽位留空撑高，仅由遮罩绘制脱敏预览。
-            if locked {
-                slot.bearySetImage(url: nil)
-                slot.image = nil
-                imageSlotRetryButtons[imageIndex].isHidden = true
-                imageSlotRetryButtons[imageIndex].retryURL = nil
-                imageSlotWidthConstraints[imageIndex].constant = slotWidth
-                slot.isHidden = false
-                setLiveOverlay(index: imageIndex, staticKey: nil, liveKey: nil)
-                continue
-            }
             if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                 slot.bearySetImage(url: nil)
                 slot.image = localImage
@@ -271,14 +261,14 @@ extension BearyDiaryCardCell {
     /// 视频日记区：与时间线／详情共用 bearyRenderVideo 同一口径。
     func renderVideo(entry: Entry) {
         bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
-            BearyAPI.shared.fetchEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentEntry?.id == entryId,
-                          case .success(let fetched) = result else { return }
-                    self.currentEntry = fetched
-                    self.renderVideo(entry: fetched)
-                    self.videoPlayerView.playNow()
-                }
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            let binding = self.lockBlurView.bindingGeneration
+            BearyDiaryLock.refreshVideoURLs(for: entry) { [weak self] refreshed in
+                guard let self, self.window != nil, self.lockBlurView.bindingGeneration == binding,
+                      self.currentEntry?.id == entryId, self.currentEntry?.videoKey == refreshed.videoKey,
+                      self.currentEntry?.faceLockedAt == refreshed.faceLockedAt, !self.isLockFoamActive else { return }
+                self.renderVideo(entry: refreshed)
+                self.videoPlayerView.playNow()
             }
         }
     }

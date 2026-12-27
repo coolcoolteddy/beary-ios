@@ -21,6 +21,15 @@ struct BearyDiaryTemplate: Codable, Equatable {
 }
 
 enum BearyDiaryTemplateStore {
+    // Serialize template-local read/modify/write transactions against sync.
+    // This lock does not claim authority over external whole-app clear/backup writers.
+    private static let stateLock = NSRecursiveLock()
+    static func withSyncStateTransaction<T>(_ action: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return action()
+    }
+
 
     /// 删除墓碑（同步传播用）：id + 删除时刻（秒）。
     struct Tombstone: Codable, Equatable {
@@ -59,6 +68,8 @@ enum BearyDiaryTemplateStore {
     /// 不整表覆盖坏文件；写成功后存一份 last-good 供自愈。
     @discardableResult
     static func saveState(accountId: Int, state: State) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         // D23：高版本文件只读不写（先于损坏守卫判，免得把高版本当损坏隔离）。
         guard let url = fileURL(accountId: accountId),
               BearyStoreSchema.mayWrite(to: url),
@@ -82,6 +93,8 @@ enum BearyDiaryTemplateStore {
     /// 存为模板：名字与正文都按 trim 后算，任一为空即拒绝（不落空模板）。
     @discardableResult
     static func saveTemplate(accountId: Int, name: String, body: String) -> BearyDiaryTemplate? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         let trimmedName = name.trimmed
         let trimmedBody = body.trimmed
         guard !trimmedName.isEmpty, !trimmedBody.isEmpty else { return nil }
@@ -95,6 +108,8 @@ enum BearyDiaryTemplateStore {
 
     @discardableResult
     static func renameTemplate(accountId: Int, templateId: String, name: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         let trimmed = name.trimmed
         guard !trimmed.isEmpty else { return false }
         guard var state = loadStateStrict(accountId: accountId) else { return false }
@@ -108,6 +123,8 @@ enum BearyDiaryTemplateStore {
     /// 删除（同 id 旧墓碑刷新时刻，不重复记）。
     @discardableResult
     static func deleteTemplate(accountId: Int, templateId: String) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard var state = loadStateStrict(accountId: accountId) else { return false }
         guard state.templates.contains(where: { $0.id == templateId }) else { return false }
         state.templates.removeAll(where: { $0.id == templateId })
@@ -133,11 +150,15 @@ enum BearyDiaryTemplateStore {
     /// 状态），无 last-good 可恢复回 nil——调用方据此中止
     /// 本次写入/并入，不把坏文件当空覆盖（与日记本同口径）。
     static func completeExportState(accountId: Int) -> State? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard let url = fileURL(accountId: accountId) else { return nil }
         return BearyAuxStoreGuard.completeExportFile(State.self, at: url, empty: State())
     }
 
     static func loadStateStrict(accountId: Int) -> State? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         guard let url = fileURL(accountId: accountId) else { return nil }
         guard FileManager.default.fileExists(atPath: url.path) else { return State() }
         if let data = try? Data(contentsOf: url),
@@ -164,6 +185,8 @@ enum BearyDiaryTemplateStore {
     /// 单桶迁移：存量账号模板并入单桶，源不删（留存由迁移引擎管）。
     @discardableResult
     static func mergeLegacyTemplates(from sourceAccountId: Int) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         if sourceAccountId == -1 { return true }
         guard let sourceURL = legacyFileURL(accountId: sourceAccountId) else { return false }
         guard FileManager.default.fileExists(atPath: sourceURL.path) else { return true }
@@ -213,6 +236,8 @@ enum BearyDiaryTemplateStore {
 
     @discardableResult
     static func mergeGuestTemplates(into accountId: Int, guestAccountId: Int = -1) -> Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
         if accountId == guestAccountId { return true }
         guard accountId != guestAccountId,
               let guest = loadStateStrict(accountId: guestAccountId),

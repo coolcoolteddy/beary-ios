@@ -1,9 +1,11 @@
 import UIKit
+import AVKit
 import CoreLocation
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
 import CoreText
+import CryptoKit
 
 // ===== beary 原生编辑器（第二阶段 + 主线闭环第一块 + 网页对齐批）=====
 // 只负责写日记：正文 + 心情 + 天气 + @ + 引用 + 图片（上限 9 张）。
@@ -68,6 +70,33 @@ import CoreText
 /// 基线锚定（顶 = 片段顶 + ascender × (倍数 − 1)，与 #853 公式同值）后空行/
 /// 组词/落字同一顶；墨水探针整段删除，占位顶与光标顶同值，空态两者对齐。
 final class BearyBodyTextView: UITextView {
+    lazy var fusion = BearyBodyFusion(view: self)
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { fusion.cancel() }
+    }
+
+    override func deleteBackward() {
+        if undoManager?.isUndoing != true, undoManager?.isRedoing != true,
+           selectedRange.length == 0, let group = fusion.deletion(at: selectedRange.location) {
+            selectedRange = group
+        }
+        super.deleteBackward()
+    }
+
+    override func copy(_ sender: Any?) {
+        if !fusion.copySelection() { super.copy(sender) }
+    }
+
+    override func cut(_ sender: Any?) {
+        guard isEditable, markedTextRange == nil, fusion.copySelection() else {
+            super.cut(sender)
+            return
+        }
+        deleteBackward()
+    }
+
     /// 正文编辑器恒定的行高倍数，由 Composer 在 buildTextArea 里与 typingAttributes
     /// 用同一个 bodyParagraph 一并设定；本类只用于正文编辑器，倍数恒定。
     var fixedLineHeightMultiple: CGFloat?
@@ -90,6 +119,7 @@ final class BearyBodyTextView: UITextView {
     /// App 内复制的表情附件（带 flat-RTF，纯文本里含 U+FFFC 附件占位）
     /// 与图文混贴一律放行，插入后仍走扫描处理。
     override func paste(_ sender: Any?) {
+        if fusion.pasteSelection() { return }
         if Self.pasteboardHasOnlyUnmarkedImage(UIPasteboard.general) {
             onPasteImageRejected?()
             return
@@ -262,37 +292,6 @@ final class BearyBodyTextView: UITextView {
 
 }
 
-/// U3：编辑器工具栏五钮专用热区钮（模板／图片／语音／引用／文件）。
-/// 根因：五钮视觉帧 24pt，父类 BearyHit44Button 对称各扩 10pt 至 44pt；
-/// 工具行间距 16 时中心距 24+16=40 < 44，相邻热区重叠 4pt，窄屏间距压到 8 时
-/// 中心距 32、重叠 12pt，交界处点按落到后加的右钮。
-/// 修法：横向扩量改由工具行间距实时给定（maxSideExpansion = 间距 / 2），
-/// 相邻热区宽 = 24 + 间距 = 中心距，恰好相接、不互叠；纵向仍扩满 44
-/// （工具行高 ≥44，纵向无相邻钮可叠）。视觉帧、图标、顺序、目标动作一律不动；
-/// 仅五个工具钮用本类，顶栏／重试等其余 Hit44 钮不受影响。
-/// 按压反馈仍走原 bearyAddPressFeedback（只走 transform／opacity），
-/// 本类不新增交互面，不涉及 tap 高亮与焦点描边。
-/// D6：向外（朝屏幕边缘）的扩量钳制在工具行边界内，不超出屏幕边缘；
-/// 向内（朝工具行中心）的扩量不变；cap（间距/2）不动。首钮左侧、末钮右侧
-/// 贴行边时该侧扩量收为行边到钮边的距离（首钮为 0），其余钮不受影响。
-final class BearyComposerToolButton: BearyHit44Button {
-    /// 横向单侧最大扩量，由 setToolbarToolRowSpacing 随工具行间距同步；
-    /// 默认 8 = 默认间距 16 的一半。
-    var maxSideExpansion: CGFloat = 8
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let dx: CGFloat = bounds.width < BearyHit44.minSize ? min((BearyHit44.minSize - bounds.width) / 2, maxSideExpansion) : 0
-        let dy: CGFloat = bounds.height < BearyHit44.minSize ? (BearyHit44.minSize - bounds.height) / 2 : 0
-        if dx == 0 && dy == 0 { return super.point(inside: point, with: event) }
-        var leftDx = dx
-        var rightDx = dx
-        if let row = superview {
-            leftDx = min(dx, max(0, frame.minX - row.bounds.minX))
-            rightDx = min(dx, max(0, row.bounds.maxX - frame.maxX))
-        }
-        return bounds.inset(by: UIEdgeInsets(top: -dy, left: -leftDx, bottom: -dy, right: -rightDx)).contains(point)
-    }
-}
-
 final class BearyComposerViewController: UIViewController, UITextViewDelegate, PHPickerViewControllerDelegate, UIGestureRecognizerDelegate, UIDocumentPickerDelegate, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
 
     /// 硬件键盘：⌘↩ 保存（保存钮禁用时不触发，与点按同门）、
@@ -432,6 +431,64 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     /// 非 nil 即编辑模式：回填正文/心情/天气/图片/@；引用可改可删。
     var editingEntry: Entry?
+    /// Captured when the editor is constructed, never renewed by a late save.
+    let editDocumentClearTicket = BearyLocalClearDurableState.captureLocalMutation()
+    var editDocumentRetiredByClear = false
+    var editDocumentCloseRequested = false
+
+    var editDocumentClearIsCurrent: Bool {
+        BearyLocalClearDurableState.acceptsLocalMutation(editDocumentClearTicket)
+    }
+
+    /// Only actual local clear retires an edit. Ordinary resync/auth changes
+    /// retain the existing account-freeze path. No discard cleanup on retirement.
+    @objc func retireClearedEditDocument() {
+        guard !editDocumentClearIsCurrent else { return }
+        if !editDocumentRetiredByClear {
+            editDocumentRetiredByClear = true
+            editSaveGeneration += 1
+            editVoiceMarkerReceipt = nil
+            editAttachmentRemovalReceipt = nil
+            publishGeneration &+= 1
+            draftDocumentIdentity.replace()
+            videoPickGeneration &+= 1
+            voiceSuccessToken &+= 1
+            transcriptRowView.clear()
+            cameraPreviewScope = nil
+            cameraPickerIdentity = nil
+            // The recorder observes the shared clear-start event itself. Do
+            // not call cancel() here, which is a user-requested file deletion.
+            for item in imageItems { cancelUpload(for: item) }
+            if let videoItem { cancelVideoUpload(for: videoItem) }
+            invalidateVideoPreview()
+            draftTimer?.invalidate()
+            draftTimer = nil
+            draftFirstDirtyAt = nil
+            pendingUndoTimer?.invalidate()
+            pendingUndoTimer = nil
+            pendingRemovedImage = nil
+            pendingRemovedVoice = nil
+            pendingRemovedAttachment = nil
+            retireCheckpointPrompt()
+            metadataRetired = true
+            invalidateMetadataRequests()
+            isClosing = true
+            isPublishing = false
+            realtimeSession?.stop()
+            realtimeSession = nil
+        }
+        // Dismissal itself does not submit or delete any user files.
+        if viewIfLoaded?.window != nil, !editDocumentCloseRequested, !isBeingDismissed {
+            editDocumentCloseRequested = true
+            if let presentedViewController {
+                presentedViewController.dismiss(animated: false) { [weak self] in
+                    self?.dismiss(animated: false)
+                }
+            } else {
+                dismiss(animated: false)
+            }
+        }
+    }
     /// 编辑基线：打开编辑器时条目的 updated_at（毫秒）；本地
     /// 保存成功后以新值刷新（媒体迁移片4 起保存不走服务端，
     /// 不再作冲突比对，仅留作同会话再保存的基线记录）。
@@ -439,6 +496,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑保存代次（媒体迁移片4）：每次保存 +1，异步组装／
     /// 上传／落盘回调只认本代次，超时看门狗与重入不串单。
     var editSaveGeneration = 0
+    // The first marker identity survives a partial save; a retry must not
+    // adopt an unrelated replacement marker under the original clear ticket.
+    var editVoiceMarkerReceipt: BearyEditorVoiceMarkerReceipt?
+    var editAttachmentRemovalReceipt: (entryId: String, original: [BearyDiaryAttachment],
+                                       current: [BearyDiaryAttachment], removed: [BearyDiaryAttachment])?
+    let editAttachmentEffects = BearyDiaryAttachmentStore.EditAttachmentEffects()
     /// 用户亲手清掉编辑引用（媒体迁移片4）：本地篇保存时
     /// lockedQuote 为空分不清「引用体没补拉」与「用户清了」，
     /// 靠本旗标区分，后者不复活原 quoteId。
@@ -448,6 +511,13 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var realtimeSession: BearyRealtimeEditorSession?
     var realtimeBanner: UILabel?
     var applyingRemoteText = false
+    /// 程序化整篇改文的延后队列（Writing Tools 会话中／组词中不整篇
+    /// 替换，见 BearyComposerText.flushDeferredProgrammaticBodyEdits）：
+    /// 远端正文只留最新一份，删标签累积，字号／行高刷新记待办。
+    var pendingRemoteBodyText: String?
+    var pendingRemovedHashTags: [String] = []
+    var bodyFontRefreshPending = false
+    var bodyLineHeightRefreshPending = false
     /// 快照恢复进编辑器：详情快照预览点「恢复到编辑器」时由容器置入；
     /// setupEditContent 首次回填后以快照文字（标题＋正文）覆盖回填，
     /// 原文仍以 editingEntry 为准——脏检查据此认作已改动，保存走正常 PUT
@@ -555,14 +625,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         didSet {
             editorEditVersion += 1
             guard selectedWeather != oldValue else { return }
-            stopWeatherIntro()
-            weatherIntroPending = selectedWeather != nil
+            // 初次显示前可以等布局，离开后迟到的回填只更新元数据。
+            weatherIntro.request(selectedWeather, offscreen: composerDidAppear && !weatherIntroVisible)
             playWeatherIntroIfReady()
         }
     }
-    private var weatherIntroPending = false
+    private let weatherIntro = BearyComposerWeatherIntro()
     private var weatherIntroVisible = false
-    private var weatherIntro: CALayer?
+    private var weatherIntroObservers: [NSObjectProtocol] = []
     /// 天气气温（摄氏度整数）：自动填后才有值；无天气类型时为空。
     var selectedTemperature: Int? {
         didSet { editorEditVersion += 1 }
@@ -570,6 +640,27 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 当地天气取数代次：选新地点/切草稿/重置空白时旧回包过期作废，不覆盖
     /// 新一次的结果；再选地点会重新取数（代次再 +1）。
     var weatherFetchGeneration = 0
+    var locationFetchGeneration = 0
+    var metadataPickerGeneration = 0
+    var metadataFreshDocumentOwner: BearyBookmarkProjection.Owner?
+    var metadataRetired = false
+    var weatherUserDecided = false
+    var locationUserDecided = false
+    struct MetadataScope: Equatable {
+        let document: Int
+        let owner: BearyBookmarkProjection.Owner
+        let diaryDay: String
+        let today: String
+        let timeZone: String
+    }
+    var weatherRetryScope: MetadataScope?
+    struct WeatherCoordinates: Equatable {
+        let latitude: Double
+        let longitude: Double
+    }
+    /// In-memory provenance of an automatic weather sample. Legacy draft
+    /// metadata keeps its recorded auto/manual flag, not an invented source.
+    var automaticWeatherCoordinates: WeatherCoordinates?
     /// 选地点天气取数进行中：自动填天气不抢代次（见 autoFillWeatherIfNeeded）。
     var pickedLocationWeatherFetchInFlight = false
     /// 新篇自动填位置进行中：天气自动填回落让路，等位置落定后再取天气。
@@ -689,7 +780,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         defer { uploadStateLock.unlock() }
         item.uploadTask = nil
     }
-    var draftClientReq: String?
+    var draftClientReq: String? {
+        didSet { if oldValue != draftClientReq { invalidateHandoffDonation(clearProof: true) } }
+    }
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识，
     /// 草稿创建时取一次、之后全程复用（与 clientReq/draftId 同款“创建时生成”口径）；
     /// 从箱内/恢复打开时取草稿存下的值，无记录的旧草稿为 nil、发布时取设备时区回落。
@@ -709,7 +802,26 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
     /// 当前正在写的草稿篇 id（v3 多槽键）：恢复/从箱打开时取该篇 draftId，
     /// 首次保存时生成；发布成功与丢弃只删这一篇，不碰其他篇。
-    var currentDraftId: String?
+    var currentDraftId: String? {
+        didSet {
+            if oldValue != currentDraftId { invalidateHandoffDonation(clearProof: true) }
+        }
+    }
+    var initialHandoffDraft: (draft: BearyDraft, target: BearyHandoffDraftTarget, version: UInt64)?
+    private(set) var initialHandoffRejected = false
+    private var handoffPresentationProof: (target: BearyHandoffDraftTarget, version: UInt64)?
+    private struct HandoffProof {
+        let target: BearyHandoffDraftTarget
+        let document: Int
+        let version: UInt64
+        let clientReq: String
+        let updatedAt: TimeInterval
+        let fingerprint: Data
+    }
+    private var confirmedHandoffProof: HandoffProof?
+    private var handoffProofGeneration = 0
+    private var handoffVisible = false
+    private var handoffOrigin: BearyHandoffDraftTarget?
     /// 审计 P1-9：箱内删“正在写”草稿时被清掉的 draftId（onDeleteCurrentDraft 处记下），
     /// 供箱内撤销恢复时比对——只绑回正是这一篇的恢复，防串篇；新篇接管/重开/发布重置时清掉。
     var clearedCurrentDraftId: String?
@@ -759,13 +871,27 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 快速连点只接一次关闭流程；在途关闭再次点按直接忽略（返回 false，
     /// 边缘手势把视图滑回原位）。成功关闭时随编辑器一起消失，不复位；
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
-    var isClosing = false
-    var isPublishing = false
+    var isClosing = false {
+        didSet {
+            if isClosing && !oldValue { retireMetadataForBusyEditor() }
+            if isClosing && !oldValue { retireCheckpointPrompt() }
+            if isClosing { invalidateHandoffDonation(clearProof: false) }
+        }
+    }
+    var isPublishing = false {
+        didSet {
+            if isPublishing && !oldValue { retireMetadataForBusyEditor() }
+            if isPublishing && !oldValue { retireCheckpointPrompt() }
+            if isPublishing { invalidateHandoffDonation(clearProof: false) }
+        }
+    }
     /// P1-4：本篇已发布成功标记——成功回包后待执行的自动保存计时器
     /// 若触发，saveDraftNow 不得把内存里已发布的内容当新草稿落盘。
     /// 只在切篇/重置为空白时清掉（新篇重新计）；用户输入不经过它清，
     /// 发布成功后编辑器即退场，残留输入本就不应再落盘。
-    var publishedCurrentDraft = false
+    var publishedCurrentDraft = false {
+        didSet { if publishedCurrentDraft { invalidateHandoffDonation(clearProof: true) } }
+    }
     /// R14 P1-6：退出保存进行态（关闭／保留并新建两路共用）。写盘期间编辑器
     /// 未冻结时用户继续输入会使首拍快照过期（#1002 只修了关闭路径的版本
     /// 复核，未修冻结）；置位期间 refreshPublishingInputFreeze 把正文／标题
@@ -774,13 +900,28 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 结束（成功／失败任一终态）即恢复。只由退出保存路径置位，日常防抖
     /// 保存不动它；setDraftExitSaving(false) 只走终态分支，不走 #1002 式
     /// 版本复核的重存中途（重存期间冻结保持，见 saveDraftVersionedForExit）。
-    var isDraftExitSaving = false
+    var isDraftExitSaving = false {
+        didSet {
+            if isDraftExitSaving && !oldValue { retireMetadataForBusyEditor() }
+            if isDraftExitSaving && !oldValue { retireCheckpointPrompt() }
+            if isDraftExitSaving { invalidateHandoffDonation(clearProof: false) }
+        }
+    }
     /// 审计四轮增量 09：编辑检查点恢复提示状态（每编辑器实例只弹一次）。
     /// pending 由回填末尾的检查点查到后挂起，viewDidAppear 后才弹
     /// （存量引用提示同款 composerDidAppear 守卫）；弹层挡住时 1 秒
     /// 重试、最多 3 次，仍被挡时留盘、下次进编辑器再问。
     var editCheckpointPromptShown = false
-    var pendingEditCheckpoint: BearyDraftStore.BearyEditCheckpoint?
+    struct EditCheckpointPresentationScope {
+        let editorVersion: Int
+        let authEpoch: Int
+        let documentGeneration: Int
+        let presentationGeneration: Int
+        let metadataScope: MetadataScope
+    }
+    var checkpointPresentationGeneration = 0
+    var pendingEditCheckpoint: (snapshot: BearyDraftStore.EditCheckpointReadSnapshot,
+                                scope: EditCheckpointPresentationScope)?
     var editCheckpointPromptRetries = 0
     /// 一并公开引用发布流程代次（quote-freeze）：每次点发布（新建态）即 +1，
     /// 交接给发布中心的回调只认创建时的代次；过期回调直接
@@ -805,7 +946,11 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 入口挪到卡片 ••• 隐私流程，移入暗格时选同步范围）。本状态只承接
     /// 存量：编辑已是只留本机的篇、恢复旧草稿（BearyDraft.deviceOnly）
     /// 时仍为 true，照片/视频/原图不预上传服务端，发布只存本地。
-    var composerDeviceOnly: Bool = false
+    var composerDeviceOnly: Bool = false {
+        didSet {
+            if composerDeviceOnly && !oldValue { invalidateHandoffDonation(clearProof: true) }
+        }
+    }
     /// 游客本地篇编辑（authorId == -1 且未登录）：保存只落本地 -1 桶，
     /// 与只留本机同走本地路，但不置 deviceOnly 标记——游客篇将来登录
     /// 合并时不应被当成只留在这台手机。
@@ -874,6 +1019,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 账号变化通知处理（.bearyUserDidChange）：编辑态失配冻结、切回解冻。
     /// 同时重绑已有图片的 AX 动作，首次身份确认或同号重登也不沿用旧动作。
     @objc func handleEditOriginAccountChanged() {
+        invalidateMetadataRequests()
+        if isViewLoaded, metaFlowView.superview != nil { refreshMetaRow() }
+        invalidateHandoffDonation(clearProof: true)
+        _ = validateInitialHandoffPresentation()
         if isEditMode { refreshEditOriginFreeze() }
         refreshAttachmentAccessibilityLabels()
     }
@@ -958,6 +1107,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         let identity = BearyGuestPublishPolicy.snapshotIdentity(
             isLoggedIn: SessionManager.shared.isLoggedIn,
             currentAccountId: currentAccountIdForPublish())
+        let transcript: BearyTranscriptRecord?
+        if voiceItem != nil {
+            guard let confirmed = transcriptRowView.snapshotForCommit(stopOperation: true) else {
+                showToast(message: NSLocalizedString("transcript.failed_toast", comment: ""))
+                return nil
+            }
+            transcript = confirmed
+        } else { transcript = nil }
         var snapshot = PublishSnapshot(
             content: trimmed,
             weather: selectedWeather,
@@ -993,9 +1150,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             attachments: attachmentItems,
             voice: voiceItem.map {
                 BearyDraftVoiceItem(voiceId: $0.voiceId, duration: $0.duration,
-                                    fileExtension: $0.fileExtension)
+                                    fileExtension: $0.fileExtension,
+                                    transcriptText: transcript?.transcriptText,
+                                    transcriptState: transcript?.state.rawValue,
+                                    transcriptInserted: transcript?.inserted ?? false,
+                                    transcriptSourceHash: transcript?.sourceHash)
             },
             bookId: selectedBookId,
+            songClearTicket: editDocumentClearTicket,
             deviceOnly: composerDeviceOnly,
             localBucket: identity.localBucket,
             videoDuration: duration,
@@ -1052,6 +1214,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 迁移片2）；编辑态仍走编辑器即时上传（令牌代次门控，见
     /// startVideoUpload），上传中/失败拦截保存（见 didTapPublish）。
     var videoItem: ComposerVideoItem?
+    var videoPreviewGeneration = 0
+    var videoPreviewPending = false
+    var videoPreviewUsesSavedMedia = false
+    var videoPreviewPlayer: AVPlayerViewController? // local-first: allow local preview controller reference only
+    var videoPreviewStatusObservation: NSKeyValueObservation?
+    var videoPreviewOriginSession = 0
+    var videoPreviewOriginAuthEpoch = 0
+    var videoPreviewOriginClearEpoch = 0
     /// 选视频代次：后台落盘回来时凭代次认领，期间重选/移除/退出
     /// 的旧任务结果丢弃并删已落盘文件，不把旧视频复活。
     var videoPickGeneration = 0
@@ -1066,6 +1236,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 文件只在 PUT 成功后删，见 commitVoiceEdit——语音只存本地、无服务端备份，
     /// 未保存的移除不删文件）。
     var editVoiceRemoved = false
+    var editVoiceRefillUnknown = false
     /// 语音行容器（contentStack 内、视频行之后）：无录音／不在录音时隐藏、不占位。
     let voiceRowView = UIStackView()
     /// 转录入口行（录音条下固定一行，编辑器与详情同款；无录音时隐藏）。
@@ -1193,14 +1364,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 覆盖成为实际光标来源；附件、typingAttributes、输入法行为与原默认
     /// 栈一致，buildTextArea 里 textContainer 的 padding/inset 设定不动。
     var indentationEdits = BearyIndentationEdits()
-    let textView: BearyBodyTextView = {
-        let textStorage = NSTextStorage()
-        let layoutManager = NSLayoutManager()
-        textStorage.addLayoutManager(layoutManager)
-        let textContainer = NSTextContainer(size: .zero)
-        layoutManager.addTextContainer(textContainer)
-        return BearyBodyTextView(frame: .zero, textContainer: textContainer)
-    }()
+    let textView: BearyBodyTextView = BearyFusionLayout.makeView { BearyBodyTextView(frame: .zero, textContainer: $0) }
     /// 正文区高度约束（2026-11-01 撑满口径：区高 = 滚动区可用高 − 其他区高，
     /// 下限 140；内容短时撑满、内容长时内层滚动，旧 sheet 封顶已废）。
     var textViewHeightConstraint: NSLayoutConstraint?
@@ -1266,10 +1430,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var toolbarBottomToKeyboardConstraint: NSLayoutConstraint?
     var toolbarBottomToSafeAreaConstraint: NSLayoutConstraint?
     var toolbarReanchoredForDismiss = false
-    /// 补缺 P2-20（天气条独立锚点）：天气条底贴工具栏顶（2026-10-31 随限时行删除，天气档约束一并清掉）。
-    /// 92 包整页列宽：窄屏贴边、宽 ≥821 时三件居中（顶栏/滚动区 600、工具栏 568，
-    /// 与全站 600 内容列同口径、工具栏列内边距 16）。只换外层水平约束，
-    /// 不碰内容栈/心情/天气/引用/草稿/键盘逻辑；状态变化时才切换，避免每轮布局重算。
+    /// 工具栏与正文共用安全宽度，常规内容保留两侧内边距。
     var topBarLeadingConstraint: NSLayoutConstraint?
     var topBarTrailingConstraint: NSLayoutConstraint?
     var toolbarLeadingConstraint: NSLayoutConstraint?
@@ -1287,38 +1448,32 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var publishWidthConstraint: NSLayoutConstraint?
     var draftPillWidthConstraint: NSLayoutConstraint?
     let toolbarSeparator = BearyDividerView.make()
-    /// 窄屏 5 项之 3：草稿状态独立行（工具栏上方、工具行之上），任务2 改为
-    /// 补位行：文案常驻工具行右端固定位（见 applyDraftStatusToolbarFit），
-    /// 本行只在文案放不下（窄屏）时补全文案、level 0 时另带重试钮；
-    /// level 2 已保存一般走工具行右端原口径，只留对勾在最小间距下
-    /// 仍装不下时才改走本行（完整文案、不带重试钮）。
+    let toolbarTools = UIStackView()
+    var lastToolLayoutWidth: CGFloat?
     let draftStatusBanner = UIStackView()
-    let draftStatusBannerLabel = UILabel()
     let draftStatusRetryButton = BearyHit44Button(type: .system)
-    var toolbarToolRow: UIStackView?
     var toolbarToolRowTopToSeparatorConstraint: NSLayoutConstraint?
     var toolbarToolRowTopToBannerConstraint: NSLayoutConstraint?
-    /// 窄屏 5 项之 3：独立行隐藏时的 0 高约束。隐藏态只靠 isHidden 不够——
-    /// 行高仍由子项固有高撑着、会把工具行顶下去；隐藏时钉 0、显示时停用。
-    var draftStatusBannerHeightConstraint: NSLayoutConstraint?
-    let imageToolButton = BearyComposerToolButton(type: .system)
+    let imageToolButton = UIButton(type: .system)
     /// 相机钮：图片钮右边独立钮（2026-12-19 Li 选 A 案，工具栏太空）；
     /// 只拍照调系统相机，拍完进本篇图片条（见 didTapCamera）；无相机
     /// 设备运行时隐藏（见 buildToolbarRow）。
-    let cameraToolButton = BearyComposerToolButton(type: .system)
+    let cameraToolButton = UIButton(type: .system)
     /// 拍照前记下的光标与键盘态：取消/拍完回编辑器恢复，不丢落点。
+    var cameraPreviewScope: BearyPickerPreviewScope?
+    var cameraPickerIdentity: ObjectIdentifier?
     var cameraSavedSelectedRange: NSRange?
     var cameraSavedWasFirstResponder = false
     /// 模板钮：工具栏首位（先选模板再写，见 buildToolbarRow）；点按弹模板
     /// 选择底 sheet（BearyTemplatePicker），预置 5 套＋自定义。
-    let templateToolButton = BearyComposerToolButton(type: .system)
-    /// 语音日记钮：工具栏左组第 2 位（图片右边，见 buildToolbarRow）；
+    let templateToolButton = UIButton(type: .system)
+    /// 语音日记钮（图片右边，见 buildToolbarRow）；
     /// icon_mic 在官方手绘包内已有；不走 Plus 门（1.0 人人能用）。
-    let voiceToolButton = BearyComposerToolButton(type: .system)
-    /// 文件附件钮：工具栏左组第 3 位（语音右边，见 buildToolbarRow）；
+    let voiceToolButton = UIButton(type: .system)
+    /// 文件附件钮（引用右边，见 buildToolbarRow）；
     /// 点开系统文件选择器（见 didTapAddFile），收文档（PDF/Word/表格等）
     /// ＋音频＋视频，图片走照片入口、音频走语音路、视频走视频路。
-    let fileToolButton = BearyComposerToolButton(type: .system)
+    let fileToolButton = UIButton(type: .system)
     /// 文件附件列（内存态；草稿期随 BearyDraft.attachments 落盘，发布后随
     /// 日记 sidecar meta.json 走；编辑态原列见 originalAttachments）。
     var attachmentItems: [BearyDiaryAttachment] = []
@@ -1328,13 +1483,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 编辑态附件是否已回填（setupEditContent 可能二次调用，回填只跑一次，
     /// 否则删掉的附件会被 meta.json 重新加回来）。
     var editAttachmentsBackfilled = false
-    let quoteToolButton = BearyComposerToolButton(type: .system)
-    /// 这一天的歌钮：工具栏末位，icon_music 手绘候选 2 号进库。
-    let songToolButton = BearyComposerToolButton(type: .system)
+    let quoteToolButton = UIButton(type: .system)
+    /// 这一天的歌钮：紧邻 @，icon_music 手绘候选 2 号进库。
+    let songToolButton = UIButton(type: .system)
     /// @ 人钮：工具栏末位，icon_at，点按插入 @ 弹人物浮条。
-    let mentionToolButton = BearyComposerToolButton(type: .system)
+    let mentionToolButton = UIButton(type: .system)
     var selectedSong: BearySong?
-    let songMetaButton = BearyHit44Button(type: .system)
+    // Edit-only baseline: unavailable does not mean empty.
+    var originalEditSong: BearySongReceipt?
+    var editSongIntent: BearyEditSongIntent?
+    let songMetaButton = BearyComposerSongSelectionControl(frame: .zero)
+    let metaSectionStack = UIStackView()
     /// 草稿钮：裸图标（2026-12-14 Li 定去玻璃圆底：玻璃只留返回圆与
     /// 保存胶囊，草稿/日记本是次级切换，44 热区保留、图标 24 不变）。
     let draftPillButton = BearyHit44Button(type: .custom)
@@ -1409,6 +1568,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let mentionStackView = UIStackView()
     var mentionQueryRange: NSRange?
     var mentionNames: [String] = []
+    var mentionEdit: BearyPeopleStore.Edit?
     // C11：删图撤销条（浮在工具栏上方，2026-11-27 改）：文案 + 撤销钮，10 秒到期自动消失并提交删除。
     let imageUndoBar = UIView()
     /// 记账横幅（2026-12-17）：记账区间收支实时汇总，点按写入文末。
@@ -1432,19 +1592,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var draftSyncBaseUpdatedAt: TimeInterval?
     let imageUndoLabel = UILabel()
     let imageUndoButton = BearyHit44Button(type: .system)
-    // 状态行：草稿状态
-    let statusRow = UIStackView()
-    /// 窄屏 5 项之 4：状态行内的弹性 spacer（无内容、无高度，只占剩余宽）——
-    /// refreshStatusRowVisibility 判“有无实际内容”时须排除它，否则 spacer 永真、
-    /// 空行永远判为有内容。buildStatusRow 里用本项，不再另建局部 spacer。
-    let statusRowSpacer = UIView()
-    /// 窄屏 5 项之 4：状态行最低高约束（≥18）。无内容隐藏整行时须停用它，
-    /// 否则隐藏的 arranged 子项仍被自身 ≥18 约束撑住、塌不掉。
-    var statusRowMinHeightConstraint: NSLayoutConstraint?
     /// 第二轮增量审计第 6 项：图片条固定高约束（96）。无图隐藏整条时须停用它，
     /// 否则隐藏的 arranged 子项仍被自身 96 必需高撑住、与 stack 的隐藏折叠冲突。
     var imageStripHeightConstraint: NSLayoutConstraint?
-    let draftStatusGroup = UIStackView()
     let draftStatusIcon = UIImageView()
     let draftStatusLabel = UILabel()
     // 引用（lite 卡）+ 内嵌展开面板
@@ -1526,7 +1676,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         buildAccountingBar()
         buildSmartCalcBar()
         buildToolbarRow()
-        buildStatusRow()
         buildQuoteSection()
         buildQuotePanel()
         // 底部元信息行（定位＋天气）见 buildMetaRow，须在 buildQuotePanel 之后建；
@@ -1534,12 +1683,34 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // （定位行下方），顺序即栈顺序（2026-11-27 Li 定：与发布后卡片顺序一致）。
         buildMetaRow()
         buildSelectedChipsRow()
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow Invalidate local chips only.
+                     BearyLocalClearDurableState.didBeginNotification, UIApplication.didEnterBackgroundNotification,
+                     .bearyPeoplePrivacySourcesDidChange, .bearyLocalEntriesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(hideMentionBar), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshMentionProof), name: .bearyPeopleExposureDidChange, object: nil)
         // 第三轮审计第 5 项：打开编辑器即绑定原账号（先于 setupEditContent /
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
         composerOriginAccountId = currentAccountIdForPublish()
+        handoffOrigin = BearyHandoffDraftTarget.current(draftId: "")
+        videoPreviewOriginSession = SessionManager.shared.currentSessionGeneration
+        videoPreviewOriginAuthEpoch = SessionManager.shared.currentAuthEpoch
+        videoPreviewOriginClearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
         if isEditMode {
             setupEditContent()
+        } else if let handed = initialHandoffDraft {
+            initialHandoffDraft = nil
+            if editDocumentClearIsCurrent, handed.target.isCurrent, handed.draft.draftId == handed.target.draftId,
+               handed.version == BearyDraftStore.currentCommittedVersion(),
+               !handed.draft.deviceOnly, handed.draft.committedReceipt == nil, !handed.draft.sourcePublished,
+               !BearyPublishCenter.shared.isPublishing(draftId: handed.draft.draftId) {
+                // Apply before presentation, never run automatic latest-draft restore.
+                handoffPresentationProof = (handed.target, handed.version)
+                loadDraftFromBox(handed.draft)
+            } else {
+                initialHandoffRejected = true
+            }
         } else {
             restoreDraft()
         }
@@ -1558,19 +1729,42 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 审计四轮 07：失活/入后台时冲刷未落盘的草稿——防抖只有 400ms 窗口，
         // 进程若在窗口内被终止，最后输入会丢。deinit 已统一 removeObserver。
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.willResignActiveNotification, object: nil)
-        for name in [UIApplication.willResignActiveNotification, UIAccessibility.reduceMotionStatusDidChangeNotification,
-                     Notification.Name.NSProcessInfoPowerStateDidChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(stopWeatherIntro), name: name, object: nil)
+        let weatherStops = [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                            UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                            UIAccessibility.reduceMotionStatusDidChangeNotification] + BearyPowerState.changeNotificationNames
+        weatherIntroObservers = weatherStops.map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.stopWeatherIntro() }
+            }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireClearedEditDocument), name: BearyLocalClearDurableState.didBeginNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(retireClearedEditDocument), name: .bearyLocalDataDidClear, object: nil)
+        for name in [.bearyUserDidChange, .bearyLocalDataDidClear, BearyAPI.authEpochDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateVideoPreview), name: name, object: nil)
+        }
+        for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification,
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(invalidateSavedVideoPreview), name: name, object: nil)
+        }
+        for name in [.bearyLocalDataDidClear, BearyLocalClearDurableState.didBeginNotification, BearyAPI.authEpochDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(handleHandoffClear), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(handleHandoffCommittedWrite),
+            name: BearyDraftStore.committedWriteNotification, object: nil)
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-exit")
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        if let previousTraitCollection,
+           previousTraitCollection.userInterfaceStyle != traitCollection.userInterfaceStyle ||
+           previousTraitCollection.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory {
+            stopWeatherIntro()
+        }
         // 深浅切换时 CGColor 只在赋值时解析一次，必须重赋：
         // 天气 chip 描边、草稿 pill 描边
         // 全走已有刷新函数重算。
@@ -1629,16 +1823,15 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        if let weatherIntro, weatherIntro.frame != weatherIntroFrame {
-            weatherIntro.frame = weatherIntroFrame
-            weatherIntro.mask?.frame = weatherIntro.bounds
+        if let scene = weatherIntro.scene,
+           scene.frame != weatherIntroFrame || !weatherPaperIsEmpty || textView.window == nil {
+            stopWeatherIntro()
         }
-        if weatherIntroPending { playWeatherIntroIfReady() }
+        if weatherIntro.pending != nil { playWeatherIntroIfReady() }
         // 草稿 pill 宽度兜底（2026-10-29，同上）：每次布局后按当前标题重算一次宽度
         // 约束常量，约束若在某次布局中被打破也能在下次布局恢复；同值重设不触发重排。
         refreshDraftPillWidth()
-        // 109：工具栏宽变化（旋转/分屏/居中列切换）时重算草稿状态适配，320 宽下只留对勾、宽回升恢复文案。
-        applyDraftStatusToolbarFit()
+        updateToolbarRows(width: toolbarContainer.bounds.width)
         let w = view.bounds.width
         // 审计 7-9：视口高也进重算门——键盘升降只动工具栏锚点（keyboardLayoutGuide），
         // view 帧不动、滚动区帧变，旧宽门会把纯高变跳过，正文高滞留旧视口值。
@@ -1671,6 +1864,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        guard validateInitialHandoffPresentation() else { return }
+        metadataRetired = false
         // B 修法配套：退场换锚后若页面又出现（仅非交互式退场取消的理论路径），
         // 把底锚换回键盘顶，编辑态布局不受影响；正常首次出现时旗标为 false，无动作。
         if toolbarReanchoredForDismiss {
@@ -1678,10 +1873,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             toolbarBottomToSafeAreaConstraint?.constant = 0
             toolbarBottomToKeyboardConstraint?.isActive = true
             toolbarBottomToSafeAreaConstraint?.isActive = false
-        }
-        // 编辑模式回到页面时重调刷新状态行，从选图/弹窗回来后状态行显隐不错位。
-        if isEditMode {
-            refreshStatusRowVisibility()
         }
         // GIF 覆盖层：页面回来时恢复播（viewWillDisappear 暂停过才有效）。
         bodyGIFOverlay.setVisible(true)
@@ -1692,12 +1883,24 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        textView.fusion.cancel()
+        handoffVisible = false
+        invalidateHandoffDonation(clearProof: false)
         weatherIntroVisible = false
         stopWeatherIntro()
         cancelImageReorderPreview()
+        if videoPreviewPlayer == nil || videoPreviewOwnerIsClosing() {
+            invalidateVideoPreview()
+        }
+        if isBeingDismissed || isMovingFromParent || parent?.isBeingDismissed == true
+            || navigationController?.isBeingDismissed == true {
+            retireCheckpointPrompt()
+        }
         // B 修法：只在真正被 dismiss 时换锚（isBeingDismissed 判定）；
         // 被选图/草稿箱等 modal 盖住时 isBeingDismissed 为 false，不换、不动编辑态布局。
         if isBeingDismissed {
+            metadataRetired = true
+            invalidateMetadataRequests()
             realtimeSession?.stop()
             realtimeSession = nil
             reanchorToolbarForDismiss()
@@ -1709,6 +1912,19 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         // draftTimer 是 0.4s 一次性防抖，到点自释，不在这里失效（否则会丢
         // 一笔待保存的草稿）；deinit 仍保留作兜底。
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // A fullscreen player itself hides the composer. When its actual
+        // presentation or owner disappears, revoke saved playback instead of
+        // letting the retained AVPlayer outlive the editing context.
+        if videoPreviewUsesSavedMedia {
+            if videoPreviewOwnerIsClosing() || videoPreviewPlayer?.presentingViewController == nil
+                || videoPreviewPlayer?.isBeingDismissed == true {
+                invalidateSavedVideoPreview()
+            }
+        }
     }
 
     /// 关闭退场冻结（动效叠加修复 2026-12-21，推荐口径）：退场开始
@@ -1739,22 +1955,18 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // 上锁/暗格不参与，连发现流量都没有。
         if let entry = editingEntry, !entry.isContentVisible { return }
         guard let diaryKey = editingEntry?.id ?? currentDraftId, !diaryKey.isEmpty else { return }
-        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: textView.text ?? "")
+        // 种子走记号口径：textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
+        // 记号在此丢失后远端回填再也补不回来（committedContent 还原记号）。
+        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: committedContent())
         realtimeSession = session
         session.onStateChange = { [weak self] state in
             self?.updateRealtimeBanner(state)
         }
         session.onRemoteText = { [weak self] text in
-            guard let self, self.textView.markedTextRange == nil else { return }
-            let cursor = self.textView.selectedRange
-            self.applyingRemoteText = true
-            self.textView.text = text
-            self.refreshFullBodyIndentation()
-            let location = min(cursor.location, (text as NSString).length)
-            self.textView.selectedRange = NSRange(location: location, length: 0)
-            self.applyingRemoteText = false
-            self.editorEditVersion += 1
-            self.scheduleDraftSave()
+            // 回填走记号口径（applyRemoteBodyText 内 setBodyAttributedText
+            // 把 [mood:]/[gif:] 转回附件）；组词／Writing Tools 会话中
+            // 延后到会话结束再合并应用，不整篇替换打断会话。
+            self?.applyRemoteBodyText(text)
         }
         session.onRemoteCursor = { [weak self] _ in
             // 对方光标锚点已定位，v1 只收状态不画光标旗。
@@ -1804,21 +2016,195 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         banner.isHidden = false
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        composerDidAppear = true
-        weatherIntroVisible = true
-        playWeatherIntroIfReady()
-        // Handoff 捐赠：正在写时让另一台设备接力进编辑器；活动只带
-        // 草稿 id、不带正文，草稿本身经 iCloud／局域网同步到达。
-        let activity = NSUserActivity(activityType: "com.teddyhn.beary.write")
-        activity.title = "Beary"
-        if let currentDraftId {
-            activity.userInfo = ["draftId": currentDraftId]
+    @objc private func handleHandoffClear() {
+        invalidateHandoffDonation(clearProof: true)
+        _ = validateInitialHandoffPresentation()
+    }
+
+    @discardableResult
+    private func validateInitialHandoffPresentation() -> Bool {
+        if let proof = handoffPresentationProof,
+           !proof.target.isCurrent || proof.version != BearyDraftStore.currentCommittedVersion()
+               || !editDocumentClearIsCurrent {
+            initialHandoffRejected = true
         }
+        if initialHandoffRejected {
+            draftTimer?.invalidate()
+            draftTimer = nil
+            if isViewLoaded { view.isHidden = true }
+            invalidateHandoffDonation(clearProof: true)
+            return false
+        }
+        return true
+    }
+
+    func invalidateHandoffDonation(clearProof: Bool) {
+        userActivity?.invalidate()
+        userActivity = nil
+        if clearProof {
+            confirmedHandoffProof = nil
+            handoffProofGeneration &+= 1
+        }
+    }
+
+    /// Embedded iPad editors may be hidden without appearance callbacks.
+    /// Revocation is explicit; restoring reuses only the current proof, with
+    /// no new disk lookup merely because the existing pane became visible.
+    func setHandoffPaneParked(_ parked: Bool) {
+        handoffVisible = !parked
+        if parked {
+            invalidateHandoffDonation(clearProof: false)
+        } else {
+            refreshHandoffDonation()
+        }
+    }
+
+    private var isHandoffActuallyVisible: Bool {
+        guard handoffVisible, isViewLoaded, let window = view.window,
+              (window.windowScene?.delegate as? SceneDelegate)?.ownsHandoffRoute == true else { return false }
+        var ancestor: UIView? = view
+        while let node = ancestor {
+            if node.isHidden || node.alpha <= 0 { return false }
+            ancestor = node.superview
+        }
+        return true
+    }
+
+    /// A matching string ID alone proves nothing about the live editor's
+    /// owner, local clear lifetime, document or actual persisted row.
+    func satisfiesHandoffTarget(_ target: BearyHandoffDraftTarget) -> Bool {
+        guard isHandoffActuallyVisible, editDocumentClearIsCurrent,
+              handoffOrigin?.isCurrent == true, target.isCurrent,
+              !isEditMode, !composerDeviceOnly, !isClosing, !isPublishing,
+              !isDraftExitSaving, !publishedCurrentDraft,
+              let proof = confirmedHandoffProof, proof.target == target,
+              draftDocumentIdentity.matches(proof.document),
+              proof.version == BearyDraftStore.currentCommittedVersion(),
+              currentDraftId == target.draftId, draftClientReq == proof.clientReq else { return false }
+        return true
+    }
+
+    private func refreshHandoffDonation() {
+        guard isHandoffActuallyVisible, editDocumentClearIsCurrent, handoffOrigin?.isCurrent == true,
+              !isEditMode, !composerDeviceOnly, !isPublishing, !isClosing, !isDraftExitSaving,
+              !publishedCurrentDraft, let proof = confirmedHandoffProof, proof.target.isCurrent,
+              draftDocumentIdentity.matches(proof.document),
+              proof.version == BearyDraftStore.currentCommittedVersion(),
+              currentDraftId == proof.target.draftId, draftClientReq == proof.clientReq else {
+            invalidateHandoffDonation(clearProof: false)
+            return
+        }
+        if let activity = userActivity, activity.userInfo?["draftId"] as? String == proof.target.draftId {
+            // Repeated split layout passes must not re-donate this same activity.
+            return
+        }
+        invalidateHandoffDonation(clearProof: false)
+        let activity = NSUserActivity(activityType: BearyHandoffDraftTarget.activityType)
+        activity.title = "Beary"
+        activity.userInfo = ["draftId": proof.target.draftId]
         activity.isEligibleForHandoff = true
         userActivity = activity
         activity.becomeCurrent()
+    }
+
+    @objc private func handleHandoffCommittedWrite() {
+        guard validateInitialHandoffPresentation() else { return }
+        guard let previous = confirmedHandoffProof,
+              previous.version != BearyDraftStore.currentCommittedVersion() else { return }
+        invalidateHandoffDonation(clearProof: true)
+        // External store changes revoke the old certificate. Re-issue only
+        // if the exact previously proven record remains unchanged.
+        requestHandoffProof(target: previous.target, document: previous.document,
+            clientReq: previous.clientReq, updatedAt: previous.updatedAt,
+            requiredFingerprint: previous.fingerprint, expectedDraft: nil)
+    }
+
+    /// Prove the actual committed row in the current document generation.
+    /// No disk read per keystroke: only successful saves, document restore
+    /// or a committed store revision invalidating the previous certificate.
+    func proveHandoffDraft(_ draft: BearyDraft, accountId: Int?) {
+        guard editDocumentClearIsCurrent, let origin = handoffOrigin, origin.isCurrent,
+              !isEditMode, !draft.deviceOnly, draft.hasContent, !draft.sourcePublished,
+              draft.committedReceipt == nil, currentDraftId == draft.draftId,
+              let target = BearyHandoffDraftTarget.current(draftId: draft.draftId),
+              target.accountId == origin.accountId,
+              target.accountId == (accountId ?? SessionManager.localAccountId) else { return }
+        let document = draftDocumentIdentity.generation
+        if let proof = confirmedHandoffProof, proof.target == target,
+           proof.document == document, proof.clientReq == draft.clientReq,
+           proof.updatedAt == draft.updatedAt,
+           proof.version == BearyDraftStore.currentCommittedVersion() { return }
+        invalidateHandoffDonation(clearProof: true)
+        requestHandoffProof(target: target, document: document, clientReq: draft.clientReq,
+                            updatedAt: draft.updatedAt, requiredFingerprint: nil, expectedDraft: draft)
+    }
+
+    private func requestHandoffProof(target: BearyHandoffDraftTarget, document: Int,
+                                     clientReq: String, updatedAt: TimeInterval,
+                                     requiredFingerprint: Data?, expectedDraft: BearyDraft?) {
+        guard editDocumentClearIsCurrent, handoffOrigin?.isCurrent == true,
+              target.isCurrent, draftDocumentIdentity.matches(document),
+              currentDraftId == target.draftId, draftClientReq == clientReq,
+              !composerDeviceOnly, !publishedCurrentDraft else { return }
+        handoffProofGeneration &+= 1
+        let generation = handoffProofGeneration
+        BearyDraftStore.ioQueue.async { [weak self] in
+            guard target.isRevisionCurrent else { return }
+            let before = BearyDraftStore.currentCommittedVersion()
+            let rows = BearyDraftStore.completeExportDrafts(forAccount: target.accountId, requireOwnedFile: true)
+            let matches = rows?.filter { $0.draftId == target.draftId }
+            let version = BearyDraftStore.currentCommittedVersion()
+            guard before == version, matches?.count == 1, let exact = matches?.first,
+                  exact.clientReq == clientReq, exact.updatedAt == updatedAt,
+                  exact.hasContent, !exact.deviceOnly, exact.committedReceipt == nil,
+                  !exact.sourcePublished else { return }
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys]
+            guard let bytes = try? encoder.encode(exact) else { return }
+            let fingerprint = Data(SHA256.hash(data: bytes))
+            if let expectedDraft {
+                // saveAll canonicalizes quote references. Compare the exact
+                // expected durable record, not just an ID/timestamp pair.
+                guard let expected = try? encoder.encode(expectedDraft.quoteReferenceOnly),
+                      Data(SHA256.hash(data: expected)) == fingerprint else { return }
+            }
+            guard requiredFingerprint == nil || requiredFingerprint == fingerprint else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, generation == self.handoffProofGeneration, target.isCurrent,
+                      self.editDocumentClearIsCurrent, self.handoffOrigin?.isCurrent == true,
+                      version == BearyDraftStore.currentCommittedVersion(),
+                      self.draftDocumentIdentity.matches(document), self.currentDraftId == target.draftId,
+                      self.draftClientReq == clientReq, !self.composerDeviceOnly,
+                      !self.publishedCurrentDraft else { return }
+                self.confirmedHandoffProof = HandoffProof(target: target, document: document,
+                    version: version, clientReq: clientReq, updatedAt: updatedAt, fingerprint: fingerprint)
+                self.refreshHandoffDonation()
+            }
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !editDocumentClearIsCurrent {
+            retireClearedEditDocument()
+            return
+        }
+        if videoPreviewPlayer?.presentingViewController == nil { invalidateVideoPreview() }
+        if !validateInitialHandoffPresentation() {
+            // A changed store between lookup and presentation cannot show
+            // a generic blank/latest draft. No content was loaded or saved.
+            let window = view.window
+            performDismiss(animated: false) {
+                if let window { BearyToast.show(in: window, message: NSLocalizedString("draftbox.load_failed_title", comment: "")) }
+            }
+            return
+        }
+        handoffPresentationProof = nil
+        composerDidAppear = true
+        weatherIntroVisible = true
+        playWeatherIntroIfReady()
+        handoffVisible = true
+        refreshHandoffDonation()
         maybePresentEditCheckpointPrompt()
         startRealtimeEditorIfEligible()
         BearyLog.debug(tag: "Diag", message: "composer-viewDidAppear")
@@ -1851,124 +2237,43 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         return frame
     }
 
-    @objc private func stopWeatherIntro() {
-        weatherIntro?.removeFromSuperlayer()
-        weatherIntro = nil
+    func stopWeatherIntro() {
+        weatherIntro.cancel()
+    }
+
+    private var weatherPaperIsEmpty: Bool {
+        textView.textStorage.length == 0 && headlineField.textStorage.length == 0 &&
+            textView.markedTextRange == nil && headlineField.markedTextRange == nil
     }
 
     private func playWeatherIntroIfReady() {
-        guard weatherIntroPending, weatherIntroVisible, textView.window != nil,
+        guard let key = weatherIntro.pending, weatherIntroVisible, textView.window != nil,
               weatherIntroFrame.width > 1, weatherIntroFrame.height > 1 else { return }
-        weatherIntroPending = false
-        guard let key = selectedWeather, BearyText.isValidWeatherKey(key),
-              currentDiaryDateKey() == diaryTodayKey(),
-              !UIAccessibility.isReduceMotionEnabled, !BearyPowerState.isConstrained,
-              UIApplication.shared.applicationState == .active else { return }
-
-        let scene = CALayer()
-        scene.frame = weatherIntroFrame
-        scene.masksToBounds = true
-        let mask = CAGradientLayer()
-        mask.frame = scene.bounds
-        mask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        mask.locations = [0, 0.45, 1]
-        scene.mask = mask
-        contentStack.layer.insertSublayer(scene, below: textView.layer)
-        weatherIntro = scene
-
-        let duration: CFTimeInterval = 1.9
-        let width = scene.bounds.width
-        let height = scene.bounds.height
-        let dark = traitCollection.userInterfaceStyle == .dark
-        let mist = dark ? UIColor.white : UIColor.systemGray
-        let sky = dark ? UIColor.systemTeal : UIColor.systemBlue
-        func drift(_ layer: CALayer, dx: CGFloat, dy: CGFloat) {
-            let move = CABasicAnimation(keyPath: "transform")
-            move.fromValue = NSValue(caTransform3D: CATransform3DIdentity)
-            move.toValue = NSValue(caTransform3D: CATransform3DMakeTranslation(dx, dy, 0))
-            move.duration = duration
-            layer.add(move, forKey: "drift")
+        guard key == selectedWeather, BearyText.isValidWeatherKey(key) else {
+            stopWeatherIntro()
+            return
         }
-
-        // 用两组路径模拟远近雨雪，不为每一滴创建视图或刷新定时器。
-        func particles(speed: CGFloat, length: CGFloat, count: Int, color: UIColor) {
-            for depth in [CGFloat(0.65), 1] {
-                let travel = speed * depth * CGFloat(duration)
-                let path = UIBezierPath()
-                for _ in 0..<count {
-                    let x = CGFloat.random(in: 0...(width + 50))
-                    let y = CGFloat.random(in: -travel...height)
-                    path.move(to: CGPoint(x: x, y: y))
-                    path.addLine(to: CGPoint(x: x - length * 0.17, y: y + length * depth))
-                }
-                let streaks = CAShapeLayer()
-                streaks.frame = scene.bounds
-                streaks.path = path.cgPath
-                streaks.fillColor = nil
-                streaks.lineCap = .round
-                streaks.lineWidth = (length > 2 ? 1 : 2.8) * depth
-                streaks.strokeColor = color.withAlphaComponent(0.34 * depth).cgColor
-                scene.addSublayer(streaks)
-                drift(streaks, dx: -max(8, travel * 0.17), dy: travel)
-            }
-        }
-
-        func glow(_ rect: CGRect, color: UIColor, dx: CGFloat) {
-            let light = CAGradientLayer()
-            light.frame = rect
-            light.type = .radial
-            light.startPoint = CGPoint(x: 0.5, y: 0.5)
-            light.endPoint = CGPoint(x: 1, y: 1)
-            light.colors = [color.cgColor, color.withAlphaComponent(0).cgColor]
-            scene.addSublayer(light)
-            drift(light, dx: dx, dy: 0)
-        }
-
-        switch key {
-        case "rain", "drizzle", "thunder":
-            let light = key == "drizzle"
-            particles(speed: light ? 86 : 145, length: light ? 6 : 13,
-                      count: light ? 26 : 56, color: sky)
-            if key == "thunder" {
-                glow(CGRect(x: width * 0.4, y: -50, width: width * 0.7, height: 150),
-                     color: UIColor.systemIndigo.withAlphaComponent(0.22), dx: -28)
-            }
-        case "snow", "hail", "night":
-            let night = key == "night"
-            particles(speed: night ? 2 : (key == "hail" ? 96 : 26), length: 0.5,
-                      count: night ? 10 : 24, color: night ? .systemIndigo : (dark ? .white : .systemCyan))
-        case "sun":
-            glow(CGRect(x: width * 0.76 - 125, y: -90, width: 250, height: 210),
-                 color: UIColor.systemOrange.withAlphaComponent(0.24), dx: 32)
-        default:
-            let band: CGFloat = key == "wind" ? 10 : (key == "fog" ? 36 : 85)
-            let density: CGFloat = key == "cloud" ? 0.14 : 0.22
-            for i in 0..<4 {
-                glow(CGRect(x: width * (CGFloat(i) * 0.25 - 0.26), y: CGFloat(i) * 18 - 5,
-                            width: width * 0.68, height: band),
-                     color: mist.withAlphaComponent(density), dx: key == "wind" ? 125 : 25)
-            }
-        }
-
-        // 第 1.5 秒开始渐隐，结束时只移除本次动画，避免旧回调清掉新天气。
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0, 1, 1, 0]
-        fade.keyTimes = [0, 0.08, NSNumber(value: 1.5 / duration), 1]
-        fade.duration = duration
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        CATransaction.setCompletionBlock { [weak self, weak scene] in
-            guard let self, self.weatherIntro === scene else { return }
-            self.stopWeatherIntro()
-        }
-        scene.opacity = 0
-        scene.add(fade, forKey: "fade")
-        CATransaction.commit()
+        // 占位句可能换行。用未折行的实测宽度保守预留，避免在提示文字背后作画。
+        let hintWidth = placeholderLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude,
+                                                             height: CGFloat.greatestFiniteMagnitude)).width
+        weatherIntro.play(in: contentStack.layer, below: textView.layer, frame: weatherIntroFrame,
+                          hintWidth: max(hintWidth, placeholderLabel.frame.maxX),
+                          empty: weatherPaperIsEmpty, today: currentDiaryDateKey() == diaryTodayKey(),
+                          active: UIApplication.shared.applicationState == .active &&
+                              textView.window?.windowScene?.activationState == .foregroundActive,
+                          reduceMotion: UIAccessibility.isReduceMotionEnabled || UIAccessibility.isReduceTransparencyEnabled,
+                          constrained: BearyPowerState.isConstrained,
+                          rightToLeft: textView.effectiveUserInterfaceLayoutDirection == .rightToLeft,
+                          dark: traitCollection.userInterfaceStyle == .dark)
     }
 
     deinit {
+        videoPreviewStatusObservation?.invalidate()
+        videoPreviewPlayer?.player?.pause()
+        videoPreviewPlayer?.player = nil
         draftTimer?.invalidate()
         pendingUndoTimer?.invalidate()
+        for token in weatherIntroObservers { NotificationCenter.default.removeObserver(token) }
         NotificationCenter.default.removeObserver(self)
         BearyOneShotLocation.onReducedAccuracy = nil
     }

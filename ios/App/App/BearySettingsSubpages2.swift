@@ -93,8 +93,8 @@ private final class BearyStorageBarView: UIView {
 /// 设置页数据与同步组）。
 final class BearyStorageSettingsViewController: BearySettingsSubpageViewController {
     private var measurement: BearyStorageMeter.Measurement?
-    private var isClearing = false
-    private var isRepairing = false
+    private var measurementGeneration = 0
+    private var maintenanceObserver: NSObjectProtocol?
     private let repairButton = UIButton(type: .custom)
     private var repairEdgeDismiss: BearyEdgeDismissController?
 
@@ -105,11 +105,47 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
     override func viewDidLoad() {
         super.viewDidLoad()
         render()
+        maintenanceObserver = NotificationCenter.default.addObserver(
+            forName: BearyStorageMaintenance.changed, object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.render()
+                if !BearyStorageMaintenance.isBusy {
+                    self.refreshMeasurement()
+                    self.showMaintenanceFailureIfVisible()
+                }
+            }
+    }
+
+    deinit {
+        if let maintenanceObserver { NotificationCenter.default.removeObserver(maintenanceObserver) }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        render()
+        refreshMeasurement()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        showMaintenanceFailureIfVisible()
+    }
+
+    private func showMaintenanceFailureIfVisible() {
+        guard view.window != nil, presentedViewController == nil,
+              BearyStorageMaintenance.consumeCacheFailure() else { return }
+        BearyToast.show(in: view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+    }
+
+    private func refreshMeasurement() {
+        measurementGeneration += 1
+        let generation = measurementGeneration
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let measured = BearyStorageMeter.measure()
             DispatchQueue.main.async {
-                self?.measurement = measured
-                self?.render()
+                guard let self, self.measurementGeneration == generation else { return }
+                self.measurement = measured
+                self.render()
             }
         }
     }
@@ -199,7 +235,7 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         clearButton.layer.cornerRadius = BearyCorners.single
         clearButton.addTarget(self, action: #selector(clearButtonTapped), for: .touchUpInside)
         clearButton.bearyAddPressFeedback()
-        clearButton.isEnabled = !isClearing && (m?.clearable ?? 0) > 0
+        clearButton.isEnabled = !BearyStorageMaintenance.isBusy && (m?.clearable ?? 0) > 0
         clearButton.alpha = clearButton.isEnabled ? 1 : 0.5
         // UI 审查二轮 A4：固定 36 改最小 36＋竖向内边距，大字号随字长高；
         // 默认 intrinsic（13pt 行高约 16＋上下 xs）小于 36，视觉不变，热区仍由 Hit44 扩到 44。
@@ -224,30 +260,37 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
         repairButton.accessibilityLabel = NSLocalizedString("settings.repair.title", comment: "")
         repairButton.removeTarget(self, action: #selector(repairRowTapped), for: .touchUpInside)
         repairButton.addTarget(self, action: #selector(repairRowTapped), for: .touchUpInside)
-        repairButton.isEnabled = !isRepairing
-        repairButton.alpha = isRepairing ? 0.5 : 1
+        repairButton.isEnabled = !BearyStorageMaintenance.isBusy
+        repairButton.alpha = repairButton.isEnabled ? 1 : 0.5
         contentStack.addArrangedSubview(makeGroupCard(title: nil, rows: [clearButton, bearySettingsTappableRow(content: repairContent, button: repairButton)]))
     }
 
     @objc private func repairRowTapped() {
-        guard !isRepairing else { return }
+        guard !BearySettingsViewController.hasUnresolvedLocalClear else {
+            BearyToast.show(in: view, message: NSLocalizedString("settings.clear_local_data.failed", comment: ""))
+            return
+        }
+        guard !BearyStorageMaintenance.isBusy,
+              let scope = BearyStorageMaintenance.Scope.capture() else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.repair.title", comment: ""), message: NSLocalizedString("settings.repair.confirm_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("settings.repair.confirm_action", comment: ""), style: .default, handler: { [weak self] in
-                self?.startRepair()
+                self?.startRepair(scope: scope)
             }),
             BearyConfirmSheet.Action(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel),
         ])
     }
 
-    private func startRepair() {
-        guard !isRepairing else { return }
-        isRepairing = true
-        render()
-        let vc = BearyRepairDataViewController()
-        vc.onFinished = { [weak self] in
-            self?.isRepairing = false
-            self?.render()
+    private func startRepair(scope: BearyStorageMaintenance.Scope) {
+        guard view.window != nil, presentedViewController == nil else { return }
+        guard let ticket = BearyStorageMaintenance.begin(scope) else {
+            let message = BearySettingsViewController.hasUnresolvedLocalClear
+                ? NSLocalizedString("settings.clear_local_data.failed", comment: "")
+                : NSLocalizedString("common.operation_failed_retry", comment: "")
+            BearyToast.show(in: view, message: message)
+            return
         }
+        render()
+        let vc = BearyRepairDataViewController(ticket: ticket)
         repairEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: vc)
         present(vc, animated: BearyMotion.animated(true))
     }
@@ -275,21 +318,36 @@ final class BearyStorageSettingsViewController: BearySettingsSubpageViewControll
 
 
     @objc private func clearButtonTapped() {
-        guard !isClearing else { return }
+        guard !BearySettingsViewController.hasUnresolvedLocalClear else {
+            BearyToast.show(in: view, message: NSLocalizedString("settings.clear_local_data.failed", comment: ""))
+            return
+        }
+        guard !BearyStorageMaintenance.isBusy,
+              let scope = BearyStorageMaintenance.Scope.capture() else { return }
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.storage.clear_all_title", comment: ""), message: NSLocalizedString("settings.storage.clear_all_message", comment: ""), actions: [
             BearyConfirmSheet.Action(title: NSLocalizedString("common.clear", comment: ""), style: .destructive, handler: { [weak self] in
-                self?.confirmClear()
+                self?.confirmClear(scope: scope)
             }),
         ])
     }
 
-    private func confirmClear() {
-        isClearing = true
+    private func confirmClear(scope: BearyStorageMaintenance.Scope) {
+        guard view.window != nil, presentedViewController == nil else { return }
+        guard let ticket = BearyStorageMaintenance.begin(scope) else {
+            let message = BearySettingsViewController.hasUnresolvedLocalClear
+                ? NSLocalizedString("settings.clear_local_data.failed", comment: "")
+                : NSLocalizedString("common.operation_failed_retry", comment: "")
+            BearyToast.show(in: view, message: message)
+            return
+        }
+        measurementGeneration += 1
         render()
-        BearyStorageMeter.clearAllCaches { [weak self] measurement in
-            guard let self = self else { return }
-            self.isClearing = false
-            self.measurement = measurement
+        BearyStorageMeter.clearAllCaches(ticket: ticket) { [weak self] receipt in
+            let current = BearyStorageMaintenance.isCurrent(ticket)
+            BearyStorageMaintenance.finish(ticket, cacheFailed: current && !receipt.succeeded)
+            guard let self, current else { return }
+            self.measurementGeneration += 1
+            self.measurement = receipt.measurement
             self.render()
         }
     }

@@ -43,6 +43,28 @@ final class BearyBackupPackageTests: XCTestCase {
             files: files)
     }
 
+    func testBackupVoiceOwnerUsesSameDomainAndCurrentVersion() {
+        typealias Package = BearyBackupPackage
+        func decide(_ owners: Int = 1, _ live: Int = 0, _ trash: Int = 0,
+                    _ bucket: Package.VoiceOwnerBucket = .diary, _ incoming: Int? = 30,
+                    _ current: Int? = 20, _ allowed: Bool = true) -> Package.VoiceOwnerDecision {
+            Package.voiceOwnerDecision(packageOwnerCount: owners, liveCount: live, trashCount: trash,
+                incoming: bucket, incomingVersion: incoming, localVersion: current, tombstoneAllowsOwner: allowed)
+        }
+        XCTAssertEqual(decide(1, 1, 0, .trash, 10, 30), .unavailable) // old trash vs restored diary
+        XCTAssertEqual(decide(1, 0, 1, .diary, 30, 20), .unavailable) // no cross-domain timestamp inference
+        XCTAssertEqual(decide(2), .unavailable)
+        XCTAssertEqual(decide(1, 1, 1), .unavailable)
+        XCTAssertEqual(decide(1, 2, 0), .unavailable)
+        XCTAssertEqual(decide(1, 0, 0, .trash, 30, nil, false), .unavailable) // purge
+        XCTAssertEqual(decide(1, 1, 0, .diary, nil, 20), .unavailable)
+        XCTAssertEqual(decide(1, 1, 0, .diary, 10, 20), .keepCurrent)
+        XCTAssertEqual(decide(1, 0, 1, .trash, 10, 20), .keepCurrent)
+        XCTAssertEqual(decide(1, 1, 0, .diary, 30, 20), .candidate)
+        XCTAssertEqual(decide(1, 1, 0, .diary, 20, 20), .candidate) // may repair identical hash only
+        XCTAssertEqual(decide(1, 0, 0, .trash, 30, nil), .candidate)
+    }
+
     func testExportStagingCleanupNeverDeletesSamePrefixOriginals() throws {
         let originalVoice = writeFile("originals/backup-video-test.m4a", "original voice")
         let originalDraft = writeFile("drafts/backup-video-draft.m4a", "original draft")

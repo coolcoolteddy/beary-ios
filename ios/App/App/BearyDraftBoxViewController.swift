@@ -68,11 +68,57 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
     /// 审计 P1-8：撤销槽改多笔队列（LIFO）——连续删多篇时新删不再杀上一笔的撤销；
     /// 每笔自带 6 秒计时器，到期只清本笔；撤销恢复最近一笔，余笔仍在队列里。
     struct PendingUndo {
+        let id: UUID
         let draft: BearyDraft
         let index: Int
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        let sessionGeneration: Int
+        let authEpoch: Int
         var timer: Timer?
+
+        var isCurrent: Bool {
+            BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == authEpoch
+        }
     }
     var pendingUndos: [PendingUndo] = []
+    var restoringUndoIDs: [String: UUID] = [:]
+    // The actual displayed list must belong to the same clear generation
+    // before an old row can create a new delete/undo intent.
+    var draftsClearTicket: BearyLocalClearDurableState.LocalMutationTicket?
+    var draftsSessionGeneration: Int?
+    var draftsAuthEpoch: Int?
+    var displayedDraftScopeIsCurrent: Bool {
+        BearyLocalClearDurableState.acceptsLocalMutation(draftsClearTicket)
+            && draftsSessionGeneration == SessionManager.shared.currentSessionGeneration
+            && draftsAuthEpoch == SessionManager.shared.currentAuthEpoch
+    }
+    /// Immutable continuation authority for a row action, not a fresh
+    /// ticket acquired after a confirmation or async callback.
+    struct DisplayedDraftActionScope {
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        let sessionGeneration: Int
+        let authEpoch: Int
+        let card: UIButton
+        let draftId: String
+    }
+
+    func displayedDraftActionScope(card: UIButton, draftId: String) -> DisplayedDraftActionScope? {
+        guard displayedDraftScopeIsCurrent, let ticket = draftsClearTicket,
+              let session = draftsSessionGeneration, let auth = draftsAuthEpoch,
+              cardEntries.contains(where: { $0.button === card && $0.draftValue.draftId == draftId }) else { return nil }
+        return DisplayedDraftActionScope(ticket: ticket, sessionGeneration: session, authEpoch: auth,
+                                         card: card, draftId: draftId)
+    }
+
+    func isCurrentDisplayedDraftAction(_ scope: DisplayedDraftActionScope) -> Bool {
+        BearyLocalClearDurableState.acceptsLocalMutation(scope.ticket)
+            && SessionManager.shared.currentSessionGeneration == scope.sessionGeneration
+            && SessionManager.shared.currentAuthEpoch == scope.authEpoch
+            && cardEntries.contains(where: { $0.button === scope.card && $0.draftValue.draftId == scope.draftId })
+    }
+
     var didPlayEntrance = false
     // 88 包 M8：入场错峰交汇门控——首轮 loadDrafts 回调完成 + 已 Appear 才播，
     // 避免 viewDidAppear 对尚未渲染的空栈空跑、卡片随后硬切出现。
@@ -146,7 +192,16 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         // 缓存优先 18（Li 2026-11-29 定：有缓存先画缓存、后台再刷新，加载中
         // 不留白转圈）：先同步试读内存缓存，命中即直接画表、不立加载态，
         // 后台读盘只做对齐；无缓存时才进加载态、等读盘回包。
-        if let cached = BearyDraftStore.cachedDrafts(forAccount: BearyDraftStore.currentAccountId) {
+        let cachedSession = SessionManager.shared.currentSessionGeneration
+        let cachedAuth = SessionManager.shared.currentAuthEpoch
+        if let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+           let cached = BearyDraftStore.cachedDrafts(forAccount: BearyDraftStore.currentAccountId),
+           BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+           cachedSession == SessionManager.shared.currentSessionGeneration,
+           cachedAuth == SessionManager.shared.currentAuthEpoch {
+            draftsClearTicket = ticket
+            draftsSessionGeneration = cachedSession
+            draftsAuthEpoch = cachedAuth
             drafts = cached
             renderDrafts()
             draftsInitialLoaded = true
@@ -156,6 +211,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
         // 纯本地直接显示（Li 2026-12-16）：无缓存也不出加载圈，
         // 读盘回来直接画表。
         NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(handleDraftBoxUserChanged), name: .bearyLocalDataDidClear, object: nil)
         loadDrafts { [weak self] in
             self?.hideLoadingState()
             self?.renderDrafts()
@@ -236,6 +292,7 @@ final class BearyDraftBoxViewController: UIViewController, BearySystemSheetSizin
 
     deinit {
         NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyLocalDataDidClear, object: nil)
         for pending in pendingUndos { pending.timer?.invalidate() }
     }
 }

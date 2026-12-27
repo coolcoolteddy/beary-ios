@@ -291,18 +291,26 @@ final class BearyTimelineDayHeaderView: UIView {
         }
     }
 
+    // 吸顶滚动只保留上次测量。日期、可用宽度或实际字体改变时重新排版。
+    private var lastMeasurement: (title: String, width: CGFloat, font: UIFont, height: CGFloat)?
+
     /// 与约束同口径的组头高（吸顶顶替贴合点用，不等布局落定）：
     /// 上下边距 + 标题在可用宽（总宽 − 左右 16）内的折行高。
-    static func height(title: String, width: CGFloat, kind: Kind) -> CGFloat {
+    func height(title: String, width: CGFloat) -> CGFloat {
         let font = BearyDynamicType.daySectionHeaderFont()
         // 宽未落定（布局前）按单行估，不让零宽折行把高度算爆。
         guard width > 32 else { return kind.topInset + ceil(font.lineHeight) + kind.bottomInset }
+        if let cached = lastMeasurement, cached.title == title, cached.width == width, cached.font == font {
+            return cached.height
+        }
         let textWidth = width - 32
         let textHeight = (title as NSString).boundingRect(
             with: CGSize(width: textWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
             attributes: [.font: font], context: nil).height
-        return kind.topInset + ceil(textHeight) + kind.bottomInset
+        let height = kind.topInset + ceil(textHeight) + kind.bottomInset
+        lastMeasurement = (title, width, font, height)
+        return height
     }
 
     @objc private func retryTapped() { onRetry?() }
@@ -419,25 +427,13 @@ extension BearyTimelineViewController {
         }
     }
 
-    /// 日期吸顶跟随（2026-12-17 重做）：只由滚动偏移驱动顶替 transform
-    /// 1:1 跟手（减动效同样是跟随位移，无额外动画）；换日不播 label
-    /// 动画，日期随下一组头顶替推挤自然换。当前组只在可见行覆盖的
-    /// 分区范围内推导（组头实测 frame／可见行 frame 为准），不再逐帧
-    /// 全表扫描 rectForHeader。下一组头顶到吸顶位同帧接替：当前组切
-    /// 到下一组、吸顶条同位盖住真实组头（同组件同文案），无空档、
-    /// 无跳动、无迟滞。置顶区与当日面板本身不进吸顶（方案 B 定版），
-    /// 但其后第一组日期头一到吸顶位即同帧接管，不留空窗。
+    /// 普通日组不再有独立表头。等首篇日期和菜单滚出后才吸顶，
+    /// 下一组首篇按行顶推走旧日期，不盖住新菜单。置顶区和当日面板仍不吸顶。
     func updateStickyHeader() {
         guard tableView.window != nil else { hideStickyHeader(); return }
         let sections = currentSections()
         let count = min(tableView.numberOfSections, sections.count)
-        guard count > 0,
-              let visibleRows = tableView.indexPathsForVisibleRows,
-              let firstVisible = visibleRows.map(\.section).min(),
-              let lastVisible = visibleRows.map(\.section).max() else {
-            hideStickyHeader()
-            return
-        }
+        guard count > 0 else { hideStickyHeader(); return }
         // 吸顶线在内容坐标里的位置：容器顶边（视图坐标）换算到表内容。
         // 吸顶线按模型位＋进度位移算：滚动逐帧时即呈现位置；
         // 吸附动画时即终态位置，顶替位移同在动画块内写终值，
@@ -445,31 +441,16 @@ extension BearyTimelineViewController {
         let stickyTopInView = view.safeAreaInsets.top
             + stickyHeaderTopOffset() - 60 * stickyChromeProgress
         let top = tableView.contentOffset.y + (stickyTopInView - tableView.frame.minY)
-        // 可见行 frame 按分区归拢（只碰可见行，数量有界）。
-        var cellTopBySection: [Int: CGFloat] = [:]
-        var cellBottomBySection: [Int: CGFloat] = [:]
-        for cell in tableView.visibleCells {
-            guard let indexPath = tableView.indexPath(for: cell) else { continue }
-            cellTopBySection[indexPath.section] = min(cellTopBySection[indexPath.section] ?? .greatestFiniteMagnitude, cell.frame.minY)
-            cellBottomBySection[indexPath.section] = max(cellBottomBySection[indexPath.section] ?? -.greatestFiniteMagnitude, cell.frame.maxY)
-        }
         var current: Int?
-        for index in firstVisible...min(lastVisible, count - 1) {
-            let headerTop: CGFloat
-            if let headerView = tableView.headerView(forSection: index) {
-                headerTop = headerView.frame.minY
-            } else if let cellTop = cellTopBySection[index], cellTop <= top {
-                // 组头在首行之上、首行已越过吸顶线，组头必然已越过。
-                headerTop = top
-            } else {
-                headerTop = tableView.rectForHeader(inSection: index).minY
-            }
-            let sectionBottom = cellBottomBySection[index] ?? tableView.rect(forSection: index).maxY
-            if headerTop <= top && sectionBottom > top {
-                current = index
-            }
+        for cell in tableView.visibleCells {
+            guard let path = tableView.indexPath(for: cell), path.section < count,
+                  cell.frame.minY <= top, cell.frame.maxY > top else { continue }
+            if path.row == 0, let row = cell as? BearyTimelineCell,
+               cell.frame.minY + row.dateRowBottom > top { continue }
+            current = path.section
+            break
         }
-        guard let current = current,
+        guard let current,
               !isDayPanelSection(current, in: sections),
               !isPinnedSection(current, in: sections) else {
             hideStickyHeader()
@@ -481,17 +462,11 @@ extension BearyTimelineViewController {
             stickyHeaderCurrentSection = current
             stickyHeaderCurrentTitle = title
         }
-        // 顶替贴合点取共用组件同口径量高，与真实组头同高。
-        let headerHeight = BearyTimelineDayHeaderView.height(
-            title: title, width: stickyHeaderContainer.bounds.width, kind: .date)
         var offset: CGFloat = 0
         let next = current + 1
         if next < count {
-            // 下一组头位置认 rectForHeader 几何，不认 headerView
-            // 是否已建：组头刚进顶替区时视图可能尚未创建，旧版
-            // 因此整段顶替不发生、旧日期直接消失（2026-12-21
-            // Li 真机）。几何恒在，新条上来 1:1 把旧条顶走。
-            let nextHeaderTop = tableView.rectForHeader(inSection: next).minY
+            let headerHeight = stickyHeaderView.height(title: title, width: stickyHeaderContainer.bounds.width)
+            let nextHeaderTop = tableView.rect(forSection: next).minY
             if nextHeaderTop < top + headerHeight {
                 offset = max(nextHeaderTop - (top + headerHeight), -headerHeight)
             }

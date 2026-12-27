@@ -7,7 +7,7 @@ extension BearyDiaryCardCell {
     /// 内联 GIF 覆盖层刷新：正文/标题各配一个，label 宽变或文本重建后
     /// 跟帧刷新；长按回 fullKey（按 rand 在 entry.images 里找回）。
     func refreshGIFOverlays() {
-        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+        if isLockFoamActive {
             bodyGIFOverlay.clear()
             titleGIFOverlay.clear()
             bodyMoodOverlay.clear()
@@ -62,7 +62,10 @@ extension BearyDiaryCardCell {
         // 内联心情：正文里的记号转回熊脸附件（与编辑器同一中间层），
         // 附件字号跟随正文字号。
         // 内联 GIF 同款：记号按 entry.images 解析，动画走覆盖层播（见 refreshGIFOverlays）。
-        return BearyText.inlineAttributedText(from: text, font: bodyFont, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: currentEntry?.images)
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let source = BearyText.inlineAttributedText(from: text, font: bodyFont, color: BearyColors.ink,
+            paragraphStyle: paragraph, dark: dark, gifImageKeys: currentEntry?.images)
+        return isLockFoamActive ? source : BearyFusionLayout.label(source, font: bodyFont, dark: dark)
     }
 
 
@@ -70,22 +73,8 @@ extension BearyDiaryCardCell {
     /// 已透传，本处只做渲染、不加模型字段）。空白/缺失标题时 text 清空且
     /// isHidden，stack 不留空行、不预留高度；卡片高度随内容。
     func updateEntryTitle(_ rawTitle: String?) {
+        guard !isLockFoamActive else { return }
         let trimmed = rawTitle?.trimmed ?? ""
-        // 上锁未揭示：标题不赋原文，只留空白行撑高，泡泡替代。
-        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            if trimmed.isEmpty {
-                entryTitleLabel.attributedText = nil
-                entryTitleLabel.isHidden = true
-            } else {
-                let titleParagraph = NSMutableParagraphStyle()
-                titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
-                entryTitleLabel.attributedText = NSAttributedString(
-                    string: BearyDiaryLock.blankLines(1),
-                    attributes: [.font: BearyDynamicType.cardTitleFont(), .paragraphStyle: titleParagraph])
-                entryTitleLabel.isHidden = false
-            }
-            return
-        }
         if trimmed.isEmpty {
             entryTitleLabel.attributedText = nil
             entryTitleLabel.isHidden = true
@@ -225,13 +214,8 @@ extension BearyDiaryCardCell {
     /// 非公开篇作者本人看精确名；他人只到区级、无区级不显示。
     /// display 返回 nil 时整组隐藏（无位置、他人视角无区级、公开篇无区级），不留空行。
     func refreshLocationRow(entry: Entry) {
-        // 上锁未揭示：地址天气不赋文本，留空白行撑高，泡泡短截替代。
         if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            let hasMeta = !(entry.locationName ?? "").isEmpty
-                || !(entry.locationDistrict ?? "").isEmpty
-                || !(entry.tags ?? []).isEmpty
-                || !(entry.weather ?? "").isEmpty
-            locationLabel.text = hasMeta ? " " : nil
+            locationLabel.text = nil
             locationIconView.isHidden = true
             weatherWrapLabel.isHidden = true
             weatherNameLabel.text = nil
@@ -240,20 +224,22 @@ extension BearyDiaryCardCell {
             weatherTempLabel.isHidden = true
             weatherImageView.image = nil
             weatherImageView.isHidden = true
-            locationStack.isHidden = !hasMeta
+            locationStack.isHidden = true
             return
         }
         guard BearyBottomRow.refreshLocationRow(entry: entry, locationLabel: locationLabel, updateVisibility: { self.updateBottomRowVisibility() }) else { return }
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         // 复用守卫以 cellEntryId 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, self.cellEntryId == entryId else { return }
+            guard let self, self.cellEntryId == entryId, !self.isLockFoamActive else { return }
+            guard self.lockBlurView.bindingGeneration == binding else { return }
             guard let resolved = resolved else {
                 BearyBottomRow.retainLocationPlaceholder(locationLabel: self.locationLabel, updateVisibility: { self.updateBottomRowVisibility() })
                 return
             }
-            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() })
+            BearyBottomRow.applyResolvedLine(resolved, locationLabel: self.locationLabel, locationLineRow: self.locationLineRow, updateVisibility: { self.updateBottomRowVisibility() }, animateTransition: !entry.isFaceLocked)
         }
     }
 
@@ -328,7 +314,7 @@ extension BearyDiaryCardCell {
     /// 减动效静态帧均由播放器内部口径处理，解析中/失败时回退 wx 静态图）。
     /// 已有同 key 覆盖层时只重播，不重建，避免落点重复调用时从头闪一下。
     func playWeatherLottie() {
-        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+        if isLockFoamActive {
             stopWeatherLottie()
             return
         }

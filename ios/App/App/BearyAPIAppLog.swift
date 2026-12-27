@@ -22,15 +22,18 @@ final class BearyDiagnosticRecordingGate {
 
     private let stateLock = NSLock()
     private let activeWrites = DispatchGroup()
-    private let settingQueue = DispatchQueue(label: "beary.diagnostics.setting", qos: .utility)
+    private let settingQueue: DispatchQueue
     private var enabled: Bool
     private var pending = false
     private var epoch: Ticket = 0
     private let persist: (Bool) -> Bool
 
     /// The injected persistence callback returns the actual stored setting.
-    init(enabled: Bool, persist: @escaping (Bool) -> Bool) {
+    init(enabled: Bool,
+         settingQueue: DispatchQueue = DispatchQueue(label: "beary.diagnostics.setting", qos: .utility),
+         persist: @escaping (Bool) -> Bool) {
         self.enabled = enabled
+        self.settingQueue = settingQueue
         self.persist = persist
     }
 

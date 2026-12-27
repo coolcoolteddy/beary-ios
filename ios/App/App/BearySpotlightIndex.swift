@@ -8,58 +8,83 @@ import UniformTypeIdentifiers
 /// localOrigin）永不进（谓词 `Entry.isSpotlightIndexable`，单测覆盖）；
 /// 关掉开关即删全部索引。
 ///
-/// 同步删除口径：不逐个挂删除/上锁/进暗格的调用点——每次重建都按
-/// 当前本地归档快照整域替换（先删域、再写合格篇），篇被删、进暗格、
-/// 上锁、改仅本机后，下一次重建即不在索引里。触发三处：开关打开、
-/// 回前台、本地活盘变迁广播（`.bearyLocalEntriesDidChange`，由
-/// `BearyEntrySyncStore.bumpRevision` 收口发出，删除/上锁/进暗格/编辑/
-/// 同步合并都经它；广播后防抖合并，同步批量写盘不逐次全量重建）。修订号未变不重建。
-/// 归档读不出（无可读日）时整域删除并清修订号记录：宁可暂时搜不到，
-/// 不留幽灵标题，下次触发重试重建。
+/// 隐私撤回与普通重建分离：权限、账号、活盘及删除来源变化先撤旧域，
+/// 仅重建防抖。系统索引请求不能取消；按真实回执串行，旧请求晚到时
+/// 不允许新写越过撤回。系统完成前的短暂可见窗口无法由 App 保证归零。
 enum BearySpotlightIndex {
     private static let domainIdentifier = "com.teddyhn.beary.diary"
     private static let indexedRevisionKey = "beary_spotlight_indexed_revision"
     private static let queue = DispatchQueue(label: "beary.spotlightIndex", qos: .utility)
+    private static let proofQueue = DispatchQueue(label: "beary.spotlightIndex.proof", qos: .utility)
     private static let stateLock = NSLock()
     private static var installed = false
-    private static var pendingRefresh: DispatchWorkItem?
+    // Cross-queue invalidation is synchronous even while a previous proof
+    // or system request is in flight. Only this generation uses stateLock.
+    private static var requestedGeneration = 0
 
-    /// 注册归档变化观察（幂等，SceneDelegate 回前台时调）。
-    static func install() {
+    // All below is coordinator-queue-owned. The initial domain is unknown
+    // (including a previous process killed during indexing) until deletion.
+    private static var generation = 0
+    private static var mayContainItems = true
+    private static var needsWithdrawal = true
+    private static var mutationInFlight = false
+    private static var proofInFlight = false
+    private static var rebuildDue = false
+    private static var pendingRebuild: DispatchWorkItem?
+    private static var pendingRetry: DispatchWorkItem?
+    private static var withdrawalFailures = 0
+    // The actual OS invocation is admitted on main with current account
+    // state; cap each submission rather than encoding an entire archive there.
+    private static let maxSubmissionItems = 128
+
+    private struct Owner: Equatable {
+        let accountId: Int
+        let authEpoch: Int
+        let sessionGeneration: Int
+    }
+
+    private struct Source: Equatable {
+        let owner: Owner
+        let archiveRevision: Int
+        let trashSequence: Int
+        let tombstoneRevision: Int
+        let publication: Int
+        let clearEpoch: Int
+        let purgeGeneration: Int
+    }
+
+    private static func currentGeneration() -> Int {
         stateLock.lock()
         defer { stateLock.unlock() }
-        guard !installed else { return }
+        return requestedGeneration
+    }
+
+    /// Registered once per process, rather than once per scene. Before and
+    /// after primary/trash publications use the existing shared fence event.
+    static func install() {
+        stateLock.lock()
+        guard !installed else { stateLock.unlock(); return }
         installed = true
-        NotificationCenter.default.addObserver(
-            forName: .bearyLocalEntriesDidChange,
-            object: nil, queue: nil
-        ) { _ in
-            scheduleRefresh()
-        }
-    }
-
-    /// 开关切换（隐私页）：开即全量重建，关即删全部索引。
-    static func setEnabled(_ enabled: Bool) {
-        BearySpotlightIndexing.setEnabled(enabled)
-        cancelPendingRefresh()
-        if enabled {
-            refresh(force: true)
-        } else {
-            queue.async { deleteAllLocked() }
-        }
-    }
-
-    /// 回前台/归档变化时调：关着且无存量索引时零动作；
-    /// 开着且修订号未变时不读盘、不重建。
-    static func refreshIfNeeded() {
-        guard BearySpotlightIndexing.isEnabled else {
-            // 开关关着但留有上次索引记录（偏好被清等）：补删一次。
-            if UserDefaults.standard.string(forKey: indexedRevisionKey) != nil {
-                queue.async { deleteAllLocked() }
+        stateLock.unlock()
+        for name in [Notification.Name.bearyLocalEntriesDidChange,
+                     .bearyUserDidChange, .bearyLocalDataDidClear,
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in
+                invalidateAndRefresh()
             }
-            return
         }
-        refresh(force: false)
+    }
+
+    /// Opt-in unchanged. The old domain is withdrawn even if its previous
+    /// revision marker is absent; a killed index request may have written it.
+    static func setEnabled(_ enabled: Bool) {
+        invalidateAndRefresh(setting: enabled)
+    }
+
+    static func refreshIfNeeded() {
+        // Foreground is an explicit recovery boundary, including prior
+        // deletion errors and source changes made while suspended.
+        invalidateAndRefresh()
     }
 
     /// Spotlight 点按落点：userActivity 带 searchable item id，
@@ -77,56 +102,246 @@ enum BearySpotlightIndex {
 
     // MARK: - 内部
 
-    private static func scheduleRefresh() {
-        guard BearySpotlightIndexing.isEnabled else { return }
+    private static func invalidateAndRefresh(setting: Bool? = nil) {
         stateLock.lock()
-        pendingRefresh?.cancel()
-        let work = DispatchWorkItem { refreshIfNeeded() }
-        pendingRefresh = work
+        // Opt-in and generation advance use the same admission lock as
+        // system mutation submission. This is not an I/O or callback wait.
+        if let setting { BearySpotlightIndexing.setEnabled(setting) }
+        requestedGeneration &+= 1
+        let requested = requestedGeneration
         stateLock.unlock()
-        // 防抖：同步/批量操作连续 bump 只重建一次；0.8 秒内
-        // 退到桌面搜刚上锁的篇，标题可能还在，下一次触发即删。
-        queue.asyncAfter(deadline: .now() + 0.8, execute: work)
-    }
-
-    private static func cancelPendingRefresh() {
-        stateLock.lock()
-        pendingRefresh?.cancel()
-        pendingRefresh = nil
-        stateLock.unlock()
-    }
-
-    private static func refresh(force: Bool) {
         queue.async {
-            guard BearySpotlightIndexing.isEnabled else { return }
-            let accountId = SessionManager.shared.currentUser?.id
-                ?? SessionManager.localAccountId
-            let revision = BearyEntrySyncStore.archiveRevision(accountId: accountId)
-            let revisionTag = "\(accountId):\(revision)"
-            if !force,
-               UserDefaults.standard.string(forKey: indexedRevisionKey) == revisionTag {
-                return
+            guard currentGeneration() == requested else { return }
+            generation = requested
+            pendingRebuild?.cancel()
+            pendingRetry?.cancel()
+            pendingRetry = nil
+            withdrawalFailures = 0
+            rebuildDue = false
+            if mayContainItems { needsWithdrawal = true }
+            if BearySpotlightIndexing.isEnabled {
+                let work = DispatchWorkItem {
+                    guard generation == requested, currentGeneration() == requested else { return }
+                    rebuildDue = true
+                    drive()
+                }
+                pendingRebuild = work
+                // Only rebuilding is debounced. Withdrawal starts below.
+                queue.asyncAfter(deadline: .now() + 0.8, execute: work)
+            } else {
+                pendingRebuild = nil
             }
-            // 只读可读日快照（坏日排除、标记不作硬门，与本人搜索索引
-            // 同口径）；无可读日整域删除防幽灵，清记录待下次重试。
-            guard let entries = BearyEntrySyncStore.loadReadableEntries(
-                accountId: accountId, requireCompletionMarker: false) else {
-                deleteAllLocked()
-                return
+            drive()
+        }
+    }
+
+    private static func readOwner() -> Owner? {
+        let read = { () -> Owner? in
+            let session = SessionManager.shared
+            let accountId: Int
+            if let id = session.currentUser?.id {
+                // This is a local check of the existing confirmed credential;
+                // do not start /me or infer an owner from old profile content.
+                guard session.hasCurrentConfirmedMeCredential(accountId: id,
+                    epoch: session.currentAuthEpoch) else { return nil }
+                accountId = id
+            } else {
+                guard session.isConfirmedLocalGuest else { return nil }
+                accountId = SessionManager.localAccountId
             }
-            let items = entries.filter(\.isSpotlightIndexable).compactMap(makeItem)
-            // 整域替换：先删域再写，删除/上锁/进暗格/仅本机的篇
-            // 不在新集合里即同步消失，不靠逐篇 delete 调用。
-            // 删除/写入失败都不记修订号：旧标题可能还在域里，
-            // 下一次触发（回前台/归档变化）必须重试，不能误判已同步。
-            guard deleteDomainAndWait() else { return }
-            if !items.isEmpty {
-                guard indexAndWait(items) else { return }
+            return Owner(accountId: accountId, authEpoch: session.currentAuthEpoch,
+                         sessionGeneration: session.currentSessionGeneration)
+        }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+    }
+
+    private static func currentSource() -> Source? {
+        guard !BearySettingsViewController.hasUnresolvedLocalClear,
+              let publication = BearyPeoplePublicationFence.shared.current(),
+              let owner = readOwner() else { return nil }
+        let source = Source(owner: owner,
+            archiveRevision: BearyEntrySyncStore.archiveRevision(accountId: owner.accountId),
+            trashSequence: BearyTrashSyncStore.currentWriteSequence(),
+            tombstoneRevision: BearyTombstoneStore.currentPeopleExposureRevision(),
+            publication: publication,
+            clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch,
+            purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: owner.accountId))
+        guard readOwner() == owner,
+              !BearySettingsViewController.hasUnresolvedLocalClear,
+              BearyPeoplePublicationFence.shared.current() == publication else { return nil }
+        return source
+    }
+
+    private static func makeProof(requested: Int) -> (Source, [CSSearchableItem])? {
+        guard currentGeneration() == requested, BearySpotlightIndexing.isEnabled,
+              let source = currentSource(),
+              let rows = BearyEntrySyncStore.strictPeopleProjectionEntries(
+                accountId: source.owner.accountId, expectedPublication: source.publication),
+              rows.allSatisfy({ $0.id?.isEmpty == false }),
+              Set(rows.compactMap(\.id)).count == rows.count,
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: source.owner.accountId,
+                expectedSequence: source.trashSequence, expectedPublication: source.publication),
+              let tombstones = BearyTombstoneStore.strictPeopleBlockedIds(accountId: source.owner.accountId),
+              currentSource() == source, currentGeneration() == requested else { return nil }
+        let blocked = trash.union(tombstones)
+        let items = rows.filter { entry in
+            entry.isSpotlightIndexable && belongsToOwner(entry, owner: source.owner)
+                && entry.id.map { !blocked.contains($0) } == true
+        }.compactMap(makeItem)
+        guard currentSource() == source, currentGeneration() == requested else { return nil }
+        return (source, items)
+    }
+
+    /// The shared physical bucket may contain legacy rows from previous
+    /// accounts. An explicit foreign author or isMine=false always denies;
+    /// an unidentified row is not enough to publish its title outside Beary.
+    private static func belongsToOwner(_ entry: Entry, owner: Owner) -> Bool {
+        guard entry.isMine != false, let author = entry.authorId else { return false }
+        return author == owner.accountId
+    }
+
+    /// One OS mutation in flight. A slow source read is on proofQueue, so
+    /// it never blocks submitting withdrawal. A stale system write must
+    /// return its real completion before another index can be submitted.
+    private static func drive() {
+        let requested = generation
+        guard currentGeneration() == requested, !mutationInFlight else { return }
+        if needsWithdrawal {
+            guard pendingRetry == nil, withdrawalFailures < 3 else { return }
+            withdraw()
+            return
+        }
+        guard rebuildDue, !proofInFlight, BearySpotlightIndexing.isEnabled else { return }
+        rebuildDue = false
+        proofInFlight = true
+        proofQueue.async {
+            let proof = makeProof(requested: requested)
+            queue.async {
+                proofInFlight = false
+                guard generation == requested, currentGeneration() == requested,
+                      !needsWithdrawal, !mutationInFlight,
+                      BearySpotlightIndexing.isEnabled else { drive(); return }
+                // Unknown or ambiguous primary evidence is not a positive
+                // publication proof. The clean domain remains clean.
+                guard let (source, items) = proof else { return }
+                guard currentSource() == source, currentGeneration() == requested else {
+                    invalidateAndRefresh()
+                    return
+                }
+                guard !items.isEmpty else { return }
+                publish(items, source: source, requested: requested)
             }
-            // 重建期间开关被关：setEnabled 的删除排在本队列之后，
-            // 这里不记修订号，免得关后又被 refreshIfNeeded 误判存量。
-            guard BearySpotlightIndexing.isEnabled else { return }
-            UserDefaults.standard.set(revisionTag, forKey: indexedRevisionKey)
+        }
+    }
+
+    private static func withdraw() {
+        mutationInFlight = true
+        // Keep an uncertainty marker across a kill/failure, including
+        // installs where an older process left no revision marker.
+        UserDefaults.standard.set("withdrawal-pending", forKey: indexedRevisionKey)
+        CSSearchableIndex.default().deleteSearchableItems(withDomainIdentifiers: [domainIdentifier]) { error in
+            queue.async {
+                mutationInFlight = false
+                if error == nil {
+                    mayContainItems = false
+                    needsWithdrawal = false
+                    withdrawalFailures = 0
+                    UserDefaults.standard.removeObject(forKey: indexedRevisionKey)
+                    drive()
+                } else {
+                    mayContainItems = true
+                    needsWithdrawal = true
+                    withdrawalFailures += 1
+                    // No unbounded retry loop. A following foreground or
+                    // invalidation also retries after a failed OS deletion.
+                    if withdrawalFailures < 3 {
+                        let requested = generation
+                        let work = DispatchWorkItem {
+                            guard generation == requested, currentGeneration() == requested else { return }
+                            pendingRetry = nil
+                            drive()
+                        }
+                        pendingRetry = work
+                        queue.asyncAfter(deadline: .now() + 1, execute: work)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Main is the actual SessionManager writer lane. Confirm the live
+    /// credential and owner here, before the short shared admission locks;
+    /// no main.sync or archive reads occur while holding those locks.
+    private static func submitIfCurrent(source: Source, requested: Int, _ submission: () -> Void) -> Bool {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard readOwner() == source.owner else { return false }
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        let session = SessionManager.shared
+        guard requestedGeneration == requested, BearySpotlightIndexing.isEnabled,
+              !BearySettingsViewController.hasUnresolvedLocalClear,
+              session.currentAuthEpoch == source.owner.authEpoch,
+              session.currentSessionGeneration == source.owner.sessionGeneration,
+              (session.currentUser?.id ?? SessionManager.localAccountId) == source.owner.accountId,
+              BearyEntrySync.shared.purgeGeneration(forAccountId: source.owner.accountId) == source.purgeGeneration else { return false }
+        // Tombstone writers may hold their lock during persistence: try only
+        // (no main wait). A primary/trash writer acquires the publication
+        // fence before writing. Both actual claims cover only the bounded
+        // synchronous OS request submission; callbacks enqueue and return.
+        var submitted = false
+        let admitted = BearyTombstoneStore.performIfPeopleExposureCurrent(source.tombstoneRevision) {
+            submitted = BearyPeoplePublicationFence.shared.performIfCurrent(source.publication) {
+                submission()
+            }
+        }
+        return admitted && submitted
+    }
+
+    private static func publish(_ items: [CSSearchableItem], source: Source, requested: Int, offset: Int = 0) {
+        guard currentGeneration() == requested, BearySpotlightIndexing.isEnabled,
+              currentSource() == source, currentGeneration() == requested,
+              BearySpotlightIndexing.isEnabled else { invalidateAndRefresh(); return }
+        let end = min(items.count, offset + maxSubmissionItems)
+        let batch = Array(items[offset..<end])
+        let index = CSSearchableIndex.default()
+        UserDefaults.standard.set("publication-pending", forKey: indexedRevisionKey)
+        // Reserve the queue-owned mutation before handing it to main. Any
+        // invalidation meanwhile waits for the admission/real callback, then
+        // withdraws whatever a prior chunk actually installed.
+        mutationInFlight = true
+        mayContainItems = true
+        DispatchQueue.main.async {
+            let admitted = submitIfCurrent(source: source, requested: requested) {
+                index.indexSearchableItems(batch) { error in
+                    queue.async {
+                        mutationInFlight = false
+                        let current = generation == requested && currentGeneration() == requested
+                            && BearySpotlightIndexing.isEnabled && currentSource() == source
+                            && currentGeneration() == requested && BearySpotlightIndexing.isEnabled
+                        if error == nil && current {
+                            if end < items.count {
+                                publish(items, source: source, requested: requested, offset: end)
+                            } else {
+                                UserDefaults.standard.set("\(source.owner.accountId):\(source.archiveRevision)", forKey: indexedRevisionKey)
+                            }
+                            return
+                        }
+                        // No late chunk survives a revoked scope. OS deletion
+                        // follows callback even if the request failed partially.
+                        needsWithdrawal = true
+                        if current { rebuildDue = false }
+                        if currentGeneration() == generation { drive() }
+                    }
+                }
+            }
+            if !admitted {
+                queue.async {
+                    mutationInFlight = false
+                    needsWithdrawal = true
+                    if currentGeneration() == requested { invalidateAndRefresh() }
+                    else { drive() }
+                }
+            }
         }
     }
 
@@ -161,35 +376,4 @@ enum BearySpotlightIndex {
         return formatter.string(from: date)
     }
 
-    /// 删全部索引并清修订号记录。调用方须在本队列上，
-    /// 与重建串行，关开关的删除不会被在途重建盖回去。
-    private static func deleteAllLocked() {
-        // 删除失败保留修订号记录：refreshIfNeeded 在开关关着时
-        // 凭它回前台补删，不把「关即删」失效成永久残留。
-        if deleteDomainAndWait() {
-            UserDefaults.standard.removeObject(forKey: indexedRevisionKey)
-        }
-    }
-
-    private static func deleteDomainAndWait() -> Bool {
-        let semaphore = DispatchSemaphore(value: 0)
-        var succeeded = false
-        CSSearchableIndex.default().deleteSearchableItems(
-            withDomainIdentifiers: [domainIdentifier]
-        ) { error in
-            succeeded = error == nil
-            semaphore.signal()
-        }
-        return semaphore.wait(timeout: .now() + 30) == .success && succeeded
-    }
-
-    private static func indexAndWait(_ items: [CSSearchableItem]) -> Bool {
-        let semaphore = DispatchSemaphore(value: 0)
-        var succeeded = false
-        CSSearchableIndex.default().indexSearchableItems(items) { error in
-            succeeded = error == nil
-            semaphore.signal()
-        }
-        return semaphore.wait(timeout: .now() + 30) == .success && succeeded
-    }
 }

@@ -28,8 +28,10 @@ class PeopleExposureContract(unittest.TestCase):
     def test_all_display_paths_and_late_photo_callbacks_share_proof(self):
         self.assertIn("BearyPeopleStore.visibleGroups(in: peopleExposure)", PROFILE)
         self.assertIn("groups: peopleGroups", PROFILE)
-        self.assertIn("unnamed = BearyPeopleStore.visibleGroups(in: exposure)", PEOPLE)
-        self.assertIn("groupProjection = BearyPeopleStore.detailGroupProjection(in: exposure, personId: person.id)", PEOPLE)
+        self.assertIn("let visibleGroups = BearyPeopleStore.visibleGroups(in: proof)", PEOPLE)
+        self.assertIn("let unnamed = visibleGroups.filter", PEOPLE)
+        self.assertIn("let named = visibleGroups.filter", PEOPLE)
+        self.assertIn("let groupProjection = BearyPeopleStore.detailGroupProjection(in: proof, personId: target.id)", PEOPLE)
         self.assertIn("BearyPeopleExposurePolicy.visibleGroups(raw, allowed: exposure.allowed)", PEOPLE)
         self.assertIn("proof.allows(ref), BearyPeopleStore.photoRecognitionOn", PEOPLE)
         self.assertIn("self.photoRefs.contains(ref)", PEOPLE)
@@ -55,7 +57,7 @@ class PeopleExposureContract(unittest.TestCase):
 
     def test_scanner_does_not_match_hidden_feature_or_write_stale_scope(self):
         scanner = PEOPLE.split("enum BearyFaceScanner", 1)[1].split("// MARK: - 回顾页人物模块", 1)[0]
-        self.assertIn("guard exposure.allows(ref)", scanner)
+        self.assertIn("guard lease.isCurrent, exposure.allows(ref)", scanner)
         self.assertIn("BearyPeopleExposurePolicy.canMatchFeature(group, allowed: exposure.allowed)", scanner)
         self.assertIn("groups[idx].featureSource = ref", scanner)
         self.assertIn("saveGroups(groups, expectedRevision: revision, generation: generation", scanner)

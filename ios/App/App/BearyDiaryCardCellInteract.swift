@@ -16,32 +16,21 @@ extension BearyDiaryCardCell {
            let until = imageSlotLiveViews[tappedIndex].suppressTapUntil, until > Date() {
             return
         }
-        if cardMode == .feed {
-            if let iv = sender.view as? UIImageView,
-               iv.subviews.contains(where: { ($0 as? BearyFeedRetryButton)?.isHidden == false }) {
-                return
-            }
-            let index = sender.view?.tag ?? 0
-            if index < 0 || index >= currentImageKeys.count { return }
-            // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
-            let frame = sender.view.map { $0.convert($0.bounds, to: nil) }
-            let thumbnail = (sender.view as? UIImageView)?.image
-            guardLockAccessThen { [weak self] in
-                self?.onImageTapped?(index, frame, thumbnail)
-            }
-            return
-        }
-        // N7 主页图片条点按：下标取自槽位 tag，keys 为 configure 存下的本条图 key；
-        // 手势截获此次点按，行点按进详情（didSelectRowAt）不再触发（时间线／首页同款守卫）；
-        // 卡片其他区域无手势，仍走 didSelectRowAt 进详情。
-        let index = sender.view?.tag ?? 0
-        guard index >= 0, index < currentImageKeys.count else { return }
-        // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
-        let frame = sender.view.map { $0.convert($0.bounds, to: nil) }
-        let thumbnail = (sender.view as? UIImageView)?.image
+        if cardMode == .feed, let iv = sender.view as? UIImageView,
+           iv.subviews.contains(where: { ($0 as? BearyFeedRetryButton)?.isHidden == false }) { return }
+        guard currentImageKeys.indices.contains(tappedIndex) else { return }
+        let key = currentImageKeys[tappedIndex]
         guardLockAccessThen { [weak self] in
-            guard let self = self else { return }
-            self.onTapImages?(self.currentImageKeys, index, frame, thumbnail)
+            guard let self, self.currentImageKeys.indices.contains(tappedIndex),
+                  self.currentImageKeys[tappedIndex] == key else { return }
+            // Unlock may switch the strip to a grid. Resolve the actual slot after layout.
+            let origin = self.imageSlotOrigin(at: tappedIndex)
+            let thumbnail = (origin?.element as? UIImageView)?.image
+            if self.cardMode == .feed {
+                self.onImageTapped?(tappedIndex, origin?.frame, thumbnail)
+            } else {
+                self.onTapImages?(self.currentImageKeys, tappedIndex, origin?.frame, thumbnail)
+            }
         }
     }
 

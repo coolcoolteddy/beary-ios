@@ -125,6 +125,11 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        discardPhoto()
+    }
+
+    func discardPhoto() {
+        loadGeneration += 1
         loadingKey = nil
         isFailed = false
         photoIndex = 0

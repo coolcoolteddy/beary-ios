@@ -28,6 +28,81 @@ struct BearyDraftSyncRecord: Codable, Equatable {
     var deleted: Int
 }
 
+/// A merged projection is not a remote acknowledgement.
+struct BearyDraftExchangeReceipt {
+    let records: [BearyDraftSyncRecord]
+    let confirmedRemoteRecords: [BearyDraftSyncRecord]
+
+    static func unproven(_ records: [BearyDraftSyncRecord]) -> Self {
+        Self(records: records, confirmedRemoteRecords: [])
+    }
+}
+
+struct BearyDraftDeletionLease: Equatable {
+    let account: [String: Int64]
+    let local: [String: Int64]
+
+    var stamps: [String: Int64] {
+        BearyDraftSync.mergedPendingDeleteMs(account, local)
+    }
+}
+
+enum BearyDraftDeletionSettlement {
+    /// Neither an older nor an equal-time live reply can revive a deletion.
+    static func recordsForApply(_ records: [BearyDraftSyncRecord],
+                                pending: [String: Int64]) -> [BearyDraftSyncRecord] {
+        records.filter { record in
+            guard record.deleted == 0, let stamp = pending[record.draftId] else { return true }
+            return record.updatedAt > stamp
+        }
+    }
+
+    /// Only an actual remote receipt can confirm the newest pending stamp;
+    /// a live winner additionally needs the matching persisted local row.
+    static func confirmedDeletionIDs(receipt: BearyDraftExchangeReceipt,
+                                     pending: [String: Int64],
+                                     persistedAbsent: Set<String>, persistedLive: Set<String>) -> Set<String> {
+        let returned = Dictionary(grouping: receipt.records, by: \.draftId)
+        let proved = Dictionary(grouping: receipt.confirmedRemoteRecords, by: \.draftId)
+        let confirmed: [String] = proved.compactMap { id, values in
+            guard values.count == 1, let record = values.first,
+                  let stamp = pending[id], returned[id]?.count == 1,
+                  returned[id]?.first == record else { return nil }
+            if record.deleted == 1, record.updatedAt >= stamp, persistedAbsent.contains(id) { return id }
+            if record.deleted == 0, record.updatedAt > stamp, persistedLive.contains(id) { return id }
+            return nil
+        }
+        return Set(confirmed)
+    }
+}
+
+struct BearyDraftExchangeOwner {
+    let accountId: Int
+    let authEpoch: Int
+    let sessionGeneration: Int
+    let clearEpoch: Int
+    let admittedAtCapture: Bool
+
+    // Capture before the source request or LAN decode/queue handoff, not
+    // when the old payload is ready for commit.
+    init(accountId: Int) {
+        self.accountId = accountId
+        authEpoch = BearyAPI.shared.authEpoch
+        sessionGeneration = SessionManager.shared.currentSessionGeneration
+        clearEpoch = BearyCloudKitCheckpointStore.currentClearEpoch
+        admittedAtCapture = !BearyLocalClearDurableState.hasUnresolved
+    }
+
+    func isCurrent() -> Bool {
+        let current = SessionManager.shared.currentUser?.id
+            ?? (SessionManager.shared.identityResolved ? SessionManager.localAccountId : nil)
+        return admittedAtCapture && !BearyLocalClearDurableState.hasUnresolved
+            && current == accountId && BearyAPI.shared.authEpoch == authEpoch
+            && SessionManager.shared.currentSessionGeneration == sessionGeneration
+            && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+    }
+}
+
 /// Same-version media recovery has no authority to replace a draft.
 enum BearyDraftAssetPushPlan: Equatable {
     case skip
@@ -235,7 +310,7 @@ final class BearyDraftSync {
     private var currentRunId = 0
 
     /// 同步水位（只在同步串行队列上读写，不另加锁）。
-    private struct SyncState: Codable {
+    private struct SyncState: Codable, Equatable {
         var lastPullMs: Int64 = 0
         var lastPushMs: Int64 = 0
         var pendingDeletes: [String] = []
@@ -272,7 +347,21 @@ final class BearyDraftSync {
         return SyncState()
     }
 
-    private func saveState(_ state: SyncState, accountId: Int) {
+    /// Settlement must not interpret a quarantined/missing state as empty.
+    private func strictState(accountId: Int) -> SyncState? {
+        guard let url = Self.stateFileURL(accountId: accountId) else { return nil }
+        do {
+            let data = try Data(contentsOf: url)
+            guard !BearyStoreSchema.isNewerThanSupported(data) else { return nil }
+            return try BearyJSON.decoder.decode(SyncState.self, from: data)
+        } catch let error as NSError where error.domain == NSCocoaErrorDomain
+            && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(error.code) {
+            return BearyAuxStoreGuard.completeExportFile(SyncState.self, at: url, empty: SyncState())
+        } catch { return nil }
+    }
+
+    @discardableResult
+    private func saveState(_ state: SyncState, accountId: Int) -> Bool {
         guard let url = BearyDraftSync.stateFileURL(accountId: accountId),
               // D23 高版本只读先判，免得把高版本当损坏隔离；再走
               // 损坏守卫：现有文件损坏时隔离并中止覆盖（20 主要9）。
@@ -281,9 +370,13 @@ final class BearyDraftSync {
               BearyAuxStoreGuard.mayOverwriteFile(at: url, validate: {
                   (try? BearyJSON.decoder.decode(SyncState.self, from: $0)) != nil
               }),
-              let data = BearyStoreSchema.encodeObject(state, encoder: BearyJSON.encoder) else { return }
-        try? data.writeAtomically(to: url)
+              let data = BearyStoreSchema.encodeObject(state, encoder: BearyJSON.encoder) else { return false }
+        do {
+            try data.writeAtomically(to: url)
+            guard try Data(contentsOf: url) == data, strictState(accountId: accountId) == state else { return false }
+        } catch { return false }
         BearyAuxStoreGuard.saveLastGood(data, for: url)
+        return true
     }
 
     // MARK: - 纯函数：编码 / 解码 / 合并（可单测）
@@ -795,14 +888,17 @@ final class BearyDraftSync {
         return (out, voiceHash)
     }
 
+    /// Keep legacy best-effort sidecar copies inside the existing writer lock.
+    /// Hash/copy cost remains an independent performance validation item.
     /// 字节落位（交换回集后）：媒体缓存里的语音/附件字节装
     /// 回各自目录（图/视频/引用图按哈希 key 直读缓存，不用
     /// 装）。装不上不回滚草稿合并——引用保留，下轮字节腿
     /// 重试；已有文件不覆盖。
     static func installDraftMediaBytes(
-        records: [BearyDraftSyncRecord], accountId: Int
+        records: [BearyDraftSyncRecord], accountId: Int, shouldContinue: () -> Bool
     ) {
         for record in records where record.deleted == 0 {
+            guard shouldContinue() else { return }
             guard let data = record.payload.data(using: .utf8),
                   let payload = try? BearyJSON.decoder.decode(
                     BearyDraftSyncPayload.self, from: data) else { continue }
@@ -816,16 +912,18 @@ final class BearyDraftSync {
                     .contains(ext) {
                     let dir = base.appendingPathComponent(
                         "beary_voice_-1", isDirectory: true)
+                    guard shouldContinue() else { return }
                     try? FileManager.ensureDirectory(at: dir)
                     let dest = dir.appendingPathComponent(
                         "\(voice.voiceId).\(ext)")
                     if !FileManager.default.fileExists(atPath: dest.path),
-                       BearyDiaryAttachmentStore.fileHash(at: cached) == hash {
+                       BearyDiaryAttachmentStore.fileHash(at: cached) == hash, shouldContinue() {
                         try? FileManager.default.copyItem(at: cached, to: dest)
                     }
                 }
             }
             for attachment in payload.attachments ?? [] {
+                guard shouldContinue() else { return }
                 guard let hash = attachment.contentHash,
                       BearyCloudKitSync.isContentHash(hash),
                       let cached = BearyCloudKitSync.localMediaFileURL(
@@ -837,7 +935,7 @@ final class BearyDraftSync {
                 else { continue }
                 let dest = dir.appendingPathComponent(attachment.storedName)
                 if !FileManager.default.fileExists(atPath: dest.path),
-                   BearyDiaryAttachmentStore.fileHash(at: cached) == hash {
+                   BearyDiaryAttachmentStore.fileHash(at: cached) == hash, shouldContinue() {
                     try? FileManager.default.copyItem(at: cached, to: dest)
                 }
             }
@@ -846,22 +944,18 @@ final class BearyDraftSync {
 
     /// 本地全集快照：全部草稿记录 + 待删墓碑（同 id 墓碑替代
     /// 活记录，不双状态进腿）。本地库读不出回 nil，整轮不跑。
-    func localSnapshot(accountId: Int) -> [BearyDraftSyncRecord]? {
-        return versionedLocalSnapshot(accountId: accountId)?.records
+    func localSnapshot(accountId: Int, shouldContinue: () -> Bool) -> [BearyDraftSyncRecord]? {
+        return versionedLocalSnapshot(accountId: accountId, shouldContinue: shouldContinue)?.records
     }
 
-    private func versionedLocalSnapshot(accountId: Int) -> (records: [BearyDraftSyncRecord], version: UInt64)? {
-        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
+    private func versionedLocalSnapshot(accountId: Int, shouldContinue: () -> Bool) -> (records: [BearyDraftSyncRecord], version: UInt64, lease: BearyDraftDeletionLease)? {
+        guard shouldContinue(), let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
         let drafts = snapshot.drafts
-        let state = loadState(accountId: accountId)
-        // 单桶后删除墓碑可能记在本地桶 state（登出时删）或真号
-        // state（登录时删），快照两边都带，防远端活记录复活已删草稿。
-        let localState = accountId == SessionManager.localAccountId
-            ? state : loadState(accountId: SessionManager.localAccountId)
-        let pendingMs = Self.mergedPendingDeleteMs(
-            Self.pendingDeleteMsMap(state), Self.pendingDeleteMsMap(localState))
+        // The outgoing snapshot carries both exact persisted journal stamps.
+        guard let lease = deletionLease(accountId: accountId) else { return nil }
+        let pendingMs = lease.stamps
         var records = drafts.compactMap { draft -> BearyDraftSyncRecord? in
-            guard !draft.deviceOnly else { return nil }
+            guard shouldContinue(), !draft.deviceOnly else { return nil }
             let materialized = Self.materializedForSync(
                 draft, accountId: accountId)
             return Self.record(
@@ -874,8 +968,8 @@ final class BearyDraftSync {
                 draftId: draftId, title: nil, content: "", payload: "{}",
                 updatedAt: ms, deleted: 1))
         }
-        guard BearyDraftStore.currentCommittedVersion() == snapshot.version else { return nil }
-        return (records, snapshot.version)
+        guard shouldContinue(), BearyDraftStore.currentCommittedVersion() == snapshot.version else { return nil }
+        return (records, snapshot.version, lease)
     }
 
     /// LAN negotiate（摆设审计第 4 条）：只算合并预览与字节
@@ -884,11 +978,12 @@ final class BearyDraftSync {
     /// 引用、对端 present 清单缺且本机有字节的哈希。
     func serveNegotiate(
         remote: [BearyDraftSyncRecord], presentHashes: [String],
-        accountId: Int
+        accountId: Int, owner: BearyDraftExchangeOwner
     ) -> (merged: [BearyDraftSyncRecord], wantHashes: [String],
           offerHashes: [String])? {
         queue.sync {
-            guard let local = localSnapshot(accountId: accountId) else {
+            guard owner.accountId == accountId, owner.isCurrent(),
+                  let local = localSnapshot(accountId: accountId, shouldContinue: owner.isCurrent) else {
                 return nil
             }
             let remote = remote.map { BearyClockClamp.draftRecord($0) }
@@ -906,81 +1001,126 @@ final class BearyDraftSync {
                 !present.contains($0)
                     && BearyCloudKitSync.localMediaFileURL(forKey: $0) != nil
             }.sorted()
+            guard owner.isCurrent() else { return nil }
             return (merged, want, offer)
         }
     }
 
     /// LAN peer 草稿交换：对端全集与本机快照合并落盘，回合并集。
     /// 本机库读不出／写盘失败回 nil（响亮失败，不回残缺集）。
-    func serveExchange(remote: [BearyDraftSyncRecord], accountId: Int) -> [BearyDraftSyncRecord]? {
+    func serveExchange(remote: [BearyDraftSyncRecord], accountId: Int,
+                       owner: BearyDraftExchangeOwner) -> [BearyDraftSyncRecord]? {
         // 与本机同步轮次同队列串行，状态文件/草稿库不并发写。
         queue.sync {
-            guard let snapshot = versionedLocalSnapshot(accountId: accountId) else { return nil }
+            guard owner.accountId == accountId, owner.isCurrent(),
+                  let snapshot = versionedLocalSnapshot(accountId: accountId, shouldContinue: owner.isCurrent) else { return nil }
             // D24：交换前钳未来时间戳，水位不被推到未来。
             let remote = remote.map { BearyClockClamp.draftRecord($0) }
             let merged = Self.mergedSet(local: snapshot.records, remote: remote)
                 .map { BearyClockClamp.draftRecord($0) }
-            guard applyExchangeResult(merged, accountId: accountId, expectedVersion: snapshot.version) else { return nil }
+            guard applyExchangeResult(.unproven(merged), accountId: accountId,
+                expectedVersion: snapshot.version, lease: snapshot.lease, owner: owner),
+                  owner.isCurrent() else { return nil }
             return merged
         }
     }
 
-    /// 交换结果落盘：远端记录经现行 merge() 合并（墓碑删本地、
-    /// 远端新版覆盖并保留本机图文件）；成功后清掉已被合并集
-    /// 确认的待删（墓碑在集内、或被更新的活记录取代复活），
-    /// 水位推到集内最大毫秒。须在同步队列或 peer 服务队列调。
+    /// Keep LAN pending deletions even after a successful exchange: its
+    /// merged reply does not prove durable remote deletion retention.
     @discardableResult
-    func applyExchangeResult(_ records: [BearyDraftSyncRecord], accountId: Int, expectedVersion: UInt64) -> Bool {
-        // D24：落盘前钳未来时间戳（合并算法不动）。
-        let records = records.map { BearyClockClamp.draftRecord($0) }
-        guard let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId),
+    private func applyExchangeResult(_ receipt: BearyDraftExchangeReceipt, accountId: Int,
+                                     expectedVersion: UInt64, lease: BearyDraftDeletionLease,
+                                     owner: BearyDraftExchangeOwner) -> Bool {
+        guard owner.accountId == accountId, owner.isCurrent() else { return false }
+        let now = Int64((Date().timeIntervalSince1970 * 1000).rounded())
+        let receipt = BearyDraftExchangeReceipt(
+            records: receipt.records.map { BearyClockClamp.draftRecord($0, nowMs: now) },
+            confirmedRemoteRecords: receipt.confirmedRemoteRecords.map { BearyClockClamp.draftRecord($0, nowMs: now) })
+        guard owner.isCurrent(), deletionLease(accountId: accountId) == lease,
+              let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId),
               snapshot.version == expectedVersion else { return false }
+        let pending = lease.stamps
+        let records = BearyDraftDeletionSettlement.recordsForApply(receipt.records, pending: pending)
         let localDrafts = snapshot.drafts
-        // 墓碑 payload 是占位 "{}"，merge() 先 draft(from:) 解
-        // payload，解不出会跳过墓碑——墓碑单独分流，不进 merge。
         let tombstones = records.filter { $0.deleted != 0 }
         let live = records.filter { $0.deleted == 0 }
         let outcome = Self.merge(records: live, localDrafts: localDrafts)
         var deletedIds = outcome.deletedIds
-        let localById = Dictionary(uniqueKeysWithValues: localDrafts.map { ($0.draftId, $0) })
+        let localById = Dictionary(localDrafts.map { ($0.draftId, $0) }, uniquingKeysWith: { first, _ in first })
         for tombstone in tombstones {
-            if let local = localById[tombstone.draftId],
-               !local.deviceOnly,
+            if let local = localById[tombstone.draftId], !local.deviceOnly,
                Self.updatedAtMs(of: local) <= tombstone.updatedAt {
                 deletedIds.append(tombstone.draftId)
             }
         }
-        guard BearyDraftStore.applySyncedDrafts(
-            upserts: outcome.upserts, deletedIds: deletedIds, forAccount: accountId,
-            expectedVersion: snapshot.version) else {
-            return false
+        let needsSettlement = receipt.confirmedRemoteRecords.contains(where: { pending[$0.draftId] != nil })
+        // Keep the original best-effort media and deletion receipt semantics.
+        // The same clear writer lock encloses the real apply and sidecar copy:
+        // an admitted local clear cannot leave this old copy behind.
+        BearyDraftStore.writeLock.lock()
+        defer { BearyDraftStore.writeLock.unlock() }
+        guard owner.isCurrent() else { return false }
+        guard !needsSettlement || BearyDraftStore.strictDeletionSettlementDrafts(forAccount: accountId) != nil else { return false }
+        guard owner.isCurrent(), deletionLease(accountId: accountId) == lease,
+              BearyDraftStore.applySyncedDrafts(upserts: outcome.upserts, deletedIds: deletedIds,
+                  forAccount: accountId, expectedVersion: snapshot.version) else { return false }
+        let committedVersion = expectedVersion &+ 1
+        func current() -> Bool {
+            owner.isCurrent() && BearyDraftStore.currentCommittedVersion() == committedVersion
         }
-        // 字节落位：语音/附件从媒体缓存装回各自目录（图/视频
-        // 按哈希直读缓存）。装不上保留引用下轮重试。
-        Self.installDraftMediaBytes(records: records, accountId: accountId)
-        var state = loadState(accountId: accountId)
-        let mergedIds = Set(records.map { $0.draftId })
-        state.pendingDeletes.removeAll { mergedIds.contains($0) }
-        state.pendingDeleteMs = state.pendingDeleteMs.filter {
-            state.pendingDeletes.contains($0.key)
+        guard current(), deletionLease(accountId: accountId) == lease else { return false }
+        Self.installDraftMediaBytes(records: records, accountId: accountId, shouldContinue: current)
+        guard current(), deletionLease(accountId: accountId) == lease else { return false }
+        var confirmed = Set<String>()
+        if needsSettlement {
+            guard let persisted = BearyDraftStore.strictDeletionSettlementDrafts(forAccount: accountId),
+                  BearyDraftStore.currentCommittedVersion() == committedVersion else { return false }
+            var verifiedLive = Set<String>()
+            let persistedById = Dictionary(grouping: persisted, by: \.draftId)
+            for remote in receipt.confirmedRemoteRecords where remote.deleted == 0 {
+                guard let stamp = pending[remote.draftId], remote.updatedAt > stamp,
+                      Self.draft(from: remote) != nil,
+                      let rows = persistedById[remote.draftId], rows.count == 1, let draft = rows.first,
+                      !draft.deviceOnly, Self.updatedAtMs(of: draft) == remote.updatedAt,
+                      Self.tieKey(of: draft) == Self.tieKey(of: remote) else { continue }
+                verifiedLive.insert(remote.draftId)
+            }
+            let persistedAbsent = Set(pending.keys.filter { persistedById[$0] == nil })
+            confirmed = BearyDraftDeletionSettlement.confirmedDeletionIDs(
+                receipt: receipt, pending: pending, persistedAbsent: persistedAbsent,
+                persistedLive: verifiedLive)
         }
-        let maxMs = records.map { $0.updatedAt }.max() ?? 0
+        guard owner.isCurrent(), deletionLease(accountId: accountId) == lease,
+              BearyDraftStore.currentCommittedVersion() == committedVersion else { return false }
+        // Only the unchanged leased stamps with remote confirmation settle.
+        guard var state = strictState(accountId: accountId),
+              owner.isCurrent(), Self.pendingDeleteMsMap(state) == lease.account,
+              BearyDraftStore.currentCommittedVersion() == committedVersion else { return false }
+        state.pendingDeletes.removeAll { confirmed.contains($0) }
+        // Old journal entries used lastPushMs as their missing stamp. Adopt
+        // that exact leased stamp before advancing the watermarks, otherwise
+        // a retained unconfirmed deletion would silently become a newer one.
+        state.pendingDeleteMs = lease.account.filter { state.pendingDeletes.contains($0.key) }
+        // An unproven local echo (or a legacy LAN merged reply) has no
+        // authority to advance a remote cursor.
+        let maxMs = receipt.confirmedRemoteRecords.map { $0.updatedAt }.max() ?? 0
         state.lastPullMs = max(state.lastPullMs, maxMs)
         state.lastPushMs = max(state.lastPushMs, maxMs)
-        saveState(state, accountId: accountId)
-        // 本地桶 state 里的墓碑被本轮合并集确认后同样清掉，
-        // 不然每轮快照都重复带已确认墓碑。
+        // Settle the second bucket before advancing the account cursor. A
+        // failed second primary write therefore cannot advance that cursor.
         if accountId != SessionManager.localAccountId {
-            var localState = loadState(accountId: SessionManager.localAccountId)
+            guard var localState = strictState(accountId: SessionManager.localAccountId),
+                  owner.isCurrent(), Self.pendingDeleteMsMap(localState) == lease.local,
+                  BearyDraftStore.currentCommittedVersion() == committedVersion else { return false }
             let before = localState.pendingDeletes.count
-            localState.pendingDeletes.removeAll { mergedIds.contains($0) }
+            localState.pendingDeletes.removeAll { confirmed.contains($0) }
             if localState.pendingDeletes.count != before {
-                localState.pendingDeleteMs = localState.pendingDeleteMs.filter {
-                    localState.pendingDeletes.contains($0.key)
-                }
-                saveState(localState, accountId: SessionManager.localAccountId)
+                localState.pendingDeleteMs = lease.local.filter { localState.pendingDeletes.contains($0.key) }
+                guard saveState(localState, accountId: SessionManager.localAccountId) else { return false }
             }
         }
+        guard owner.isCurrent(), BearyDraftStore.currentCommittedVersion() == committedVersion,
+              saveState(state, accountId: accountId) else { return false }
         return true
     }
 
@@ -1018,6 +1158,7 @@ final class BearyDraftSync {
             return
         }
         let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
+        let owner = BearyDraftExchangeOwner(accountId: userId)
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -1039,7 +1180,7 @@ final class BearyDraftSync {
             // 路在 kick 时已定死（整轮入口传入或本腿选一次），
             // 队列上不再选第二次，整轮走到底。
             if let transport = road.transport {
-                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
+                self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity, owner: owner)
             } else if BearySyncRouter.allowsBearyServerSync(kind: road.kind) {
                 self.run(accountId: userId, runId: runId)
             } else {
@@ -1065,6 +1206,14 @@ final class BearyDraftSync {
             out[id] = max(out[id] ?? ms, ms)
         }
         return out
+    }
+
+    private func deletionLease(accountId: Int) -> BearyDraftDeletionLease? {
+        guard let state = strictState(accountId: accountId),
+              let localState = accountId == SessionManager.localAccountId
+                ? state : strictState(accountId: SessionManager.localAccountId) else { return nil }
+        return BearyDraftDeletionLease(account: Self.pendingDeleteMsMap(state),
+                                       local: Self.pendingDeleteMsMap(localState))
     }
 
     private static func pendingDeleteMsMap(_ state: SyncState) -> [String: Int64] {
@@ -1155,27 +1304,33 @@ final class BearyDraftSync {
     /// transport 交换一轮：本地全集交 transport 合并存回，回来
     /// 的合并集落盘；失败静默，下次 kick 重试（待删不清、水位不动）。
     private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
-                              identity: BearyTransportCommitIdentity?) {
-        guard let identity, identity.isCurrent(transport: transport) else {
+                              identity: BearyTransportCommitIdentity?, owner: BearyDraftExchangeOwner) {
+        guard let identity, identity.isCurrent(transport: transport), owner.isCurrent() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        guard let snapshot = versionedLocalSnapshot(accountId: accountId) else {
+        guard let snapshot = versionedLocalSnapshot(accountId: accountId, shouldContinue: owner.isCurrent) else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        guard identity.isCurrent(transport: transport) else {
+        guard identity.isCurrent(transport: transport), owner.isCurrent() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        transport.syncDrafts(snapshot.records) { [weak self] result in
+        transport.syncDraftsWithReceipt(snapshot.records) { [weak self] result in
             guard let self else { return }
             self.queue.async {
                 switch result {
-                case .success(let merged):
+                case .success(let receipt):
                     let applied = identity.commit(transport: transport) {
-                        self.applyExchangeResult(merged, accountId: accountId,
-                                                 expectedVersion: snapshot.version)
+                        guard self.applyExchangeResult(receipt, accountId: accountId,
+                            expectedVersion: snapshot.version, lease: snapshot.lease, owner: owner) else { return false }
+                        // An isolated CloudKit record can leave a pending
+                        // deletion despite a successful local projection.
+                        // Do not display full completion for that cloud leg.
+                        // LAN's status still describes its peer exchange.
+                        return transport.transportKind != .iCloud
+                            || self.deletionLease(accountId: accountId)?.stamps.isEmpty == true
                     }
                     self.finishRun(accountId: accountId, runId: runId, synced: applied)
                 case .failure:

@@ -329,6 +329,13 @@ enum BearyVideoDiary {
     }
 }
 
+/// Read an already-available local video. No registration or download is
+/// initiated here; the caller must already have permission to display its key.
+func bearyLocalVideoURL(videoKey: String, accountId: Int?) -> URL? {
+    BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: accountId)
+        ?? BearyCloudKitSync.localMediaFileURL(forKey: videoKey)
+}
+
 /// 视频区共用渲染（时间线／卡片／详情三处同一口径，防再漏一处）：
 /// 上锁未揭示整区藏；本地字节（本人持久库／内容哈希媒体）优先播本地，
 /// 无本地才走签名链接并后台落盘；签名过期回调调用方重拉条目续播。
@@ -346,12 +353,7 @@ func bearyRenderVideo(entry: Entry, into view: BearyVideoPlayerView,
     }
     let duration = entry.videoDuration.map { TimeInterval($0) }
     let posterSize = bearyPosterSize(entry: entry)
-    if let ownFileURL = BearyOwnMediaStore.videoFileURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
-        let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
-        view.configure(posterURL: posterURL, videoURL: ownFileURL, duration: duration, posterSize: posterSize)
-        return
-    }
-    if let localFileURL = BearyCloudKitSync.localMediaFileURL(forKey: videoKey) {
+    if let localFileURL = bearyLocalVideoURL(videoKey: videoKey, accountId: BearyImageLoader.shared.currentAccountId) {
         let posterURL = entry.videoPosterKey.flatMap { BearyImageURLs.imageURL(key: $0, thumb: false) }
         view.configure(posterURL: posterURL, videoURL: localFileURL, duration: duration, posterSize: posterSize)
         return
@@ -531,7 +533,7 @@ final class BearyVideoPlayerView: UIView {
     /// 的同字节文件（同卷零拷贝；源文件被替换后每次重链不吃旧
     /// inode），并以 MIME 覆盖双保险；硬链接失败回落原文件＋
     /// MIME 覆盖。远程签名链接有服务端 Content-Type，不动。
-    private static func playableAsset(for url: URL) -> AVURLAsset {
+    static func playableAsset(for url: URL, allowTemporaryLink: Bool = true) -> AVURLAsset {
         guard url.isFileURL, url.pathExtension.isEmpty else {
             return AVURLAsset(url: url)
         }
@@ -545,6 +547,12 @@ final class BearyVideoPlayerView: UIView {
         }
         let ext = isQuickTime ? "mov" : "mp4"
         let mime = isQuickTime ? "video/quicktime" : "video/mp4"
+        // Composer preview must not create an independently readable inode
+        // alias that could survive a crash or local data deletion. Use the
+        // existing MIME fallback directly; native playback failure is reported.
+        guard allowTemporaryLink else {
+            return AVURLAsset(url: url, options: [AVURLAssetOverrideMIMETypeKey: mime])
+        }
         let link = BearyPaths.temporary
             .appendingPathComponent("beary-play-" + url.lastPathComponent)
             .appendingPathExtension(ext)

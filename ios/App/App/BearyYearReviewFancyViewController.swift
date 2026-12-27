@@ -398,8 +398,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
             let date = Date(millisecondsSince1970: createdAt)
             guard entry.diaryCalendar.component(.year, from: date) == seasonYear else { return false }
             // 12 月当年只算到今天；1 月上年已是全年，不截。
+            // 截断判据与回顾聚合共用 BearyReviewCutoff（11-N1）。
             return seasonYear < BearyBeijingDay.deviceCalendar.component(.year, from: now)
-                || date <= now
+                || BearyReviewCutoff.includes(entry, now: now)
         }
         return hasEntry ? seasonYear : nil
     }
@@ -428,10 +429,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let isCurrentYearSeason = !devForced
             && targetYear == BearyBeijingDay.deviceCalendar.component(.year, from: now)
         let reportEntries = isCurrentYearSeason
-            ? filteredEntries.filter { entry in
-                guard let createdAt = entry.createdAt else { return false }
-                return Date(millisecondsSince1970: createdAt) <= now
-            }
+            ? BearyReviewCutoff.entries(filteredEntries.filter { $0.createdAt != nil }, now: now)
             : filteredEntries
         let yearEntries = BearyProfilePersonalLogic.yearEntries(
             entries: reportEntries, year: targetYear, calendar: reviewCalendar)
@@ -930,10 +928,12 @@ final class BearyYearReviewFancyViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: watchdog)
         let accountKey = "local"
         // Only the season partition needs the year entries, not another full statistics pass.
-        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: filteredEntries, year: year, calendar: reviewCalendar)
+        // 未来篇不进词汇指纹与四季节（11-N1，与 FancyYearData 同判据）。
+        let reviewEntries = BearyReviewCutoff.entries(filteredEntries)
+        let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: reviewEntries, year: year, calendar: reviewCalendar)
         BearyProfilePersonalLogic.wordprintAsync(
             accountKey: accountKey,
-            entries: filteredEntries,
+            entries: reviewEntries,
             year: year,
             isOwn: isOwnFlag,
             limit: 15,
@@ -2057,7 +2057,11 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let emptyPhotoMonths: [Int]
         let firstEntryWithContent: Entry?
 
-        init(entries: [Entry], year: Int) {
+        init(entries: [Entry], year: Int, now: Date = Date()) {
+            // 未来篇不进年度回顾聚合（11-N1）：总篇数／天数／连续／
+            // 同比今年侧与各内容派生同走一处截断；同比去年侧同月同日
+            // 截断不变，两侧口径才公平。
+            let entries = BearyReviewCutoff.entries(entries, now: now)
             let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
             let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year, calendar: calendar)
             self.yearEntries = yearEntries
@@ -2076,8 +2080,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             // 不拿今年迄今比去年全年。
             let prevEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year - 1, calendar: calendar)
             let prevCount: Int
-            if calendar.component(.year, from: Date()) == year {
-                let todayParts = calendar.dateComponents([.month, .day], from: Date())
+            if calendar.component(.year, from: now) == year {
+                let todayParts = calendar.dateComponents([.month, .day], from: now)
                 prevCount = prevEntries.filter { entry in
                     guard let createdAt = entry.createdAt else { return false }
                     let parts = entry.diaryCalendar.dateComponents(
@@ -2110,7 +2114,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             }
 
             // 平均每 N 天写一篇：今年已过天数 / 篇数，往年全年 / 篇数。
-            let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar)
+            let elapsedDays = BearyProfilePersonalLogic.elapsedDaysInYear(year: year, calendar: calendar, now: now)
             averageDaysPerEntry = total > 0 ? Double(elapsedDays) / Double(total) : 0
 
             // 写得最多的一天：回顾口径日计数；平手取最早一天。
@@ -2239,8 +2243,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
             var monthly: [Int: MonthPhoto] = [:]
             var emptyMonths: [Int] = []
             // 未到月份不算「没照片」（08 R4）。
-            let currentMonth = calendar.component(.year, from: Date()) == year
-                ? calendar.component(.month, from: Date()) : 12
+            let currentMonth = calendar.component(.year, from: now) == year
+                ? calendar.component(.month, from: now) : 12
             for month in 1...12 {
                 let monthEntries = yearEntries.filter { entry in
                     guard let createdAt = entry.createdAt else { return false }

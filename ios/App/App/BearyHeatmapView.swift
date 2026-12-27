@@ -164,7 +164,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 心情图：当天最后一篇的小熊回应 key（没选回应不入表，画原点）。
     private var dayEmoteKeys: [String: String] = [:]
     // Static grid stays cached. Only the active day and its fading trail are views.
-    private lazy var moodPan = UIPanGestureRecognizer(target: self, action: #selector(traceMood(_:)))
+    /// 心情划过走长按拖动：静止按住才进划过态，立即拖动仍归页面滚动。
+    /// 原 UIPan 与滚动 simultaneous 在长按后慢拖时被滚动取消，真机从不出现。
+    private lazy var moodLongPress = UILongPressGestureRecognizer(target: self, action: #selector(traceMood(_:)))
+    private weak var moodLockedScrollView: UIScrollView?
     private var moodGeometry: Geometry?
     private var previousMoodPoint: CGPoint?
     private var activeMoodDay: String?
@@ -281,10 +284,12 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         addSubview(canvas)
         let tap = UITapGestureRecognizer(target: self, action: #selector(canvasTapped(_:)))
         canvas.addGestureRecognizer(tap)
-        moodPan.maximumNumberOfTouches = 1
-        moodPan.cancelsTouchesInView = false
-        moodPan.delegate = self
-        canvas.addGestureRecognizer(moodPan)
+        moodLongPress.minimumPressDuration = 0.35
+        moodLongPress.allowableMovement = 24
+        moodLongPress.numberOfTouchesRequired = 1
+        moodLongPress.cancelsTouchesInView = false
+        moodLongPress.delegate = self
+        canvas.addGestureRecognizer(moodLongPress)
         canvas.isAccessibilityElement = true
         canvas.accessibilityTraits = .button
         canvas.accessibilityLabel = NSLocalizedString("profile.heatmap.title", comment: "")
@@ -893,15 +898,26 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func scopeChanged() {
         scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
-        guard todayYear > 0 else { onScopeChange?(scope); return }
+        guard todayYear > 0 else { notifyScopeChangeDeferred(); return }
         applyScopeState()
         invalidateBitmapCache()
-        // 画布高更新后再通知容器重算脚部高度，顺序反了算到旧高。
-        onScopeChange?(scope)
-        UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
-            self.superview?.layoutIfNeeded()
-        }
         canvas.setNeedsDisplay()
+        notifyScopeChangeDeferred()
+    }
+
+    /// 容器刷新（refreshFooter 重排祖先 frame）延到下一 runloop：
+    /// valueChanged 同步重排发生在分段器 tracking 收尾期，会取消触摸或
+    /// 把已切换的选中态打回；默认本月时点本月无状态变化看不出来，
+    /// 只有切全年需要完整提交，故表现为只有全年切不动。
+    /// 延后读当前 scope，快速连切只落最终档。
+    private func notifyScopeChangeDeferred() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.onScopeChange?(self.scope)
+            UIView.animate(withDuration: BearyMotion.animated(true) ? BearyMotion.normal : 0) {
+                self.superview?.layoutIfNeeded()
+            }
+        }
     }
 
     func setScope(_ newScope: Scope) {
@@ -922,20 +938,34 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         return true
     }
 
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === moodPan, let scroll = other.view as? UIScrollView else { return false }
-        return other === scroll.panGestureRecognizer && canvas.isDescendant(of: scroll)
+    /// 已开滚的立即拖动不抢：滚动 pan 已离开 possible 时长按认输，
+    /// 页面滚动不被划过态劫持；静止按住时滚动未启动，长按正常 began。
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === moodLongPress,
+              let scroll = ancestorScrollView() else { return true }
+        return scroll.panGestureRecognizer.state == .possible
     }
 
-    @objc private func traceMood(_ pan: UIPanGestureRecognizer) {
-        let point = pan.location(in: canvas)
-        switch pan.state {
+    private func ancestorScrollView() -> UIScrollView? {
+        var view = superview
+        while let current = view {
+            if let scroll = current as? UIScrollView { return scroll }
+            view = current.superview
+        }
+        return nil
+    }
+
+    @objc private func traceMood(_ press: UILongPressGestureRecognizer) {
+        let point = press.location(in: canvas)
+        switch press.state {
         case .began:
             guard !monthsList.isEmpty, !dayEmoteKeys.isEmpty else { return }
+            // began 即锁滚动：划过期间画布不动，采样坐标与几何一致；
+            // ended/cancelled/failed 与离窗统一在 clearMoodTrail 解锁。
+            moodLockedScrollView = ancestorScrollView()
+            moodLockedScrollView?.isScrollEnabled = false
             moodGeometry = geometry(width: canvas.bounds.width, height: canvas.bounds.height)
-            let delta = pan.translation(in: canvas)
-            previousMoodPoint = CGPoint(x: point.x - delta.x, y: point.y - delta.y)
+            previousMoodPoint = point
         case .changed, .ended:
             break
         default:
@@ -952,10 +982,12 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             visitMood(at: CGPoint(x: start.x + dx * t, y: start.y + dy * t), geo: geo)
         }
         previousMoodPoint = canvas.bounds.contains(point) ? point : nil
-        if pan.state == .ended {
+        if press.state == .ended {
             leaveMood()
             moodGeometry = nil
             previousMoodPoint = nil
+            moodLockedScrollView?.isScrollEnabled = true
+            moodLockedScrollView = nil
         }
     }
 
@@ -1012,6 +1044,8 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func clearMoodTrail() {
+        moodLockedScrollView?.isScrollEnabled = true
+        moodLockedScrollView = nil
         activeMoodDay = nil
         previousMoodPoint = nil
         moodGeometry = nil
@@ -1078,6 +1112,12 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     /// Configure and either scope control must commit the same geometry and accessibility state.
     private func applyScopeState() {
+        // 选中态与 scope 幂等对齐：后台建模/容器刷新后重走本函数时，
+        // 分段器不得停在旧档与画面范围不一致。程序化赋值不发 valueChanged。
+        let segmentIndex = scope == .month ? 0 : 1
+        if scopeControl.selectedSegmentIndex != segmentIndex {
+            scopeControl.selectedSegmentIndex = segmentIndex
+        }
         monthsList = scope == .month && !allMonthsList.isEmpty
             ? [MonthRef(year: todayYear, month: todayMonth)] : allMonthsList
         if monthsList.count == 1, let ref = monthsList.first {

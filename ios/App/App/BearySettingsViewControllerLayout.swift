@@ -380,22 +380,87 @@ extension BearySettingsViewController {
         BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.upload_quality.title", comment: ""), message: NSLocalizedString("settings.upload_quality.choose_message", comment: ""), actions: actions)
     }
 
-    /// 导入与导出合并入口（D25）：真备份（可恢复）在前，
-    /// Markdown／JSON 是分享格式并在副标题明示不含什么；
-    /// 导入点选后直开文件选择器自动识别，备份包走恢复。
+    /// 入口选择只负责路由，不读/导出数据。二级选择与返回沿用第一次
+    /// 打开菜单的会话身份，避免切号或离开设置后，旧弹窗触发新的操作。
+    private struct TransferMenuScope: Equatable {
+        let accountId: Int?
+        let authEpoch: Int
+        let sessionGeneration: Int
+
+        static var current: TransferMenuScope {
+            let session = SessionManager.shared
+            return TransferMenuScope(accountId: session.currentUser?.id,
+                                     authEpoch: session.currentAuthEpoch,
+                                     sessionGeneration: session.currentSessionGeneration)
+        }
+    }
+
+    private func canPresentTransferMenu(_ scope: TransferMenuScope) -> Bool {
+        guard scope == .current,
+              UIApplication.shared.applicationState == .active,
+              let menuView = viewIfLoaded, menuView.window != nil, !menuView.isHidden,
+              !isExporting, !isMarkdownExporting, !isBackingUp, !isDiaryImporting else { return false }
+        // 只认原设置页仍为当前可呈现的宿主；既有确认 sheet 会在真正
+        // 关完后才执行按钮 handler。不要让 topPresenter 把旧选择叠到别处。
+        var host: UIViewController? = self
+        while let current = host {
+            guard !current.isBeingDismissed, !current.isMovingFromParent,
+                  current.presentedViewController == nil else { return false }
+            host = current.parent
+        }
+        return true
+    }
+
+    private func transferMenuAction(_ scope: TransferMenuScope,
+                                    _ operation: @escaping (BearySettingsViewController) -> Void) -> () -> Void {
+        { [weak self] in
+            guard let self, self.canPresentTransferMenu(scope) else { return }
+            operation(self)
+        }
+    }
+
+    /// 首层只分导入与导出。导入仍直接选择文件，导出先选择格式；
+    /// 两层不叠弹，格式操作仍走原有验证/照片定位/分享流程。
     @objc func openImportExportPage() {
-        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.title", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), subtitle: NSLocalizedString("settings.backup.subtitle", comment: ""), style: .default, handler: { [weak self] in
-                self?.backupButtonTapped()
+        showImportExportChoices(scope: .current)
+    }
+
+    private func showImportExportChoices(scope: TransferMenuScope) {
+        guard canPresentTransferMenu(scope) else { return }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.title", comment: ""), message: nil, actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.confirm", comment: ""), subtitle: NSLocalizedString("settings.import.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
+                $0.importDiaryButtonTapped()
             }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: { [weak self] in
-                self?.exportMarkdownButtonTapped()
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import_export.export", comment: ""), style: .default, handler: transferMenuAction(scope) {
+                $0.showExportFormats(scope: scope)
             }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.json_export.title", comment: ""), subtitle: NSLocalizedString("settings.json_export.subtitle", comment: ""), style: .default, handler: { [weak self] in
-                self?.exportButtonTapped()
+        ])
+    }
+
+    /// 设置搜索只进入正确的选择器，不直接发起任何格式的导出。
+    @objc func openExportFormats() {
+        showExportFormats(scope: .current)
+    }
+
+    @objc func openImportPickerFromSearch() {
+        guard canPresentTransferMenu(.current) else { return }
+        importDiaryButtonTapped()
+    }
+
+    private func showExportFormats(scope: TransferMenuScope) {
+        guard canPresentTransferMenu(scope) else { return }
+        BearyConfirmSheet.show(from: self, title: NSLocalizedString("settings.import_export.export", comment: ""), message: NSLocalizedString("settings.markdown_export.scope_note", comment: ""), actions: [
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.backup.title", comment: ""), subtitle: NSLocalizedString("settings.backup.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
+                $0.backupButtonTapped()
             }),
-            BearyConfirmSheet.Action(title: NSLocalizedString("settings.import.title", comment: ""), subtitle: NSLocalizedString("settings.import.subtitle", comment: ""), style: .default, handler: { [weak self] in
-                self?.importDiaryButtonTapped()
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.markdown_export.title", comment: ""), subtitle: NSLocalizedString("settings.markdown_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
+                $0.exportMarkdownButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("settings.json_export.title", comment: ""), subtitle: NSLocalizedString("settings.json_export.subtitle", comment: ""), style: .default, handler: transferMenuAction(scope) {
+                $0.exportButtonTapped()
+            }),
+            BearyConfirmSheet.Action(title: NSLocalizedString("topbar.back", comment: ""), style: .cancel, handler: transferMenuAction(scope) {
+                $0.showImportExportChoices(scope: scope)
             }),
         ])
     }
@@ -577,10 +642,8 @@ extension BearySettingsViewController {
             .init(titleKey: "settings.sync_prefs.wifi_only", groupKey: "settings.data_sync_group", keywordKeys: ["settings.sync_prefs.wifi_only_detail"], action: #selector(openSyncSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.storage.clear_all_title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openStorageSettingsPage), scrollTarget: nil),
             .init(titleKey: "settings.repair.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.repair.subtitle"], action: #selector(openStorageSettingsPage), scrollTarget: nil),
-            .init(titleKey: "settings.backup.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.backup.subtitle"], action: #selector(openImportExportPage), scrollTarget: nil),
-            .init(titleKey: "settings.markdown_export.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openImportExportPage), scrollTarget: nil),
-            .init(titleKey: "settings.json_export.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.json_export.subtitle"], action: #selector(openImportExportPage), scrollTarget: nil),
-            .init(titleKey: "settings.import.title", groupKey: "settings.data_sync_group", keywordKeys: [], action: #selector(openImportExportPage), scrollTarget: nil),
+            .init(titleKey: "settings.import_export.export", groupKey: "settings.data_sync_group", keywordKeys: ["settings.backup.title", "settings.backup.subtitle", "settings.markdown_export.title", "settings.markdown_export.subtitle", "settings.json_export.title", "settings.json_export.subtitle"], action: #selector(openExportFormats), scrollTarget: nil),
+            .init(titleKey: "settings.import.title", groupKey: "settings.data_sync_group", keywordKeys: ["settings.import.subtitle"], action: #selector(openImportPickerFromSearch), scrollTarget: nil),
             .init(titleKey: "settings.upload_quality.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.upload_quality.original", "settings.upload_quality.compressed"], action: #selector(uploadQualityRowTapped), scrollTarget: nil, recentKey: "beary_upload_quality"),
             .init(titleKey: "settings.autoplay_live_photo", groupKey: "settings.personalize.title", keywordKeys: [], action: nil, scrollTarget: personalizeWrap, recentKey: "beary_live_photo_autoplay_enabled"),
             .init(titleKey: "settings.theme.title", groupKey: "settings.personalize.title", keywordKeys: ["settings.search.keywords.theme", "settings.theme.follow_system", "settings.theme.light_mode", "settings.theme.dark_mode"], action: #selector(openThemeSettingsPage), scrollTarget: nil, recentKey: BearySettingsSyncKeys.themeKey),

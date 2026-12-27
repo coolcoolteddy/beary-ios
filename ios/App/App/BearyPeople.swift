@@ -1,33 +1,48 @@
 import UIKit
 import Vision
 import UserNotifications
+import PhotosUI
+import UniformTypeIdentifiers
 
-// 人物页轻版（2026-12-23 Li 点头）：手动 @ 建档为主，照片认人默认关、
+// 人物页：手动档案与可撤回的本地 @ 提及档案，照片认人为内置功能、
 // 只扫日记内照片、本机 Vision 聚组，暗格/上锁永不参与，特征只存本机。
 // 入口回顾页照片下无卡片模块；编辑器输入 @ 弹人物选择，插入 @名字，
 // 档案提及时间线按正文 @名字 派生关联。
 
-struct BearyPerson: Codable, Equatable {
-    var id: String
-    var name: String
-    var birthdayMonth: Int?
-    var birthdayDay: Int?
-    var birthdayYear: Int?
-    var reminderOn: Bool
-    var createdAt: Int
-}
-
 extension Notification.Name {
     static let bearyPeopleExposureDidChange = Notification.Name("bearyPeopleExposureDidChange")
     static let bearyPeopleGroupsDidChange = Notification.Name("bearyPeopleGroupsDidChange")
+    static let bearyPeopleNamesDidChange = Notification.Name("bearyPeopleNamesDidChange")
 }
 
 enum BearyPeopleStore {
     private static let peopleKey = "beary.people.v1"
-    private static let scanOnKey = "beary.people.photoRecognition"
+    private static let dismissedKey = "beary.people.dismissed.v1"
     private static let queue = DispatchQueue(label: "beary.people.store")
+    private static let peopleNameLock = NSLock()
+    private static var peopleNameRevision = 0
+
+    static var currentPeopleNameRevision: Int {
+        peopleNameLock.withLock { peopleNameRevision }
+    }
+
+    static func peopleForNamedMemory(expectedRevision: Int, scope: ExposureScope) -> [BearyPerson]? {
+        guard currentPeopleNameRevision == expectedRevision, scope.isCurrentInProcess() else { return nil }
+        let directory = BearyPeopleDirectory.read(scope.accountId) { snapshot in
+            try JSONDecoder().decode([BearyPerson].self, from: snapshot)
+        }
+        guard currentPeopleNameRevision == expectedRevision, scope.isCurrentInProcess() else { return nil }
+        return directory?.visible
+    }
+
+    private static func notifyPeopleNamesChanged() {
+        DispatchQueue.main.async {
+            BearyBroadcast.post(name: .bearyPeopleNamesDidChange)
+            BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
+        }
+    }
     /// 人脸组代次：关认人开关／全删时递增。在途扫描开扫时拍下
-    /// 代次、写回时比对，过期写整笔丢弃——关开关后在途扫描的
+    /// 代次、写回时比对，过期写整笔丢弃——清除后在途扫描的
     /// saveGroups 不许把已清的组写回来（与检查点 clearEpoch
     /// 同口径）。代次读写经锁，扫描在后台队列、开关在主线程。
     private static let generationLock = NSLock()
@@ -52,20 +67,32 @@ enum BearyPeopleStore {
     struct ExposureScope: Equatable {
         let accountId: Int
         let authEpoch: Int
+        let sessionGeneration: Int
+        let ownerGeneration: UInt64
         let archiveRevision: Int
         let trashSequence: Int
         let tombstoneRevision: Int
         let publicationGeneration: Int
         let generation: Int
 
-        func isCurrent() -> Bool {
-            (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId
+        /// Covers primary/trash publications, including failed marker writes.
+        /// The UI may use this only after a worker verifies the full archive proof.
+        func isCurrentInProcess() -> Bool {
+            !BearyLocalClearDurableState.hasUnresolved
+                && (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == accountId
                 && SessionManager.shared.currentAuthEpoch == authEpoch
-                && BearyEntrySyncStore.archiveRevision(accountId: accountId) == archiveRevision
+                && SessionManager.shared.currentSessionGeneration == sessionGeneration
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == ownerGeneration
                 && BearyTrashSyncStore.currentWriteSequence() == trashSequence
                 && BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision
                 && BearyPeoplePublicationFence.shared.current() == publicationGeneration
                 && BearyPeopleStore.generationLock.withLock { BearyPeopleStore.exposureGeneration == generation }
+        }
+
+        func isCurrent() -> Bool {
+            isCurrentInProcess()
+                && BearyEntrySyncStore.archiveRevision(accountId: accountId) == archiveRevision
+                && isCurrentInProcess()
         }
     }
 
@@ -73,6 +100,9 @@ enum BearyPeopleStore {
         let scope: ExposureScope
         let entries: [Entry]
         let allowed: Set<BearyFacePhotoRef>
+        let sourceVerified: Bool
+        let index: BearyMentionIndex
+        let ownedPhotos: Set<BearyFacePhotoRef>
 
         func allows(_ ref: BearyFacePhotoRef) -> Bool {
             scope.isCurrent() && allowed.contains(ref)
@@ -80,28 +110,52 @@ enum BearyPeopleStore {
     }
 
     private static let exposureObservers: [NSObjectProtocol] = ([
-        .bearyLocalEntriesDidChange, .bearyLocalDataDidClear, .bearyUserDidChange,
-        .bearyPeoplePrivacySourcesDidChange, UIApplication.willEnterForegroundNotification,
+        .bearyLocalEntriesDidChange, .bearyLocalDataDidClear, .bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow Observe identity changes only.
+        .bearyPeoplePrivacySourcesDidChange, BearyLocalClearDurableState.didBeginNotification,
+        UIApplication.willEnterForegroundNotification,
     ] as [Notification.Name]).map { name in
         NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
             invalidateExposure()
+            if name == .bearyUserDidChange || name == BearyAPI.authEpochDidChange { // local-first: allow Retire outdated notifications locally.
+                reconcileBirthdayPrivacy()
+            }
         }
     }
 
     /// Main-thread cache access; stale or unproved archive is an empty
     /// projection until the background primary read has been revalidated.
+    private static var hasBoundLocalOwner: Bool {
+        let session = SessionManager.shared
+        guard let id = session.currentUser?.id else { return session.isConfirmedLocalGuest }
+        return id > 0 && (session.currentSessionToken() == nil || session.handoffLocalOwner() == id)
+    }
+
     static func currentExposure() -> Exposure? {
         _ = exposureObservers
-        guard let cachedExposure, cachedExposure.scope.isCurrent() else { return nil }
+        guard hasBoundLocalOwner, let cachedExposure, cachedExposure.scope.isCurrent(),
+              SessionManager.shared.currentUser != nil || SessionManager.shared.isConfirmedLocalGuest else { return nil }
+        return cachedExposure
+    }
+
+    /// Read the immutable cached exposure on main without another archive
+    /// marker read. A named-memory worker must verify the full proof twice;
+    /// only its final in-process fence may be checked again on publication.
+    static func currentNamedMemoryExposure() -> Exposure? {
+        _ = exposureObservers
+        guard hasBoundLocalOwner, let cachedExposure, cachedExposure.sourceVerified,
+              cachedExposure.scope.isCurrentInProcess() else { return nil }
         return cachedExposure
     }
 
     static func requestExposure() {
         _ = exposureObservers
-        guard currentExposure() == nil,
+        guard !BearyLocalClearDurableState.hasUnresolved, currentExposure() == nil,
               let publicationGeneration = BearyPeoplePublicationFence.shared.current() else { return }
+        guard hasBoundLocalOwner else { return }
         let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
         let scope = ExposureScope(accountId: accountId, authEpoch: SessionManager.shared.currentAuthEpoch,
+            sessionGeneration: SessionManager.shared.currentSessionGeneration,
+            ownerGeneration: BearyPeoplePublicationFence.shared.rowOwnerGeneration,
             archiveRevision: BearyEntrySyncStore.archiveRevision(accountId: accountId),
             trashSequence: BearyTrashSyncStore.currentWriteSequence(),
             tombstoneRevision: BearyTombstoneStore.currentPeopleExposureRevision(),
@@ -111,20 +165,30 @@ enum BearyPeopleStore {
         pendingExposure = scope
         exposureQueue.async {
             let entries: [Entry]
+            let sourceVerified: Bool
             if let raw = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: accountId, expectedPublication: scope.publicationGeneration),
                let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
                     expectedSequence: scope.trashSequence, expectedPublication: scope.publicationGeneration),
                let tombstones = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId) {
                 entries = BearyPeopleExposurePolicy.visibleEntries(raw, blockedIds: trash.union(tombstones))
+                    .filter { $0.authorId == accountId && $0.isMine != false }
+                sourceVerified = true
             } else {
                 entries = []
+                sourceVerified = false
             }
             let projection = Exposure(scope: scope, entries: entries,
-                allowed: BearyPeopleExposurePolicy.allowedRefs(entries: entries))
+                allowed: BearyPeopleExposurePolicy.allowedRefs(entries: entries), sourceVerified: sourceVerified,
+                index: BearyMentionIndex(entries: entries, owner: accountId),
+                ownedPhotos: BearyPeopleExposurePolicy.allowedRefs(entries: entries.filter {
+                    $0.authorId == accountId && $0.isMine != false
+                }))
             DispatchQueue.main.async {
                 guard pendingExposure == scope else { return }
                 pendingExposure = nil
-                guard scope.isCurrent() else { requestExposure(); return }
+                guard hasBoundLocalOwner, scope.isCurrent(),
+                      SessionManager.shared.currentUser != nil || SessionManager.shared.isConfirmedLocalGuest
+                else { requestExposure(); return }
                 cachedExposure = projection
                 BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
             }
@@ -135,9 +199,8 @@ enum BearyPeopleStore {
         generationLock.withLock { exposureGeneration += 1 }
         cachedExposure = nil
         pendingExposure = nil
-        DispatchQueue.main.async {
-            BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
-        }
+        // Already on main. Retire visible portraits before the next frame.
+        BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
     }
 
     static func visibleGroups(in exposure: Exposure?) -> [BearyFaceGroup] {
@@ -174,71 +237,117 @@ enum BearyPeopleStore {
                                      generation: generation, revision: revision)
     }
 
-    static var photoRecognitionOn: Bool {
-        get { UserDefaults.standard.bool(forKey: scanOnKey) }
-        set {
-            UserDefaults.standard.set(newValue, forKey: scanOnKey)
-            if !newValue { clearGroups() }
+    /// Li 定版：照片认人为内置功能。历史偏好键保留原值但不再
+    /// 参与判定；不写默认值，也不因升级清空已有合法组。
+    static var photoRecognitionOn: Bool { true }
+
+    struct Edit {
+        let scope: ExposureScope
+        let identity: BearyDiaryLock.MutationIdentity
+        let before: BearyPeopleDirectory
+        let revision: Int
+
+        init?(_ proof: Exposure?) {
+            guard let proof, proof.sourceVerified, let owner = BearyDiaryLock.MutationIdentity(),
+                  owner.accountId == proof.scope.accountId else { return nil }
+            scope = proof.scope
+            identity = owner
+            revision = currentPeopleNameRevision
+            guard let record = BearyPeopleDirectory.read(owner.accountId) else { return nil }
+            before = record
+            guard active, revision == currentPeopleNameRevision else { return nil }
+        }
+
+        var active: Bool {
+            identity.active && scope.isCurrent() && currentExposure()?.scope == scope
         }
     }
 
     static func people() -> [BearyPerson] {
-        guard let data = UserDefaults.standard.data(forKey: peopleKey),
-              let list = try? JSONDecoder().decode([BearyPerson].self, from: data) else { return [] }
-        return list
+        guard let proof = currentExposure(), proof.sourceVerified else { return [] }
+        return peopleForNamedMemory(expectedRevision: currentPeopleNameRevision, scope: proof.scope) ?? []
     }
 
-    static func savePeople(_ list: [BearyPerson]) {
-        if let data = try? JSONEncoder().encode(list) {
-            UserDefaults.standard.set(data, forKey: peopleKey)
+    static func displayedPeople(in proof: Exposure?) -> [BearyPerson] {
+        guard let proof, proof.sourceVerified, proof.scope.isCurrentInProcess(), currentExposure()?.scope == proof.scope,
+              let record = BearyPeopleDirectory.read(proof.scope.accountId),
+              proof.scope.isCurrentInProcess() else { return [] }
+        let manual = record.visible
+        let extra = proof.index.candidates(manualNames: Set(manual.map(\.name)), dismissed: record.dismissed)
+        return manual + extra.map {
+            BearyPerson(id: $0.id, name: $0.name, reminderOn: false, createdAt: $0.entries.first?.createdAt ?? 0)
+        }.sorted { $0.id < $1.id }
+    }
+
+    struct Receipt {
+        let edit: Edit
+        let after: BearyPeopleDirectory
+        let revision: Int
+    }
+
+    private static func savePeople(_ next: BearyPeopleDirectory, edit: Edit, undo: Receipt? = nil) -> Receipt? {
+        let expected = undo?.after ?? edit.before
+        let revision = undo?.revision ?? edit.revision
+        guard Thread.isMainThread, edit.active, next.owner == edit.scope.accountId else { return nil }
+        let result = BearyLocalClearDurableState.withLocalMutation(edit.identity.clear) { () -> Bool in
+            guard edit.active else { return false }
+            return peopleNameLock.withLock {
+                guard peopleNameRevision == revision,
+                      next.install(replacing: expected, admitted: { edit.identity.active }, write: {
+                          UserDefaults.standard.set($0, forKey: $1)
+                      }) else { return false }
+                peopleNameRevision &+= 1
+                return true
+            }
         }
+        guard result == true else { return nil }
+        notifyPeopleNamesChanged()
+        return Receipt(edit: edit, after: next, revision: revision &+ 1)
     }
 
     @discardableResult
-    static func addPerson(name: String) -> BearyPerson {
-        var list = people()
-        if let existing = list.first(where: { $0.name == name }) { return existing }
-        let person = BearyPerson(id: UUID().uuidString, name: name, birthdayMonth: nil,
-                                 birthdayDay: nil, birthdayYear: nil, reminderOn: true,
-                                 createdAt: Int(Date().timeIntervalSince1970 * 1000))
-        list.append(person)
-        savePeople(list)
-        return person
+    static func addPerson(name: String, edit: Edit, retaining evidence: BearyPerson? = nil) -> BearyPerson? {
+        guard edit.active, edit.revision == currentPeopleNameRevision else { return nil }
+        var next = edit.before
+        if let evidence, !displayedPeople(in: currentExposure()).contains(evidence) { return nil }
+        guard let person = next.add(name, now: Int(Date().timeIntervalSince1970 * 1000), retaining: evidence) else { return nil }
+        guard next != edit.before else { return person }
+        return savePeople(next, edit: edit) == nil ? nil : person
     }
 
-    /// A rejected naming CAS may roll back only its own untouched new
-    /// person, never an existing profile or a person referenced by a group.
-    /// Main-thread caller serializes other people edits; the group queue
-    /// serializes reference reads with group publication.
-    static func rollbackUnusedNewPerson(_ person: BearyPerson, generation: Int) {
-        queue.sync {
-            guard let raw = strictGroups(), !raw.contains(where: { $0.personId == person.id }) else { return }
-            generationLock.withLock {
-                guard generation == groupsGeneration else { return }
-                var current = people()
-                guard let idx = current.firstIndex(where: { $0 == person }) else { return }
-                current.remove(at: idx)
-                savePeople(current)
-            }
-        }
+    static func rollbackUnusedNewPerson(_ person: BearyPerson, generation: Int, edit: Edit) {
+        guard edit.active, generation == currentGroupsGeneration,
+              queue.sync(execute: { strictGroups()?.contains(where: { $0.personId == person.id }) == false }),
+              !edit.before.people.contains(person) else { return }
+        var expected = edit.before
+        expected.people.append(person)
+        let receipt = Receipt(edit: edit, after: expected, revision: edit.revision &+ 1)
+        _ = savePeople(edit.before, edit: edit, undo: receipt)
     }
 
-    static func updatePerson(_ person: BearyPerson) {
-        var list = people()
-        if let idx = list.firstIndex(where: { $0.id == person.id }) { list[idx] = person }
-        savePeople(list)
-        scheduleBirthdayReminder(person)
+    static func updatePerson(_ person: BearyPerson, replacing old: BearyPerson, edit: Edit) -> Bool {
+        var next = edit.before
+        guard person.id == old.id, person.name == old.name, next.visible.contains(old),
+              let idx = next.people.firstIndex(of: old) else { return false }
+        next.people[idx] = person
+        guard savePeople(next, edit: edit) != nil else { return false }
+        scheduleBirthdayReminder(person, edit: edit)
+        return true
     }
 
-    static func deletePerson(id: String) {
-        let generation = currentGroupsGeneration
-        let revision = currentGroupsRevision
-        savePeople(people().filter { $0.id != id })
-        var groups = groups()
-        for i in groups.indices where groups[i].personId == id { groups[i].personId = nil }
-        saveGroups(groups, expectedRevision: revision, generation: generation)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(
-            withIdentifiers: ["beary.people.birthday.\(id)"])
+    static func hide(_ person: BearyPerson, edit: Edit) -> Receipt? {
+        var next = edit.before
+        guard edit.active, displayedPeople(in: currentExposure()).contains(person),
+              next.hide(person), let receipt = savePeople(next, edit: edit) else { return nil }
+        cancelBirthdays([person.id])
+        return receipt
+    }
+
+    static func undoHide(_ person: BearyPerson, receipt: Receipt) -> Bool {
+        let edit = receipt.edit
+        guard savePeople(edit.before, edit: edit, undo: receipt) != nil else { return false }
+        if !person.isDerived { scheduleBirthdayReminder(person, edit: edit) }
+        return true
     }
 
     // 人脸组与特征只存本机 Application Support，不同步。
@@ -268,13 +377,16 @@ enum BearyPeopleStore {
     /// and refresh only on verified publication, retaining old data on failure.
     static func saveGroups(_ list: [BearyFaceGroup], expectedRevision: Int,
                            generation: Int? = nil, exposure: ExposureScope? = nil,
-                           notifyChange: Bool = true, completion: @escaping (Bool) -> Void = { _ in }) {
+                           notifyChange: Bool = true,
+                           scanLease: BearyFaceScanner.PublicationLease? = nil,
+                           completion: @escaping (Bool) -> Void = { _ in }) {
         let expected = generation ?? currentGroupsGeneration
         queue.async {
-            let authorized = {
+            let authorizedStorage = {
                 expected == currentGroupsGeneration && expectedRevision == currentGroupsRevision
                     && (exposure?.isCurrent() ?? true)
             }
+            let authorized = { (scanLease?.isCurrent ?? true) && authorizedStorage() }
             var committed = false
             var attemptedPublication = false
             if authorized(), let url = groupsURL, let data = try? JSONEncoder().encode(list) {
@@ -290,12 +402,18 @@ enum BearyPeopleStore {
                     readable = false
                 }
                 if readable, authorized() {
-                    attemptedPublication = true
-                    do {
-                        try data.write(to: url, options: .atomic)
-                        committed = (try? Data(contentsOf: url)) == data
-                    } catch {
-                        committed = false
+                    // The final storage gate precedes a short linearized
+                    // claim. Once claimed, the existing atomic write has
+                    // begun; cancellation blocks future claims but does not
+                    // hold the main thread until disk write/readback finish.
+                    if authorizedStorage(), scanLease?.claimPublication() ?? true {
+                        attemptedPublication = true
+                        do {
+                            try data.write(to: url, options: .atomic)
+                            committed = (try? Data(contentsOf: url)) == data
+                        } catch {
+                            committed = false
+                        }
                     }
                 }
             }
@@ -304,7 +422,8 @@ enum BearyPeopleStore {
             let changed = attemptedPublication
             DispatchQueue.main.async {
                 if changed && notifyChange { BearyBroadcast.post(name: .bearyPeopleGroupsDidChange) }
-                completion(verified && expected == currentGroupsGeneration && (exposure?.isCurrent() ?? true))
+                completion(verified && expected == currentGroupsGeneration && (exposure?.isCurrent() ?? true)
+                    && (scanLease?.isCurrent ?? true))
             }
         }
     }
@@ -331,28 +450,66 @@ enum BearyPeopleStore {
         return cleared
     }
 
-    /// 清除本机数据时的人物全删：人脸组文件＋人物档案键＋生日
-    /// 提醒（标题含人名）一并清。认人开关是设置，不在清除范围，
-    /// 不动。回 false 表示组文件没删掉，调用方计入失败数。
-    @discardableResult
-    static func clearAllLocalData() -> Bool {
-        let birthdayIds = people().map { "beary.people.birthday.\($0.id)" }
-        if !birthdayIds.isEmpty {
-            let center = UNUserNotificationCenter.current()
-            center.removePendingNotificationRequests(withIdentifiers: birthdayIds)
-            center.removeDeliveredNotifications(withIdentifiers: birthdayIds)
-        }
-        generationLock.withLock {
-            groupsGeneration += 1
-            UserDefaults.standard.removeObject(forKey: peopleKey)
-        }
-        return clearGroups()
+    private static let birthdayPrefix = "beary.people.birthday."
+
+    private static func cancelBirthdays(_ ids: [String]) {
+        let keys = ids.map { birthdayPrefix + $0 }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: keys)
+        center.removeDeliveredNotifications(withIdentifiers: keys)
     }
 
-    static func scheduleBirthdayReminder(_ person: BearyPerson) {
+    /// Legacy reminders have no provable owner. Leave the source array untouched.
+    static func reconcileBirthdayPrivacy() {
+        _ = exposureObservers
+        func retire(_ ids: [String]) {
+            DispatchQueue.main.async {
+                let owner = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+                let allowed = hasBoundLocalOwner && !BearyLocalClearDurableState.hasUnresolved
+                    ? BearyPeopleDirectory.read(owner)?.visible.filter(\.reminderOn) ?? [] : []
+                let keep = Set(allowed.map { birthdayPrefix + $0.id })
+                let stale = ids.filter { $0.hasPrefix(birthdayPrefix) && !keep.contains($0) }
+                guard !stale.isEmpty else { return }
+                UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: stale)
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: stale)
+            }
+        }
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { retire($0.map(\.identifier)) }
+        center.getDeliveredNotifications { retire($0.map { $0.request.identifier }) }
+    }
+
+    /// 清除本机数据时的人物全删：人脸组文件＋人物档案键＋生日
+    /// 提醒（标题含人名）一并清。历史认人设置键不动；
+    /// 回 false 表示组文件没删掉，调用方计入失败数。
+    @discardableResult
+    static func clearAllLocalData() -> Bool {
+        let defaults = UserDefaults.standard
+        let cleared = generationLock.withLock {
+            groupsGeneration += 1
+            return peopleNameLock.withLock {
+                let ownersCleared = BearyPeopleDirectory.clearOwners(defaults: defaults)
+                defaults.removeObject(forKey: peopleKey)
+                defaults.removeObject(forKey: dismissedKey)
+                peopleNameRevision &+= 1
+                return ownersCleared && [peopleKey, dismissedKey].allSatisfy { defaults.object(forKey: $0) == nil }
+            }
+        }
+        DispatchQueue.main.async { reconcileBirthdayPrivacy() }
+        notifyPeopleNamesChanged()
+        let groupsCleared = clearGroups()
+        guard let avatarFiles else { return false }
+        do {
+            try avatarFiles.clear()
+            generationLock.withLock { avatarRevision &+= 1 }
+            return groupsCleared && cleared
+        } catch { return false }
+    }
+
+    static func scheduleBirthdayReminder(_ person: BearyPerson, edit: Edit) {
         let center = UNUserNotificationCenter.current()
         let identifier = "beary.people.birthday.\(person.id)"
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        cancelBirthdays([person.id])
         guard person.reminderOn, let month = person.birthdayMonth, let day = person.birthdayDay else { return }
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
@@ -367,7 +524,12 @@ enum BearyPeopleStore {
             content.title = person.name
             content.body = Self.birthdayReminderBody(name: person.name, birthdayDay: day)
             let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
-            center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+            DispatchQueue.main.async {
+                guard edit.active, people().contains(person) else { return }
+                center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)) { _ in
+                    DispatchQueue.main.async { reconcileBirthdayPrivacy() }
+                }
+            }
         }
     }
 
@@ -382,96 +544,431 @@ enum BearyPeopleStore {
 
     /// 提及派生：正文含 @名字（编辑器插入）或姓名命中，均算提及；
     /// 只认内容可露档（暗格/上锁/示例/占位不进时间线与照片墙）。
+    static func mentionSourceText(for entry: Entry) -> String {
+        (entry.title ?? "") + "\n" + (entry.content ?? "")
+    }
+
+    static func mentions(_ name: String, inSourceText body: String) -> Bool {
+        body.contains("@" + name) || body.contains(name)
+    }
+
     static func mentions(of person: BearyPerson, in entries: [Entry]) -> [Entry] {
         entries.filter { entry in
             guard entry.isContentExposable else { return false }
-            let body = (entry.title ?? "") + "\n" + (entry.content ?? "")
-            return body.contains("@" + person.name) || body.contains(person.name)
+            return mentions(person.name, inSourceText: mentionSourceText(for: entry))
         }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    /// Once-per-generation presentation work. Full disk proof is checked
+    /// before and after the worker, and once at publication. The in-process
+    /// fence covers all primary/trash publications (including failed marker
+    /// writes), and the remaining counters revoke displayed snapshots without
+    /// another archive.marker read from each cell/layout/photo callback.
+    struct PresentationStamp: Equatable {
+        let scope: ExposureScope
+        let groupsGeneration: Int
+        let groupsRevision: Int
+        let recognition: Bool
+        let avatarRevision: Int
+        let namesRevision: Int
+
+        init?(exposure: Exposure) {
+            guard exposure.sourceVerified else { return nil }
+            self.scope = exposure.scope
+            groupsGeneration = BearyPeopleStore.currentGroupsGeneration
+            groupsRevision = BearyPeopleStore.currentGroupsRevision
+            avatarRevision = BearyPeopleStore.currentAvatarRevision
+            namesRevision = BearyPeopleStore.currentPeopleNameRevision
+            recognition = BearyPeopleStore.photoRecognitionOn
+        }
+
+        func isCurrentForPresentation() -> Bool {
+            !BearyLocalClearDurableState.hasUnresolved
+                && (SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId) == scope.accountId
+                && SessionManager.shared.currentAuthEpoch == scope.authEpoch
+                && SessionManager.shared.currentSessionGeneration == scope.sessionGeneration
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == scope.ownerGeneration
+                && BearyTrashSyncStore.currentWriteSequence() == scope.trashSequence
+                && BearyTombstoneStore.currentPeopleExposureRevision() == scope.tombstoneRevision
+                && BearyPeoplePublicationFence.shared.current() == scope.publicationGeneration
+                && BearyPeopleStore.generationLock.withLock { BearyPeopleStore.exposureGeneration == scope.generation }
+                && groupsGeneration == BearyPeopleStore.currentGroupsGeneration
+                && groupsRevision == BearyPeopleStore.currentGroupsRevision
+                && avatarRevision == BearyPeopleStore.currentAvatarRevision
+                && namesRevision == BearyPeopleStore.currentPeopleNameRevision
+                && recognition == BearyPeopleStore.photoRecognitionOn
+        }
+
+        func isFullyCurrent() -> Bool {
+            isCurrentForPresentation() && scope.isCurrent()
+        }
+    }
+
+    static let presentationQueue = DispatchQueue(label: "beary.people.presentation", qos: .userInitiated)
+
+    private static var avatarFiles: BearyPersonAvatarFiles? {
+        BearyPaths.appSupport.map {
+            BearyPersonAvatarFiles(directory: $0.appendingPathComponent("beary-people-avatars", isDirectory: true))
+        }
+    }
+
+    /// All edits come from the main-thread People actions. The original
+    /// clear authority drains admitted edits before deleting this directory.
+    static func editAvatar(_ value: BearyPersonAvatar?, replacing previous: BearyPersonAvatar?,
+                           person: BearyPerson, in proof: Exposure, stamp: PresentationStamp,
+                           content: PersonPresentation, groups: [BearyFaceGroup], edit: Edit) -> Bool {
+        guard Thread.isMainThread, let avatarFiles, stamp.scope == proof.scope, edit.scope == proof.scope,
+              authorized(value, for: person, proof: proof, mentions: content.mentions, groups: groups)
+        else { return false }
+        return BearyLocalClearDurableState.withLocalMutation(edit.identity.clear) {
+            guard currentExposure()?.scope == proof.scope, stamp.isFullyCurrent(),
+                  displayedPeople(in: proof).contains(person) else { return false }
+            do {
+                let committed = try avatarFiles.commit(value, replacing: previous,
+                    owner: proof.scope.accountId, id: person.portraitID) {
+                    edit.active && edit.revision == currentPeopleNameRevision && stamp.isFullyCurrent()
+                }
+                guard committed else { return false }
+                generationLock.withLock { avatarRevision &+= 1 }
+                return true
+            } catch { return false }
+        } == true
+    }
+
+    static func authorized(_ choice: BearyPersonAvatar?, for person: BearyPerson, proof: Exposure,
+                           mentions: [Entry], groups: [BearyFaceGroup]) -> Bool {
+        guard let choice else { return true }
+        return choice.authorized(for: person, owner: proof.scope.accountId, index: proof.index,
+                                 mentions: mentions, owned: proof.ownedPhotos, groups: groups)
+    }
+
+    private static var avatarRevision = 0
+    static var currentAvatarRevision: Int { generationLock.withLock { avatarRevision } }
+
+    /// Worker only. A missing thumbnail or lost membership resolves to initials.
+    static func avatarImage(for person: BearyPerson, in proof: Exposure, mentions: [Entry],
+                            groups: [BearyFaceGroup]) -> UIImage? {
+        guard let files = avatarFiles,
+              proof.sourceVerified, proof.scope.isCurrent(),
+              let choice = try? files.read(owner: proof.scope.accountId, id: person.portraitID),
+              authorized(choice, for: person, proof: proof, mentions: mentions, groups: groups) else { return nil }
+        switch choice {
+        case let .picked(data, _): return UIImage(data: data)
+        case let .linked(ref, _), let .manualLink(ref, _):
+            guard let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) else { return nil }
+            return BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 160)
+        }
+    }
+
+    static func previousAvatar(person: BearyPerson, scope: ExposureScope) throws -> BearyPersonAvatar? {
+        guard let avatarFiles, scope.isCurrent() else { throw CocoaError(.fileReadNoPermission) }
+        return try avatarFiles.read(owner: scope.accountId, id: person.portraitID)
+    }
+
+    struct PersonPresentation {
+        let mentions: [Entry]
+        let photoRefs: [BearyFacePhotoRef]
+        var avatar: UIImage? = nil
+    }
+
+    /// Only the guarded presentation worker calls this. List and detail use
+    /// the same proof, already-sorted corpus and media policy; the list can
+    /// stop after three valid references, detail retains the full count.
+    static func personPresentation(of person: BearyPerson, in exposure: Exposure,
+                                   groups: [BearyFaceGroup], recognition: Bool,
+                                   photoLimit: Int? = nil) -> PersonPresentation {
+        if person.isDerived {
+            guard exposure.sourceVerified, let evidence = exposure.index.byName[person.name], evidence.id == person.id else {
+                return PersonPresentation(mentions: [], photoRefs: [])
+            }
+            var seen = Set<String>()
+            var photos: [BearyFacePhotoRef] = []
+            outer: for entry in evidence.entries {
+                guard let id = entry.id else { continue }
+                for key in entry.images ?? [] {
+                    let ref = BearyFacePhotoRef(entryId: id, imageKey: key)
+                    guard exposure.allowed.contains(ref), seen.insert(key).inserted else { continue }
+                    photos.append(ref)
+                    if let photoLimit, photos.count >= photoLimit { break outer }
+                }
+            }
+            return PersonPresentation(mentions: evidence.entries, photoRefs: photos,
+                avatar: avatarImage(for: person, in: exposure, mentions: evidence.entries, groups: []))
+        }
+        let mentions = mentions(of: person, in: exposure.entries)
+        let mentionedIds = Set(mentions.compactMap { $0.id })
+        let groupRefs: Set<BearyFacePhotoRef> = recognition
+            ? Set(groups.filter { $0.personId == person.id && !$0.ignored }.flatMap { $0.photos })
+            : []
+        var seenImages = Set<String>()
+        var refs: [BearyFacePhotoRef] = []
+        photos: for entry in exposure.entries {
+            guard entry.isContentExposable, let id = entry.id, !id.isEmpty else { continue }
+            for key in entry.images ?? [] {
+                let ref = BearyFacePhotoRef(entryId: id, imageKey: key)
+                guard exposure.allowed.contains(ref),
+                      mentionedIds.contains(id) || groupRefs.contains(ref),
+                      seenImages.insert(key).inserted else { continue }
+                refs.append(ref)
+                if let photoLimit, refs.count >= photoLimit { break photos }
+            }
+        }
+        return PersonPresentation(mentions: mentions, photoRefs: refs,
+            avatar: avatarImage(for: person, in: exposure, mentions: mentions, groups: groups))
     }
 
     static func visibleEntries() -> [Entry] { currentExposure()?.entries ?? [] }
 }
 
-// MARK: - 照片认人（默认关，只扫日记内照片）
+// MARK: - 照片认人（内置，只扫本机合法日记照片）
 
 enum BearyFaceScanner {
-    private static var scanning = false
+    // Single main-thread coordinator for both Review and People list. The
+    // lease linearizes the claim for the existing final group publication
+    // against cancellation. The lock never covers disk I/O or Vision.
+    final class PublicationLease {
+        private let lock = NSLock()
+        private var current = true
+        var isCurrent: Bool { lock.withLock { current } }
+        func cancel() { lock.withLock { current = false } }
+        func claimPublication() -> Bool { lock.withLock { current } }
+    }
 
-    private struct ScanWork {
+    private struct ScanWork: Hashable {
         let ref: BearyFacePhotoRef
         let rederiveGroupId: String?
+
+        var orderedKey: (String, String, String) {
+            (ref.entryId, ref.imageKey, rederiveGroupId ?? "")
+        }
     }
 
-    static func scanIfEnabled(exposure: BearyPeopleStore.Exposure?, completion: @escaping () -> Void) {
-        guard BearyPeopleStore.photoRecognitionOn, !scanning,
-              let exposure, exposure.scope.isCurrent() else { completion(); return }
-        scanning = true
-        let refs: [BearyFacePhotoRef] = exposure.entries
-            .filter { $0.isContentExposable }
-            .flatMap { entry in (entry.images ?? []).map { BearyFacePhotoRef(entryId: entry.id ?? "", imageKey: $0) } }
-            .filter { !$0.entryId.isEmpty }
-        let currentGroups = BearyPeopleStore.groups()
-        let projected = BearyPeopleExposurePolicy.visibleGroups(currentGroups, allowed: exposure.allowed)
-        let known = Set(projected.flatMap { $0.photos })
-        let rederive = currentGroups.compactMap { group -> ScanWork? in
-            guard !group.ignored,
-                  !BearyPeopleExposurePolicy.hasAuthorizedFeatureSource(group, allowed: exposure.allowed),
-                  let ref = group.photos.first(where: { exposure.allowed.contains($0) }) else { return nil }
-            return ScanWork(ref: ref, rederiveGroupId: group.id)
-        }
-        let fresh = refs.filter { !known.contains($0) }.map { ScanWork(ref: $0, rederiveGroupId: nil) }
-        let todo = Array((rederive + fresh).prefix(200))
-        // 开扫拍代次：扫描途中关开关／全删会递增代次，本轮写回
-        // 凭旧代次被丢弃，不把已清的人脸组写回来。
+    private struct Request {
+        let owner: UUID
+        let exposure: BearyPeopleStore.Exposure
+        let mayContinue: () -> Bool
+        let completion: () -> Void
+    }
+
+    private final class Run {
+        let request: Request
+        let lease = PublicationLease()
         let generation = BearyPeopleStore.currentGroupsGeneration
         let startingRevision = BearyPeopleStore.currentGroupsRevision
-        scanNext(todo, index: 0, generation: generation, exposure: exposure) {
-            scanning = false
-            if startingRevision != BearyPeopleStore.currentGroupsRevision {
-                BearyBroadcast.post(name: .bearyPeopleGroupsDidChange)
+        var lastNotifiedRevision = BearyPeopleStore.currentGroupsRevision
+        var work: [ScanWork] = []
+        var index = 0
+        init(_ request: Request) { self.request = request }
+    }
+
+    private struct FairState {
+        let scope: BearyPeopleStore.ExposureScope
+        let generation: Int
+        var revision: Int
+        var last: ScanWork?
+        var noFace = Set<BearyFacePhotoRef>()
+    }
+
+    private enum ScanOutcome {
+        case attempted
+        case verifiedNoFace
+        case committed(expectedRevision: Int)
+    }
+
+    private static var active: Run?
+    private static var pending: Request?
+    private static var fair: FairState?
+    private static let batchSize = 200
+    private static let noFaceLimit = 4096
+
+    @discardableResult
+    static func scanIfEnabled(exposure: BearyPeopleStore.Exposure?, owner: UUID,
+                              mayContinue: @escaping () -> Bool,
+                              completion: @escaping () -> Void) -> Bool {
+        guard Thread.isMainThread, BearyPeopleStore.photoRecognitionOn, mayContinue(),
+              let exposure, exposure.sourceVerified else { completion(); return false }
+        let request = Request(owner: owner, exposure: exposure, mayContinue: mayContinue, completion: completion)
+        if let run = active {
+            if run.lease.isCurrent && run.request.owner == owner && run.request.exposure.scope == exposure.scope {
+                return true
             }
-            completion()
+            // A newer visible owner/scope is remembered even if the previous
+            // scan finds no groups and therefore produces no group notification.
+            run.lease.cancel()
+            pending = request
+            return true
+        }
+        start(request)
+        return true
+    }
+
+    static func cancel(owner: UUID) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { cancel(owner: owner) }
+            return
+        }
+        if pending?.owner == owner { pending = nil }
+        if active?.request.owner == owner { active?.lease.cancel() }
+    }
+
+    private static func start(_ request: Request) {
+        guard request.mayContinue(), request.exposure.sourceVerified else { request.completion(); return }
+        let run = Run(request)
+        active = run
+        let scope = request.exposure.scope
+        if fair?.scope != scope || fair?.generation != run.generation || fair?.revision != run.startingRevision {
+            fair = FairState(scope: scope, generation: run.generation, revision: run.startingRevision)
+        }
+        let cursor = fair?.last
+        let cachedNoFace = fair?.noFace ?? []
+        DispatchQueue.global(qos: .utility).async {
+            let exposure = request.exposure
+            guard run.lease.isCurrent, exposure.scope.isCurrent(),
+                  run.generation == BearyPeopleStore.currentGroupsGeneration else {
+                DispatchQueue.main.async { finish(run) }
+                return
+            }
+            let refs = Set(exposure.entries.filter { $0.isContentExposable }.flatMap { entry in
+                (entry.images ?? []).map { BearyFacePhotoRef(entryId: entry.id ?? "", imageKey: $0) }
+            }).intersection(exposure.allowed)
+            let groupRevision = BearyPeopleStore.currentGroupsRevision
+            let groups = BearyPeopleStore.groups()
+            let projected = BearyPeopleExposurePolicy.visibleGroups(groups, allowed: exposure.allowed)
+            let known = Set(projected.flatMap { $0.photos })
+            let rederive = groups.compactMap { group -> ScanWork? in
+                guard !group.ignored,
+                      !BearyPeopleExposurePolicy.hasAuthorizedFeatureSource(group, allowed: exposure.allowed),
+                      let ref = group.photos.first(where: { exposure.allowed.contains($0) }) else { return nil }
+                return ScanWork(ref: ref, rederiveGroupId: group.id)
+            }
+            let sameGroupSource = groupRevision == run.startingRevision
+                && groupRevision == BearyPeopleStore.currentGroupsRevision
+            let fresh = refs.subtracting(known).subtracting(sameGroupSource ? cachedNoFace : [])
+                .map { ScanWork(ref: $0, rederiveGroupId: nil) }
+            let ordered = Set(rederive + fresh).sorted { $0.orderedKey < $1.orderedKey }
+            // Locate the next stable identity even if the previous item was
+            // successfully grouped/removed. Missing bytes never hold the cursor.
+            let pivot = (sameGroupSource ? cursor : nil).flatMap { previous in
+                ordered.firstIndex { $0.orderedKey > previous.orderedKey }
+            } ?? 0
+            let rotated = Array(ordered[pivot...]) + Array(ordered[..<pivot])
+            DispatchQueue.main.async {
+                guard active === run, run.lease.isCurrent, request.mayContinue() else { finish(run); return }
+                if !sameGroupSource || groupRevision != BearyPeopleStore.currentGroupsRevision {
+                    fair = FairState(scope: exposure.scope, generation: run.generation,
+                                     revision: BearyPeopleStore.currentGroupsRevision)
+                }
+                run.work = rotated
+                nextBatch(run)
+            }
         }
     }
 
-    private static func scanNext(_ refs: [ScanWork], index: Int, generation: Int,
-                                 exposure: BearyPeopleStore.Exposure, done: @escaping () -> Void) {
-        guard index < refs.count, BearyPeopleStore.photoRecognitionOn,
-              generation == BearyPeopleStore.currentGroupsGeneration, exposure.scope.isCurrent() else { done(); return }
-        let work = refs[index]
-        let ref = work.ref
-        guard exposure.allows(ref), let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) else {
-            scanNext(refs, index: index + 1, generation: generation, exposure: exposure, done: done)
+    private static func finish(_ run: Run) {
+        guard active === run else { return }
+        run.lease.cancel()
+        active = nil
+        // Drain remembered work before any completion or notification can
+        // reenter the coordinator. It does not rely on a face being found.
+        let queued = pending
+        pending = nil
+        if let queued { start(queued) }
+        reportGroupChanges(run)
+        run.request.completion()
+    }
+
+    private static func reportGroupChanges(_ run: Run) {
+        let revision = BearyPeopleStore.currentGroupsRevision
+        guard run.lastNotifiedRevision != revision else { return }
+        run.lastNotifiedRevision = revision
+        BearyBroadcast.post(name: .bearyPeopleGroupsDidChange)
+    }
+
+    private static func nextBatch(_ run: Run) {
+        guard active === run, run.lease.isCurrent, run.request.mayContinue(),
+              run.generation == BearyPeopleStore.currentGroupsGeneration else { finish(run); return }
+        guard run.index < run.work.count else { finish(run); return }
+        let end = min(run.index + batchSize, run.work.count)
+        next(run, batchEnd: end)
+    }
+
+    private static func next(_ run: Run, batchEnd: Int) {
+        guard active === run, run.lease.isCurrent, run.request.mayContinue(),
+              run.generation == BearyPeopleStore.currentGroupsGeneration else { finish(run); return }
+        if run.index == batchEnd {
+            // First valid unnamed group may make the hidden module visible
+            // long before a whole library has finished scanning.
+            reportGroupChanges(run)
+            // Yield between bounded batches. Each work identity is attempted
+            // at most once in this visit; unavailable images retry next visit.
+            DispatchQueue.main.async { nextBatch(run) }
             return
         }
-        BearyImageLoader.shared.load(url: url, downsampleToWidth: 640) { image in
-            DispatchQueue.global(qos: .utility).async {
-                let next = {
-                    DispatchQueue.main.async {
-                        scanNext(refs, index: index + 1, generation: generation, exposure: exposure, done: done)
+        let work = run.work[run.index]
+        let ref = work.ref
+        run.index += 1
+        if fair?.scope == run.request.exposure.scope && fair?.generation == run.generation {
+            fair?.last = work
+        }
+        let exposure = run.request.exposure
+        DispatchQueue.global(qos: .utility).async {
+            let completed: (ScanOutcome) -> Void = { outcome in
+                DispatchQueue.main.async {
+                    guard active === run, run.lease.isCurrent else { finish(run); return }
+                    if fair?.scope == exposure.scope && fair?.generation == run.generation {
+                        let revision = BearyPeopleStore.currentGroupsRevision
+                        if case .committed(let expected) = outcome, revision == expected {
+                            fair?.revision = revision
+                        } else if fair?.revision != revision {
+                            // A different writer changed groups; discard cached
+                            // negatives/cursor rather than borrowing old proof.
+                            fair = FairState(scope: exposure.scope, generation: run.generation, revision: revision)
+                        } else if case .verifiedNoFace = outcome, work.rederiveGroupId == nil,
+                                  (fair?.noFace.count ?? 0) < noFaceLimit {
+                            fair?.noFace.insert(ref)
+                        }
                     }
-                }
-                if let image, let cg = image.cgImage {
-                    process(cgImage: cg, work: work, generation: generation, exposure: exposure, completion: next)
-                } else {
-                    next()
+                    next(run, batchEnd: batchEnd)
                 }
             }
+            guard run.lease.isCurrent, exposure.scope.isCurrent(),
+                  run.generation == BearyPeopleStore.currentGroupsGeneration else {
+                DispatchQueue.main.async { finish(run) }
+                return
+            }
+            guard exposure.allowed.contains(ref),
+                  let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true),
+                  let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 640),
+                  let cg = image.cgImage else { completed(.attempted); return }
+            process(cgImage: cg, work: work, generation: run.generation,
+                    exposure: exposure, lease: run.lease, completion: completed)
         }
     }
 
     private static func process(cgImage: CGImage, work: ScanWork, generation: Int,
-                                exposure: BearyPeopleStore.Exposure, completion: @escaping () -> Void) {
+                                exposure: BearyPeopleStore.Exposure, lease: PublicationLease,
+                                completion: @escaping (ScanOutcome) -> Void) {
         let ref = work.ref
         var submitted = false
-        defer { if !submitted { completion() } }
-        guard exposure.allows(ref), BearyPeopleStore.photoRecognitionOn,
+        var outcome: ScanOutcome = .attempted
+        defer { if !submitted { completion(outcome) } }
+        guard lease.isCurrent, exposure.allows(ref), BearyPeopleStore.photoRecognitionOn,
               generation == BearyPeopleStore.currentGroupsGeneration else { return }
         let request = VNDetectFaceRectanglesRequest()
         let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
         guard (try? handler.perform([request])) != nil,
-              let faces = request.results, !faces.isEmpty else { return }
+              let faces = request.results else { return }
+        if faces.isEmpty {
+            // Only immutable content-hashed local bytes that completed Vision
+            // can be remembered as negative. Missing/failed/legacy files retry.
+            if lease.isCurrent, exposure.allows(ref), BearyCloudKitSync.isContentHash(ref.imageKey),
+               let local = BearyCloudKitSync.localMediaFileURL(forKey: ref.imageKey),
+               BearyCloudKitSync.verifyMediaFile(at: local, expectedHash: ref.imageKey),
+               lease.isCurrent, exposure.allows(ref) {
+                outcome = .verifiedNoFace
+            }
+            return
+        }
         // 一张照片多人：只取最大脸进组（轻版，宁拆不并）。
         guard let face = faces.max(by: { $0.boundingBox.width < $1.boundingBox.width }) else { return }
         let w = CGFloat(cgImage.width), h = CGFloat(cgImage.height)
@@ -482,14 +979,14 @@ enum BearyFaceScanner {
             .intersection(CGRect(x: 0, y: 0, width: w, height: h))
         guard cropRect.width > 24, cropRect.height > 24,
               let cropped = cgImage.cropping(to: cropRect) else { return }
-        guard exposure.allows(ref), BearyPeopleStore.photoRecognitionOn,
+        guard lease.isCurrent, exposure.allows(ref), BearyPeopleStore.photoRecognitionOn,
               generation == BearyPeopleStore.currentGroupsGeneration else { return }
         let printRequest = VNGenerateImageFeaturePrintRequest()
         let printHandler = VNImageRequestHandler(cgImage: cropped, options: [:])
         guard (try? printHandler.perform([printRequest])) != nil,
               let print = printRequest.results?.first as? VNFeaturePrintObservation else { return }
         guard let data = try? NSKeyedArchiver.archivedData(withRootObject: print, requiringSecureCoding: true),
-              exposure.allows(ref), BearyPeopleStore.photoRecognitionOn else { return }
+              lease.isCurrent, exposure.allows(ref), BearyPeopleStore.photoRecognitionOn else { return }
         let revision = BearyPeopleStore.currentGroupsRevision
         var groups = BearyPeopleStore.groups()
         if let groupId = work.rederiveGroupId {
@@ -520,10 +1017,12 @@ enum BearyFaceScanner {
                     photos: [ref], featureData: data, ignored: false, featureSource: ref))
             }
         }
-        guard exposure.allows(ref), BearyPeopleStore.photoRecognitionOn else { return }
+        guard lease.isCurrent, exposure.allows(ref), BearyPeopleStore.photoRecognitionOn else { return }
         submitted = true
         BearyPeopleStore.saveGroups(groups, expectedRevision: revision, generation: generation,
-                                    exposure: exposure.scope, notifyChange: false) { _ in completion() }
+                                    exposure: exposure.scope, notifyChange: false, scanLease: lease) { ok in
+            completion(ok ? .committed(expectedRevision: revision + 1) : .attempted)
+        }
     }
 }
 
@@ -537,7 +1036,8 @@ enum BearyPeopleModule {
     }
 
     static func make(entries: [Entry], groups: [BearyFaceGroup], width: CGFloat, onTap: @escaping () -> Void) -> UIView? {
-        let people = BearyPeopleStore.people()
+        let proof = BearyPeopleStore.currentExposure()
+        let people = BearyPeopleStore.displayedPeople(in: proof)
         let unnamed = groups.filter { $0.personId == nil && !$0.ignored }
         guard isVisible(people: people, groups: groups) else { return nil }
         let container = UIView()
@@ -554,14 +1054,14 @@ enum BearyPeopleModule {
         chevron.frame = CGRect(x: width - 36, y: 6, width: 16, height: 16)
         container.addSubview(chevron)
         // 内容露出来：最近提及的人物首字圆 + 名字横排，未命名组提示起名。
-        let sorted = people.sorted { a, b in
-            let la = BearyPeopleStore.mentions(of: a, in: entries).first?.createdAt ?? a.createdAt
-            let lb = BearyPeopleStore.mentions(of: b, in: entries).first?.createdAt ?? b.createdAt
-            return la > lb
-        }
+        let sorted = people.map { person -> (BearyPerson, Int) in
+            let date = person.isDerived ? person.createdAt
+                : (BearyPeopleStore.mentions(of: person, in: entries).first?.createdAt ?? person.createdAt)
+            return (person, date)
+        }.sorted { $0.1 > $1.1 }.map { $0.0 }
         var x: CGFloat = 20
         for person in sorted.prefix(6) {
-            let chip = makeAvatarChip(name: person.name)
+            let chip = makeAvatarChip(person: person, proof: proof)
             chip.frame = CGRect(x: x, y: 36, width: 52, height: 60)
             container.addSubview(chip)
             x += 60
@@ -594,7 +1094,8 @@ enum BearyPeopleModule {
         return container
     }
 
-    static func makeAvatarChip(name: String) -> UIView {
+    static func makeAvatarChip(person: BearyPerson, proof: BearyPeopleStore.Exposure?) -> UIView {
+        let name = person.name
         let chip = UIView()
         let circle = UIView()
         circle.backgroundColor = BearyColors.surface2
@@ -609,6 +1110,25 @@ enum BearyPeopleModule {
         initial.text = String(name.prefix(1))
         initial.frame = circle.bounds
         circle.addSubview(initial)
+        if let proof, let stamp = BearyPeopleStore.PresentationStamp(exposure: proof) {
+            BearyPeopleStore.presentationQueue.async { [weak circle, weak initial] in
+                guard stamp.isFullyCurrent() else { return }
+                let mentions = person.isDerived ? (proof.index.byName[name]?.entries ?? [])
+                    : BearyPeopleStore.mentions(of: person, in: proof.entries)
+                let groups = person.isDerived ? [] : BearyPeopleStore.visibleGroups(in: proof)
+                guard let image = BearyPeopleStore.avatarImage(for: person, in: proof,
+                      mentions: mentions, groups: groups), stamp.isFullyCurrent() else { return }
+                DispatchQueue.main.async {
+                    guard let circle, stamp.isCurrentForPresentation() else { return }
+                    let portrait = UIImageView(frame: circle.bounds)
+                    portrait.contentMode = .scaleAspectFill
+                    portrait.image = image
+                    circle.clipsToBounds = true
+                    initial?.isHidden = true
+                    circle.addSubview(portrait)
+                }
+            }
+        }
         let label = UILabel()
         label.font = BearyDynamicType.captionFont()
         label.adjustsFontForContentSizeCategory = true
@@ -623,16 +1143,346 @@ enum BearyPeopleModule {
 
 // MARK: - 人物列表
 
+/// 人物页纸叠：最多三张合法近照。每一页同一个纸叠，原生分页让
+/// 横向手势跟手；竖向滚动仍交列表。底图只是缩略图，不用于认人。
+private final class BearyPersonPaperDeck: UIView, UIScrollViewDelegate {
+    private static let photoSide: CGFloat = 64
+    private static let maxPhotos = 3
+    static let deckHeight = photoSide + BearySpace.lg
+    private let scroll = UIScrollView()
+    private var pages: [UIView] = []
+    private var imageViews: [BearyFacePhotoRef: [UIImageView]] = [:]
+    private(set) var refs: [BearyFacePhotoRef] = []
+    private var pageIndex = 0
+    private var needsInitialOffset = false
+    private var lastPageWidth: CGFloat = 0
+    var onPageChange: ((BearyFacePhotoRef) -> Void)?
+    var onOpen: (() -> Void)?
+
+    static func width(for count: Int) -> CGFloat {
+        photoSide + CGFloat(max(0, min(maxPhotos, count) - 1)) * BearySpace.md + BearySpace.sm
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        scroll.isPagingEnabled = true
+        scroll.isDirectionalLockEnabled = true
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.showsVerticalScrollIndicator = false
+        scroll.alwaysBounceHorizontal = false
+        scroll.contentInsetAdjustmentBehavior = .never
+        scroll.delegate = self
+        scroll.accessibilityElementsHidden = true
+        scroll.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(openPerson)))
+        addSubview(scroll)
+        isAccessibilityElement = true
+        accessibilityLabel = NSLocalizedString("people.detail.photos", comment: "")
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(_ refs: [BearyFacePhotoRef], initial: BearyFacePhotoRef?) {
+        revoke()
+        self.refs = Array(refs.prefix(Self.maxPhotos))
+        pageIndex = initial.flatMap { self.refs.firstIndex(of: $0) } ?? 0
+        scroll.isScrollEnabled = self.refs.count > 1
+        accessibilityTraits = self.refs.count > 1 ? .adjustable : .button
+        for pageIndex in self.refs.indices {
+            let page = UIView()
+            page.isUserInteractionEnabled = false
+            scroll.addSubview(page)
+            pages.append(page)
+            // 背纸后加前卡，露出背后的图；各页共用一次读取的图像。
+            for rank in self.refs.indices.reversed() {
+                let ref = self.refs[(pageIndex + rank) % self.refs.count]
+                let paper = UIView()
+                paper.backgroundColor = BearyColors.surface1
+                paper.layer.cornerRadius = BearyCorners.small
+                paper.clipsToBounds = true
+                let image = UIImageView()
+                image.contentMode = .scaleAspectFill
+                image.backgroundColor = BearyColors.surface2
+                image.layer.cornerRadius = BearyCorners.small
+                image.clipsToBounds = true
+                image.accessibilityIgnoresInvertColors = true
+                paper.addSubview(image)
+                page.addSubview(paper)
+                imageViews[ref, default: []].append(image)
+            }
+        }
+        needsInitialOffset = true
+        setNeedsLayout()
+        updateAccessibility()
+    }
+
+    /// 立即撤销全部旧位图、页面及可访问值；复用／曝光失效均走此处。
+    func revoke() {
+        pages.forEach { $0.removeFromSuperview() }
+        pages.removeAll()
+        imageViews.removeAll()
+        refs.removeAll()
+        pageIndex = 0
+        needsInitialOffset = true
+        scroll.setContentOffset(.zero, animated: false)
+        scroll.contentSize = .zero
+        accessibilityValue = nil
+    }
+
+    func applyImage(_ image: UIImage, to ref: BearyFacePhotoRef) {
+        imageViews[ref]?.forEach { $0.image = image }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        scroll.frame = bounds
+        guard bounds.width > 0 else { return }
+        let size = min(Self.photoSide,
+                       bounds.width - BearySpace.sm - CGFloat(max(0, refs.count - 1)) * BearySpace.md)
+        guard size > 0 else { return }
+        for (index, page) in pages.enumerated() {
+            page.frame = CGRect(x: CGFloat(index) * bounds.width, y: 0, width: bounds.width, height: bounds.height)
+            for (index, paper) in page.subviews.enumerated() {
+                let rank = refs.count - 1 - index
+                paper.frame = CGRect(x: BearySpace.xs + CGFloat(rank) * BearySpace.md,
+                                     y: BearySpace.xs + CGFloat(rank) * BearySpace.xs,
+                                     width: size, height: size)
+                paper.subviews.first?.frame = paper.bounds.insetBy(dx: BearySpace.xs, dy: BearySpace.xs)
+            }
+        }
+        scroll.contentSize = CGSize(width: bounds.width * CGFloat(pages.count), height: bounds.height)
+        if needsInitialOffset || bounds.width != lastPageWidth {
+            scroll.setContentOffset(CGPoint(x: CGFloat(pageIndex) * bounds.width, y: 0), animated: false)
+            needsInitialOffset = false
+            lastPageWidth = bounds.width
+        }
+    }
+
+    @objc private func openPerson() { onOpen?() }
+
+    private func updateAccessibility() {
+        accessibilityValue = refs.isEmpty ? nil : "\(pageIndex + 1) / \(refs.count)"
+    }
+
+    private func setPage(_ index: Int, scrollToPage: Bool) {
+        guard refs.indices.contains(index), pageIndex != index else { return }
+        pageIndex = index
+        if scrollToPage && bounds.width > 0 {
+            scroll.setContentOffset(CGPoint(x: CGFloat(index) * bounds.width, y: 0),
+                                    animated: BearyMotion.animated(true))
+        }
+        updateAccessibility()
+        onPageChange?(refs[index])
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { settlePage() }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { settlePage() }
+    }
+    private func settlePage() {
+        guard bounds.width > 0, !refs.isEmpty else { return }
+        setPage(min(refs.count - 1, max(0, Int((scroll.contentOffset.x / bounds.width).rounded()))),
+                scrollToPage: false)
+    }
+    override func accessibilityIncrement() { setPage(pageIndex + 1, scrollToPage: true) }
+    override func accessibilityDecrement() { setPage(pageIndex - 1, scrollToPage: true) }
+    override func accessibilityActivate() -> Bool { openPerson(); return true }
+}
+
+private final class BearyPersonListCell: UITableViewCell {
+    static let reuseID = "BearyPersonListCell"
+    private static let avatarDiameter: CGFloat = 44
+    private let openButton = UIButton(type: .custom)
+    private let initial = UILabel()
+    private let portrait = UIImageView()
+    private let nameLabel = UILabel()
+    private let countLabel = UILabel()
+    private let deck = BearyPersonPaperDeck()
+    private var deckWidth: NSLayoutConstraint?
+    private var binding = UUID()
+    private var onOpen: (() -> Void)?
+    private var proofIsCurrent: (() -> Bool)?
+    private(set) var representedPersonID: String?
+    /// 上屏回包严格验证代表身份；冷图仅后台读本地现有缓存/媒体，
+    /// 不为人物预览引入网络请求或新的头像数据。
+    private static let imageQueue = DispatchQueue(label: "beary.people.list.photos", qos: .userInitiated)
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = BearyColors.bg
+        selectionStyle = .default
+        isAccessibilityElement = false
+        openButton.translatesAutoresizingMaskIntoConstraints = false
+        openButton.addTarget(self, action: #selector(openPerson), for: .touchUpInside)
+        openButton.bearyAddPressFeedback()
+        initial.translatesAutoresizingMaskIntoConstraints = false
+        initial.font = BearyDynamicType.cardTitleFont()
+        initial.adjustsFontForContentSizeCategory = true
+        initial.adjustsFontSizeToFitWidth = true
+        initial.textColor = BearyColors.ink
+        initial.backgroundColor = BearyColors.surface2
+        initial.textAlignment = .center
+        initial.layer.cornerRadius = Self.avatarDiameter / 2
+        initial.clipsToBounds = true
+        portrait.frame = CGRect(x: 0, y: 0, width: Self.avatarDiameter, height: Self.avatarDiameter)
+        portrait.contentMode = .scaleAspectFill
+        initial.addSubview(portrait)
+        nameLabel.font = BearyDynamicType.cardTitleFont()
+        nameLabel.adjustsFontForContentSizeCategory = true
+        nameLabel.textColor = BearyColors.ink
+        nameLabel.numberOfLines = 0
+        countLabel.font = BearyDynamicType.captionFont()
+        countLabel.adjustsFontForContentSizeCategory = true
+        countLabel.textColor = BearyColors.gray
+        countLabel.numberOfLines = 0
+        let labels = UIStackView(arrangedSubviews: [nameLabel, countLabel])
+        labels.axis = .vertical
+        labels.spacing = BearySpace.xs
+        let identity = UIStackView(arrangedSubviews: [initial, labels])
+        identity.alignment = .center
+        identity.spacing = BearySpace.md
+        identity.translatesAutoresizingMaskIntoConstraints = false
+        identity.isUserInteractionEnabled = false
+        identity.accessibilityElementsHidden = true
+        openButton.addSubview(identity)
+        NSLayoutConstraint.activate([
+            initial.widthAnchor.constraint(equalToConstant: Self.avatarDiameter),
+            initial.heightAnchor.constraint(equalToConstant: Self.avatarDiameter),
+            identity.leadingAnchor.constraint(equalTo: openButton.leadingAnchor),
+            identity.trailingAnchor.constraint(equalTo: openButton.trailingAnchor),
+            identity.topAnchor.constraint(equalTo: openButton.topAnchor),
+            identity.bottomAnchor.constraint(equalTo: openButton.bottomAnchor),
+        ])
+        deck.translatesAutoresizingMaskIntoConstraints = false
+        deck.onOpen = { [weak self] in self?.openPerson() }
+        let row = UIStackView(arrangedSubviews: [openButton, deck])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = BearySpace.md
+        row.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(row)
+        let width = deck.widthAnchor.constraint(equalToConstant: BearyPersonPaperDeck.width(for: 3))
+        width.priority = .defaultHigh
+        deckWidth = width
+        NSLayoutConstraint.activate([
+            width,
+            deck.heightAnchor.constraint(equalToConstant: BearyPersonPaperDeck.deckHeight),
+            openButton.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.avatarDiameter),
+            row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: BearySpace.md),
+            row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -BearySpace.md),
+            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: BearySpace.lg),
+            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -BearySpace.lg),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        revokePhotos()
+        representedPersonID = nil
+        onOpen = nil
+    }
+
+    func revokePhotos() {
+        binding = UUID()
+        proofIsCurrent = nil
+        portrait.image = nil
+        if let name = nameLabel.text { initial.text = String(name.prefix(1)) }
+        if representedPersonID?.hasPrefix("mention.") == true {
+            initial.text = nil
+            nameLabel.text = nil
+            countLabel.text = nil
+            openButton.accessibilityLabel = nil
+            openButton.accessibilityValue = nil
+            onOpen = nil
+        }
+        deck.revoke()
+        deck.onPageChange = nil
+        deck.isHidden = true
+        accessibilityElements = [openButton]
+    }
+
+    func validateVisibleProof() {
+        if proofIsCurrent?() != true { revokePhotos() }
+    }
+
+    func configure(person: BearyPerson, countText: String,
+                   photoRefs: [BearyFacePhotoRef], initialPhoto: BearyFacePhotoRef?,
+                   proof: BearyPeopleStore.Exposure?, isCurrent: @escaping () -> Bool, avatar: UIImage?,
+                   onOpen: @escaping () -> Void, onPage: @escaping (BearyFacePhotoRef) -> Void) {
+        revokePhotos()
+        representedPersonID = person.id
+        self.onOpen = onOpen
+        initial.text = String(person.name.prefix(1))
+        nameLabel.text = person.name
+        countLabel.text = countText
+        countLabel.isHidden = countText.isEmpty
+        openButton.accessibilityLabel = person.name
+        openButton.accessibilityValue = countText.isEmpty ? nil : countText
+        guard let proof, isCurrent() else { return }
+        let refs = Array(photoRefs.prefix(3).filter { proof.allowed.contains($0) })
+        proofIsCurrent = isCurrent
+        portrait.image = avatar
+        if avatar != nil { initial.text = nil }
+        guard !refs.isEmpty else { return }
+        let token = binding
+        deckWidth?.constant = BearyPersonPaperDeck.width(for: refs.count)
+        deck.configure(refs, initial: initialPhoto)
+        deck.isHidden = false
+        accessibilityElements = [openButton, deck]
+        deck.onPageChange = { [weak self] ref in
+            guard let self, self.binding == token, isCurrent(), proof.allowed.contains(ref) else { return }
+            onPage(ref)
+        }
+        let width = BearyPersonPaperDeck.deckHeight * UIScreen.main.scale
+        for ref in refs {
+            guard proof.allowed.contains(ref), let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) else { continue }
+            Self.imageQueue.async { [weak self] in
+                guard proof.scope.isCurrent(), proof.allowed.contains(ref) else { return }
+                let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: width)
+                guard proof.scope.isCurrent() else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.binding == token, self.representedPersonID == person.id,
+                          isCurrent(), proof.allowed.contains(ref), self.deck.refs.contains(ref) else { return }
+                    if let image { self.deck.applyImage(image, to: ref) }
+                }
+            }
+        }
+    }
+
+    @objc private func openPerson() { onOpen?() }
+}
+
 final class BearyPeopleListViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private let tableView = UITableView(frame: .zero, style: .plain)
-    private var entries: [Entry] = []
     private var people: [BearyPerson] = []
     private var unnamed: [BearyFaceGroup] = []
+    private struct RowProjection {
+        let person: BearyPerson
+        let mentionsCount: Int
+        let latestMentionAt: Int
+        let photoRefs: [BearyFacePhotoRef]
+        let avatar: UIImage?
+    }
+    private struct ProjectionKey: Equatable {
+        let stamp: BearyPeopleStore.PresentationStamp?
+        let people: [BearyPerson]
+    }
+    private var projectionKey: ProjectionKey?
+    private var publishedStamp: BearyPeopleStore.PresentationStamp?
+    private var rowsByPersonID: [String: RowProjection] = [:]
+    private var projectionGeneration = 0
+    private var photoPositions: [String: BearyFacePhotoRef] = [:]
     private var exposure: BearyPeopleStore.Exposure?
+    private let recognitionScanOwner = UUID()
+    private var recognitionScanScope: BearyPeopleStore.ExposureScope?
 
     deinit {
+        BearyFaceScanner.cancel(owner: recognitionScanOwner)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     override func viewDidLoad() {
@@ -649,6 +1499,8 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         tableView.separatorStyle = .none
         tableView.dataSource = self
         tableView.delegate = self
+        tableView.register(BearyPersonListCell.self, forCellReuseIdentifier: BearyPersonListCell.reuseID)
+        tableView.rowHeight = UITableView.automaticDimension
         tableView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(tableView)
         NSLayoutConstraint.activate([
@@ -661,42 +1513,126 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
             name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(groupsChanged),
             name: .bearyPeopleGroupsDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(stopRecognitionVisit),
+            name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(exposureChanged),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
         reload()
     }
 
     @objc private func exposureChanged() { reload() }
     @objc private func groupsChanged() { refresh() }
 
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
         reload()
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopRecognitionVisit()
+    }
+
+    @objc private func stopRecognitionVisit() {
+        recognitionScanScope = nil
+        BearyFaceScanner.cancel(owner: recognitionScanOwner)
+    }
+
     /// 只刷数据与表格，不触发扫描。扫描完成回调只能调它：
-    /// scanIfEnabled 在认人关/扫描中/无待扫时同步回调 completion，
+    /// scanIfEnabled 在拒绝/扫描中时同步回调 completion，
     /// 回调若再调 reload 会 reload→scan→completion→reload 无限递归栈溢出（154 真机闪退）。
     private func refresh() {
-        exposure = BearyPeopleStore.currentExposure()
-        entries = exposure?.entries ?? []
-        people = BearyPeopleStore.people().sorted { a, b in
-            let la = BearyPeopleStore.mentions(of: a, in: entries).first?.createdAt ?? a.createdAt
-            let lb = BearyPeopleStore.mentions(of: b, in: entries).first?.createdAt ?? b.createdAt
-            return la > lb
+        let proof = BearyPeopleStore.currentExposure()
+        let rawPeople = BearyPeopleStore.displayedPeople(in: proof)
+        if navigationItem.rightBarButtonItems?.count == 2, undoScope == nil || undoScope != proof?.scope {
+            undoScope = nil
+            navigationItem.rightBarButtonItems = navigationItem.rightBarButtonItems.map { Array($0.prefix(1)) }
         }
-        unnamed = BearyPeopleStore.visibleGroups(in: exposure).filter { $0.personId == nil && !$0.ignored }
+        let stamp = proof.flatMap { BearyPeopleStore.PresentationStamp(exposure: $0) }
+        let key = ProjectionKey(stamp: stamp, people: rawPeople)
+        // viewDidLoad/viewWillAppear and a no-work face scan can report the
+        // same generation more than once. No new scan, no row flash.
+        if projectionKey == key, stamp?.isCurrentForPresentation() != false { return }
+
+        projectionGeneration += 1
+        let generation = projectionGeneration
+        projectionKey = key
+        publishedStamp = nil
+        rowsByPersonID.removeAll()
+        unnamed.removeAll()
+        // Immediately revoke old screens while the next snapshot is computed.
+        tableView.visibleCells.compactMap { $0 as? BearyPersonListCell }.forEach { $0.revokePhotos() }
+        let priorScope = exposure?.scope
+        exposure = proof
+        if priorScope?.accountId != proof?.scope.accountId || priorScope?.authEpoch != proof?.scope.authEpoch
+            || priorScope?.sessionGeneration != proof?.scope.sessionGeneration {
+            photoPositions.removeAll()
+        }
+        people = rawPeople.filter { !$0.isDerived }.sorted { $0.createdAt > $1.createdAt }
         tableView.reloadData()
+        guard let proof, let stamp else { return }
+
+        BearyPeopleStore.presentationQueue.async { [weak self] in
+            let abandon = { [weak self] in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.projectionGeneration == generation, self.projectionKey == key else { return }
+                    self.projectionKey = nil
+                    self.reload()
+                }
+            }
+            guard stamp.isFullyCurrent() else { abandon(); return }
+            let visibleGroups = BearyPeopleStore.visibleGroups(in: proof)
+            let unnamed = visibleGroups.filter { $0.personId == nil && !$0.ignored }
+            let named = visibleGroups.filter { $0.personId != nil && !$0.ignored }
+            var projected: [RowProjection] = []
+            for person in rawPeople {
+                guard stamp.isCurrentForPresentation() else { abandon(); return }
+                let content = BearyPeopleStore.personPresentation(of: person, in: proof,
+                    groups: named, recognition: stamp.recognition, photoLimit: 3)
+                projected.append(RowProjection(person: person, mentionsCount: content.mentions.count,
+                    latestMentionAt: content.mentions.first?.createdAt ?? person.createdAt,
+                    photoRefs: content.photoRefs, avatar: content.avatar))
+            }
+            projected.sort { $0.latestMentionAt > $1.latestMentionAt }
+            guard stamp.isFullyCurrent() else { abandon(); return }
+            let result = projected
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.projectionGeneration == generation, self.projectionKey == key else { return }
+                guard self.exposure?.scope == proof.scope, stamp.isFullyCurrent(),
+                      BearyPeopleStore.displayedPeople(in: proof) == rawPeople else { abandon(); return }
+                self.publishedStamp = stamp
+                self.people = result.map { $0.person }
+                self.rowsByPersonID = Dictionary(result.map { ($0.person.id, $0) },
+                                                 uniquingKeysWith: { first, _ in first })
+                self.unnamed = unnamed
+                self.tableView.reloadData()
+            }
+        }
     }
 
     private func reload() {
         refresh()
-        if exposure == nil { BearyPeopleStore.requestExposure(); return }
-        BearyFaceScanner.scanIfEnabled(exposure: exposure) { [weak self] in self?.refresh() }
+        guard let exposure else {
+            stopRecognitionVisit()
+            BearyPeopleStore.requestExposure()
+            return
+        }
+        guard exposure.sourceVerified, recognitionScanScope != exposure.scope else { return }
+        recognitionScanScope = exposure.scope
+        let started = BearyFaceScanner.scanIfEnabled(exposure: exposure, owner: recognitionScanOwner, mayContinue: { [weak self] in
+            guard let self else { return false }
+            return UIApplication.shared.applicationState == .active
+                && self.viewIfLoaded?.window != nil
+                && self.navigationController?.topViewController === self
+                && !self.isBeingDismissed
+        }) { [weak self] in self?.refresh() }
+        if !started { recognitionScanScope = nil }
     }
 
     @objc private func addPersonTapped() {
+        guard let edit = BearyPeopleStore.Edit(exposure) else { return }
         promptName(title: NSLocalizedString("people.add.title", comment: "")) { [weak self] name in
-            guard let name = name, !name.isEmpty else { return }
-            BearyPeopleStore.addPerson(name: name)
+            guard let name, BearyPeopleStore.addPerson(name: name, edit: edit) != nil else { return }
             self?.reload()
         }
     }
@@ -711,17 +1647,63 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
         present(alert, animated: true)
     }
 
-    func numberOfSections(in tableView: UITableView) -> Int { 3 }
+    func numberOfSections(in tableView: UITableView) -> Int { 2 }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
         case 0: return unnamed.count
-        case 1: return max(people.count, 1)
-        default: return 1
+        case 1:
+            if !people.isEmpty { return people.count }
+            // A proved unnamed group is content, not the no-people empty row.
+            // Pending exposure must not briefly invent a verified empty list.
+            return unnamed.isEmpty && publishedStamp?.isCurrentForPresentation() == true ? 1 : 0
+        default: return 0
         }
     }
 
+    private func openPerson(id: String) {
+        guard let navigation = navigationController, navigation.topViewController === self,
+              !isBeingDismissed, !navigation.isBeingDismissed,
+              navigation.transitionCoordinator == nil,
+              let person = people.first(where: { $0.id == id }) else { return }
+        guard let exposure, exposure.scope.isCurrent(), BearyPeopleStore.displayedPeople(in: exposure).contains(person) else { return }
+        let detail = BearyPersonDetailViewController(person: person)
+        navigation.pushViewController(detail, animated: BearyMotion.animated(true))
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        (cell as? BearyPersonListCell)?.validateVisibleProof()
+    }
+
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 1, people.indices.contains(indexPath.row),
+           let row = tableView.dequeueReusableCell(withIdentifier: BearyPersonListCell.reuseID, for: indexPath) as? BearyPersonListCell {
+            let person = people[indexPath.row]
+            let proof = exposure
+            let stamp = publishedStamp
+            let generation = projectionGeneration
+            let isCurrent = { [weak self] () -> Bool in
+                guard let self, let proof, let stamp,
+                      self.exposure?.scope == proof.scope,
+                      self.publishedStamp == stamp, self.projectionGeneration == generation,
+                      self.rowsByPersonID[person.id]?.person == person,
+                      stamp.isCurrentForPresentation() else { return false }
+                return true
+            }
+            let projected = isCurrent() ? rowsByPersonID[person.id] : nil
+            if proof?.scope.isCurrentInProcess() != true || (person.isDerived && projected == nil) { row.revokePhotos(); return UITableViewCell() }
+            let countText = projected.map { row in
+                row.mentionsCount == 0
+                    ? ""
+                    : NSString.localizedStringWithFormat(NSLocalizedString("people.mentions_format", comment: "") as NSString, row.mentionsCount) as String
+            } ?? "" // projection pending: do not invent a zero count
+            let refs = projected?.photoRefs ?? []
+            row.configure(person: person, countText: countText, photoRefs: refs,
+                          initialPhoto: photoPositions[person.id], proof: proof, isCurrent: isCurrent, avatar: projected?.avatar,
+                          onOpen: { [weak self] in self?.openPerson(id: person.id) },
+                          onPage: { [weak self] ref in self?.photoPositions[person.id] = ref })
+            return row
+        }
         let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
         cell.backgroundColor = BearyColors.bg
         cell.textLabel?.font = BearyDynamicType.secondaryFont()
@@ -743,7 +1725,9 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
                let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) {
                 let generation = BearyPeopleStore.currentGroupsGeneration
                 let revision = BearyPeopleStore.currentGroupsRevision
-                BearyImageLoader.shared.load(url: url, downsampleToWidth: 120) { [weak self, weak cell] image in
+                DispatchQueue.global(qos: .utility).async { [weak self, weak cell] in
+                    guard proof.allows(ref) else { return }
+                    let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 120)
                     DispatchQueue.main.async {
                         guard let self, let cell, proof.allows(ref), BearyPeopleStore.photoRecognitionOn,
                               generation == BearyPeopleStore.currentGroupsGeneration,
@@ -755,35 +1739,12 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
                 }
             }
         case 1:
-            if people.isEmpty {
-                cell.textLabel?.text = NSLocalizedString("people.empty", comment: "")
-                cell.selectionStyle = .none
-            } else {
-                let person = people[indexPath.row]
-                let mentions = exposure?.scope.isCurrent() == true
-                    ? BearyPeopleStore.mentions(of: person, in: entries) : []
-                cell.textLabel?.text = person.name
-                cell.detailTextLabel?.text = mentions.isEmpty
-                    ? NSLocalizedString("people.no_mentions", comment: "")
-                    : NSString.localizedStringWithFormat(NSLocalizedString("people.mentions_format", comment: "") as NSString, mentions.count) as String
-                cell.accessoryType = .disclosureIndicator
-            }
+            cell.textLabel?.text = NSLocalizedString("people.empty", comment: "")
+            cell.selectionStyle = .none
         default:
-            cell.textLabel?.text = NSLocalizedString("people.recognition.title", comment: "")
-            cell.detailTextLabel?.text = NSLocalizedString("people.recognition.detail", comment: "")
-            cell.detailTextLabel?.numberOfLines = 0
-            let toggle = UISwitch()
-            toggle.isOn = BearyPeopleStore.photoRecognitionOn
-            toggle.addTarget(self, action: #selector(recognitionToggled(_:)), for: .valueChanged)
-            cell.accessoryView = toggle
             cell.selectionStyle = .none
         }
         return cell
-    }
-
-    @objc private func recognitionToggled(_ sender: UISwitch) {
-        BearyPeopleStore.photoRecognitionOn = sender.isOn
-        reload()
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
@@ -792,6 +1753,7 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
             guard let proof = exposure, proof.scope.isCurrent(), unnamed.indices.contains(indexPath.row) else { return }
             let group = unnamed[indexPath.row]
             let generation = BearyPeopleStore.currentGroupsGeneration
+            guard let edit = BearyPeopleStore.Edit(proof) else { return }
             promptName(title: NSLocalizedString("people.unnamed.name_title", comment: "")) { [weak self] name in
                 guard let name = name, !name.isEmpty, proof.scope.isCurrent(),
                       BearyPeopleStore.photoRecognitionOn, generation == BearyPeopleStore.currentGroupsGeneration,
@@ -801,20 +1763,38 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
                 guard let idx = groups.firstIndex(where: { $0.id == group.id && !$0.ignored
                     && $0.personId == nil && $0.photos.contains(where: { proof.allows($0) }) }) else { return }
                 let wasExisting = BearyPeopleStore.people().contains { $0.name == name }
-                let person = BearyPeopleStore.addPerson(name: name)
+                guard let person = BearyPeopleStore.addPerson(name: name, edit: edit) else { return }
                 groups[idx].personId = person.id
                 BearyPeopleStore.saveGroups(groups, expectedRevision: revision, generation: generation,
                                             exposure: proof.scope) { ok in
                     if !ok, !wasExisting {
-                        BearyPeopleStore.rollbackUnusedNewPerson(person, generation: generation)
+                        BearyPeopleStore.rollbackUnusedNewPerson(person, generation: generation, edit: edit)
                     }
                     self?.refresh()
                 }
             }
-        } else if indexPath.section == 1, !people.isEmpty {
-            let detail = BearyPersonDetailViewController(person: people[indexPath.row])
-            navigationController?.pushViewController(detail, animated: true)
+        } else if indexPath.section == 1, people.indices.contains(indexPath.row) {
+            openPerson(id: people[indexPath.row].id)
         }
+    }
+
+    private var undoScope: BearyPeopleStore.ExposureScope?
+    private func offerUndo(person: BearyPerson, receipt: BearyPeopleStore.Receipt) {
+        let scope = receipt.edit.scope
+        guard let add = navigationItem.rightBarButtonItems?.first else { return }
+        undoScope = scope
+        let action = UIAction(title: NSLocalizedString("common.undo", comment: "")) { [weak self] _ in
+            guard let self, self.undoScope == scope, scope.isCurrent(),
+                  BearyPeopleStore.undoHide(person, receipt: receipt) else {
+                self?.undoScope = nil
+                self?.refresh()
+                return
+            }
+            self.undoScope = nil
+            self.refresh()
+            BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
+        }
+        navigationItem.rightBarButtonItems = [add, UIBarButtonItem(title: action.title, image: nil, primaryAction: action, menu: nil)]
     }
 
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
@@ -838,11 +1818,13 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
             }
             return UISwipeActionsConfiguration(actions: [ignore])
         }
-        if indexPath.section == 1, !people.isEmpty {
+        if indexPath.section == 1, people.indices.contains(indexPath.row), let edit = BearyPeopleStore.Edit(exposure) {
             let person = people[indexPath.row]
             let delete = UIContextualAction(style: .destructive, title: NSLocalizedString("people.delete", comment: "")) { [weak self] _, _, done in
-                BearyPeopleStore.deletePerson(id: person.id)
-                self?.reload()
+                guard let self, self.exposure?.scope == edit.scope,
+                      let receipt = BearyPeopleStore.hide(person, edit: edit) else { done(false); return }
+                self.offerUndo(person: person, receipt: receipt)
+                self.refresh()
                 done(true)
             }
             return UISwipeActionsConfiguration(actions: [delete])
@@ -854,12 +1836,46 @@ final class BearyPeopleListViewController: UIViewController, UITableViewDataSour
 // MARK: - 人物档案
 
 final class BearyPersonDetailViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private typealias AvatarStamp = BearyPeopleStore.PresentationStamp
+    private struct AvatarEdit {
+        let stamp: AvatarStamp
+        let personID: String
+        let origin: BearyPeopleStore.Edit
+        let expected: BearyPersonAvatar?
+        var ticket: BearyLocalClearDurableState.LocalMutationTicket { origin.identity.clear }
+    }
+    private var undoAvatar: (edit: AvatarEdit, value: BearyPersonAvatar?)?
+    private var avatarRequest = BearyAvatarRequest()
+    private var avatarLoad: Progress?
+    private weak var avatarPicker: PHPickerViewController?
+    private var picking: (edit: AvatarEdit, token: UUID)?
+
     private var person: BearyPerson
-    private var entries: [Entry] = []
     private var groupProjection: BearyPeopleStore.DetailGroupProjection?
-    private var groups: [BearyFaceGroup] { groupProjection?.groups ?? [] }
+    private var presentationStamp: BearyPeopleStore.PresentationStamp?
+    private var pendingStamp: BearyPeopleStore.PresentationStamp?
+    /// Birthdays/reminders do not affect the mention corpus or photo authority.
+    private struct PresentationIdentity: Equatable {
+        let id: String
+        let name: String
+        init(_ person: BearyPerson) { id = person.id; name = person.name }
+    }
+    private var currentTarget = false
+    private var presentationIdentity: PresentationIdentity?
+    private var presentationGeneration = 0
+    private var cachedPresentation: BearyPeopleStore.PersonPresentation?
+    private var groups: [BearyFaceGroup] {
+        guard presentationStamp?.isCurrentForPresentation() == true else { return [] }
+        return groupProjection?.groups ?? []
+    }
     private var canMergeGroups: Bool {
         exposure?.scope.isCurrent() == true && groupProjection?.canMerge == true
+    }
+    private var hasPublishedContent: Bool {
+        presentationStamp?.isCurrentForPresentation() == true && cachedPresentation != nil
+    }
+    private var canRenderMerge: Bool {
+        hasPublishedContent && groupProjection?.canMerge == true
     }
     private var exposure: BearyPeopleStore.Exposure?
     private let tableView = UITableView(frame: .zero, style: .plain)
@@ -868,7 +1884,8 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     private var bookmarkPresentationObservation: BearyBookmarkStore.Observation?
 
     private func canDisplayBookmark(_ projection: BearyBookmarkProjection) -> Bool {
-        guard let scope = exposure?.scope, scope.isCurrent() else { return false }
+        guard let stamp = presentationStamp, stamp.isCurrentForPresentation() else { return false }
+        let scope = stamp.scope
         return bookmarkSourceOwner == projection.owner
             && bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
             && scope.accountId == bookmarkSourceOwner.accountId
@@ -884,8 +1901,8 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     required init?(coder: NSCoder) { nil }
 
     private var mentions: [Entry] {
-        guard exposure?.scope.isCurrent() == true else { return [] }
-        return BearyPeopleStore.mentions(of: person, in: entries)
+        guard presentationStamp?.isCurrentForPresentation() == true else { return [] }
+        return cachedPresentation?.mentions ?? []
     }
     deinit {
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
@@ -893,28 +1910,78 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     }
 
     @objc private func refreshExposure() {
-        exposure = BearyPeopleStore.currentExposure()
-        entries = exposure?.entries ?? []
-        groupProjection = BearyPeopleStore.detailGroupProjection(in: exposure, personId: person.id)
+        let proof = BearyPeopleStore.currentExposure()
+        let stamp = proof.flatMap { BearyPeopleStore.PresentationStamp(exposure: $0) }
+        if let picking, picking.edit.stamp != stamp || picking.edit.personID != person.id || !picking.edit.origin.active {
+            cancelAvatarRequest()
+        }
+        if undoAvatar?.edit.stamp != stamp || undoAvatar?.edit.personID != person.id ||
+            undoAvatar?.edit.origin.active != true { undoAvatar = nil }
+        var validTarget = bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
+        let current = validTarget ? BearyPeopleStore.displayedPeople(in: proof).first { $0.id == person.id } : nil
+        validTarget = current != nil
+        title = current?.name
+        if let current { person = current }
+        else if proof != nil, navigationController?.topViewController === self {
+            navigationController?.popViewController(animated: false)
+        }
+        if !validTarget { cancelAvatarRequest(); undoAvatar = nil }
+        currentTarget = validTarget
+        let target = person
+        let identity = PresentationIdentity(target)
+        if validTarget, let stamp, stamp.isCurrentForPresentation(), presentationIdentity == identity,
+           pendingStamp == stamp || presentationStamp == stamp { return }
+        presentationGeneration += 1
+        let generation = presentationGeneration
+        pendingStamp = validTarget ? stamp : nil
+        presentationIdentity = identity
+        presentationStamp = nil
+        cachedPresentation = nil
+        groupProjection = nil
+        exposure = proof
+        // Revoke rendered content before scheduling the worker, not on its return.
+        for cell in tableView.visibleCells { (cell.accessoryView as? UIImageView)?.image = nil }
         tableView.reloadData()
-        if exposure == nil { BearyPeopleStore.requestExposure() }
-    }
-    private var photoRefs: [BearyFacePhotoRef] {
-        guard exposure?.scope.isCurrent() == true else { return [] }
-        var refs = BearyPeopleStore.photoRecognitionOn ? groups.flatMap { $0.photos } : []
-        for entry in mentions {
-            for key in entry.images ?? [] {
-                let ref = BearyFacePhotoRef(entryId: entry.id ?? "", imageKey: key)
-                if exposure?.allowed.contains(ref) == true && !refs.contains(ref) { refs.append(ref) }
+        guard validTarget, let proof, let stamp else {
+            BearyPeopleStore.requestExposure()
+            return
+        }
+        BearyPeopleStore.presentationQueue.async { [weak self] in
+            let abandon = { [weak self] in
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.presentationGeneration == generation, self.pendingStamp == stamp else { return }
+                    // Failed/stale workers clear only their own pending slot.
+                    self.pendingStamp = nil
+                    self.refreshExposure()
+                }
+            }
+            guard stamp.isFullyCurrent() else { abandon(); return }
+            let groupProjection = BearyPeopleStore.detailGroupProjection(in: proof, personId: target.id)
+            let content = BearyPeopleStore.personPresentation(of: target, in: proof,
+                groups: groupProjection?.groups ?? [], recognition: stamp.recognition)
+            guard stamp.isFullyCurrent() else { abandon(); return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.presentationGeneration == generation, self.pendingStamp == stamp else { return }
+                guard self.exposure?.scope == proof.scope,
+                      PresentationIdentity(self.person) == identity,
+                      stamp.isFullyCurrent() else { abandon(); return }
+                self.pendingStamp = nil
+                self.presentationStamp = stamp
+                self.cachedPresentation = content
+                self.groupProjection = groupProjection
+                self.tableView.reloadData()
             }
         }
-        return refs
+    }
+    private var photoRefs: [BearyFacePhotoRef] {
+        guard presentationStamp?.isCurrentForPresentation() == true else { return [] }
+        return cachedPresentation?.photoRefs ?? []
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = BearyColors.bg
-        title = person.name
+        title = nil
         bookmarkPresentationProjection = BearyBookmarkStore.currentProjection()
         bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
             guard let self else { return }
@@ -954,17 +2021,18 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return 3
-        case 1: return photoRefs.isEmpty ? 1 : 1
-        case 2: return max(mentions.count, 1)
-        default: return groups.isEmpty ? 1 : 3
+        case 0: return !currentTarget || (person.isDerived && !hasPublishedContent) ? 0 : 3
+        case 1: return hasPublishedContent ? 1 : 0
+        case 2: return hasPublishedContent ? mentions.count : 0
+        default: return hasPublishedContent ? (groups.isEmpty ? 1 : 3) : 0
         }
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard hasPublishedContent else { return nil }
         switch section {
         case 1: return NSLocalizedString("people.detail.photos", comment: "")
-        case 2: return NSLocalizedString("people.detail.timeline", comment: "")
+        case 2: return mentions.isEmpty ? nil : NSLocalizedString("people.detail.timeline", comment: "")
         default: return nil
         }
     }
@@ -979,14 +2047,28 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         cell.detailTextLabel?.adjustsFontForContentSizeCategory = true
         cell.detailTextLabel?.textColor = BearyColors.gray
         cell.selectionStyle = .none
-        if indexPath.section == 3, exposure?.scope.isCurrent() != true { return cell }
+        if person.isDerived && !hasPublishedContent { return cell }
+        if indexPath.section != 0, !hasPublishedContent { return cell }
         switch (indexPath.section, indexPath.row) {
         case (0, 0):
             cell.textLabel?.text = person.name
-            cell.detailTextLabel?.text = mentions.first.map {
-                String(format: NSLocalizedString("people.detail.last_mention_format", comment: ""),
-                       Self.dateText($0.createdAt))
-            } ?? NSLocalizedString("people.no_mentions", comment: "")
+            if hasPublishedContent {
+                cell.selectionStyle = .default
+                cell.accessibilityTraits.insert(.button)
+                cell.accessibilityHint = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
+                if let avatar = cachedPresentation?.avatar {
+                    let portrait = UIImageView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+                    portrait.layer.cornerRadius = portrait.bounds.height / 2
+                    portrait.clipsToBounds = true
+                    portrait.contentMode = .scaleAspectFill
+                    portrait.image = avatar
+                    cell.accessoryView = portrait
+                }
+                cell.detailTextLabel?.text = mentions.first.map {
+                    String(format: NSLocalizedString("people.detail.last_mention_format", comment: ""),
+                           Self.dateText($0.createdAt))
+                }
+            }
         case (0, 1):
             cell.textLabel?.text = NSLocalizedString("people.birthday.title", comment: "")
             if let m = person.birthdayMonth, let d = person.birthdayDay {
@@ -1015,9 +2097,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             }
         case (2, _):
             let currentMentions = mentions
-            if !currentMentions.indices.contains(indexPath.row) {
-                cell.textLabel?.text = NSLocalizedString("people.no_mentions", comment: "")
-            } else {
+            if currentMentions.indices.contains(indexPath.row) {
                 let entry = currentMentions[indexPath.row]
                 cell.textLabel?.text = Self.dateText(entry.createdAt)
                 cell.detailTextLabel?.text = (entry.title?.isEmpty == false ? entry.title : entry.content)
@@ -1034,7 +2114,7 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             cell.textLabel?.text = NSLocalizedString("people.group.none", comment: "")
         case (3, 0):
             cell.textLabel?.text = NSLocalizedString("people.group.merge", comment: "")
-            if canMergeGroups {
+            if canRenderMerge {
                 cell.selectionStyle = .default
             } else {
                 cell.textLabel?.textColor = BearyColors.gray
@@ -1067,15 +2147,28 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
             imageView.backgroundColor = BearyColors.surface2
             imageView.frame = CGRect(x: x, y: 0, width: 76, height: 76)
             scroll.addSubview(imageView)
-            if let proof = exposure, proof.allows(ref),
+            if let proof = exposure, let stamp = presentationStamp,
+               stamp.isCurrentForPresentation(), proof.allowed.contains(ref),
                let url = BearyImageURLs.imageURL(key: ref.imageKey, thumb: true) {
-                let revision = BearyPeopleStore.currentGroupsRevision
-                BearyImageLoader.shared.load(url: url, downsampleToWidth: 240) { [weak self, weak imageView] image in
+                let generation = presentationGeneration
+                DispatchQueue.global(qos: .utility).async { [weak self, weak imageView] in
+                    guard stamp.isFullyCurrent(), proof.allowed.contains(ref),
+                          let image = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: 240),
+                          stamp.isFullyCurrent() else { return }
                     DispatchQueue.main.async {
-                        guard let self, let imageView, proof.allows(ref),
-                              revision == BearyPeopleStore.currentGroupsRevision,
+                        guard let self, let imageView, self.presentationGeneration == generation,
+                              self.presentationStamp == stamp, stamp.isCurrentForPresentation(),
                               self.photoRefs.contains(ref) else { return }
                         imageView.image = image
+                        guard proof.ownedPhotos.contains(ref) else { return }
+                        let button = UIButton(type: .custom)
+                        button.frame = imageView.bounds
+                        button.accessibilityLabel = NSLocalizedString("editprofile.change_avatar_accessibility", comment: "")
+                        button.addAction(UIAction { [weak self] _ in
+                            self?.confirmAvatar(ref, stamp: stamp)
+                        }, for: .touchUpInside)
+                        imageView.isUserInteractionEnabled = true
+                        imageView.addSubview(button)
                     }
                 }
             }
@@ -1086,8 +2179,20 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
     }
 
     @objc private func reminderToggled(_ sender: UISwitch) {
-        person.reminderOn = sender.isOn
-        BearyPeopleStore.updatePerson(person)
+        if person.isDerived {
+            sender.setOn(false, animated: false)
+            confirmManualProfile()
+            return
+        }
+        guard bookmarkSourceOwner == BearyBookmarkStore.currentOwner(), exposure?.scope.isCurrent() == true,
+              let edit = BearyPeopleStore.Edit(exposure) else { sender.isOn = person.reminderOn; return }
+        var changed = person
+        changed.reminderOn = sender.isOn
+        guard BearyPeopleStore.updatePerson(changed, replacing: person, edit: edit) else {
+            sender.isOn = person.reminderOn
+            return
+        }
+        person = changed
     }
 
     func tableView(_ tableView: UITableView, willSelectRowAt indexPath: IndexPath) -> IndexPath? {
@@ -1097,8 +2202,10 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
-        if indexPath.section == 0, indexPath.row == 1 {
-            pickBirthday()
+        if indexPath.section == 0, indexPath.row == 0 {
+            if let cell = tableView.cellForRow(at: indexPath) { showAvatarOptions(from: cell) }
+        } else if indexPath.section == 0, indexPath.row == 1 {
+            if person.isDerived { confirmManualProfile() } else { pickBirthday() }
         } else if indexPath.section == 3, !groups.isEmpty {
             switch indexPath.row {
             case 0:
@@ -1110,7 +2217,134 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
+            cancelAvatarRequest()
+            undoAvatar = nil
+        }
+    }
+
+    private func cancelAvatarRequest() {
+        avatarRequest.cancel()
+        avatarLoad?.cancel()
+        avatarLoad = nil
+        picking = nil
+        avatarPicker?.dismiss(animated: false)
+        avatarPicker = nil
+    }
+
+    private func accepts(_ edit: AvatarEdit) -> Bool {
+        hasPublishedContent && currentTarget && presentationStamp == edit.stamp
+            && person.id == edit.personID && edit.stamp.isFullyCurrent()
+            && bookmarkSourceOwner == BearyBookmarkStore.currentOwner()
+            && navigationController?.topViewController === self && !isMovingFromParent && !isBeingDismissed
+            && edit.origin.active && edit.origin.revision == BearyPeopleStore.currentPeopleNameRevision
+            && BearyLocalClearDurableState.acceptsLocalMutation(edit.ticket)
+    }
+
+    private func beginAvatarEdit() -> AvatarEdit? {
+        guard let stamp = presentationStamp, let origin = BearyPeopleStore.Edit(exposure),
+              origin.scope == stamp.scope, stamp.isFullyCurrent() else { return nil }
+        let previous: BearyPersonAvatar?
+        do { previous = try BearyPeopleStore.previousAvatar(person: person, scope: origin.scope) }
+        catch { avatarFailure(); return nil }
+        let edit = AvatarEdit(stamp: stamp, personID: person.id, origin: origin, expected: previous)
+        guard accepts(edit) else { return nil }
+        cancelAvatarRequest()
+        return edit
+    }
+
+    private func showAvatarOptions(from anchor: UIView) {
+        guard let edit = beginAvatarEdit() else { return }
+        let sheet = UIAlertController(title: NSLocalizedString("editprofile.change_avatar_accessibility", comment: ""),
+                                      message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("books.cover_custom_photo_pick", comment: ""),
+                                      style: .default) { [weak self] _ in
+            guard let self, self.accepts(edit) else { return }
+            var configuration = PHPickerConfiguration()
+            configuration.selectionLimit = 1
+            configuration.filter = .images
+            let picker = PHPickerViewController(configuration: configuration)
+            picker.delegate = self
+            self.avatarPicker = picker
+            self.picking = (edit, self.avatarRequest.begin())
+            self.present(picker, animated: true)
+        })
+        if let undoAvatar, accepts(undoAvatar.edit) {
+            sheet.addAction(UIAlertAction(title: NSLocalizedString("common.undo", comment: ""), style: .default) { [weak self] _ in
+                self?.applyAvatar(undoAvatar.value, edit: undoAvatar.edit, undo: true)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("editprofile.default_avatar", comment: ""),
+                                      style: .destructive) { [weak self] _ in
+            self?.applyAvatar(nil, edit: edit)
+        })
+        sheet.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = anchor
+        sheet.popoverPresentationController?.sourceRect = anchor.bounds
+        present(sheet, animated: true)
+    }
+
+    private func confirmAvatar(_ ref: BearyFacePhotoRef, stamp: AvatarStamp) {
+        guard let edit = beginAvatarEdit(), stamp == edit.stamp, photoRefs.contains(ref),
+              exposure?.ownedPhotos.contains(ref) == true else { return }
+        let groupID = groups.first { $0.photos.contains(ref) }?.id
+        let alert = UIAlertController(title: NSLocalizedString("editprofile.change_avatar_accessibility", comment: ""),
+                                      message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.done", comment: ""), style: .default) { [weak self] _ in
+            guard let self, self.photoRefs.contains(ref) else { return }
+            self.applyAvatar(.selection(ref, for: self.person, groupID: groupID), edit: edit)
+        })
+        present(alert, animated: true)
+    }
+
+    private func avatarFailure() {
+        guard presentedViewController == nil else { return }
+        let alert = UIAlertController(title: NSLocalizedString("editprofile.avatar_save_failed", comment: ""),
+                                      message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.done", comment: ""), style: .default))
+        present(alert, animated: true)
+    }
+
+    private func applyAvatar(_ value: BearyPersonAvatar?, edit: AvatarEdit, undo: Bool = false) {
+        guard accepts(edit), let proof = exposure, let content = cachedPresentation else { return }
+        let previous = edit.expected
+        guard previous != value else { return }
+        guard BearyPeopleStore.editAvatar(value, replacing: previous, person: person, in: proof, stamp: edit.stamp,
+                  content: content, groups: groups, edit: edit.origin) else { avatarFailure(); return }
+        undoAvatar = nil
+        if !undo, let stamp = AvatarStamp(exposure: proof),
+           BearyPeopleStore.authorized(previous, for: person, proof: proof, mentions: content.mentions,
+                                       groups: groupProjection?.groups ?? []) {
+            undoAvatar = (AvatarEdit(stamp: stamp, personID: person.id, origin: edit.origin, expected: value), previous)
+        }
+        BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
+    }
+
+    /// Birthdays and notification titles require an explicitly retained profile.
+    private func confirmManualProfile() {
+        guard let edit = BearyPeopleStore.Edit(exposure) else { return }
+        guard let stamp = presentationStamp, stamp.isFullyCurrent() else { return }
+        let alert = UIAlertController(title: NSLocalizedString("people.add.title", comment: ""),
+                                      message: nil, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
+        alert.addAction(UIAlertAction(title: NSLocalizedString("common.done", comment: ""), style: .default) { [weak self] _ in
+            guard let self, self.presentationStamp == stamp, stamp.isFullyCurrent(),
+                  BearyPeopleStore.displayedPeople(in: self.exposure).contains(self.person),
+                  let saved = BearyPeopleStore.addPerson(name: self.person.name, edit: edit, retaining: self.person) else { return }
+            self.person = saved
+            self.refreshExposure()
+            BearyBroadcast.post(name: .bearyPeopleExposureDidChange)
+        })
+        present(alert, animated: true)
+    }
+
     private func pickBirthday() {
+        guard let edit = BearyPeopleStore.Edit(exposure) else { return }
+        guard bookmarkSourceOwner == BearyBookmarkStore.currentOwner(),
+              let scope = exposure?.scope, scope.isCurrent() else { return }
         let picker = UIDatePicker()
         picker.datePickerMode = .date
         picker.preferredDatePickerStyle = .wheels
@@ -1120,12 +2354,15 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         alert.view.addSubview(picker)
         alert.addAction(UIAlertAction(title: NSLocalizedString("common.cancel", comment: ""), style: .cancel))
         alert.addAction(UIAlertAction(title: NSLocalizedString("common.done", comment: ""), style: .default) { [weak self] _ in
-            guard let self = self else { return }
+            guard let self, scope.isCurrent(), self.exposure?.scope == scope,
+                  BearyPeopleStore.people().contains(self.person) else { return }
             let comps = Calendar.current.dateComponents([.year, .month, .day], from: picker.date)
-            self.person.birthdayYear = comps.year
-            self.person.birthdayMonth = comps.month
-            self.person.birthdayDay = comps.day
-            BearyPeopleStore.updatePerson(self.person)
+            var changed = self.person
+            changed.birthdayYear = comps.year
+            changed.birthdayMonth = comps.month
+            changed.birthdayDay = comps.day
+            guard BearyPeopleStore.updatePerson(changed, replacing: self.person, edit: edit) else { return }
+            self.person = changed
             self.tableView.reloadData()
         })
         if let pop = alert.popoverPresentationController {
@@ -1195,5 +2432,32 @@ final class BearyPersonDetailViewController: UIViewController, UITableViewDataSo
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(millis) / 1000))
+    }
+}
+
+extension BearyPersonDetailViewController: PHPickerViewControllerDelegate {
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard avatarPicker === picker, let request = picking else { return }
+        avatarPicker = nil
+        guard accepts(request.edit), let provider = results.first?.itemProvider else {
+            cancelAvatarRequest()
+            return
+        }
+        let type = UTType.image.identifier
+        guard provider.hasItemConformingToTypeIdentifier(type) else { cancelAvatarRequest(); return }
+        avatarLoad = provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, error in
+            // The provider owns the URL and removes it on return. Never copy the source.
+            let data = error == nil ? url.flatMap(BearyPickedPortrait.jpeg) : nil
+            DispatchQueue.main.async {
+                guard let self, self.avatarRequest.consume(request.token) else { return }
+                self.avatarLoad = nil
+                self.picking = nil
+                guard self.accepts(request.edit) else { return }
+                guard let data else { self.avatarFailure(); return }
+                let anchor = self.person.isDerived ? self.mentions.first?.id : nil
+                self.applyAvatar(.picked(data, anchor: anchor), edit: request.edit)
+            }
+        }
     }
 }

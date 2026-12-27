@@ -76,6 +76,7 @@ public final class BearyEmoteView: UIView {
         let loopStart: CGFloat
         let loopEnd: CGFloat
         let endFrame: CGFloat
+        let recommendedStaticFrame: CGFloat?
         /// 审计 29 项：解析后估算成本（字节），不再是 JSON 文件字节数。
         /// 计价见 loadEmoteFromBundle：JSON 字节 × 解析后模型膨胀系数；
         /// 系数为保守代理而非实测值，实际峰值仍需 Instruments 测量。
@@ -87,6 +88,9 @@ public final class BearyEmoteView: UIView {
         /// 边界情形退一帧。JSON 只能证明落点，渲染结果仍待真机复验。
         var staticFrame: CGFloat {
             guard endFrame > 1 else { return 0 }
+            if let recommendedStaticFrame, recommendedStaticFrame >= 0, recommendedStaticFrame < endFrame {
+                return recommendedStaticFrame
+            }
             return min(loopEnd, endFrame - 1)
         }
     }
@@ -840,7 +844,13 @@ public final class BearyEmoteView: UIView {
         imageView.clipsToBounds = false
         imageView.frame = bounds
         imageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        imageView.image = fallbackImageOverride ?? BearyEmoteImages.image(for: emoteKey, dark: dark)
+        if BearyText.eveMoodStaticFrames[emoteKey] != nil {
+            // This pack intentionally ships Lottie only, in both themes.
+            // Do not report a missing PNG while its bundled JSON is loading.
+            imageView.image = fallbackImageOverride
+        } else {
+            imageView.image = fallbackImageOverride ?? BearyEmoteImages.image(for: emoteKey, dark: dark)
+        }
         addSubview(imageView)
         fallbackImageView = imageView
         attachedDark = dark
@@ -1165,7 +1175,12 @@ public final class BearyEmoteView: UIView {
             loopStart = 0
             loopEnd = endFrame
         }
-        return CachedEmote(animation: animation, loopStart: loopStart, loopEnd: loopEnd, endFrame: endFrame, estimatedCostBytes: estimatedCost)
+        // The approved Eve pack supplies a quiet representative frame for
+        // static/Reduce Motion/inline rendering. Its complete loop stays intact.
+        let recommendedStaticFrame = BearyText.eveMoodStaticFrames[key].map { CGFloat($0) }
+        return CachedEmote(animation: animation, loopStart: loopStart, loopEnd: loopEnd,
+                           endFrame: endFrame, recommendedStaticFrame: recommendedStaticFrame,
+                           estimatedCostBytes: estimatedCost)
     }
 
     /// 离窗静态渲染前，把填充色烘进模型值。

@@ -83,14 +83,14 @@ extension BearyComposerViewController {
         // 顶栏按钮、滚动内容、工具栏不再贴到安全区外。栏宽 ≥632 的居中约束不动。
         topBarLeadingConstraint = topBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
         topBarTrailingConstraint = topBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
-        toolbarLeadingConstraint = toolbarContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16)
-        toolbarTrailingConstraint = toolbarContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+        toolbarLeadingConstraint = toolbarContainer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
+        toolbarTrailingConstraint = toolbarContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         scrollLeadingConstraint = scrollView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor)
         scrollTrailingConstraint = scrollView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor)
         topBarCenterXConstraint = topBar.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         topBarWidthConstraint = topBar.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         toolbarCenterXConstraint = toolbarContainer.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        toolbarWidthConstraint = toolbarContainer.widthAnchor.constraint(equalToConstant: 568)
+        toolbarWidthConstraint = toolbarContainer.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         scrollCenterXConstraint = scrollView.centerXAnchor.constraint(equalTo: view.centerXAnchor)
         scrollWidthConstraint = scrollView.widthAnchor.constraint(equalToConstant: BearyDesktop.columnWidth)
         NSLayoutConstraint.activate([
@@ -104,14 +104,14 @@ extension BearyComposerViewController {
             topBar.heightAnchor.constraint(equalToConstant: BearyTopBar.defaultHeight),
             scrollView.topAnchor.constraint(equalTo: topBar.bottomAnchor),
             toolbarBottomToKeyboardConstraint!,
-            toolStripStack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
-            toolStripStack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
+            toolStripStack.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: BearySpace.lg),
+            toolStripStack.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: -BearySpace.lg),
             // 选择条底贴工具栏顶。
             toolStripStack.bottomAnchor.constraint(equalTo: toolbarContainer.topAnchor),
             // 浮条容器：左右跟工具栏同宽；底边与工具栏顶边留 12pt
             //（2026-11-27 Li 定：跟 toolRowTopToSeparator 的 12pt 一致，约束定死；工具栏底锚键盘顶，键盘升起时浮条一起抬，间隙不变）。
-            transientBarContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor),
-            transientBarContainer.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor),
+            transientBarContainer.leadingAnchor.constraint(equalTo: toolbarContainer.leadingAnchor, constant: BearySpace.lg),
+            transientBarContainer.trailingAnchor.constraint(equalTo: toolbarContainer.trailingAnchor, constant: -BearySpace.lg),
             transientBarContainer.bottomAnchor.constraint(equalTo: toolbarContainer.topAnchor, constant: -BearySpace.md),
             transientBarStack.topAnchor.constraint(equalTo: transientBarContainer.topAnchor),
             transientBarStack.leadingAnchor.constraint(equalTo: transientBarContainer.leadingAnchor),
@@ -158,7 +158,7 @@ extension BearyComposerViewController {
     /// preferredContentSize 不再决定外框尺寸，仅保留计算。
     /// 再与 88%/80% 封顶取小，故只给栈高会少一个顶栏高、短内容仍需内滚；顶栏必须计入。
     /// 量取口径：contentStack.systemLayoutSizeFitting（给定当前宽、纵向压缩），
-    /// 栈内隐藏的 arranged 子项自动塌掉，正文/已选 Chip 行/图片/状态行/
+    /// 栈内隐藏的 arranged 子项自动塌掉，正文/已选 Chip 行/图片/
     /// 引用（lite 卡）/引用面板各区当前可见高度全计入；栈边距由 fitting 自带。
     /// A3：规则框已移出内容栈、浮在工具栏上方，不再计入栈高（它盖在滚动区
     /// 底部，不另占 sheet 高）。
@@ -185,7 +185,7 @@ extension BearyComposerViewController {
             toolbarHeight = 0
         } else {
             toolbarHeight = toolbarContainer.systemLayoutSizeFitting(
-                CGSize(width: max(fittingWidth - 32, 0), height: UIView.layoutFittingCompressedSize.height),
+                CGSize(width: toolbarContainer.bounds.width > 0 ? toolbarContainer.bounds.width : fittingWidth, height: UIView.layoutFittingCompressedSize.height),
                 withHorizontalFittingPriority: .required,
                 verticalFittingPriority: .fittingSizeLevel
             ).height
@@ -205,7 +205,9 @@ extension BearyComposerViewController {
                 ? metaFlowView.bounds.width
                 : max(0, (BearyDesktop.shouldCenter(columnWidth: BearyDesktop.columnWidth, inPaneWidth: fittingWidth)
                     ? BearyDesktop.columnWidth : fittingWidth) - BearySpace.lg * 2)
-            metaHeight = metaFlowView.fittingHeight(forWidth: metaWidth) + BearySpace.sm * 2
+            let songHeight = songMetaButton.isHidden ? 0
+                : songMetaButton.fittingHeight(forWidth: metaWidth) + metaSectionStack.spacing
+            metaHeight = metaFlowView.fittingHeight(forWidth: metaWidth) + songHeight + BearySpace.sm * 2
         }
         let total = fitted.height + BearyTopBar.defaultHeight + toolbarHeight + metaHeight
         guard abs(preferredContentSize.height - total) > 0.5 else {
@@ -583,10 +585,37 @@ extension BearyComposerViewController {
 
     func buildTextArea() {
         buildHeadlineField()
+        // 正文/标题只收 Writing Tools 纯文本结果（记号纯文本模型）。
+        configureWritingToolsResultOptions()
         textView.accessibilityLabel = NSLocalizedString("settings.import.manual_role_body", comment: "")
         textView.accessibilityUserInputLabels = [NSLocalizedString("settings.import.manual_role_body", comment: "")]
         textView.delegate = self
         textView.textStorage.delegate = self
+        let fusion = textView.fusion
+        let session = SessionManager.shared.currentSessionGeneration
+        let epoch = SessionManager.shared.currentAuthEpoch
+        fusion.permitted = { [weak self] in
+            guard let self else { return false }
+            return session == SessionManager.shared.currentSessionGeneration
+                && epoch == SessionManager.shared.currentAuthEpoch
+                && !self.isPublishOriginMismatch() && !self.editOriginFrozen
+                && !self.editDocumentRetiredByClear && !self.writingToolsSessionActive
+        }
+        fusion.didReflow = { [weak self] in
+            guard let self, self.textView.window != nil, UIApplication.shared.applicationState == .active,
+                  !self.editOriginFrozen, !self.editDocumentRetiredByClear, !self.isPublishOriginMismatch() else { return }
+            self.bodyGIFOverlay.clear()
+            self.bodyMoodOverlay.clear()
+            self.refreshEditorGIFOverlays()
+            self.updateTextViewHeight()
+            self.updatePreferredContentSize()
+        }
+        for name in [Notification.Name.bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyLocalClearDurableState.didBeginNotification, BearyAPI.authEpochDidChange, // local-first: allow Observe local invalidation only.
+                     .bearyPeoplePrivacySourcesDidChange] {
+            NotificationCenter.default.addObserver(fusion, selector: #selector(BearyBodyFusion.cancelFromNotification(_:)),
+                                                   name: name, object: nil)
+        }
         textView.font = bodyFont
         textView.textColor = BearyColors.ink
         // 无框正文：透明底。正式修法（2026-10-26，微信输入法×编辑器隔离结论）：
@@ -695,7 +724,7 @@ extension BearyComposerViewController {
                 toolbarHeight = 0
             } else {
                 toolbarHeight = toolbarContainer.systemLayoutSizeFitting(
-                    CGSize(width: max(fittingWidth - 32, 0), height: UIView.layoutFittingCompressedSize.height),
+                    CGSize(width: toolbarContainer.bounds.width > 0 ? toolbarContainer.bounds.width : fittingWidth, height: UIView.layoutFittingCompressedSize.height),
                     withHorizontalFittingPriority: .required,
                     verticalFittingPriority: .fittingSizeLevel
                 ).height
@@ -713,6 +742,11 @@ extension BearyComposerViewController {
 
     /// 已填入的正文套统一行高（字号×1.41）（只换呈现属性，不改文字与光标语义；空文本只留 typingAttributes）。
     func applyBodyLineHeight() {
+        guard !writingToolsSessionActive else {
+            bodyLineHeightRefreshPending = true
+            return
+        }
+        bodyLineHeightRefreshPending = false
         let current = textView.attributedText ?? NSAttributedString()
         guard current.length > 0 else {
             indentationEdits.reset()

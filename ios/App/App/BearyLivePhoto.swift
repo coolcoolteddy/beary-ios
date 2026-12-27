@@ -4,29 +4,11 @@ import PhotosUI
 import CryptoKit
 import AVFoundation
 import ImageIO
+import UniformTypeIdentifiers
 
-// ===== 实况（Live Photos）App 端 =====
-// 统一对接口径（与后端并行分支一致）：
-// - 静态图仍走现行 /beary/api/images/upload（dataUrl + 缩略图）；实况视频
-//   随静态图一起传，附带 videoDataUrl（mov，video/quicktime），后端把视频存
-//   R2，key = 静态图 key + "_live"，回包多一个 live_key。
-// - 日记新建/编辑 payload 在 images 数组之外加 live_videos：{"<静态图key>": "<视频key>"}，
-//   无实况的图不出现在映射里；读接口 entry.live_videos 同样是这个映射，旧纯
-//   静态图日记 live_videos 为空/缺失，按无实况处理。
-// - 视频访问权限与静态图同口径：同一 /beary/api/images/<key> 端口、同一会话
-//   cookie，私密图仅作者与 id=1 可看，公开图按现行公开口径（服务端判定，
-//   App 端不另做权限判断，不把视频 URL 拼到别处）。
-// 显示口径：卡片/详情/灯箱里实况图平时仍显示原静态帧（原 UIImageView 一字
-// 不动），本覆盖层只在实况就绪后才显现（其静态帧即服务端原图，与槽位图同
-// 内容），长按播实况；点图进灯箱等原有交互不动（长按后的抬手点按由调用方
-// 凭 suppressTapUntil 压住一次，见各调用点）。
-// 标识对齐（实况不播根因，2026-11-06）：服务端静帧是重编码后上传的 JPEG
-// （BearyImagePrep.jpegData：UIGraphicsImageRenderer 重绘 + UIImage.jpegData），
-// 元数据全丢，包括 Live Photo 配对用的 content identifier；视频是
-// PHAssetResource 导出的原始 MOV，仍带原始标识。PHLivePhoto.request 要求
-// 两者标识一致，否则返回 nil——组装前把视频的标识写进静帧 JPEG
-// （MakerApple 字典 key "17"），再调 request；已上传的老图也因此能播，
-// 不用重传、不改上传接口与服务端。
+// 按 entry.liveVideos[staticKey] 的原始配对播放。内容哈希只读本机，
+// 历史服务器资源沿用私密图片会话。静帧始终由下层图片视图持有。
+// 12/15 修复要求本地命中也提供实际文件。配对标识只补在可丢弃副本上。
 
 enum BearyLivePhoto {
     /// App 端实况视频单条上限：10MB（原始 mov 大小，base64 之前算）。
@@ -274,17 +256,17 @@ enum BearyLivePhoto {
     /// 视频文件里的 Live Photo content identifier（文件级与轨级都扫，
     /// 与加载器组装时读法同口径）。
     static func contentIdentifier(of asset: AVAsset) -> String? {
-        let wanted = AVMetadataIdentifier.quickTimeMetadataContentIdentifier.rawValue
         let candidates: [[AVMetadataItem]] = [asset.metadata] + asset.tracks.map { $0.metadata }
-        for items in candidates {
-            for item in items {
-                let key = item.identifier?.rawValue ?? (item.key as? String) ?? ""
-                if key == wanted, let value = item.stringValue, !value.isEmpty {
-                    return value
-                }
-            }
+        var identifier: String?
+        for item in candidates.joined() {
+            // AVMetadataItem.key is a raw QuickTime key, not an AVMetadataIdentifier.
+            let matches = item.identifier == .quickTimeMetadataContentIdentifier
+                || (item.identifier == nil && (item.key as? String) == AVMetadataKey.quickTimeMetadataKeyContentIdentifier.rawValue)
+            guard matches, let value = item.stringValue, !value.isEmpty else { continue }
+            if let identifier, value != identifier { return nil }
+            identifier = value
         }
-        return nil
+        return identifier
     }
 
     /// timed metadata 里有没有 still-image-time（Live Photo 配对
@@ -380,487 +362,384 @@ extension BearyImageURLs {
     }
 }
 
-/// 实况加载：视频与静态原图各只下缺的那一份（磁盘命中即复用、不重复
-/// 下载；双命中时视频只凭文件 URL 组装，不把整段 mov 读进内存），与
-/// 图片加载同款会话 + 重定向守门 + 会话 cookie，落系统 caches 目录按
-/// 账号分桶，内存再缓存一份 PHLivePhoto 供卡片复用滚动时复用；同一资
-/// 源对的在途加载共用一份，不另发下载；任一步失败返回 nil，调用方只
-/// 显示静态帧，不亮失败态（实况是静态图之上的加分项，失败不破坏原图）。
+/// The entry owns the exact still → MOV association. Only the sync engines
+/// install originals. This loader reads verified copies and writes disposable
+/// PhotoKit inputs under the existing combined cache budget.
 final class BearyLivePhotoLoader {
     static let shared = BearyLivePhotoLoader()
-    private let cache = NSCache<NSString, PHLivePhoto>()
-    private let session: URLSession
 
-    /// 磁盘读 + TTL/上限 sweep 只走这里，不占主线程（原实现在调用线程同步读盘，
-    /// 调用方是主线程的卡片 configure，实况 mov 可达 10MB，首帧可卡）。
-    private static let diskQueue = DispatchQueue(label: "com.beary.live-disk", qos: .userInitiated)
-    /// 磁盘缓存 TTL 24 小时：与图片桶（BearyImageLoader）同款口径，单源见
-    /// BearyDiskCacheBudget.maxAge。实况视频与静态图同一可见性口径：
-    /// 转私密后旧盘缓存至多再活 24 小时，之后强制走网络、服务端按最新
-    /// 可见性判定，不无限期可读。
-    /// 每账号桶磁盘上限 200MB：与图片桶共用单账号总盘点
-    ///（BearyDiskCacheBudget：图片桶 + 实况桶合计 200MB，不再各算各的 200MB）；
-    /// 合计超了按修改时间删最旧文件直至回落（上限见 totalCapBytes）。
-
-    private let stateLock = NSLock()
-    /// 第十一轮 06：写盘与清理的共享锁（图片加载器 diskWriteLock 同款）——
-    /// 代次校验与落盘在同一临界区内完成，purge 的代次推进与目录删除在同一
-    /// 锁内，两者互斥、窗口闭合。锁顺序：本锁 → stateLock（校验时代次读），
-    /// 与 purgeAccount 一致；stateLock 内不取任何其他锁，无反向嵌套，无死锁。
-    private let diskWriteLock = NSLock()
-    /// 按账号桶的下载代次（与图片加载器 BearyImageLoader.generations 同口径）：
-    /// purgeAccount / 切桶只推进对应桶的代次，该桶在途写入（磁盘 / 内存 /
-    /// 交付）在落点前复核代次，代次已变即弃写；其他桶在途任务不受影响。
-    /// 内存键本身也含桶（见 memoryKey），切号后旧号条目即不可达。
-    private var generations: [String: UInt64] = [:]
-    private var activeBucket: String?
-    /// 在途网络任务按桶记：切桶 / purge 只取消对应桶的任务，不掐断其他桶。
-    private var inFlightTasks: [String: [URLSessionDataTask]] = [:]
-    /// 同一资源对（桶 + liveKey）的在途加载共用一份：滚动复用或重复
-    /// configure 撞上同一实况在途加载时只挂等待，不再另发下载，回包
-    /// 分发给所有等待方（见 load 的 finish）。
-    private final class InFlightLiveLoad {
-        var completions: [(PHLivePhoto?) -> Void] = []
+    enum Outcome {
+        case ready(PHLivePhoto)
+        case notSynced
+        case failed
+        case cancelled
     }
-    private var inFlightLoads: [NSString: InFlightLiveLoad] = [:]
-    /// 写盘累计记账见 BearyDiskCacheBudget.Tracker（与图片桶同款）；
-    /// stateLock 仍护代次与在途表，不动。
+
+    private struct Request {
+        let still: String
+        let movie: String
+        let mode: PHImageContentMode
+        let generation: UInt64
+        let ticket: BearyLocalClearDurableState.LocalMutationTicket
+        let token: BearyImageLoader.LocalPhotoRetryToken?
+        let account = BearyImageLoader.shared.currentAccountId
+        let epoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
+
+        var isLocalPair: Bool {
+            BearyCloudKitSync.isContentHash(still) && BearyCloudKitSync.isContentHash(movie)
+        }
+
+        var key: NSString {
+            let owner = account.map(String.init) ?? "guest"
+            return "\(owner)|\(epoch)|\(generation)|\(token?.generation ?? 0)|\(mode.rawValue)|\(still.utf8.count):\(still)\(movie)" as NSString
+        }
+
+        var movieCacheKey: String {
+            // Old unscoped server responses have no account proof. Only
+            // content-addressed cache entries can be verified across versions.
+            if BearyCloudKitSync.isContentHash(movie) { return movie }
+            return "legacy|\(account ?? -1)|\(movie)"
+        }
+
+        var authorized: Bool {
+            if let token, !BearyImageLoader.shared.isLocalPhotoRetryCurrent(token) { return false }
+            return BearyLocalClearDurableState.acceptsLocalMutation(ticket)
+                && BearyImageLoader.shared.currentAccountId == account
+                && BearyAPI.shared.authEpoch == epoch // local-first: allow local auth epoch getter only, no network
+        }
+    }
+
+    private final class InFlight {
+        var completions: [(Outcome) -> Void] = []
+        var network: URLSessionDataTask?
+    }
+
+    private static let diskQueue = DispatchQueue(label: "com.beary.live-disk", qos: .userInitiated)
+    private let session = BearyPrivateImageSession.makeSession(maxConnectionsPerHost: 6)
+    private let cache = NSCache<NSString, PHLivePhoto>()
     private let diskCacheTracker = BearyDiskCacheBudget.Tracker()
+    private let stateLock = NSLock()
+    private let diskWriteLock = NSLock()
+    private var generation: UInt64 = 0
+    private var loads: [NSString: InFlight] = [:]
+    private let bucket = "local"
 
     private init() {
-        // 私密图片会话走共享工厂（见 BearyPrivateImageSession）：与图片加载器
-        // 同口径；每 host 6 并发（原内联值，不变）。
-        self.session = BearyPrivateImageSession.makeSession(maxConnectionsPerHost: 6)
-        // PHLivePhoto 内存条目偏大（视频），NSCache 仍会在内存压力下自动逐出；
-        // countLimit 只作后备上限，不作日常淘汰依据。
         cache.countLimit = 20
+        // Retire subscribers synchronously. Disk work remains off main and
+        // uses the original clear ticket, including after a failed clear.
+        for name in [BearyLocalClearDurableState.didBeginNotification,
+                     BearyAPI.authEpochDidChange] { // local-first: allow local session notification only
+            _ = NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
+                self?.retire()
+            }
+        }
     }
 
-    private func bucket() -> String {
-        "local" // 单桶：缓存不认账号
+    private func retire() {
+        let stale = stateLock.withLock { () -> [InFlight] in
+            generation &+= 1
+            let stale = Array(loads.values)
+            loads.removeAll()
+            cache.removeAllObjects()
+            return stale
+        }
+        for box in stale {
+            box.network?.cancel()
+            DispatchQueue.main.async { box.completions.forEach { $0(.cancelled) } }
+        }
     }
 
-    private func memoryKey(bucket: String, liveKey: String) -> NSString {
-        return "\(bucket)|\(liveKey)" as NSString
-    }
-
-    private func fileURL(key: String, ext: String, bucket: String) -> URL? {
-        guard let caches = BearyPaths.caches else { return nil }
-        let name = BearyCrypto.sha256Hex(key) + "." + ext
-        let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket, isDirectory: true)
-        try? FileManager.ensureDirectory(at: dir)
-        return dir.appendingPathComponent(name)
-    }
-
-    private func generation(for bucket: String) -> UInt64 {
-        stateLock.lock()
-        defer { stateLock.unlock() }
-        return generations[bucket] ?? 0
-    }
-
-    private func bumpGeneration(for bucket: String) {
-        stateLock.lock()
-        generations[bucket, default: 0] += 1
-        stateLock.unlock()
-    }
-
-    private func isCurrentGeneration(_ gen: UInt64, bucket: String) -> Bool {
-        return gen == generation(for: bucket)
-    }
-
-    /// 退出/401 清态：清该账号实况内存 + 磁盘桶（SessionManager 退出路径调用，
-    /// 与图片桶 purgeAccount 同口径；切换账号不走这里，旧桶保留、切回可复用）。
-    /// 顺序与图片桶一致：先取消该桶在途下载，再清内存、删目录、清累计字节。
-    /// 第七轮审计 06：先推进代次、取消在途下载，再清内存、删目录。代次屏障使
-    /// 删除前已在途、删除后才到写盘点的旧下载在完成回调守卫处即被丢弃，不再
-    /// 调 writeDisk 重新创建刚删除的目录；取消任务使仍在途的网络任务不再跑
-    /// 完整个回调链。只删目录不做这两件，迟到回包会把缓存目录重新建回来
-    /// （writeDisk 经 fileURL 先 createDirectory 再写盘）。
-    /// 第十一轮 06：上述屏障仍留一道窗口——writeDisk 的校验与落盘之间，
-    /// purge 可能夹进来删目录，旧写入随后重建目录写回文件。现与图片加载器
-    /// 第十轮 08 同款：代次推进与目录删除在 diskWriteLock 内原子完成，
-    /// 写盘侧的校验＋落盘在同一锁内，两者任一先行，最终状态都是目录已删、
-    /// 旧写入未落盘。
     func purgeAccount(_ id: Int) {
-        let bucket = "local"
-        stateLock.lock()
-        let stale = inFlightTasks[bucket] ?? []
-        inFlightTasks[bucket] = nil
-        stateLock.unlock()
-        stale.forEach { $0.cancel() }
-        cache.removeAllObjects()
-        let dir = BearyPaths.caches?
-            .appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
-        // 代次推进与目录删除在 diskWriteLock 内原子完成（见本方法注释）；
-        // 写盘侧的校验＋落盘在同一锁内，两者互斥，旧写入不再重建目录。
         diskWriteLock.lock()
-        bumpGeneration(for: bucket)
-        if let dir = dir {
+        defer { diskWriteLock.unlock() }
+        retire()
+        if let caches = BearyPaths.caches {
+            let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
             try? FileManager.default.removeItem(at: dir)
         }
-        diskWriteLock.unlock()
-        stateLock.lock()
         diskCacheTracker.reset(bucket: bucket)
-        stateLock.unlock()
     }
 
-    private func diskData(key: String, ext: String, bucket: String) -> Data? {
-        guard let file = fileURL(key: key, ext: ext, bucket: bucket) else { return nil }
-        if let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
-           let mtime = values.contentModificationDate,
-           Date().timeIntervalSince(mtime) > BearyDiskCacheBudget.maxAge {
-            try? FileManager.default.removeItem(at: file)
-            return nil
-        }
-        guard let data = try? Data(contentsOf: file), !data.isEmpty else { return nil }
-        return data
+    private func current(_ request: Request) -> Bool {
+        request.authorized && stateLock.withLock { generation == request.generation }
     }
 
-    /// 只判文件在不在且未过期（TTL 过期即清掉、按缺失算），不读内容：
-    /// 实况视频组装只凭文件 URL，命中时不必把整段 mov 读进内存。
-    private func diskFileValid(key: String, ext: String, bucket: String) -> Bool {
-        guard let file = fileURL(key: key, ext: ext, bucket: bucket) else { return false }
-        if let values = try? file.resourceValues(forKeys: [.contentModificationDateKey]),
-           let mtime = values.contentModificationDate,
-           Date().timeIntervalSince(mtime) > BearyDiskCacheBudget.maxAge {
-            try? FileManager.default.removeItem(at: file)
-            return false
-        }
-        guard let size = FileManager.default.fileSize(at: file), size > 0 else { return false }
-        return true
+    private func fileURL(key: String, ext: String) -> URL? {
+        BearyPaths.caches?.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
+            .appendingPathComponent(BearyCrypto.sha256Hex(key) + "." + ext)
     }
 
-    /// 第七轮审计 06：写盘前再验一次代次——下载完成回调的守卫与真正落盘之间
-    /// 仍有一道窗口（purge 可能正好夹在中间），这里是最后一道门；代次已变
-    /// 即弃写，不重新创建刚删除的缓存目录。
-    /// 第十一轮 06：仅在写盘点之前校验仍不够——校验通过后、落盘之前，
-    /// purge 可能删目录，旧写入随后重建目录写回文件。现与图片加载器
-    /// 第十轮 08 同款：校验与落盘在 diskWriteLock 同一临界区内完成，
-    /// purge 的代次推进与目录删除在同一锁内，两者互斥。fileURL 内会建
-    /// 目录，故须在校验通过后、锁内再算文件路径。淘汰走 stateLock，
-    /// 与本锁不嵌套：先放锁再调（见 enforceDiskCacheCap）。
-    private func writeDisk(data: Data, key: String, ext: String, bucket: String, generation gen: UInt64) {
-        diskWriteLock.lock()
-        // 权威代次门控——校验与落盘同一临界区，过期写入在建目录之前即被
-        // 丢弃，不会重建刚被 purge 删掉的桶目录。
-        guard isCurrentGeneration(gen, bucket: bucket) else {
-            diskWriteLock.unlock()
-            return
+    private func cachedFile(key: String, ext: String) -> URL? {
+        guard let url = fileURL(key: key, ext: ext),
+              let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+              values.isRegularFile == true, let date = values.contentModificationDate,
+              Date().timeIntervalSince(date) <= BearyDiskCacheBudget.maxAge else { return nil }
+        return url
+    }
+
+    /// A successful Data read alone cannot satisfy PhotoKit. Return a URL
+    /// only after the exact bytes have been materialized and verified.
+    private func materialize(_ data: Data, key: String, ext: String, request: Request) -> URL? {
+        guard !data.isEmpty, let url = fileURL(key: key, ext: ext) else { return nil }
+        let result = BearyLocalClearDurableState.withLocalMutation(request.ticket) { () -> Int64? in
+            diskWriteLock.lock()
+            defer { diskWriteLock.unlock() }
+            guard current(request) else { return nil }
+            do {
+                try FileManager.ensureDirectory(at: url.deletingLastPathComponent())
+                let original = FileManager.default.fileSize(at: url) ?? 0
+                try data.writeAtomically(to: url)
+                guard try Data(contentsOf: url, options: .mappedIfSafe) == data else { return nil }
+                return Int64(data.count) - original
+            } catch {
+                return nil
+            }
         }
-        guard let file = fileURL(key: key, ext: ext, bucket: bucket) else {
-            diskWriteLock.unlock()
-            return
-        }
-        try? FileManager.ensureDirectory(at: file.deletingLastPathComponent())
-        let oldSize = FileManager.default.fileSize(at: file) ?? 0
-        try? data.writeAtomically(to: file)
-        let newSize = FileManager.default.fileSize(at: file) ?? 0
-        let delta = newSize - oldSize
-        diskWriteLock.unlock()
+        guard let result, let delta = result, current(request) else { return nil }
         enforceDiskCacheCap(bucket: bucket, writtenDelta: delta)
+        return url
     }
 
-    /// 第十一轮 07：淘汰扫盘不再持 stateLock——枚举、读属性、排序、删文件
-    /// 全在专用串行队列 diskQueue 上做；stateLock 只护累计值等短内存操作，
-    /// 列表加载入口的短锁不再被整段扫盘挡住。淘汰口径不变：同上限、同最
-    /// 旧优先、同本进程首写校准；累计值只作触发依据，淘汰决策永远用枚举
-    /// 出的真实总量（高估只提前触发一次校准，低估至多延迟到下次越限校准，
-    /// 与图片加载器同款容差）。
-    /// 合并口径（第二批体验检查第 6 项）：淘汰走两桶合计（图片桶 + 实况桶，
-    /// BearyDiskCacheBudget.enforceCombined），删最旧文件直至合计回落，
-    /// 写回本桶淘汰后的真实总量；枚举失败时累计值保持越限、下次写重试。
     private func enforceDiskCacheCap(bucket: String, writtenDelta: Int64) {
-        guard let caches = BearyPaths.caches else { return }
-
-        let dir = caches.appendingPathComponent("BearyLiveCache").appendingPathComponent(bucket)
-
-        // 记账与越限判定已收进 BearyDiskCacheBudget.Tracker（与图片桶同款）；
-        // 扫盘仍在专用串行队列 diskQueue 上做、代次门仍在派发时校验，不动。
         guard diskCacheTracker.noteWritten(bucket: bucket, writtenDelta: writtenDelta).needsScan else { return }
-
-        // 派发时代次：purge/切桶已推进该桶代次时，本次扫盘即过期，跳过——
-        // 免得把 purge 后刚重下的同名文件误删；累计值已由 purge 清零，
-        // 下次写盘即重新校准。
-        let scanGeneration = generation(for: bucket)
-
+        let stamp = stateLock.withLock { generation }
         Self.diskQueue.async { [weak self] in
-            guard let self = self, self.isCurrentGeneration(scanGeneration, bucket: bucket) else { return }
-
-            guard FileManager.default.fileExists(atPath: dir.path) else { return }
-
+            guard let self, self.stateLock.withLock({ self.generation == stamp }) else { return }
             let swept = BearyDiskCacheBudget.enforceCombined(bucket: bucket)
-
-            guard swept.ok else {
-                // 枚举失败不静默低估：累计值仍是越限值，下次写重试枚举。
-                return
-            }
-
-            self.diskCacheTracker.recordSwept(bucket: bucket, total: swept.liveTotal)
+            if swept.ok { self.diskCacheTracker.recordSwept(bucket: bucket, total: swept.liveTotal) }
         }
     }
 
-    private func untrackTask(_ task: URLSessionDataTask, bucket: String) {
-        stateLock.lock()
-        inFlightTasks[bucket]?.removeAll { $0 === task }
-        stateLock.unlock()
-    }
-
-    private func download(url: URL, key: String, ext: String, bucket: String, generation gen: UInt64, mimePrefix: String, completion: @escaping (Data?) -> Void) {
-        // iCloud：内容寻址键先查 iCloud 媒体缓存——本机已有的字节不走网络
-        // （实况视频与静态图同款；见 BearyCloudKitSync.localMediaData(forKey:)）。
-        if let local = BearyCloudKitSync.localMediaData(forKey: key), !local.isEmpty,
-           isCurrentGeneration(gen, bucket: bucket) {
-            // 本地命中也要物化进实况磁盘缓存再回调：buildLivePhoto 只认
-            // BearyLiveCache 里的视频/静图文件（PHLivePhoto.request 凭文件
-            // URL 组装），只回 data 不写盘会让本地发布的实况必失败
-            // （2026-12-15 真机：静帧正常、角标「实况加载失败」）。
-            // writeDisk 同步落盘且自带代次门控，与网络路径同口径；
-            // 缓存 TTL/容量淘汰与已下载的私密媒体一致。
-            writeDisk(data: local, key: key, ext: ext, bucket: bucket, generation: gen)
-            completion(local)
+    func load(staticKey: String, liveKey: String, contentMode: PHImageContentMode,
+              completion: @escaping (Outcome) -> Void) {
+        guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
+            completion(.cancelled)
             return
         }
-        var task: URLSessionDataTask?
-        task = session.dataTask(with: url) { [weak self] data, response, _ in
-            if let task = task { self?.untrackTask(task, bucket: bucket) }
-            // 与图片加载器同口径：验 HTTP 2xx + MIME 前缀，不符按脏数据失败、
-            // 不写缓存（错误页/HTML 误当视频或图片不再入库）。视频验 video/*、
-            // 静态图验 image/*，见两处调用点。
-            guard let self = self, self.isCurrentGeneration(gen, bucket: bucket),
-                  let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
-                  let mime = http.mimeType, mime.hasPrefix(mimePrefix),
-                  let data = data, !data.isEmpty else {
-                completion(nil)
-                return
-            }
-            self.writeDisk(data: data, key: key, ext: ext, bucket: bucket, generation: gen)
-            completion(data)
-        }
-        guard let task = task else {
-            completion(nil)
-            return
-        }
+        // Use the still loader's existing eviction fence when available.
+        // No URL is required for a local read.
+        let token = BearyImageLoader.shared.localPhotoRetryToken(
+            url: BearyImageURLs.imageURL(key: staticKey, thumb: false))
+        let request = Request(still: staticKey, movie: liveKey, mode: contentMode,
+                              generation: stateLock.withLock { generation }, ticket: ticket, token: token)
+        let key = request.key
+        let box = InFlight()
         stateLock.lock()
-        inFlightTasks[bucket, default: []].append(task)
-        stateLock.unlock()
-        task.resume()
-    }
-
-    func load(staticKey: String, liveKey: String, contentMode: PHImageContentMode, completion: @escaping (PHLivePhoto?) -> Void) {
-        // 桶在 load 起始固定：整条链路（磁盘读 / 网络写盘 / 内存键）都用它，
-        // 切号夹在请求与回包之间时不再写进新号桶；桶变了即取消旧桶在途任务。
-        let bucket = self.bucket()
-        stateLock.lock()
-        if activeBucket != bucket {
-            // 切桶只失效旧桶：推进旧桶代次、取消旧桶在途任务；新桶代次不动，
-            // 其旧任务早在离开该桶时已失效，切回不重复推进。
-            let oldBucket = activeBucket
-            let stale: [URLSessionDataTask]
-            if let oldBucket = oldBucket {
-                generations[oldBucket, default: 0] += 1
-                stale = inFlightTasks[oldBucket] ?? []
-                inFlightTasks[oldBucket] = nil
-            } else {
-                stale = []
-            }
-            activeBucket = bucket
-            // 旧桶在途加载的等待方仍由各自链路的 finish 分发 nil（任务取消即
-            // 回包）；注册表只清旧桶条目，不让新桶同 key 误接旧链（finish
-            // 清表时凭对象身份比对，新链不受旧链终结牵连）。
-            // 键含桶前缀（"桶|liveKey"），按旧桶前缀过滤，只清旧桶条目。
-            if let oldBucket = oldBucket {
-                inFlightLoads = inFlightLoads.filter { !($0.key as String).hasPrefix("\(oldBucket)|") }
-            }
+        guard generation == request.generation, request.authorized else {
             stateLock.unlock()
-            stale.forEach { $0.cancel() }
-        } else {
+            completion(.cancelled)
+            return
+        }
+        if let cached = cache.object(forKey: key) {
             stateLock.unlock()
-        }
-        let gen = generation(for: bucket)
-        if let cached = cache.object(forKey: memoryKey(bucket: bucket, liveKey: liveKey)) {
-            completion(cached)
+            completion(.ready(cached))
             return
         }
-        guard let videoURL = BearyImageURLs.liveVideoURL(liveKey: liveKey),
-              let stillURL = BearyImageURLs.imageURL(key: staticKey, thumb: false) else {
-            completion(nil)
-            return
-        }
-        // 同一资源对的在途加载共用：已在途时只挂等待，不再另发下载。
-        let key = memoryKey(bucket: bucket, liveKey: liveKey)
-        stateLock.lock()
-        if let existing = inFlightLoads[key] {
+        if let existing = loads[key] {
             existing.completions.append(completion)
             stateLock.unlock()
             return
         }
-        let box = InFlightLiveLoad()
         box.completions.append(completion)
-        inFlightLoads[key] = box
+        loads[key] = box
         stateLock.unlock()
-        // 终点唯一出口：清注册表、在主线程把同一份回包分发给所有等待方。
-        let finish: (PHLivePhoto?) -> Void = { [weak self, box] photo in
-            if let self = self {
-                self.stateLock.lock()
-                if self.inFlightLoads[key] === box { self.inFlightLoads.removeValue(forKey: key) }
-                self.stateLock.unlock()
-            }
-            DispatchQueue.main.async { box.completions.forEach { $0(photo) } }
-        }
-        Self.diskQueue.async { [weak self] in
-            guard let self = self, self.isCurrentGeneration(gen, bucket: bucket) else {
-                // 过期任务也要结束回调（第七轮审计 07）：finish 在主线程回 nil，
-                // 让视图清掉失败态；直接 return 会丢掉 completion，currentLiveKey
-                // 永久残留，同一张图再 configure 会被跳过、实况永远不再出现。
-                finish(nil)
-                return
-            }
-            // 只补缺的那一份：视频只凭文件存在性判定（TTL 过期即清掉、按缺失
-            // 算），不把整段 mov 读进内存；静图仍需读盘做占位图。
-            let videoOnDisk = self.diskFileValid(key: liveKey, ext: "mov", bucket: bucket)
-            let stillData = self.diskData(key: staticKey, ext: "jpg", bucket: bucket)
-            if videoOnDisk, let stillData = stillData {
-                // 磁盘双命中：视频只凭文件 URL 组装，不再读盘。
-                self.buildLivePhoto(stillData: stillData, bucket: bucket, liveKey: liveKey, staticKey: staticKey, generation: gen, contentMode: contentMode, completion: finish)
-                return
-            }
-            if videoOnDisk {
-                // 视频已落盘，只下静图。
-                self.download(url: stillURL, key: staticKey, ext: "jpg", bucket: bucket, generation: gen, mimePrefix: "image/") { [weak self] stillData in
-                    guard let self = self, let stillData = stillData, self.isCurrentGeneration(gen, bucket: bucket) else {
-                        finish(nil)
-                        return
-                    }
-                    self.buildLivePhoto(stillData: stillData, bucket: bucket, liveKey: liveKey, staticKey: staticKey, generation: gen, contentMode: contentMode, completion: finish)
-                }
-                return
-            }
-            if let stillData = stillData {
-                // 静图已落盘，只下视频。
-                self.download(url: videoURL, key: liveKey, ext: "mov", bucket: bucket, generation: gen, mimePrefix: "video/") { [weak self] videoData in
-                    guard let self = self, videoData != nil, self.isCurrentGeneration(gen, bucket: bucket) else {
-                        finish(nil)
-                        return
-                    }
-                    self.buildLivePhoto(stillData: stillData, bucket: bucket, liveKey: liveKey, staticKey: staticKey, generation: gen, contentMode: contentMode, completion: finish)
-                }
-                return
-            }
-            self.download(url: videoURL, key: liveKey, ext: "mov", bucket: bucket, generation: gen, mimePrefix: "video/") { [weak self] videoData in
-                guard let self = self, videoData != nil, self.isCurrentGeneration(gen, bucket: bucket) else {
-                    finish(nil)
-                    return
-                }
-                self.download(url: stillURL, key: staticKey, ext: "jpg", bucket: bucket, generation: gen, mimePrefix: "image/") { stillData in
-                    guard let stillData = stillData, self.isCurrentGeneration(gen, bucket: bucket) else {
-                        finish(nil)
-                        return
-                    }
-                    self.buildLivePhoto(stillData: stillData, bucket: bucket, liveKey: liveKey, staticKey: staticKey, generation: gen, contentMode: contentMode, completion: finish)
-                }
-            }
-        }
-    }
 
-    /// 从视频文件读 Live Photo content identifier：QuickTime 元数据
-    /// com.apple.quicktime.content-identifier（原始 MOV 由 PHAssetResource
-    /// 导出，标识原样保留；个别写入器把它放在视频轨元数据里，一并扫）。
-    /// 本地文件用 loadValuesAsynchronously + 信号量同步取，限时 5 秒；
-    /// 超时/无标识返回 nil，调用方走旧路（request 仍会失败并记日志）。
-    private static func livePhotoIdentifier(fromVideoFile videoFile: URL) -> String? {
-        let asset = AVURLAsset(url: videoFile)
-        let semaphore = DispatchSemaphore(value: 0)
-        var identifier: String?
-        asset.loadValuesAsynchronously(forKeys: ["metadata", "tracks"]) {
-            defer { semaphore.signal() }
-            var error: NSError?
-            guard asset.statusOfValue(forKey: "metadata", error: &error) == .loaded else { return }
-            identifier = BearyLivePhoto.contentIdentifier(of: asset)
-        }
-        _ = semaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout)
-        return identifier
-    }
-
-    /// 把 content identifier 写进 JPEG 元数据：EXIF MakerApple 字典 key "17"
-    /// 即 Live Photo 配对标识的存放位置（与视频 MOV 里的
-    /// com.apple.quicktime.content-identifier 同值）。源图无任何 EXIF 时
-    /// 也能写（新建 MakerApple 字典）；失败返回 nil。
-    private static func jpegDataByStampingIdentifier(_ stillData: Data, identifier: String) -> Data? {
-        guard let source = CGImageSourceCreateWithData(stillData as CFData, nil),
-              let uttype = CGImageSourceGetType(source) else { return nil }
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(data, uttype, 1, nil) else { return nil }
-        var properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]) ?? [:]
-        var makerApple = (properties[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any]) ?? [:]
-        makerApple["17"] = identifier
-        properties[kCGImagePropertyMakerAppleDictionary as String] = makerApple
-        CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
-
-    private func buildLivePhoto(stillData: Data, bucket: String, liveKey: String, staticKey: String, generation gen: UInt64, contentMode: PHImageContentMode, completion: @escaping (PHLivePhoto?) -> Void) {
-        guard let videoFile = self.fileURL(key: liveKey, ext: "mov", bucket: bucket),
-              let stillFile = self.fileURL(key: staticKey, ext: "jpg", bucket: bucket),
-              FileManager.default.fileExists(atPath: videoFile.path),
-              FileManager.default.fileExists(atPath: stillFile.path) else {
-            DispatchQueue.main.async { completion(nil) }
-            return
-        }
-        guard let placeholder = UIImage(data: stillData) else {
-            // 静态数据解不出图：MIME 已验仍损坏的字节即无效缓存，删盘上下
-            // 次重下；视频文件已验 MIME 且与本失败无关，保留。
-            try? FileManager.default.removeItem(at: stillFile)
-            DispatchQueue.main.async { completion(nil) }
-            return
-        }
-        // 标识对齐：服务端静帧是重编码后上传的 JPEG，元数据（含 content
-        // identifier）已丢；视频是原始 MOV，仍带原始标识。PHLivePhoto.request
-        // 要求两者标识一致，否则返回 nil。组装前把视频的标识写进静帧 JPEG，
-        // 再调 request；已上传的老图也因此能播，不用重传。
-        if let identifier = Self.livePhotoIdentifier(fromVideoFile: videoFile) {
-            if let stamped = Self.jpegDataByStampingIdentifier(stillData, identifier: identifier) {
-                // 覆盖写回同一缓存文件：本文件只供实况组装用（图片加载器另有
-                // 自己的缓存），带标识的 JPEG 仍是同一张图的有效 JPEG，下次
-                // 加载直接复用，不用重复盖章；重复盖章同值亦无害。
-                try? stamped.writeAtomically(to: stillFile)
-            } else {
-                BearyLog.debug(tag: "BearyLivePhoto", "stamp identifier failed liveKey=%@ staticKey=%@", liveKey, staticKey)
-            }
-        } else {
-            BearyLog.debug(tag: "BearyLivePhoto", "no content identifier in video liveKey=%@ staticKey=%@", liveKey, staticKey)
-        }
-        let scale = UIScreen.main.scale
-        let targetSize = CGSize(width: placeholder.size.width * scale, height: placeholder.size.height * scale)
-        _ = PHLivePhoto.request(
-            withResourceFileURLs: [stillFile, videoFile],
-            placeholderImage: placeholder,
-            targetSize: targetSize,
-            contentMode: contentMode
-        ) { [weak self] photo, info in
-            if let infoError = info[PHLivePhotoInfoErrorKey] as? Error {
-                // 组装失败不再静默：此前 error 直接丢弃（photo, _ in），
-                // 标识对不上时静默退化成静态帧，用户只看到“不播放”。
-                BearyLog.debug(tag: "BearyLivePhoto", "PHLivePhoto.request failed liveKey=%@ staticKey=%@: %@", liveKey, staticKey, infoError.localizedDescription)
-            }
+        // Only the box still registered for this pair may publish a final
+        // result. Purge, duplicate callbacks and immediate retry can race.
+        let finish: (Outcome) -> Void = { [self] result in
             DispatchQueue.main.async {
-                // 桶已切换的回包直接丢弃、不进新桶内存缓存（视图层 token 同样守门）。
-                guard let photo = photo, let self = self, self.isCurrentGeneration(gen, bucket: bucket) else {
-                    // 组装失败且静态帧已验有效、代次仍有效：无效方在视频侧，
-                    // 删视频盘缓存以便下次重下；静态盘缓存保留，调用方仍可
-                    // 用原静态帧降级展示（本加载器只叠加实况层，不动原图）。
-                    if photo == nil, let self = self, self.isCurrentGeneration(gen, bucket: bucket) {
-                        try? FileManager.default.removeItem(at: videoFile)
-                    }
-                    completion(nil)
-                    return
+                self.stateLock.lock()
+                guard self.loads[key] === box else { self.stateLock.unlock(); return }
+                self.loads.removeValue(forKey: key)
+                box.network = nil
+                if case .ready(let photo) = result, request.isLocalPair, request.authorized {
+                    self.cache.setObject(photo, forKey: key)
                 }
-                self.cache.setObject(photo, forKey: self.memoryKey(bucket: bucket, liveKey: liveKey))
-                completion(photo)
+                self.stateLock.unlock()
+                for callback in box.completions {
+                    callback(self.current(request) ? result : .cancelled)
+                }
             }
         }
+        Self.diskQueue.async { [self] in
+            guard current(request) else { finish(.cancelled); return }
+            resolveMovie(request, box: box, finish: finish)
+        }
+    }
+
+    private func verifiedBytes(_ key: String) -> Data? {
+        let candidates = BearyCloudKitSync.localMediaCandidates(forKey: key, createDirectories: false)
+        return BearyCloudKitSync.firstVerifiedMediaData(candidates: candidates, expectedHash: key)
+    }
+
+    private func resolveMovie(_ request: Request, box: InFlight, finish: @escaping (Outcome) -> Void) {
+        let key = request.movie
+        let local = BearyCloudKitSync.isContentHash(key)
+        if let file = cachedFile(key: request.movieCacheKey, ext: "mov"),
+           !local || BearyCloudKitSync.verifyMediaFile(at: file, expectedHash: key) {
+            if let id = Self.movieIdentifier(file) {
+                resolveStill(request, movie: file, id: id, finish: finish)
+                return
+            }
+            // A byte-exact MOV without a readable identifier is a preparation
+            // failure. Re-copying the identical bytes cannot repair it.
+            if local { finish(.failed); return }
+        }
+        if local {
+            // Encrypted, absent and unverified copies are unavailable here.
+            // Existing photo-slot recovery is not a MOV transport.
+            guard let data = verifiedBytes(key) else { finish(.notSynced); return }
+            prepareMovie(data, request: request, finish: finish)
+            return
+        }
+        guard let account = request.account, account > 0,
+              BearyAPI.shared.authAccountId == account else { // local-first: allow local auth identity getter only
+            finish(.notSynced)
+            return
+        }
+        guard let url = BearyImageURLs.liveVideoURL(liveKey: key),
+              BearyImageURLs.allowedMediaURL(url.absoluteString) != nil,
+              BearyCloudKitSync.contentHashKey(forImageURL: url) == nil else {
+            finish(.failed)
+            return
+        }
+        let task = session.dataTask(with: url) { [self] data, response, error in
+            guard current(request) else { finish(.cancelled); return }
+            guard error == nil, let http = response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode), http.mimeType?.hasPrefix("video/") == true,
+                  let data, !data.isEmpty else { finish(.failed); return }
+            Self.diskQueue.async { self.prepareMovie(data, request: request, finish: finish) }
+        }
+        let accepted = stateLock.withLock { () -> Bool in
+            guard loads[request.key] === box, request.authorized else { return false }
+            box.network = task
+            return true
+        }
+        if accepted { task.resume() } else { task.cancel(); finish(.cancelled) }
+    }
+
+    private func prepareMovie(_ data: Data, request: Request, finish: @escaping (Outcome) -> Void) {
+        guard let file = materialize(data, key: request.movieCacheKey, ext: "mov", request: request),
+              let id = Self.movieIdentifier(file) else { finish(.failed); return }
+        resolveStill(request, movie: file, id: id, finish: finish)
+    }
+
+    private func resolveStill(_ request: Request, movie: URL, id: String, finish: @escaping (Outcome) -> Void) {
+        guard current(request) else { finish(.cancelled); return }
+        let key = request.still
+        if BearyCloudKitSync.isContentHash(key) {
+            // Old .jpg cache entries may already be stamped for a different
+            // movie. Accept a byte-exact original only.
+            if let data = verifiedBytes(key) ?? cachedFile(key: key, ext: "jpg").flatMap({
+                BearyCloudKitSync.firstVerifiedMediaData(candidates: [$0], expectedHash: key)
+            }) {
+                assemble(data, request: request, movie: movie, id: id, finish: finish)
+                return
+            }
+        }
+        // Reuse the original-size image loader for its registered own-media
+        // and disk caches, hash miss reporting and authenticated legacy GET.
+        guard let url = BearyImageURLs.imageURL(key: key, thumb: false),
+              BearyImageURLs.allowedMediaURL(url.absoluteString) != nil else { finish(.failed); return }
+        if BearyCloudKitSync.isContentHash(key), BearyCloudKitSync.contentHashKey(forImageURL: url) != key {
+            finish(.notSynced)
+            return
+        }
+        guard current(request) else { finish(.cancelled); return }
+        BearyImageLoader.shared.loadImageData(url: url) { [self] result in
+            guard current(request) else { finish(.cancelled); return }
+            switch result {
+            case .success(let data):
+                Self.diskQueue.async { self.assemble(data, request: request, movie: movie, id: id, finish: finish) }
+            case .failure(.notSynced): finish(.notSynced)
+            case .failure(.cancelled): finish(.cancelled)
+            case .failure: finish(.failed)
+            }
+        }
+    }
+
+    private func assemble(_ still: Data, request: Request, movie: URL, id: String,
+                          finish: @escaping (Outcome) -> Void) {
+        guard current(request) else { finish(.cancelled); return }
+        guard let prepared = Self.pairedStill(still, id: id),
+              let placeholder = UIImage(data: still) else { finish(.failed); return }
+        let pair = "paired-v2|\(request.movieCacheKey.utf8.count):\(request.movieCacheKey)\(request.still)|\(BearyCrypto.sha256Hex(prepared.data))"
+        let file: URL
+        if let cached = cachedFile(key: pair, ext: prepared.ext),
+           (try? Data(contentsOf: cached, options: .mappedIfSafe)) == prepared.data {
+            file = cached
+        } else if let written = materialize(prepared.data, key: pair, ext: prepared.ext, request: request) {
+            file = written
+        } else {
+            finish(.failed)
+            return
+        }
+        guard current(request) else { finish(.cancelled); return }
+        _ = PHLivePhoto.request(withResourceFileURLs: [file, movie], placeholderImage: placeholder,
+                                targetSize: .zero, contentMode: request.mode) { photo, info in
+            if (info[PHLivePhotoInfoCancelledKey] as? NSNumber)?.boolValue == true {
+                finish(.cancelled)
+            } else if (info[PHLivePhotoInfoIsDegradedKey] as? NSNumber)?.boolValue == true {
+                // The still/low-quality placeholder is not a terminal result.
+                return
+            } else if info[PHLivePhotoInfoErrorKey] == nil, let photo {
+                finish(.ready(photo))
+            } else {
+                // A PhotoKit error does not establish which file is at fault.
+                finish(.failed)
+            }
+        }
+    }
+
+    private static func movieIdentifier(_ file: URL) -> String? {
+        let asset = AVURLAsset(url: file)
+        let semaphore = DispatchSemaphore(value: 0)
+        asset.loadValuesAsynchronously(forKeys: ["metadata", "tracks"]) { semaphore.signal() }
+        var error: NSError?
+        guard semaphore.wait(timeout: .now() + BearyLivePhoto.livePhotoLoadTimeout) == .success,
+              asset.statusOfValue(forKey: "metadata", error: &error) == .loaded,
+              asset.statusOfValue(forKey: "tracks", error: &error) == .loaded,
+              !asset.tracks(withMediaType: .video).isEmpty else { return nil }
+        return BearyLivePhoto.contentIdentifier(of: asset)
+    }
+
+    private static func acceptsStillIdentifier(_ existing: Any?, movieID: String) -> Bool {
+        guard let existing else { return true }
+        return existing as? String == movieID
+    }
+
+    /// Keep a matching original byte-for-byte. A different existing identifier
+    /// is a conflict, not permission to relabel a different photo. Only an
+    /// untagged still may acquire the MOV identifier on a disposable copy.
+    private static func pairedStill(_ data: Data, id: String) -> (data: Data, ext: String)? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source),
+              let ext = UTType(type as String)?.preferredFilenameExtension,
+              var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] else { return nil }
+        let makerKey = kCGImagePropertyMakerAppleDictionary as String
+        var maker = properties[makerKey] as? [String: Any] ?? [:]
+        guard acceptsStillIdentifier(maker["17"], movieID: id) else { return nil }
+        if maker["17"] != nil { return (data, ext) }
+        let output = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(output, type, 1, nil) else { return nil }
+        maker["17"] = id
+        properties[makerKey] = maker
+        CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+        let gainMap = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap)
+        if let gainMap {
+            CGImageDestinationAddAuxiliaryDataInfo(destination, kCGImageAuxiliaryDataTypeHDRGainMap, gainMap)
+        }
+        guard CGImageDestinationFinalize(destination),
+              let check = CGImageSourceCreateWithData((output as Data) as CFData, nil),
+              let tags = CGImageSourceCopyPropertiesAtIndex(check, 0, nil) as? [String: Any],
+              let stamped = tags[makerKey] as? [String: Any], stamped["17"] as? String == id,
+              gainMap == nil || CGImageSourceCopyAuxiliaryDataInfoAtIndex(check, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
+        else { return nil }
+        return (output as Data, ext)
     }
 }
+
 
 /// 实况覆盖层：盖在原 UIImageView 槽位之上，平时隐藏（原静态帧可见），
 /// 实况就绪后显现，长按由调用方调 startPlayback；自身不接任何手势，
@@ -972,6 +851,8 @@ final class BearyLivePhotoView: UIView {
     private var isLoading = false
     /// 实况加载失败后为真：角标改写失败文案、读屏操作改成重试（第 25 轮 72）。
     private var loadFailed = false
+    private var waitingForSync = false
+    private var stillToken: BearyImageLoader.LocalPhotoRetryToken?
     private let badgeView = UIView()
     private let badgeLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -1046,6 +927,10 @@ final class BearyLivePhotoView: UIView {
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.color = .white
         spinner.hidesWhenStopped = true
+        for name in [BearyLocalClearDurableState.didBeginNotification,
+                     BearyAPI.authEpochDidChange] { // local-first: allow local session notification only
+            NotificationCenter.default.addObserver(self, selector: #selector(retireOverlay), name: name, object: nil)
+        }
         addSubview(spinner)
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -1057,11 +942,22 @@ final class BearyLivePhotoView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    @objc private func retireOverlay() { clear() }
+
     /// 读屏操作与失败说明（第 25 轮 71、72）：角标是本视图唯一的无障碍
     /// 元素，在它上面挂自定义操作——就绪时“播放实况”，失败时“重试实况”；
     /// 失败时角标文字与读屏标签都说明加载失败，加载中不挂操作。
     private func updateAccessibility() {
-        if loadFailed {
+        if waitingForSync {
+            badgeLabel.text = NSLocalizedString("live_photo.waiting", comment: "")
+            badgeLabel.accessibilityLabel = badgeLabel.text
+            badgeLabel.accessibilityHint = NSLocalizedString("live_photo.waiting_hint", comment: "")
+            badgeLabel.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: NSLocalizedString("live_photo.retry_action", comment: "")) { [weak self] _ in
+                    self?.startPlayback() ?? false
+                }
+            ]
+        } else if loadFailed {
             badgeLabel.text = NSLocalizedString("live_photo.badge_load_failed", comment: "")
             badgeLabel.accessibilityLabel = NSLocalizedString("live_photo.load_failed_accessibility", comment: "")
             badgeLabel.accessibilityHint = NSLocalizedString("live_photo.load_failed_hint", comment: "")
@@ -1094,7 +990,7 @@ final class BearyLivePhotoView: UIView {
     }
 
     /// staticKey/liveKey 任一为空即按无实况处理（旧静态图、非实况图走这里）。
-    /// 同一 liveKey 重复调用不重复加载；换 key 时旧加载回包凭 token 丢弃。
+    /// 同一资源对重复调用不重复加载；换 key 时旧加载回包凭 token 丢弃。
     /// 有 liveKey 即亮角标＋转圈（加载中/失败都亮角标，见类注释）。
     func configure(staticKey: String?, liveKey: String?) {
         guard let staticKey = staticKey, !staticKey.isEmpty,
@@ -1102,10 +998,13 @@ final class BearyLivePhotoView: UIView {
             clear()
             return
         }
-        if liveKey == currentLiveKey {
+        if liveKey == currentLiveKey, pendingStaticKey == staticKey,
+           stillToken.map({ BearyImageLoader.shared.isLocalPhotoRetryCurrent($0) }) ?? true {
             return
         }
         clear()
+        stillToken = BearyImageLoader.shared.localPhotoRetryToken(
+            url: BearyImageURLs.imageURL(key: staticKey, thumb: false))
         currentLiveKey = liveKey
         pendingStaticKey = staticKey
         pendingLiveKey = liveKey
@@ -1126,8 +1025,8 @@ final class BearyLivePhotoView: UIView {
         updateAccessibility()
         loadToken += 1
         let token = loadToken
-        BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey, contentMode: photoContentMode) { [weak self] photo in
-            guard let self = self, token == self.loadToken, self.currentLiveKey == liveKey else { return }
+        BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey, contentMode: photoContentMode) { [weak self] outcome in
+            guard let self = self, token == self.loadToken, self.currentLiveKey == liveKey, self.pendingStaticKey == staticKey else { return }
             self.isLoading = false
             // 转圈淡出再停；淡出窗内换了新加载（token 变）则不误停新圈。
             if BearyMotion.animated(true), self.window != nil {
@@ -1142,7 +1041,8 @@ final class BearyLivePhotoView: UIView {
                 self.spinner.stopAnimating()
                 self.spinner.alpha = 1
             }
-            if let photo = photo {
+            switch outcome {
+            case .ready(let photo):
                 self.liveView.livePhoto = photo
                 self.loadFailed = false
                 // 自动播放实况：开关开时就绪后播一次（默认关，长按仍可随时播）。
@@ -1150,13 +1050,15 @@ final class BearyLivePhotoView: UIView {
                 if BearyLivePhotoAutoplay.shouldAutoplay, !UIAccessibility.isReduceMotionEnabled {
                     self.play(withSound: self.autoplayWithSound, haptic: false)
                 }
-            } else {
-                // 失败仍亮角标（不静默退化成纯静态），但角标改写失败文案、
-                // 读屏操作改成重试，与就绪态区分开（第 25 轮 72）；
-                // currentLiveKey 清掉，下次 configure 或长按重试可重新加载；
-                // 加载中的同 key 调用仍由 token＋currentLiveKey 守门，不会重复拉。
+            case .notSynced:
+                self.currentLiveKey = nil
+                self.waitingForSync = true
+            case .failed:
                 self.currentLiveKey = nil
                 self.loadFailed = true
+            case .cancelled:
+                self.clear()
+                return
             }
             self.updateAccessibility()
         }
@@ -1169,12 +1071,15 @@ final class BearyLivePhotoView: UIView {
         pendingLiveKey = nil
         isLoading = false
         loadFailed = false
+        waitingForSync = false
+        stillToken = nil
         spinner.layer.removeAllAnimations()
         spinner.stopAnimating()
         spinner.alpha = 1
         badgeView.layer.removeAllAnimations()
         badgeView.isHidden = true
         badgeView.alpha = 1
+        liveView.stopPlayback()
         liveView.livePhoto = nil
         liveView.isMuted = true
         isHidden = true
@@ -1204,6 +1109,10 @@ final class BearyLivePhotoView: UIView {
 
     @discardableResult
     func startPlayback() -> Bool {
+        if let stillToken, !BearyImageLoader.shared.isLocalPhotoRetryCurrent(stillToken) {
+            clear()
+            return false
+        }
         if liveView.livePhoto != nil {
             // Reduce Motion 不播（2026-12-15 Li 定）；长按仍算被消费，
             // 调用方照常压制抬手点按，不误进灯箱/多选。

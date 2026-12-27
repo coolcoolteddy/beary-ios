@@ -34,8 +34,11 @@ assert "case .alternateIcons: return UIApplication.shared.supportsAlternateIcons
 assert "case .appLockEnabled: return BearyAppLockSettings.isEnabled" in index
 assert "availability: .appLockEnabled" in rows["settings.applock.grace_title"]
 assert "if BearyAppLockSettings.isEnabled {" in subpages2
-for name,source,action in [("settings.backup.title",layout,"openImportExportPage"),("settings.json_export.title",layout,"openImportExportPage"),("settings.privacy.spotlight_title",subpages2,"openPrivacySettingsPage"),("settings.editor.first_line_indent",subpages,"openEditorSettingsPage"),("settings.editor.smart_calc",subpages,"openEditorSettingsPage")]:
+for name,source,action in [("settings.import_export.export",layout,"openExportFormats"),("settings.privacy.spotlight_title",subpages2,"openPrivacySettingsPage"),("settings.editor.first_line_indent",subpages,"openEditorSettingsPage"),("settings.editor.smart_calc",subpages,"openEditorSettingsPage")]:
     assert f'NSLocalizedString("{name}"' in source and f"#selector({action})" in rows[name]
+for old_format in ("settings.backup.title","settings.markdown_export.title","settings.json_export.title"):
+    assert old_format not in rows and f'"{old_format}"' in rows["settings.import_export.export"]
+assert "#selector(openImportPickerFromSearch)" in rows["settings.import.title"]
 assert "if let accountId = SessionManager.shared.currentUser?.id" in subpages2
 assert "isLoggedIn ? [deviceRow, lockRow] : [lockRow]" in subpages2
 assert "guard isLoggedIn else { return }" in subpages2

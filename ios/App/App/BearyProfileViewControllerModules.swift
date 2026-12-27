@@ -4,10 +4,14 @@ import MapKit
 // O-2 拆分：模块卡搭建／语料／渲染／重试（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 
 extension BearyProfileViewController {
-    private func bookmarkMetaRow(label: UILabel, marker: BearyBookmarkMarkerView) -> UIView {
+    private func bookmarkMetaRow(label: UILabel, marker: BearyBookmarkMarkerView,
+                                 trailingLabel: UILabel? = nil) -> UIView {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [label, spacer, marker])
+        var items: [UIView] = [label, spacer]
+        if let trailingLabel { items.append(trailingLabel) }
+        items.append(marker)
+        let row = UIStackView(arrangedSubviews: items)
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = BearySpace.sm
@@ -132,7 +136,8 @@ extension BearyProfileViewController {
         ])
 
         // —— 记忆回访：内容栈（点按进抽到的篇）+ 右侧缩略图 + 换一篇按钮（只换卡片不跳转）。
-        randomContentStack.addArrangedSubview(bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker))
+        randomContentStack.addArrangedSubview(bookmarkMetaRow(label: randomMetaLabel, marker: randomBookmarkMarker,
+                                                             trailingLabel: randomPersonMemoryLabel))
         randomContentStack.addArrangedSubview(randomTitleLabel)
         randomContentStack.addArrangedSubview(randomBodyLabel)
         let randomTap = UITapGestureRecognizer(target: self, action: #selector(randomContentTapped))
@@ -540,6 +545,7 @@ extension BearyProfileViewController {
             // r17-C7：从未拉到页但有快照时快照卡继续显（数字是上次的，文案标明），
             // 不清空；部分语料到齐时新聚合覆盖快照（见下）。
             if modulesCorpus.isEmpty {
+                resetRandomPersonMemoryPresentation()
                 if !showingCachedStats {
                     for card in [heatmapView, statsCard, thisDayCard, randomCard] {
                         BearyMotion.setHidden(true, on: card)
@@ -571,6 +577,7 @@ extension BearyProfileViewController {
         }
         BearyMotion.setHidden(true, on: modulesRetryRow)
         guard modulesCorpusComplete else {
+            resetRandomPersonMemoryPresentation()
             modulesEmptyStateView.isHidden = true
             // 14：首次加载先显容器＋加载行，不整组隐藏；各卡无数据仍藏，
             // 只留加载行占位。半截统计不画——数字只在语料到齐后填。

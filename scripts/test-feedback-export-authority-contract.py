@@ -16,9 +16,9 @@ assert "guard outlet == .feedbackMail" in hint
 assert ordinary.index("matchesRenderedOrdinary(renderedOrdinaryOutlet") < ordinary.index("delivery.begin(outlet: outlet")
 mismatch=ordinary.split("matchesRenderedOrdinary(renderedOrdinaryOutlet",1)[1].split("let snapshot",1)[0]
 assert "refreshSubmitHint()" in mismatch and "return" in mismatch and "delivery.begin(" not in mismatch
-assert "snapshot.attachments" in mail and "snapshot.body" in mail and "zipData" not in mail
+assert "snapshot.attachments" in mail and "snapshot.outgoingBody" in mail and "zipData" not in mail
 assert "composer.setToRecipients([Self.recipient])" in mail
-assert "snapshot.attachments" in share and "items: [Any] = [snapshot.body]" in share and "zipReceipt" not in share
+assert "snapshot.attachments" in share and "items: [Any] = [snapshot.outgoingBody]" in share and "zipReceipt" not in share
 assert "attachmentGeneration == snapshot.attachmentGeneration" in share
 assert "guard complete, !MFMailComposeViewController.canSendMail()" in share
 assert "guard try Data(contentsOf: url) == attachment.data" in share
@@ -35,7 +35,12 @@ assert "canSendMail()" in diag and "presentNoMailShare" not in diag
 assert "pending == ticket, ticket.outlet == outlet, ticket.owner == owner" in gate
 assert "receipt == approvedReceipt" in gate and "receipt == nil, approvedReceipt == nil" in gate
 assert "digest == Data(SHA256.hash(data: data))" in gate
+assert "contextLine: BearyFeedbackPackage.contextLine()" in ordinary
+assert "var outgoingBody: String { body + \"\\n\\n\" + contextLine }" in vc
 assert "pendingSubmitAfterAttachments" not in vc
 assert "日志包一起分享" not in keys["feedback.hint_no_mail"]["localizations"]["zh-Hans"]["stringUnit"]["value"]
 assert "另行确认" in keys["feedback.send_help"]["localizations"]["zh-Hans"]["stringUnit"]["value"]
+assert "版本与系统信息" in keys["feedback.send_help"]["localizations"]["zh-Hans"]["stringUnit"]["value"]
+assert "版本与系统信息" in keys["feedback.hint_no_mail"]["localizations"]["zh-Hans"]["stringUnit"]["value"]
+assert keys["feedback.context_line_format"]["localizations"]["zh-Hans"]["stringUnit"]["value"].count("%@") == 5
 print("feedback immutable outlet, selected media, diagnostic receipt and copy contracts passed")

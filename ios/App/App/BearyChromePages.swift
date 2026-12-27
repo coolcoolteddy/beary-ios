@@ -286,6 +286,7 @@ extension BearyChromeViewController {
         lastRetapPage = nil
         lastRetapDidScrollToTop = false
         let previousPage = currentPage
+        if previousPage != page { BearyDiaryLock.cancelPendingOpen() }
         // P1-7：切离时间线先藏右栏保活（不销毁），免得交叉淡入
         // 期间右栏详情还压在入场页上；回时间线在下方
         // updateDesktopLayout 后 restore。编辑器切页已在入口拦截，
@@ -860,11 +861,6 @@ extension BearyChromeViewController {
     /// openWishWallPage；本方法供截图测试 test27 复用，远程开关同查）。
     /// 原生页（2026-12-08 Li 定按 App 干净风做，功能与网页版 1:1；匿名、不走 Plus 门）。
     func presentWishWall() {
-        // 远程开关（2026-11-19）：wishwall 关掉时点按只 toast、不跳转。
-        if BearyForceUpdateCenter.shared.isFeatureDisabled(.wishwall) {
-            showToast(message: NSLocalizedString("common.feature_maintenance", comment: ""))
-            return
-        }
         BearySystemSheet.present(BearyWishWallViewController(), from: topmostViewController())
     }
 

@@ -50,27 +50,16 @@ enum BearyQuickWriteRequest {
             nil, nil, true)
     }
 
-    /// 主 App 注册 Darwin 唤醒（SceneDelegate 启动时调一次）；
-    /// 回调切回主队列消费标记，与同进程广播同一落点。
-    static func startObservingDarwin(onMark: @escaping () -> Void) {
-        let box = DarwinObserverBox(onMark)
-        darwinObserverBox = box
-        CFNotificationCenterAddObserver(
-            CFNotificationCenterGetDarwinNotifyCenter(),
-            Unmanaged.passUnretained(box).toOpaque(),
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let box = Unmanaged<DarwinObserverBox>.fromOpaque(observer).takeUnretainedValue()
-                DispatchQueue.main.async { box.onMark() }
-            },
-            darwinName, nil, .deliverImmediately)
+    /// 主 App 延续进程级 Darwin 唤醒；场景重连只替换处理器。
+    /// Static storage retains the single CF observer until process exit.
+    private static let darwinObserver = BearyDarwinWakeObserver(name: darwinName)
+
+    static func startObservingDarwin(onMark: @escaping () -> Void) -> UUID {
+        darwinObserver.connect(onMark: onMark)
     }
 
-    private static var darwinObserverBox: DarwinObserverBox?
-
-    private final class DarwinObserverBox {
-        let onMark: () -> Void
-        init(_ onMark: @escaping () -> Void) { self.onMark = onMark }
+    static func stopObservingDarwin(token: UUID) {
+        darwinObserver.disconnect(token: token)
     }
 
     /// 消费一枚未过期标记（读到即清，过期也清）；无标记或已过期返回 false。

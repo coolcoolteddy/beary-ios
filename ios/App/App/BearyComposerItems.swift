@@ -93,6 +93,10 @@ final class ComposerImageItem {
     var uploadAccountId: Int?
     var uploadTask: URLSessionTask?
     var localFile: String?
+    var localPreviewRequest: UUID?
+    // Set at album admission, never refreshed by a late preparation callback.
+    var pickerPreviewOriginScope: BearyPickerPreviewScope?
+    var cropRevision: UInt64 = 0
     var failed: Bool
     /// 实况（待传视频已落盘 + 已上传 key）：
     /// liveVideoData = 本轮新选实况待上传的 mov（上传成功后清掉，只留 key）；

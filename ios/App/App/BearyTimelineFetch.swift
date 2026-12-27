@@ -246,7 +246,7 @@ extension BearyTimelineViewController {
                         strongSelf.timelineEntries = BearyDeveloperMode.shared.makeFakeEntries(count: 1000)
                         strongSelf.timelineHasMore = false
                         if let key = strongSelf.selectedDayKey {
-                            strongSelf.deriveDayPanelFromFirstPageIfCovered(key: key)
+                            strongSelf.deriveDayPanelFromFirstPageIfCovered(key: key, source: .server)
                         }
                     }
                     strongSelf.lastTimelineFirstPageSuccessAt = Date()
@@ -254,7 +254,7 @@ extension BearyTimelineViewController {
                     // 直接派生，不再另发当日请求；未覆盖或失败时回落正向拉取。
                     if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
                         strongSelf.deferredDayKeyForFirstPage = nil
-                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey, source: .server)
                     }
                     strongSelf.timelineState = .loaded
                     strongSelf.timelinePageFailed = false
@@ -467,7 +467,7 @@ extension BearyTimelineViewController {
                     // 112 keepDay 同款：首屏已覆盖选中日时直接派生当日面板。
                     if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
                         strongSelf.deferredDayKeyForFirstPage = nil
-                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                        strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey, source: .server)
                     }
                     strongSelf.timelineState = .loaded
                     strongSelf.timelinePageFailed = false
@@ -680,7 +680,8 @@ extension BearyTimelineViewController {
                 // 当日面板同款并入（选中日已加载时），面板与时间线
                 // 两副本一致；buildSections 对选中日只显面板一份。
                 if let key = self.selectedDayKey, self.dayEntriesKey == key {
-                    self.dayEntries = self.cacheDayEntries(key: key, entries: self.dayEntries)
+                    self.dayEntries = self.mergingDiskLocalOnly(key: key, entries: self.dayEntries)
+                    self.cacheProjectedDay(key: key, entries: self.dayEntries)
                 }
                 BearyTimelineCache.save(
                     bucket: BearyLocalBucket.bucket(userId: uid),
@@ -787,7 +788,7 @@ extension BearyTimelineViewController {
                 }
                 if let deferredKey = strongSelf.deferredDayKeyForFirstPage {
                     strongSelf.deferredDayKeyForFirstPage = nil
-                    strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey)
+                    strongSelf.deriveDayPanelFromFirstPageIfCovered(key: deferredKey, source: .localArchive)
                 }
                 strongSelf.updateCountsLabel()
                 strongSelf.refreshHeaderHeight()
@@ -802,7 +803,8 @@ extension BearyTimelineViewController {
             timelineLoadingMore = false
             return
         }
-        let knownIds = Set(timelineEntries.compactMap { $0.id })
+        let displayed = timelineEntries
+        let limit = pageLimit
         let nextPageSeq = timelineFirstPageSeq
         let sourceOwner = BearyBookmarkStore.currentOwner()
         // 首页卡修（2026-12-22）：本地分页落表走插行 diff（与服务器页
@@ -812,13 +814,22 @@ extension BearyTimelineViewController {
         // mergeLocalOnlyIntoTimeline 全桶合并，故只借 diff 落表一段。
         let oldSections = currentSections()
         dayDiskReadQueue.async { [weak self] in
+            let knownIds = Set(displayed.compactMap { $0.id })
             let local = self?.retiredLocalEntries(userId: userId) ?? []
-            let older = local.filter { entry in
-                guard let createdAt = entry.createdAt, let entryId = entry.id else { return false }
-                if knownIds.contains(entryId) { return false }
-                return createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId)
+            // 已按时间和 ID 降序。多找到一条即可确认有下一页，主队列只接收本页。
+            var nextRows: [Entry] = []
+            var hasMore = false
+            for entry in local {
+                guard let createdAt = entry.createdAt, let entryId = entry.id,
+                      !knownIds.contains(entryId),
+                      createdAt < lastCreated || (createdAt == lastCreated && entryId < lastId) else { continue }
+                if nextRows.count == limit {
+                    hasMore = true
+                    break
+                }
+                nextRows.append(entry)
             }
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [nextRows, hasMore] in
                 guard let strongSelf = self else { return }
                 strongSelf.timelineLoadingMore = false
                 guard strongSelf.view.window != nil, strongSelf.view.isHidden == false,
@@ -826,12 +837,11 @@ extension BearyTimelineViewController {
                       (SessionManager.shared.currentUser?.id == userId
                         || (SessionManager.shared.currentUser == nil
                             && userId == SessionManager.localAccountId)) else { return }
-                let nextRows = Array(older.prefix(strongSelf.pageLimit))
                 strongSelf.timelineEntries.append(contentsOf: nextRows)
                 if sourceOwner.accountId == userId {
                     strongSelf.registerFooterCorpus(entries: nextRows, owner: sourceOwner)
                 }
-                strongSelf.timelineHasMore = older.count > strongSelf.pageLimit
+                strongSelf.timelineHasMore = hasMore
                 strongSelf.timelinePageFailed = false
                 strongSelf.timelinePageFailureCount = 0
                 strongSelf.timelinePageRetryNotBefore = nil

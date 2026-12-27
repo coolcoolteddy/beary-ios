@@ -801,7 +801,6 @@ extension BearySettingsViewController {
             // counts 按组计数；截断时另记触顶 scope 与原因。
             data["complete"] = !truncated
             var counts: [String: Any] = [:]
-            counts["diaries"] = mineEntries.count
             if let resp = sessionsResp, let list = resp.sessions {
                 counts["sessions"] = list.count
             }
@@ -816,8 +815,9 @@ extension BearySettingsViewController {
             // 整库口径含暗格已作废），不含媒体字节／草稿／回收
             // 站／模板／设置，文件内明示 excludes，恢复请用真
             // 备份包。上锁篇经导出前 Face ID 后包含。
-            let shareEntries = mineEntries.filter { !$0.isArchived }
+            let shareEntries = BearyDiaryBookStore.jsonShareEntries(mineEntries)
             let vaultIds = Set(mineEntries.filter { $0.isArchived }.compactMap { $0.id })
+            let excludedIds = vaultIds.union(Entry.sampleEntryIds)
             data["share_format"] = true
             data["excludes"] = ["vault", "media_bytes", "drafts", "trash", "templates", "settings"]
             counts["diaries"] = shareEntries.count
@@ -826,12 +826,11 @@ extension BearySettingsViewController {
             // 四类集合随包（评论含墓碑与图字节、快照含星标、
             // 日记本含封面字节与指派、收藏含墓碑），暗格篇的
             // 记录随篇一并排除。收集读盘在本后台队列。
-            var collections = BearyExportCollections.collect(
-                accountId: pin.userId ?? SessionManager.localAccountId)
-            collections.comments.removeAll { vaultIds.contains($0.entryId) }
-            collections.snapshots.removeAll { vaultIds.contains($0.entryId) }
-            collections.bookAssignments.removeAll { vaultIds.contains($0.entryId) }
-            collections.bookmarks.removeAll { vaultIds.contains($0.entryId) }
+            // Shared collection projection excludes the same reserved IDs
+            // and vault before collecting their comment image bytes.
+            var collections = BearyExportCollections.collectExport(
+                accountId: pin.userId ?? SessionManager.localAccountId,
+                excludingEntryIds: excludedIds, requireComplete: false) ?? BearyExportCollections.Payload()
             let liveCommentHashes = Set(
                 collections.comments.filter { !$0.deleted }.compactMap { $0.imageHash })
             collections.commentImageData = collections.commentImageData
@@ -898,7 +897,7 @@ extension BearySettingsViewController {
                 self.isExporting = false
                 self.importExportRowButton?.isEnabled = true
                 self.setExportProgress(nil)
-                BearyDevLastTransfer.record(NSString.localizedStringWithFormat(NSLocalizedString("devmode.diag.export_json_done_format", comment: "") as NSString, mineEntries.count) as String)
+                BearyDevLastTransfer.record(NSString.localizedStringWithFormat(NSLocalizedString("devmode.diag.export_json_done_format", comment: "") as NSString, shareEntries.count) as String)
                 let activity = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
                 // S3：分享结束即删本次临时文件——完成、取消、失败路径都清，
                 // 不留导出 JSON 在 tmp 里；完成回调在分享面板收起后才跑，活动方已读完文件。

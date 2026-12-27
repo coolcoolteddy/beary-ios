@@ -12,6 +12,35 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private let queue = DispatchQueue(label: "com.beary.watch-bridge", qos: .utility)
     private var lastAckDraftId: String?
     private var lastDeletedDraftId: String?
+    private struct DraftSession: Equatable {
+        let owner: BearyWatchSnapshotOwner
+        let purgeGeneration: Int
+        let clearEpoch: Int
+        let token: String
+
+        /// All these revision getters are synchronized; do not call main.sync
+        /// while a draft-store write lock is held.
+        var isCurrent: Bool {
+            SessionManager.shared.currentSessionGeneration == owner.sessionGeneration
+                && SessionManager.shared.currentAuthEpoch == owner.authEpoch
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: owner.accountId) == purgeGeneration
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clearEpoch
+        }
+    }
+    private struct SavedWatchDraft {
+        let proof: BearyDraftStore.WatchDraftProof
+        let undoToken: String
+    }
+    private struct WatchSaveAttempt {
+        let expected: BearyDraftStore.WatchDraftProof
+        let contentDigest: String
+        var mayCreate: Bool
+    }
+    // Bridge queue owns all session receipts and replay/undo proofs.
+    private var draftSession: DraftSession?
+    private var draftReceipts: [BearyWatchDraftReceipt] = []
+    private var savedDrafts: [String: SavedWatchDraft] = [:]
+    private var saveAttempts: [String: WatchSaveAttempt] = [:]
     private var observing = false
     private var pendingRefresh: DispatchWorkItem?
     private let pendingLock = NSLock()
@@ -26,9 +55,8 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
         let publication: Int
     }
 
-    private static func currentSnapshotSource() -> SnapshotSource? {
-        guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
-        let readOwner = {
+    private static func currentWatchOwner() -> BearyWatchSnapshotOwner? {
+        let read = {
             let session = SessionManager.shared
             let userId = session.currentUser?.id
             return BearyWatchSnapshotOwner.resolve(userId: userId,
@@ -36,14 +64,45 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
                 localAccountId: SessionManager.localAccountId,
                 sessionGeneration: session.currentSessionGeneration, authEpoch: session.currentAuthEpoch)
         }
-        guard let owner = Thread.isMainThread ? readOwner() : DispatchQueue.main.sync(execute: readOwner) else { return nil }
+        return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+    }
+
+    /// Token rotates on owner/session/auth/clear changes, even for same-ID
+    /// relogin. No account ID, text, or local proof leaves the iPhone here.
+    private func refreshDraftSession() {
+        let owner = Self.currentWatchOwner()
+        if let previous = draftSession, previous.owner == owner, previous.isCurrent { return }
+        draftSession = owner.map {
+            DraftSession(owner: $0, purgeGeneration: BearyEntrySync.shared.purgeGeneration(forAccountId: $0.accountId),
+                         clearEpoch: BearyCloudKitCheckpointStore.currentClearEpoch, token: UUID().uuidString)
+        }
+        draftReceipts = []
+        savedDrafts = [:]
+        saveAttempts = [:]
+        lastAckDraftId = nil
+        lastDeletedDraftId = nil
+    }
+
+    private func attachingDraftSession(to snapshot: BearyWatchSnapshot) -> BearyWatchSnapshot {
+        refreshDraftSession()
+        var result = snapshot
+        result.draftProtocolVersion = BearyWatchShared.draftProtocolVersion
+        result.draftSessionToken = draftSession?.token
+        result.draftReceipts = Array(draftReceipts.suffix(32))
+        result.lastAckDraftId = lastAckDraftId
+        result.lastDeletedDraftId = lastDeletedDraftId
+        return result
+    }
+
+    private static func currentSnapshotSource() -> SnapshotSource? {
+        guard let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+        guard let owner = currentWatchOwner() else { return nil }
         let source = SnapshotSource(owner: owner,
             archiveRevision: BearyEntrySyncStore.archiveRevision(accountId: owner.accountId),
             trashSequence: BearyTrashSyncStore.currentWriteSequence(),
             tombstoneRevision: BearyTombstoneStore.currentPeopleExposureRevision(),
             publication: publication)
-        let latestOwner = Thread.isMainThread ? readOwner() : DispatchQueue.main.sync(execute: readOwner)
-        guard latestOwner == owner,
+        guard currentWatchOwner() == owner,
               BearyPeoplePublicationFence.shared.current() == publication else { return nil }
         return source
     }
@@ -117,7 +176,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     private func withdrawAndRefresh() {
         queue.async { [weak self] in
             guard let self else { return }
-            let cleared = self.buildSnapshot(visible: [], privacy: .redacted)
+            let cleared = self.attachingDraftSession(to: self.buildSnapshot(visible: [], privacy: .redacted))
             if let data = try? JSONEncoder().encode(cleared) {
                 try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
             }
@@ -140,7 +199,7 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
             // redacted snapshot. Receipts are independent of content.
             let sendPrivacy = Self.currentPrivacy()
             let current = !snapshot.redacted && source != nil && Self.currentSnapshotSource() == source
-            let final = snapshot.applyingPrivacy(current ? sendPrivacy : .redacted)
+            var final = self.attachingDraftSession(to: snapshot.applyingPrivacy(current ? sendPrivacy : .redacted))
             guard var data = try? JSONEncoder().encode(final) else { return }
             // Encoding may outlive an account switch or privacy write; always
             // revalidate at the last possible point before replacing context.
@@ -152,6 +211,11 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
                     guard let checked = try? JSONEncoder().encode(final.applyingPrivacy(checkedPrivacy)) else { return }
                     data = checked
                 }
+            }
+            if self.draftSession?.isCurrent == false {
+                final = self.attachingDraftSession(to: final.applyingPrivacy(.redacted))
+                guard let checked = try? JSONEncoder().encode(final) else { return }
+                data = checked
             }
             try? WCSession.default.updateApplicationContext([BearyWatchShared.snapshotKey: data])
         }
@@ -256,31 +320,89 @@ final class BearyWatchBridge: NSObject, WCSessionDelegate {
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
         queue.async { [weak self] in
             guard let self else { return }
-            if let draft = userInfo[BearyWatchShared.draftKey] as? [String: String],
-               let id = draft["id"], let content = draft["content"],
-               !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let accountId = SessionManager.shared.currentUser?.id
-                let exists = BearyDraftStore.loadAll(forAccount: accountId).contains { $0.draftId == id }
-                if exists || BearyDraftStore.save(
-                    BearyDraft(
-                        draftId: id, content: content, images: [], clientReq: id,
-                        updatedAt: Date().timeIntervalSince1970, weather: nil,
-                        recipientId: nil, recipientName: nil, recipientAvatar: nil,
-                        quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
-                        quoteCreatedAt: nil, quoteContent: nil, quoteImages: [],
-                        quoteIsPublic: nil, quoteDeleted: false),
-                    forAccount: accountId) {
-                    self.lastAckDraftId = id
+            self.refreshDraftSession()
+            defer { self.refresh() }
+            // A legacy peer only provides an ID; it cannot establish which
+            // current owner authorized the transfer. Do not write/delete or
+            // issue a success ACK. Modern Watch keeps its unsent text.
+            let save = userInfo[BearyWatchShared.draftOperationKey] as? [String: String]
+            let undo = userInfo[BearyWatchShared.deleteDraftOperationKey] as? [String: String]
+            guard (save == nil) != (undo == nil), let request = save ?? undo,
+                  let scope = self.draftSession, scope.isCurrent,
+                  request["sessionToken"] == scope.token,
+                  let id = request["id"], UUID(uuidString: id) != nil,
+                  let operation = request["operationId"], UUID(uuidString: operation) != nil else { return }
+            // Re-send an accepted operation's real receipt at the newest
+            // end of the rolling context. A missed/evicted ACK is not a
+            // reason to repeat an already confirmed write or delete.
+            if let index = self.draftReceipts.firstIndex(where: { $0.operationId == operation }) {
+                let previous = self.draftReceipts[index]
+                guard previous.draftId == id else { return }
+                if let save {
+                    guard operation == id, let body = save["content"],
+                          let attempt = self.saveAttempts[id],
+                          BearyCrypto.sha256Hex(Data(body.utf8)) == attempt.contentDigest else { return }
+                } else {
+                    guard operation != id, let saved = self.savedDrafts[id],
+                          undo?["undoToken"] == saved.undoToken else { return }
                 }
-            }
-            if let id = userInfo[BearyWatchShared.deleteDraftKey] as? String {
-                let accountId = SessionManager.shared.currentUser?.id
-                if BearyDraftStore.delete(draftId: id, forAccount: accountId) {
-                    self.lastDeletedDraftId = id
-                    if self.lastAckDraftId == id { self.lastAckDraftId = nil }
+                self.draftReceipts.remove(at: index)
+                if previous.outcome != .rejected {
+                    self.draftReceipts.append(previous)
+                    return
                 }
+                // A rejected attempt can retry the exact frozen operation,
+                // using the proof/creation permission established below.
             }
-            self.refresh()
+            let accountId = scope.owner.accountId
+            var receipt = BearyWatchDraftReceipt(operationId: operation, draftId: id,
+                                                outcome: .rejected, undoToken: nil)
+            if let save, operation == id, let content = save["content"], !content.trimmed.isEmpty {
+                let previous = self.saveAttempts[id]
+                let draft = BearyDraft(draftId: id, content: content, images: [], clientReq: id,
+                    updatedAt: previous?.expected.updatedAt ?? Date().timeIntervalSince1970, weather: nil,
+                    recipientId: nil, recipientName: nil, recipientAvatar: nil,
+                    quoteId: nil, quoteAuthorName: nil, quoteAuthorAvatar: nil,
+                    quoteCreatedAt: nil, quoteContent: nil, quoteImages: [],
+                    quoteIsPublic: nil, quoteDeleted: false)
+                if let fingerprint = draft.publicationFingerprint {
+                    let expected = BearyDraftStore.WatchDraftProof(fingerprint: fingerprint, updatedAt: draft.updatedAt)
+                    let contentDigest = BearyCrypto.sha256Hex(Data(content.utf8))
+                    var attempt = previous ?? WatchSaveAttempt(expected: expected, contentDigest: contentDigest, mayCreate: true)
+                    if attempt.expected == expected, attempt.contentDigest == contentDigest {
+                        // Reserve the in-session attempt before storage. If
+                        // the outcome is unknown, only disk verification can
+                        // repair its receipt; no new primary may be created.
+                        let mayCreate = attempt.mayCreate
+                        attempt.mayCreate = false
+                        self.saveAttempts[id] = attempt
+                        switch BearyDraftStore.saveWatchDraft(draft, forAccount: accountId,
+                            expected: expected, mayCreate: mayCreate, isCurrent: { scope.isCurrent }) {
+                        case .confirmed(let proof):
+                            let token = self.savedDrafts[id]?.undoToken ?? UUID().uuidString
+                            self.savedDrafts[id] = SavedWatchDraft(proof: proof, undoToken: token)
+                            receipt = BearyWatchDraftReceipt(operationId: operation, draftId: id, outcome: .saved, undoToken: token)
+                            self.lastAckDraftId = id
+                        case .notStarted:
+                            attempt.mayCreate = mayCreate
+                            self.saveAttempts[id] = attempt
+                        case .uncertain: break
+                        }
+                    }
+                }
+            } else if let undo, operation != id, let saved = self.savedDrafts[id],
+                      undo["undoToken"] == saved.undoToken,
+                      BearyDraftStore.deleteWatchDraft(id: id, forAccount: accountId,
+                        matching: saved.proof, isCurrent: { scope.isCurrent }) {
+                receipt = BearyWatchDraftReceipt(operationId: operation, draftId: id, outcome: .deleted, undoToken: nil)
+                self.lastDeletedDraftId = id
+                if self.lastAckDraftId == id { self.lastAckDraftId = nil }
+            }
+            guard scope.isCurrent, self.draftSession == scope else {
+                self.refreshDraftSession()
+                return
+            }
+            self.draftReceipts.append(receipt)
         }
     }
 }

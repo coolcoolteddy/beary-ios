@@ -64,3 +64,92 @@ proof=privacy.split('func isCurrent() -> Bool',1)[1]
 assert proof.count('BearyPeoplePublicationFence.shared.current() == publication') == 2
 assert proof.rindex('BearyPeoplePublicationFence.shared.current() == publication') > proof.index('BearyTombstoneStore.currentPeopleExposureRevision() == tombstoneRevision')
 print('privacy proof fences revision check at both ends')
+
+detail=(r/"BearyDetailViewControllerComments.swift").read_text()
+helpers=(r/"BearyDetailViewControllerHelpers.swift").read_text()
+update=(r/"BearyDetailViewControllerUpdate.swift").read_text()
+shared=assets.split("func displayableComments(visibleEntryIDs:",1)[1].split("/// 活评论引用",1)[0]
+assert "BearyCommentSyncRecord.merge" in shared and "!winner.deleted" in shared
+assert "winner.content.trimmingCharacters(in: Self.invisibleOnlyCharacters)" in shared
+assert "winner.imageHash = hash.isEmpty ? nil : hash" in shared
+assert "for record in displayableComments(visibleEntryIDs:" in shared
+assert "displayableComments(visibleEntryIDs: [entryId]).sorted" in shared
+reload=detail.split("func reloadLocalComments(",1)[1].split("/// profile-assets",1)[0]
+assert "BearyProfileAssetsStore.detailCommentRead" in reload
+assert "owner == BearyBookmarkStore.currentOwner()" in reload and "isAuthor" in reload
+assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("comments = projection.records")
+assert "commentsLoadFailed = !projection.isComplete" in reload
+assert "updateCommentsSection()" in helpers.split("func handleUserChangedNotification()",1)[1]
+assert "renderComments()" in update.split("if old.content != merged.content",1)[1].split("if !bodyLabel.isHidden",1)[0]
+render=detail.split("func renderComments()",1)[1].split("func commentsRetryTapped",1)[0]
+assert render.index("refreshBodyAnnotations()") < render.index("let items = commentDisplayItems")
+assert render.count("refreshBodyAnnotations()") == 1
+assert "!commentPlacement.inlineIDs.isEmpty" in render
+assert "appliedRanges: annotationLayoutItems.map" in detail
+assert "appliedTextLength: bodyLabel.isHidden ? nil : bodyLabel.attributedText?.length" in detail
+assert "commentPlacement.footerRecords.map" in detail
+assert "guard hasCurrentCommentProjection else { return [] }" in detail.split("private var commentDisplayItems:",1)[1].split("/// polish",1)[0]
+proof=detail.split("var hasCurrentCommentProjection:",1)[1].split("private var commentPlacement:",1)[0]
+assert "guard isAuthor" in proof and "proof.entryId == entry.id" in proof and "proof.owner == BearyBookmarkStore.currentOwner()" in proof
+assert "commentProjectionProof = CommentProjectionProof(owner: owner, entryId: entryId)" in reload
+assert reload.index("owner == BearyBookmarkStore.currentOwner()") < reload.index("commentProjectionProof = CommentProjectionProof")
+assert render.index("if !hasCurrentCommentProjection") < render.index("refreshBodyAnnotations()")
+assert "|| !hasCurrentCommentProjection" in render
+controller=(r/"BearyDetailViewController.swift").read_text()
+trait=controller.split("override func traitCollectionDidChange",1)[1].split("override func viewDidLayoutSubviews",1)[0]
+assert "if hasCurrentCommentProjection" in trait and "updateCommentsSection()" in trait
+assert "commentsSectionStack.superview != nil" in trait
+assert "let author = isAuthor && hasCurrentCommentProjection" in detail.split("func refreshBodyAnnotations()",1)[1]
+assert "commentProjectionProof?.owner != owner || commentProjectionProof?.entryId != entryId" in reload
+assert "range.length <= length - range.location" in assets
+print("shared renderable comment projection and actual placement/identity source contracts passed")
+
+receipt=assets.split("static func detailCommentRead(",1)[1].split("/// Read-only numeric card snapshot",1)[0]
+primary=assets.split("private static func readDetailPrimary(",1)[1].split("static func detailCommentRead(",1)[0]
+assert "withLocalMutation(ticket)" in receipt and "guard mutationLock.try()" in receipt
+assert "mutationLock.lock()" not in receipt and "mutationLock.lock()" not in primary
+assert "cachedSetData == bytes" in primary and "acceptsLocalMutation(clearTicket)" in primary
+assert "defaults.data(forKey: storeKey) == bytes" in primary and "recoveryProof(forKey: storeKey) == proof" in primary
+assert "detailSourceVerdict(bytes)" in primary and "proof == .absent && !backupExists" in primary
+assert "evidence?.isCurrent(forKey: storeKey) == true" in primary
+assert "case .confirmed(let source, let quarantine)" in primary and "source == sourceFingerprint" in primary
+assert "evidence?.fingerprint == quarantine" in primary and "backupBytes == bytes" in primary
+verdict=assets.split("private static func detailSourceVerdict(",1)[1].split("private struct RecoveryEvidence",1)[0]
+assert verdict.index("cached.bytes == bytes") < verdict.index("BearyStoreSchema.isNewerThanSupported(bytes)")
+assert "BearyCrypto.sha256Hex(bytes)" in verdict and "cachedSet" not in verdict
+assert "markProfileRecoveryPending(forKey: storeKey)" in assets
+assert '"state": "pending"' in assets and '"sourceSHA256": digest, "quarantineSHA256": evidence.fingerprint' in assets
+save=assets.split("private static func save(_ set: BearyProfileAssetsSet",1)[1].split("private static func postChanged()",1)[0]
+assert "withLocalMutation(readTicket)" in save and "captureLocalMutation()" not in save
+assert save.index("withLocalMutation(readTicket)") < save.index("defaults.set(data, forKey: storeKey)")
+recovery=assets.split("private static func recoverCorruptProfileSet(",1)[1].split("/// 写记录集",1)[0]
+assert "guard mutationLock.try()" in recovery and "withLocalMutation(ticket)" in recovery
+assert recovery.index("isEqual(expected)") < recovery.index("markProfileRecoveryPending") < recovery.index("quarantineDefaultsValue")
+assert "setStrictUnderMutationLock(accountId: accountId, recoveryTicket: ticket)" in receipt
+assert primary.index("let records = assets.displayableComments") < primary.rindex("defaults.data(forKey: storeKey) == bytes")
+assert "cached.proof == proof, cached.clearTicket == clearTicket, cached.evidence.revision == revision" in assets
+assert 'withDefaultsEvidenceMutation(forKey: key)' in assets
+assert "defaultsEvidenceRoot(forKey: key)" in assets
+evidence=assets.split("private static func currentRecoveryEvidence(",1)[1].split("private static func historicalRecoveryEvidence(",1)[0]
+assert "before.isIdle" in evidence and "before == BearyAuxStoreGuard.defaultsEvidenceRevision(forKey: storeKey)" in evidence
+assert "let evidence = currentRecoveryEvidence(storeKey: storeKey)" in save and "evidence.isCurrent(forKey: storeKey)" in save
+cache=assets.split("private static func cacheDecodedPrimary(",1)[1].split("/// 该账号的记录集",1)[0]
+assert cache.index("UserDefaults.standard.data(forKey: storeKey) == data") < cache.index("cachedSetData = data")
+assert "cacheDecodedPrimary(decoded, data: bytes, storeKey: storeKey)" in primary
+assert assets.count("save(current, accountId: accountId, readTicket: readTicket)") == 5
+assert assets.count("save(merged, accountId: accountId, readTicket: readTicket)") == 3
+assert "save(merged, accountId: -1, readTicket: readTicket)" in assets
+print("shared renderable comment projection and durable nonblocking detail receipt contracts passed")
+
+remove=assets.split("static func removeConfirmedComment(",1)[1].split("private static func confirmsCommentMutationSave",1)[0]
+restore=assets.split("static func restoreConfirmedComment(",1)[1].split("/// 撤销删除",1)[0]
+assert "withLocalMutation(clearTicket)" in remove and "withLocalMutation(receipt.clearTicket)" in restore
+assert "save(current, accountId: accountId, readTicket: clearTicket)" in remove
+assert "save(current, accountId: accountId, readTicket: receipt.clearTicket)" in restore
+assert "captureLocalMutation()" not in remove and "captureLocalMutation()" not in restore
+assert "activeCommentDeletions = activeCommentDeletions.filter" in save
+assert "byUUID[pair.key] == [pair.value.tombstone]" in save
+assert remove.index("postChanged()") < remove.index("guard confirmsCommentMutationSave")
+assert restore.index("postChanged()") < restore.index("guard confirmsCommentMutationSave")
+assert "activeCommentDeletions[original.uuid]?.token == receipt.token" in restore
+print("shared B4 authority also preserves exact C3 confirm and undo tickets and token invalidation")

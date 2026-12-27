@@ -11,6 +11,7 @@ extension BearyDiaryCardCell {
     /// 旧 300 字前置门槛已去掉，短文超 6 行也折叠（规范：超 6 行折叠＋展开全文）。
     /// 行高取实测（17pt、正文统一行距段落样式），不硬编码 pitch，避免字体度量偏差。
     func measuredFoldOverflow(contentWidth: CGFloat) -> Bool {
+        guard !isLockFoamActive else { return false }
         let fullText = currentEntry?.content ?? ""
         if fullText.isEmpty || contentWidth <= 0 { return false }
         // 折叠量算与显示同字号（仅表情放大时也用放大字号量，缓存键带字号）。
@@ -66,19 +67,8 @@ extension BearyDiaryCardCell {
     }
 
     func updateContentAndFold(animatedArrow: Bool = false) {
+        guard !isLockFoamActive else { return }
         let fullText = currentEntry?.content ?? ""
-        // 上锁未揭示：正文不赋原文，空白行撑高（行数按字数估、封顶 6），泡泡替代。
-        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
-            let rows = BearyDiaryLock.bubbleBodyFractions(content: fullText, seed: 1).count
-            contentLabel.attributedText = NSAttributedString(
-                string: fullText.trimmed.isEmpty
-                    ? "" : BearyDiaryLock.blankLines(max(1, rows)),
-                attributes: [.font: BearyDynamicType.scaledFont(for: UIFont.systemFont(ofSize: currentBodyFontSize))])
-            foldOverflow = false
-            foldButton.isHidden = true
-            contentLabel.numberOfLines = 0
-            return
-        }
         contentLabel.attributedText = attributedBody(fullText, fontSize: currentBodyFontSize)
         let width = contentLabel.bounds.width > 0 ? contentLabel.bounds.width : bodyColumnWidthEstimate()
         let overflow = measuredFoldOverflow(contentWidth: width)

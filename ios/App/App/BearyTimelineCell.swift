@@ -116,8 +116,14 @@ final class BearyTimelineCell: UITableViewCell {
         v.isUserInteractionEnabled = false
         return v
     }()
-    private let metaStack = UIStackView()
-    private let timeLabel = UILabel()
+    private lazy var dateRow = BearyTimelineDateRow(
+        stamp: timeLabel, weather: metaWeatherStack, weatherText: weatherLabel,
+        lock: lockIconView, bookmark: bookmarkIconView, menu: moreButton)
+    enum DatePosition: Equatable {
+        case day(String), pinned(first: Bool), panelFirst(String, String), timeOnly
+    }
+    private var datePosition: DatePosition = .timeOnly
+    private let timeLabel = BearyActivateLabel()
     private let weatherLabel = UILabel()
     /// E3：天气 Lottie 覆盖层的锚图标（锚点为 meta 行天气图标 metaWeatherIconView；
     /// 2026-12-08 Li 定全站统一彩色动图：configure 逐行播 Lottie，不再只落点行播）。
@@ -127,17 +133,19 @@ final class BearyTimelineCell: UITableViewCell {
     /// 底层静态 icon_wx_* 图作回退，上面盖彩色 Lottie 层）。
     private let metaWeatherIconView: UIImageView = {
         let v = BearyIconImageView.make()
-        // 组显隐由外层 metaWeatherStack 管；只有气温、无图标时图标单独藏、不占宽。
+        // UIStackView collapses a hidden icon to zero for temperature-only rows.
+        let width = v.widthAnchor.constraint(equalToConstant: 14)
+        width.priority = UILayoutPriority(999)
+        width.isActive = true
         v.setContentHuggingPriority(.required, for: .horizontal)
         v.setContentCompressionResistancePriority(.required, for: .horizontal)
         NSLayoutConstraint.activate([
-            v.widthAnchor.constraint(equalToConstant: 14),
             v.heightAnchor.constraint(equalToConstant: 14),
         ])
         return v
     }()
     /// meta 行天气组（图标＋温度／天气名）：有天气才显，无天气整组隐藏、不占宽；
-    /// 图标与文案间距 xs，组与时间之间走 metaStack 的 sm 间距。
+    /// 图标与文案间距 xs，日期行按整组实宽排版。
     private lazy var metaWeatherStack: UIStackView = {
         let st = UIStackView(arrangedSubviews: [metaWeatherIconView, weatherLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
@@ -261,27 +269,12 @@ final class BearyTimelineCell: UITableViewCell {
         return l
     }()
 
-    /// 置顶区日期（Li 2026-12-16 报置顶篇看不到具体日期）：置顶区无
-    /// 日期组头（多篇不同日、组头放不下各自日期），日期落每张置顶卡
-    /// 标识行左端，字形同日期组头（daySectionHeaderFont＋灰）；只在
-    /// 置顶区显示（configure 的 showsPinnedDate），日期组内已有组头
-    /// 不重复。spacer 独吞 slack，图钉＋「置顶」恒贴右端——旧行无
-    /// spacer 时栈 fill 把图标框撑宽、图钉漂到行中。
-    private let pinDateLabel: UILabel = {
-        let l = UILabel()
-        l.translatesAutoresizingMaskIntoConstraints = false
-        l.font = BearyDynamicType.daySectionHeaderFont()
-        l.adjustsFontForContentSizeCategory = true
-        l.textColor = BearyColors.gray
-        l.isHidden = true
-        return l
-    }()
-
+    /// 置顶日期并入时间行，置顶标识和原来的动效仍在原行右端。
     private lazy var pinRow: UIStackView = {
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         spacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let st = UIStackView(arrangedSubviews: [pinDateLabel, spacer, pinIconView, pinLabel])
+        let st = UIStackView(arrangedSubviews: [spacer, pinIconView, pinLabel])
         st.translatesAutoresizingMaskIntoConstraints = false
         st.axis = .horizontal
         st.spacing = BearySpace.xs
@@ -290,8 +283,7 @@ final class BearyTimelineCell: UITableViewCell {
         return st
     }()
 
-    /// 上锁标识（2026-12-11 日记上锁）：时间行时间字右侧的小锁，包内现成
-    /// icon_lock，13pt 灰；configure 按锁态显隐，复用时随 metaStack 全清。
+    /// 已验证查看时也保留小锁；未验证时另走密封卡路径。
     private let lockIconView: UIImageView = {
         let v = BearyIconImageView.make(
             image: BearyFeedIconCache.image(named: "icon_lock", pointSize: 13),
@@ -300,12 +292,12 @@ final class BearyTimelineCell: UITableViewCell {
         return v
     }()
 
-    /// 收藏标在已有更多按钮左侧；保留固定槽位，仅图标显隐。
+    /// 收藏标只在已收藏且允许展示时占位。
     private let bookmarkIconView = BearyBookmarkMarkerView(frame: .zero)
 
     /// 上锁遮罩（2026-12-11 日记上锁）：盖住标题／正文／图片／引用／位置／
     /// 标签区；configure 按锁态显隐，layoutSubviews 里提到最前，复位时藏起。
-    private let lockBlurView = BearyDiaryLockBlurView()
+    let lockBlurView = BearyDiaryLockBlurView()
 
     private let footStack = UIStackView()
 
@@ -362,7 +354,6 @@ final class BearyTimelineCell: UITableViewCell {
     private var thumbHeightConstraints: [NSLayoutConstraint] = []
     private weak var cardStackReference: UIStackView?
     private var thumbImageViews: [UIImageView] = []
-    private var lockedPhotoKeys: [String] = []
     /// 缩略图实况覆盖层（与 thumbImageViews 同下标；无实况的槽为 nil）。
     /// 时间线此前没挂覆盖层，长按实况图只会进多选（2026-12-15 Li 定：
     /// 实况图上长按播实况，图片外长按才进多选）。
@@ -384,7 +375,7 @@ final class BearyTimelineCell: UITableViewCell {
         let view = BearyInlineImageGridView()
         view.isHidden = true
         view.onCellTapped = { [weak self] index, frame, thumbnail in
-            guard let self = self, let entry = self.currentEntry else { return }
+            guard let self = self, let entry = self.currentEntry, !self.isLockFoamActive else { return }
             // 与 didTapThumb 同口径重算 keys（去空、去内联图），下标才对得上。
             let keys = (entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
             guard index >= 0 && index < keys.count else { return }
@@ -460,25 +451,10 @@ final class BearyTimelineCell: UITableViewCell {
         cardView.layer.cornerRadius = 0
         cardView.layer.masksToBounds = true
 
-        // 8-3：meta 时间（正文类）走 scaledFont + adjusts。
-        timeLabel.font = BearyDynamicType.secondaryFont()
-        timeLabel.adjustsFontForContentSizeCategory = true
         timeLabel.textColor = BearyColors.gray
-        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // 6A pill 左 packed：时间横向抗拉伸同样提到 required，否则时间会吸 slack。
-        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        // 8-3：天气（正文类）走 scaledFont + adjusts。
-        weatherLabel.font = BearyDynamicType.secondaryFont()
-        weatherLabel.adjustsFontForContentSizeCategory = true
         weatherLabel.textColor = BearyColors.gray
-        // 2026-10-28 Li 定：天气文字一律单行（多行换行会把两字词挤成竖排）；空间不足时由写给（单行截断）承接挤压，时间不动。
-        weatherLabel.numberOfLines = 1
-        weatherLabel.lineBreakMode = .byTruncatingTail
-        weatherLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        // meta 行天气文案默认隐藏（configure 有天气时才显）。
         weatherLabel.isHidden = true
-        // 112 视觉扫查：同行时间/天气均已走 scaledFont（见上方 8-3），@ 行此前独漏；
+        // 同行时间和天气在日期行内缩放。
         // 默认档仍为 12 粗体，仅跟随系统字号，170 上限与单行截断口径不动。
         recipientLabel.font = BearyDynamicType.smallBoldFont()
         recipientLabel.adjustsFontForContentSizeCategory = true
@@ -489,11 +465,6 @@ final class BearyTimelineCell: UITableViewCell {
         recipientLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         recipientLabel.setContentHuggingPriority(.required, for: .horizontal)
         recipientLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 170).isActive = true
-
-        metaStack.translatesAutoresizingMaskIntoConstraints = false
-        metaStack.axis = .horizontal
-        metaStack.spacing = BearySpace.sm
-        metaStack.alignment = .center
 
         contentLabel.translatesAutoresizingMaskIntoConstraints = false
         contentLabel.font = BearyDynamicType.diaryBodyFont()
@@ -534,7 +505,6 @@ final class BearyTimelineCell: UITableViewCell {
         // 不导航的守卫仍在 quoteTapped 内，不凭渲染快照放行。
         quoteCard.onTapped = { [weak self] in self?.quoteTapped() }
         quoteCard.onExpansionChanged = { [weak self] animated in self?.notifyQuoteExpanded(animated: animated) }
-        moreButton.translatesAutoresizingMaskIntoConstraints = false
         // 2026-10-29 改版：⋯ 菜单钮接替原 meta 行末地球钮的位置，
         // 21pt 灰色图标、28×28 帧（BearyHit44Button 扩后热区仍 44）。
         if let moreImage = BearyIconImages.image(named: "icon_more", pointSize: 24) {
@@ -545,13 +515,14 @@ final class BearyTimelineCell: UITableViewCell {
         moreButton.accessibilityLabel = NSLocalizedString("detail.more_actions", comment: "")
         moreButton.heightAnchor.constraint(equalToConstant: 28).isActive = true
         moreButton.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        lockBlurView.trackMenuPress(on: moreButton)
         moreButton.addTarget(self, action: #selector(moreTapped), for: .touchUpInside)
         moreButton.bearyAddPressFeedback()
 
         // 批 E 补漏：位置行落点 = 图片条 → 引用卡 → 位置行 → 足行（操作行一带），与卡片
         // “图片条之后、操作行之前”同序；图片条后的动态间距（configure 内按有图
         // 9 / 无图 0）现为图片条→引用卡间距，位置行隐藏时栈自动塌掉不留空行。
-        let cardStack = UIStackView(arrangedSubviews: [pinRow, metaStack, titleLabel, contentLabel, videoPlayerView, voicePlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
+        let cardStack = UIStackView(arrangedSubviews: [pinRow, dateRow, titleLabel, contentLabel, videoPlayerView, voicePlayerView, thumbsPlaceholder, carouselDotsView, inlineGridView, quoteCard, timelineLocationStack, timelineTagsScrollView, footStack])
         cardStack.translatesAutoresizingMaskIntoConstraints = false
         cardStack.axis = .vertical
         cardStack.spacing = 0
@@ -559,7 +530,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 自带约 9pt 留白，这 9pt 即充当 meta→正文间距；再加 12pt 栈间距是
         // 时间行→正文空白三段之一。
         cardStack.setCustomSpacing(10, after: pinRow) // 规范 §3 置顶行→下一行 10
-        cardStack.setCustomSpacing(0, after: metaStack)
+        cardStack.setCustomSpacing(0, after: dateRow)
         // 标题→正文 12（2026-12-10 Li 定：标题与正文的空须大于正文行间空；
         // 偏离规范表 6pt 口径，规范同步另行处理；卡片/详情仍为 6，不动）。
         cardStack.setCustomSpacing(BearySpace.sm, after: titleLabel)
@@ -576,16 +547,12 @@ final class BearyTimelineCell: UITableViewCell {
         cardStack.setCustomSpacing(12, after: footStack)
         cardStackReference = cardStack
         cardView.addSubview(cardStack)
-        // 图片条本体挂 cardView（占位在栈内撑高）；后加于 cardStack、
-        // 先于 lockBlurView，上锁泡沫仍盖得住图片区。
         thumbsPlaceholder.translatesAutoresizingMaskIntoConstraints = false
         thumbsPlaceholder.isUserInteractionEnabled = false
         thumbsPlaceholder.isAccessibilityElement = false
         cardView.addSubview(thumbsScrollView)
-        // 日记上锁遮罩：后加即在 cardStack 之上（layoutSubviews 里再提到最前）。
-        lockBlurView.translatesAutoresizingMaskIntoConstraints = false
         lockBlurView.isHidden = true
-        cardView.addSubview(lockBlurView)
+        cardStack.addArrangedSubview(lockBlurView)
         contentView.addSubview(cardView)
         contentView.addSubview(dividerView)
         // 可选约束逐条激活（不可直接放进 activate 数组，类型不匹配）。
@@ -610,13 +577,6 @@ final class BearyTimelineCell: UITableViewCell {
             cardStack.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 16),
             cardStack.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -16),
             cardStack.bottomAnchor.constraint(equalTo: cardView.bottomAnchor, constant: -BearySpace.tightGap),
-            // 日记上锁遮罩：盖标题至栈底（meta 行与置顶行露在外面）；四边外扩
-            // 到内容留白里，圆角只切空白、不露笔画尖（上扩 8 只占 meta 行下方
-            // 的自带留白，不糊时间字；左缘取文字线左扩 8）。
-            lockBlurView.topAnchor.constraint(equalTo: titleLabel.topAnchor, constant: -8),
-            lockBlurView.leadingAnchor.constraint(equalTo: cardView.leadingAnchor, constant: 8),
-            lockBlurView.trailingAnchor.constraint(equalTo: cardView.trailingAnchor, constant: -8),
-            lockBlurView.bottomAnchor.constraint(equalTo: cardStack.bottomAnchor, constant: BearySpace.tightGap),
         ])
         // 批 E 补漏：位置图标固定 13（详情同款），不靠图片固有尺寸撑行高。
         NSLayoutConstraint.activate([
@@ -655,26 +615,20 @@ final class BearyTimelineCell: UITableViewCell {
         thumbsBleedTrailing?.isActive = carousel
     }
 
-    /// 审计-时间线：320pt 下天气/心情行隐藏为已知取舍（有意降级，非 bug），不另做双行搬运。
-    /// 2-1 降级（不折行）：metaStack 是单行横向 UIStackView，本身无换行
-    /// 能力；改双行需按实测宽在布局时搬运天气/心情行，复用 + 旋转下
-    /// 易震荡且本机无法验真机，故按简报降级为窄屏隐藏。窄屏判定用
-    /// meta 实测宽 < 260（卡片左右各 16 内边距 + 右 16：
-    /// 去轨道后 meta 更宽，阈值仍卡在两者之间；
-    /// iPad 600 居中列远高于阈值，
-    /// 永不触发）。窄屏只藏天气/心情行，时间 + pill + 写给全保；
-    /// 宽屏/旋转回宽时恢复显示。只改 isHidden（栈自动排除隐藏项），
-    /// 不改约束、不碰滚动回调；isHidden 不变时不重复写，避免布局循环。
+    // 同 cardStack 的左右 16pt，先按目标列宽确定天气是否真的需要第二行。
+    override func systemLayoutSizeFitting(_ targetSize: CGSize,
+                                          withHorizontalFittingPriority horizontal: UILayoutPriority,
+                                          verticalFittingPriority vertical: UILayoutPriority) -> CGSize {
+        if horizontal == .required { dateRow.prepareForWidth(targetSize.width - 32) }
+        return super.systemLayoutSizeFitting(targetSize, withHorizontalFittingPriority: horizontal,
+                                             verticalFittingPriority: vertical)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         // 轮播档：条宽变了（旋转／iPad 居中切换）同步槽宽与偏移。
         imageCarousel.syncLayout()
-        // 日记上锁：遮罩须一直在 cardStack 之上（GIF 覆盖层等后加的子视图
-        // 可能盖住它）；未上锁时 isHidden，不占位、不拦截点按。
-        if !lockBlurView.isHidden {
-            cardView.bringSubviewToFront(lockBlurView)
-            updateLockFoamRegions()
-        }
+        if isLockFoamActive { return }
         // 内联 GIF 覆盖层：label 宽变或文本重建后跟帧刷新（签名未变时内部短路，不重载）。
         refreshGIFOverlays()
         // 虚线边框不再在此手工重画 path：BearyDashedBorderView 自身按
@@ -701,7 +655,7 @@ final class BearyTimelineCell: UITableViewCell {
     private var gifOverlaysHadTokens = false
 
     private func refreshGIFOverlays() {
-        if let entry = currentEntry, BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+        if isLockFoamActive {
             bodyGIFOverlay.clear()
             titleGIFOverlay.clear()
             bodyMoodOverlay.clear()
@@ -804,17 +758,63 @@ final class BearyTimelineCell: UITableViewCell {
         })
     }
 
-    /// 按行在日组内的位置定卡顶间距（首篇贴日期、后续篇留间距）。
-    func setTimelineRowPosition(isFirstInDay: Bool, isLastInDay: Bool) {
-        // 2026-12-13 Li 定：日期下方纵向空隙收小——首篇卡顶 6→0、栈顶
-        // 14→1（连组头下边距 8→2 共收 25pt，日期到时间行 39→14）；
-        // 非首篇 6/8（2026-12-18 空距收紧，线到行首 20 → 14）。每路径写绝对值防复用残留。
-        cardTopConstraint?.constant = isFirstInDay ? 0 : 6
-        cardStackTopConstraint?.constant = isFirstInDay ? 1 : BearySpace.sm
+    /// 日期行（含可能折到左下的天气）滚出后再显示吸顶日期。
+    var dateRowBottom: CGFloat { dateRow.convert(dateRow.bounds, to: self).maxY }
+
+    // 插入、删除或置顶后，留在屏上的原首篇可能变成后续篇，反之亦然。
+    func updateDatePosition(_ position: DatePosition) {
+        guard position != datePosition, let entry = currentEntry else { return }
+        datePosition = position
+        renderDateRow(entry, sealed: isLockFoamActive)
+        applyLockAppearance(entry: entry)
+        contentView.invalidateIntrinsicContentSize()
+    }
+
+    private func renderDateRow(_ entry: Entry, sealed: Bool) {
+        // 即使首行也留够 8pt，菜单上沿的扩展触点才在 cell 内。
+        let continuation = datePosition == .timeOnly || datePosition == .pinned(first: false)
+        cardTopConstraint?.constant = continuation ? 6 : 0
+        cardStackTopConstraint?.constant = BearySpace.sm
+        var day: String?
+        var weekday: String?
+        var time = ""
+        if let ms = entry.createdAt {
+            let date = Date(millisecondsSince1970: ms)
+            let zone = entry.diaryTimeZone
+            time = BearyLocalizedDate.timeStringPadded(from: date, timeZone: zone)
+            switch datePosition {
+            case .day(let title):
+                day = title
+            case .pinned:
+                // 密封置顶卡原有完整年月日；普通置顶卡同年省年、跨年带年。
+                if sealed {
+                    day = BearyLocalizedDate.yearMonthDayString(from: date, timeZone: zone)
+                } else if entry.isPinned {
+                    let calendar = entry.diaryCalendar
+                    day = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
+                        ? BearyLocalizedDate.monthDayString(from: date, timeZone: calendar.timeZone)
+                        : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: calendar.timeZone)
+                }
+            case .panelFirst, .timeOnly:
+                break
+            }
+            if day != nil {
+                weekday = BearyLocalizedDate.formatter(template: "EEE", zhFormat: "EEE", timeZone: zone).string(from: date)
+            }
+        }
+        if case .panelFirst(let head, let panelWeekday) = datePosition {
+            day = head
+            weekday = panelWeekday
+        }
+        dateRow.configure(date: day, weekday: weekday, time: time, locked: entry.isFaceLocked,
+                          marked: !sealed && bookmarkIconView.marked)
+        let moreName = NSLocalizedString("detail.more_actions", comment: "")
+        moreButton.accessibilityLabel = sealed || time.isEmpty ? moreName : moreName + ", " + time
+        moreButton.accessibilityUserInputLabels = [moreName]
     }
 
     private func clearPhotoStrip() {
-        lockedPhotoKeys = []
+        for overlay in thumbLiveViews { overlay?.clear() }
         imageCarousel.deactivate(scrollView: thumbsScrollView)
         for imageView in thumbImageViews {
             imageView.bearySetImage(url: nil)
@@ -858,7 +858,7 @@ final class BearyTimelineCell: UITableViewCell {
         // 防选中行右移串到下一行。
         cardView.transform = .identity
         dividerView.transform = .identity
-        setTimelineRowPosition(isFirstInDay: true, isLastInDay: true)
+        datePosition = .timeOnly
         currentEntry = nil
         footerRenderedOwner = nil
         onFooterNeedsProjection = nil
@@ -892,10 +892,8 @@ final class BearyTimelineCell: UITableViewCell {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
         }
-        for arranged in metaStack.arrangedSubviews {
-            metaStack.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
+        timeLabel.accessibilityLabel = nil
+        timeLabel.onActivate = nil
         // 日记上锁复位：遮罩藏起、锁图标藏起、VoiceOver 隐藏全清（configure 按新篇重设）。
         lockBlurView.resetForReuse()
         lockIconView.isHidden = true
@@ -924,6 +922,7 @@ final class BearyTimelineCell: UITableViewCell {
         weatherLabel.isHidden = true
         weatherLabel.text = nil
         metaWeatherStack.isHidden = true
+        dateRow.configure(date: nil, weekday: nil, time: "", locked: false, marked: false)
     }
 
     /// 批 E 补漏：时间线位置行刷新，卡片 refreshLocationRow 同款口径
@@ -938,8 +937,10 @@ final class BearyTimelineCell: UITableViewCell {
         // 2026-11-14 存经纬度：有坐标时按当前语言重取地名；失败／无坐标时保留原存文本行。
         // 复用守卫以 currentEntry 为准（configure 已先赋值；复用后旧回调凭 id 不符丢弃）。
         let entryId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, self.currentEntry?.id == entryId else { return }
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            guard self.lockBlurView.bindingGeneration == binding else { return }
             guard let resolved = resolved else {
                 BearyBottomRow.retainLocationPlaceholder(locationLabel: self.timelineLocationLabel, updateVisibility: { self.updateTimelineLocationVisibility() })
                 return
@@ -1050,16 +1051,26 @@ final class BearyTimelineCell: UITableViewCell {
     /// configure 来源行）；自绘 timelineSourceTitle / applyTimelinePlaceholder
     /// 一并删除，不再另维护一套。
 
-    func configure(entry: Entry, showsPinnedDate: Bool = false,
+    func configure(entry: Entry, datePosition: DatePosition = .timeOnly,
                    footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
         BearyBatchOperations.invalidateRowPresentation(self)
         stopWeatherLottie()
         weatherIconView = nil
-        currentEntry = entry
+        self.datePosition = datePosition
         footerRenderedOwner = footerSourceOwner
         // 上锁未揭示：原文原图不渲染。原地重配也要撤掉上一轮的照片。
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            configureSealedCard(entry.cardCallbackBinding, hasMedia: entry.hasSealedMediaSlot)
+            return
+        }
+        currentEntry = entry
+        lockBlurView.bind(entry.cardCallbackBinding, host: cardView, fading: [titleLabel, contentLabel, thumbsScrollView])
+        cardStackReference?.setCustomSpacing(0, after: dateRow)
+        timeLabel.accessibilityLabel = nil
+        timeLabel.onActivate = nil
+        contentLabel.isHidden = false
         let locked = BearyDiaryLock.isLockedUnrevealed(entry: entry)
-        if locked || !lockedPhotoKeys.isEmpty {
+        if !thumbImageViews.isEmpty || !inlineGridView.isHidden {
             clearPhotoStrip()
             inlineGridView.configure(imageKeys: [])
         }
@@ -1070,52 +1081,14 @@ final class BearyTimelineCell: UITableViewCell {
         for byte in (entry.id ?? "").utf8 { pinHash = (pinHash ^ UInt32(byte)) &* 16777619 }
         pinTiltDegrees = CGFloat(Int(pinHash % 7) - 3)
         pinIconView.transform = CGAffineTransform(rotationAngle: pinTiltDegrees * .pi / 180)
-        // 置顶区日期：同年「M月d日」、跨年带年（与回来卡同口径，
-        // 按日记自身时区定年）；无创建时间不显，不编造日期。
-        if showsPinnedDate, entry.isPinned, let createdMs = entry.createdAt {
-            let date = Date(millisecondsSince1970: createdMs)
-            let calendar = entry.diaryCalendar
-            pinDateLabel.text = calendar.component(.year, from: date) == calendar.component(.year, from: Date())
-                ? BearyLocalizedDate.monthDayString(from: date, timeZone: calendar.timeZone)
-                : BearyLocalizedDate.yearMonthDayString(from: date, timeZone: calendar.timeZone)
-            pinDateLabel.isHidden = false
-        } else {
-            pinDateLabel.text = nil
-            pinDateLabel.isHidden = true
-        }
-        for arranged in metaStack.arrangedSubviews {
-            metaStack.removeArrangedSubview(arranged)
-            arranged.removeFromSuperview()
-        }
-        if let createdMs = entry.createdAt {
-            // 日记时间（2026-12-06 Li 定，改 11-30 口径的单点）：时间线行内 meta 改显示
-            // 创建时分（分区头已有日期，行内日期重复）；时区仍按日记 IANA 时区，
-            // 格式走既有 timeStringPadded（中文 HH:mm、英文模板 jmm 如 9:20 PM）。
-            // 时间线按日分组，meta 行以时间开头（13 号灰字）。
-            timeLabel.text = BearyLocalizedDate.timeStringPadded(from: Date(millisecondsSince1970: createdMs), timeZone: entry.diaryTimeZone)
-        } else {
-            timeLabel.text = ""
-        }
-        metaStack.addArrangedSubview(timeLabel)
-        // ••• 同名多钮：标签拼时间上下文（上锁不拼标题正文），语音控制留短名。
-        let moreName = NSLocalizedString("detail.more_actions", comment: "")
-        moreButton.accessibilityLabel = (timeLabel.text?.isEmpty == false)
-            ? moreName + ", " + (timeLabel.text ?? "") : moreName
-        moreButton.accessibilityUserInputLabels = [moreName]
-        // 日记上锁（2026-12-11）：时间字右侧小锁；未上锁时不进栈、不占位。
-        lockIconView.isHidden = !entry.isFaceLocked
-        if entry.isFaceLocked {
-            metaStack.addArrangedSubview(lockIconView)
-        }
         // 对称分割线式：内容列无实线边。
         cardView.layer.borderWidth = 0
         // 2026-12-11 Li 定：天气回 meta 行、跟在时间后面（逆转展示审计 G1-06
         // 「天气并回底行」那次搬移）；图标＋温度跟时间同字号、同灰色，组与时间
-        // 之间走 metaStack 的 sm 间距；底层静态 icon_wx_* 图作回退，上面盖彩色
+        // 之间走 dateRow 的 sm 间距；底层静态 icon_wx_* 图作回退，上面盖彩色
         // Lottie 层（2026-12-08 Li 定全站统一彩色动图：逐行播，不再只落点行播）；
         // 心情行整段删除——心情只在正文内联出现，不再单独占一行。
         // 有气温显温度（卡片同款 "18°"），无气温回落天气名；无天气整组隐藏、不占宽。
-        metaStack.addArrangedSubview(metaWeatherStack)
         if locked {
             metaWeatherIconView.image = nil
             metaWeatherIconView.isHidden = true
@@ -1146,27 +1119,14 @@ final class BearyTimelineCell: UITableViewCell {
                 playWeatherLottie()
             }
         }
-        // 2026-12-10 昵称清理：时间线卡片藏掉旧 @ 数据——mentionedName 是社交期
-        // 残留，不再把 recipientLabel 加进 meta 行（build 里仍建，永不挂载）。
-        // configure 开头与 prepareForReuse 的全清循环仍会处理 meta 行，不叠加。
-        // 6A pill 左 packed：行末 defaultLow 吸宽 spacer（足行 footSpacer 同款口径），
-        // 是 meta 行唯一低抗拉伸项，独吞全部 slack，整行左 packed、pill 永远紧贴时间。
-        // configure 开头与 prepareForReuse 的全清循环会一并移除，不叠加。
-        let metaSpacer = UIView()
-        metaSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        metaSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        metaStack.addArrangedSubview(metaSpacer)
-        // 2026-10-29 改版：⋯ 菜单钮在卡片顶行右端——meta 行末 spacer 之后追加，
-        // 即顶到右端（原地球钮已摘除，位置由 ⋯ 接替；时间线行均为本人行，菜单常驻）。
-        metaStack.addArrangedSubview(bookmarkIconView)
-        metaStack.addArrangedSubview(moreButton)
         // 2026-12-14 Li 定收紧：正文行距 pitch = 字号×1.41（17pt 约 24pt），标题→正文
         // 的空须大于正文行间空——旧 1.75 倍（19.1＋14.3＝33.4pt）是为跟
         // 网页版时间线 16.5px/1.75 对齐，现行距已收紧、旧口径作废。
         // lineSpacing 代替 lineHeightMultiple：只加行间距离、不垫首行顶——
         // lineHeightMultiple 会在首行顶上垫约 17pt，是时间行→正文空白三段之一。
         let body = entry.content ?? ""
-        let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
+        let bodyFont = locked ? BearyDynamicType.diaryBodyFont()
+            : BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: body)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = BearyDynamicType.bodyLineSpacing(for: bodyFont)
         paragraph.lineBreakMode = .byWordWrapping // polish-p2-1
@@ -1179,21 +1139,17 @@ final class BearyTimelineCell: UITableViewCell {
         titleParagraph.lineSpacing = BearyDynamicType.cardTitleFont().lineHeight * 0.24
         titleParagraph.lineBreakMode = .byTruncatingTail
         titleLabel.attributedText = trimmedTitle.isEmpty ? nil
-            : locked ? NSAttributedString(string: BearyDiaryLock.blankLines(1), attributes: [.font: BearyDynamicType.cardTitleFont(), .paragraphStyle: titleParagraph])
             : BearyText.inlineAttributedText(from: trimmedTitle, font: BearyDynamicType.cardTitleFont(), color: BearyColors.ink, paragraphStyle: titleParagraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
         titleLabel.isHidden = trimmedTitle.isEmpty
         // 标题隐藏时其后间距置 0，正文直接贴头行间距（卡片／详情同款口径；
         // UIStackView 会把 setCustomSpacing 的值算在隐藏行之后，不归零会多 12pt）。
         cardStackReference?.setCustomSpacing(trimmedTitle.isEmpty ? 0 : BearySpace.sm, after: titleLabel)
         // 正文仅表情放大（2026-11-18 Li 定）：1–3 个纯表情时字号 ×2，与卡片/详情同口径。
-        if locked {
-            let rows = max(1, BearyDiaryLock.bubbleBodyFractions(content: body, seed: 1).count)
-            contentLabel.attributedText = NSAttributedString(
-                string: body.trimmed.isEmpty ? "" : BearyDiaryLock.blankLines(rows),
-                attributes: [.font: BearyDynamicType.diaryBodyFont(), .paragraphStyle: paragraph])
-        } else {
-            contentLabel.attributedText = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink, paragraphStyle: paragraph, dark: traitCollection.userInterfaceStyle == .dark, gifImageKeys: entry.images)
-        }
+        let bodyDark = traitCollection.userInterfaceStyle == .dark
+        let bodySource = BearyText.inlineAttributedText(from: body, font: bodyFont, color: BearyColors.ink,
+            paragraphStyle: paragraph, dark: bodyDark, gifImageKeys: entry.images)
+        contentLabel.attributedText = locked ? bodySource
+            : BearyFusionLayout.label(bodySource, font: bodyFont, dark: bodyDark)
         // TL-3 引用卡（C4 起复用公共 BearyQuoteCardView，不再自绘）：
         // 引用日记在时间线里必须有痕迹，卡内附 42px 引用缩略图行，无图不占位。
         // B-G2 (privacy, server fields first): Quote.gone/locked ARE decoded
@@ -1209,18 +1165,7 @@ final class BearyTimelineCell: UITableViewCell {
         renderTimelineQuote(entry: entry, locked: locked)
         // 视频日记区：共用渲染（上锁整区藏、多选态点按只点选不播放，
         // 与图片条 didTapThumb 同口径）；显隐定其后间距，隐藏归零。
-        let showsPinnedDate = !pinDateLabel.isHidden
-        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
-            BearyAPI.shared.fetchEntry(id: entryId) { result in
-                DispatchQueue.main.async {
-                    guard let self = self, self.currentEntry?.id == entryId,
-                          case .success(let fetched) = result else { return }
-                    self.currentEntry = fetched
-                    self.configure(entry: fetched, showsPinnedDate: showsPinnedDate)
-                    self.videoPlayerView.playNow()
-                }
-            }
-        }
+        renderVideo(entry: entry)
         if !videoPlayerView.isHidden {
             videoPlayerView.shouldPlay = { !BearyBatchSelectController.isAnyActive }
         }
@@ -1234,7 +1179,6 @@ final class BearyTimelineCell: UITableViewCell {
         // 内联图不进缩略图条（与卡片/详情同款：已插进正文/标题里播，
         // 再进图条会同一张图出现两次）；图条只放照片。
         let imageKeys = Array((entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }.prefix(9))
-        lockedPhotoKeys = locked ? imageKeys : []
         resetImageStripPinch()
         // 图片排版（2026-12-07 Li 定全局生效）：设置选九宫格时多图日记直接嵌
         // 3×3 网格，不走横向图片条；选轮播时多图日记一次只显示一张、撑满卡片宽，
@@ -1289,7 +1233,7 @@ final class BearyTimelineCell: UITableViewCell {
             thumbsStack.addArrangedSubview(imageView)
             // 216 图片条：宽按原图宽高比定（广场 bearyStripWidth 同口径），高固定 216；
             // 轮播档槽宽＝条宽（未落位先按条宽估，layoutSubviews 里同步）。
-            let strip = bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
+            let strip = locked ? BearyImageStrip.height : bearyStripWidth(forKey: key, dims: entry.imgDims, height: BearyImageStrip.height)
             let pageWidth = thumbsScrollView.bounds.width
             let slotWidth = (useCarousel || fitSingle) ? (pageWidth > 0 ? pageWidth : strip) : strip
             let widthConstraint = imageView.widthAnchor.constraint(equalToConstant: slotWidth)
@@ -1382,24 +1326,8 @@ final class BearyTimelineCell: UITableViewCell {
         // 无区级时整组隐藏，不留空行（文案与脱敏走 BearyLocationDisplay，
         // 与首页/个人页卡片、详情同一函数，时间线本只列本人日记，故实效为
         // 私密精确、公开精确 + 橙色提示两态，他人态由 display 兜底）。
-        if locked {
-            // 地址／标签不赋文本：留一行空白撑高，泡泡短截盖其上。
-            let hasMeta = !(entry.locationName ?? "").isEmpty
-                || !(entry.locationDistrict ?? "").isEmpty
-                || !(entry.tags ?? []).isEmpty
-            timelineLocationLabel.text = hasMeta ? " " : nil
-            timelineLocationIconView.isHidden = true
-            timelineLocationLabel.isHidden = !hasMeta
-            timelineLocationStack.isHidden = !hasMeta
-            for tag in timelineTagsStack.arrangedSubviews { tag.removeFromSuperview() }
-            cardStackReference?.setCustomSpacing(hasMeta ? 14 : 0, after: timelineLocationStack)
-            timelineTagsScrollView.isHidden = true
-            timelineTagsScrollViewHeightConstraint.isActive = false
-            cardStackReference?.setCustomSpacing(0, after: timelineTagsScrollView)
-        } else {
-            refreshTimelineLocationRow(entry: entry)
-            refreshTagsRow(entry: entry)
-        }
+        refreshTimelineLocationRow(entry: entry)
+        refreshTagsRow(entry: entry)
         for arranged in footStack.arrangedSubviews {
             footStack.removeArrangedSubview(arranged)
             arranged.removeFromSuperview()
@@ -1445,12 +1373,11 @@ final class BearyTimelineCell: UITableViewCell {
                 songButton.tintColor = BearyColors.gray
             }
         }
-        // 收藏标（2026-12-22 Li 定）：紧跟回应 +／chip 右侧，已收藏才
-        // 进栈，未收藏不占位；spacer 在其后吸宽，收藏标贴回应区。
         let spacer = UIView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         footStack.addArrangedSubview(spacer)
         refreshBookmarkProjection(BearyBookmarkStore.currentProjection())
+        renderDateRow(entry, sealed: false)
         // The visible-card coordinator applies the shared, authorized
         // comment projection. Never carry a reused row's count into this row.
         applyCommentCount(0)
@@ -1489,6 +1416,7 @@ final class BearyTimelineCell: UITableViewCell {
 
     func refreshCardCommentProjection(_ projection: BearyBookmarkStore.CardCommentProjection,
                                       currentDays: Set<String>) {
+        guard !isLockFoamActive else { applyCommentCount(0); return }
         guard let entry = currentEntry, footerRenderedOwner == projection.owner,
               let id = entry.id, let day = projection.entryDays[id],
               currentDays.contains(day) else {
@@ -1498,9 +1426,14 @@ final class BearyTimelineCell: UITableViewCell {
         applyCommentCount(projection.count(for: entry, renderedOwner: footerRenderedOwner))
     }
 
-    /// Update only the existing fixed marker slot, never the row geometry.
+    /// 收藏变化也可能改变可用宽度。
     func refreshBookmarkProjection(_ projection: BearyBookmarkProjection) {
-        bookmarkIconView.setMarked(projection.contains(currentEntry?.id))
+        guard !isLockFoamActive else { return }
+        let marked = projection.contains(currentEntry?.id)
+        guard marked != bookmarkIconView.marked else { return }
+        bookmarkIconView.setMarked(marked)
+        dateRow.setMarked(marked)
+        contentView.invalidateIntrinsicContentSize()
     }
 
     /// 置顶落位微转（Li 2026-12-16 三方定版）：只在置顶成功落位播一次，
@@ -1525,6 +1458,20 @@ final class BearyTimelineCell: UITableViewCell {
         BearyBearResponse.popIn(chip)
     }
 
+    private func renderVideo(entry: Entry) {
+        bearyRenderVideo(entry: entry, into: videoPlayerView) { [weak self] entryId in
+            guard let self, self.currentEntry?.id == entryId, !self.isLockFoamActive else { return }
+            let binding = self.lockBlurView.bindingGeneration
+            BearyDiaryLock.refreshVideoURLs(for: entry) { [weak self] refreshed in
+                guard let self, self.window != nil, self.lockBlurView.bindingGeneration == binding,
+                      self.currentEntry?.id == entryId, self.currentEntry?.videoKey == refreshed.videoKey,
+                      self.currentEntry?.faceLockedAt == refreshed.faceLockedAt, !self.isLockFoamActive else { return }
+                self.renderVideo(entry: refreshed)
+                self.videoPlayerView.playNow()
+            }
+        }
+    }
+
     @objc private func responseTapped() {
         guard !BearyBatchSelectController.isAnyActive else { return }
         guard let entry = currentEntry else { return }
@@ -1546,9 +1493,10 @@ final class BearyTimelineCell: UITableViewCell {
     /// 泡沫是否正盖着：已上锁且未揭示。揭示期内卡片原地露出，
     /// 进详情／灯箱免验（退后台清揭示态后重新糊上）。
     @objc private func lockRevealCleared() {
-        guard let entry = currentEntry, entry.isFaceLocked else { return }
+        guard let entry = currentEntry, entry.isFaceLocked, !lockBlurView.isSealed(entry) else { return }
         // 退后台重新上锁时也必须卸下原图、原文及其在途请求。
-        configure(entry: entry, showsPinnedDate: !pinDateLabel.isHidden, footerSourceOwner: footerRenderedOwner)
+        configure(entry: entry, datePosition: datePosition, footerSourceOwner: footerRenderedOwner)
+        BearyLockRowUpdate.scheduleRelockLayout(for: self)
         refreshGIFOverlays()
     }
 
@@ -1559,11 +1507,11 @@ final class BearyTimelineCell: UITableViewCell {
 
     private func applyLockAppearance(entry: Entry) {
         let locked = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
-        lockBlurView.setLocked(locked, entryId: entry.id)
-        if locked {
-            cardView.bringSubviewToFront(lockBlurView)
-            setNeedsLayout()
-        }
+        let visible = window != nil && !locked
+        bodyGIFOverlay.setVisible(visible)
+        titleGIFOverlay.setVisible(visible)
+        bodyMoodOverlay.setVisible(visible)
+        titleMoodOverlay.setVisible(visible)
         // 泡沫盖着时图片条不横滑（图在泡沫下移动漏轮廓），揭示后恢复。
         if locked { stripPinch.cancelForBlockedPresentation(slots: thumbImageViews, stack: thumbsStack, normalizeRow: !imageCarousel.isActive) }
         imageCarousel.setInteractionBlocked(locked)
@@ -1571,34 +1519,18 @@ final class BearyTimelineCell: UITableViewCell {
         titleLabel.accessibilityElementsHidden = locked
         contentLabel.accessibilityElementsHidden = locked
         // VoiceOver 合并：时间＋天气＋标题＋正文合成一个停靠，逐段滑读
-        // 不再一段一停；⋯ 菜单、图片、标签仍是各自的停靠。上锁时整段
-        // 清掉合并文案并隐藏（与标题／正文隐藏同口径，不漏读）。
+        // 上锁时只读时间戳和保护状态。菜单等仍各自停靠。
+        let protection = entry.isFaceLocked ? NSLocalizedString("diary.locked.accessibility_label", comment: "") : nil
         if locked {
-            titleLabel.accessibilityLabel = nil
-            contentLabel.accessibilityLabel = nil
-            for label in [titleLabel, contentLabel] {
-                label.accessibilityTraits = []
-                label.accessibilityHint = nil
-                label.onActivate = nil
-            }
-            timeLabel.accessibilityElementsHidden = false
-            weatherLabel.accessibilityElementsHidden = false
+            dateRow.applySealedAccessibility(protection: protection)
+            timeLabel.onActivate = { [weak self] in self?.timeLabel.bearyActivateEnclosingRow() ?? false }
         } else {
             let titleText = (entry.title ?? "").trimmed
             let bodyText = (entry.content ?? "").trimmed
-            var parts: [String] = []
-            if entry.isPinned, !pinDateLabel.isHidden, let pinDate = pinDateLabel.text, !pinDate.isEmpty {
-                parts.append(pinDate)
-            }
-            if let timeText = timeLabel.text, !timeText.isEmpty { parts.append(timeText) }
-            if !metaWeatherStack.isHidden, let weatherText = weatherLabel.text, !weatherText.isEmpty {
-                parts.append(weatherText)
-            }
-            if !titleText.isEmpty { parts.append(titleText) }
-            if !bodyText.isEmpty { parts.append(bodyText) }
-            let combined = parts.joined(separator: "，")
-            let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : titleLabel
-            for label in [contentLabel, titleLabel] {
+            let combined = dateRow.activationText(protection: protection, sealed: false,
+                                                  title: titleText, body: bodyText)
+            let host: BearyActivateLabel = !bodyText.isEmpty ? contentLabel : (!titleText.isEmpty ? titleLabel : timeLabel)
+            for label in [contentLabel, titleLabel, timeLabel] {
                 label.isAccessibilityElement = true
                 label.accessibilityLabel = label === host && !combined.isEmpty ? combined : nil
                 label.accessibilityElementsHidden = label !== host
@@ -1608,7 +1540,6 @@ final class BearyTimelineCell: UITableViewCell {
                 label.onActivate = label === host
                     ? { [weak label] in label?.bearyActivateEnclosingRow() ?? false } : nil
             }
-            timeLabel.accessibilityElementsHidden = true
             weatherLabel.accessibilityElementsHidden = true
         }
         thumbsScrollView.accessibilityElementsHidden = locked
@@ -1620,80 +1551,85 @@ final class BearyTimelineCell: UITableViewCell {
         timelineTagsScrollView.accessibilityElementsHidden = locked
     }
 
-    /// 圆点遮罩区域贴合（2026-12-14 Li 定）：文字块／图片区／引用卡／
-    /// 位置标签小片各一层，区域间留白清晰。layout 时按各子视图实际
-    /// frame 换算到遮罩坐标系；隐藏或零高的行不产区域。
-    private func updateLockFoamRegions() {
-        guard lockBlurView.bounds.width > 1 else { return }
-        var rects: [BearyDiaryLockBlurView.Region] = []
-        func frameInFoam(_ view: UIView) -> CGRect? {
-            guard !view.isHidden, view.bounds.height > 1 else { return nil }
-            return view.convert(view.bounds, to: lockBlurView)
+    private func configureSealedCard(_ entry: Entry, hasMedia: Bool) {
+        currentEntry = entry
+        pinRow.isHidden = true
+        cardStackReference?.setCustomSpacing(BearySpace.sm, after: dateRow)
+        for label in [titleLabel, contentLabel] {
+            label.attributedText = nil
+            label.text = nil
+            label.isHidden = true
+            label.accessibilityLabel = nil
+            label.accessibilityHint = nil
+            label.onActivate = nil
         }
-        guard let entry = currentEntry else { return }
-        let seed = BearyDiaryLock.bubbleSeed(entryId: entry.id, salt: 11)
-        // 文字块：标题行＋正文行，行长按字数分档，横向撑满遮罩宽作行长基准。
-        let textTop = frameInFoam(titleLabel)?.minY ?? frameInFoam(contentLabel)?.minY
-        if let textTop, let contentFrame = frameInFoam(contentLabel) {
-            let titleRows = BearyDiaryLock.bubbleTitleFractions(title: entry.title, seed: seed)
-            let bodyRows = BearyDiaryLock.bubbleBodyFractions(content: entry.content, seed: seed &+ 101)
-            rects.append(.init(rect: CGRect(x: 8, y: max(0, textTop - 2),
-                                width: lockBlurView.bounds.width - 16,
-                                height: contentFrame.maxY + 6 - max(0, textTop - 2)),
-                               kind: .text, fractions: titleRows + bodyRows,
-                               titleFirstRow: !titleRows.isEmpty, seed: seed))
-        }
-        // 图片区：逐张图实际 frame（不按滚动条全宽算，图外不撒点），
-        // 与滚动条可见区求交、带图片圆角裁剪，不加载原图。
-        if let gridFrame = frameInFoam(inlineGridView) {
-            rects.append(.init(rect: gridFrame, kind: .image, seed: seed &+ 202))
-        } else if let stripFrame = frameInFoam(thumbsScrollView) {
-            for thumb in thumbImageViews where !thumb.isHidden {
-                guard let thumbFrame = frameInFoam(thumb) else { continue }
-                let visible = thumbFrame.intersection(stripFrame)
-                guard visible.width > 1, visible.height > 1 else { continue }
-                let key = lockedPhotoKeys.indices.contains(thumb.tag) ? lockedPhotoKeys[thumb.tag] : nil
-                rects.append(.init(rect: visible, kind: .image, seed: seed &+ 202,
-                                   cornerRadius: thumb.layer.cornerRadius, photoKey: key))
+        refreshGIFOverlays()
+        metaWeatherIconView.image = nil
+        weatherLabel.text = nil
+        metaWeatherIconView.isHidden = true
+        weatherLabel.isHidden = true
+        metaWeatherStack.isHidden = true
+        timelineLocationLabel.text = nil
+        timelineLocationStack.isHidden = true
+        for view in timelineTagsStack.arrangedSubviews { view.removeFromSuperview() }
+        timelineTagsScrollViewHeightConstraint.isActive = false
+        timelineTagsScrollView.isHidden = true
+        quoteCard.clear()
+        quoteCard.isHidden = true
+        resolvedQuote = nil
+        voicePlayerView.clear()
+        voicePlayerView.accessibilityLabel = nil
+        voicePlayerView.accessibilityValue = nil
+        voicePlayerView.shouldPlay = nil
+        videoPlayerView.clear()
+        resetImageStripPinch()
+        clearPhotoStrip()
+        thumbsScrollView.isHidden = true
+        thumbsHeightConstraint?.constant = 0
+        thumbsPlaceholder.isHidden = true
+        carouselDotsView.configure(count: 0, current: 0)
+        carouselDotsView.isHidden = true
+        inlineGridView.configure(imageKeys: [])
+        inlineGridView.isHidden = true
+        applyCommentCount(0)
+        bookmarkIconView.setMarked(false)
+        renderDateRow(entry, sealed: true)
+        for view in footStack.arrangedSubviews { view.removeFromSuperview() }
+        footStack.isHidden = true
+        lockBlurView.bind(entry, sealedMedia: hasMedia)
+        applyLockAppearance(entry: entry)
+        lockBlurView.onMedia = { [weak self] in
+            self?.guardLockAccessThen { [weak self] in
+                guard let self, let current = self.currentEntry else { return }
+                let keys = current.sealedViewerKeys
+                guard !keys.isEmpty else { _ = self.timeLabel.bearyActivateEnclosingRow(); return }
+                let origin = self.thumbOrigin(at: 0)
+                let frame = origin?.frame
+                let image = (origin?.element as? UIImageView)?.image
+                self.onTapImages?(keys, 0, frame, image, BearyCorners.single)
             }
         }
-        // 地址／标签小片：短档一截，绝不一整排。
-        if let footFrame = frameInFoam(timelineLocationStack) {
-            let metaChars = (entry.locationName ?? entry.locationDistrict ?? "").count
-                + (entry.tags ?? []).reduce(0) { $0 + $1.count + 1 }
-            rects.append(.init(rect: CGRect(x: 8, y: footFrame.minY - 2,
-                                width: lockBlurView.bounds.width - 16,
-                                height: footFrame.height + 4),
-                               kind: .meta,
-                               fractions: [BearyDiaryLock.bubbleMetaFraction(charCount: max(1, metaChars), seed: seed &+ 303)],
-                               seed: seed &+ 303))
-        }
-        lockBlurView.setRegions(rects)
     }
+
 
     /// 上锁入口统一门：已上锁未揭示先验 Face ID，通过后泡沫逐行消散、
     /// 卡片同步揭示终值，再执行动作（开灯箱／添加表情）；验失败不动。
     /// 未上锁或已揭示直接执行。复用换篇后旧回调作废，防串篇。
     func guardLockAccessThen(_ action: @escaping () -> Void) {
         guard let entry = currentEntry else { return }
-        let wasFoamActive = entry.isFaceLocked && !BearyDiaryLock.isRevealed(entry: entry)
-        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak self] granted in
-            guard granted, let self = self, self.currentEntry?.id == entry.id else { return }
-            guard wasFoamActive else {
-                action()
-                return
-            }
-            BearyDiaryLock.dissolveFoamIfVisible(entry: entry) { [weak self] in
-                guard let self = self, self.currentEntry?.id == entry.id else { return }
-                self.applyLockAppearance(entry: entry)
-                action()
-            }
+        let binding = lockBlurView.bindingGeneration
+        BearyDiaryLock.openAfterVerification(entry: entry, sourceView: lockBlurView) { [weak self] in
+            guard let self, self.currentEntry?.id == entry.id,
+                  self.currentEntry?.faceLockedAt == entry.faceLockedAt,
+                  self.lockBlurView.bindingGeneration == binding else { return }
+            action()
         }
     }
 
     /// 展示审计 G7-07：灯箱关场回当前图——按下标取缩略图在 window 下的矩形与焦点视图；
     /// 下标越界（格已复用）或被图片条横向滚出视口时返回 nil，走淡出兜底。
     func thumbOrigin(at index: Int) -> (frame: CGRect, element: UIView?)? {
+        guard !isLockFoamActive else { return nil }
         // 九宫格档：原处在内联网格里（图片条已隐藏），走网格的同款回位。
         if !inlineGridView.isHidden {
             return inlineGridView.origin(at: index)
@@ -1890,14 +1826,19 @@ final class BearyTimelineCell: UITableViewCell {
     /// imageView.tag，keys 从 currentEntry 按 configure 同一过滤口径
     /// （去空、去内联图）重算，复用后不残留跨条目回调。
     private func openThumb(at index: Int, sourceView: UIImageView) {
-        guard let entry = currentEntry else { return }
+        guard let entry = currentEntry, !isLockFoamActive else { return }
         let keys = (entry.images ?? []).filter { $0.nonBlank != nil && BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "") == false }
         guard index >= 0 && index < keys.count else { return }
         // 日记上锁：图片条点按先验锁，泡沫消散后才开灯箱。
-        let frame = sourceView.convert(sourceView.bounds, to: nil)
-        let thumbnail = sourceView.image
         guardLockAccessThen { [weak self] in
-            self?.onTapImages?(keys, index, frame, thumbnail, sourceView.layer.cornerRadius)
+            guard let self, let current = self.currentEntry else { return }
+            let latest = (current.images ?? []).filter {
+                $0.nonBlank != nil && !BearyGIF.isInlineImageKey($0, content: current.content ?? "", title: current.title ?? "")
+            }
+            guard latest.indices.contains(index), latest[index] == keys[index] else { return }
+            let origin = self.thumbOrigin(at: index)
+            self.onTapImages?(latest, index, origin?.frame, (origin?.element as? UIImageView)?.image,
+                              origin?.element?.layer.cornerRadius ?? sourceView.layer.cornerRadius)
         }
     }
 
@@ -1908,15 +1849,15 @@ final class BearyTimelineCell: UITableViewCell {
     }
 
     /// ⋯ 钮扩区认领（2026-12-19 Li 报间歇点不到）：钮帧 28×28 挂在
-    /// metaStack 行末，BearyHit44Button 的 point(inside:) 把判定扩到
-    /// 44，但 metaStack 高恰为 28、cardStack 右缘与钮右缘齐平——
+    /// dateRow 行末，BearyHit44Button 的 point(inside:) 把判定扩到
+    /// 44，但 dateRow 首行通常高 28、cardStack 右缘与钮右缘齐平——
     /// hitTest 逐层下钻时先在栈 bounds 处截断，上下/右各 8pt 扩区
     /// 根本到不了钮，实际热区只剩 28×28，手指稍偏就落空（时中时
     /// 不中）。cell 层先认领扩区（同标签 chip 容器 claimingButton
     /// 口径），视觉与布局不动；未 configure/未布局/隐藏时不认领，
     /// 防复用残留帧误吞卡片点按。
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        if currentEntry != nil, !moreButton.isHidden, moreButton.alpha >= 0.01,
+        if currentEntry != nil, dateRow.bounds.width > 0, !moreButton.isHidden, moreButton.alpha >= 0.01,
            moreButton.isUserInteractionEnabled, moreButton.bounds.width > 0,
            moreButton.superview != nil {
             let local = moreButton.convert(point, from: self)
@@ -1941,7 +1882,7 @@ final class BearyTimelineCell: UITableViewCell {
     private func renderTimelineQuote(entry: Entry, locked: Bool) {
         quoteCard.clear()
         quoteCard.isHidden = true
-        resolvedQuote = entry.quote
+        resolvedQuote = locked ? nil : entry.quote
         if locked {
             return
         }
@@ -1960,8 +1901,10 @@ final class BearyTimelineCell: UITableViewCell {
         quoteCard.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
         quoteCard.isHidden = false
         let hostId = entry.id
+        let binding = lockBlurView.bindingGeneration
         BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
             guard let self = self, !self.isLockFoamActive, self.currentEntry?.id == hostId,
+                  self.lockBlurView.bindingGeneration == binding,
                   self.currentEntry?.quoteId == quoteId else { return }
             if case .found(let local) = result, let filled = Quote(localEntry: local) {
                 self.resolvedQuote = filled
@@ -2026,6 +1969,10 @@ final class BearyTimelineCell: UITableViewCell {
             view = current.superview
         }
         guard let tableView = tableView else { return }
+        if !animated, currentEntry?.isFaceLocked == true {
+            BearyLockRowUpdate.remeasure(tableView, cell: self)
+            return
+        }
         if animated, BearyMotion.animated(true) {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 tableView.beginUpdates()

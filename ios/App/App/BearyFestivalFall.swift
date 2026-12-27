@@ -15,10 +15,11 @@ import UIKit
 // 七夕/中秋走系统农历（Calendar chinese，闰月不算），复活节走
 // Computus 算法，亡灵节 11/1–11/2 且只用花烛类表情、不用骷髅。
 
-/// 十组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
+/// 十一组节日，rawValue 与表情选择器节日组 id 一致（名称文案复用
 /// emote_picker.festival.<id>，不另加 key）。
 enum BearyFestival: String, CaseIterable {
     case newyear
+    case eve
     case spring
     case lantern
     case easter
@@ -38,6 +39,9 @@ enum BearyFestival: String, CaseIterable {
         case .newyear:
             return ["clockstrikesmidnight", "partypopper", "newyearclink", "sparklerstar",
                     "countdownskyburst", "balloonpair", "firstnewyearsunrise", "starwishjar"]
+        case .eve:
+            return ["evecouplet", "evepapercut", "evehomecoming", "everedlantern",
+                    "evedumplingblessing", "evereunionseat", "evefirecrackers", "evelitwindow"]
         case .spring:
             return ["lantern", "redenvelope", "firecracker", "liondance",
                     "ingot", "mandarinoranges", "chineseknot", "newyearfirework"]
@@ -74,7 +78,7 @@ enum BearyFestival: String, CaseIterable {
         switch self {
         case .newyear:
             return [(255, 205, 110, 150), (230, 80, 90, 40), (90, 140, 255, 34)]
-        case .spring:
+        case .eve, .spring:
             return [(245, 120, 70, 150), (220, 50, 50, 40), (255, 190, 80, 34)]
         case .lantern:
             return [(255, 170, 80, 150), (230, 70, 60, 40), (255, 210, 110, 34)]
@@ -104,9 +108,13 @@ enum BearyFestival: String, CaseIterable {
         var chinese = Calendar(identifier: .chinese)
         chinese.timeZone = calendar.timeZone
         let lunar = chinese.dateComponents([.month, .day, .isLeapMonth], from: date)
+        switch BearyBeijingDay.lunarNewYearHoliday(on: date, timeZone: calendar.timeZone, lunarComponents: lunar) {
+        case .eve: return .eve
+        case .firstDay: return .spring
+        case nil: break
+        }
         if lunar.isLeapMonth != true, let month = lunar.month, let day = lunar.day {
             switch (month, day) {
-            case (1, 1): return .spring
             case (1, 15): return .lantern
             case (7, 7): return .qixi
             case (8, 15): return .midautumn

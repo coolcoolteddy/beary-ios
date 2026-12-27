@@ -1133,6 +1133,18 @@ enum BearyTombstoneStore {
         peopleRevisionLock.withLock { peopleRevision }
     }
 
+    /// External privacy publication fails closed if a tombstone read/write
+    /// already owns this lock, rather than waiting for storage work on main.
+    /// Real writers hold this same lock across primary/backup mutation, so
+    /// a short admitted submission cannot race an unannounced table change.
+    static func performIfPeopleExposureCurrent(_ expected: Int, _ submission: () -> Void) -> Bool {
+        guard lock.try() else { return false }
+        defer { lock.unlock() }
+        guard currentPeopleExposureRevision() == expected else { return false }
+        submission()
+        return true
+    }
+
     // Separate revision lock avoids readers reentering the table lock from
     // a main-thread notification delivered while a storage transaction owns it.
     private static func notePeopleExposureChange() {
@@ -1454,6 +1466,19 @@ enum BearyTombstoneStore {
     /// Unknown values, damaged recovery evidence or a backup-only table
     /// are not permission to show a diary that may already be deleted.
     static func strictPeopleBlockedIds(accountId: Int, defaults: UserDefaults = .standard) -> Set<String>? {
+        guard let records = strictBackupVoiceTombstones(accountId: accountId, defaults: defaults) else { return nil }
+        return strictPeopleBlockedIds(in: records)
+    }
+
+    // Share one strict table read when an operation also needs to
+    // distinguish purge, pending delete and pending restore.
+    static func strictPeopleBlockedIds(in records: [String: Kind]) -> Set<String> {
+        Set(records.filter { $0.value != .restore }.keys)
+    }
+
+    /// Strict current table: distinct deletion and purge are not interchangeable
+    /// for a backup voice owner. Never heal a table during this proof.
+    static func strictBackupVoiceTombstones(accountId: Int, defaults: UserDefaults = .standard) -> [String: Kind]? {
         lock.lock()
         defer { lock.unlock() }
         let storeKey = key(accountId: accountId)
@@ -1468,13 +1493,13 @@ enum BearyTombstoneStore {
         }) else { return nil }
         guard let raw = defaults.object(forKey: storeKey) else {
             guard defaults.object(forKey: backupKey) == nil else { return nil }
-            return []
+            return [:]
         }
         guard let primary = raw as? [String: String], valid(primary) else { return nil }
         if let rawBackup = defaults.object(forKey: backupKey) {
             guard let backup = rawBackup as? [String: String], valid(backup), backup == primary else { return nil }
         }
-        return Set(primary.filter { kind(of: $0.value) != .restore }.keys)
+        return primary.compactMapValues { kind(of: $0) }
     }
 
     static func records(accountId: Int) -> [String: Kind] {
@@ -1700,6 +1725,7 @@ protocol BearySyncTransport: AnyObject {
     /// All four roads implement it; the dormant server road
     /// inherits the loud-failure default.
     func syncDrafts(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<[BearyDraftSyncRecord], APIError>) -> Void)
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void)
 
     // MARK: - Diary books
 
@@ -1745,7 +1771,7 @@ protocol BearySyncTransport: AnyObject {
     /// last-write-wins, tombstone wins an exact tie. iCloud and
     /// LAN implement it; the dormant server road inherits the
     /// loud-failure default.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void)
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void)
 
     // MARK: - Media
 
@@ -1837,6 +1863,11 @@ extension BearySyncTransport {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this transport"]))))
     }
 
+    /// The legacy merged reply is only a projection, not a durable remote ACK.
+    func syncDraftsWithReceipt(_ local: [BearyDraftSyncRecord], completion: @escaping (Result<BearyDraftExchangeReceipt, APIError>) -> Void) {
+        syncDrafts(local) { result in completion(result.map { BearyDraftExchangeReceipt.unproven($0) }) }
+    }
+
     /// Default no-op for roads that do not sync diary books
     /// (server road): fail loudly instead of dropping the set.
     func syncBooks(_ local: BearyBookSyncSet, completion: @escaping (Result<BearyBookSyncSet, APIError>) -> Void) {
@@ -1859,7 +1890,7 @@ extension BearySyncTransport {
     /// Default no-op for roads that do not sync templates
     /// (server road): fail loudly instead of silently dropping
     /// the set, so the leg retries on a road that has it.
-    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<[BearyTemplateSyncRecord], APIError>) -> Void) {
+    func syncTemplates(_ local: [BearyTemplateSyncRecord], completion: @escaping (Result<BearyTemplateSyncExchange, APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearySyncTransport", code: 0, userInfo: [NSLocalizedDescriptionKey: "template sync is not supported by this transport"]))))
     }
 

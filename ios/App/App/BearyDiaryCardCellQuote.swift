@@ -225,11 +225,12 @@ extension BearyDiaryCardCell {
         guard let table = tableView else { return }
         for case let waiter as BearyDiaryCardCell in table.visibleCells {
             guard waiter !== self, waiter.cardMode == .feed,
+                  !waiter.isLockFoamActive,
                   waiter.quoteAwaitingId == quoteId,
                   let waiterEntry = waiter.currentEntry else { continue }
             waiter.configureQuoteFeed(for: waiterEntry)
             waiter.updateDiaryStackSpacing()
-            waiter.onNeedsRowReload?()
+            waiter.quoteDidResolve()
         }
     }
 
@@ -247,6 +248,10 @@ extension BearyDiaryCardCell {
             view = current.superview
         }
         guard let tableView = tableView else { return }
+        if !animated, currentEntry?.isFaceLocked == true {
+            BearyLockRowUpdate.remeasure(tableView, cell: self)
+            return
+        }
         if animated, BearyMotion.animated(true) {
             UIView.animate(withDuration: BearyMotion.normal, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState, .allowUserInteraction], animations: {
                 tableView.beginUpdates()
@@ -262,6 +267,14 @@ extension BearyDiaryCardCell {
         }
     }
 
+    private func quoteDidResolve() {
+        if currentEntry?.isFaceLocked == true {
+            notifyQuoteExpanded(animated: false)
+        } else {
+            onNeedsRowReload?()
+        }
+    }
+
     func configureQuoteFeed(for entry: Entry) {
         quoteView.clear()
         quoteView.isHidden = true
@@ -269,6 +282,7 @@ extension BearyDiaryCardCell {
         quoteTapGoneOrLocked = false
         quoteTapLoadFailed = false
         quoteAwaitingId = nil
+        guard !isLockFoamActive else { return }
         if let quoteValue = entry.quote {
             presentQuoteCard(
                 authorName: displayAuthorName(quoteValue.authorName ?? entry.authorName),
@@ -340,6 +354,7 @@ extension BearyDiaryCardCell {
         BearyDiaryCardCell.quoteLoadingIds.insert(quoteIdValue)
         showQuoteLoadingPlaceholder(quoteId: quoteIdValue)
         let hostEntryIdValue = entry.id
+        let binding = lockBlurView.bindingGeneration
         // 审计第 5 项残留：发起时捕获请求桶 + 代次；刷新清空/换桶后到达的
         // 旧回包在写缓存前即丢弃，不得写入当前（新号）桶。
         let requestBucket = BearyDiaryCardCell.currentQuoteBucket()
@@ -355,14 +370,15 @@ extension BearyDiaryCardCell {
                     // 本地有此篇但已暗格/上锁：不走服务器补拉绕过滤镜，
                     // 直接占位。
                     BearyDiaryCardCell.quoteLoadingIds.remove(quoteIdValue)
-                    guard let strongSelf = self, strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    guard let strongSelf = self, strongSelf.cellEntryId == hostEntryIdValue,
+                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
                     strongSelf.quoteAwaitingId = nil
                     strongSelf.quoteTapId = quoteIdValue
                     strongSelf.quoteTapGoneOrLocked = true
                     strongSelf.quoteView.showGone(message: BearyRepeatedCopy.quotedEntryDeleted, iconName: "icon_quote", sourceDeleted: true)
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.onNeedsRowReload?()
+                    strongSelf.quoteDidResolve()
                     return
                 }
                 if case .found(let local) = localResult {
@@ -371,7 +387,8 @@ extension BearyDiaryCardCell {
                     guard BearyDiaryCardCell.storeQuote(local, for: quoteIdValue, requestBucket: requestBucket, generation: requestGeneration) else { return }
                     guard let strongSelf = self else { return }
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    guard strongSelf.cellEntryId == hostEntryIdValue,
+                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
                     strongSelf.presentQuoteCard(
                         authorName: strongSelf.displayAuthorName(local.authorName),
                         authorAvatar: local.authorAvatar,
@@ -393,7 +410,7 @@ extension BearyDiaryCardCell {
                         quoteTimeZone: local.diaryTimeZone
                     )
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.onNeedsRowReload?()
+                    strongSelf.quoteDidResolve()
                     return
                 }
                 BearyAPI.shared.fetchEntry(id: quoteIdValue) { [weak self] result in
@@ -410,7 +427,8 @@ extension BearyDiaryCardCell {
                     // 再按宿主身份决定宿主自己是否落卡。
                     guard let strongSelf = self else { return }
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    guard strongSelf.cellEntryId == hostEntryIdValue,
+                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
                     strongSelf.presentQuoteCard(
                         authorName: strongSelf.displayAuthorName(fetchedEntry.authorName),
                         authorAvatar: fetchedEntry.authorAvatar,
@@ -435,21 +453,22 @@ extension BearyDiaryCardCell {
                         quoteTimeZone: fetchedEntry.diaryTimeZone
                     )
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.onNeedsRowReload?()
+                    strongSelf.quoteDidResolve()
                 case .failure:
                     BearyDiaryCardCell.quoteFailedIds.insert(quoteIdValue)
                     // 失败同样补刷等待卡：等待卡命中失败分支显“加载失败，重试”，
                     // 不再全程停在“加载中”占位；宿主复用走了也先补刷等待卡。
                     guard let strongSelf = self else { return }
                     strongSelf.refreshWaitingQuoteCells(quoteId: quoteIdValue)
-                    guard strongSelf.cellEntryId == hostEntryIdValue else { return }
+                    guard strongSelf.cellEntryId == hostEntryIdValue,
+                          strongSelf.lockBlurView.bindingGeneration == binding, !strongSelf.isLockFoamActive else { return }
                     strongSelf.quoteAwaitingId = nil
                     strongSelf.quoteTapId = quoteIdValue
                     strongSelf.quoteTapLoadFailed = true
                     strongSelf.quoteView.showLoadFailed(message: NSLocalizedString("diary_card.quote_load_failed_retry", comment: ""))
                     strongSelf.quoteView.isHidden = false
                     strongSelf.updateDiaryStackSpacing()
-                    strongSelf.onNeedsRowReload?()
+                    strongSelf.quoteDidResolve()
                 }
             }
                 }
@@ -481,8 +500,10 @@ extension BearyDiaryCardCell {
                 quoteView.showGone(message: NSLocalizedString("diary_card.quote_loading", comment: ""))
                 quoteView.isHidden = false
                 let hostId = entry.id
+                let binding = lockBlurView.bindingGeneration
                 BearyQuoteLocalResolver.resolve(quoteId: quoteId) { [weak self] result in
                     guard let self = self, !self.isLockFoamActive, self.cellEntryId == hostId,
+                          self.lockBlurView.bindingGeneration == binding,
                           self.currentEntry?.quoteId == quoteId else { return }
                     if case .found(let local) = result, let filled = Quote(localEntry: local) {
                         var copy = entry
@@ -495,7 +516,7 @@ extension BearyDiaryCardCell {
                         self.quoteView.isHidden = false
                     }
                     self.updateDiaryStackSpacing()
-                    self.onNeedsRowReload?()
+                    self.quoteDidResolve()
                 }
             } else {
                 quoteView.isHidden = true

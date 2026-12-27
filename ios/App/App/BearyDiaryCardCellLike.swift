@@ -58,6 +58,7 @@ extension BearyDiaryCardCell {
     /// 不可见行不调用（模型已由控制器改好，滑回显示时 configure 自然取新值）。
     func syncInteraction(entryId: String, emotes: [EmoteCount]?) {
         guard cellEntryId == entryId else { return }
+        guard !isLockFoamActive else { return }
         if let server = emotes {
             let merged = BearyEmoteOrder.merged(previous: currentEntry?.emotes, server: server)
             if BearyEmoteOrder.signature(merged) != BearyEmoteOrder.signature(currentEntry?.emotes) {
@@ -74,6 +75,10 @@ extension BearyDiaryCardCell {
     /// 滑回显示时 configure 自然取新值）。
     func syncInteraction(entry: Entry, interactionDisabled: Bool, animatedEmoteLayout: Bool = false) {
         guard cellEntryId == entry.id else { return }
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) || isLockFoamActive {
+            configure(entry: entry, isExpanded: isExpanded, interactionDisabled: interactionDisabled)
+            return
+        }
         currentEntry = entry
         refreshMoreRow()
         // 批 E 补漏：就地同步此前不刷位置行——可见行经本方法同步新模型

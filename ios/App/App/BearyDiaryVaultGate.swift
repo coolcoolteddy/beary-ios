@@ -20,6 +20,38 @@ enum BearyDiaryVaultGate {
     /// 最近一次验证通过的时刻（单调时钟，改系统时间绕不过宽限）。
     private static var lastVerifiedAt: ContinuousClock.Instant?
     private static var resetObserverInstalled = false
+    private static var verifiedOwner: BearyDiaryLock.MutationIdentity?
+    private static var evaluatingOwner: BearyDiaryLock.MutationIdentity?
+
+    // Initializer restricted to this file. The original identity survives
+    // list reloads. Each individual loading lifetime retires separately.
+    final class Grant {
+        let owner: BearyDiaryLock.MutationIdentity
+        private(set) var live = true
+        private weak var page: BearyDiaryLock.MutationPage?
+        fileprivate init(_ owner: BearyDiaryLock.MutationIdentity) { self.owner = owner }
+        func invalidate() {
+            page?.invalidate()
+            live = false
+        }
+        func openPage() -> BearyDiaryLock.MutationPage? {
+            guard Thread.isMainThread, live else { return nil }
+            page?.invalidate()
+            let next = BearyDiaryLock.MutationPage(grant: self)
+            page = next
+            return next
+        }
+    }
+
+    static func requestArchiveList(completion: @escaping (Grant?) -> Void) {
+        guard let original = BearyDiaryLock.MutationIdentity() else { completion(nil); return }
+        if isWithinGrace && verifiedOwner?.active != true { lastVerifiedAt = nil }
+        if evaluating && evaluatingOwner?.active != true { completion(nil); return }
+        requestAccess { granted in
+            completion(granted && original.active && verifiedOwner?.active == true ? Grant(original) : nil)
+        }
+    }
+
     /// 防连点双弹验证：验证在途时后到的 completion 排队等同一结论。
     private static var pendingCompletions: [(Bool) -> Void] = []
     private static var evaluating = false
@@ -45,6 +77,7 @@ enum BearyDiaryVaultGate {
             pendingCompletions.append(completion)
             return
         }
+        evaluatingOwner = BearyDiaryLock.MutationIdentity()
         evaluating = true
         BearyAppLockSettings.evaluateOutcome(
             reason: NSLocalizedString("vault.unlock.reason", comment: "")) { outcome in
@@ -54,8 +87,11 @@ enum BearyDiaryVaultGate {
             if outcome == .failed {
                 BearyAppLockSettings.showVerificationFailedToast()
             }
+            let identity = evaluatingOwner
+            evaluatingOwner = nil
             evaluating = false
             if granted {
+                verifiedOwner = identity
                 lastVerifiedAt = ContinuousClock().now
                 ensureResetObserver()
             }
@@ -95,6 +131,7 @@ enum BearyDiaryVaultGate {
             forName: UIApplication.didEnterBackgroundNotification,
             object: nil, queue: .main) { _ in
             lastVerifiedAt = nil
+            verifiedOwner = nil
         }
     }
 }

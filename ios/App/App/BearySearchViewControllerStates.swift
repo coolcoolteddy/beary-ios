@@ -5,6 +5,7 @@ import UIKit
 extension BearySearchViewController {
 
     func showLoadingState() {
+        retainedMineSearchSource = nil
         // 首次搜索改结果行骨架：状态区圆内转圈＋副文案撤掉，3 行骨架进结果区
         // （与日记行同几何：meta 条＋标题条＋正文条＋44 缩略图块，扫光同款
         // BearySkeletonShimmerView）；翻页仍走尾行、失败仍走失败态，不动。
@@ -158,6 +159,7 @@ extension BearySearchViewController {
     }
 
     func showFailedState() {
+        retainedMineSearchSource = nil
         // 8-6：无旧结果的失败态改走统一 BearyStateView（文案与重试动作不变，
         // 仍是标题“搜索失败”+ 副文案“检查网络后重试”+ 重试钮走 retryTapped）；
         // 有旧结果的失败仍走结果区尾行重试（showFailedStateKeepingResults），不动。

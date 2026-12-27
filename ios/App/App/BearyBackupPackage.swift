@@ -35,6 +35,27 @@ enum BearyBackupPackage {
         var path: String
     }
 
+    /// The mutable audio filename has no record revision in it. A backup
+    /// source can be staged only for a unique compatible current owner.
+    enum VoiceOwnerBucket { case diary, trash }
+    enum VoiceOwnerDecision: Equatable { case candidate, keepCurrent, unavailable }
+
+    static func voiceOwnerDecision(packageOwnerCount: Int, liveCount: Int, trashCount: Int,
+                                   incoming: VoiceOwnerBucket, incomingVersion: Int?,
+                                   localVersion: Int?, tombstoneAllowsOwner: Bool) -> VoiceOwnerDecision {
+        guard packageOwnerCount == 1, liveCount + trashCount <= 1, tombstoneAllowsOwner else {
+            return .unavailable
+        }
+        switch incoming {
+        case .diary: if trashCount != 0 { return .unavailable }
+        case .trash: if liveCount != 0 { return .unavailable }
+        }
+        guard liveCount + trashCount == 1 else { return .candidate }
+        guard let incomingVersion, incomingVersion > 0,
+              let localVersion, localVersion > 0 else { return .unavailable }
+        return localVersion > incomingVersion ? .keepCurrent : .candidate
+    }
+
     /// 草稿本地文件（图片／实况／原图／视频／封面／草稿附件／
     /// 草稿语音）：kind 决定恢复落点目录，name 是原文件名。
     struct DraftFileRef: Codable, Equatable {

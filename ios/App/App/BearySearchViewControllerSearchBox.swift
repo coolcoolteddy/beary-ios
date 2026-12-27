@@ -128,7 +128,7 @@ extension BearySearchViewController {
     /// sweep32-2 搜索翻页：滑到底自动拉下一批（见 scrollViewDidScroll），
     /// 脚部只亮状态，不再有手动“加载更多”钮。
     /// 本地优先：只翻本地 FTS（BearyMineSearchIndex），后台算、回主线程合并；
-    /// 本地腿失败返回 []（与空结果同形）：不计失败，只按取尽处理。
+    /// 本地查询不可用时保留已验证的同源结果及偏移，尾行提供重试。
     /// 新搜索会使 searchSeq 变化，旧翻页回包凭序号丢弃，不碰 UI。
     /// Resume only the retained same-owner result. Container hide and UIKit
     /// disappearance may both arrive; consume the interruption just once.
@@ -166,7 +166,15 @@ extension BearySearchViewController {
         }
         guard let query = lastRenderedQuery, !query.isEmpty,
               query == (searchField.text ?? "").trimmed, lastRenderedData != nil,
-              searchMineLocalHasMore, !retryFailedOnly else { return }
+              searchMineLocalHasMore else { return }
+        // Explicit retry is for the failed continuation only. Automatic
+        // scroll triggers do not repeatedly re-enter the failing page.
+        guard retryFailedOnly ? (loadMoreFailed && searchFooterRetryIsLoadMore) : !loadMoreFailed else { return }
+        guard retainedMineSearchSource?.isCurrentForPresentation() == true else {
+            resetSearchPagination()
+            showFailedState()
+            return
+        }
         let generation = BearyMineSearchIndex.shared.currentSearchGeneration()
         // A different global index owner is not a continuation of these rows.
         guard searchPaginationIntent.indexLease == generation else { return }
@@ -180,10 +188,10 @@ extension BearySearchViewController {
         // read-only bookmark projection keeps its independent source proof.
         let bookmarkPageOwner = BearyBookmarkStore.currentOwner()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let page = BearyMineSearchIndex.shared.searchMine(query: ticket.result.query,
+            let pageResult = BearyMineSearchIndex.shared.searchMine(query: ticket.result.query,
                 accountId: ticket.result.owner.accountId ?? SessionManager.localAccountId,
                 sessionGeneration: ticket.result.owner.sessionGeneration,
-                authEpoch: ticket.result.owner.authEpoch, offset: ticket.offset, generation: ticket.indexGeneration).entries
+                authEpoch: ticket.result.owner.authEpoch, offset: ticket.offset, generation: ticket.indexGeneration)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.stateEmptyDecorPageActive, self.viewIfLoaded?.window != nil,
                       !self.view.isHidden else { return }
@@ -211,6 +219,27 @@ extension BearySearchViewController {
                     self.updateSearchFooter()
                     return
                 }
+                // A new page must continue the same verified source. If
+                // privacy/source changed, old rows cannot be retained.
+                guard let retainedSource = self.retainedMineSearchSource,
+                      retainedSource.isCurrentForPresentation() else {
+                    self.resetSearchPagination()
+                    self.showFailedState()
+                    return
+                }
+                guard pageResult.isAvailableForPresentation, let pageSource = pageResult.source else {
+                    self.isLoadingMore = false
+                    self.loadMoreFailed = true
+                    self.searchFooterRetryIsLoadMore = true
+                    self.updateSearchFooter()
+                    return
+                }
+                guard pageSource == retainedSource else {
+                    self.resetSearchPagination()
+                    self.showFailedState()
+                    return
+                }
+                let page = pageResult.entries
                 if self.searchBookmarkDataOwner != bookmarkPageOwner || bookmarkPageOwner != BearyBookmarkStore.currentOwner() {
                     self.searchBookmarkDataOwner = nil
                 }

@@ -510,6 +510,180 @@ enum BearyShareImageRenderer {
     }
 }
 
+// MARK: - Share privacy authority
+
+/// One export admission shared by all callers. The UI copy is not proof of
+/// current privacy; only a unique readable primary in the current bucket is.
+private final class BearyShareImageLease {
+    private let lock = NSLock()
+    private var live = true
+    private var observers: [NSObjectProtocol] = []
+    var isLive: Bool { lock.withLock { live } }
+    init() {
+        // A background/account/clear excursion revokes the exact user action
+        // even if the same account and entry are visible again later.
+        for name in [UIApplication.didEnterBackgroundNotification,
+                     .bearyUserDidChange, .bearyLocalDataDidClear] {
+            observers.append(NotificationCenter.default.addObserver(forName: name,
+                object: nil, queue: .main) { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock { self.live = false }
+            })
+        }
+    }
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+}
+
+private struct BearyShareImageScope {
+    let lease = BearyShareImageLease()
+    let owner: Int
+    let auth: Int
+    let session: Int
+    let clear: Int
+    let purge: Int
+    let publication: Int
+    let trash: Int
+    let tombstones: Int
+
+    private static var currentOwner: Int? {
+        let session = SessionManager.shared
+        return session.currentUser?.id ?? (session.isConfirmedLocalGuest ? SessionManager.localAccountId : nil)
+    }
+
+    static func capture() -> Self? {
+        guard let owner = currentOwner, BearyDraftStore.currentAccountId == owner,
+              let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
+        return Self(owner: owner, auth: SessionManager.shared.currentAuthEpoch,
+            session: SessionManager.shared.currentSessionGeneration,
+            clear: BearyCloudKitCheckpointStore.currentClearEpoch,
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner),
+            publication: publication, trash: BearyTrashSyncStore.currentWriteSequence(),
+            tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+    }
+
+    func storageCurrent() -> Bool {
+        lease.isLive && BearyPeoplePublicationFence.shared.current() == publication
+            && BearyTrashSyncStore.currentWriteSequence() == trash
+            && BearyTombstoneStore.currentPeopleExposureRevision() == tombstones
+            && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+            && BearyEntrySync.shared.purgeGeneration(forAccountId: owner) == purge
+    }
+
+    // Main-thread scope checks are constant-time; primary reads stay off-main.
+    func current(_ entry: Entry, requireReveal: Bool = true, requireActive: Bool = true) -> Bool {
+        guard Self.currentOwner == owner, BearyDraftStore.currentAccountId == owner,
+              SessionManager.shared.currentAuthEpoch == auth,
+              SessionManager.shared.currentSessionGeneration == session,
+              UIApplication.shared.applicationState != .background,
+              (!requireActive || UIApplication.shared.applicationState == .active),
+              !BearyAppLockManager.shared.isLocked,
+              eligible(entry), storageCurrent() else { return false }
+        return !requireReveal || !entry.isFaceLocked || BearyDiaryLock.isRevealed(entry: entry)
+    }
+
+    func whenActive(_ entry: Entry, perform: @escaping () -> Void) {
+        guard current(entry, requireActive: false) else { return }
+        if current(entry) { perform(); return }
+        // Face ID may report success while the app is still inactive. Resume
+        // this exact still-authorized action once, only at actual activation.
+        var tokens: [NSObjectProtocol] = []
+        var pending = true
+        let cancel = {
+            pending = false
+            tokens.forEach { NotificationCenter.default.removeObserver($0) }
+            tokens.removeAll()
+        }
+        let resume = {
+            guard pending else { return }
+            cancel()
+            guard current(entry) else { return }
+            perform()
+        }
+        tokens.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { _ in resume() })
+        // Drop captured diary/image immediately on cancellation, rather than
+        // retaining it until the next foreground activation.
+        for name in [UIApplication.didEnterBackgroundNotification,
+                     .bearyUserDidChange, .bearyLocalDataDidClear,
+                     .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
+            tokens.append(NotificationCenter.default.addObserver(forName: name,
+                object: nil, queue: .main) { _ in
+                if name == UIApplication.didEnterBackgroundNotification
+                    || name == .bearyUserDidChange || name == .bearyLocalDataDidClear
+                    || !current(entry, requireActive: false) { cancel() }
+            })
+        }
+        if UIApplication.shared.applicationState == .active { resume() }
+    }
+
+    private func eligible(_ entry: Entry) -> Bool {
+        // Explicit user export is separate from auto-sync deviceOnly policy.
+        !entry.isArchived && !entry.isPlaceholder && !entry.isSample && entry.isMine != false
+            && (entry.archived == nil || entry.archived == 0)
+            && (entry.faceLocked == nil || entry.faceLocked == 0 || entry.faceLocked == 1)
+            && (entry.authorId == nil || entry.authorId == owner)
+    }
+
+    /// Background only: no fallback to a recovered backup or normalized cache.
+    func verified(_ expected: Entry) -> Entry? {
+        guard storageCurrent(), eligible(expected), let id = expected.id, !id.isEmpty,
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: owner),
+              let trashed = BearyTrashSyncStore.strictPeopleTrashIds(accountId: owner,
+                expectedSequence: trash, expectedPublication: publication),
+              !blocked.contains(id), !trashed.contains(id),
+              let matches = BearyEntrySyncStore.strictReceiptEntries(accountId: owner, matching: [id]),
+              matches.count == 1, let actual = matches.first, eligible(actual),
+              actual.createdAt == expected.createdAt, actual.updatedAt == expected.updatedAt,
+              actual.tzName == expected.tzName, actual.isFaceLocked == expected.isFaceLocked,
+              actual.faceLockedAt == expected.faceLockedAt,
+              actual.isPublic == expected.isPublic, actual.visibility == expected.visibility,
+              actual.isDeviceOnly == expected.isDeviceOnly,
+              BearyEntrySyncStore.contentFingerprint(actual) == BearyEntrySyncStore.contentFingerprint(expected),
+              storageCurrent() else { return nil }
+        return actual
+    }
+}
+
+/// The activity placeholder contains no diary pixels. A later item request
+/// rechecks the same revocable authority before handing the actual image out.
+private final class BearyShareImageActivitySource: NSObject, UIActivityItemSource {
+    private var image: UIImage?
+    let scope: BearyShareImageScope
+    let entry: Entry
+    weak var activity: UIActivityViewController?
+    private var observers: [NSObjectProtocol] = []
+
+    init(image: UIImage, scope: BearyShareImageScope, entry: Entry) {
+        self.image = image
+        self.scope = scope
+        self.entry = entry
+        super.init()
+        for name in [UIApplication.didEnterBackgroundNotification,
+                     .bearyUserDidChange, .bearyLocalDataDidClear,
+                     .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name,
+                object: nil, queue: .main) { [weak self] _ in
+                guard let self, !self.scope.current(self.entry) else { return }
+                self.image = nil
+                if self.activity?.presentingViewController != nil {
+                    self.activity?.dismiss(animated: BearyMotion.animated(false))
+                }
+            })
+        }
+    }
+    deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
+    func activityViewControllerPlaceholderItem(_ activityViewController: UIActivityViewController) -> Any {
+        UIImage()
+    }
+    func activityViewController(_ activityViewController: UIActivityViewController,
+                                itemForActivityType activityType: UIActivity.ActivityType?) -> Any? {
+        // nil is UIKit's discovery/preview request, not a selected target.
+        // Do not return diary pixels to speculative activity resolution.
+        guard activityType != nil, Thread.isMainThread, scope.current(entry) else { return nil }
+        return image
+    }
+}
+
 // MARK: - 开关页
 
 /// 分享成图开关页：三个开关（作者／水印每次默认关、水印跟作者，日期记住上次）
@@ -517,6 +691,9 @@ enum BearyShareImageRenderer {
 final class BearyShareImageOptionsViewController: UIViewController {
 
     private let entry: Entry
+    private let scope: BearyShareImageScope
+    private var invalidated = false
+    private var privacyObservers: [NSObjectProtocol] = []
     private weak var presenter: UIViewController?
     private let nickname: String?
     private let dateString: String?
@@ -551,7 +728,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let shareButton = BearyButton.make(style: .primaryPill(.orange), title: NSLocalizedString("share_image.share_button", comment: ""))
     private var sheetHeightCache = BearySystemSheet.HeightCache()
 
-    init(entry: Entry, presenter: UIViewController) {
+    private init(entry: Entry, presenter: UIViewController, scope: BearyShareImageScope) {
+        self.scope = scope
         self.entry = entry
         self.presenter = presenter
         self.nickname = Self.nickname(for: entry)
@@ -568,6 +746,8 @@ final class BearyShareImageOptionsViewController: UIViewController {
         }
         buildViews()
         buildConstraints()
+        observePrivacy()
+        guard authorize() else { return }
         loadAvatarImage()
         refreshPreview()
     }
@@ -819,6 +999,39 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     /// 真头像：本篇 authorAvatar → 当前账号 avatar；先取缓存，未命中异步补下，
     /// 到图后刷预览（开关页与成图共用同一张，不用首字母占位冒充）。
+    deinit {
+        privacyObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    private func observePrivacy() {
+        for name in [Notification.Name.bearyPeoplePrivacySourcesDidChange,
+                     .bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyDiaryLock.revealClearedNotification,
+                     UIApplication.didEnterBackgroundNotification] {
+            privacyObservers.append(NotificationCenter.default.addObserver(forName: name,
+                object: nil, queue: .main) { [weak self] _ in
+                _ = self?.authorize()
+            })
+        }
+    }
+
+    @discardableResult
+    private func authorize() -> Bool {
+        guard !invalidated, scope.current(entry) else {
+            if !invalidated {
+                invalidated = true
+                previewGeneration += 1
+                previewImageView.image = nil
+                shareButton.setEnabledVisual(false)
+                if presentingViewController != nil, !isBeingDismissed {
+                    dismiss(animated: BearyMotion.animated(false))
+                }
+            }
+            return false
+        }
+        return true
+    }
+
     private func loadAvatarImage() {
         // 头像本地化：本人头像读本地哈希（游客亦然），未迁移才回落
         // 篇上／账号的服务端路径。
@@ -831,7 +1044,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         }
         BearyImageLoader.shared.load(url: url) { [weak self] image in
             DispatchQueue.main.async {
-                guard let self = self, let image = image else { return }
+                guard let self = self, let image = image, self.authorize() else { return }
                 self.avatarImage = image
                 self.refreshPreview()
             }
@@ -840,6 +1053,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     /// 实时预览：开关一动即按当前选项后台重渲染，代次守卫丢弃过期回包。
     private func refreshPreview() {
+        guard authorize() else { return }
         previewGeneration += 1
         let generation = previewGeneration
         let entry = self.entry
@@ -849,10 +1063,12 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let avatarImage = self.avatarImage
         BearyShareImageRenderer.prewarmInlineEmotes(entry: entry, isDark: isDark)
+        let scope = self.scope
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard scope.storageCurrent() else { return }
             let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
             DispatchQueue.main.async {
-                guard let self = self, generation == self.previewGeneration else { return }
+                guard let self = self, generation == self.previewGeneration, self.authorize() else { return }
                 self.previewImageView.image = image
             }
         }
@@ -863,7 +1079,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 补下载与渲染期间给进度 toast（polish-p2-24），不让用户干等猜测；
     /// 渲染失败 toast 与系统相册保存失败分开，不误报保存动作。
     @objc private func shareTapped() {
-        guard !isRendering else { return }
+        guard !isRendering, authorize() else { return }
         let missingURLs = BearyShareImageRenderer.missingPhotoURLs(for: entry)
         if !missingURLs.isEmpty, !missingPhotosWarned {
             downloadMissingPhotos(missingURLs)
@@ -881,7 +1097,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         var remaining = urls.count
         var finished = false
         let finish: () -> Void = { [weak self] in
-            guard let self = self, !finished else { return }
+            guard let self = self, !finished, self.authorize() else { return }
             finished = true
             self.isRendering = false
             self.shareButton.setEnabledVisual(true)
@@ -912,6 +1128,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     }
 
     private func beginShareRender() {
+        guard authorize() else { return }
         isRendering = true
         shareButton.setEnabledVisual(false)
         let entry = self.entry
@@ -921,25 +1138,37 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let isDark = traitCollection.userInterfaceStyle == .dark
         let avatarImage = self.avatarImage
         let presenter = self.presenter
+        let scope = self.scope
         BearyShareImageRenderer.prewarmInlineEmotes(entry: entry, isDark: isDark)
         dismiss(animated: BearyMotion.animated(true)) {
+            guard scope.current(entry) else { return }
             // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
             // 即撤（toast 自行到期，分享页盖在其上不冲突）。
             if let presenter = presenter {
                 BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generating", comment: ""))
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
-                let image = BearyShareImageRenderer.render(entry: entry, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
+                guard let verified = scope.verified(entry) else { return }
+                let image = BearyShareImageRenderer.render(entry: verified, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
+                guard scope.verified(verified) != nil else { return }
                 DispatchQueue.main.async { [weak presenter] in
-                    guard let presenter = presenter, presenter.view.window != nil else { return }
+                    guard let presenter = presenter, presenter.view.window != nil,
+                          presenter.presentedViewController == nil,
+                          scope.current(verified, requireActive: false) else { return }
                     guard let image = image else {
                         BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generation_failed", comment: ""))
                         return
                     }
-                    let activity = UIActivityViewController(activityItems: [image], applicationActivities: nil)
-                    // iPad popover 锚点：详情页锚 ••• 钮，时间线等其余呈现页锚整页。
-                    let sourceView: UIView = (presenter as? BearyDetailViewController)?.moreButton ?? presenter.view
-                    BearyShareSheet.present(activity, from: presenter, sourceView: sourceView, sourceRect: sourceView.bounds) { _, _, _, _ in }
+                    scope.whenActive(verified) { [weak presenter] in
+                        guard let presenter, presenter.view.window != nil,
+                              presenter.presentedViewController == nil, scope.current(verified) else { return }
+                        let source = BearyShareImageActivitySource(image: image, scope: scope, entry: verified)
+                        let activity = UIActivityViewController(activityItems: [source], applicationActivities: nil)
+                        source.activity = activity
+                        // iPad popover 锚点：详情页锚 ••• 钮，时间线等其余呈现页锚整页。
+                        let sourceView: UIView = (presenter as? BearyDetailViewController)?.moreButton ?? presenter.view
+                        BearyShareSheet.present(activity, from: presenter, sourceView: sourceView, sourceRect: sourceView.bounds) { _, _, _, _ in }
+                    }
                 }
             }
         }
@@ -948,12 +1177,33 @@ final class BearyShareImageOptionsViewController: UIViewController {
     // MARK: - 弹出
 
     static func show(from presenter: UIViewController, entry: Entry) {
-        // 日记上锁：保存为图片等于把内容渲染成图带走，先验 Face ID
-        // （揭示期内免验）；取消／失败不弹选项页。
-        BearyDiaryLock.requestAccessIfLocked(entry: entry, allowRevealed: true) { [weak presenter] granted in
-            guard granted, let presenter = presenter else { return }
-            let sheet = BearyShareImageOptionsViewController(entry: entry, presenter: presenter)
-            BearySystemSheet.present(sheet, from: presenter)
+        guard let scope = BearyShareImageScope.capture(),
+              scope.current(entry, requireReveal: false) else {
+            BearyToast.show(in: presenter.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
+            let verified = scope.verified(entry)
+            DispatchQueue.main.async { [weak presenter] in
+                guard let presenter, presenter.view.window != nil,
+                      presenter.presentedViewController == nil else { return }
+                guard let verified, scope.current(verified, requireReveal: false) else {
+                    BearyToast.show(in: presenter.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+                    return
+                }
+                // Existing ordinary-lock policy: revealed is allowed. Dark
+                // grid was denied before any reveal/Face ID request.
+                BearyDiaryLock.requestAccessIfLocked(entry: verified, allowRevealed: true, verifiedLockState: verified.isFaceLocked) { [weak presenter] granted in
+                    guard granted, let presenter else { return }
+                    scope.whenActive(verified) { [weak presenter] in
+                        guard let presenter, presenter.view.window != nil,
+                              presenter.presentedViewController == nil,
+                              scope.current(verified) else { return }
+                        let sheet = BearyShareImageOptionsViewController(entry: verified, presenter: presenter, scope: scope)
+                        BearySystemSheet.present(sheet, from: presenter)
+                    }
+                }
+            }
         }
     }
 }

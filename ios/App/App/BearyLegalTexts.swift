@@ -220,11 +220,11 @@ MCP 队列内容 — 保留至 App 取走或密钥撤销 — 取走或撤销后�
 
 第三章 Beary Plus
 
-Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月 ¥6/月、包年 ¥25/年、永久 ¥68 一次付清。实际价格与权益以 App 内 Plus 页和 Apple 付款页为准，不同地区或优惠活动下价格可能不同。
+Plus 是 Beary 的会员服务，通过 Apple 内购开通，共三档：包月、包年、永久（一次付清）。实际价格与权益以 App 内 Plus 页和 Apple 付款页为准，不同地区或优惠活动下价格可能不同。
 
 包月和包年是自动续费订阅：到期前 24 小时内，Apple 会自动从你的 Apple ID 扣下一期费用并续期，续费价格以 Plus 页和 Apple 通知为准。不想续费的，请在到期前至少 24 小时取消：打开 iPhone「设置 → 你的 Apple ID → 订阅 → Beary Plus」取消，或用 App 内 Plus 页的管理订阅入口。取消后 Plus 权益可以用到本期结束，本期已付的费用不因取消退回；退款按 Apple 的规则处理。订阅到期且未续费后，Plus 权益停止，已保存的日记和媒体不受影响。
 
-永久 ¥68 是一次付清、无自动续费，不按月或按年到期。永久权益跟购买它的 Beary 账号走，不跟 Apple ID 走；注销账号即失效，注销后重新注册不恢复。它指的是：在 Beary 服务存续期间，你购买的账号可以长期使用购买时 Plus 页所列的 Plus 权益。它不包括今后另行收费的新服务，也不包括你使用 iCloud 等第三方服务可能产生的费用。如果 Beary 停止运营或 Plus 服务终止，我们会至少提前 30 天在应用内公告；你本设备上已保存的日记不受影响，退款或补偿按 Apple 的规则和法律法规处理。
+永久档是一次付清、无自动续费，不按月或按年到期。永久权益跟购买它的 Beary 账号走，不跟 Apple ID 走；注销账号即失效，注销后重新注册不恢复。它指的是：在 Beary 服务存续期间，你购买的账号可以长期使用购买时 Plus 页所列的 Plus 权益。它不包括今后另行收费的新服务，也不包括你使用 iCloud 等第三方服务可能产生的费用。如果 Beary 停止运营或 Plus 服务终止，我们会至少提前 30 天在应用内公告；你本设备上已保存的日记不受影响，退款或补偿按 Apple 的规则和法律法规处理。
 
 第四章 合理使用
 
@@ -457,11 +457,11 @@ You bear full legal responsibility for the content you record and share. You mus
 
 Chapter 3. Beary Plus
 
-Plus is Beary's membership service, activated through Apple in-app purchases, in three tiers: monthly at ¥6/month, yearly at ¥25/year, and lifetime at ¥68 as a one-time payment. Actual prices and benefits are as shown on the Plus page in the App and on Apple's payment page; prices may differ by region or under promotional offers.
+Plus is Beary's membership service, activated through Apple in-app purchases, in three tiers: monthly, yearly, and lifetime as a one-time payment. Actual prices and benefits are as shown on the Plus page in the App and on Apple's payment page; prices may differ by region or under promotional offers.
 
 The monthly and yearly tiers are auto-renewing subscriptions: within 24 hours before expiry, Apple will automatically charge the next period's fee to your Apple ID and renew the subscription, at the renewal price shown on the Plus page and in Apple's notification. If you do not wish to renew, please cancel at least 24 hours before expiry: open iPhone "Settings → your Apple ID → Subscriptions → Beary Plus" to cancel, or use the manage-subscription entry on the Plus page in the App. After cancellation, Plus benefits remain available until the end of the current period, and the fee already paid for the current period is not refunded because of cancellation; refunds are handled under Apple's rules. After a subscription expires without renewal, Plus benefits stop, and saved diaries and media are not affected.
 
-The ¥68 lifetime tier is a one-time payment with no auto-renewal and does not expire monthly or yearly. It means that, for as long as the Beary service continues to operate, the account used for the purchase can use the Plus benefits listed on the Plus page at the time of purchase on a long-term basis. The lifetime tier follows the purchasing account; if that account is deleted, the lifetime tier ceases to have effect. It does not include new services that are charged for separately in the future, nor any charges you may incur for using iCloud or other third-party services. If Beary ceases operation or the Plus service is terminated, we will give notice in the App at least 30 days in advance; diaries already saved on your device are not affected, and refunds or compensation are handled under Apple's rules and in accordance with laws and regulations.
+The lifetime tier is a one-time payment with no auto-renewal and does not expire monthly or yearly. It means that, for as long as the Beary service continues to operate, the account used for the purchase can use the Plus benefits listed on the Plus page at the time of purchase on a long-term basis. The lifetime tier follows the purchasing account; if that account is deleted, the lifetime tier ceases to have effect. It does not include new services that are charged for separately in the future, nor any charges you may incur for using iCloud or other third-party services. If Beary ceases operation or the Plus service is terminated, we will give notice in the App at least 30 days in advance; diaries already saved on your device are not affected, and refunds or compensation are handled under Apple's rules and in accordance with laws and regulations.
 
 Chapter 4. Acceptable use
 

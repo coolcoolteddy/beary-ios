@@ -59,6 +59,10 @@ final class BearyPlantOnboardingViewController: UIViewController,
     private var page = Stage.welcome.rawValue
     private var restoredStep = Stage.welcome.rawValue
     private var transitioning = false
+    // Swipe offset and its return animator have a single page owner. They
+    // must not outlive the gesture, motion-policy change or page swap.
+    private weak var swipeOffsetPage: UIView?
+    private var swipeReturnAnimator: UIViewPropertyAnimator?
     private var isSaving = false
     private var isPickingPhoto = false
     private var isFinishing = false
@@ -214,10 +218,12 @@ final class BearyPlantOnboardingViewController: UIViewController,
 
     @objc private func gardenDidEnterBackground(_ notification: Notification) {
         if transitioning { cancelGardenTransition() }
+        resetSwipeOffset(animated: false)
     }
 
     @objc private func gardenReduceMotionChanged(_ notification: Notification) {
         if transitioning { cancelGardenTransition() }
+        resetSwipeOffset(animated: false)
         if BearyMotion.animated(true) { prepareGardenIfNeeded() }
     }
 
@@ -258,6 +264,7 @@ final class BearyPlantOnboardingViewController: UIViewController,
         voicePlayer.stopPlayback()
         // 转场中被收走（锁屏/程序 dismiss）：落稳当前页，不留半遮屏。
         if transitioning { cancelGardenTransition() }
+        resetSwipeOffset(animated: false)
         if isRecording {
             // An active recording is stopped into a draft, never discarded.
             // A still-pending permission request has produced no bytes.
@@ -408,21 +415,29 @@ final class BearyPlantOnboardingViewController: UIViewController,
     }
 
     @objc private func swipePanned(_ gesture: UIPanGestureRecognizer) {
-        guard !operationInProgress else { return }
+        guard !operationInProgress else {
+            if !transitioning { resetSwipeOffset(animated: false) }
+            return
+        }
         let translation = gesture.translation(in: view)
         switch gesture.state {
+        case .began:
+            resetSwipeOffset(animated: false)
         case .changed:
+            // Reduce Motion keeps swipe navigation, not the page translation.
+            guard BearyMotion.animated(true) else {
+                resetSwipeOffset(animated: false)
+                return
+            }
             if abs(translation.x) > abs(translation.y), abs(translation.x) > 6 {
-                pageViews[page].transform = CGAffineTransform(
+                let current = pageViews[page]
+                swipeOffsetPage = current
+                current.transform = CGAffineTransform(
                     translationX: translation.x * 0.32, y: 0)
             }
-        case .ended, .cancelled:
+        case .ended, .cancelled, .failed:
             let dx = gesture.state == .ended ? translation.x : 0
-            let current = pageViews[page]
-            UIView.animate(withDuration: 0.35, delay: 0, // beary-lint: allow
-                           options: [.curveEaseOut]) {
-                current.transform = .identity
-            }
+            resetSwipeOffset(animated: true)
             if dx < -56, page < Self.pageCount - 1 {
                 advanceFromSwipe()
             } else if dx > 56, page > 0 {
@@ -431,6 +446,31 @@ final class BearyPlantOnboardingViewController: UIViewController,
         default:
             break
         }
+    }
+
+    private func resetSwipeOffset(animated: Bool) {
+        if swipeReturnAnimator?.state == .active {
+            swipeReturnAnimator?.stopAnimation(true)
+        }
+        swipeReturnAnimator = nil
+        guard let current = swipeOffsetPage else { return }
+        guard BearyMotion.animated(animated) else {
+            swipeOffsetPage = nil
+            UIView.performWithoutAnimation { current.transform = .identity }
+            return
+        }
+        // Preserve the approved ordinary swipe rebound; retain its owner so
+        // an interrupted gesture or policy change can stop precisely this effect.
+        let animator = UIViewPropertyAnimator(duration: 0.35, curve: .easeOut) { // beary-lint: allow preserve existing approved swipe return timing
+            current.transform = .identity
+        }
+        swipeReturnAnimator = animator
+        animator.addCompletion { [weak self, weak animator] _ in
+            guard let self, let animator, self.swipeReturnAnimator === animator else { return }
+            self.swipeReturnAnimator = nil
+            self.swipeOffsetPage = nil
+        }
+        animator.startAnimation()
     }
 
     private func advanceFromSwipe() { primaryTapped() }
@@ -1228,12 +1268,20 @@ extension BearyPlantOnboardingViewController {
         let host = self.host
         let entryId = savedEntryId
         dismiss(animated: BearyMotion.animated(true)) {
-            guard let chrome = host as? BearyChromeViewController else { return }
+            let chrome = host as? BearyChromeViewController
             if let entryId = entryId {
-                chrome.timelineVC?.refreshAfterPublish(entryId: entryId)
+                chrome?.timelineVC?.refreshAfterPublish(entryId: entryId)
             } else {
-                chrome.timelineVC?.loadTimelineCachedOrRefresh()
+                chrome?.timelineVC?.loadTimelineCachedOrRefresh()
             }
+            // 09-N3：引导里写完首篇与编辑器发布同口径——先 refreshAll
+            // 让已授权的当晚 21:00 提醒排上，再走首篇 priming 说明卡
+            // （授权成功后 requestAuthorizationIfNeeded 内还会再 refresh）。
+            // 没写首篇（entryId 为 nil）不问，避免无首篇先要权限。
+            let presenter: UIViewController? = (chrome as UIViewController?) ?? host
+            guard entryId != nil, let presenter = presenter else { return }
+            BearyLocalNotifications.shared.refreshAll(force: true)
+            BearyLocalNotifications.shared.promptAfterFirstEntryIfNeeded(from: presenter)
         }
     }
 
@@ -2232,6 +2280,7 @@ extension BearyPlantOnboardingViewController {
     #endif
 
     private func showPage(_ index: Int, animated: Bool) {
+        resetSwipeOffset(animated: false)
         page = index
         for (offset, pageView) in pageViews.enumerated() {
             pageView.isHidden = offset != index
@@ -2301,7 +2350,7 @@ extension BearyPlantOnboardingViewController {
                 self.showPage(index, animated: true)
                 self.view.layoutIfNeeded()
                 guard self.transitioning, self.transitionGeneration == generation else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                // Page navigation uses the existing visual press/gesture feedback only.
                 self.recedeGarden(generation: generation)
             }
         }

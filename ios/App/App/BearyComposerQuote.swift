@@ -564,34 +564,89 @@ extension BearyComposerViewController {
 
 
 
+    /// A retained menu action or nested create sheet may outlive its
+    /// original account or the document that was displayed when it opened.
+    private struct BookMenuOwner: Equatable {
+        let accountId: Int?
+        let authEpoch: Int
+        let sessionGeneration: Int
+        let documentGeneration: Int
+        let entryId: String?
+    }
+
+    private func currentBookMenuOwner() -> BookMenuOwner {
+        BookMenuOwner(accountId: currentAccountIdForPublish(),
+                      authEpoch: SessionManager.shared.currentAuthEpoch,
+                      sessionGeneration: SessionManager.shared.currentSessionGeneration,
+                      documentGeneration: draftDocumentIdentity.generation,
+                      entryId: editingEntry?.id)
+    }
+
+    private func canAcceptBookSelection(owner: BookMenuOwner) -> Bool {
+        guard viewIfLoaded?.window != nil, !isBeingDismissed,
+              !isClosing, !isPublishing, !isDraftExitSaving, !editOriginFrozen,
+              !isPublishOriginMismatch(), !isEditOriginMismatch() else { return false }
+        // This provider is uncached, so reopening the menu takes a new
+        // scope and selected checkmark without a throwaway first tap.
+        guard owner == currentBookMenuOwner() else { return false }
+        return true
+    }
+
+    /// User selections only: restoration/default loading keeps using the raw
+    /// selectedBookId setter (marks identity, never starts autosave).
+    private func commitUserBookSelection(_ bookId: String?, owner: BookMenuOwner) {
+        guard canAcceptBookSelection(owner: owner) else { return }
+        guard selectedBookId != bookId else { return }
+        if let bookId = bookId {
+            // A deleted or unreadable book cannot be selected from an old
+            // menu or an old sheet receipt.
+            let accountId = SessionManager.shared.currentUser?.id ?? -1
+            guard let state = BearyDiaryBookStore.completeExportState(accountId: accountId),
+                  state.books.contains(where: { $0.id == bookId }) else {
+                refreshBookMenu()
+                return
+            }
+        }
+        selectedBookId = bookId
+        bookSelectionChanged = true
+        if !isEditMode { noteLastUsedBook(bookId) }
+        // The existing path writes a new draft or an edit checkpoint and
+        // does not create an empty draft for a book-only selection.
+        scheduleDraftSave()
+        refreshBookMenu()
+        updatePublishState()
+    }
+
     /// 日记本菜单：未分类＋各本（当前本打勾）＋新建日记本；菜单随本列表重建。
     func makeBookMenu() -> UIMenu {
+        // UIKit requests uncached elements at each presentation; no stale
+        // scope is captured at view load or before draft restoration.
+        let deferred = UIDeferredMenuElement.uncached { [weak self] completion in
+            guard let self = self else { completion([]); return }
+            let owner = self.currentBookMenuOwner()
+            guard self.canAcceptBookSelection(owner: owner) else { completion([]); return }
+            completion(self.currentBookMenuActions(owner: owner))
+        }
+        return UIMenu(title: NSLocalizedString("books.title", comment: ""), children: [deferred])
+    }
+
+    private func currentBookMenuActions(owner: BookMenuOwner) -> [UIMenuElement] {
         let accountId = SessionManager.shared.currentUser?.id ?? -1
         let books = BearyDiaryBookStore.loadBooks(accountId: accountId)
-        var actions: [UIAction] = []
+        var actions: [UIMenuElement] = []
         actions.append(UIAction(title: NSLocalizedString("books.uncategorized", comment: ""), state: selectedBookId == nil ? .on : .off) { [weak self] _ in
-            guard let self = self else { return }
-            self.selectedBookId = nil
-            self.bookSelectionChanged = true
-            // 编辑改归属不改「上次用的本」（那是新建默认，不被旧篇带偏）。
-            if !self.isEditMode { self.noteLastUsedBook(nil) }
-            self.refreshBookMenu()
-            self.updatePublishState()
+            self?.commitUserBookSelection(nil, owner: owner)
         })
         for book in books {
             actions.append(UIAction(title: book.name, state: book.id == selectedBookId ? .on : .off) { [weak self] _ in
-                guard let self = self else { return }
-                self.selectedBookId = book.id
-                self.bookSelectionChanged = true
-                if !self.isEditMode { self.noteLastUsedBook(book.id) }
-                self.refreshBookMenu()
-                self.updatePublishState()
+                self?.commitUserBookSelection(book.id, owner: owner)
             })
         }
         actions.append(UIAction(title: NSLocalizedString("books.create", comment: "")) { [weak self] _ in
-            self?.presentCreateBookSheet()
+            guard let self = self, self.canAcceptBookSelection(owner: owner) else { return }
+            self.presentCreateBookSheet()
         })
-        return UIMenu(title: NSLocalizedString("books.title", comment: ""), children: actions)
+        return actions
     }
 
     /// 日记本钮菜单重建：新建／删本／改名后菜单里的本列表会变，调用方在
@@ -602,6 +657,8 @@ extension BearyComposerViewController {
 
     /// 菜单里的新建日记本：弹新建 sheet，建好即选进这本、菜单打勾跟上。
     func presentCreateBookSheet() {
+        let owner = currentBookMenuOwner()
+        guard canAcceptBookSelection(owner: owner) else { return }
         // 与合集／列表新建同口径：超额弹 Plus 页，presented 非空不静默吞
         // 点按（BearySystemSheet.present 自走链顶、退场中补弹），链顶已是
         // 编辑 sheet 时才拦连点叠弹。
@@ -618,12 +675,7 @@ extension BearyComposerViewController {
         guard !(BearyPlusGate.topPresenter(from: self) is BearyDiaryBookEditViewController) else { return }
         let sheet = BearyDiaryBookEditViewController(book: nil)
         sheet.onSaved = { [weak self] book in
-            guard let self = self else { return }
-            self.selectedBookId = book.id
-            self.bookSelectionChanged = true
-            if !self.isEditMode { self.noteLastUsedBook(book.id) }
-            self.refreshBookMenu()
-            self.updatePublishState()
+            self?.commitUserBookSelection(book.id, owner: owner)
         }
         BearySystemSheet.present(sheet, from: self)
     }

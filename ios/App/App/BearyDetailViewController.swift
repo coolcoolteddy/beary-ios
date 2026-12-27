@@ -35,6 +35,8 @@ import Photos
 import QuickLook
 
 final class BearyDetailViewController: UIViewController, QLPreviewControllerDataSource {
+    let lockMenu = BearyDiaryLock.LockMenu()
+
 
     /// 硬件键盘 ⌘↩ 发送评论（只在评论输入条聚焦时生效，不误发草稿）。
     override var keyCommands: [UIKeyCommand]? {
@@ -65,7 +67,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 菜单置顶变化 → 容器刷新时间线置顶模型（置顶区 ↔ 日期分区）。
     var onPinChanged: ((Entry) -> Void)?
     /// 上锁变化 → 容器刷新时间线（上锁不离时间线，只换模糊＋小锁；详情不关页）。
-    var onLockChanged: ((Entry) -> Void)?
+    var onLockChanged: ((Entry, Entry) -> Void)?
     /// 引用卡点按 → 容器先关详情再走 gotoEntry（防 modal 叠 modal）。
     var onQuoteTapped: ((String) -> Void)?
     /// 标签 chip 点按 → 容器走统一标签路由（presentTagPage 自成 modal）。
@@ -78,6 +80,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     var onCloseRequest: (() -> Void)?
 
     override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        lockMenu.leave()
         if let onCloseRequest = onCloseRequest {
             onCloseRequest()
             completion?()
@@ -88,7 +91,15 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     // MARK: - 状态
 
-    var entry: Entry
+    var entry: Entry {
+        didSet {
+            if oldValue.id != entry.id || oldValue.updatedAt != entry.updatedAt { paperVoiceAbsentFor = nil }
+            lockMenu.leave()
+            retireCommentWork()
+            editPaper?.checkReveal()
+        }
+    }
+    var editPaper: BearyDetailEditPaper?
     /// 置顶在途去重（同篇重复点按只发一次请求；时间线 pinBusy 同款口径）。
     var pinBusy = false
     /// 内联 GIF 覆盖层（正文＋标题各一）：按 label 实际排版贴动画 GIF；
@@ -308,7 +319,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     /// 正文只读可选中文本框（批注改版：长按选字加批注）；名沿用
     /// bodyLabel，覆盖层／阅读锚点等引用不改名。
-    let bodyLabel = BearyAnnotationBodyTextView()
+    let bodyLabel: BearyAnnotationBodyTextView = BearyFusionLayout.makeView { BearyAnnotationBodyTextView(frame: .zero, textContainer: $0) }
     /// 智能算法汇总（2026-12-22）：正文下方一行派生结果，关时隐藏。
     let smartCalcLabel: UILabel = {
         let lb = UILabel()
@@ -319,14 +330,23 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 批注手绘线覆盖层（盖正文、扩进页边距、不挡触摸）。
     let annotationLineOverlay = BearyAnnotationLineView()
     /// 选字点「批注」后待发送的锚点；发送或放弃即清。
-    var pendingAnnotationAnchor: BearyAnnotationAnchor?
+    var pendingAnnotationAnchor: BearyAnnotationAnchor? {
+        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+    }
     /// 段下批注版面凭据与已插入批注行范围（最终串坐标）。
     var annotationLayoutItems: [BearyAnnotationLayoutItem] = []
     var annotationInsertedRanges: [NSRange] = []
     /// 未插入批注行的基础渲染纯文本（锚点坐标系）。
     var annotationBaseText: String = ""
     /// 上次正文批注渲染签名：无变化不重设富文本，保住选字状态。
-    var annotationRenderSignature: String?
+    struct AnnotationRenderSignature: Equatable {
+        let body: String
+        let style: Int
+        let contentSizeCategory: String
+        let isAuthor: Bool
+        let comments: [BearyCommentSyncRecord]
+    }
+    var annotationRenderSignature: AnnotationRenderSignature?
     /// 审计 P2-12：详情补标题行（卡片同款 18 粗体，空标题不占位）。
     /// 审计 P1-1（推翻 P2-12 单行决定，仅详情标题这一处）：标题自然换行，
     /// 不再单行截断；时间线日历 FLIP 例外不动。
@@ -347,6 +367,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 语音日记播放区（视频区之后）：共用播放条，播本地录音文件；
     /// 语音库里无该篇录音时隐藏（见 renderVoice）。
     let voicePlayerView = BearyVoicePlayerView()
+    // nil before render, for a resolved file (including failed player binding), or after replacement.
+    var paperVoiceAbsentFor: String?
     /// 转录入口行（录音条下固定一行，与编辑器同款；无录音时隐藏）。
     let transcriptRowView = BearyTranscriptRowView()
 
@@ -534,7 +556,34 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     let commentImagePreviewImageView = UIImageView()
     let commentImageRemoveButton = BearyHit44Button(type: .custom)
     /// 待发送的配图原图（选完先存本地，点发送时压缩落盘再建评论）。
-    var commentPendingImage: UIImage?
+    var commentPendingImage: UIImage? {
+        didSet { commentInputRevision = UUID(); cancelCommentPicker() }
+    }
+    var commentInputRevision = UUID()
+    var commentPresentation = UUID()
+    weak var activeCommentPicker: UIViewController?
+    var commentPickerAccess: BearyDiaryLock.CommentAccess?
+
+    func cancelCommentPicker() {
+        activeCommentPicker = nil
+        commentPickerAccess?.cancel()
+        commentPickerAccess = nil
+    }
+
+    func retireCommentWork() {
+        commentPresentation = UUID()
+        cancelCommentPicker()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        lockMenu.leave()
+        // An owned fullscreen picker temporarily covers this page.
+        if isBeingDismissed || isMovingFromParent || navigationController?.isBeingDismissed == true
+            || activeCommentPicker == nil || presentedViewController !== activeCommentPicker {
+            retireCommentWork()
+        }
+    }
     var commentImagePreviewHeightConstraint: NSLayoutConstraint?
     /// 乐观行的本地配图（key 为评论 uuid；字节落盘后改走哈希伪
     /// URL 加载并清掉，未同步到本机的图走模糊占位）。
@@ -547,8 +596,11 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 2026-12-20 Li 选 A 版：无 tint 玻璃（与返回玻璃圆同材质）——
     /// 中性 tint 是 bg 色 52%，浮在同色页面上压掉玻璃亮度、胶囊比
     /// 背景还黑；低版本／减透明度回退 secondarySystemFill 保对比。
-    /// 输入框本身透明。
-    let commentCapsuleBackgroundView = BearyGlass.effectView(capsule: true, fallbackFill: .secondarySystemFill)
+    /// 输入框本身透明；交互玻璃由系统驱动，减弱动态效果时静态呈现。
+    let commentCapsuleBackgroundView = BearyGlass.effectView(
+        interactive: !UIAccessibility.isReduceMotionEnabled,
+        capsule: true,
+        fallbackFill: .secondarySystemFill)
     /// 输入框高度约束：跟内容走（空态一行、上限 5 行，见 updateCommentInputHeight）。
     var commentInputHeightConstraint: NSLayoutConstraint?
     /// 占位顶距约束：字号变时跟上下内边距一起刷新（见 updateCommentInputHeight）。
@@ -587,6 +639,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     /// 删除钮与配图点按凭 tag 下标回查。
     var commentRowKeys: [String] = []
     var commentsLoadedKey: String?
+    // The applied comment rows belong to this exact diary and session.
+    // A later body/theme render may not republish a retired owner.
+    struct CommentProjectionProof {
+        let owner: BearyBookmarkProjection.Owner
+        let entryId: String
+    }
+    var commentProjectionProof: CommentProjectionProof?
     /// 旧评论拉取失败（本地行照常显示，重试行只重试旧拉取）。
     var commentsLoadFailed = false
     /// 评论加载代次（opt-A16）：每次旧拉取自增，回包只认最新代次，
@@ -669,6 +728,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillShow(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillChangeFrame(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(commentKeyboardWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentGlassAccessibilityChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(commentGlassAccessibilityChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // 评论记录／字节同步到达时刷新评论区（新评论落行、未同步
         // 图占位换真图）；本地增删也走同一广播，渲染幂等。
         NotificationCenter.default.addObserver(self, selector: #selector(handleProfileAssetsChanged), name: BearyProfileAssetsStore.changedName, object: nil)
@@ -692,6 +753,8 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillShowNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillHideNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyProfileAssetsStore.changedName, object: nil)
         // commentDeleteKickWorkItem 不取消：离开详情页后墓碑仍须
@@ -729,6 +792,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        editPaper?.checkReveal()
         refreshBookmarkButton()
         // 无动画进页（animated:false）不走转场控制器，标题直接终态，
         // 防同一详情实例曾被拖走后重现时残留半透明。
@@ -749,6 +813,7 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if let editPaper, !editPaper.finishReturn() { return }
         // 内联 GIF：入页即播（覆盖层按页显隐，不跟滚动）。
         bodyGIFOverlay.setVisible(true)
         titleGIFOverlay.setVisible(true)
@@ -794,8 +859,13 @@ final class BearyDetailViewController: UIViewController, QLPreviewControllerData
     // 不在此重排（会丢滚动位）。
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
-            refreshBodyAnnotations()
+        if isViewLoaded, commentsSectionStack.superview != nil,
+           traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            if hasCurrentCommentProjection {
+                renderComments()
+            } else {
+                updateCommentsSection()
+            }
         }
     }
 

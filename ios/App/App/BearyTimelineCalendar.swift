@@ -338,10 +338,15 @@ enum BearyCalendarFestivalBadge {
         if month != 4, month != 12,
            let date = beijingCalendar.date(from: DateComponents(year: year, month: month, day: day)) {
             let comps = chineseCalendar.dateComponents([.month, .day, .isLeapMonth], from: date)
+            switch BearyBeijingDay.lunarNewYearHoliday(on: date, timeZone: beijingCalendar.timeZone, lunarComponents: comps) {
+            case .eve:
+                candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.eve", emoteKey: "evecouplet"))
+            case .firstDay:
+                candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.spring", emoteKey: "lantern"))
+            case nil: break
+            }
             if comps.isLeapMonth != true, let lunarMonth = comps.month, let lunarDay = comps.day {
                 switch (lunarMonth, lunarDay) {
-                case (1, 1):
-                    candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.spring", emoteKey: "lantern"))
                 case (1, 15):
                     candidates.append(Candidate(priority: 0, nameKey: "emote_picker.festival.lantern", emoteKey: "rabbitpaperlantern"))
                 case (5, 5):

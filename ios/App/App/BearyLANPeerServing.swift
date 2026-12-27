@@ -57,7 +57,8 @@ protocol BearyLANPeerServing: AnyObject {
     /// media sessions between phases); commit merges the
     /// caller's full set (live + tombstones) into this peer's
     /// draft store and returns the merged set.
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void)
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String],
+                         owner: BearyDraftExchangeOwner, completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void)
 
     /// One custom-template exchange: merge the caller's full
     /// set (live + delete tombstones) into this peer's template
@@ -116,7 +117,8 @@ extension BearyLANPeerServing {
 
     /// Default for peers that do not sync drafts (test fakes):
     /// fail loudly instead of silently dropping the set.
-    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String], completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
+    func serveSyncDrafts(_ records: [BearyDraftSyncRecord], phase: String, presentHashes: [String],
+                         owner: BearyDraftExchangeOwner, completion: @escaping (Result<(merged: [BearyDraftSyncRecord], wantHashes: [String], offerHashes: [String]), APIError>) -> Void) {
         completion(.failure(.network(NSError(domain: "BearyLANSync", code: 0, userInfo: [NSLocalizedDescriptionKey: "draft sync is not supported by this peer"]))))
     }
 

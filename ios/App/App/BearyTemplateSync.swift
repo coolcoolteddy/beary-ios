@@ -29,6 +29,13 @@ struct BearyTemplateSyncList: Codable {
     var templates: [BearyTemplateSyncRecord]
 }
 
+/// Local transport result; not a new LAN wire shape. Quarantined or
+/// skipped records permit a safe valid subset but never a completed leg.
+struct BearyTemplateSyncExchange {
+    let records: [BearyTemplateSyncRecord]
+    let isComplete: Bool
+}
+
 // MARK: - 同步引擎
 
 final class BearyTemplateSync {
@@ -49,133 +56,171 @@ final class BearyTemplateSync {
 
     // MARK: - 纯函数：记录编解码 / 合并（可单测）
 
-    /// 模板同步毫秒：updatedAt（秒）优先，旧模板回落 createdAt。
-    static func updatedAtMs(of template: BearyDiaryTemplate) -> Int64 {
-        Int64(max(template.updatedAt, template.createdAt) * 1000)
+    /// Reject malformed/overflowing timestamps before converting to Int64.
+    /// Preserve the existing millisecond truncation for valid historical rows.
+    private static func timestampMs(_ seconds: Double) -> Int64? {
+        guard seconds.isFinite, seconds >= 0 else { return nil }
+        let scaled = seconds * 1000
+        guard scaled.isFinite, scaled < Double(Int64.max) else { return nil }
+        return Int64(scaled)
+    }
+
+    static func updatedAtMs(of template: BearyDiaryTemplate) -> Int64? {
+        guard timestampMs(template.createdAt) != nil, timestampMs(template.updatedAt) != nil else { return nil }
+        return timestampMs(max(template.updatedAt, template.createdAt))
     }
 
     static func record(for template: BearyDiaryTemplate) -> BearyTemplateSyncRecord? {
-        guard !template.id.hasPrefix("preset-"),
-              let data = try? JSONEncoder().encode(template),
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let stamp = updatedAtMs(of: template),
+              let data = try? encoder.encode(template),
               let payload = String(data: data, encoding: .utf8) else { return nil }
-        return BearyTemplateSyncRecord(
-            templateId: template.id,
-            updatedAt: updatedAtMs(of: template),
-            deleted: 0,
-            payload: payload)
+        let result = BearyTemplateSyncRecord(templateId: template.id, updatedAt: stamp, deleted: 0, payload: payload)
+        return Self.template(from: result) == nil ? nil : result
     }
 
-    static func record(
-        forTombstone tombstone: BearyDiaryTemplateStore.Tombstone
-    ) -> BearyTemplateSyncRecord? {
-        // 墓碑 payload 只留 id/时刻，正文不进集。
-        let stripped = BearyDiaryTemplate(
-            id: tombstone.id, name: "", body: "",
+    static func record(forTombstone tombstone: BearyDiaryTemplateStore.Tombstone) -> BearyTemplateSyncRecord? {
+        let stripped = BearyDiaryTemplate(id: tombstone.id, name: "", body: "",
             createdAt: tombstone.deletedAt, updatedAt: tombstone.deletedAt)
-        guard let data = try? JSONEncoder().encode(stripped),
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        guard let stamp = timestampMs(tombstone.deletedAt),
+              let data = try? encoder.encode(stripped),
               let payload = String(data: data, encoding: .utf8) else { return nil }
-        return BearyTemplateSyncRecord(
-            templateId: tombstone.id,
-            updatedAt: Int64(tombstone.deletedAt * 1000),
-            deleted: 1,
-            payload: payload)
+        let result = BearyTemplateSyncRecord(templateId: tombstone.id, updatedAt: stamp, deleted: 1, payload: payload)
+        return Self.template(from: result) == nil ? nil : result
     }
 
-    /// 同步记录 -> 模板：id 对不上、payload 解不出、预置 id
-    /// 回 nil（坏条目由调用方隔离/跳过，不整集陪葬）。
+    /// The only admission gate for LAN and CloudKit merge candidates.
+    /// The envelope's version, identity and deletion marker must agree
+    /// with the decoded body. A broken higher version is not a deletion.
     static func template(from record: BearyTemplateSyncRecord) -> BearyDiaryTemplate? {
-        guard let data = record.payload.data(using: .utf8),
-              let template = try? JSONDecoder().decode(
-                BearyDiaryTemplate.self, from: data),
+        guard record.deleted == 0 || record.deleted == 1,
+              !record.templateId.isEmpty, !record.templateId.hasPrefix("preset-"),
+              let data = record.payload.data(using: .utf8),
+              let template = try? JSONDecoder().decode(BearyDiaryTemplate.self, from: data),
               template.id == record.templateId,
-              !template.id.hasPrefix("preset-") else { return nil }
+              updatedAtMs(of: template) == record.updatedAt else { return nil }
+        if record.deleted == 1 {
+            // Existing producer writes a stripped, equal-time tombstone.
+            guard template.name.isEmpty, template.body.isEmpty,
+                  template.createdAt == template.updatedAt else { return nil }
+        } else {
+            guard !template.name.trimmed.isEmpty, !template.body.trimmed.isEmpty else { return nil }
+        }
         return template
     }
 
-    /// 两集 per-id 合并：updatedAt 大者胜；同毫秒墓碑胜；仍同
-    /// 按 payload 字典序定胜负（确定性，不随入参顺序抖动）。
+    private static func wins(_ candidate: BearyTemplateSyncRecord, over existing: BearyTemplateSyncRecord) -> Bool {
+        if candidate.updatedAt != existing.updatedAt { return candidate.updatedAt > existing.updatedAt }
+        if candidate.deleted != existing.deleted { return candidate.deleted == 1 }
+        return candidate.payload > existing.payload
+    }
+
     static func mergedSet(local: [BearyTemplateSyncRecord],
                           remote: [BearyTemplateSyncRecord]) -> [BearyTemplateSyncRecord] {
         var byId: [String: BearyTemplateSyncRecord] = [:]
         for record in local + remote {
-            guard let existing = byId[record.templateId] else {
-                byId[record.templateId] = record
-                continue
-            }
-            if record.updatedAt != existing.updatedAt {
-                if record.updatedAt > existing.updatedAt {
-                    byId[record.templateId] = record
-                }
-            } else if record.deleted != existing.deleted {
-                if record.deleted != 0 { byId[record.templateId] = record }
-            } else if record.payload > existing.payload {
-                byId[record.templateId] = record
-            }
+            guard template(from: record) != nil else { continue }
+            if let existing = byId[record.templateId], !wins(record, over: existing) { continue }
+            byId[record.templateId] = record
         }
         return byId.values.sorted { $0.templateId < $1.templateId }
     }
 
-    // MARK: - 本地全集 / 落盘
-
-    /// 本地全集快照：全部自定义模板 + 删除墓碑。存储损坏回
-    /// nil，调用方整腿失败，不拿空集覆盖对端。
-    func localSnapshot(accountId: Int) -> [BearyTemplateSyncRecord]? {
-        guard let state = BearyDiaryTemplateStore.loadStateStrict(
-            accountId: accountId) else { return nil }
-        var records: [BearyTemplateSyncRecord] = []
-        var seen = Set<String>()
-        for template in state.templates {
-            guard let record = Self.record(for: template) else { continue }
-            records.append(record)
-            seen.insert(template.id)
+    /// Actual returned versions must account for every outgoing ID. A
+    /// missing or broken remote row is not a successful upload receipt.
+    static func hasVerifiedCoverage(sent: [BearyTemplateSyncRecord],
+                                    received: [BearyTemplateSyncRecord]) -> Bool {
+        let remote = mergedSet(local: [], remote: received)
+        let byId = Dictionary(uniqueKeysWithValues: remote.map { ($0.templateId, $0) })
+        return sent.allSatisfy { local in
+            guard template(from: local) != nil, let confirmed = byId[local.templateId] else { return false }
+            return mergedSet(local: [local], remote: [confirmed]).first == confirmed
         }
-        for tombstone in state.tombstones where !seen.contains(tombstone.id) {
-            guard let record = Self.record(forTombstone: tombstone)
-            else { continue }
-            records.append(record)
-        }
-        return records.sorted { $0.templateId < $1.templateId }
     }
 
-    /// 交换回集落盘：与本地集 per-id 合并后整表写（活模板 +
-    /// 墓碑）；本地存储损坏回 false 不覆盖。回集里没有的本地
-    /// 条目保留（集不是全量删除承诺，删除只认墓碑）。
+    /// Preserve all local rows or fail closed. Invalid local metadata must
+    /// never vanish because it cannot be encoded into a sync record.
+    private static func snapshot(of state: BearyDiaryTemplateStore.State) -> [BearyTemplateSyncRecord]? {
+        var records: [BearyTemplateSyncRecord] = []
+        var liveIds = Set<String>()
+        var deletedIds = Set<String>()
+        for template in state.templates {
+            guard liveIds.insert(template.id).inserted,
+                  let record = Self.record(for: template) else { return nil }
+            records.append(record)
+        }
+        for tombstone in state.tombstones {
+            guard deletedIds.insert(tombstone.id).inserted,
+                  let record = Self.record(forTombstone: tombstone) else { return nil }
+            records.append(record)
+        }
+        return mergedSet(local: records, remote: [])
+    }
+
+    func localSnapshot(accountId: Int) -> [BearyTemplateSyncRecord]? {
+        guard let state = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) else { return nil }
+        return Self.snapshot(of: state)
+    }
+
+    /// Merge only verified records. Invalid remote records never remove
+    /// good local versions. A partial exchange may retain/apply good rows
+    /// but cannot claim complete success to a LAN peer or sync status.
     @discardableResult
     func applyExchangeResult(_ records: [BearyTemplateSyncRecord],
-                             accountId: Int) -> Bool {
-        guard let local = localSnapshot(accountId: accountId) else {
-            return false
-        }
-        let merged = Self.mergedSet(local: local, remote: records)
-        var state = BearyDiaryTemplateStore.State()
-        for record in merged {
-            guard let template = Self.template(from: record) else {
-                continue
+                             accountId: Int, isCurrent: () -> Bool) -> Bool {
+        let verified = records.filter { Self.template(from: $0) != nil }
+        return BearyDiaryTemplateStore.withSyncStateTransaction {
+            guard isCurrent(), let current = BearyDiaryTemplateStore.loadStateStrict(accountId: accountId),
+                  let local = Self.snapshot(of: current) else { return false }
+            let merged = Self.mergedSet(local: local, remote: verified)
+            // Retain valid historical deletion evidence even if a newer
+            // live version genuinely wins. Normalize the actual primary,
+            // not just its already-collapsed outgoing snapshot.
+            var tombstones: [String: BearyDiaryTemplateStore.Tombstone] = [:]
+            for tombstone in current.tombstones {
+                tombstones[tombstone.id] = tombstone
             }
-            if record.deleted != 0 {
-                state.tombstones.append(.init(
-                    id: record.templateId,
-                    deletedAt: Double(record.updatedAt) / 1000))
-            } else {
-                state.templates.append(template)
+            for record in verified where record.deleted == 1 {
+                guard let template = Self.template(from: record) else { return false }
+                if tombstones[record.templateId].map({ $0.deletedAt >= template.updatedAt }) != true {
+                    tombstones[record.templateId] = .init(id: record.templateId, deletedAt: template.updatedAt)
+                }
             }
+            var state = BearyDiaryTemplateStore.State()
+            for record in merged {
+                guard let template = Self.template(from: record) else { return false }
+                if record.deleted == 0 { state.templates.append(template) }
+            }
+            state.tombstones = tombstones.values.sorted { $0.id < $1.id }
+            state.templates.sort { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            var normalizedCurrent = current
+            normalizedCurrent.templates.sort { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            normalizedCurrent.tombstones.sort { $0.id < $1.id }
+            guard isCurrent() else { return false }
+            if state != normalizedCurrent {
+                guard BearyDiaryTemplateStore.applySyncedState(accountId: accountId, state: state),
+                      BearyDiaryTemplateStore.loadStateStrict(accountId: accountId) == state else { return false }
+            }
+            return isCurrent() && verified.count == records.count
         }
-        state.templates.sort {
-            ($0.createdAt, $0.id) < ($1.createdAt, $1.id)
-        }
-        return BearyDiaryTemplateStore.applySyncedState(
-            accountId: accountId, state: state)
     }
 
-    /// LAN peer 模板交换：同队列串行合并落盘，回落盘后的
-    /// 本地全集。
-    func serveExchange(remote: [BearyTemplateSyncRecord],
-                       accountId: Int) -> [BearyTemplateSyncRecord]? {
-        queue.sync {
-            guard applyExchangeResult(remote, accountId: accountId) else {
-                return nil
+    func serveExchange(remote: [BearyTemplateSyncRecord], accountId: Int) -> [BearyTemplateSyncRecord]? {
+        let identity = BearyTransportCommitIdentity.captureLANPeer(accountId: accountId)
+        let session = SessionManager.shared.currentSessionGeneration
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        return queue.sync {
+            let current = {
+                identity.isCurrentLANPeer() && SessionManager.shared.currentSessionGeneration == session
+                    && BearyCloudKitCheckpointStore.currentClearEpoch == clear
             }
-            return localSnapshot(accountId: accountId)
+            guard applyExchangeResult(remote, accountId: accountId, isCurrent: current),
+                  current() else { return nil }
+            let result = localSnapshot(accountId: accountId)
+            return current() ? result : nil
         }
     }
 
@@ -198,6 +243,8 @@ final class BearyTemplateSync {
             return
         }
         let identity = road.transport.map { BearyTransportCommitIdentity(accountId: userId, transport: $0) }
+        let session = SessionManager.shared.currentSessionGeneration
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
         queue.async { [weak self] in
             guard let self = self else { return }
             if self.syncingAccountId == userId {
@@ -216,7 +263,7 @@ final class BearyTemplateSync {
             self.currentRunId = self.runCounter
             let runId = self.currentRunId
             BearyEntrySync.shared.reportLegStarted(.templates, accountId: userId, runId: runId, roadKind: road.kind)
-            self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity)
+            self.runTransport(accountId: userId, runId: runId, transport: transport, identity: identity, session: session, clear: clear)
         }
     }
 
@@ -264,8 +311,13 @@ final class BearyTemplateSync {
     // MARK: - 一轮同步（整集交换）
 
     private func runTransport(accountId: Int, runId: Int, transport: BearySyncTransport,
-                              identity: BearyTransportCommitIdentity?) {
-        guard let identity, identity.isCurrent(transport: transport) else {
+                              identity: BearyTransportCommitIdentity?, session: Int, clear: Int) {
+        guard let identity else { finishRun(accountId: accountId, runId: runId, synced: false); return }
+        let current = {
+            identity.isCurrent(transport: transport) && SessionManager.shared.currentSessionGeneration == session
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+        }
+        guard current() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
@@ -273,19 +325,24 @@ final class BearyTemplateSync {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
-        guard identity.isCurrent(transport: transport) else {
+        guard current() else {
             finishRun(accountId: accountId, runId: runId, synced: false)
             return
         }
         transport.syncTemplates(local) { [weak self] result in
             guard let self else { return }
             self.queue.async {
+                guard self.currentRunId == runId, self.syncingAccountId == accountId, current() else {
+                    self.finishRun(accountId: accountId, runId: runId, synced: false)
+                    return
+                }
                 switch result {
-                case .success(let merged):
+                case .success(let exchange):
                     let applied = identity.commit(transport: transport) {
-                        self.applyExchangeResult(merged, accountId: accountId)
+                        self.applyExchangeResult(exchange.records, accountId: accountId, isCurrent: current)
                     }
-                    self.finishRun(accountId: accountId, runId: runId, synced: applied)
+                    let confirmed = exchange.isComplete && Self.hasVerifiedCoverage(sent: local, received: exchange.records)
+                    self.finishRun(accountId: accountId, runId: runId, synced: applied && confirmed && current())
                 case .failure:
                     self.finishRun(accountId: accountId, runId: runId, synced: false)
                 }

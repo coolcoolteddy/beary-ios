@@ -9,6 +9,7 @@ extension BearySearchViewController {
     /// showPage 的 view.endEditing，不重复）。
     func pageDidLeave() {
         stateEmptyDecorPageActive = false
+        retireMineCatchUpForLeave()
         stopEmptyDecorAnimation()
         // T3：切 tab 离页时记下阅读位置（搜索词在 searchField 里、结果行
         // 在栈里原样保留，不重搜、不清词）；切回由 pageDidReturn 恢复。
@@ -61,6 +62,7 @@ extension BearySearchViewController {
         if view.transform != .identity {
             UIView.performWithoutAnimation { self.view.transform = .identity }
         }
+        _ = discardInvalidMineSearchSource()
         // 内联 GIF：回页时按视口重开（离页时已全部停播）。
         refreshVisibleEntryGIFs()
         // 切 tab 离页时正搜首轮：中断旗标由 stopSearchSpinnersForLeave 记下，

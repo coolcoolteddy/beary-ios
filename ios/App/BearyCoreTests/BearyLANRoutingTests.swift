@@ -41,6 +41,48 @@ final class BearyLANRoutingTests: XCTestCase {
         super.tearDown()
     }
 
+    func testConnectionByteLedgerUsesExactSessionAndSamplingBaselines() throws {
+        let start = Date(timeIntervalSince1970: 100)
+        var first = BearyLANByteLedger()
+        var second = BearyLANByteLedger()
+        // The original sampler counts handshake frames; session summary
+        // begins at authenticated adoption, without resetting sampling.
+        first.noteSent(20)
+        first.noteReceived(10)
+        XCTAssertEqual(first.sample(), BearyLANByteLedger.Totals(sent: 20, received: 10))
+        first.noteSent(5)
+        XCTAssertTrue(first.begin(at: start))
+        first.noteSent(90)
+        first.noteReceived(50)
+        XCTAssertFalse(first.begin(at: start.addingTimeInterval(1)))
+        XCTAssertEqual(first.sample(), BearyLANByteLedger.Totals(sent: 95, received: 50))
+        XCTAssertTrue(second.begin(at: start.addingTimeInterval(1)))
+        second.noteReceived(200)
+        first.noteReceived(9)
+        let firstEnd = try XCTUnwrap(first.finish(at: start.addingTimeInterval(3)))
+        XCTAssertEqual(firstEnd.totals, .init(sent: 90, received: 59))
+        XCTAssertEqual(firstEnd.elapsed, 3)
+        // Old terminal callbacks and subsequent frame counts cannot reset
+        // or contaminate another connection's active session.
+        first.noteSent(999)
+        first.noteReceived(999)
+        XCTAssertNil(first.sample())
+        XCTAssertNil(first.finish(at: start.addingTimeInterval(4)))
+        XCTAssertFalse(first.begin(at: start.addingTimeInterval(4)))
+        second.noteSent(10)
+        XCTAssertEqual(second.sample(), BearyLANByteLedger.Totals(sent: 10, received: 200))
+        let secondEnd = try XCTUnwrap(second.finish(at: start.addingTimeInterval(6)))
+        XCTAssertEqual(secondEnd.totals, .init(sent: 10, received: 200))
+        XCTAssertEqual(secondEnd.elapsed, 5)
+        XCTAssertNil(second.sample())
+        // An unauthenticated failed connection never gains a late session.
+        var failedHandshake = BearyLANByteLedger()
+        failedHandshake.noteSent(8)
+        XCTAssertNil(failedHandshake.finish(at: start))
+        XCTAssertFalse(failedHandshake.begin(at: start))
+        XCTAssertNil(failedHandshake.sample())
+    }
+
     // MARK: Transport selection
 
     func testSelectTransportKindPrefersICloudThenLANThenLocal() {

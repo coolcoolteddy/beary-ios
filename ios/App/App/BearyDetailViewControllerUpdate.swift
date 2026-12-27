@@ -94,7 +94,9 @@ extension BearyDetailViewController {
         if old.content != merged.content {
             // 必须走 detailBodyAttributedText（内联记号转图），
             // 不能退回纯文本，否则记号原串会直接露出来。
-            refreshBodyAnnotations()
+            // Re-resolve placement in both body and footer. An annotation
+            // with a lost anchor must move to the footer, not disappear.
+            renderComments()
             // 116：后台补齐文案变化时只淡入文案元素。
             if !bodyLabel.isHidden { fadeView(bodyLabel) }
         }

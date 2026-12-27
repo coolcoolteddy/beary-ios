@@ -61,6 +61,25 @@ class Contract(unittest.TestCase):
         self.assertIn('decodeArrayForCompleteExport',backup)
         self.assertIn('after.contains { $0.entryId == entryId && $0.content == content && $0.title == title }',backup)
 
+    def test_conflict_writer_keeps_synchronous_nonescaping_gate(self):
+        # Optional closure parameters are escaping in Swift. Use a concrete
+        # nonescaping gate and a true default for the established legacy writer.
+        verified=STORE.split('static func saveVerifiedConflictSnapshot(',1)[1].split('private static func strictConflictSnapshots(',1)[0]
+        locked=STORE.split('private static func saveConflictSnapshotLocked(',1)[1].split('/// 读某篇的冲突快照',1)[0]
+        legacy=STORE.split('static func saveConflictSnapshot(',1)[1].split('static func saveVerifiedConflictSnapshot(',1)[0]
+        self.assertIn('mayCommit: () -> Bool)',verified)
+        self.assertIn('queue.sync',verified)
+        self.assertIn('mayCommit: mayCommit)',verified)
+        self.assertIn('mayCommit: () -> Bool = { true }',locked)
+        self.assertNotIn('@escaping',locked)
+        self.assertNotIn('queue.async',locked)
+        self.assertIn('queue.sync { saveConflictSnapshotLocked(accountId:',legacy)
+        self.assertNotIn('mayCommit:',legacy)
+        self.assertEqual(locked.count('guard mayCommit() else { return false }'),2)
+        self.assertLess(locked.index('guard mayCommit()'),locked.index('snapshots.contains'))
+        self.assertLess(locked.rindex('guard mayCommit()'),locked.index('data.writeAtomically'))
+        self.assertIn('mayCommit() else { return false }',verified)
+
     def test_restore_reack_requires_exact_local_digest_not_timestamp(self):
         import hashlib,json
         row={'id':'fixture','version':7,'date':3,'pinned':False,'content':'first'}
@@ -87,13 +106,17 @@ class Contract(unittest.TestCase):
 
     def test_captured_scope_and_final_post_proof(self):
         execution=MCP.split('private func execute(_ commands:',1)[1].split('private func post(command:',1)[0]
-        self.assertGreaterEqual(execution.count('guard favoriteScope.isCurrent()'),4)
+        for start,end in [('if let stored = Self.executedResult','self.post(command: command, result: stored'),
+                          ('guard let self = self else { return }','BearyMCPCommandExecutor.execute(commandId:'),
+                          ('Self.recordExecuted','self.post(command: command, result: result')]:
+            self.assertIn('guard favoriteScope.isCurrent()',execution.split(start,1)[1].split(end,1)[0])
         self.assertNotIn('!isProtected || favoriteScope.isCurrent()',execution)
         proof=MCP.split('struct SnapshotCommandProof',1)[1].split('static func snapshotEntryNoLongerVisible',1)[0]
         self.assertIn('privacy.isCurrent(), scope.isCurrent()',proof)
         self.assertIn('withCurrentMCPRead(receipt',proof)
         self.assertIn('Array($0.prefix(selected.count)) == selected',proof)
         post=MCP.split('private func post(command:',1)[1].split('// MARK: - executed',1)[0]
+        self.assertEqual(post.count('if BearyMCPCommandExecutor.isSnapshotCommand(type: command.type)'),2)
         self.assertLess(post.index('verifiedSnapshotReply'),post.index('mcpCommandResult'))
         self.assertLess(post.index('snapshotProof?.isCurrent'),post.index('mcpCommandResult'))
         self.assertIn('snapshotEntryNoLongerVisible',post)

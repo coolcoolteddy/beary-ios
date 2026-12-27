@@ -300,27 +300,34 @@ extension BearyTimelineViewController {
         return false
     }
 
-    /// 详情打开时记下该篇相对视口的位置（行顶相对可见区顶）；不在已加载分区里时返回 nil。
-    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+    func detailRow(for entryId: String) -> IndexPath? {
         let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            tableView.layoutIfNeeded()
-            return tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y - tableView.contentOffset.y
+        let occurrence = detailOccurrence.flatMap { $0.id == entryId ? $0.dayKey : nil }
+        let visible = Set(tableView.indexPathsForVisibleRows ?? [])
+        var fallback: IndexPath?
+        for (section, group) in sections.enumerated() {
+            guard let row = group.entries.firstIndex(where: { $0.id == entryId }) else { continue }
+            let path = tableIndexPath(forEntryRow: row, section: section)
+            if group.dayKey == occurrence { return path }
+            if visible.contains(path), fallback == nil { fallback = path }
         }
-        return nil
+        return occurrence == nil ? fallback : nil
     }
 
+    func detailReturnAnchor(for entryId: String) -> CGFloat? {
+        tableView.layoutIfNeeded()
+        guard let path = detailRow(for: entryId) else { return nil }
+        detailOccurrence = (entryId, currentSections()[path.section].dayKey)
+        return tableView.rectForRow(at: path).minY - tableView.contentOffset.y
+    }
 
-    /// 详情关闭时把该篇放回打开时的视口位置；已在原位（±1pt）或不在已加载分区里时不动。
     func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
-        let sections = currentSections()
-        for (sectionIndex, section) in sections.enumerated() {
-            guard let row = section.entries.firstIndex(where: { $0.id == entryId }) else { continue }
-            tableView.layoutIfNeeded()
-            BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: tableIndexPath(forEntryRow: row, section: sectionIndex)).origin.y, viewportOffset: viewportOffset)
-            return
-        }
+        defer { if detailOccurrence?.id == entryId { detailOccurrence = nil } }
+        guard !tableView.isTracking, !tableView.isDragging, !tableView.isDecelerating else { return }
+        tableView.layoutIfNeeded()
+        guard let path = detailRow(for: entryId) else { return }
+        BearyScrollAnchor.restoreDetailReturn(in: tableView, rowTop: tableView.rectForRow(at: path).minY,
+                                              viewportOffset: viewportOffset)
     }
 
     /// 6A：滚动到指定行并闪一下。先等重载落定再滚；高亮等滚动动画
@@ -422,6 +429,18 @@ extension BearyTimelineViewController {
         return true
     }
 
+    enum FirstPageSource {
+        case localArchive
+        case server
+    }
+
+    /// 本地投影只更新内存和预取版本。把显示行写回日文件会推进
+    /// diaryWriteSequence，令同一次下拉正在等待的同步回包失效。
+    func cacheProjectedDay(key: String, entries: [Entry]) {
+        dayCacheVersions[key, default: 0] += 1
+        dayEntriesCache[key] = entries
+    }
+
     /// 112 增量当日面板：首屏已覆盖选中日时直接从首屏派生面板，
     /// 不再另发当日请求；未覆盖时回落正向 fetchDayEntries。
     /// 覆盖判定：首屏是 created DESC 前缀——页内一旦出现早于选中日的篇，
@@ -432,7 +451,7 @@ extension BearyTimelineViewController {
     /// 统一覆盖面板分区（section 0），避免与首屏批更新交错。
     /// 跳转守卫与 fetchDayEntries 回包同口径：非空即清挂起；空且守卫
     /// 接管时不写面板（跳转路径自拉正确日），否则写派生面板。
-    func deriveDayPanelFromFirstPageIfCovered(key: String) {
+    func deriveDayPanelFromFirstPageIfCovered(key: String, source: FirstPageSource) {
         // 选区一致守卫：首屏在途期间用户已切到别的日时，旧选中日的
         // 面板绝不能写回（新日的正向拉取自有 dayKeyForLoad 归属守卫；
         // 无此守卫时派生会覆盖新日面板、失败回落还会抢走 dayKeyForLoad
@@ -464,7 +483,12 @@ extension BearyTimelineViewController {
         // 筛子档派生不写日缓存：派生行已按 vis 过滤，写盘会污染全部档日缓存。
         // 开发者模式假日记同样不写盘（假数据只放内存）。
         if !BearyDevPreviewState.fakeEntriesEnabled {
-            cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)
+            switch source {
+            case .localArchive:
+                cacheProjectedDay(key: key, entries: derived)
+            case .server:
+                cacheDayEntries(key: key, entries: derivedFromTimeline, premerged: derived)
+            }
         }
         prefetchAdjacentDays(for: key)
     }
@@ -855,8 +879,8 @@ extension BearyTimelineViewController {
     /// 两处所指可能不同月；此时 head 带年份写全（“2026 年 11 月 18 日”），
     /// 让正在看的那天自带年月，与日历标题一眼分清；在当前日历视图内时仍
     /// 写短式（“11 月 18 日”），不加噪音。
-    func dayPanelTitleParts(key: String) -> (head: String, suffix: String, failed: Bool) {
-        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return (key, "", false) }
+    func dayPanelDateParts(key: String) -> (head: String, weekday: String) {
+        guard let (year, month, day) = BearyBeijingDay.parseDayKey(key) else { return (key, "") }
         var weekdayText = ""
         var head = key
         if let date = BearyBeijingDay.date(year: year, month: month, day: day) {
@@ -866,6 +890,12 @@ extension BearyTimelineViewController {
                 ? BearyLocalizedDate.formatter(template: "yMMMMd", zhFormat: "yyyy年M月d日", timeZone: beijing).string(from: date)
                 : BearyLocalizedDate.formatter(template: "MMMMd", zhFormat: "M月d日", timeZone: beijing).string(from: date)
         }
+        return (head, weekdayText)
+    }
+
+    func dayPanelTitleParts(key: String, includeWeekday: Bool = true) -> (head: String, suffix: String, failed: Bool) {
+        guard BearyBeijingDay.parseDayKey(key) != nil else { return (key, "", false) }
+        let (head, weekdayText) = dayPanelDateParts(key: key)
         if dayState == .failed {
             return (head, NSLocalizedString("timeline.day_panel.load_failed_suffix", comment: ""), true)
         }
@@ -873,7 +903,7 @@ extension BearyTimelineViewController {
             return (head, "", false)
         }
         var suffix = ""
-        if weekdayText.isEmpty {
+        if !includeWeekday || weekdayText.isEmpty {
             suffix = NSString.localizedStringWithFormat(NSLocalizedString("timeline.day_panel.count_suffix", comment: "") as NSString, dayEntries.count) as String
         } else {
             suffix = String(format: NSLocalizedString("timeline.day_panel.weekday_count_suffix", comment: ""), weekdayText, dayEntries.count)

@@ -25,6 +25,9 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
     /// 引用卡/足行等可变行取固定近似值，允许几十 pt 误差。
     func estimatedTimelineRowHeight(for entry: Entry, tableWidth: CGFloat) -> CGFloat {
         let contentWidth = max(0, tableWidth - 32)
+        if BearyDiaryLock.isLockedUnrevealed(entry: entry) {
+            return BearyDiaryLock.maskedHeight(for: entry, contentWidth: contentWidth)
+        }
         let text = entry.content ?? ""
         let bodyFont = BearyText.effectiveBodyFont(BearyDynamicType.diaryBodyFont(), for: text)
         let textHeight = BearyDiaryCardCell.estimatedTextHeight(text, width: contentWidth, lineSpacing: BearyDynamicType.bodyLineSpacing(for: bodyFont), font: bodyFont)
@@ -121,61 +124,81 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         }
         cell.onFooterNeedsProjection = { [weak self] in self?.scheduleCardFooterProjection() }
         cell.configure(entry: sections[indexPath.section].entries[entryRow],
-                       showsPinnedDate: isPinnedSection(indexPath.section, in: sections),
+                       datePosition: datePosition(section: indexPath.section, row: entryRow, in: sections),
                        footerSourceOwner: footerCorpusOwner(for: sections[indexPath.section].entries[entryRow]))
-        cell.setTimelineRowPosition(
-            isFirstInDay: entryRow == 0,
-            isLastInDay: entryRow == sections[indexPath.section].entries.count - 1
-        )
         cell.onEditEntry = onEditEntry
         cell.onDeleteEntry = onDeleteEntry
         cell.onQuoteEntry = onQuoteEntry
         cell.onTagTapped = { [weak self] tag in self?.onOpenTag?(tag) }
-        cell.onMoreEntry = { [weak self] entry, _ in self?.presentTimelineMoreMenu(entry: entry) }
-        cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
-        // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
-        let viewerEntry = sections[indexPath.section].entries[entryRow]
-        cell.onTapImages = { [weak self] keys, index, originFrame, thumbnail, originCornerRadius in
-            guard let self = self, self.presentedViewController == nil else { return }
-            // 日记上锁容器层双保险：cell 层已验，这里再核日文件最新锁态，
-            // 防复用串篇／锁态刚变更时灯箱直达（揭示期内免验）。
-            if BearyDiaryLock.isLocked(entry: viewerEntry),
-               !BearyDiaryLock.isRevealed(entry: viewerEntry) {
-                BearyDiaryLock.requestAccessIfLocked(entry: viewerEntry, allowRevealed: true) { [weak self] granted in
-                    guard granted, let self = self else { return }
-                    BearyDiaryLock.dissolveFoamIfVisible(entry: viewerEntry) { [weak self] in
-                        self?.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
-                                                         originFrame: originFrame, thumbnail: thumbnail,
-                                                         originCornerRadius: originCornerRadius)
-                    }
-                }
+        let sectionDay = sections[indexPath.section].dayKey
+        let configured = sections[indexPath.section].entries[entryRow]
+        let wasLocked = configured.isFaceLocked
+        let proof = BearyEntrySyncStore.LockCardProof(configured, binding: configured.cardCallbackBinding,
+                                                       row: entryRow, generation: cell.lockBlurView.menuGeneration)
+        cell.onMoreEntry = { [weak self, weak lockMenu, weak cell] callback, _ in
+            guard let lockMenu, self?.lockMenu === lockMenu, let self, let cell else { return }
+            guard cell.lockBlurView.consumeMenuPress() else {
+                BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
                 return
             }
-            self.presentTimelineImageViewer(entry: viewerEntry, keys: keys, index: index,
-                                            originFrame: originFrame, thumbnail: thumbnail,
-                                            originCornerRadius: originCornerRadius)
+            let source: Entry
+            if wasLocked || callback.isFaceLocked {
+                let current = self.currentSections()
+                guard BearyDiaryLock.LockMenu.currentCard(cell, in: self.tableView, at: indexPath),
+                      current.indices.contains(indexPath.section), current[indexPath.section].dayKey == sectionDay,
+                      let row = self.entryRow(forTableRow: indexPath.row, section: indexPath.section),
+                      let exact = proof?.resolve(current[indexPath.section].entries, at: row,
+                          generation: cell.lockBlurView.menuGeneration, callback: callback) else {
+                    BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
+                    return
+                }
+                source = exact
+            } else {
+                source = callback
+            }
+            self.presentTimelineMoreMenu(entry: source, at: indexPath, sectionDay: sectionDay, row: entryRow)
+        }
+        cell.onResponseTapped = { [weak self] entry in self?.presentTimelineResponsePicker(entry: entry) }
+        // N7：复用独立文件内的查看器，全屏模态弹出（已弹出时不叠加、减动效直显）。
+        let viewerBinding = sections[indexPath.section].entries[entryRow].cardCallbackBinding
+        cell.onTapImages = { [weak self, weak cell] keys, index, originFrame, thumbnail, originCornerRadius in
+            guard let self, let cell, self.presentedViewController == nil,
+                  let viewerEntry = self.sourceForCard(viewerBinding) else { return }
+            // 日记上锁容器层双保险：cell 层已验，这里再核日文件最新锁态，
+            // 防复用串篇／锁态刚变更时灯箱直达（揭示期内免验）。
+            BearyDiaryLock.openAfterVerification(entry: viewerEntry, sourceView: cell.lockBlurView) { [weak self, weak cell] in
+                guard let cell else { return }
+                self?.presentTimelineImageViewer(entry: viewerEntry, cell: cell, keys: keys, index: index,
+                                                 originFrame: originFrame, thumbnail: thumbnail,
+                                                 originCornerRadius: originCornerRadius)
+            }
         }
         return cell
     }
 
-    /// 时间线灯箱呈现本体（上锁门通过后落点；原 onTapImages 函数体搬移）。
-    private func presentTimelineImageViewer(entry viewerEntry: Entry, keys: [String], index: Int,
+    private func sourceForCard(_ binding: Entry) -> Entry? {
+        guard binding.isFaceLocked else { return binding }
+        guard let id = binding.id else { return nil }
+        for section in currentSections() {
+            if let entry = section.entries.first(where: {
+                $0.id == id && $0.isFaceLocked && $0.faceLockedAt == binding.faceLockedAt
+            }) { return entry }
+        }
+        return nil
+    }
+
+    private func presentTimelineImageViewer(entry viewerEntry: Entry, cell: BearyTimelineCell, keys: [String], index: Int,
                                             originFrame: CGRect?, thumbnail: UIImage?,
                                             originCornerRadius: CGFloat) {
         guard presentedViewController == nil else { return }
+        let binding = cell.lockBlurView.bindingGeneration
         // 默认示例日记：bundle: 图走本地图模式直显，不拼服务端 URL。
         if index >= 0, index < keys.count, let localImage = BearySampleDiaries.bundledImage(forKey: keys[index]) {
             self.presentImageViewer(startIndex: 0, localImages: [localImage], thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
-                viewer.dismissOriginProvider = { [weak self] index in
-                    guard let self = self else { return nil }
-                    let sections = self.currentSections()
-                    for (sectionIndex, section) in sections.enumerated() {
-                        if let row = section.entries.firstIndex(where: { $0.id == viewerEntry.id }),
-                           let cell = self.tableView.cellForRow(at: IndexPath(row: row, section: sectionIndex)) as? BearyTimelineCell {
-                            return cell.thumbOrigin(at: index)
-                        }
-                    }
-                    return nil
+                viewer.dismissOriginProvider = { [weak cell] index in
+                    guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
+                          !cell.isLockFoamActive else { return nil }
+                    return cell.thumbOrigin(at: index)
                 }
             }
             return
@@ -183,53 +206,42 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
         self.presentImageViewer(imageKeys: keys, liveVideos: viewerEntry.liveVideos, startIndex: index, thumbnail: thumbnail, originFrame: originFrame, originCornerRadius: originCornerRadius) { viewer in
             // 展示审计 G7-07：关场回当前图——实时取可见行缩略图的原处（按 entryId 定位行、按下标取格）；
             // 行已滚出视口或被复用时返回 nil、走淡出兜底。
-            viewer.dismissOriginProvider = { [weak self] index in
-                guard let self = self else { return nil }
-                let sections = self.currentSections()
-                for (sectionIndex, section) in sections.enumerated() {
-                    if let row = section.entries.firstIndex(where: { $0.id == viewerEntry.id }),
-                       let cell = self.tableView.cellForRow(at: IndexPath(row: row, section: sectionIndex)) as? BearyTimelineCell {
-                        return cell.thumbOrigin(at: index)
-                    }
-                }
-                return nil
+            viewer.dismissOriginProvider = { [weak cell] index in
+                guard let cell, cell.window != nil, cell.lockBlurView.bindingGeneration == binding,
+                      !cell.isLockFoamActive else { return nil }
+                return cell.thumbOrigin(at: index)
             }
         }
     }
 
-    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+    // 有条目时日期、星期跟首篇菜单同行；空面板仍用原来的日期头。
+    // 独立状态行保留篇数、同步和失败重试，加载中无文案时不留空行。
+    private func hasPanelHeader(_ section: Int) -> Bool {
         let sections = currentSections()
-        guard section < sections.count else { return nil }
-        // 置顶区无组头（只有一篇也不加标题说明）。
-        if isPinnedSection(section, in: sections) { return nil }
-        let isDayPanel = isDayPanelSection(section, in: sections)
-        // 真实组头与吸顶条共用 BearyTimelineDayHeaderView 同一组件、同一套
-        // 指标（2026-12-17 吸顶重做，单源防漂）：日期组上 18／下 2、当日
-        // 面板上 BearySpace.sm／下 4，左缩进 16，粗体 13 灰整行同款
-        // （2026-12-06 Li 定当日面板头与分区头同一套字），不透明底防透字。
-        let title: String
-        var dayPanelFailed = false
-        if isDayPanel, let dayKey = selectedDayKey {
-            let parts = dayPanelTitleParts(key: dayKey)
-            dayPanelFailed = parts.failed
-            title = parts.head + parts.suffix
-        } else {
-            title = sections[section].title
-        }
-        let header = BearyTimelineDayHeaderView(kind: isDayPanel ? .dayPanel : .date)
-        // R15-L1：当日失败时日期保留、日期旁出文字重试钮（重拉当日，
-        // 不清行）；第 15 项“失败文案本身即重试入口（再点日期）”已废止。
-        header.configure(title: title, showsRetry: isDayPanel && dayPanelFailed)
-        if isDayPanel && dayPanelFailed {
+        guard isDayPanelSection(section, in: sections) else { return false }
+        return sections[section].entries.isEmpty || dayState == .loaded || dayState == .failed
+    }
+
+    func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
+        guard hasPanelHeader(section), let dayKey = selectedDayKey else { return nil }
+        let empty = currentSections()[section].entries.isEmpty
+        let parts = dayPanelTitleParts(key: dayKey, includeWeekday: empty)
+        let title = empty ? parts.head + parts.suffix
+            : parts.suffix.trimmingCharacters(in: CharacterSet(charactersIn: " ·"))
+        let header = BearyTimelineDayHeaderView(kind: .dayPanel)
+        header.configure(title: title, showsRetry: parts.failed)
+        if parts.failed {
             header.onRetry = { [weak self] in self?.retryDayPanel() }
         }
         return header
     }
 
     func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        // 置顶区无组头、不占高度。
-        if isPinnedSection(section, in: currentSections()) { return .leastNonzeroMagnitude }
-        return UITableView.automaticDimension
+        hasPanelHeader(section) ? UITableView.automaticDimension : .leastNonzeroMagnitude
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForHeaderInSection section: Int) -> CGFloat {
+        hasPanelHeader(section) ? 40 : .leastNonzeroMagnitude
     }
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
@@ -254,7 +266,12 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
               let entryRow = entryRow(forTableRow: indexPath.row, section: indexPath.section),
               entryRow < sections[indexPath.section].entries.count else { return }
         guard navigationThrottle.tryFire(interval: 0.8) else { return }
-        onOpenEntry?(sections[indexPath.section].entries[entryRow])
+        let entry = sections[indexPath.section].entries[entryRow]
+        let cell = tableView.cellForRow(at: indexPath) as? BearyTimelineCell
+        detailOccurrence = entry.id.map { ($0, sections[indexPath.section].dayKey) }
+        BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
+            onOpenEntry?(entry)
+        }
     }
 
     /// 左滑只剩删除（公开／私密均可，容器确认流程不变）。
@@ -295,7 +312,7 @@ extension BearyTimelineViewController: UITableViewDataSource, UITableViewDelegat
                 if indexPath.section + 1 < sections.count, let first = sections[indexPath.section + 1].entries.first {
                     upcoming.append(first)
                 }
-                for entry in upcoming {
+                for entry in upcoming where !entry.isFaceLocked {
                     // 卡片糊同款：首图预热与时间线条同口径的全尺寸图。
                     if let firstKey = entry.images?.first, let imageURL = BearyImageURLs.imageURL(key: firstKey, thumb: false) {
                         // 112：预取与卡片展示同宽下采样（卡片 bearyStripWidth 同公式，
@@ -387,24 +404,16 @@ extension BearyTimelineViewController {
     /// 共享转场源元素现查：只认当前可见行里同一篇的卡（滚出屏／已复用
     /// 即空，调用方降级纯视差）。
     func sharedElementSources(entryId: String) -> [BearySharedHeroSource] {
-        for cell in tableView.visibleCells {
-            if let timelineCell = cell as? BearyTimelineCell {
-                let sources = timelineCell.sharedElementSources(entryId: entryId)
-                if !sources.isEmpty { return sources }
-            }
-        }
-        return []
+        guard let path = detailRow(for: entryId),
+              let cell = tableView.cellForRow(at: path) as? BearyTimelineCell else { return [] }
+        return cell.sharedElementSources(entryId: entryId)
     }
 
     /// 该篇卡片图片条当前位置（进详情定页／定偏移用）；卡不在可见行回 nil。
     func imageStripPosition(entryId: String) -> (page: Int, offset: CGFloat)? {
-        for cell in tableView.visibleCells {
-            if let timelineCell = cell as? BearyTimelineCell,
-               let position = timelineCell.imageStripPosition(entryId: entryId) {
-                return position
-            }
-        }
-        return nil
+        guard let path = detailRow(for: entryId),
+              let cell = tableView.cellForRow(at: path) as? BearyTimelineCell else { return nil }
+        return cell.imageStripPosition(entryId: entryId)
     }
 
     /// 详情图片位置同步回可见卡（返回落同图）；卡已滚出／复用即无事发生。

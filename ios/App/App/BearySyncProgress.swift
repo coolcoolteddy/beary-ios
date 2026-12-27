@@ -76,6 +76,14 @@ struct BearySyncWorkProgress: Equatable {
     private(set) var uploadCompletedIds: Set<String> = []
     private(set) var downloadedIds: Set<String> = []
 
+    /// Upload name sets are still useful for diagnostics but neither a
+    /// denominator nor a receipt for this task. Keep existing download counts.
+    var seamProgress: Self {
+        var visible = Self()
+        visible.downloadedIds = downloadedIds
+        return visible
+    }
+
     /// 已处理项数：上传已确认 + 下载已落镜像（按 id 去重）。
     var processedCount: Int { uploadCompletedIds.count + downloadedIds.count }
 
