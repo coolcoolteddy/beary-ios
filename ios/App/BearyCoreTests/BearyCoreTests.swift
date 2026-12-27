@@ -4509,3 +4509,67 @@ final class BearyPeopleAvatarTests: XCTestCase {
         }
     }
 }
+
+final class BearyAdditionalFestivalDateTests: XCTestCase {
+    private func civil(_ year: Int, _ month: Int, _ day: Int, hour: Int = 12,
+                       in zone: TimeZone) throws -> Date {
+        try XCTUnwrap(BearyBeijingDay.calendar(timeZone: zone).date(
+            from: DateComponents(year: year, month: month, day: day, hour: hour)))
+    }
+
+    func testSolarTermCivilDatesAndUnsupportedYears() throws {
+        for identifier in ["Asia/Shanghai", "America/Los_Angeles", "Europe/London"] {
+            let zone = try XCTUnwrap(TimeZone(identifier: identifier))
+            for (year, qingming, dongzhi) in [(2024, 4, 21), (2026, 5, 22), (2027, 5, 22),
+                                              (2028, 4, 21), (2039, 5, 22), (2040, 4, 21)] {
+                let qDay = try XCTUnwrap(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .qingming))
+                let wDay = try XCTUnwrap(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .dongzhi))
+                XCTAssertEqual(qDay.month, 4)
+                XCTAssertEqual(qDay.day, qingming)
+                XCTAssertEqual(wDay.month, 12)
+                XCTAssertEqual(wDay.day, dongzhi)
+                let q = try civil(year, 4, qingming, hour: 0, in: zone)
+                let w = try civil(year, 12, dongzhi, hour: 0, in: zone)
+                XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: q, timeZone: zone).contains(.qingming))
+                XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: w, timeZone: zone).contains(.dongzhi))
+                XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+                    on: q.addingTimeInterval(-1), timeZone: zone).contains(.qingming))
+                XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+                    on: w.addingTimeInterval(-1), timeZone: zone).contains(.dongzhi))
+            }
+            for year in [2023, 2041] {
+                XCTAssertNil(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .qingming))
+                XCTAssertNil(BearyBeijingDay.additionalSolarFestivalDay(year: year, festival: .dongzhi))
+                for day in 4...5 {
+                    let date = try civil(year, 4, day, in: zone)
+                    XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: zone).contains(.qingming))
+                }
+                for day in 21...22 {
+                    let date = try civil(year, 12, day, in: zone)
+                    XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: date, timeZone: zone).contains(.dongzhi))
+                }
+            }
+        }
+    }
+
+    func testFixedAndNonLeapLunarDaysAndTimeZoneBoundary() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Asia/Shanghai"))
+        let west = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let valentine = try civil(2026, 2, 14, hour: 0, in: zone)
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: valentine, timeZone: zone).contains(.valentine))
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(on: valentine, timeZone: west).contains(.valentine))
+        // Official 2026 conversion table: lunar 5/5 is June 19 and 9/9 October 18.
+        let duanwu = try civil(2026, 6, 19, in: zone)
+        let chongyang = try civil(2026, 10, 18, in: zone)
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: duanwu, timeZone: zone).contains(.duanwu))
+        XCTAssertTrue(BearyBeijingDay.additionalFestivalHolidays(on: chongyang, timeZone: zone).contains(.chongyang))
+        var leapMay = DateComponents(month: 5, day: 5)
+        leapMay.isLeapMonth = true
+        var leapSeptember = DateComponents(month: 9, day: 9)
+        leapSeptember.isLeapMonth = true
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+            on: duanwu, timeZone: zone, lunarComponents: leapMay).contains(.duanwu))
+        XCTAssertFalse(BearyBeijingDay.additionalFestivalHolidays(
+            on: chongyang, timeZone: zone, lunarComponents: leapSeptember).contains(.chongyang))
+    }
+}
