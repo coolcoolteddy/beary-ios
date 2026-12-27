@@ -48,9 +48,12 @@ extension BearyDiaryMapViewController {
         guard groupHierarchies[group.id] == nil,
               !hierarchyResolveAttempted.contains(group.id),
               let entry = group.entries.first(where: { DiaryLocation(entry: $0).hasCoordinates }) ?? group.entries.first else { return }
+        guard mapSource.isCurrent else { return }
+        let generation = geocodeGeneration
         hierarchyResolveAttempted.insert(group.id)
         let apply: ((name: String?, district: String?, country: String?, region: String?, city: String?, street: String?)?) -> Void = { [weak self] names in
-            guard let self = self, let names = names,
+            guard let self = self, generation == self.geocodeGeneration, self.mapSource.isCurrent,
+                  let names = names,
                   self.groups.contains(where: { $0.id == group.id }) else { return }
             self.groupHierarchies[group.id] = DiaryLocation(
                 name: names.name, district: names.district,
@@ -64,14 +67,14 @@ extension BearyDiaryMapViewController {
             self.tableView.reloadData()
         }
         if DiaryLocation(entry: entry).hasCoordinates {
-            BearyLocationDisplayNames.resolvedNames(for: entry, completion: apply)
+            BearyLocationDisplayNames.resolvedNames(for: entry, map: mapLookups, completion: apply)
         } else if let coordinate = locatedCoordinates[group.id] {
             // 文本编码坐标补层级也走坐标级收口（L15-01 横扫）：共用
             // 成功／负缓存与自动定位开关闸，不再直发无缓存的反解；
             // 开关关／负缓存命中时 apply(nil)，层级留存量字段回退。
             BearyLocationDisplayNames.resolvedNames(
                 latitude: coordinate.latitude, longitude: coordinate.longitude,
-                completion: apply)
+                map: mapLookups, completion: apply)
         }
     }
 
@@ -82,6 +85,7 @@ extension BearyDiaryMapViewController {
     /// 标记按聚合 ID 增量 diff：留下的就地更新、消失的摘掉、
     /// 新出现的上图，同档拖动不调用本函数（见 regionDidChange）。
     func refreshClusterAnnotations() {
+        guard mapSource.isCurrent else { return }
         let rawLevel = DiaryMapClusterLevel.level(forLatitudeDelta: mapView.region.span.latitudeDelta)
         lastClusterRawLevel = rawLevel
         let located = groups.compactMap { group -> (group: BearyLocationMapGroup, coordinate: CLLocationCoordinate2D)? in
@@ -187,10 +191,13 @@ extension BearyDiaryMapViewController {
         guard let entryId = entry.id, selectedEntryDisplayLines[entryId] == nil else { return }
         // 审计 #30：记下解析时的坐标；回调写入前核对当前坐标一致，
         // 编辑后发出的新解析未回包前，旧解析回包直接丢弃、不写缓存。
+        guard mapSource.isCurrent, entry.isMapEligible else { return }
+        let generation = geocodeGeneration
         let requestedLatitude = entry.locationLatitude
         let requestedLongitude = entry.locationLongitude
-        BearyLocationDisplayNames.displayLine(for: entry) { [weak self] resolved in
-            guard let self = self, let resolved = resolved,
+        BearyLocationDisplayNames.displayLine(for: entry, map: mapLookups) { [weak self] resolved in
+            guard let self = self, generation == self.geocodeGeneration, self.mapSource.isCurrent,
+                  let resolved = resolved,
                   let selected = self.selectedGroup,
                   let current = selected.entries.first(where: { $0.id == entryId }),
                   current.locationLatitude == requestedLatitude,
@@ -301,8 +308,11 @@ extension BearyDiaryMapViewController {
             || CLLocationManager.authorizationStatus() == .authorizedAlways else { return }
         didCenterOnUserLocation = true
         let regionAtRequest = mapView.region
+        guard mapSource.isCurrent else { return }
+        let generation = geocodeGeneration
         BearyOneShotLocation.request { [weak self] result in
-            guard let self = self, self.view.window != nil else { return }
+            guard let self = self, generation == self.geocodeGeneration, self.mapSource.isCurrent,
+                  self.view.window != nil else { return }
             guard case let .coordinate(latitude, longitude, _) = result else { return }
             guard self.locatedCoordinates.isEmpty, !self.didInitialGeocode else { return }
             guard self.regionsEqual(regionAtRequest, self.mapView.region) else { return }
@@ -340,6 +350,7 @@ extension BearyDiaryMapViewController {
     }
 
     func selectGroup(_ group: BearyLocationMapGroup) {
+        guard mapSource.isCurrent else { return }
         // 跳动审计第三批 #6：用户选了新组，旧的详情返回记忆作废——
         // 不清的话下一次重算会把选中组与列表位置拉回旧状态。
         clearMapReturnContext()

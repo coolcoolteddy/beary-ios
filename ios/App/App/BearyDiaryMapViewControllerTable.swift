@@ -11,6 +11,7 @@ extension BearyDiaryMapViewController {
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        guard mapSource.isCurrent else { return 0 }
         if let selected = selectedGroup { return selected.entries.count }
         // 纯本地直接显示（Li 2026-12-16）：加载中不出骨架行。
         // 未选中时 main 区是地点列表（每行一地点）；无组时 0 行——空态
@@ -20,6 +21,7 @@ extension BearyDiaryMapViewController {
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard mapSource.isCurrent else { return nil }
         if let selected = selectedGroup { return String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count) }
         return nil
     }
@@ -30,7 +32,7 @@ extension BearyDiaryMapViewController {
     /// 加粗），帮助视线从地图接到列表；选中态在，标题高亮就在，组切走
     /// 即恢复默认标题头。
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
-        guard diaryMapSections[section] == .main, let selected = selectedGroup else { return nil }
+        guard mapSource.isCurrent, diaryMapSections.indices.contains(section), diaryMapSections[section] == .main, let selected = selectedGroup else { return nil }
         let container = UIView()
         let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonSmallFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
         titleLabel.text = String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count)
@@ -67,34 +69,13 @@ extension BearyDiaryMapViewController {
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        guard mapSource.isCurrent else { return UITableViewCell() }
         if let selected = selectedGroup {
+            guard selected.entries.indices.contains(indexPath.row) else { return UITableViewCell() }
             let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapCell", for: indexPath)
             cell.selectionStyle = .none
             let entry = selected.entries[indexPath.row]
             var config = cell.defaultContentConfiguration()
-            if entry.isFaceLocked {
-                // 上锁行只显占位＋日期地点，标题/正文不读不渲染
-                // （投影已剥，此处再守一道，2026-12-20 专家 S1）。
-                config.text = NSLocalizedString("diary.locked.quote_placeholder", comment: "")
-                config.image = BearyIconImages.image(named: "icon_lock", pointSize: 13)
-                config.imageProperties.tintColor = BearyColors.gray
-                var lockedSecondary = ""
-                if let created = entry.createdAt, created > 0 {
-                    lockedSecondary = BearyVisibilityText.diaryAbsoluteTimeString(publishedAtMs: created, timeZone: entry.diaryTimeZone) ?? BearyDiaryCardCell.feedTimeString(ms: created, timeZone: entry.diaryTimeZone)
-                }
-                if let line = BearyLocationDisplay.display(entry: entry) {
-                    let shown = (entry.id.flatMap { selectedEntryDisplayLines[$0] }) ?? line
-                    lockedSecondary = lockedSecondary.isEmpty ? shown : "\(lockedSecondary) · \(shown)"
-                    resolveSelectedEntryDisplayLine(for: entry)
-                }
-                config.secondaryText = lockedSecondary.nilIfEmpty
-                cell.contentConfiguration = config
-                cell.accessibilityLabel = [NSLocalizedString("diary.locked.accessibility_label", comment: ""), lockedSecondary]
-                    .filter { !$0.isEmpty }.joined(separator: "，")
-                cell.accessoryView = nil
-                cell.accessoryType = .disclosureIndicator
-                return cell
-            }
             cell.accessibilityLabel = nil
             let title = (entry.title ?? "").trimmed
             if !title.isEmpty {
@@ -144,6 +125,7 @@ extension BearyDiaryMapViewController {
         // 未选中：地点列表行——地点名＋篇数，点行与点地图标记进同一组日记。
         // 编码失败的行留在原位，行内标出状态：暂时失败可点按重试，
         // 未定位仍可点进日记；行不搬组，异步回包不再推走下方内容。
+        guard listedGroups.indices.contains(indexPath.row) else { return UITableViewCell() }
         let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapGroupCell", for: indexPath)
         cell.selectionStyle = .none
         let group = listedGroups[indexPath.row]
@@ -199,6 +181,7 @@ extension BearyDiaryMapViewController {
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
+        guard mapSource.isCurrent else { return }
         if let selected = selectedGroup {
             guard indexPath.row < selected.entries.count else { return }
             // r17-m3：记住进入详情的地点组 ID 与列表位置、该组篇快照；
@@ -211,16 +194,22 @@ extension BearyDiaryMapViewController {
             pendingMapReturnRestore = true
             // 新一次进入详情：旧恢复的异步补设（若有在途）随代次作废。
             returnRestoreGeneration += 1
-            let entry = selected.entries[indexPath.row]
-            let openEntry = onOpenEntry
+            let id = selected.entries[indexPath.row].id
+            let generation = returnRestoreGeneration
+            let openCurrent = { [weak self] in
+                guard let self, generation == self.returnRestoreGeneration,
+                      let row = self.selectedGroup?.entries.first(where: { $0.id == id }),
+                      let current = self.mapSource.project([row]).first else { return }
+                self.onOpenEntry?(current)
+            }
             // 底部弹窗盖着导航栈：先收起 sheet 再进详情，否则详情会被
             // 盖在 sheet 下面看不见；返回时 viewDidAppear 按
             // listSheetWasOpenBeforeDetail 重新弹出。
             if presentedViewController === listSheetViewController {
                 listSheetWasOpenBeforeDetail = true
-                dismissListSheet { openEntry?(entry) }
+                dismissListSheet(completion: openCurrent)
             } else {
-                openEntry?(entry)
+                openCurrent()
             }
         } else {
             // 地点列表行：与点地图标记同一入口（selectGroup），进同一组日记。

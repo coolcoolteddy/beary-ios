@@ -206,11 +206,14 @@ final class BearySharedEntryLoader {
         resumeBeforeId: String,
         resumePage: Int,
         existing: [Entry],
+        // A map resume carries a filtered, owner-bound prefix. Never publish
+        // that prefix to timeline consumers, even if delivery is cancelled.
+        cacheResult: Bool = true,
         completion: @escaping (SharedEntryLoad?) -> Void
     ) {
         guard Thread.isMainThread else {
             DispatchQueue.main.async { [weak self] in
-                self?.loadResuming(scope: scope, resumeBefore: resumeBefore, resumeBeforeId: resumeBeforeId, resumePage: resumePage, existing: existing, completion: completion)
+                self?.loadResuming(scope: scope, resumeBefore: resumeBefore, resumeBeforeId: resumeBeforeId, resumePage: resumePage, existing: existing, cacheResult: cacheResult, completion: completion)
             }
             return
         }
@@ -239,7 +242,7 @@ final class BearySharedEntryLoader {
                         DispatchQueue.main.async {
                             self?.fetchNetworkPage(key: key, scope: scope, page: page, collected: existing, seenIds: seenIds) { [weak self] load in
                                 guard let self = self else { return }
-                                if let load = load, !load.isPartial {
+                                if cacheResult, let load = load, !load.isPartial {
                                     self.memoryCache[key] = MemoryEntry(load: load, epoch: epoch, viewerId: viewerId, fetchedAt: Date())
                                 }
                                 self.deliver(waiter: waiter, load: load)
@@ -264,7 +267,7 @@ final class BearySharedEntryLoader {
         }
         fetchNetworkPage(key: key, scope: scope, page: page, collected: existing, seenIds: seenIds) { [weak self] load in
             guard let self = self else { return }
-            if let load = load, !load.isPartial {
+            if cacheResult, let load = load, !load.isPartial {
                 self.memoryCache[key] = MemoryEntry(load: load, epoch: epoch, viewerId: viewerId, fetchedAt: Date())
             }
             self.deliver(waiter: waiter, load: load)

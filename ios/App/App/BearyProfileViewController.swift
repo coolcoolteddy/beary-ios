@@ -91,11 +91,7 @@ class BearyProfileViewController: UIViewController {
     /// 照片页 / 地图 modal 的 EdgeDismiss 强持有（transitioningDelegate
     /// 弱引用；两页均由本页直接 present/push 入口开出，见各开页函数）。
     var profileSubpageEdgeDismiss: BearyEdgeDismissController?
-    /// C4：当前打开的地图子页弱引用（openDiaryMap 内赋值，
-    /// pop 后自动置空）。详情编辑/删除/可见性变化由容器扇到本页
-    /// applyEditedEntry/removeDeletedEntry 时，本页再按 id 转发给子页——
-    /// 容器不持有子页。
-    weak var presentedMapVC: BearyDiaryMapViewController?
+    var mapSource = DiaryMapSource()
     /// C4：当前打开的全量照片页弱引用（morePhotosButtonTapped 内赋值，
     /// dismiss 后自动置空）。详情编辑/删除/可见性变化由容器扇到本页
     /// applyEditedEntry/removeDeletedEntry 时，本页再按 id 转发给照片页——
@@ -111,6 +107,7 @@ class BearyProfileViewController: UIViewController {
     init(ownProfileViewerUserIdValue: Int?) {
         self.viewerUserIdValue = ownProfileViewerUserIdValue
         super.init(nibName: nil, bundle: nil)
+        mapSource.profile = self
     }
 
     required init?(coder: NSCoder) {
@@ -857,6 +854,7 @@ class BearyProfileViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        mapSource.requestIfNeeded()
         yearReviewPageActive = true
         refreshRandomPersonMemory()
         startPeopleRecognitionIfNeeded()
@@ -1011,7 +1009,7 @@ class BearyProfileViewController: UIViewController {
     /// restoreDeletedEntry 按位插回（index 为 nil 表示当时不在语料里）。
     struct ProfileDeleteRemoval {
         let modulesIndex: Int?
-        let mapRemoval: BearyDiaryMapViewController.MapDeleteRemoval?
+        let mapRemoval: UUID?
         let photosRemoval: BearyProfilePhotosViewController.PhotosDeleteRemoval?
     }
 }

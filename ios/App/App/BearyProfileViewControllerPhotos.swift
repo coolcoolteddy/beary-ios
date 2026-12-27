@@ -290,18 +290,19 @@ extension BearyProfileViewController {
     }
 
     @objc func openDiaryMap() {
-        guard viewerUserIdValue != nil else {
+        let entries = mapSource.project(modulesCorpus, includeMissingLocal: true)
+        guard viewerUserIdValue == BearyBookmarkStore.accountId,
+              BearyLocationMap.hasGroups(entries: entries, viewerIsAuthor: isOwnProfile) else {
+            mapSource.requestIfNeeded()
             BearyToast.show(in: view, message: NSLocalizedString("profile.still_loading_retry", comment: ""))
             return
         }
         let mapVC = BearyDiaryMapViewController(
-            initialEntries: modulesCorpus,
+            initialEntries: entries, source: mapSource,
             onOpenEntry: { [weak self] entry in self?.onOpenEntry?(entry) }
         )
         // 审查 G16：地图空态 CTA 经本页 onCompose 转发到容器开编辑器。
         mapVC.onCompose = { [weak self] in self?.onCompose?() }
-        // C4：记下子页，详情编辑/删除/可见性变化扇到本页时再按 id 转发。
-        presentedMapVC = mapVC
         if let nav = navigationController {
             // 已在导航栈内时 push 自带系统左边缘返回手势，不另接 EdgeDismiss。
             nav.pushViewController(mapVC, animated: BearyMotion.animated(true))

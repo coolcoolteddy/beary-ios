@@ -36,6 +36,9 @@ extension BearyDiaryMapViewController {
     }
 
     func regroupAndGeocode() {
+        guard mapSource.isCurrent else { return }
+        mapView.isHidden = false
+        tableView.isHidden = false
         // 扫荡 130：无在途快照时记下当前视野（取数驱动的重算已在
         // fetchAllEntries 记过，不覆盖——取数中途用户拖动才受保护）。
         if !didInitialGeocode, regionBeforeFirstGeocode == nil {
@@ -43,6 +46,7 @@ extension BearyDiaryMapViewController {
         }
         // 重新加载先换代并取消上一轮在途编码：旧回调不得写回新一轮。
         let generation = cancelGeocoding()
+        hierarchyResolveAttempted.removeAll()
         // 空→有内容才是真正的新行（骨架/空态后首批地点行）；已有组
         // 的数据刷新行身份不变，不淡入防每次回包闪一下。
         let hadGroups = !groups.isEmpty
@@ -140,7 +144,7 @@ extension BearyDiaryMapViewController {
     /// 与列表位置按记忆恢复；组内篇变了／组没了才给该地点列表一次
     /// 淡入（其余组与地图不动、不重播）。
     func restoreMapReturnContextIfNeeded() {
-        guard pendingMapReturnRestore else { return }
+        guard mapSource.isCurrent, pendingMapReturnRestore else { return }
         pendingMapReturnRestore = false
         guard let offset = returnTableOffset else { return }
         // 列表位置：先恢复（reloadData 后内容高已定，下一帧再校一次）。
@@ -153,7 +157,7 @@ extension BearyDiaryMapViewController {
         }
         restoreOffset()
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, generation == self.returnRestoreGeneration else { return }
+            guard let self = self, generation == self.returnRestoreGeneration, self.mapSource.isCurrent else { return }
             restoreOffset()
         }
         guard let groupId = returnGroupId else { return }

@@ -44,7 +44,7 @@ extension BearyProfileViewController {
             modulesLocalCorpus = modulesLocalCorpus.map { $0.id == entryId ? patched($0) : $0 }
         }
         // 子页转发（在栈上才有，pop 后弱引用已空）。
-        presentedMapVC?.applyEditedEntry(entry)
+        mapSource.edited(entry)
         presentedPhotosVC?.applyEditedEntry(entry)
         guard isViewLoaded, inCorpus else { return }
         renderModules()
@@ -53,20 +53,17 @@ extension BearyProfileViewController {
     /// 上锁/暗格变化扇入地图子页（2026-12-20 专家 S1 残留）：地图开着时
     /// 从详情上锁/移暗格，返回地图行面当场收起，不留标题摘录。
     func applyLockVaultToMap(_ entry: Entry) {
-        guard let mapVC = presentedMapVC else { return }
-        if entry.isArchived, let entryId = entry.id {
-            _ = mapVC.removeDeletedEntry(entryId: entryId)
-        } else {
-            mapVC.applyEditedEntry(entry)
-        }
+        mapSource.edited(entry)
     }
 
     /// 删帖同步清模型：删帖成功后立即从模块语料摘掉本篇，不只依赖随后重拉。
     /// 乐观删除（本批 ①）：返回摘行前的原位供失败回滚；调用方忽略返回值时行为不变。
     @discardableResult
-    func removeDeletedEntry(entryId: String) -> ProfileDeleteRemoval {
+    func removeDeletedEntry(entryId: String, alreadyPersisted: Bool = false) -> ProfileDeleteRemoval {
         let modulesIndex = modulesCorpus.firstIndex(where: { $0.id == entryId })
-        let mapRemoval = presentedMapVC?.removeDeletedEntry(entryId: entryId)
+        // Legacy migration calls after persistence. Never supersede a live attempt.
+        let mapRemoval = alreadyPersisted ? nil : mapSource.remove(entryId)
+        if alreadyPersisted { mapSource.invalidate() }
         let photosRemoval = presentedPhotosVC?.removeDeletedEntry(entryId: entryId)
         modulesCorpus.removeAll { $0.id == entryId }
         modulesServerCorpus.removeAll { $0.id == entryId }
@@ -88,9 +85,7 @@ extension BearyProfileViewController {
                 modulesLocalCorpus.append(entry)
             }
         }
-        if let mapRemoval = removal.mapRemoval {
-            presentedMapVC?.restoreDeletedEntry(entry, removal: mapRemoval)
-        }
+        if let ticket = removal.mapRemoval { mapSource.restore(entry, ticket: ticket) }
         if let photosRemoval = removal.photosRemoval {
             presentedPhotosVC?.restoreDeletedEntry(entry, removal: photosRemoval)
         }

@@ -20,6 +20,7 @@ extension BearyDiaryMapViewController {
     /// 续拉在途置 isLoadingMore，脚部亮三点；回包由 applySharedLoad 的
     /// defer 清旗并切脚部态。
     func loadMoreEntries() {
+        guard mapSource.isCurrent else { mapSource.requestIfNeeded(); return }
         if fetchInterrupted, let before = fetchResumeBefore, let beforeId = fetchResumeBeforeId {
             // 中断续拉走共用入口的 resume（从游标续翻，合并已收页，不从头重拉）。
             isLoadingMore = true
@@ -33,7 +34,7 @@ extension BearyDiaryMapViewController {
             let generation = loadGeneration
             BearySharedEntryLoader.shared.loadResuming(
                 scope: entriesScope, resumeBefore: before, resumeBeforeId: beforeId,
-                resumePage: fetchResumePage, existing: fetchCollected
+                resumePage: fetchResumePage, existing: fetchCollected, cacheResult: false
             ) { [weak self] load in
                 DispatchQueue.main.async {
                     guard let self = self, generation == self.loadGeneration else { return }
@@ -54,7 +55,7 @@ extension BearyDiaryMapViewController {
             let generation = loadGeneration
             BearySharedEntryLoader.shared.loadResuming(
                 scope: entriesScope, resumeBefore: before, resumeBeforeId: beforeId,
-                resumePage: 1, existing: fetchCollected
+                resumePage: 1, existing: fetchCollected, cacheResult: false
             ) { [weak self] load in
                 DispatchQueue.main.async {
                     guard let self = self, generation == self.loadGeneration else { return }
@@ -103,6 +104,7 @@ extension BearyDiaryMapViewController {
     }
 
     func fetchAllEntries(resetSilentRetry: Bool = true) {
+        guard mapSource.isCurrent else { mapSource.requestIfNeeded(); return }
         // 开发者模式强制态（仅内存）：不发请求，按强制态渲染。
         if BearyDevPreviewState.forcedMap != .none {
             applyDevForcedMap()
@@ -144,6 +146,8 @@ extension BearyDiaryMapViewController {
     /// 完整 → 整批成表；部分 → 按有无旧数据成表或保旧表 + 续拉游标；
     /// nil（首页面失败）→ 无数据走失败页、有数据保旧表。
     func applySharedLoad(_ load: BearySharedEntryLoader.SharedEntryLoad?) {
+        guard mapSource.isCurrent, fetchLoadEpoch == BearyBookmarkStore.currentOwner().authEpoch,
+              fetchLoadViewerId == SessionManager.shared.currentUser?.id else { return }
         // 续拉收尾（全部退出分支共用）：清在途旗、按最新取数态切脚部。
         defer {
             isLoadingMore = false
@@ -172,10 +176,8 @@ extension BearyDiaryMapViewController {
             }
             return
         }
-        // 暗格篇不进地图（2026-12-09 暗格）：定位是暗格内容，地图不得露。
-        // 上锁篇计入但只以安全投影进（2026-12-20 专家 S1）：标题/正文/
-        // 媒体已剥，行只显上锁占位，锁住的内容不经地图露出来。
-        fetchCollected = load.entries.filter { $0.isCountable }.map { $0.mapSafeProjection }
+        guard mapSource.acceptPage(load.entries) else { return }
+        fetchCollected = mapSource.project(load.entries)
         fetchResumeBefore = load.resumeBefore
         fetchResumeBeforeId = load.resumeBeforeId
         fetchResumePage = load.resumePage
@@ -242,7 +244,7 @@ extension BearyDiaryMapViewController {
         fetchCapped = load.isCapped
         // 触顶时不留行旁入口（审计新一轮 03 的入口已由脚部取代）：有续拉游标
         // 时滑到底自动续拉，无游标（末页满页却无 createdAt/id）则到头。
-        allEntries = fetchCollected
+        allEntries = load.isCapped ? fetchCollected : mapSource.project(load.entries, includeMissingLocal: true)
         regroupAndGeocode()
         // 失败页收起过 sheet：取数成功后补弹回来（用户没手动收过时才有此旗）。
         if listSheetDismissedForFailure {
@@ -309,7 +311,7 @@ extension BearyDiaryMapViewController {
             BearySharedEntryLoader.shared.loadResuming(
                 scope: entriesScope, resumeBefore: before, resumeBeforeId: beforeId,
                 resumePage: isPartial ? fetchResumePage : fetchLastResumePage,
-                existing: fetchCollected
+                existing: fetchCollected, cacheResult: false
             ) { [weak self] load in
                 DispatchQueue.main.async {
                     guard let self = self, generation == self.loadGeneration else { return }

@@ -8,7 +8,17 @@ extension BearyDiaryMapViewController {
 
     // MARK: - MKMapViewDelegate
 
+    private func ownsAnnotation(_ annotation: MKAnnotation) -> Bool {
+        guard mapSource.isCurrent else { return false }
+        if let cluster = annotation as? MKClusterAnnotation {
+            return !cluster.memberAnnotations.isEmpty && cluster.memberAnnotations.allSatisfy(ownsAnnotation)
+        }
+        guard let pin = annotation as? DiaryMapAnnotation else { return false }
+        return clusterAnnotations[pin.clusterId] === pin
+    }
+
     func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+        guard ownsAnnotation(annotation) else { return nil }
         // 聚合针（2026-12-13 数字恒为 1 修）：大范围下同城各组大头针互相遮盖，
         // 只看见最上面一根的组内篇数（常为 1）。开系统 clustering，簇针数字
         // = 簇内各组篇数之和（区域总篇数），不是簇内针数；放大逐级散开，
@@ -73,7 +83,7 @@ extension BearyDiaryMapViewController {
     }
 
     func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-        guard let annotation = view.annotation else { return }
+        guard let annotation = view.annotation, ownsAnnotation(annotation) else { return }
         if let cluster = annotation as? MKClusterAnnotation {
             mapView.deselectAnnotation(annotation, animated: false)
             zoomIntoCluster(cluster)
@@ -126,7 +136,7 @@ extension BearyDiaryMapViewController {
     /// 不重播。减动效直接显（登记照样消费，不留给下次）。
     func mapView(_ mapView: MKMapView, didAdd views: [MKAnnotationView]) {
         for view in views {
-            guard let pin = view.annotation as? DiaryMapAnnotation,
+            guard let pin = view.annotation as? DiaryMapAnnotation, ownsAnnotation(pin),
                   pendingAnnotationFadeIds.remove(pin.clusterId) != nil else { continue }
             guard BearyMotion.animated(true) else {
                 view.alpha = 1
