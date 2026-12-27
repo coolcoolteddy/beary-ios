@@ -2820,7 +2820,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private func pullLatestOnce(retriedAfterTokenExpiry: Bool = false) async throws {
-        let interval = BearyPerf.begin("sync.pull")
+        let interval = BearyPerf.begin(BearyPerf.Name.syncPull)
         defer { BearyPerf.end(interval) }
         try await ensureEngine()
         guard let engine = stateLock.withLock({ engine }) else { throw Self.accountGateError() }

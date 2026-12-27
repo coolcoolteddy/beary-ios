@@ -1508,7 +1508,7 @@ enum BearyDiaryAttachmentStore {
     static func applyRemoteAttachments(
         _ remote: [BearyAttachmentSyncRecord], accountId: Int?,
         excludedEntryIds: Set<String>) -> [BearyAttachmentSyncRecord]? {
-        let interval = BearyPerf.begin("sync.attachment.apply")
+        let interval = BearyPerf.begin(BearyPerf.Name.syncAttachmentApply)
         defer { BearyPerf.end(interval) }
         metaLock.lock()
         defer { metaLock.unlock() }
@@ -1719,7 +1719,7 @@ enum BearyDiaryAttachmentStore {
     static func missingByteRecords(
         _ records: [BearyAttachmentSyncRecord], accountId: Int?)
         -> [BearyAttachmentSyncRecord] {
-        BearyPerf.measure("sync.attachment.missing") {
+        BearyPerf.measure(BearyPerf.Name.syncAttachmentMissing) {
             records.filter {
                 $0.deleted == 0 && presentByteURL($0, accountId: accountId) == nil
             }
