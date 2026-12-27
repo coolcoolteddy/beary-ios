@@ -756,6 +756,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             self.profileAssetsMirror = nil
             self.pendingSaves = [:]
             self.pendingDeletes = []
+            self.diaryBuilds = .init()
             self.pendingDraftAssetRepairs = [:]
             self.providedDraftSaves = [:]
             self.draftSendCycle = nil
@@ -1626,6 +1627,8 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     private var profileAssetsMirror: CKRecord?
     private var pendingSaves: [CKRecord.ID: CKRecord] = [:]
     private var pendingDeletes: Set<CKRecord.ID> = []
+    // Protected by stateLock alongside pendingSaves and pendingDeletes.
+    private var diaryBuilds = BearyCloudBatchBoundary.DiaryBuilds<CKRecord.ID>()
 
     // Draft provider leases are immutable record identities, not timestamps.
     // A later save for the same recordID must not be settled by an older ACK.
@@ -1910,6 +1913,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
         }
         stateLock.withLock {
             for id in ids {
+                if entryId(from: id) != nil { diaryBuilds.replaced(id) }
                 pendingSaves.removeValue(forKey: id)
                 pendingDeletes.insert(id)
             }
@@ -2542,6 +2546,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             stateLock.withLock {
                 // 与 enqueueDelete 对称：先删后恢复重存时摘掉待删，
                 // 同一 id 不让保存与删除同时待发。
+                if entryId(from: record.recordID) != nil { diaryBuilds.replaced(record.recordID) }
                 pendingDeletes.remove(record.recordID)
                 pendingDraftAssetRepairs.removeValue(forKey: record.recordID)
                 pendingSaves[record.recordID] = record
@@ -2562,6 +2567,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             guard isLifecycleActive else { return }
             let id = recordID(for: entryId)
             stateLock.withLock {
+                diaryBuilds.replaced(id)
                 pendingSaves.removeValue(forKey: id)
                 pendingDeletes.insert(id)
                 engine?.state.add(pendingRecordZoneChanges: [.deleteRecord(id)])
@@ -5919,7 +5925,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
 
     /// A delete has no record-provider callback; re-read current local proof and
     /// pending ownership after building the async batch, before SDK submission.
-    private func revalidateBatchDeletionProof(_ requested: Set<CKRecord.ID>,
+    private func revalidateBatchDeletionProof(_ requested: Set<CKRecord.ID>, batch: UUID,
                                               syncEngine: CKSyncEngine) -> Bool {
         guard isLifecycleActive, stateLock.withLock({ engine === syncEngine }) else { return false }
         let pending = stateLock.withLock { pendingDeletes }
@@ -5933,7 +5939,7 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         return transportLifetime.performIfActive {
             guard isLifecycleActive else { return false }
             return stateLock.withLock {
-                guard engine === syncEngine else { return false }
+                guard engine === syncEngine, diaryBuilds.unchanged(batch, ids: requested) else { return false }
                 // A save/restoration may have superseded a pending delete while
                 // the batch or the byte proof suspended/ran. Never recreate it.
                 let noLongerPending = requested.filter {
@@ -6076,6 +6082,74 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         }
     }
 
+    // Use the transport's existing identity, including a resolved local-only
+    // account. The post-publish refetch gate requires a signed-in user.
+    private struct DiaryBatchOwner {
+        let identity: BearyTransportCommitIdentity
+        let session = SessionManager.shared.currentSessionGeneration
+        let owner = BearyPeoplePublicationFence.shared.rowOwnerGeneration
+        let mutation = BearyLocalClearDurableState.captureLocalMutation()
+        let clear = BearyCloudKitCheckpointStore.currentClearEpoch
+        let bucket = BearyEntrySync.shared.purgeGeneration(forAccountId: BearyEntrySyncStore.localBucketAccountId)
+        let admitted: Bool
+
+        init(_ transport: BearyCloudKitSync) {
+            let ticket = BearyTransportCommitIdentity(accountId: transport.accountId, transport: transport)
+            identity = ticket
+            admitted = ticket.isCurrent(transport: transport)
+                && BearyCloudBatchBoundary.matchesDiaryAccount(transport.accountId, auth: BearyAPI.shared.authAccountId)
+                && !BearyLocalClearDurableState.hasUnresolved
+        }
+
+        func current(_ transport: BearyCloudKitSync) -> Bool {
+            admitted && identity.isCurrent(transport: transport)
+                && BearyCloudBatchBoundary.matchesDiaryAccount(transport.accountId, auth: BearyAPI.shared.authAccountId)
+                && SessionManager.shared.currentSessionGeneration == session
+                && BearyPeoplePublicationFence.shared.rowOwnerGeneration == owner
+                && BearyLocalClearDurableState.acceptsLocalMutation(mutation)
+                && !BearyLocalClearDurableState.hasUnresolved
+                && BearyCloudKitCheckpointStore.currentClearEpoch == clear
+                && BearyEntrySync.shared.purgeGeneration(forAccountId: BearyEntrySyncStore.localBucketAccountId) == bucket
+        }
+
+        func commit(_ source: BearyEntrySyncStore.RowSnapshot, on transport: BearyCloudKitSync,
+                    install: () -> Bool) -> Bool {
+            BearyLocalClearDurableState.withLocalMutation(mutation) {
+                BearyPeoplePublicationFence.shared.installRefetch(source: source, authorized: { current(transport) }) {
+                    BearySyncRouter.withPhotoRecoveryEpoch(identity.routeEpoch, commit: install)
+                }
+            } ?? false
+        }
+    }
+
+    // Only the final in-memory handoff runs under the existing publication
+    // fence. Neither the transport nor engine lock may wait here. A missed
+    // handoff leaves both pending collections available for the next build.
+    private func acceptsDiaryHandoff(_ batch: UUID, syncEngine: CKSyncEngine, cycle: UUID?,
+                                     owner: DiaryBatchOwner,
+                                     source: BearyEntrySyncStore.RowSnapshot?,
+                                     saves: Set<CKRecord.ID>, deletes: Set<CKRecord.ID>) -> Bool {
+        guard isLifecycleActive, let cycle, let source else { return false }
+        return owner.commit(source, on: self) {
+            transportLifetime.tryPerformIfActive {
+                guard stateLock.try() else { return false }
+                defer { stateLock.unlock() }
+                guard engine === syncEngine,
+                      draftSendCycle?.permits(engine: syncEngine, token: cycle) == true else { return false }
+                guard diaryBuilds.accepts(batch, saves: saves, deletes: deletes,
+                                          pendingSaves: pendingSaves, pendingDeletes: pendingDeletes,
+                                          recordID: { $0.recordID }) else { return false }
+                return BearyICloudAccountGate.withConfirmedAccountPhotoCommit {
+                    guard Self.deletingLock.try() else { return false }
+                    defer { Self.deletingLock.unlock() }
+                    guard !Self.deletingCloudData else { return false }
+                    diaryBuilds.end(batch)
+                    return true
+                }
+            } ?? false
+        }
+    }
+
     func nextRecordZoneChangeBatch(
         _ context: CKSyncEngine.SendChangesContext,
         syncEngine: CKSyncEngine
@@ -6087,6 +6161,9 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // 不许把旧日记推进新账号／重建被删的区）。
         guard isLifecycleActive, stateLock.withLock({ engine === syncEngine }),
               !BearyICloudAccountGate.isPending else { return nil }
+        let batch = UUID()
+        let owner = DiaryBatchOwner(self)
+        let source = BearyEntrySyncStore.RowSnapshot.capture()
         let snapshot = stateLock.withLock { () -> ([CKSyncEngine.PendingRecordZoneChange], UUID?)? in
             guard engine === syncEngine else { return nil }
             let cycle = draftSendCycle.flatMap {
@@ -6097,10 +6174,14 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                 list.append(.saveRecord(id))
             }
             for id in pendingDeletes { list.append(.deleteRecord(id)) }
+            diaryBuilds.begin(batch)
             return (list, cycle)
         }
         guard let (pending, cycle) = snapshot else { return nil }
-        let batch = UUID()
+        var handedOff = false
+        defer {
+            if !handedOff { stateLock.withLock { diaryBuilds.end(batch) } }
+        }
         let purged = BearyTombstoneStore.ids(.purge, accountId: accountId)
         var privateProofs: [String: Bool] = [:]
         var blocked: [CKSyncEngine.PendingRecordZoneChange] = []
@@ -6116,13 +6197,34 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
         // Leave durable outbox and own pending set intact, but withdraw the
         // automatic engine delegate's ineligible requests to avoid hot retries.
         if !blocked.isEmpty {
-            syncEngine.state.remove(pendingRecordZoneChanges: blocked)
+            let blockedIDs = Set(blocked.compactMap { change -> CKRecord.ID? in
+                guard case .deleteRecord(let id) = change else { return nil }
+                return id
+            })
+            // A stale rejection must not withdraw a replacement delete.
+            if blockedIDs.contains(where: { entryId(from: $0) != nil }) {
+                guard owner.current(self), source?.current() == true else { return nil }
+            }
+            guard stateLock.withLock({
+                guard engine === syncEngine, diaryBuilds.unchanged(batch, ids: blockedIDs) else { return false }
+                syncEngine.state.remove(pendingRecordZoneChanges: blocked)
+                return true
+            }) else { return nil }
         }
         guard !inScope.isEmpty else { return nil }
         let deletionIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
             guard case .deleteRecord(let recordID) = change else { return nil }
             return recordID
         })
+        let diarySaves = Set(inScope.compactMap { change -> CKRecord.ID? in
+            guard case .saveRecord(let id) = change, entryId(from: id) != nil else { return nil }
+            return id
+        })
+        let diaryDeletes = deletionIDs.filter { entryId(from: $0) != nil }
+        let hasDiary = !diarySaves.isEmpty || !diaryDeletes.isEmpty
+        if hasDiary {
+            guard cycle != nil, owner.current(self), source?.current() == true else { return nil }
+        }
         let draftSaveIDs = Set(inScope.compactMap { change -> CKRecord.ID? in
             guard case .saveRecord(let recordID) = change, draftId(from: recordID) != nil else { return nil }
             return recordID
@@ -6139,23 +6241,73 @@ extension BearyCloudKitSync: CKSyncEngineDelegate {
                         return self.provideDraftSave(recordID, draftId: draftId, syncEngine: syncEngine,
                                                      cycle: cycle, batch: batch)
                     }
+                    if self.entryId(from: recordID) != nil {
+                        guard let cycle, diarySaves.contains(recordID),
+                              owner.current(self), source?.current() == true else { return nil }
+                        return self.stateLock.withLock {
+                            guard self.engine === syncEngine,
+                                  self.draftSendCycle?.permits(engine: syncEngine, token: cycle) == true,
+                                  self.diaryBuilds.unchanged(batch, ids: [recordID]),
+                                  !self.pendingDeletes.contains(recordID) else { return nil }
+                            return self.pendingSaves[recordID]
+                        }
+                    }
                     return self.stateLock.withLock { self.pendingSaves[recordID] }
                 }
             },
             validateAfterBuild: {
-                self.revalidateBatchDeletionProof(deletionIDs, syncEngine: syncEngine)
+                (!hasDiary || (owner.current(self) && source?.current() == true))
+                    && self.revalidateBatchDeletionProof(deletionIDs, batch: batch, syncEngine: syncEngine)
                     && self.revalidateDraftRepairBatch(draftSaveIDs, syncEngine: syncEngine,
                                                        cycle: cycle, batch: batch)
             })
-        if result == nil {
+        // The helper itself can suspend after validation. Recheck the
+        // original engine, owner, source and pending intent at handoff.
+        guard let result, !Task.isCancelled,
+              !hasDiary || acceptsDiaryHandoff(batch, syncEngine: syncEngine, cycle: cycle,
+                                                owner: owner, source: source,
+                                                saves: diarySaves, deletes: diaryDeletes) else {
             releaseRejectedDraftBatch(syncEngine: syncEngine, cycle: cycle, batch: batch)
+            return nil
         }
+        handedOff = hasDiary
         return result
     }
 }
 
 /// A small SDK-independent seam for testing the actual suspension boundary.
 enum BearyCloudBatchBoundary {
+    // The transport identity already checks the resolved session. A nil
+    // API account is valid only for that resolved local session.
+    static func matchesDiaryAccount(_ accountId: Int, auth: Int?) -> Bool {
+        accountId == (auth ?? SessionManager.localAccountId)
+    }
+
+    // Revocation only. Keep changes for the lifetime of a build, never
+    // infer a successful send or an outbox acknowledgement from this map.
+    struct DiaryBuilds<ID: Hashable> {
+        private var changed: [UUID: Set<ID>] = [:]
+
+        mutating func begin(_ batch: UUID) { changed[batch] = [] }
+        mutating func end(_ batch: UUID) { changed.removeValue(forKey: batch) }
+
+        mutating func replaced(_ id: ID) {
+            for batch in Array(changed.keys) { changed[batch]?.insert(id) }
+        }
+
+        func unchanged(_ batch: UUID, ids: Set<ID>) -> Bool {
+            changed[batch]?.isDisjoint(with: ids) == true
+        }
+
+        func accepts<Record>(_ batch: UUID, saves: Set<ID>, deletes: Set<ID>,
+                             pendingSaves: [ID: Record], pendingDeletes: Set<ID>,
+                             recordID: (Record) -> ID) -> Bool {
+            unchanged(batch, ids: saves) && unchanged(batch, ids: deletes)
+                && saves.allSatisfy { pendingSaves[$0].map(recordID) == $0 && !pendingDeletes.contains($0) }
+                && deletes.allSatisfy { pendingDeletes.contains($0) && pendingSaves[$0] == nil }
+        }
+    }
+
     static func rejected<ID: Hashable>(requested: Set<ID>, pending: Set<ID>,
                                       maySubmit: (ID) -> Bool) -> Set<ID> {
         Set(requested.filter { !pending.contains($0) || !maySubmit($0) })
