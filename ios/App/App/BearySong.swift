@@ -606,8 +606,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     /// 目录搜索走 iTunes Search 公开接口：不依赖 MusicKit App 服务/授权/订阅，
-    /// 返回封面、预览音频与 Apple Music 链接。country=CN 的 iTunes 目录恒为空，
-    /// 本地区无结果时按语言兜底到 TW/HK/US（实测 2026-12-23）。
+    /// 返回封面、预览音频与 Apple Music 链接。country=CN 的 iTunes 目录恒为空
+    /// （实测 2026-12-23），地区为 CN 时直接跳过，按语言兜底到 TW/HK/US。
     private struct ITunesResponse: Decodable {
         struct Item: Decodable {
             var trackId: Int?
@@ -621,14 +621,13 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
     }
 
     private static func searchCatalog(term: String) async throws -> [BearySong] {
-        var countries: [String] = []
-        if let region = Locale.current.region?.identifier { countries.append(region) }
-        if Locale.current.language.languageCode?.identifier == "zh" { countries += ["TW", "HK"] }
-        countries.append("US")
-        var seen = Set<String>()
-        countries = countries.filter { seen.insert($0).inserted }
+        let countries = BearySongCatalogLogic.countries(
+            region: Locale.current.region?.identifier,
+            language: Locale.current.language.languageCode?.identifier)
         var lastError: Error?
         for country in countries {
+            // 已取消就不再进下一个国别，取消错误上抛给调用方。
+            try Task.checkCancellation()
             var components = URLComponents(string: "https://itunes.apple.com/search")! // local-first: allow song catalog search
             components.queryItems = [
                 URLQueryItem(name: "term", value: term),
@@ -654,6 +653,8 @@ final class BearySongPickerViewController: UIViewController, UITableViewDataSour
                 }
                 if !found.isEmpty { return found }
             } catch {
+                if BearySongCatalogLogic.isCancellation(error) { throw error }
+                try Task.checkCancellation()
                 lastError = error
             }
         }

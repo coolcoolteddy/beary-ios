@@ -42,16 +42,17 @@ extension BearySettingsViewController {
                 // 持久队列（signOutLocally 会删保管库项，事后抄不到）；本地 token
                 // 无论如何丢弃，本次登出请求落定成功即撤条，失败留待下次启动／
                 // 回前台按退避补发，服务端会话不再因一次失败就永远活着。
-                if let accountId = accountId, let token = SessionManager.shared.currentSessionToken() {
+                var enqueued = false
+                if let accountId = accountId, let token = SessionManager.shared.currentSessionToken(), !token.isEmpty {
                     BearyLogoutQueue.enqueue(userId: accountId, token: token)
+                    enqueued = true
                 }
-                // 登出 POST 后台跑：任务在调用内同步创建并 resume，请求头／cookie
-                // 已定死在任务里，随后清本地态不影响在途请求；回包成功即撤登出
-                // 队列表项，失败不回滚、不提示（队列留待补发）。
-                BearyAPI.shared.logout { result in
-                    if case .success = result, let accountId = accountId {
-                        BearyLogoutQueue.remove(userId: accountId)
-                    }
+                // 登出只走一条路：入队即试发、成功撤条、失败退避补发，
+                // 不再另直发一次（双发时任一成功都可能撤掉另一枚
+                // token 的条目）。只有抄不到 token、没入队时，才直发
+                // 一次 cookie 登出兜底；成败不回滚、不提示。
+                if !enqueued {
+                    BearyAPI.shared.logout { _ in } // local-first: allow explicit logout when no token was queued
                 }
                 guard SessionManager.shared.isCurrentAuthSession(accountId: accountId, epoch: epoch) else {
                     if let accountId = accountId {
