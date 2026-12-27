@@ -4,6 +4,36 @@ import UIKit
 // Deliberately fixed Chinese-language fixture scalars, independent of the host locale.
 // These are test input/expectation data, not localized interface copy.
 final class BearyTimelineDateRowTests: XCTestCase {
+    // Native constraint probe for required-width fitting on an installed
+    // header: geometry is measured without zeroing the live table header.
+    @MainActor
+    func testRepeatedHeaderFittingKeepsInstalledFrameAndTableHeaderIdentity() {
+        let table = UITableView(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let header = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
+        let content = UIView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: header.topAnchor),
+            content.bottomAnchor.constraint(equalTo: header.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            content.heightAnchor.constraint(equalToConstant: 120)
+        ])
+        table.tableHeaderView = header
+        let initial = header.frame
+        let offset = table.contentOffset
+        for _ in 0..<12 {
+            let fitting = header.systemLayoutSizeFitting(
+                CGSize(width: table.bounds.width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel)
+            XCTAssertEqual(fitting.height, 120, accuracy: 0.5)
+            XCTAssertEqual(header.frame, initial)
+            XCTAssertTrue(table.tableHeaderView === header)
+            XCTAssertEqual(table.contentOffset, offset)
+        }
+    }
+
     @MainActor
     func testExactFitAndHalfPointOverflow() {
         // 288 - (28 + 8 + 13 + 4 + 13 + 6) = 216.

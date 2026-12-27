@@ -1094,7 +1094,7 @@ extension BearyTimelineViewController {
     /// 空态，不留旧日记挂屏（2026-12-23 真机：清后要退 App
     /// 重进才消失）。reloadTimeline 自带模型重置与首拉。
     @objc func handleLocalDataDidClear() {
-        pendingSyncRefresh = false
+        timelineSyncRefresh.retire()
         clearDayCacheForAccountChange()
         hideWelcomeBackCard()
         reloadTimeline()
@@ -1106,58 +1106,150 @@ extension BearyTimelineViewController {
         let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
         guard note.userInfo?["accountId"] as? Int == effectiveAccountId,
               note.userInfo?["diaryFailed"] as? Bool != true else { return }
-        if tableView.isDragging || tableView.isDecelerating {
-            pendingSyncRefresh = true
+        timelineSyncRefresh.noteSyncCompletion()
+        refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
+    }
+
+    private var syncRefreshCanRun: Bool {
+        syncRefreshPageVisible && !syncRefreshAppearanceSuspended && isViewLoaded && !view.isHidden
+            && view.window?.windowScene?.activationState == .foregroundActive
+    }
+
+    private var syncRefreshBlocksLayout: Bool {
+        !syncRefreshCanRun || tableView.isTracking || tableView.isDragging || tableView.isDecelerating
+            || tableView.hasUncommittedUpdates
+    }
+
+    /// Chrome owns logical page visibility independently of controller
+    /// appearance. A permanently visible split column is still a live
+    /// timeline; a transient edge-swipe preview is not.
+    func setSyncRefreshPageVisible(_ visible: Bool) {
+        guard syncRefreshPageVisible != visible else { return }
+        syncRefreshPageVisible = visible
+        if visible {
+            consumePendingSyncRefreshIfNeeded()
+        } else {
+            timelineSyncRefresh.cancelIdleRetry()
+        }
+    }
+
+    /// Coalesce a burst of sync notifications and finish scrolling before
+    /// applying the newest exact owner/archive snapshot.
+    func consumePendingSyncRefreshIfNeeded() {
+        guard timelineSyncRefresh.pending, timelineSyncRefresh.active == nil else { return }
+        guard !syncRefreshBlocksLayout else {
+            schedulePendingSyncRefreshIdleCheck()
             return
         }
-        refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
+        let accountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
+        refreshTimelineFromLocalAfterSync(accountId: accountId)
     }
 
-    /// 消费挂起的同步刷新（滚动停稳时调）：仍在    /// 滚动中则继续挂起；账号已变则丢弃（切号自有重拉路）。
-    func consumePendingSyncRefreshIfNeeded() {
-        guard pendingSyncRefresh,
-              !tableView.isDragging,
-              !tableView.isDecelerating else { return }
-        pendingSyncRefresh = false
-        let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
-        refreshTimelineFromLocalAfterSync(accountId: effectiveAccountId)
+    /// A long press may end without a drag callback; a batch can also
+    /// outlast a single check. Only while this page is active, continue one
+    /// low-frequency settle probe (0.5s, 1s, then 2s), never another archive
+    /// read or layout while UIKit is busy. Real lifecycle/scroll hooks
+    /// consume immediately; a canceled token cannot revive an old probe.
+    private func schedulePendingSyncRefreshIdleCheck() {
+        guard syncRefreshCanRun, let retry = timelineSyncRefresh.scheduleIdleRetry() else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + retry.delay) { [weak self] in
+            guard let self, self.timelineSyncRefresh.fireIdleRetry(retry.token) else { return }
+            guard self.syncRefreshCanRun else {
+                self.timelineSyncRefresh.cancelIdleRetry()
+                return
+            }
+            self.consumePendingSyncRefreshIfNeeded()
+        }
     }
 
-    /// 同步落盘后静默重读本地桶对齐时间线：不发网络、不转菊花，读盘
-    /// 失败静默保留现表。保留选中日与滚动位置；已翻页的行数不缩水
-    /// （本地全量取已显示条数与首屏条数的较大者），当日面板与日缓存
-    /// 同批对齐，删改篇不靠下拉才消失。
     func refreshTimelineFromLocalAfterSync(accountId: Int) {
+        guard let token = timelineSyncRefresh.request(blocked: syncRefreshBlocksLayout) else {
+            schedulePendingSyncRefreshIdleCheck()
+            return
+        }
         let sourceOwner = BearyBookmarkStore.currentOwner()
-        // 读盘走后台（loadReadableEntries 同步读盘口径），回主线程再落表；
-        // 读盘期间账号已变则丢弃，开始编辑/滚动则转挂起等停稳消费。
+        guard sourceOwner.accountId == accountId, let bucket = BearyLocalBucket.confirmedBucket(),
+              let authority = BearyEntrySyncStore.TimelineRead(timelineReadContext(bucket)) else {
+            _ = timelineSyncRefresh.finish(token)
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            // 可读日并集优先（坏日跳过）；同步删空时无可读日回 nil，
-            // 再认完整空档的空数组，两者都取不到才静默保留现表。
             let revisionBeforeRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
-            guard let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
-                    ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId) else { return }
-            let sorted = local.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let local = BearyEntrySyncStore.loadReadableEntries(accountId: accountId)
+                ?? BearyEntrySyncStore.loadAllEntries(accountId: accountId)
+            let sorted = local?.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
             let revisionAfterRead = BearyEntrySyncStore.archiveRevision(accountId: accountId)
             DispatchQueue.main.async {
-                guard let strongSelf = self else { return }
-                let effectiveAccountId = SessionManager.shared.currentUser?.id ?? BearySampleDiaries.guestAccountId
-                guard effectiveAccountId == accountId else { return }
-                if strongSelf.tableView.isDragging || strongSelf.tableView.isDecelerating {
-                    strongSelf.pendingSyncRefresh = true
+                guard let self, self.timelineSyncRefresh.finish(token) else { return }
+                defer { self.consumePendingSyncRefreshIfNeeded() }
+                guard BearyLocalBucket.confirmedBucket() == bucket,
+                      authority.admits(self.timelineReadContext(bucket)) else { return }
+                if self.syncRefreshBlocksLayout {
+                    self.timelineSyncRefresh.deferRefresh()
+                    self.schedulePendingSyncRefreshIdleCheck()
                     return
                 }
-                let stableRevision = revisionBeforeRead == revisionAfterRead ? revisionAfterRead : nil
-                strongSelf.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId,
-                    photoRetryRevision: stableRevision, footerSourceOwner: sourceOwner.accountId == accountId ? sourceOwner : nil)
+                // A partial or superseded read cannot roll the visible list
+                // back across a later commit. A queued sync gets a fresh read.
+                guard let sorted else { return }
+                guard revisionBeforeRead == revisionAfterRead,
+                      revisionAfterRead == BearyEntrySyncStore.archiveRevision(accountId: accountId) else {
+                    self.timelineSyncRefresh.deferUnstableReadOnce()
+                    return
+                }
+                self.applySyncedLocalTimeline(sorted, photoRetryAccount: accountId,
+                    photoRetryRevision: revisionAfterRead, footerSourceOwner: sourceOwner)
             }
+        }
+    }
+
+    private struct SyncViewportAnchor {
+        let occurrence: BearyEntrySyncStore.TimelineSyncOccurrence
+        let viewportOffset: CGFloat
+    }
+
+    private func syncOccurrenceSections(_ sections: [DaySection]) -> [BearyEntrySyncStore.TimelineSyncOccurrence.Section] {
+        sections.map { .init(dayKey: $0.dayKey, ids: $0.entries.map(\.id)) }
+    }
+
+    private func captureSyncViewportAnchors() -> [SyncViewportAnchor] {
+        let sections = currentSections()
+        let identities = syncOccurrenceSections(sections)
+        return (tableView.indexPathsForVisibleRows ?? []).sorted().compactMap { path in
+            guard sections.indices.contains(path.section),
+                  let row = entryRow(forTableRow: path.row, section: path.section),
+                  let occurrence = BearyEntrySyncStore.TimelineSyncOccurrence.capture(section: path.section,
+                                                                        row: row, in: identities),
+                  let cell = tableView.cellForRow(at: path) as? BearyTimelineCell,
+                  cell.displayedEntryId == occurrence.entryID else { return nil }
+            return SyncViewportAnchor(occurrence: occurrence,
+                viewportOffset: tableView.rectForRow(at: path).minY - tableView.contentOffset.y)
+        }
+    }
+
+    private func restoreSyncViewport(_ anchors: [SyncViewportAnchor], fallback: CGPoint, wasAtTop: Bool) {
+        let identities = syncOccurrenceSections(currentSections())
+        let inset = tableView.adjustedContentInset
+        let minimum = -inset.top
+        let maximum = max(minimum, tableView.contentSize.height - tableView.bounds.height + inset.bottom)
+        var target = wasAtTop ? minimum : min(max(fallback.y, minimum), maximum)
+        for anchor in wasAtTop ? [] : anchors {
+            guard let position = anchor.occurrence.resolve(in: identities) else { continue }
+            let path = tableIndexPath(forEntryRow: position.row, section: position.section)
+            guard path.section < tableView.numberOfSections,
+                  path.row < tableView.numberOfRows(inSection: path.section) else { continue }
+            target = BearyScrollAnchor.clampedOffsetY(in: tableView, rowTop: tableView.rectForRow(at: path).minY,
+                viewportOffset: anchor.viewportOffset, contentInset: inset)
+            break
+        }
+        if abs(target - tableView.contentOffset.y) > 0.5 {
+            tableView.setContentOffset(CGPoint(x: fallback.x, y: target), animated: false)
         }
     }
 
     /// 同步后本地全量落表（主线程）：保留选中日与滚动位置。
     func applySyncedLocalTimeline(_ sorted: [Entry], photoRetryAccount: Int, photoRetryRevision: Int?,
                                   footerSourceOwner: BearyBookmarkProjection.Owner? = nil) {
-        timelineCacheLoad &+= 1
         let shownCount = max(timelineEntries.count, firstPageLimit)
         let shown = Array(sorted.prefix(shownCount))
         if let owner = footerSourceOwner {
@@ -1171,6 +1263,9 @@ extension BearyTimelineViewController {
         // 此前照样整表 reloadData＋layoutIfNeeded，同步密时首页反复
         // 重排重绘、点按被落表抢主线程。显示行 id＋updatedAt 序列
         // 与现表全等且已是 loaded 态时只更新 hasMore，不碰表。
+        // Every accepted sync invalidates earlier local cache handoffs,
+        // even when the visible rows themselves need no new layout.
+        timelineCacheLoad &+= 1
         let unchanged = timelineState == .loaded
             && shown.count == timelineEntries.count
             && zip(shown, timelineEntries).allSatisfy {
@@ -1195,7 +1290,10 @@ extension BearyTimelineViewController {
             }
             return
         }
+        // Capture the actual visible occurrence before committing new rows.
         let offset = tableView.contentOffset
+        let wasAtTop = offset.y <= -tableView.adjustedContentInset.top + 0.5
+        let anchors = wasAtTop ? [] : captureSyncViewportAnchors()
         timelineEntries = shown
         timelineHasMore = sorted.count > timelineEntries.count
         timelineState = .loaded
@@ -1211,12 +1309,10 @@ extension BearyTimelineViewController {
             dayState = .loaded
         }
         tableView.reloadData()
-        tableView.layoutIfNeeded()
-        let maxOffsetY = max(-tableView.adjustedContentInset.top,
-                             tableView.contentSize.height - tableView.bounds.height + tableView.adjustedContentInset.bottom)
-        tableView.contentOffset = CGPoint(x: offset.x, y: min(offset.y, maxOffsetY))
         updateCountsLabel()
         refreshHeaderHeight()
         updateChrome()
+        tableView.layoutIfNeeded()
+        restoreSyncViewport(anchors, fallback: offset, wasAtTop: wasAtTop)
     }
 }

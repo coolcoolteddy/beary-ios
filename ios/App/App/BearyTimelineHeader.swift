@@ -582,6 +582,7 @@ extension BearyTimelineViewController {
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
         consumePendingLocateHighlight()
+        consumePendingSyncRefreshIfNeeded()
         consumeDeferredWelcomeBack()
     }
 
@@ -705,31 +706,27 @@ extension BearyTimelineViewController {
         }
         headerHeightNeedsRefresh = false
         lastHeaderWidth = width
-        headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: 0)
-        let size = headerContainer.systemLayoutSizeFitting(
-            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
-            withHorizontalFittingPriority: .required,
-            verticalFittingPriority: .fittingSizeLevel
-        )
-        if headerContainer.frame.height != size.height {
-            headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: size.height)
+        let size = fittingHeaderHeight()
+        // Measuring must not collapse the installed table header first.
+        // Reassigning an unchanged header invalidates every row's geometry.
+        if abs(headerContainer.frame.width - width) >= 0.5
+            || abs(headerContainer.frame.height - size) >= 0.5 {
+            headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: size)
             tableView.tableHeaderView = headerContainer
         }
-        // 表头高变了（月历行数／筛选条／卡片显隐）空态表尾高重算，
-        // 空态中心仍落在表头下方剩余区的上三分之一。
         resizeTimelineEmptyFooter()
     }
 
     func fittingHeaderHeight() -> CGFloat {
         let width = tableView.bounds.width
         guard width > 0 else { return headerContainer.frame.height }
-        headerContainer.frame = CGRect(x: 0, y: 0, width: width, height: 0)
-        let size = headerContainer.systemLayoutSizeFitting(
+        // A required-width fitting target can measure the content without
+        // mutating the currently visible tableHeaderView.frame.
+        return headerContainer.systemLayoutSizeFitting(
             CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required,
             verticalFittingPriority: .fittingSizeLevel
-        )
-        return size.height
+        ).height
     }
 
     /// TL-4 翻页/切换动效（审计 14 重构）：目标切换与补拉请求先行——
@@ -1042,6 +1039,7 @@ extension BearyTimelineViewController {
 
     @objc func handleWelcomeBackSceneActivation(_ note: Notification) {
         guard let scene = note.object as? UIScene, scene === viewIfLoaded?.window?.windowScene else { return }
+        consumePendingSyncRefreshIfNeeded()
         consumeDeferredWelcomeBack()
     }
 
