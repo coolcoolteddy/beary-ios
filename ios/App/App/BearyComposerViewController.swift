@@ -672,6 +672,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// In-memory provenance of an automatic weather sample. Legacy draft
     /// metadata keeps its recorded auto/manual flag, not an invented source.
     var automaticWeatherCoordinates: WeatherCoordinates?
+    /// A retry owns its existing document/generation and weather request cell.
+    /// Cleared with weather invalidation or its own accepted completion.
+    var manualWeatherRetry: (scope: MetadataScope, generation: Int, coordinates: WeatherCoordinates)?
     /// 选地点天气取数进行中：自动填天气不抢代次（见 autoFillWeatherIfNeeded）。
     var pickedLocationWeatherFetchInFlight = false
     /// 新篇自动填位置进行中：天气自动填回落让路，等位置落定后再取天气。

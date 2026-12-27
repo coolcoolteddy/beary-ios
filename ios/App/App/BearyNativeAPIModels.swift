@@ -715,6 +715,13 @@ extension BearyAPI {
         return "\(latCell),\(lonCell)"
     }
 
+    static func sameWeatherRequestCell(latitude: Double, longitude: Double,
+                                       otherLatitude: Double, otherLongitude: Double) -> Bool {
+        guard latitude.isFinite, longitude.isFinite, otherLatitude.isFinite, otherLongitude.isFinite else { return false }
+        return weatherCacheCell(latitude: latitude, longitude: longitude)
+            == weatherCacheCell(latitude: otherLatitude, longitude: otherLongitude)
+    }
+
     private static func cachedRecentWeather(latitude: Double?, longitude: Double?) -> (weatherKey: String?, temperature: Int, city: String?, fetchedAt: Date, fromCache: Bool)? {
         let defaults = UserDefaults.standard
         let cell = weatherCacheCell(latitude: latitude, longitude: longitude)
