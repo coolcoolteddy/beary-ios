@@ -165,6 +165,7 @@ extension BearyChromeViewController {
         }
         // G1：边缘返回——根页右滑关整个标签 modal；嵌套标签页（栈内第 2 层起）
         // 不走这里（shouldAllow 拦下），由系统导航 pop 手势＋自有顶栏返回钮回上一级。
+        retireShareNavigationOrigin()
         let (nav, tagEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController()) { edgeDismiss, nav in
             edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
                 nav?.viewControllers.count == 1
@@ -198,6 +199,7 @@ extension BearyChromeViewController {
         } else if coverFlight != nil {
             coverFlight?.targetView = page.coverFlightTargetView
         }
+        retireShareNavigationOrigin()
         let (nav, collectionsEdgeDismiss) = presentFullscreenNav(root: page, from: topmostViewController(), coverFlight: coverFlight) { edgeDismiss, nav in
             edgeDismiss.shouldAllowInteractiveDismiss = { [weak nav] in
                 nav?.viewControllers.count == 1

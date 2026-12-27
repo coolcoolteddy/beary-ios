@@ -278,10 +278,22 @@ extension BearyChromeViewController {
         vc.removeFromParent()
     }
 
+    /// Existing navigation is the original share-intent retirement boundary.
+    func retireShareNavigationOrigin() {
+        let source = topmostViewController()
+        if source === self {
+            if currentPage == .timeline { BearyShareImageOptionsViewController.retireHost(timelineVC) }
+            BearyShareImageOptionsViewController.retireHost(splitDetailVC)
+        } else {
+            BearyShareImageOptionsViewController.retireHost((source as? UINavigationController)?.topViewController ?? source)
+        }
+    }
+
     /// 关右栏详情并上报 onDismissed（modal 时由 viewDidDisappear
     /// isBeingDismissed 触发，内嵌摘除不走那条，须手动同口径上报）。
     func closeSplitDetail() {
         guard let detail = splitDetailVC else { return }
+        BearyShareImageOptionsViewController.retireHost(detail)
         splitDetailVC = nil
         if splitComposerVC == nil { splitPaneOriginPage = nil }
         detail.onCloseRequest = nil
@@ -318,6 +330,7 @@ extension BearyChromeViewController {
     /// 不再切过去就销毁。编辑器正常切页被 showPage 拦截（带反馈），
     /// 这里藏编辑器只是其他路径改页时的兜底。
     func parkSplitPane() {
+        BearyShareImageOptionsViewController.retireHost(splitDetailVC)
         splitDetailVC?.view.isHidden = true
         splitComposerVC?.view.isHidden = true
         splitComposerVC?.setHandoffPaneParked(true)
@@ -392,6 +405,7 @@ extension BearyChromeViewController {
         DispatchQueue.main.async { [weak self, weak vc] in
             guard let self = self, let vc = vc, isCurrent() else { return }
             if self.currentPage != .timeline {
+                BearyShareImageOptionsViewController.retireHost(vc)
                 vc.view.isHidden = true
                 (vc as? BearyComposerViewController)?.setHandoffPaneParked(true)
                 return
@@ -436,6 +450,11 @@ extension BearyChromeViewController {
             return nil
         }
         if topmostViewController() is BearyDetailViewController { return nil }
+        // Opening an actual new diary supersedes a pending share from its
+        // originating list even when the iPad keeps that list visible.
+        if source == .timeline { BearyShareImageOptionsViewController.retireHost(timelineVC) }
+        if source == .tag { BearyShareImageOptionsViewController.retireHost(detailReturnTagPage) }
+        retireShareNavigationOrigin()
         // 详情打开时记下来源列表＋该篇的视口内位置，供关闭时恢复；来源不明或该篇
         // 不在来源列表里时不记（关闭时什么都不做）。每次打开都重记，旧上下文作废。
         if let source = source, let entryId = entry.id, let offset = detailReturnAnchor(for: source, entryId: entryId) {
@@ -583,6 +602,7 @@ extension BearyChromeViewController {
         // modal 之上呈现，右栏旧详情／编辑器原样保留不被换掉。
         if canEmbedInSplitPane && splitComposerVC == nil {
             if let old = splitDetailVC {
+                BearyShareImageOptionsViewController.retireHost(old)
                 splitDetailVC = nil
                 old.onCloseRequest = nil
                 removeFromSplitPane(old)
@@ -701,6 +721,7 @@ extension BearyChromeViewController {
         }
         // 临时诊断（86 包，定根因后删除）：登录守卫已过。
         DiagFile.mark("presentComposer-authed")
+        retireShareNavigationOrigin()
         let c = BearyComposerViewController()
         if let handoffTarget, let openingDraft, let handoffVersion {
             c.initialHandoffDraft = (openingDraft, handoffTarget, handoffVersion)
@@ -953,6 +974,7 @@ extension BearyChromeViewController {
         }
         // 编辑不限时（2026-12-08 Li 定去掉发布后 1 小时限制）：本函数是全部编辑入口的
         // 唯一汇合点（详情 ⋯ 菜单、时间线／个人页卡片菜单、快照恢复），不再按发布时间拦。
+        retireShareNavigationOrigin()
         let c = BearyComposerViewController(entry: entry)
         if let snapshot = restoredSnapshot {
             c.restoredSnapshotText = (title: snapshot.title, content: snapshot.content ?? "")

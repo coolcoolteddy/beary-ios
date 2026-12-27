@@ -514,20 +514,112 @@ enum BearyShareImageRenderer {
 
 /// One export admission shared by all callers. The UI copy is not proof of
 /// current privacy; only a unique readable primary in the current bucket is.
-private final class BearyShareImageLease {
+private final class BearyShareImageLease: NSObject {
+    // Only main uses the weak-presenter registry. The worker can observe a
+    // lease's irrevocable liveness without borrowing a newer user action.
+    private static let accepted = NSMapTable<UIViewController, BearyShareImageLease>.weakToStrongObjects()
+    static let didRetire = Notification.Name("bearyShareImageIntentDidRetire")
+    private weak var presenter: UIViewController?
+    private weak var surface: UIViewController?
     private let lock = NSLock()
     private var live = true
     private var observers: [NSObjectProtocol] = []
     var isLive: Bool { lock.withLock { live } }
-    init() {
+
+    static func begin(from presenter: UIViewController) -> BearyShareImageLease {
+        precondition(Thread.isMainThread)
+        let previous = accepted.object(forKey: presenter)
+        let lease = BearyShareImageLease(presenter: presenter)
+        accepted.setObject(lease, forKey: presenter)
+        previous?.invalidate()
+        return lease
+    }
+
+    func bindSurface(_ controller: UIViewController) {
+        guard Thread.isMainThread, isPresentedIntent else { return }
+        surface = controller
+    }
+
+    // True container departure is a permanent retirement, even if the same
+    // presenter is shown again before the old disk or render callback.
+    static func retireHost(_ host: UIViewController?) {
+        guard Thread.isMainThread, let host else { return }
+        accepted.object(forKey: host)?.invalidate()
+    }
+
+    static func hostDidDisappear(_ host: UIViewController) {
+        guard Thread.isMainThread, let lease = accepted.object(forKey: host) else { return }
+        // A committed pop/dismiss (including removal of an ancestor) always
+        // ends the intent. Own adaptive options and system activity sheets
+        // may temporarily cover the still-current presenter.
+        var parent: UIViewController? = host
+        while let controller = parent {
+            if controller.isBeingDismissed || controller.isMovingFromParent {
+                lease.invalidate()
+                return
+            }
+            parent = controller.parent
+        }
+        if let nav = host.navigationController, nav.topViewController !== host {
+            lease.invalidate()
+            return
+        }
+        if let surface = lease.surface, surface.presentingViewController != nil,
+           !surface.isBeingDismissed { return }
+        lease.invalidate()
+    }
+
+    var isPresentedIntent: Bool {
+        guard Thread.isMainThread, isLive, let presenter,
+              Self.accepted.object(forKey: presenter) === self,
+              !presenter.isBeingDismissed, !presenter.isMovingFromParent else { return false }
+        if let nav = presenter.navigationController, nav.topViewController !== presenter { return false }
+        var controller: UIViewController? = presenter.parent
+        while let parent = controller {
+            guard !parent.isBeingDismissed, !parent.isMovingFromParent else { return false }
+            controller = parent.parent
+        }
+        // A full-screen adaptation can temporarily detach the original
+        // presenter's view. Only our exact still-presented modal may carry
+        // this action through that interval, never a different sheet.
+        if let surface, surface.presentingViewController != nil,
+           !surface.isBeingDismissed, surface.viewIfLoaded?.window != nil { return true }
+        guard let view = presenter.viewIfLoaded, view.window != nil else { return false }
+        var ancestor: UIView? = view
+        while let current = ancestor {
+            guard !current.isHidden, current.alpha > 0.01 else { return false }
+            ancestor = current.superview
+        }
+        return true
+    }
+
+    func invalidate() {
+        let retired = lock.withLock {
+            guard live else { return false }
+            live = false
+            return true
+        }
+        guard retired else { return }
+        let notify = {
+            if let presenter = self.presenter, Self.accepted.object(forKey: presenter) === self {
+                Self.accepted.removeObject(forKey: presenter)
+            }
+            BearyBroadcast.post(name: Self.didRetire, object: self)
+        }
+        if Thread.isMainThread { notify() } else { DispatchQueue.main.async(execute: notify) }
+    }
+
+    private init(presenter: UIViewController) {
+        self.presenter = presenter
+        super.init()
         // A background/account/clear excursion revokes the exact user action
         // even if the same account and entry are visible again later.
         for name in [UIApplication.didEnterBackgroundNotification,
-                     .bearyUserDidChange, .bearyLocalDataDidClear] {
+                     .bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification] { // local-first: allow local authority invalidation
             observers.append(NotificationCenter.default.addObserver(forName: name,
                 object: nil, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                self.lock.withLock { self.live = false }
+                self?.invalidate()
             })
         }
     }
@@ -535,8 +627,12 @@ private final class BearyShareImageLease {
 }
 
 private struct BearyShareImageScope {
-    let lease = BearyShareImageLease()
+    let lease: BearyShareImageLease
+    // Existing original logical owner/credential and clear-ticket proof.
+    // The physical draft directory is not an identity or an export grant.
+    let identity: BearyDiaryLock.MutationIdentity
     let owner: Int
+    let ownerGeneration: UInt64
     let auth: Int
     let session: Int
     let clear: Int
@@ -545,33 +641,49 @@ private struct BearyShareImageScope {
     let trash: Int
     let tombstones: Int
 
-    private static var currentOwner: Int? {
-        let session = SessionManager.shared
-        return session.currentUser?.id ?? (session.isConfirmedLocalGuest ? SessionManager.localAccountId : nil)
-    }
-
-    static func capture() -> Self? {
-        guard let owner = currentOwner, BearyDraftStore.currentAccountId == owner,
-              let publication = BearyPeoplePublicationFence.shared.current() else { return nil }
-        return Self(owner: owner, auth: SessionManager.shared.currentAuthEpoch,
+    static func capture(from presenter: UIViewController) -> Self? {
+        guard Thread.isMainThread else { return nil }
+        let lease = BearyShareImageLease.begin(from: presenter)
+        guard lease.isPresentedIntent,
+              BearyDraftStore.currentAccountId == SessionManager.localAccountId,
+              let identity = BearyDiaryLock.MutationIdentity(),
+              let publication = BearyPeoplePublicationFence.shared.current() else {
+            lease.invalidate()
+            return nil
+        }
+        let scope = Self(lease: lease, identity: identity, owner: identity.accountId,
+            ownerGeneration: BearyPeoplePublicationFence.shared.rowOwnerGeneration,
+            auth: SessionManager.shared.currentAuthEpoch,
             session: SessionManager.shared.currentSessionGeneration,
             clear: BearyCloudKitCheckpointStore.currentClearEpoch,
-            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: owner),
+            purge: BearyEntrySync.shared.purgeGeneration(forAccountId: identity.accountId),
             publication: publication, trash: BearyTrashSyncStore.currentWriteSequence(),
             tombstones: BearyTombstoneStore.currentPeopleExposureRevision())
+        guard identity.active && scope.storageCurrent(), lease.isPresentedIntent else {
+            lease.invalidate()
+            return nil
+        }
+        return scope
     }
 
     func storageCurrent() -> Bool {
-        lease.isLive && BearyPeoplePublicationFence.shared.current() == publication
+        lease.isLive && BearyLocalClearDurableState.acceptsLocalMutation(identity.clear)
+            && SessionManager.shared.currentAuthEpoch == auth
+            && SessionManager.shared.currentSessionGeneration == session
+            && BearyPeoplePublicationFence.shared.rowOwnerGeneration == ownerGeneration
+            && BearyPeoplePublicationFence.shared.current() == publication
             && BearyTrashSyncStore.currentWriteSequence() == trash
             && BearyTombstoneStore.currentPeopleExposureRevision() == tombstones
             && BearyCloudKitCheckpointStore.currentClearEpoch == clear
             && BearyEntrySync.shared.purgeGeneration(forAccountId: owner) == purge
     }
 
-    // Main-thread scope checks are constant-time; primary reads stay off-main.
+    // Verify the original credential/owner only on this explicit UI action;
+    // primary archive reads remain on the worker.
     func current(_ entry: Entry, requireReveal: Bool = true, requireActive: Bool = true) -> Bool {
-        guard Self.currentOwner == owner, BearyDraftStore.currentAccountId == owner,
+        guard Thread.isMainThread, identity.active, identity.accountId == owner,
+              lease.isPresentedIntent,
+              BearyDraftStore.currentAccountId == SessionManager.localAccountId,
               SessionManager.shared.currentAuthEpoch == auth,
               SessionManager.shared.currentSessionGeneration == session,
               UIApplication.shared.applicationState != .background,
@@ -582,7 +694,7 @@ private struct BearyShareImageScope {
     }
 
     func whenActive(_ entry: Entry, perform: @escaping () -> Void) {
-        guard current(entry, requireActive: false) else { return }
+        guard current(entry, requireActive: false) else { lease.invalidate(); return }
         if current(entry) { perform(); return }
         // Face ID may report success while the app is still inactive. Resume
         // this exact still-authorized action once, only at actual activation.
@@ -596,21 +708,24 @@ private struct BearyShareImageScope {
         let resume = {
             guard pending else { return }
             cancel()
-            guard current(entry) else { return }
+            guard current(entry) else { lease.invalidate(); return }
             perform()
         }
         tokens.append(NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
             object: nil, queue: .main) { _ in resume() })
+        tokens.append(NotificationCenter.default.addObserver(forName: BearyShareImageLease.didRetire,
+            object: lease, queue: .main) { _ in cancel() })
         // Drop captured diary/image immediately on cancellation, rather than
         // retaining it until the next foreground activation.
         for name in [UIApplication.didEnterBackgroundNotification,
                      .bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification, // local-first: allow local authority invalidation
                      .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
             tokens.append(NotificationCenter.default.addObserver(forName: name,
                 object: nil, queue: .main) { _ in
                 if name == UIApplication.didEnterBackgroundNotification
                     || name == .bearyUserDidChange || name == .bearyLocalDataDidClear
-                    || !current(entry, requireActive: false) { cancel() }
+                    || !current(entry, requireActive: false) { cancel(); lease.invalidate() }
             })
         }
         if UIApplication.shared.applicationState == .active { resume() }
@@ -658,17 +773,25 @@ private final class BearyShareImageActivitySource: NSObject, UIActivityItemSourc
         self.scope = scope
         self.entry = entry
         super.init()
+        observers.append(NotificationCenter.default.addObserver(forName: BearyShareImageLease.didRetire,
+            object: scope.lease, queue: .main) { [weak self] _ in self?.retireImage() })
         for name in [UIApplication.didEnterBackgroundNotification,
                      .bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification, // local-first: allow local authority invalidation
                      .bearyPeoplePrivacySourcesDidChange, BearyDiaryLock.revealClearedNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name,
                 object: nil, queue: .main) { [weak self] _ in
                 guard let self, !self.scope.current(self.entry) else { return }
-                self.image = nil
-                if self.activity?.presentingViewController != nil {
-                    self.activity?.dismiss(animated: BearyMotion.animated(false))
-                }
+                self.retireImage()
             })
+        }
+    }
+    private func retireImage() {
+        guard image != nil else { return }
+        image = nil
+        scope.lease.invalidate()
+        if activity?.presentingViewController != nil {
+            activity?.dismiss(animated: BearyMotion.animated(false))
         }
     }
     deinit { observers.forEach { NotificationCenter.default.removeObserver($0) } }
@@ -693,6 +816,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
     private let entry: Entry
     private let scope: BearyShareImageScope
     private var invalidated = false
+    private var handingOffToActivity = false
     private var privacyObservers: [NSObjectProtocol] = []
     private weak var presenter: UIViewController?
     private let nickname: String?
@@ -754,9 +878,24 @@ final class BearyShareImageOptionsViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        _ = authorize()
         // 微明度分组底（2026-12-14 首期）：present 在 viewDidLoad 后写
         // surface3，故在 willAppear 覆盖为灰底衬白/亮开关卡。
         view.backgroundColor = BearyColors.groupedSheetBackground
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if !authorize(), presentingViewController != nil, !isBeingDismissed {
+            dismiss(animated: BearyMotion.animated(false))
+        }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // An ordinary close/cancel retires this intent. The share button is
+        // the only explicit path that transfers it to a pending activity.
+        if !handingOffToActivity { scope.lease.invalidate() }
     }
 
     override func viewDidLayoutSubviews() {
@@ -1001,11 +1140,15 @@ final class BearyShareImageOptionsViewController: UIViewController {
     /// 到图后刷预览（开关页与成图共用同一张，不用首字母占位冒充）。
     deinit {
         privacyObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        if !handingOffToActivity { scope.lease.invalidate() }
     }
 
     private func observePrivacy() {
+        privacyObservers.append(NotificationCenter.default.addObserver(forName: BearyShareImageLease.didRetire,
+            object: scope.lease, queue: .main) { [weak self] _ in _ = self?.authorize() })
         for name in [Notification.Name.bearyPeoplePrivacySourcesDidChange,
                      .bearyUserDidChange, .bearyLocalDataDidClear,
+                     BearyAPI.authEpochDidChange, BearyLocalClearDurableState.didBeginNotification, // local-first: allow local authority invalidation
                      BearyDiaryLock.revealClearedNotification,
                      UIApplication.didEnterBackgroundNotification] {
             privacyObservers.append(NotificationCenter.default.addObserver(forName: name,
@@ -1020,6 +1163,7 @@ final class BearyShareImageOptionsViewController: UIViewController {
         guard !invalidated, scope.current(entry) else {
             if !invalidated {
                 invalidated = true
+                scope.lease.invalidate()
                 previewGeneration += 1
                 previewImageView.image = nil
                 shareButton.setEnabledVisual(false)
@@ -1140,67 +1284,92 @@ final class BearyShareImageOptionsViewController: UIViewController {
         let presenter = self.presenter
         let scope = self.scope
         BearyShareImageRenderer.prewarmInlineEmotes(entry: entry, isDark: isDark)
+        handingOffToActivity = true
         dismiss(animated: BearyMotion.animated(true)) {
-            guard scope.current(entry) else { return }
+            guard scope.current(entry) else { scope.lease.invalidate(); return }
             // polish-p2-24：渲染期间在呈现页给进度 toast，完成弹系统分享
             // 即撤（toast 自行到期，分享页盖在其上不冲突）。
             if let presenter = presenter {
                 BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generating", comment: ""))
             }
             DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
-                guard let verified = scope.verified(entry) else { return }
+                guard let verified = scope.verified(entry) else { scope.lease.invalidate(); return }
                 let image = BearyShareImageRenderer.render(entry: verified, nickname: nickname, dateString: dateString, options: options, isDark: isDark, avatarImage: avatarImage)
-                guard scope.verified(verified) != nil else { return }
+                guard scope.verified(verified) != nil else { scope.lease.invalidate(); return }
                 DispatchQueue.main.async { [weak presenter] in
                     guard let presenter = presenter, presenter.view.window != nil,
                           presenter.presentedViewController == nil,
-                          scope.current(verified, requireActive: false) else { return }
+                          scope.current(verified, requireActive: false) else { scope.lease.invalidate(); return }
                     guard let image = image else {
+                        scope.lease.invalidate()
                         BearyToast.show(in: presenter.view, message: NSLocalizedString("share_image.generation_failed", comment: ""))
                         return
                     }
                     scope.whenActive(verified) { [weak presenter] in
                         guard let presenter, presenter.view.window != nil,
-                              presenter.presentedViewController == nil, scope.current(verified) else { return }
+                              presenter.presentedViewController == nil, scope.current(verified) else { scope.lease.invalidate(); return }
                         let source = BearyShareImageActivitySource(image: image, scope: scope, entry: verified)
                         let activity = UIActivityViewController(activityItems: [source], applicationActivities: nil)
                         source.activity = activity
+                        scope.lease.bindSurface(activity)
                         // iPad popover 锚点：详情页锚 ••• 钮，时间线等其余呈现页锚整页。
                         let sourceView: UIView = (presenter as? BearyDetailViewController)?.moreButton ?? presenter.view
-                        BearyShareSheet.present(activity, from: presenter, sourceView: sourceView, sourceRect: sourceView.bounds) { _, _, _, _ in }
+                        BearyShareSheet.present(activity, from: presenter, sourceView: sourceView, sourceRect: sourceView.bounds) { _, _, _, _ in
+                            scope.lease.invalidate()
+                        }
                     }
                 }
             }
         }
     }
 
-    // MARK: - 弹出
+    // MARK: - Host lifecycle / presentation
+
+    static func retireHost(_ host: UIViewController?) {
+        BearyShareImageLease.retireHost(host)
+    }
+
+    static func hostDidDisappear(_ host: UIViewController) {
+        BearyShareImageLease.hostDidDisappear(host)
+    }
 
     static func show(from presenter: UIViewController, entry: Entry) {
-        guard let scope = BearyShareImageScope.capture(),
-              scope.current(entry, requireReveal: false) else {
+        guard let scope = BearyShareImageScope.capture(from: presenter) else {
+            BearyToast.show(in: presenter.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
+            return
+        }
+        guard scope.current(entry, requireReveal: false) else {
+            scope.lease.invalidate()
             BearyToast.show(in: presenter.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak presenter] in
             let verified = scope.verified(entry)
             DispatchQueue.main.async { [weak presenter] in
+                guard scope.lease.isPresentedIntent else { scope.lease.invalidate(); return }
                 guard let presenter, presenter.view.window != nil,
-                      presenter.presentedViewController == nil else { return }
+                      presenter.presentedViewController == nil else { scope.lease.invalidate(); return }
                 guard let verified, scope.current(verified, requireReveal: false) else {
+                    scope.lease.invalidate()
                     BearyToast.show(in: presenter.view, message: NSLocalizedString("common.operation_failed_retry", comment: ""))
                     return
                 }
                 // Existing ordinary-lock policy: revealed is allowed. Dark
                 // grid was denied before any reveal/Face ID request.
                 BearyDiaryLock.requestAccessIfLocked(entry: verified, allowRevealed: true, verifiedLockState: verified.isFaceLocked) { [weak presenter] granted in
-                    guard granted, let presenter else { return }
+                    guard granted, let presenter, scope.lease.isPresentedIntent else {
+                        scope.lease.invalidate(); return
+                    }
                     scope.whenActive(verified) { [weak presenter] in
                         guard let presenter, presenter.view.window != nil,
                               presenter.presentedViewController == nil,
-                              scope.current(verified) else { return }
+                              scope.current(verified) else { scope.lease.invalidate(); return }
                         let sheet = BearyShareImageOptionsViewController(entry: verified, presenter: presenter, scope: scope)
-                        BearySystemSheet.present(sheet, from: presenter)
+                        scope.lease.bindSurface(sheet)
+                        guard BearySystemSheet.present(sheet, from: presenter) else {
+                            scope.lease.invalidate()
+                            return
+                        }
                     }
                 }
             }
