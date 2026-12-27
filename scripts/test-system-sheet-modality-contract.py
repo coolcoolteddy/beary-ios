@@ -91,8 +91,15 @@ class SheetModality(unittest.TestCase):
             self.assertNotIn(forbidden, probe)
         for required in ('seeded: true', 'app.buttons[responsePrefix + "seed-entry-1"]',
                          'element.isHittable', 'waitForHittable(app, add', 'add.tap()',
-                         'coordinate(bottom).press(forDuration: 0.05, thenDragTo: coordinate(CGPoint(x: bottom.x, y: top.y)))',
-                         'bottom.y - top.y > 40', 'moved(initialItems, scrolledItems)',
+                         'coordinate(insideStart).press(forDuration: 0.05, thenDragTo: coordinate(insideEnd)',
+                         'withVelocity: .slow, thenHoldForDuration: 0.2',
+                         'insideStart.y - insideEnd.y, 40', 'moved(initialItems, scrolledItems)',
+                         'initial.startHitsGrid && initial.endHitsGrid',
+                         'initial.maxOffsetY - initial.offsetY, 40',
+                         'scrolled.began, initial.began', 'scrolled.changed, initial.changed',
+                         'scrolled.offsetY - initial.offsetY, 8',
+                         'outside.offsetY, scrolled.offsetY, accuracy: 3',
+                         'outside.began, scrolled.began',
                          'start.press(forDuration: 0.05, thenDragTo: end)',
                          'XCTAssertEqual(Set(scrolledItems.keys), Set(afterOutside.keys)',
                          'end.tap()', 'XCTAssertEqual(add.frame.minY, before.minY',
@@ -101,6 +108,40 @@ class SheetModality(unittest.TestCase):
                          'abs(current.minY - previous.minY) > 8', "Positive control"):
             self.assertIn(required, probe)
         self.assertEqual(probe.count("start.press(forDuration: 0.05, thenDragTo: end)"), 2)
+
+    def test_picker_probe_reads_live_geometry_and_real_pan_only(self):
+        picker = (APP / "BearyEmotePickerSheet.swift").read_text()
+        ui = (ROOT / "ios/App/BearyScreenshotTests/BearyScreenshotTests.swift").read_text()
+        probe = ui.split("func testResponseSheetOwnsScrollAndDismissesOutside()", 1)[1].split("func test66CalendarTodayStableHeader", 1)[0]
+        diagnostic = picker.split("private func sheetModalityProbeReadback()", 1)[1].split("#endif", 1)[0]
+        for token in ("Thread.isMainThread, BearyScreenshotSeed.isSheetModalityProbe",
+                      "let collection = emoteCollectionView", "collection.bounds",
+                      "capsuleBar.map", "to: collection).minY - 16",
+                      "window.hitTest(collection.convert(point, to: window), with: nil)",
+                      "hit === collection || hit.isDescendant(of: collection)",
+                      "UIAccessibility.convertToScreenCoordinates",
+                      "collection.contentOffset.y", "collection.contentSize.height",
+                      "collection.isScrollEnabled", "collection.panGestureRecognizer.isEnabled", "probePanBegan", "probePanChanged"):
+            self.assertIn(token, diagnostic)
+        for forbidden in ("setContentOffset", "scrollToItem", "reloadData", "layoutIfNeeded",
+                          "sendActions", "addTarget", "isScrollEnabled =", "panGestureRecognizer.delegate",
+                          "DispatchQueue", "Timer("):
+            self.assertNotIn(forbidden, diagnostic)
+        self.assertIn("if BearyScreenshotSeed.isSheetModalityProbe { return SheetModalityProbeTitleLabel() }", picker)
+        self.assertIn("get { readback?() ?? super.accessibilityValue }", picker)
+        self.assertIn("self?.sheetModalityProbeReadback()", picker)
+        self.assertIn("private var probePanBegan = 0", picker)
+        pan = picker.split("@objc private func handleCollectionPan", 1)[1].split("#endif", 1)[0]
+        for token in ("#if DEBUG", "if BearyScreenshotSeed.isSheetModalityProbe", "probePanBegan += 1",
+                      "probePanChanged += 1", "probePanEnded += 1", "probePanCancelled += 1",
+                      "probePanTranslationY = translation.y"):
+            self.assertIn(token, pan)
+        self.assertNotIn("sheetModalityProbeReadback", pan)  # No diagnostic serialization per frame.
+        self.assertIn('let initial = try readback("before-inside-pan")', probe)
+        self.assertIn('let scrolled = try readback("after-inside-pan")', probe)
+        self.assertIn('let outside = try readback("after-outside-pan")', probe)
+        self.assertIn('CGFloat(scrolled.cardTop) - 24', probe)
+        self.assertNotIn("initialItems.values.map", probe)
 
 
 if __name__ == "__main__":
