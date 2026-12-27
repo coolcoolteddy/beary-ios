@@ -1709,40 +1709,61 @@ extension BearyComposerViewController {
         ])
         tagHashBar.isHidden = true
         transientBarStack.addArrangedSubview(tagHashBar)
-        loadKnownTagNames()
         buildMentionBar()
     }
 
     /// 已知标签装载：本地可见日记（暗格/上锁不露名）按篇时间倒序，
     /// 标签首现序即最近使用序；服务端历史（按篇数序）补在后面去重。
     /// 本地读盘走后台队列，回主线程合并，不挡编辑器打开。
+    private var tagNamesOriginIsCurrent: Bool {
+        editDocumentClearIsCurrent
+            && composerOriginAccountId == BearyBookmarkStore.currentOwner().accountId
+            && videoPreviewOriginSession == SessionManager.shared.currentSessionGeneration
+            && videoPreviewOriginAuthEpoch == SessionManager.shared.currentAuthEpoch
+    }
+
+    @objc func retireKnownTagNames() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.retireKnownTagNames() }
+            return
+        }
+        knownTagLoadGeneration += 1
+        knownTagLoading = false
+        knownTagNames = []
+        knownTagProof = nil
+        hideTagHashBar()
+    }
+
+    private var currentKnownTagNames: [String] {
+        guard tagNamesOriginIsCurrent, knownTagProof?.current() == true else { return [] }
+        return knownTagNames
+    }
+
     func loadKnownTagNames() {
-        let accountId = SessionManager.shared.currentUser?.id ?? SessionManager.localAccountId
+        guard tagNamesOriginIsCurrent, !knownTagLoading,
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        knownTagLoadGeneration += 1
+        let generation = knownTagLoadGeneration
+        knownTagLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let entries = BearyDiaryBookStore.visibleLocalEntries(accountId: accountId)
-                .sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            let projection = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof)
             var names: [String] = []
             var seen = Set<String>()
-            for entry in entries {
-                for tag in entry.tags ?? [] {
-                    let key = tag.lowercased()
-                    if !tag.isEmpty, seen.insert(key).inserted { names.append(tag) }
+            for entry in projection?.entries ?? [] {
+                for tag in entry.tags ?? [] where !tag.isEmpty {
+                    if seen.insert(BearyTagPath.key(tag)).inserted { names.append(tag) }
                 }
             }
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.mergeKnownTagNames(names)
+                guard let self, generation == self.knownTagLoadGeneration else { return }
+                self.knownTagLoading = false
+                guard self.tagNamesOriginIsCurrent, BearyBookmarkStore.currentOwner() == owner,
+                      projection != nil, proof.current() else { return }
+                self.knownTagNames = names
+                self.knownTagProof = proof
+                if self.textView.isFirstResponder { self.updateTagHashBar() }
             }
-        }
-        // 本地先行（批2 C）：已知标签只认本地可见篇聚合，不再拉
-        // 服务器历史补齐（暗格/上锁标签名不经服务器回流）。
-    }
-
-    /// 合并已知标签：已有序不动，新名按传入序追加（小写去重）。
-    func mergeKnownTagNames(_ names: [String]) {
-        var seen = Set(knownTagNames.map { $0.lowercased() })
-        for name in names where !name.isEmpty {
-            if seen.insert(name.lowercased()).inserted { knownTagNames.append(name) }
         }
     }
 
@@ -1765,6 +1786,11 @@ extension BearyComposerViewController {
                 commit = true
             }
         }
+        if let query = currentTagHashQuery(), query.text.contains("/") || query.text.contains("／") {
+            // A pending path may invalidate a formerly complete parent/child.
+            // Reconcile the derived set now, not only after blur.
+            commit = true
+        }
         if !commit, hashTokenRanges(in: ns as String).isEmpty, !hashTokenTagKeys.isEmpty {
             commit = true
         }
@@ -1780,16 +1806,22 @@ extension BearyComposerViewController {
     /// 空白/标点、长 ≤20）且有已知标签才浮；过滤只删选项不重排，
     /// 至多 5 枚。完整打出已有标签名即自动选上并收条（Li 定）。
     func updateTagHashBar() {
-        guard let query = currentTagHashQuery(), !knownTagNames.isEmpty else {
+        guard tagNamesOriginIsCurrent, let query = currentTagHashQuery() else {
+            hideTagHashBar()
+            return
+        }
+        if knownTagProof?.current() != true { loadKnownTagNames() }
+        let names = currentKnownTagNames
+        guard !names.isEmpty else {
             hideTagHashBar()
             return
         }
         let q = query.text.lowercased()
-        if !q.isEmpty, knownTagNames.contains(where: { $0.lowercased() == q }) {
+        if !q.isEmpty, names.contains(where: { $0.lowercased() == q }) {
             hideTagHashBar()
             return
         }
-        let matches = knownTagNames
+        let matches = names
             .filter { q.isEmpty || $0.lowercased().hasPrefix(q) }
             .prefix(5)
         guard !matches.isEmpty else {
@@ -1807,7 +1839,7 @@ extension BearyComposerViewController {
             chip.setTitle(name, for: .normal)
             chip.setTitleColor(BearyColors.ink, for: .normal)
             chip.accessibilityLabel = name
-            chip.tag = knownTagNames.firstIndex(of: name) ?? 0
+            chip.tag = names.firstIndex(of: name) ?? 0
             chip.addTarget(self, action: #selector(didTapTagHashChip(_:)), for: .touchUpInside)
             chip.bearyAddPressFeedback()
             chip.translatesAutoresizingMaskIntoConstraints = false
@@ -1831,10 +1863,13 @@ extension BearyComposerViewController {
     /// 标签尾）；走 insertText 合并为一次 Undo，并触发 textViewDidChange
     /// 派生关联。替换前重核查询段仍对得上正文，防浮条过期误替换。
     @objc func didTapTagHashChip(_ sender: UIButton) {
+        let names = currentKnownTagNames
         guard textView.markedTextRange == nil,
-              knownTagNames.indices.contains(sender.tag),
-              let range = tagHashQueryRange else { return }
-        let name = knownTagNames[sender.tag]
+              names.indices.contains(sender.tag),
+              let range = tagHashQueryRange,
+              currentTagHashQuery()?.range == range else { return }
+        let name = names[sender.tag]
+        guard sender.currentTitle == name else { hideTagHashBar(); return }
         let ns = (textView.attributedText?.string ?? "") as NSString
         guard range.location >= 0, range.location + range.length <= ns.length,
               ns.substring(with: NSRange(location: range.location, length: 1)) == "#" else {
@@ -1862,65 +1897,14 @@ extension BearyComposerViewController {
     /// 光标当前 #查询段：从光标往回找 #，段内不许有空白/标点/附件占位，
     /// # 须在行首或空白后；查询长（# 后字数）≤20（标签上限）。
     func currentTagHashQuery() -> (range: NSRange, text: String)? {
-        let ns = (textView.attributedText?.string ?? "") as NSString
-        let cursor = min(max(textView.selectedRange.location, 0), ns.length)
-        guard textView.selectedRange.length == 0, cursor > 0 else { return nil }
-        var i = cursor - 1
-        while i >= 0, cursor - i <= 21 {
-            let ch = ns.substring(with: NSRange(location: i, length: 1))
-            if ch == "#" {
-                if i > 0 {
-                    let before = ns.substring(with: NSRange(location: i - 1, length: 1))
-                    guard before.rangeOfCharacter(from: .whitespacesAndNewlines) != nil else { return nil }
-                }
-                let range = NSRange(location: i, length: cursor - i)
-                return (range, ns.substring(with: NSRange(location: i + 1, length: cursor - i - 1)))
-            }
-            if ch.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-                || ch.rangeOfCharacter(from: .punctuationCharacters) != nil
-                || ch == "\u{FFFC}" {
-                return nil
-            }
-            i -= 1
-        }
-        return nil
+        BearyTagPath.editingQuery(body: textView.attributedText?.string ?? "", selection: textView.selectedRange)
     }
 
     /// 正文全部 #token 段（# 在行首或空白后、后跟已知标签名最长匹配）：
     /// 返回 (标签名, token 段含 #)。标点/空白/文末定界，中文紧跟靠
     /// 最长匹配定界（#旅行记事 里已知 旅行 即认旅行）。
     func hashTokenRanges(in body: String) -> [(name: String, range: NSRange)] {
-        let candidates = (knownTagNames + selectedTags)
-            .sorted { $0.count > $1.count }
-        guard !candidates.isEmpty else { return [] }
-        let ns = body as NSString
-        var result: [(name: String, range: NSRange)] = []
-        var i = 0
-        while i < ns.length {
-            let ch = ns.substring(with: NSRange(location: i, length: 1))
-            let atBoundary = i == 0
-                || ns.substring(with: NSRange(location: i - 1, length: 1))
-                    .rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-            if ch == "#", atBoundary {
-                var matched: String?
-                for name in candidates {
-                    let nameRange = NSRange(location: i + 1, length: (name as NSString).length)
-                    guard nameRange.location + nameRange.length <= ns.length else { continue }
-                    if ns.substring(with: nameRange).lowercased() == name.lowercased() {
-                        matched = name
-                        break
-                    }
-                }
-                if let name = matched {
-                    let length = 1 + (name as NSString).length
-                    result.append((name, NSRange(location: i, length: length)))
-                    i += length
-                    continue
-                }
-            }
-            i += 1
-        }
-        return result
+        BearyTagPath.tokenRanges(body: body, candidates: currentKnownTagNames + selectedTags)
     }
 
     /// token 派生重算：派生集 = 正文 token 标签（去重，重复出现删一

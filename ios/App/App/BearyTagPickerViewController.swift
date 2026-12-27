@@ -29,6 +29,12 @@ enum BearyTagPicker {
 final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizing {
 
     private let onConfirm: ([String]) -> Void
+    private let originOwner = BearyBookmarkStore.currentOwner()
+    private let originClear = BearyLocalClearDurableState.captureLocalMutation()
+    private var originCurrent: Bool {
+        originOwner == BearyBookmarkStore.currentOwner()
+            && BearyLocalClearDurableState.acceptsLocalMutation(originClear)
+    }
 
     /// 只解析一次：点确定即定局，防确定重复点按。
     private var resolved = false
@@ -46,6 +52,95 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     /// 面板显示列：本地标签在前、服务端历史在后，按小写 key 去重合并；
     /// 拉取失败时保持原样，选择器仍可用（可新建），不弹失败态。
     private var myTags: [BearyTag] = []
+    private struct DisplayRow {
+        let item: BearyTag
+        let title: String
+        let isChild: Bool
+        let hasChildren: Bool
+    }
+    private var verifiedLocalKeys = Set<String>()
+    private var localTagProof: BearyEntrySyncStore.RowSnapshot?
+    private var localTagGeneration = 0
+    private var localTagLoading = false
+
+    deinit { NotificationCenter.default.removeObserver(self) }
+
+    @objc private func retireLocalTagNames() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.retireLocalTagNames() }
+            return
+        }
+        localTagGeneration += 1
+        localTagLoading = false
+        localTagProof = nil
+        verifiedLocalKeys.removeAll()
+        serverTags.removeAll()
+        // Keep this sheet's explicit choices and input, not retired history.
+        localTags = selectedTags.map { BearyTag(tag: $0, count: nil) }
+        rebuildMyTags()
+        if !originCurrent {
+            // This sheet no longer belongs to the active editor/account.
+            displayRows.removeAll()
+            tagsTableView.reloadData()
+            newTagField.text = nil
+            dismiss(animated: false)
+            return
+        }
+        expandedParents.removeAll()
+        loadFailed = false
+        refreshTagList()
+        if viewIfLoaded?.window != nil { loadMyTags() }
+    }
+
+    private var expandedParents = Set<String>()
+    private var displayRows: [DisplayRow] = []
+
+    private func rebuildDisplayRows() {
+        let items = myTags
+        let allowed = verifiedLocalKeys.union(selectedKeys)
+        var children: [String: [BearyTag]] = [:]
+        var parents: [String: String] = [:]
+        var byKey: [String: BearyTag] = [:]
+        for item in items {
+            let key = BearyTagPath.key(item.tag)
+            byKey[key] = byKey[key] ?? item
+            if allowed.contains(key), let path = BearyTagPath.components(item.tag) {
+                let parent = BearyTagPath.key(path.parent)
+                parents[parent] = parents[parent] ?? path.parent
+                children[parent, default: []].append(item)
+            }
+        }
+        var rows: [DisplayRow] = []
+        var inserted = Set<String>()
+        for item in items {
+            let key = BearyTagPath.key(item.tag)
+            let parent = allowed.contains(key) ? BearyTagPath.components(item.tag).map { BearyTagPath.key($0.parent) } : nil
+            let root = parent ?? key
+            guard inserted.insert(root).inserted else { continue }
+            let rootItem = byKey[root] ?? BearyTag(tag: parents[root] ?? item.tag, count: nil)
+            let nested = children[root] ?? []
+            rows.append(DisplayRow(item: rootItem, title: rootItem.tag, isChild: false, hasChildren: !nested.isEmpty))
+            if expandedParents.contains(root) {
+                for child in nested {
+                    rows.append(DisplayRow(item: child, title: BearyTagPath.components(child.tag)?.child ?? child.tag,
+                                           isChild: true, hasChildren: false))
+                }
+            }
+        }
+        displayRows = rows
+    }
+
+    private func toggleChildren(_ tag: String) {
+        guard originCurrent else { return }
+        if localTagProof != nil, localTagProof?.current() != true {
+            retireLocalTagNames()
+            return
+        }
+        let key = BearyTagPath.key(tag)
+        if !expandedParents.insert(key).inserted { expandedParents.remove(key) }
+        refreshTagList()
+    }
+
     /// 已选标签（原序保留）；去重键为小写，用于新标签与旧标签比对。
     private var selectedTags: [String]
     private var selectedKeys: Set<String>
@@ -82,6 +177,8 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     init(selected: [String], onConfirm: @escaping ([String]) -> Void) {
         self.selectedTags = selected
         self.selectedKeys = Set(selected.map { $0.lowercased() })
+        self.localTags = selected.map { BearyTag(tag: $0, count: nil) }
+        self.expandedParents = Set(selected.compactMap { BearyTagPath.components($0).map { BearyTagPath.key($0.parent) } })
         self.onConfirm = onConfirm
         super.init(nibName: nil, bundle: nil)
     }
@@ -92,6 +189,12 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        rebuildMyTags()
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange, // local-first: allow local scope invalidation
+                     BearyLocalClearDurableState.didBeginNotification, .bearyPeoplePrivacySourcesDidChange,
+                     .bearyLocalEntriesDidChange, .bearyLocalDataDidClear] {
+            NotificationCenter.default.addObserver(self, selector: #selector(retireLocalTagNames), name: name, object: nil)
+        }
         BearySheetChrome.applyTopCorners(to: view)
 
         scrollView.translatesAutoresizingMaskIntoConstraints = false
@@ -262,7 +365,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     func updatePreferredContentSize(extraBottomInset: CGFloat = 0) {
         BearySystemSheet.applyCachedFittingContentSize(
             for: self, cache: heightCache,
-            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 100000 + CGFloat(myTags.count * 100 + selectedKeys.count) + (loadFailed ? 0.5 : 0),
+            contentKey: UIFont.preferredFont(forTextStyle: .body).pointSize * 100000 + CGFloat(displayRows.count * 100 + selectedKeys.count) + (loadFailed ? 0.5 : 0),
             segments: [BearySystemSheet.FittingSegment(scrollContentView), BearySystemSheet.FittingSegment(buttonStack)],
             bottomPadding: BearySheetChrome.listBottomPadding,
             extraBottomInset: extraBottomInset
@@ -274,16 +377,28 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         // 泄露）聚合标签+计数先出；本地存档完整时不打服务器
         // （本地化第四批），不完整才后台合并补齐旧篇标签；
         // 断网保留本地列不亮失败。
+        guard originCurrent, !localTagLoading else { return }
+        let owner = originOwner
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
+            loadFailed = true
+            refreshTagList()
+            return
+        }
+        localTagGeneration += 1
+        let generation = localTagGeneration
+        localTagLoading = true
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             // 单次全量读：原先 loadAllEntries 判完整 + visibleLocalEntries
             // 聚合各全量解码一遍全部日文件，打开标签页白等一倍。
-            let localSnapshot = BearyDiaryBookStore.visibleLocalEntriesWithCompleteness(
-                accountId: SessionManager.localAccountId)
-            let localComplete = localSnapshot.complete
+            let localSnapshot = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof)
+            let localComplete = localSnapshot?.complete == true
             var counts: [String: (tag: String, count: Int)] = [:]
-            for entry in localSnapshot.entries {
+            for entry in localSnapshot?.entries ?? [] {
+                var seen = Set<String>()
                 for tag in entry.tags ?? [] where !tag.isEmpty {
-                    let key = tag.lowercased()
+                    let key = BearyTagPath.key(tag)
+                    guard seen.insert(key).inserted else { continue }
                     counts[key] = (counts[key]?.tag ?? tag, (counts[key]?.count ?? 0) + 1)
                 }
             }
@@ -291,7 +406,28 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
                 .sorted { $0.count != $1.count ? $0.count > $1.count : $0.tag < $1.tag }
                 .map { BearyTag(tag: $0.tag, count: $0.count) }
             DispatchQueue.main.async {
-                guard let self = self else { return }
+                guard let self, generation == self.localTagGeneration else { return }
+                self.localTagLoading = false
+                guard self.originCurrent, BearyBookmarkStore.currentOwner() == owner,
+                      BearyLocalClearDurableState.acceptsLocalMutation(clear), proof.current() else {
+                    self.retireLocalTagNames()
+                    return
+                }
+                guard localSnapshot != nil else {
+                    self.localTagProof = nil
+                    self.loadFailed = true
+                    self.refreshTagList()
+                    return
+                }
+                self.localTagProof = proof
+                self.loadFailed = false
+                let oldVerified = self.verifiedLocalKeys
+                self.verifiedLocalKeys = Set(local.map { BearyTagPath.key($0.tag) })
+                self.localTags.removeAll {
+                    let key = BearyTagPath.key($0.tag)
+                    return oldVerified.contains(key) && !self.verifiedLocalKeys.contains(key)
+                        && !self.selectedKeys.contains(key)
+                }
                 for item in local where !self.serverTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() })
                     && !self.localTags.contains(where: { $0.tag.lowercased() == item.tag.lowercased() }) {
                     self.localTags.append(item)
@@ -311,12 +447,16 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     }
 
     private func fetchServerTags() {
+        guard originCurrent, localTagProof?.current() == true else { return }
+        let generation = localTagGeneration
         BearyAPI.shared.fetchMyTags { [weak self] result in
             guard let self = self else { return }
             // 回包跑在 NSURLSession delegate 队列（后台线程）：直接碰 UI
             // 会在 systemLayoutSizeFitting 里触发 _AssertAutoLayoutOnAllowedThreadsOnly
             // 抛异常闪退（134 真机实证），先切回主线程再做事。
             DispatchQueue.main.async {
+                guard self.originCurrent, self.localTagGeneration == generation,
+                      self.localTagProof?.current() == true else { return }
                 switch result {
                 case .success(let tags):
                     self.loadFailed = false
@@ -349,12 +489,16 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         for tag in serverTags where !merged.contains(where: { $0.tag.lowercased() == tag.tag.lowercased() }) {
             merged.append(tag)
         }
+        for name in selectedTags where !merged.contains(where: { BearyTagPath.key($0.tag) == BearyTagPath.key(name) }) {
+            merged.append(BearyTag(tag: name, count: nil))
+        }
         myTags = merged
     }
 
     private func refreshTagList() {
+        rebuildDisplayRows()
         tagsTableView.reloadData()
-        let count = myTags.count
+        let count = displayRows.count
         // 失败时空态文案让位给重试行；有本地行时重试行排在列表下方多占一行。
         emptyStateView.isHidden = count != 0 || loadFailed
         BearyMotion.setHidden(!loadFailed, on: loadRetryButton)
@@ -395,28 +539,7 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
         }
     }
 
-    private func toggleTag(_ tag: String) {
-        let key = tag.lowercased()
-        if selectedKeys.contains(key) {
-            selectedKeys.remove(key)
-            selectedTags.removeAll { $0.lowercased() == key }
-        } else {
-            selectedKeys.insert(key)
-            selectedTags.append(tag)
-        }
-        refreshSelectedCount()
-        BearyMotion.crossfade(tagsTableView) { self.tagsTableView.reloadData() }
-    }
-
-    @objc private func addTapped() {
-        // 空输入点添加静默无事（polish-p4-22）：没写字不是超长，不误报。
-        let trimmed = (newTagField.text ?? "").trimmed
-        guard !trimmed.isEmpty else { return }
-        guard let tag = BearyTagPicker.normalizeTag(trimmed) else {
-            BearyToast.show(in: view, message: NSLocalizedString("tag_picker.max_length", comment: ""))
-            return
-        }
-        let key = tag.lowercased()
+    private func canCreateTag(_ key: String) -> Bool {
         // 标签免费最多 10 个（2026-12-11 Li 定）：只拦新建第 11 个，
         // 已有标签照常选/取消，存量超额不删。计数口径（阶段3对表第6项）：
         // 本地全量日记标签并集 ∪ 服务端历史 ∪ 本次会话新建/已选——
@@ -438,9 +561,52 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
             knownKeys.formUnion(selectedKeys)
             if !knownKeys.contains(key), knownKeys.count >= BearyPlusGate.freeTagLimit {
                 BearyPlusGate.presentPlusPage(from: self)
-                return
+                return false
             }
         }
+        return true
+    }
+
+    private func toggleTag(_ tag: String) {
+        guard originCurrent else { return }
+        let key = tag.lowercased()
+        if !selectedKeys.contains(key), localTagProof?.current() != true {
+            retireLocalTagNames()
+            return
+        }
+        if selectedKeys.contains(key) {
+            selectedKeys.remove(key)
+            selectedTags.removeAll { $0.lowercased() == key }
+        } else {
+            let exists = myTags.contains { BearyTagPath.key($0.tag) == key }
+            guard exists || canCreateTag(key) else { return }
+            selectedKeys.insert(key)
+            selectedTags.append(tag)
+            if !exists {
+                localTags.insert(BearyTag(tag: tag, count: nil), at: 0)
+                rebuildMyTags()
+            }
+        }
+        refreshSelectedCount()
+        refreshTagList()
+    }
+
+    @objc private func addTapped() {
+        guard originCurrent else { return }
+        if localTagProof != nil, localTagProof?.current() != true { retireLocalTagNames() }
+        // 空输入点添加静默无事（polish-p4-22）：没写字不是超长，不误报。
+        let trimmed = (newTagField.text ?? "").trimmed
+        guard !trimmed.isEmpty else { return }
+        guard let tag = BearyTagPicker.normalizeTag(trimmed) else {
+            BearyToast.show(in: view, message: NSLocalizedString("tag_picker.max_length", comment: ""))
+            return
+        }
+        let key = tag.lowercased()
+        guard BearyTagPath.acceptsNew(tag) else {
+            BearyToast.show(in: view, message: NSLocalizedString("tag.invalid_path", comment: ""))
+            return
+        }
+        guard canCreateTag(key) else { return }
         if !selectedKeys.contains(key) {
             selectedKeys.insert(key)
             selectedTags.append(tag)
@@ -459,11 +625,15 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
     }
 
     @objc private func confirmTapped() {
-        guard !resolved else { return }
+        guard !resolved, originCurrent else { return }
         resolved = true
         let tags = selectedTags
         let handler = onConfirm
+        let owner = originOwner
+        let clear = originClear
         dismiss(animated: BearyMotion.animated(true)) {
+            guard BearyBookmarkStore.currentOwner() == owner,
+                  BearyLocalClearDurableState.acceptsLocalMutation(clear) else { return }
             handler(tags)
         }
     }
@@ -472,13 +642,15 @@ final class BearyTagPickerViewController: UIViewController, BearySystemSheetSizi
 extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
-        myTags.count
+        displayRows.count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "BearyTagPickerCell", for: indexPath)
-        let item = myTags[indexPath.row]
-        cell.textLabel?.text = item.tag
+        let row = displayRows[indexPath.row]
+        let item = row.item
+        cell.textLabel?.text = row.title
+        cell.indentationLevel = row.isChild ? 1 : 0
         cell.textLabel?.font = BearyDynamicType.diaryBodyFont()
         cell.textLabel?.adjustsFontForContentSizeCategory = true
         cell.textLabel?.textColor = BearyColors.ink
@@ -493,12 +665,39 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
         cell.backgroundColor = .clear
         cell.selectionStyle = .none
         let isSelected = selectedKeys.contains(item.tag.lowercased())
+        var accessories: [UIView] = []
         if isSelected {
             let check = UIImageView(image: BearyIconImages.image(named: "icon_check", pointSize: 16))
             check.tintColor = BearyColors.ink
-            cell.accessoryView = check
-        } else {
+            check.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            check.contentMode = .center
+            accessories.append(check)
+        }
+        cell.accessibilityCustomActions = nil
+        if row.hasChildren {
+            let expanded = expandedParents.contains(BearyTagPath.key(item.tag))
+            let label = NSLocalizedString(expanded ? "tag.collapse_children" : "tag.expand_children", comment: "")
+            let disclosure = BearyHit44Button(type: .custom)
+            disclosure.setImage(BearyIconImages.image(named: expanded ? "icon_chevron_down" : "icon_chevron_right", pointSize: 16), for: .normal)
+            disclosure.accessibilityLabel = label
+            disclosure.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            disclosure.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            disclosure.addAction(UIAction { [weak self] _ in self?.toggleChildren(item.tag) }, for: .touchUpInside)
+            accessories.append(disclosure)
+            cell.accessibilityCustomActions = [UIAccessibilityCustomAction(name: label) { [weak self] _ in
+                guard let self else { return false }
+                self.toggleChildren(item.tag)
+                return true
+            }]
+        }
+        if accessories.isEmpty {
             cell.accessoryView = nil
+        } else {
+            let stack = UIStackView(arrangedSubviews: accessories)
+            stack.axis = .horizontal
+            stack.alignment = .center
+            stack.frame = CGRect(x: 0, y: 0, width: (isSelected ? 16 : 0) + (row.hasChildren ? 44 : 0), height: 44)
+            cell.accessoryView = stack
         }
         // 选中态除对勾外补 .selected trait（polish-p4-22），读屏不只靠文案。
         cell.accessibilityTraits = isSelected ? [.button, .selected] : .button
@@ -510,7 +709,7 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
     }
 
     func tableView(_ tableView: UITableView, didHighlightRowAt indexPath: IndexPath) {
-        guard indexPath.row < myTags.count else { return }
+        guard indexPath.row < displayRows.count else { return }
         guard let cell = tableView.cellForRow(at: indexPath) else { return }
         BearyIconMotion.rowPressDown(on: cell.contentView)
     }
@@ -521,7 +720,8 @@ extension BearyTagPickerViewController: UITableViewDataSource, UITableViewDelega
     }
 
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        toggleTag(myTags[indexPath.row].tag)
+        guard displayRows.indices.contains(indexPath.row) else { return }
+        toggleTag(displayRows[indexPath.row].item.tag)
     }
 }
 

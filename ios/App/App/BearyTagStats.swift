@@ -1,31 +1,36 @@
 // BearyTagStats.swift
-// 标签统计：从本机日记的 Entry.tags 现算（多对多，不另建表），
-// 一篇日记同一标签只计一次。标签列表页已删（整页零实例化），
-// 本文件只留负一屏在用的 tagStats。
+// Local tag projection: current primary source only, shared by existing
+// drawer, editor, picker, and structural search without a new tag store.
 
 import UIKit
 
 enum BearyTagStats {
-
-    /// 标签统计：按篇数降序、同篇数按名字升序。合集页的标签行副标题共用。
-    /// bookId 非 nil 时只算该本内日记（标签附属当前日记本，2026-12-13
-    /// Li 定；同名标签在不同本互不影响）；nil 为全量（含未归本）。
-    static func tagStats(accountId: Int, bookId: String? = nil) -> [(tag: String, count: Int)] {
-        var counts: [String: Int] = [:]
-        let assignments = bookId == nil ? [:] : BearyDiaryBookStore.loadState(accountId: accountId).assignments
-        for entry in BearyDiaryBookStore.visibleLocalEntries(accountId: accountId) where !entry.isSample {
-            if let bookId = bookId {
-                guard let entryId = entry.id, assignments[entryId] == bookId else { continue }
-            }
-            guard let tags = entry.tags else { continue }
-            for tag in Set(tags) {
-                counts[tag, default: 0] += 1
-            }
+    /// Current primary rows only; a malformed or ambiguous record cannot
+    /// contribute a tag name/count. No fallback to historical backup files.
+    /// If the marker is absent/inconsistent, known visible rows remain partial.
+    static func strictProjection(accountId: Int, proof: BearyEntrySyncStore.RowSnapshot) -> (entries: [Entry], complete: Bool)? {
+        guard !Thread.isMainThread, proof.current(),
+              let raw = BearyEntrySyncStore.strictPeopleProjectionEntries(accountId: accountId,
+                     expectedPublication: proof.publication),
+              let trash = BearyTrashSyncStore.strictPeopleTrashIds(accountId: accountId,
+                    expectedSequence: proof.trash, expectedPublication: proof.publication),
+              let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
+              proof.current() else { return nil }
+        let identities = raw.compactMap { $0.id }.filter { !$0.isEmpty }
+        let unique = Set(identities)
+        let marker = BearyEntrySyncStore.loadStrictLocalCompletionMarker(accountId: accountId)
+        let complete = marker?.entryCount == raw.count && unique.count == raw.count
+        guard proof.current() else { return nil }
+        let visible = BearyPeopleExposurePolicy.visibleEntries(raw, blockedIds: trash.union(blocked)).map { rawEntry -> Entry in
+            // Only after strict raw visibility and duplicate validation.
+            // Local entries retain original author and references, but their
+            // top-level display ownership uses the existing local diary rule.
+            var entry = rawEntry
+            entry.isMine = true
+            return entry
         }
-        return counts.map { (tag: $0.key, count: $0.value) }
-            .sorted { lhs, rhs in
-                if lhs.count != rhs.count { return lhs.count > rhs.count }
-                return lhs.tag < rhs.tag
-            }
+        return (visible, complete)
     }
+
+
 }

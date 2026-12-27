@@ -9,6 +9,7 @@ import UIKit
 // 部署目标 iOS 15.0、Swift 5.0——只用闭包回调，不用 async/await，不用 if-let 简写。
 
 final class BearyTagEntriesViewController: UIViewController {
+    private typealias BoundMenuAction = BearyConfirmSheet.Action
     private(set) var responsePicker = BearyBearResponse.Picker()
     private var lockMenu = BearyDiaryLock.LockMenu()
 
@@ -57,6 +58,17 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 删除流程同步时间线，不经这里）。
     private var didChangeEntries = false
     private var loading = false
+    private var hierarchicalLoadGeneration = 0
+    private var hierarchicalProof: BearyEntrySyncStore.RowSnapshot?
+    private var hierarchicalOwner: BearyBookmarkProjection.Owner?
+    private var hierarchicalClear: BearyLocalClearDurableState.LocalMutationTicket?
+    private var hierarchicalLocalRoute: Bool { BearyTagPath.components(tag) != nil }
+    private var hierarchySourceIsCurrent: Bool {
+        !hierarchicalLocalRoute || (hierarchicalProof?.current() == true
+            && hierarchicalOwner == BearyBookmarkStore.currentOwner()
+            && BearyLocalClearDurableState.acceptsLocalMutation(hierarchicalClear))
+    }
+
     /// 本轮首拉服务器已成功：本地先画回调迟到时只叠加合并，
     /// 不拿本地完整集整表替换刚并集好的服务器行。
     private var firstPageNetworkSucceeded = false
@@ -178,6 +190,12 @@ final class BearyTagEntriesViewController: UIViewController {
         loadMoreFooterView.onRetry = { [weak self] in self?.retryLoadMore() }
 
         NotificationCenter.default.addObserver(self, selector: #selector(handleTagUserChanged), name: .bearyUserDidChange, object: nil)
+        for name in [BearyLocalClearDurableState.didBeginNotification, .bearyLocalDataDidClear,
+                     .bearyPeoplePrivacySourcesDidChange, .bearyLocalEntriesDidChange,
+                     BearyAPI.authEpochDidChange] { // local-first: allow local lifecycle invalidation only
+            NotificationCenter.default.addObserver(self, selector: #selector(hierarchicalSourceChanged), name: name, object: nil)
+        }
+
 
         loadTagSnapshotOrRefresh()
         installBatchSelect()
@@ -190,7 +208,10 @@ final class BearyTagEntriesViewController: UIViewController {
                                       iconName: "icon_tag")
         let controller = BearyBatchOperations.makeController(
             host: self, actions: actions, allowsSelectAll: true,
-            entries: { [weak self] in self?.entries ?? [] },
+            entries: { [weak self] in
+                guard let self, self.hierarchySourceIsCurrent else { return [] }
+                return self.entries
+            },
             visibleRows: { [weak self] in
                 guard let self = self, !self.showingSkeleton else { return [] }
                 return BearyBatchOperations.tableVisibleRows(
@@ -207,7 +228,11 @@ final class BearyTagEntriesViewController: UIViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         // 详情页置顶／取消后回本页：落盘态对齐（syncPinStateFromLocal）。
-        syncPinStateFromLocal()
+        if hierarchicalLocalRoute {
+            if hierarchicalProof?.current() != true && !loading { loadHierarchicalLocalFirstPage() }
+        } else {
+            syncPinStateFromLocal()
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -315,6 +340,11 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 缓存优先首屏：身份确认后先读本标签快照，有快照即先画、后台静默
     /// 刷新；无快照或身份未确认时走旧的全屏转圈首拉。
     private func loadTagSnapshotOrRefresh() {
+        if hierarchicalLocalRoute {
+            tagCacheBucket = nil
+            loadHierarchicalLocalFirstPage()
+            return
+        }
         guard let ownerBucket = BearyTagCache.confirmedBucket() else {
             loadFirstPage()
             return
@@ -353,6 +383,10 @@ final class BearyTagEntriesViewController: UIViewController {
     /// 与广场 handleFeedUserChanged 同口径）。
     @objc private func handleTagUserChanged() {
         guard isViewLoaded else { return }
+        if hierarchicalLocalRoute {
+            hierarchicalSourceChanged()
+            return
+        }
         let bucket = BearyTagCache.tagBucket(ownerBucket: BearyTagCache.bucket(userId: SessionManager.shared.currentUser?.id), tag: tag)
         guard bucket != tagCacheBucket else { return }
         tagCacheBucket = bucket
@@ -370,7 +404,82 @@ final class BearyTagEntriesViewController: UIViewController {
         loadTagSnapshotOrRefresh()
     }
 
+    @objc private func hierarchicalSourceChanged() {
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in self?.hierarchicalSourceChanged() }
+            return
+        }
+        guard isViewLoaded, hierarchicalLocalRoute else { return }
+        // Revoke the old list synchronously before a fresh local read; a
+        // protected, removed or old-owner row cannot linger in this new route.
+        hierarchicalLoadGeneration += 1
+        hierarchicalProof = nil
+        loading = false
+        entries = []
+        lockMenu.leave()
+        responsePicker.leave()
+        batchSelect?.deactivate()
+        tableView.reloadData()
+        if viewIfLoaded?.window != nil { loadHierarchicalLocalFirstPage() }
+    }
+
+    private func loadHierarchicalLocalFirstPage() {
+        guard hierarchicalLocalRoute, !loading, !BearyScreenshotSeed.isSeedEnabled else { return }
+        let owner = BearyBookmarkStore.currentOwner()
+        let path = tag
+        guard let clear = BearyLocalClearDurableState.captureLocalMutation(),
+              let proof = BearyEntrySyncStore.RowSnapshot.capture() else {
+            loadFailed = true
+            hasMore = false
+            refreshStateLabel()
+            updateLoadMoreFooter()
+            return
+        }
+        hierarchicalLoadGeneration += 1
+        let generation = hierarchicalLoadGeneration
+        loading = true
+        loadFailed = false
+        loadMoreFailed = false
+        tagStateView.isHidden = true
+        emptyStateView.isHidden = true
+        updateLoadMoreFooter()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let local = BearyTagStats.strictProjection(accountId: owner.accountId, proof: proof)
+            let rows = local?.entries.filter { entry in
+                (entry.tags ?? []).contains { BearyTagPath.matches($0, query: path, includeDescendants: false) }
+            } ?? []
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.hierarchicalLoadGeneration == generation else { return }
+                self.loading = false
+                guard self.tag == path, BearyBookmarkStore.currentOwner() == owner,
+                      BearyLocalClearDurableState.acceptsLocalMutation(clear),
+                      proof.current(), let local else {
+                    self.hierarchicalProof = nil
+                    self.entries = []
+                    self.loadFailed = true
+                    self.hasMore = false
+                    self.tableView.reloadData()
+                    self.refreshStateLabel()
+                    self.updateLoadMoreFooter()
+                    return
+                }
+                let anchor = self.captureScrollAnchor()
+                self.hierarchicalProof = proof
+                self.hierarchicalOwner = owner
+                self.hierarchicalClear = clear
+                self.entries = self.pinnedFirstOrder(rows)
+                self.hasMore = !local.complete
+                self.loadFailed = !local.complete && rows.isEmpty
+                self.loadMoreFailed = !local.complete && !rows.isEmpty
+                self.reloadDataPreservingScrollPosition(anchor: anchor)
+                self.refreshStateLabel()
+                self.updateLoadMoreFooter()
+            }
+        }
+    }
+
     private func loadFirstPage(silent: Bool = false) {
+        if hierarchicalLocalRoute { loadHierarchicalLocalFirstPage(); return }
         // 截图测试种子：只画标签快照，不发首拉——种子态离线必失败，失败态会顶掉快照内容；
         // 静默刷新与首拉都走这里，种子态一律跳过。只在 -BearyScreenshotSeed 启动参数下生效，产品行为不动。
         if BearyScreenshotSeed.isSeedEnabled { return }
@@ -571,6 +680,7 @@ final class BearyTagEntriesViewController: UIViewController {
     }
 
     private func loadMore() {
+        if hierarchicalLocalRoute { loadHierarchicalLocalFirstPage(); return }
         // 分页游标取已加载里最旧一篇（置顶区在列表最前，尾行不再
         // 恒为最旧；全置顶时尾行是置顶时间最旧者、非创建时间最旧者）。
         guard !loading, hasMore,
@@ -775,7 +885,7 @@ final class BearyTagEntriesViewController: UIViewController {
         if loadFailed && entries.isEmpty {
             // 失败态与空态同走统一 BearyStateView（失败带副文案＋重试钮，
             // 空态只有图标＋一行标题），同位互斥。
-            tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString("common.network_unstable", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
+            tagStateView.configure(kind: .error, title: NSLocalizedString("common.load_failed", comment: ""), subtitle: NSLocalizedString(hierarchicalLocalRoute ? "tag.local_source_incomplete" : "common.network_unstable", comment: ""), iconName: "icon_cloud_off", actionTitle: NSLocalizedString("common.retry", comment: ""), actionIconName: "icon_refresh", onAction: { [weak self] in self?.loadFirstPage() })
             tagStateView.isHidden = false
             emptyStateView.isHidden = true
         } else if entries.isEmpty {
@@ -789,21 +899,25 @@ final class BearyTagEntriesViewController: UIViewController {
     }
 
     /// 引用卡点按：只给引用 id，先拉单篇再进详情；拉失败 toast，不进空详情。
-    private func openQuotedEntry(quoteId: String) {
+    private func openQuotedEntry(quoteId: String, isOriginalSourceCurrent: (() -> Bool)? = nil) {
+        guard hierarchySourceIsCurrent, isOriginalSourceCurrent?() != false else { return }
         // 本地先行：本地桶有此篇（非暗格）直接进详情，不拉服务器。
         if let local = BearyEntrySyncStore.loadEntries(
             accountId: SessionManager.localAccountId, byIds: [quoteId])?
             .first(where: { $0.id == quoteId && !$0.isArchived }) {
+            guard isOriginalSourceCurrent?() != false else { return }
             onOpenEntry?(local)
             return
         }
         BearyAPI.shared.fetchEntry(id: quoteId) { [weak self] result in
-            guard let self = self else { return }
-            switch result {
-            case .success(let entry):
-                self.onOpenEntry?(entry)
-            case .failure:
-                BearyToast.show(in: self.view, message: NSLocalizedString("common.load_failed", comment: ""))
+            DispatchQueue.main.async { [weak self] in
+                guard let self, isOriginalSourceCurrent?() != false else { return }
+                switch result {
+                case .success(let entry):
+                    self.onOpenEntry?(entry)
+                case .failure:
+                    BearyToast.show(in: self.view, message: NSLocalizedString("common.load_failed", comment: ""))
+                }
             }
         }
     }
@@ -818,15 +932,39 @@ final class BearyTagEntriesViewController: UIViewController {
         // Resolve against the controller's current model. Never capture a
         // locked diary in a callback owned by a reusable cell.
         let binding = entry.cardCallbackBinding
+        let exactHierarchy = hierarchicalLocalRoute
+        let boundGeneration = hierarchicalLoadGeneration
+        let boundOwner = hierarchicalOwner
+        let boundClear = hierarchicalClear
+        let boundProof = hierarchicalProof
+        let resolveHierarchy: () -> Entry? = { [weak self, weak cell] in
+            guard let self, let cell, self.hierarchicalLocalRoute,
+                  self.hierarchicalLoadGeneration == boundGeneration,
+                  self.hierarchySourceIsCurrent,
+                  boundOwner == BearyBookmarkStore.currentOwner(),
+                  BearyLocalClearDurableState.acceptsLocalMutation(boundClear),
+                  boundProof?.current() == true,
+                  let current = cell.currentEntry,
+                  BearyEntrySyncStore.sameDisplayedRow(current, entry),
+                  let id = entry.id else { return nil }
+            let rows = self.entries.filter { $0.id == id }
+            guard rows.count == 1, let exact = rows.first,
+                  exact.isContentExposable, BearyEntrySyncStore.sameDisplayedRow(exact, entry) else { return nil }
+            return exact
+        }
         let resolve: () -> Entry? = { [weak self] in
+            guard let self else { return nil }
+            if exactHierarchy { return resolveHierarchy() }
             guard binding.isFaceLocked else { return binding }
             guard let id = binding.id else { return nil }
-            return self?.entries.first {
+            return self.entries.first {
                 $0.id == id && $0.isFaceLocked && $0.faceLockedAt == binding.faceLockedAt
             }
         }
         cell.onQuoteSelected = { [weak self] quoteId in
-            self?.openQuotedEntry(quoteId: quoteId)
+            guard !exactHierarchy || resolveHierarchy() != nil else { return }
+            self?.openQuotedEntry(quoteId: quoteId,
+                isOriginalSourceCurrent: exactHierarchy ? { resolveHierarchy() != nil } : nil)
         }
         cell.onImageTapped = { [weak self] _, _, _ in
             guard let entry = resolve(), !BearyDiaryLock.isLockedUnrevealed(entry: entry) else { return }
@@ -836,7 +974,8 @@ final class BearyTagEntriesViewController: UIViewController {
                                                        generation: cell.lockBlurView.menuGeneration)
         cell.onMoreRequested = { [weak self, weak lockMenu, weak cell] callback, _ in
             guard let self = self else { return }
-            guard let lockMenu, self.lockMenu === lockMenu, let cell else { return }
+            guard let lockMenu, self.lockMenu === lockMenu, let cell,
+                  !exactHierarchy || resolveHierarchy() != nil else { return }
             guard cell.lockBlurView.consumeMenuPress() else {
                 BearyDiaryLock.LockMenu.refreshAfterRejectedTap(in: self.tableView)
                 return
@@ -851,20 +990,28 @@ final class BearyTagEntriesViewController: UIViewController {
                     return
                 }
                 entry = exact
+            } else if exactHierarchy {
+                guard let exact = resolveHierarchy() else { return }
+                entry = exact
             } else {
                 entry = binding
             }
             let handleLockToggle = lockMenu.handler(for: entry, isCurrent: { [weak self] source in
                 guard let self, self.viewIfLoaded?.window != nil else { return false }
+                if exactHierarchy {
+                    guard let exact = resolveHierarchy(), BearyEntrySyncStore.sameDisplayedRow(exact, source)
+                    else { return false }
+                }
                 if source.isFaceLocked {
                     return !self.showingSkeleton && self.entries.indices.contains(indexPath.row) &&
                         BearyEntrySyncStore.sameDisplayedRow(self.entries[indexPath.row], source)
                 }
                 return self.entries.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
             }, completion: { [weak self] updated in
+                guard !exactHierarchy || resolveHierarchy() != nil else { return }
                 self?.applyLockChange(updated, original: entry)
             })
-            let groups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
+            let originalGroups = BearyDiaryMoreMenu.groupedActions(for: entry, in: self, config: BearyDiaryMoreMenu.Config(
                 onPinToggle: { [weak self] in self?.handlePinToggle(entry: entry) },
                 onEdit: { [weak self] in self?.onEditEntry?(entry) },
                 showSnapshot: true, // 暗格篇照常用快照（2026-12-10 Li 定，与详情一致；打开前过暗格 Face ID 门，见 presentSnapshotList）
@@ -878,11 +1025,26 @@ final class BearyTagEntriesViewController: UIViewController {
                 },
                 onDelete: { [weak self] in self?.onDeleteEntry?(entry) }
             ))
+            // The shared menu includes bookmark as well as configured
+            // actions. Gate the whole returned action list at execution time.
+            let groups = exactHierarchy ? originalGroups.map { group in
+                group.map { action -> BoundMenuAction in
+                    guard let handler = action.handler else { return action }
+                    return BoundMenuAction(title: action.title, subtitle: action.subtitle,
+                        style: action.style, handler: {
+                            guard let live = resolveHierarchy(),
+                                  BearyEntrySyncStore.sameDisplayedRow(live, entry) else { return }
+                            handler()
+                        }, isEnabled: action.isEnabled, isSelected: action.isSelected,
+                        iconName: action.iconName, iconTintColor: action.iconTintColor)
+                }
+            } : originalGroups
             // 审计-时间线同款守卫：已有弹窗时不叠页。
             guard presentedViewController == nil else { return }
             BearyConfirmSheet.showGrouped(from: self, title: "", message: nil, groups: groups)
         }
         cell.onEmoteChanged = { [weak self] original, saved in
+            guard !exactHierarchy || resolveHierarchy() != nil else { return }
             guard let self, let index = self.entries.firstIndex(where: {
                 $0.id == original.id && BearyEntrySyncStore.sameDisplayedRow($0, original)
             }) else { return }
@@ -895,9 +1057,11 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.responsePicker = responsePicker
         cell.onEmoteAddRequested = { [weak self, weak cell] intent in
-            guard let self, let apply = cell?.onEmoteChanged else { return }
+            guard let self, let apply = cell?.onEmoteChanged,
+                  !exactHierarchy || resolveHierarchy() != nil else { return }
             self.responsePicker.present(intent, from: self, matches: { [weak self] in
-                self?.entries.contains(where: { intent.matches($0) }) == true
+                guard !exactHierarchy || resolveHierarchy() != nil else { return false }
+                return self?.entries.contains(where: { intent.matches($0) }) == true
             }, apply: { saved in apply(intent.entry, saved) })
         }
         cell.onEmoteFailed = { [weak self] in
@@ -909,6 +1073,11 @@ final class BearyTagEntriesViewController: UIViewController {
         }
         cell.onTagTapped = { [weak self] tappedTag in
             guard let self = self, tappedTag.lowercased() != self.tag.lowercased() else { return }
+            if exactHierarchy {
+                guard let exact = resolveHierarchy(), (exact.tags ?? []).contains(where: {
+                    BearyTagPath.key($0) == BearyTagPath.key(tappedTag)
+                }) else { return }
+            }
             let next = BearyTagEntriesViewController(tag: tappedTag)
             next.onOpenEntry = self.onOpenEntry
             next.onRequireLogin = self.onRequireLogin
@@ -1319,7 +1488,8 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
             cell.configure(showsImage: indexPath.row % 2 == 0)
             return cell
         }
-        guard let cell = tableView.dequeueReusableCell(withIdentifier: "BearyDiaryCardCell", for: indexPath) as? BearyDiaryCardCell else {
+        guard hierarchySourceIsCurrent, entries.indices.contains(indexPath.row),
+              let cell = tableView.dequeueReusableCell(withIdentifier: "BearyDiaryCardCell", for: indexPath) as? BearyDiaryCardCell else {
             return UITableViewCell()
         }
         let entry = entries[indexPath.row]
@@ -1343,7 +1513,7 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
         if batchSelect?.isActive == true { tableView.deselectRow(at: indexPath, animated: false); return }
         tableView.deselectRow(at: indexPath, animated: true)
         // 骨架行点按不进详情（此时 entries 为空，越界会崩）。
-        guard !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }
+        guard hierarchySourceIsCurrent, !showingSkeleton, indexPath.row >= 0, indexPath.row < entries.count else { return }
         let cell = tableView.cellForRow(at: indexPath) as? BearyDiaryCardCell
         BearyDiaryLock.withTappedFoam(cell?.lockBlurView) {
             onOpenEntry?(entries[indexPath.row])
@@ -1352,7 +1522,7 @@ extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDeleg
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // 倒数第 3 行预取下一页（与首页同款分页口径）。
-        if indexPath.row == entries.count - 3 {
+        if !hierarchicalLocalRoute, indexPath.row == entries.count - 3 {
             loadMore()
         }
     }
