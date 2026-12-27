@@ -108,9 +108,10 @@ extension BearySearchViewController {
                 self.partialArchiveNotice = mineResult.partialArchive
                 self.searchMineLocalOnly = true
                 let localOnly = SearchResult(users: nil, entries: nil, mine: self.searchLocalMineEntries)
-                self.renderResults(data: localOnly, query: trimmed)
+                self.renderResults(data: localOnly, query: trimmed, bindThumbnails: false)
                 self.retainedSearchDisplayOwner = self.showingResults ? ticket.owner : nil
                 self.retainedMineSearchSource = self.showingResults ? source : nil
+                self.bindSearchThumbnails(mineResult.entries)
                 self.bindFreshSearchBookmarkMarkers(entries: mineResult.entries)
                 if self.searchMineLocalHasMore {
                     self.loadMoreFailed = false

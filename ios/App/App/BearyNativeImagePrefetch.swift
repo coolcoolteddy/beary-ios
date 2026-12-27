@@ -622,7 +622,7 @@ extension UIImageView {
     /// （transform + opacity，0.3s）；瞬时命中缓存时直设不闪。
     /// 容器尺寸由调用方预先固定（卡片图片条 216 高、宽按宽高比预留），
     /// 本方法不改布局、不跳动；小图失败不挡原图加载。
-    func bearySetImageWithBlurUp(url: URL?, downsampleToWidth: CGFloat? = nil, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil, forceRetry: Bool = false) {
+    func bearySetImageWithBlurUp(url: URL?, downsampleToWidth: CGFloat? = nil, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil, forceRetry: Bool = false, search: BearySearchThumbnail.Binding? = nil) {
         // HDR 上屏：与 bearySetImage 同口径（iOS 17+ 开 .high，SDR 不受影响）。
         if #available(iOS 17.0, *) { preferredImageDynamicRange = .high }
         // 同图重配：目标与当前一致时保留——在途请求（小图或完整图）
@@ -633,7 +633,7 @@ extension UIImageView {
         // 取消旧请求再重发（审计跳动第 1 项）。
         // 只有缩略图时不算加载完成（#1764）：重配要重新请求完整图；
         // forceRetry（重试按钮）绕过守卫，一定重新请求。
-        if !forceRetry, let url = url, url == (objc_getAssociatedObject(self, &bearyImageURLKey) as? URL),
+        if search == nil, !forceRetry, let url = url, url == (objc_getAssociatedObject(self, &bearyImageURLKey) as? URL),
            bearyImageRequestInFlight || (self.image != nil && bearyImageFullLoaded) {
             return
         }
@@ -654,7 +654,7 @@ extension UIImageView {
         self.image = nil
         bearyImageFullLoaded = false
         bearyShownImageKind = .none
-        guard let url = url else {
+        guard let url = url, search?.isCurrent != false else {
             objc_setAssociatedObject(self, &bearyImageTaskKey, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             bearyImageRequestFinished()
             return
@@ -670,19 +670,21 @@ extension UIImageView {
         // 全字节再解码，9 图行就是 9 次主线程读盘）；磁盘小图改走
         // 下面已有的异步 tinyTask 后台解，首帧留固定尺寸空框、
         // 小图毫秒级跟上，模糊到清晰的观感不变。
-        if let full = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: downsampleToWidth) {
+        if let full = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: downsampleToWidth, searchThumbnail: search?.variant) {
+            guard bearyAcceptThumbnail(search) else { return }
             self.image = full
             self.bearyImageFullLoaded = true
             self.bearyShownImageKind = .full
             onSuccess?(full)
-            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, search: search, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
-        if let tiny = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: 32) {
+        if let tiny = BearyImageLoader.shared.cachedImage(url: url, downsampleToWidth: 32, searchThumbnail: search?.variant.preview) {
+            guard bearyAcceptThumbnail(search) else { return }
             self.image = tiny
             self.bearyShownImageKind = .thumbnail
             onSuccess?(tiny)
-            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, search: search, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
         // 媒体迁移片6：未同步直接模糊占位，不走小图→原图两路
@@ -698,17 +700,23 @@ extension UIImageView {
         // 哈希图能走到这里，缺图判断已经查过本地三处。实际字节仍由后台加载器校验。
         if BearyCloudKitSync.contentHashKey(forImageURL: url) != nil
             || BearyImageLoader.shared.hasLocalImageBytes(url: url) {
-            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, search: search, onSuccess: onSuccess, onFailure: onFailure)
             return
         }
-        let tinyTask = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: 32) { [weak self] result in
+        let tinyTask = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: 32, searchThumbnail: search?.variant.preview) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
             guard current == url, self.bearyImageLoadGeneration == loadGeneration else { return }
+            guard self.bearyAcceptThumbnail(search) else { return }
             // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
             // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
             // 代次已变（同 URL 重发）时旧回调不碰新加载。
             if case .failure(let err) = result, case .cancelled = err {
+                if let search {
+                    search.invalidate()
+                    self.bearySetImageWithBlurUp(url: nil)
+                    return
+                }
                 if loadGeneration == self.bearyImageLoadGeneration {
                     self.bearyImageRequestFinished()
                 }
@@ -722,20 +730,35 @@ extension UIImageView {
                 // 原图到后 onSuccess 再按精确尺寸复核一次（差值 ≤0.5pt 时不动）。
                 onSuccess?(tiny)
             }
-            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, onSuccess: onSuccess, onFailure: onFailure)
+            self.bearyLoadFullForBlurUp(url: url, downsampleToWidth: downsampleToWidth, startedAt: startedAt, loadGeneration: loadGeneration, search: search, onSuccess: onSuccess, onFailure: onFailure)
         }
         objc_setAssociatedObject(self, &bearyImageTaskKey, tinyTask, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
-    private func bearyLoadFullForBlurUp(url: URL, downsampleToWidth: CGFloat?, startedAt: Date, loadGeneration: Int, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
-        let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth) { [weak self] result in
+    private func bearyAcceptThumbnail(_ search: BearySearchThumbnail.Binding?) -> Bool {
+        guard search?.isCurrent != false else {
+            bearySetImageWithBlurUp(url: nil)
+            return false
+        }
+        return true
+    }
+
+    private func bearyLoadFullForBlurUp(url: URL, downsampleToWidth: CGFloat?, startedAt: Date, loadGeneration: Int, search: BearySearchThumbnail.Binding?, onSuccess: ((UIImage) -> Void)? = nil, onFailure: ((BearyImageLoadError) -> Void)? = nil) {
+        guard bearyAcceptThumbnail(search) else { return }
+        let task = BearyImageLoader.shared.loadDetailed(url: url, downsampleToWidth: downsampleToWidth, searchThumbnail: search?.variant) { [weak self] result in
             guard let self = self else { return }
             let current = objc_getAssociatedObject(self, &bearyImageURLKey) as? URL
             guard current == url, self.bearyImageLoadGeneration == loadGeneration else { return }
+            guard self.bearyAcceptThumbnail(search) else { return }
             // 取消是终态：交付被守卫丢掉（切号／过期／逐出）时，本次加载
             // 仍是当前代次才清在途标记，不亮失败态、不动已画的图；
             // 代次已变（同 URL 重发）时旧回调不碰新加载。
             if case .failure(let err) = result, case .cancelled = err {
+                if let search {
+                    search.invalidate()
+                    self.bearySetImageWithBlurUp(url: nil)
+                    return
+                }
                 if loadGeneration == self.bearyImageLoadGeneration {
                     self.bearyImageRequestFinished()
                 }
