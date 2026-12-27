@@ -1280,6 +1280,7 @@ final class BearyChromeViewController: UIViewController {
         // 单桶迁移（2026-12-15）：进主界面前同步并入存量账号桶，
         // 幂等；失败源保留下次启动重试，不挡进主界面。
         _ = BearyEntrySyncStore.migrateLegacyBucketsToSingleBucket()
+        BearyVoiceRecovery.resumeForLocalOwner()
         showPage(.timeline)
         updateStatusBarFromTrait()
         // 登录态：从共享 cookie 恢复（已登录用户不用重登）；变化时刷新顶栏登录钮 / 头像。
@@ -1331,6 +1332,7 @@ final class BearyChromeViewController: UIViewController {
                 }
             }
             BearyImageLoader.shared.setAccount(user?.id ?? SessionManager.localAccountId)
+            BearyVoiceRecovery.resumeForLocalOwner()
             // 设置分桶先切（旧号值存回旧桶、新号桶载入；退出切
             // 游客 -1 桶），整轮入口踢设置腿时桶已是新号的。
             BearySettingsSync.shared.setAccount(userId: user?.id ?? SessionManager.localAccountId)

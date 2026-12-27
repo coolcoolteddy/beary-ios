@@ -34,6 +34,7 @@ extension BearyChromeViewController {
         // 已由 refreshMe 的 authFailure 分支处理（清用户态、翻登录 chrome），
         // 此处只把服务端 message 透传为 toast；无 message 时按 reason 给兜底文案。
         SessionManager.shared.refreshMe { [weak self] result in
+            BearyVoiceRecovery.resumeForLocalOwner()
             guard case .failure(.authFailure(let reason, let message)) = result else { return }
             let text: String
             if let m = message.nonBlank {

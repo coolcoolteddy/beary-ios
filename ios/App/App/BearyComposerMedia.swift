@@ -175,6 +175,7 @@ extension BearyComposerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: BearyDiaryAttachmentStore.pickerContentTypes() + mediaTypes, asCopy: true)
         picker.delegate = self
         picker.allowsMultipleSelection = true
+        voiceImport = captureVoice(.imported).map { (ObjectIdentifier(picker), $0) }
         bindVideoPicker(picker)
         present(picker, animated: BearyMotion.animated(true))
     }
@@ -1343,40 +1344,66 @@ extension BearyComposerViewController {
             showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
             return
         }
+        guard let capture = captureVoice(.microphone) else {
+            showToast(message: NSLocalizedString("composer.voice.save_failed", comment: ""))
+            return
+        }
         let sheet = BearyVoiceRecordSheetViewController()
-        sheet.onStart = { [weak self] in self?.startVoiceRecording() }
+        sheet.onStart = { [weak self] in self?.startVoiceRecording(capture) }
         sheet.onStop = { [weak self] in self?.stopVoiceRecording() }
         sheet.onCancelRecording = { [weak self] in self?.cancelVoiceRecording() }
-        sheet.onRetry = { [weak self] in self?.startVoiceRecording() }
+        sheet.onRetry = { [weak self] in self?.startVoiceRecording(capture) }
         sheet.onTranscribe = { [weak self] in self?.dismissVoiceSheetAndFly(transcribeAfter: true) }
         sheet.onWillDismiss = { [weak self] in self?.voiceSheetWillDismiss() }
         voiceRecordSheet = sheet
         BearySystemSheet.present(sheet, from: self)
     }
 
+    private func acceptsVoiceDocument(_ document: BearyRecordingRecovery.EditorDocument) -> Bool {
+        editDocumentClearIsCurrent && !isPublishOriginMismatch() &&
+            document.accepts(draftDocumentIdentity, current: BearyBookmarkStore.currentOwner(),
+                             ticket: editDocumentClearTicket)
+    }
+
+    private func captureVoice(_ action: BearyRecordingRecovery.Origin.Action) -> BearyRecordingRecovery.Capture? {
+        guard let voiceDocument, acceptsVoiceDocument(voiceDocument) else { return nil }
+        return voiceDocument.capture(action, accountId: composerOriginAccountId, fresh: metadataFreshDocumentOwner,
+                                     owner: BearyVoiceRecovery.localOwner(), entry: editingEntry, draftId: currentDraftId,
+                                     request: draftClientReq, deviceOnly: composerDeviceOnly)
+    }
+
     /// 开始录音：弹窗已切录音中、同一条线开始波动，这里只起
     /// 录音器喂电平；权限被拒／起录失败由 onFinish 统一走
     /// error 态（线拉平＋原因＋重试）。
-    func startVoiceRecording() {
+    func startVoiceRecording(_ capture: BearyRecordingRecovery.Capture) {
+        guard acceptsVoiceDocument(capture.document) else {
+            voiceRecordSheet?.showError(message: NSLocalizedString("composer.voice.save_failed", comment: ""))
+            return
+        }
         guard editDocumentClearIsCurrent else { return }
         voiceSuccessToken += 1
         voiceRecorder?.cancel()
         voiceRecorder = nil
-        let recorder = BearyVoiceRecorder()
+        let recorder = BearyVoiceRecorder(clearTicket: capture.document.ticket)
+        recorder.recoveryOrigin = capture.origin
+        recorder.acceptsCapture = { [weak self] in self?.acceptsVoiceDocument(capture.document) == true }
         let token = voiceSuccessToken
-        let documentGeneration = draftDocumentIdentity.generation
         recorder.onElapsed = { [weak self] elapsed, level in
-            guard let self, self.editDocumentClearIsCurrent, self.voiceSuccessToken == token,
-                  self.draftDocumentIdentity.matches(documentGeneration) else { return }
+            guard let self, self.voiceSuccessToken == token, self.acceptsVoiceDocument(capture.document) else { return }
             self.voiceRecordSheet?.updateElapsed(elapsed, level: level)
         }
         recorder.onFinish = { [weak self, weak recorder] result in
-            guard let self, self.editDocumentClearIsCurrent, self.voiceSuccessToken == token,
-                  self.draftDocumentIdentity.matches(documentGeneration) else { return }
+            guard let self, self.voiceSuccessToken == token else { return }
+            guard self.acceptsVoiceDocument(capture.document) else {
+                self.voiceRecorder = nil
+                self.voiceRecordSheet?.showError(message: NSLocalizedString("composer.voice.save_failed", comment: ""))
+                return
+            }
+            self.pendingVoiceCapture = capture
             self.handleVoiceRecordFinish(result, reachedLimit: recorder?.reachedMaxDuration ?? false)
         }
         voiceRecorder = recorder
-        recorder.start(accountId: composerOriginAccountId ?? BearyDraftStore.currentAccountId)
+        recorder.start(accountId: capture.origin.accountId)
     }
 
     /// 取消录音：录音器停表删文件（不回调 onFinish）、弹窗回
@@ -1461,7 +1488,10 @@ extension BearyComposerViewController {
     func voiceSheetWillDismiss() {
         let sheet = voiceRecordSheet
         voiceRecordSheet = nil
-        guard let item = pendingVoiceItem else {
+        let capture = pendingVoiceCapture
+        pendingVoiceCapture = nil
+        guard let item = pendingVoiceItem, let capture, acceptsVoiceDocument(capture.document) else {
+            pendingVoiceItem = nil
             voiceTranscribeAfterFly = false
             return
         }
@@ -1526,23 +1556,24 @@ extension BearyComposerViewController {
 
     /// 导入落库：拷进语音库（新 voiceId，跟源文件扩展名），读不到时长
     /// 即当导入失败（文件删掉，不建项）；成功即建播放项、重存草稿。
-    func handleImportedVoiceFile(url: URL) {
-        guard editDocumentClearIsCurrent else { return }
+    func handleImportedVoiceFile(url: URL, capture: BearyRecordingRecovery.Capture) {
+        guard acceptsVoiceDocument(capture.document) else { return }
         let clearTicket = editDocumentClearTicket
-        let accountId = composerOriginAccountId ?? BearyDraftStore.currentAccountId
+        let accountId = capture.origin.accountId
         // 先判格式（文件选择器已只收音频，这里是第二道关：改了扩展名的
         // 非音频文件走到这里时给明确提示，不当成笼统的导入失败）。
         guard BearyVoiceStore.supportedExtensions.contains(url.pathExtension.lowercased()) else {
             showToast(message: NSLocalizedString("composer.voice.unsupported_format", comment: ""))
             return
         }
-        guard let (voiceId, ext) = BearyVoiceStore.importAudio(from: url, accountId: accountId, clearTicket: clearTicket),
+        guard let (voiceId, ext) = BearyVoiceStore.importAudio(from: url, accountId: accountId,
+                                                               origin: capture.origin, clearTicket: clearTicket),
               let fileURL = BearyVoiceStore.fileURL(forVoiceId: voiceId, fileExtension: ext, accountId: accountId),
               let duration = BearyVoiceStore.duration(of: fileURL) else {
             showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
             return
         }
-        guard editDocumentClearIsCurrent else { return }
+        guard acceptsVoiceDocument(capture.document) else { return }
         guard let item = createVoiceItem(voiceId: voiceId, duration: Int(duration.rounded()), fileExtension: ext) else {
             _ = BearyLocalClearDurableState.withLocalMutation(clearTicket) {
                 BearyVoiceStore.deleteVoiceId(voiceId, accountId: accountId)
@@ -1715,6 +1746,7 @@ extension BearyComposerViewController {
     /// 附件列（asCopy 临时拷贝直接搬进草稿目录，不读安全域；视频
     /// 拷贝由 handleVideoFile 处理完删除，与相册路 tmp 同口径）。
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let capture = takeVoiceImport(controller)
         controller.dismiss(animated: BearyMotion.animated(true))
         guard !urls.isEmpty else {
             cancelVideoPicker(controller)
@@ -1749,8 +1781,12 @@ extension BearyComposerViewController {
                     if isBatch { failedCount += 1 } else {
                         showToast(message: NSLocalizedString("composer.voice.only_one", comment: ""))
                     }
+                } else if let capture, acceptsVoiceDocument(capture.document) {
+                    handleImportedVoiceFile(url: url, capture: capture)
+                } else if isBatch {
+                    failedCount += 1
                 } else {
-                    handleImportedVoiceFile(url: url)
+                    showToast(message: NSLocalizedString("composer.voice.import_failed", comment: ""))
                 }
             } else if let type = UTType(filenameExtension: url.pathExtension),
                       type.conforms(to: .movie) || type.conforms(to: .audio) {
@@ -1795,7 +1831,14 @@ extension BearyComposerViewController {
         }
     }
 
+    private func takeVoiceImport(_ controller: UIDocumentPickerViewController) -> BearyRecordingRecovery.Capture? {
+        guard voiceImport?.picker == ObjectIdentifier(controller) else { return nil }
+        defer { voiceImport = nil }
+        return voiceImport?.capture
+    }
+
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        _ = takeVoiceImport(controller)
         cancelVideoPicker(controller)
         controller.dismiss(animated: BearyMotion.animated(true))
     }

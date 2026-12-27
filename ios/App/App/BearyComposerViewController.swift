@@ -1243,6 +1243,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     let transcriptRowView = BearyTranscriptRowView()
     /// 在途录音器（非 nil=正在录音；录音中拦截发布，见 didTapPublish）。
     var voiceRecorder: BearyVoiceRecorder?
+    var voiceDocument: BearyRecordingRecovery.EditorDocument?
+    var voiceImport: (picker: ObjectIdentifier, capture: BearyRecordingRecovery.Capture)?
+    var pendingVoiceCapture: BearyRecordingRecovery.Capture?
     /// 在途录音弹窗（三态曲线版，见 BearyVoiceRecordSheetViewController）。
     var voiceRecordSheet: BearyVoiceRecordSheetViewController?
     /// 录好了待飞进录音行的播放项（弹窗关闭时接管飞卡）。
@@ -1694,6 +1697,8 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         // restoreDraft 记下，检查点读写与编辑 PUT 都认它，不随重登改写；
         // 见 composerOriginAccountId，与 #1009 P0-1 同一绑定）。
         composerOriginAccountId = currentAccountIdForPublish()
+        voiceDocument = .init(draftDocumentIdentity, session: BearyBookmarkStore.currentOwner(),
+                              ticket: editDocumentClearTicket)
         handoffOrigin = BearyHandoffDraftTarget.current(draftId: "")
         videoPreviewOriginSession = SessionManager.shared.currentSessionGeneration
         videoPreviewOriginAuthEpoch = SessionManager.shared.currentAuthEpoch

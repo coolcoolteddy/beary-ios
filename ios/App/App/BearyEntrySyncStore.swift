@@ -630,6 +630,36 @@ final class BearyPeoplePublicationFence {
 
     func current() -> Int? { lock.withLock { writers == 0 ? generation : nil } }
 
+    // Recording recovery stages all bytes outside this lock. Admit only a
+    // prepared renames or a marker unlink against the writer fence,
+    // original owner and clear retirement. No callbacks under the fence.
+    struct VoiceClaim: Equatable {
+        let publication: Int
+        let owner: UInt64
+        let retirement: UInt64
+    }
+
+    func voiceClaim() -> VoiceClaim? {
+        lock.withLock {
+            guard writers == 0 else { return nil }
+            return VoiceClaim(publication: generation, owner: ownerGeneration, retirement: retirement)
+        }
+    }
+
+    func installVoiceRecovery(_ claim: VoiceClaim, staged: URL?, destination: URL,
+                              pending: (URL, URL)?) -> Bool {
+        lock.withLock {
+            guard writers == 0, generation == claim.publication, ownerGeneration == claim.owner,
+                  retirement == claim.retirement else { return false }
+            if let staged {
+                if let pending, Darwin.rename(pending.0.path, pending.1.path) != 0 { return false }
+                return Darwin.rename(staged.path, destination.path) == 0
+            }
+            guard destination.lastPathComponent.hasSuffix(".recording.json") else { return false }
+            return Darwin.unlink(destination.path) == 0
+        }
+    }
+
     // Same lock as begin/end. A retirement races only the last permission
     // check, never blocks on staging, and is not itself an authorization.
     private var retirement: UInt64 = 0
@@ -5929,6 +5959,18 @@ enum BearySyncConflictSnapshotStore {
 /// 目录：Application Support / beary_trash_sync_<uid>/，单文件 trash.json（[TrashItem]，服务端序 deleted_at DESC, id DESC）。
 /// 空数组文件是有意义的“已同步、回收站为空”，只有文件缺失/损坏才回网络；空了不删文件。
 enum BearyTrashSyncStore {
+    // Voice recovery needs the adopted media and the original owner, not only IDs.
+    static func strictVoiceTrashItems(accountId: Int, expectedSequence: Int, expectedPublication: Int) -> [TrashItem]? {
+        trashFileLock.lock()
+        defer { trashFileLock.unlock() }
+        guard currentWriteSequence() == expectedSequence,
+              BearyPeoplePublicationFence.shared.current() == expectedPublication,
+              let rows = completeExportItems(accountId: accountId),
+              currentWriteSequence() == expectedSequence,
+              BearyPeoplePublicationFence.shared.current() == expectedPublication else { return nil }
+        return rows
+    }
+
     static let directoryPrefix = "beary_trash_sync"
     static let localBucketAccountId = -1
 

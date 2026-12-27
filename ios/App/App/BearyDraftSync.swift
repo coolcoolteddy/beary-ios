@@ -948,19 +948,26 @@ final class BearyDraftSync {
         return versionedLocalSnapshot(accountId: accountId, shouldContinue: shouldContinue)?.records
     }
 
+    // Shared CloudKit/LAN candidate set. Reject local rows before any media access.
+    static func outboundRecords(_ drafts: [BearyDraft], accountId: Int, shouldContinue: () -> Bool,
+                                materialize: (BearyDraft, Int) -> (draft: BearyDraft, voiceHash: String?))
+        -> [BearyDraftSyncRecord] {
+        drafts.compactMap { draft -> BearyDraftSyncRecord? in
+            guard shouldContinue(), !draft.deviceOnly else { return nil }
+            let materialized = materialize(draft, accountId)
+            return Self.record(
+                for: materialized.draft, voiceHash: materialized.voiceHash)
+        }
+    }
+
     private func versionedLocalSnapshot(accountId: Int, shouldContinue: () -> Bool) -> (records: [BearyDraftSyncRecord], version: UInt64, lease: BearyDraftDeletionLease)? {
         guard shouldContinue(), let snapshot = BearyDraftStore.syncSnapshot(forAccount: accountId) else { return nil }
         let drafts = snapshot.drafts
         // The outgoing snapshot carries both exact persisted journal stamps.
         guard let lease = deletionLease(accountId: accountId) else { return nil }
         let pendingMs = lease.stamps
-        var records = drafts.compactMap { draft -> BearyDraftSyncRecord? in
-            guard shouldContinue(), !draft.deviceOnly else { return nil }
-            let materialized = Self.materializedForSync(
-                draft, accountId: accountId)
-            return Self.record(
-                for: materialized.draft, voiceHash: materialized.voiceHash)
-        }
+        var records = Self.outboundRecords(drafts, accountId: accountId, shouldContinue: shouldContinue,
+                                           materialize: Self.materializedForSync)
         let tombstoneIds = Set(pendingMs.keys)
         records.removeAll { tombstoneIds.contains($0.draftId) }
         for (draftId, ms) in pendingMs {

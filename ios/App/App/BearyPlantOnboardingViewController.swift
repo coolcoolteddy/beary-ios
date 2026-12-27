@@ -1496,6 +1496,8 @@ extension BearyPlantOnboardingViewController {
         }
         // 点行才申请麦克风（录音器内部要权限，被拒回 permissionDenied）。
         let recorder = BearyVoiceRecorder()
+        recorder.recoveryOrigin = .init(kind: .onboarding, documentId: nil,
+                                        accountId: BearySampleDiaries.guestAccountId, deviceOnly: true)
         self.recorder = recorder
         voiceGeneration += 1
         let generation = voiceGeneration

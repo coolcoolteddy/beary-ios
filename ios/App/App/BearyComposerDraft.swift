@@ -1197,6 +1197,8 @@ extension BearyComposerViewController {
         // 先在旧身份下结束撤销缓冲，再解绑旧媒体。
         removeAllImageViews()
         cancelVoiceRecording()
+        voiceImport = nil
+        pendingVoiceCapture = nil
         pendingVoiceItem?.playerView.stopPlayback()
         pendingVoiceItem = nil
         voiceTranscribeAfterFly = false
@@ -1231,7 +1233,9 @@ extension BearyComposerViewController {
     /// 都走同一个入口，不在每条路径分别猜哪些可选字段需清空。
     private func replaceDraftDocument(with draft: BearyDraft?, accountId: Int?, preservingUndoDraftId: String? = nil) {
         beginDraftDocumentReplacement()
-        metadataFreshDocumentOwner = draft == nil ? BearyBookmarkStore.currentOwner() : nil
+        let replacementOwner = BearyBookmarkStore.currentOwner()
+        metadataFreshDocumentOwner = draft == nil ? replacementOwner : nil
+        voiceDocument = .init(draftDocumentIdentity, session: replacementOwner, ticket: editDocumentClearTicket)
         // 新白稿按既有新建规则重取默认日记本，而不是继承旧篇当前字段。
         composerOriginAccountId = accountId
         currentDraftId = draft?.draftId
