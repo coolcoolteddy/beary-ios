@@ -220,24 +220,27 @@ class BearyProfileViewController: UIViewController {
 
 // MARK: - 照片墙：数据源 = 模块语料（作者全量分页结果），不再单独立页拉取。
 
-    /// 照片墙数据源：首屏 + 溢出页，按 id 去重（直接落点单篇可能与溢出页重叠）。
-    /// 照片墙数据源：模块语料即作者全量分页结果，照片墙直接复用，不再单独立页拉取。
-    var photoWallSourceEntries: [Entry] {
-        modulesCorpus
+    var photoSource: BearyProfilePhotoSource?
+    var serverPhotoSource: BearyProfilePhotoSource?
+    var photoRefreshPending = false
+    weak var photoWallViewer: BearyEntryImageViewerViewController?
+    var photoSourceIsCurrent: Bool {
+        guard let source = photoSource, source.isCurrent, source.proof != nil,
+              yearReviewCurrentSourceOwner() == source.owner else { return false }
+        return modulesServerCorpus.isEmpty || serverPhotoSource?.isCurrent == true
+    }
+
+    var profilePhotoEntries: [Entry] {
+        guard photoSourceIsCurrent else { return [] }
+        return BearyProfilePhotoItem.sourceRows(modulesCorpus, local: modulesLocalCorpus)
     }
 
     var photoWallPhotosValue: [BearyProfilePhotoItem] {
-        return BearyProfileViewController.profilePhotoItems(from: photoWallSourceEntries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend)
+        Self.profilePhotoItems(from: profilePhotoEntries, proof: photoSource?.proof,
+                               isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend)
     }
 
-    /// 照片墙基础签名：日记 ID + 可见性 + 公开态 + 全部图片 key（墙按全部
-    /// 图片铺，只比首图不够）；任一变化即基础变。
-
-
-    var photosWallItems: [BearyProfilePhotoItem] {
-        return Array(photoWallPhotosValue.prefix(6))
-    }
-
+    var cachedPhotoIDs: [BearyProfilePhotoID] = []
     /// 照片脚部缓存：签名 = 墙内 6 张 key + 全量张数 + 脚部宽度；
     /// 数据未变时复用旧视图，不重建、不重下图（防切 tab / 回填时墙闪一下）。
     var cachedPhotosFooterView: UIView?
@@ -249,9 +252,6 @@ class BearyProfileViewController: UIViewController {
     var cachedPeopleModuleSignature: String?
     /// 审计-个人页设置：照片墙淡入去重——上次已淡入过的墙签名，签名不变不重播。
     var lastPhotosFooterFadeSignature: String?
-    /// 第三轮第 7 项：照片墙单格加载失败的图 key 集合（失败格显“重试”文案，
-    /// 点按只重拉该格；成功即摘除；墙重建时按 key 重新比对，旧 key 不命中即自然失效）。
-    var photosWallFailedKeys = Set<String>()
 
 
     /// 下拉刷新指示：官方刷新图标（消息页同款自定义下拉头，统一手感批）。
@@ -713,13 +713,12 @@ class BearyProfileViewController: UIViewController {
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
+        for name in BearyProfilePhotoSource.invalidations {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleGroupsDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleNamesDidChange, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyPeoplePrivacySourcesDidChange, object: nil)
-        NotificationCenter.default.removeObserver(self, name: .bearyLocalEntriesDidChange, object: nil)
-        NotificationCenter.default.removeObserver(self, name: BearyLocalClearDurableState.didBeginNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: BearyImageLayout.didChangeNotification, object: nil)
@@ -730,6 +729,9 @@ class BearyProfileViewController: UIViewController {
         view.backgroundColor = BearyColors.bg
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
+        for name in BearyProfilePhotoSource.invalidations {
+            NotificationCenter.default.addObserver(self, selector: #selector(photoAuthorityChanged), name: name, object: nil)
+        }
         refreshReviewBookmarkMarkers(BearyBookmarkStore.currentProjection())
         bookmarkPresentationObservation = BearyBookmarkStore.Observation { [weak self] projection in
             self?.refreshReviewBookmarkMarkers(projection)

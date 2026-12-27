@@ -320,7 +320,8 @@ extension BearyProfileViewController {
     /// 本地完整 → 本地为准到齐，不打服务器；
     /// 非云路线不完整 → 只本地部分态，不打服务器；
     /// 云路线不完整 → 服务端 author 分页补齐（旧口径）。
-    func loadLocalModulesCorpus(generation: Int, profileId: Int) {
+    func loadLocalModulesCorpus(generation: Int, profileId: Int, localRecovery: Bool = false) {
+        let photoTicket = BearyProfilePhotoSource()
         let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let completeEntries = BearyEntrySyncStore.loadAllEntries(accountId: profileId)
@@ -328,11 +329,18 @@ extension BearyProfileViewController {
                 ?? BearyEntrySyncStore.loadReadableEntries(
                     accountId: profileId, requireCompletionMarker: false) ?? []
             let localComplete = completeEntries != nil
+            let photoTicketWithProof = photoTicket.readingPrimary(for: profileId)
             DispatchQueue.main.async { [weak self] in
                 guard let strongSelf = self,
                       generation == strongSelf.modulesGeneration,
                       profileId == strongSelf.modulesProfileId else { return }
                 // Bind only the accepted local read, not whichever identity happens to render it.
+                if localRecovery {
+                    guard photoTicket.isCurrent, !strongSelf.photoSourceIsCurrent, !strongSelf.modulesRetrying,
+                          localComplete || strongSelf.isGuestProfile
+                            || !BearySyncRouter.allowsBearyServerSync(accountId: profileId) else { return }
+                }
+                strongSelf.photoSource = photoTicketWithProof
                 strongSelf.reviewBookmarkCorpusOwner = bookmarkSourceOwner.accountId == profileId
                     && bookmarkSourceOwner == BearyBookmarkStore.currentOwner() ? bookmarkSourceOwner : nil
                 strongSelf.yearReviewLocalOwner = bookmarkSourceOwner.accountId == profileId
@@ -366,7 +374,7 @@ extension BearyProfileViewController {
                     strongSelf.saveStatsSnapshotIfNeeded(entries: strongSelf.modulesCorpus)
                     return
                 }
-                guard BearySyncRouter.allowsBearyServerSync(accountId: profileId) else {
+                guard !localRecovery, BearySyncRouter.allowsBearyServerSync(accountId: profileId) else {
                     // 非云路线本地不完整：只本地部分态（重试行
                     // 明示未完整，不冒充全量），不向 Beary 服务
                     // 器翻页补旧篇——非云路线的旧篇由同步路带回
@@ -443,6 +451,7 @@ extension BearyProfileViewController {
                     if fresh.count < 50 {
                         // 末页（不足 50 即无更多）：语料到齐才渲染，半截不画。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.serverPhotoSource = strongSelf.photoSource?.ticketOnly
                         strongSelf.yearReviewServerOwner = ownerProofValid
                             && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
@@ -463,6 +472,7 @@ extension BearyProfileViewController {
                         // 未完整（文案沿用 #923「只加载了部分日记，请重试」），
                         // 不冒充全量聚合；游标缺失本身仍是服务端异常形态。
                         strongSelf.modulesServerCorpus = merged
+                        strongSelf.serverPhotoSource = strongSelf.photoSource?.ticketOnly
                         strongSelf.yearReviewServerOwner = ownerProofValid
                             && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(merged)
@@ -485,6 +495,7 @@ extension BearyProfileViewController {
                     strongSelf.modulesCorpusPartial = false
                     if !accumulated.isEmpty {
                         strongSelf.modulesServerCorpus = accumulated
+                        strongSelf.serverPhotoSource = strongSelf.photoSource?.ticketOnly
                         strongSelf.yearReviewServerOwner = ownerProofValid
                             && requestOwner == BearyBookmarkStore.currentOwner() ? requestOwner : nil
                         BearyDiaryPin.noteEntries(accumulated)
@@ -508,6 +519,7 @@ extension BearyProfileViewController {
     // MARK: 批 D —— 模块渲染
 
     func renderModules() {
+        updatePhotoSurfaces()
         // Every render replaces the presentation generation, even when no stats card is shown.
         statsRequest += 1
         // 地图行显隐（Li 2026-12-17 定版：无带地点日记隐藏）：谓词与地图页

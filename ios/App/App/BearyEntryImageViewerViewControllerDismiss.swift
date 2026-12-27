@@ -30,6 +30,10 @@ extension BearyEntryImageViewerViewController {
             }
         }
         dismiss(animated: UIAccessibility.isReduceMotionEnabled == false) {
+            if self.profileSourceIsCurrent != nil {
+                guard self.profileIsCurrent, let identity = self.currentPhotoIdentity,
+                      self.dismissOriginKeyProvider?(identity.entryId, identity.imageKey)?.element === returnElement else { return }
+            }
             if let element = returnElement, !element.isHidden, element.window != nil {
                 UIAccessibility.post(notification: .layoutChanged, argument: element)
             }
@@ -91,7 +95,7 @@ extension BearyEntryImageViewerViewController {
     /// 原处读 present 前调用方传入的 originFrameInWindow。任一缺失
     /// 或矩形退化时返回 nil，动画器走淡入兜底。
     func presentZoomInfo() -> (image: UIImage, origin: CGRect, cornerRadius: CGFloat)? {
-        guard let origin = originFrameInWindow, origin.width > 0, origin.height > 0,
+        guard profileIsCurrent, let origin = originFrameInWindow, origin.width > 0, origin.height > 0,
               let image = imageView.image, image.size.width > 0, image.size.height > 0 else { return nil }
         return (image, origin, originCornerRadius)
     }

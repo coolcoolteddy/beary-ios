@@ -7,7 +7,12 @@ extension BearyProfilePhotosViewController {
     func fetchNextPageIfNeeded(silentRetry: Bool = false) {
         // 04：失败后自动入口守门——失败态下 willDisplay 不再自动重拉，只留
         // 手动重试（尾部重试节 / 空态重试按钮）；点“重试”清掉失败态后才再拉。
-        guard photosHasMore, !photosFetching, !photosPageLoadFailed, !photosEmptyLoadFailed, let authorId = authorIdValue else { return }
+        guard photoSourceIsCurrent, photosHasMore, !photosFetching, !photosPageLoadFailed, !photosEmptyLoadFailed, let authorId = authorIdValue else { return }
+        if ownProfileValue, !BearySyncRouter.allowsBearyServerSync(accountId: authorId) {
+            photosHasMore = false
+            updateTitleAndEmpty()
+            return
+        }
         // 体验检查第 11 项：游标取最后一条带日期（createdAt > 0）＋id 的
         // 日记——尾篇缺 createdAt 时不再静默停拉，改用更早的有日期篇作
         // 游标继续拉（去重守门防重复取回）；全无有日期篇时才停（无游标可取）。
@@ -31,7 +36,11 @@ extension BearyProfilePhotosViewController {
         let generation = photosGeneration
         BearyAPI.shared.fetchEntries(scope: .author(authorId), limit: 50, before: lastCreated, beforeId: lastId) { [weak self] result in
             DispatchQueue.main.async {
-                guard let strongSelf = self, generation == strongSelf.photosGeneration else { return }
+                guard let strongSelf = self, strongSelf.photoSourceIsCurrent, generation == strongSelf.photosGeneration else { return }
+                guard !strongSelf.ownProfileValue || BearySyncRouter.allowsBearyServerSync(accountId: authorId) else {
+                    strongSelf.withdrawPhotos()
+                    return
+                }
                 strongSelf.photosFetching = false
                 switch result {
                 case .success(let listValue):
@@ -39,41 +48,18 @@ extension BearyProfilePhotosViewController {
                     if fresh.count < 50 {
                         strongSelf.photosHasMore = false
                     }
-                    var seenIds = Set<String>()
-                    for existingEntry in strongSelf.diaryEntriesValue {
-                        if let existingId = existingEntry.id {
-                            seenIds.insert(existingId)
-                        }
-                    }
-                    var appended: [Entry] = []
-                    for freshEntry in fresh {
-                        if let freshId = freshEntry.id, !seenIds.contains(freshId) {
-                            seenIds.insert(freshId)
-                            appended.append(freshEntry)
-                        }
-                    }
-                    // 续拉页同样按创建时间倒序并案：新页全部更旧，直接追加即可保持倒序。
-                    let oldPhotoCount = strongSelf.photosValue.count
-                    // 体验检查第 11 项：批量插格前记下旧月份节数——新页跨月
-                    // 会新增节，节结构一变就不能只插格（见下 performBatchUpdates 前）。
-                    let oldSectionCount = strongSelf.photoSections.count
-                    // 第 18 轮①：重滤可能让旧照片因关系变化被移除，
-                    // 旧照片 key 留作差分基线（见 performBatchUpdates 前的判断）。
-                    let oldKeys = strongSelf.photosValue.map { $0.imageKey }
-                    strongSelf.diaryEntriesValue.append(contentsOf: appended)
+                    let previousCount = strongSelf.diaryEntriesValue.count
+                    // Cursor order is independent of the month projection shown to the user.
+                    let old = strongSelf.presentation
+                    let oldPhotoCount = old.items.count
+                    let oldSectionCount = old.sections.count
+                    BearyProfilePhotoItem.appendPage(fresh, to: &strongSelf.diaryEntriesValue)
+                    if strongSelf.diaryEntriesValue.count == previousCount { strongSelf.photosHasMore = false }
                     // 第 22 轮 B5：续拉重算走实时互关态（currentMutualFriend），不沿用进页旧值。
-                    // r26-#2：重建只认已拉日记，游标尚未覆盖的快照照片保留
-                    // 在末尾，不因本页无图就整批丢掉闪回加载占位。
-                    strongSelf.photosValue = strongSelf.mergeUncoveredCachedPhotos(
-                        BearyProfileViewController.profilePhotoItems(from: strongSelf.diaryEntriesValue, isOwnProfile: strongSelf.ownProfileValue, isMutualFriend: strongSelf.currentMutualFriend),
-                        fetchedEntries: strongSelf.diaryEntriesValue,
-                        hasMore: strongSelf.photosHasMore
-                    )
-                    // 07：批量更新只插新增格——reloadData 会让所有可见已有格重走
-                    // configure（清图＋转圈再加载），改 insertItems 后已有格保留不重配；
-                    // 新页照片只追加在末尾，新增项即 oldPhotoCount..<新总数。
-                    // 成功即清持续失败态：尾部重试节（如有）在同一批更新里删掉。
-                    let newPhotoCount = strongSelf.photosValue.count
+                    strongSelf.photosValue = BearyProfileViewController.profilePhotoItems(
+                        from: strongSelf.diaryEntriesValue, proof: strongSelf.photoSource?.proof,
+                        isOwnProfile: strongSelf.ownProfileValue, isMutualFriend: strongSelf.currentMutualFriend)
+                    let newPhotoCount = strongSelf.presentation.items.count
                     let hadRetrySection = strongSelf.photosPageLoadFailed
                     // 加载脚部随本次回包撤下：批量更新里删节、整表刷新前
                     // 先清旗（数据源节数以旗为准，见 insertPhotosLoadingFooterIfNeeded）。
@@ -87,10 +73,8 @@ extension BearyProfilePhotosViewController {
                     // r17-C6：新回包确认后缓存态解除、按新索引落快照；
                     // 确认结果为空（已翻到尾仍无照片）时旧快照失效，下次
                     // 不再先恢复已删的照片，空态由 updateTitleAndEmpty 显。
-                    // r26-#2：仍有未覆盖的快照照片时仍是缓存态，未确认前
-                    // 不标“新回包确认”。
-                    strongSelf.photosFromCache = !strongSelf.pendingCachedPhotos.isEmpty
-                    strongSelf.photosFreshConfirmed = strongSelf.pendingCachedPhotos.isEmpty
+                    strongSelf.photosFromCache = false
+                    strongSelf.photosFreshConfirmed = true
                     strongSelf.photosRefreshFailed = false
                     strongSelf.updatePhotosStatusLabel()
                     if strongSelf.ownProfileValue {
@@ -102,94 +86,25 @@ extension BearyProfilePhotosViewController {
                             strongSelf.savePhotosSnapshotIfNeeded()
                         }
                     }
-                    // （116 错峰滑入与空相册续拉已在下面 performBatchUpdates
-                    // 完成回调里，主线后移的位置为准，此处不重复。）
-                    // 第 18 轮①：重滤可能减数或换序，批量更新只插新增格会让
-                    // 集合视图内部计数与数据源不一致而触发数量断言。按稳定
-                    // imageKey 差分：仅当旧照片原序仍为新列表前缀时才走 insert
-                    // 批量更新，否则走完整刷新并同步灯箱。
-                    let newKeys = strongSelf.photosValue.map { $0.imageKey }
-                    let isPureAppend = newPhotoCount >= oldPhotoCount && Array(newKeys.prefix(oldPhotoCount)) == oldKeys
-                    guard isPureAppend else {
-                        let removedKeys = Set(oldKeys).subtracting(newKeys)
-                        if removedKeys.isEmpty {
-                            BearyMotion.crossfade(strongSelf.collectionView) { strongSelf.collectionView.reloadData() }
-                        } else {
-                            strongSelf.collectionView.reloadData()
-                        }
-                        if !removedKeys.isEmpty {
-                            strongSelf.presentedViewer?.pruneImageKeys(removedKeys)
-                        }
-                        if let viewer = strongSelf.presentedViewController as? BearyEntryImageViewerViewController {
-                            // 审计 8 第 1 项：非纯追加时按网格有序列表整体同步灯箱，
-                            // 不再把新图追加到末尾（旧写法会让灯箱顺序与网格分叉，
-                            // 下标再去查网格就串到别篇）；当前图凭标识保住。
-                            var allLiveVideos: [String: String] = [:]
-                            for photo in strongSelf.photosValue {
-                                if let liveKey = photo.entry.liveVideos?[photo.imageKey] {
-                                    allLiveVideos[photo.imageKey] = liveKey
-                                }
+                    let next = strongSelf.presentation
+                    // Synchronize before UIKit's completion can race a later edit or permission change.
+                    strongSelf.presentedViewer?.syncProfilePages(next.pages, hasMorePages: strongSelf.photosHasMore)
+                    if next.canInsertTail(after: old) {
+                        strongSelf.collectionView.performBatchUpdates({
+                            if hadRetrySection || hadLoadingFooterSection {
+                                strongSelf.collectionView.deleteSections(IndexSet(integer: oldSectionCount))
                             }
-                            viewer.syncImageKeys(newKeys, liveVideos: allLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: strongSelf.photosValue.map { $0.entry.id })
-                        }
-                        if strongSelf.photosValue.isEmpty, !appended.isEmpty {
-                            strongSelf.fetchMoreWhileEmptyIfNeeded()
-                        }
-                        return
+                            if newPhotoCount > oldPhotoCount {
+                                let paths = (oldPhotoCount..<newPhotoCount).compactMap { strongSelf.indexPath(forFlatIndex: $0) }
+                                strongSelf.collectionView.insertItems(at: paths)
+                            }
+                        })
+                    } else {
+                        strongSelf.reloadPhotoGrid()
                     }
-                    // 体验检查第 11 项：月份节结构变了（新页跨月新增节）时
-                    // 批量插格会与数据源节数对不上，整表刷新；节结构不变
-                    // 时仍走批量插格，保已有格不重配（见 07）。重试节旧下标
-                    // 是旧节数（照片节数），不是写死的 1。
-                    if strongSelf.photoSections.count != oldSectionCount {
-                        strongSelf.collectionView.reloadData()
-                        if let viewer = strongSelf.presentedViewController as? BearyEntryImageViewerViewController {
-                            let newPhotos = Array(strongSelf.photosValue.suffix(from: min(oldPhotoCount, strongSelf.photosValue.count)))
-                            var newLiveVideos: [String: String] = [:]
-                            for photo in newPhotos {
-                                if let liveKey = photo.entry.liveVideos?[photo.imageKey] {
-                                    newLiveVideos[photo.imageKey] = liveKey
-                                }
-                            }
-                            // entryIds 须随 key 同步追加（与下方批量插格路径同口径）：
-                            // 漏传时新照片 entryId 全 nil，关场回格退化为 imageKey
-                            // 单一定位，同一 key 多篇引用时会串到别篇的格。
-                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
-                        }
-                        if strongSelf.photosValue.isEmpty, !appended.isEmpty {
-                            strongSelf.fetchMoreWhileEmptyIfNeeded()
-                        }
-                        return
+                    if newPhotoCount == 0, strongSelf.photosHasMore {
+                        strongSelf.fetchMoreWhileEmptyIfNeeded()
                     }
-                    strongSelf.collectionView.performBatchUpdates({
-                        if hadRetrySection || hadLoadingFooterSection {
-                            strongSelf.collectionView.deleteSections(IndexSet(integer: oldSectionCount))
-                        }
-                        if newPhotoCount > oldPhotoCount {
-                            let newPaths = (oldPhotoCount..<newPhotoCount).compactMap { strongSelf.indexPath(forFlatIndex: $0) }
-                            strongSelf.collectionView.insertItems(at: newPaths)
-                        }
-                    }, completion: { _ in
-                        // C1：灯箱订阅同一分页结果——新页按片 key 追加到灯箱末尾；
-                        // 灯箱未打开时 presentedViewController 不是灯箱，自然跳过。
-                        if let viewer = strongSelf.presentedViewController as? BearyEntryImageViewerViewController {
-                            let newPhotos = Array(strongSelf.photosValue.suffix(from: min(oldPhotoCount, strongSelf.photosValue.count)))
-                            var newLiveVideos: [String: String] = [:]
-                            for photo in newPhotos {
-                                if let liveKey = photo.entry.liveVideos?[photo.imageKey] {
-                                    newLiveVideos[photo.imageKey] = liveKey
-                                }
-                            }
-                            viewer.appendImageKeys(newPhotos.map { $0.imageKey }, liveVideos: newLiveVideos.nilIfEmpty, hasMorePages: strongSelf.photosHasMore, entryIds: newPhotos.map { $0.entry.id })
-                        }
-                        // 分页续拉取消错峰（性能口径批 24）：新格直显。
-                        // 空相册续拉：本页仍无可见照片时继续取下一页；仅当本页
-                        // 确实推进了游标（去重后有新增）才续拉，去重后零新增时
-                        // 不续拉，避免同一游标重复取页死循环。
-                        if strongSelf.photosValue.isEmpty, !appended.isEmpty {
-                            strongSelf.fetchMoreWhileEmptyIfNeeded()
-                        }
-                    })
                 case .failure(let error):
                     // 失败静默自动重试一次（2026-11-22 Li 定，盲盒 poolSilentRetried
                     // 同款口径）：每批翻页首次失败先静默重拉同一页——失败未追加，
@@ -254,7 +169,7 @@ extension BearyProfilePhotosViewController {
     /// fetchNextPageIfNeeded 时本函数走下一轮（见调用处），避开
     /// 布局中插节；回包先到、照片为空或节已在位时直接跳过。
     func insertPhotosLoadingFooterIfNeeded() {
-        guard photosFetching, !photosValue.isEmpty, !photosPageLoadFailed, !photosFooterLoadingShown else { return }
+        guard photoSourceIsCurrent, photosFetching, !photosValue.isEmpty, !photosPageLoadFailed, !photosFooterLoadingShown else { return }
         guard collectionView.numberOfSections == photoSections.count else { return }
         photosFooterLoadingShown = true
         collectionView.insertSections(IndexSet(integer: photosRetrySectionIndex))
@@ -263,7 +178,7 @@ extension BearyProfilePhotosViewController {
     /// 审计三轮 #26：灯箱续页入口——与网格重试按钮走同一入口
     /// （retryNextPage 先清两失败旗再拉页），失败态下灯箱请求不再被
     /// fetchNextPageIfNeeded 的守卫静默拦掉。每次请求必须有收尾，不静默
-    /// 死锁：在途请求由回包的 appendImageKeys／notifyMorePagesFailed 收尾；
+    /// 死锁：在途请求由回包的 syncProfilePages／notifyMorePagesFailed 收尾；
     /// 未拉起且已确认无更多页时同步告诉灯箱（复位标志、恢复回绕）；
     /// 未拉起且仍有更多页时给失败回调收尾，下次向前滑可再试。
     /// 用 presentedViewer 而不用 presentedViewController：首开即末张时
@@ -275,7 +190,7 @@ extension BearyProfilePhotosViewController {
         retryNextPage()
         if photosFetching || wasFetching { return }
         if !photosHasMore {
-            viewer.appendImageKeys([], liveVideos: nil, hasMorePages: false)
+            viewer.syncProfilePages(presentation.pages, hasMorePages: false)
         } else {
             viewer.notifyMorePagesFailed()
         }

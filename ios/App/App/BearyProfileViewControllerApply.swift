@@ -16,6 +16,9 @@ extension BearyProfileViewController {
             copy.title = entry.title
             copy.content = entry.content
             copy.images = entry.images
+            copy.liveVideos = entry.liveVideos
+            if let v = entry.createdAt { copy.createdAt = v }
+            if let v = entry.tzName { copy.tzName = v }
             copy.weather = entry.weather
             // 审计 7-5：标签全量拷贝（空数组 = 清掉标签，不是忽略；编辑器回传
             // updated.tags = selectedTags，清标签时即 []）。
@@ -26,9 +29,9 @@ extension BearyProfileViewController {
             copy.locationLongitude = entry.locationLongitude
             copy.quoteId = entry.quoteId
             copy.quote = entry.quote
-            copy.faceLocked = entry.faceLocked
+            if let v = entry.faceLocked { copy.faceLocked = v }
             copy.faceLockedAt = entry.faceLockedAt
-            copy.archived = entry.archived
+            if let v = entry.archived { copy.archived = v }
             copy.archivedAt = entry.archivedAt
             if let v = entry.publishedAt { copy.publishedAt = v }
             if let v = entry.editDeadline { copy.editDeadline = v }

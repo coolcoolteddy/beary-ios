@@ -73,6 +73,7 @@ final class BearyImageViewerReturnAnimator: NSObject, UIViewControllerAnimatedTr
         // 轮播／撑满 0），落地与真实源图同形。
         clipView.layer.cornerRadius = 0
         let tempImageView = UIImageView(image: start.image)
+        if viewer.profilePages != nil { viewer.profileTransitionImage = tempImageView }
         tempImageView.frame = clipView.bounds
         tempImageView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         tempImageView.contentMode = .scaleAspectFill

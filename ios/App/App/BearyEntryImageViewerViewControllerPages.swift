@@ -6,152 +6,80 @@ import ObjectiveC
 
 extension BearyEntryImageViewerViewController {
 
-    /// 第 22 轮 B5：撤下已失效的照片（互关解除后相册重滤时调用）。
-    /// 只删 invalid 里的 key、其余顺序不变；当前图被撤时就近留下一张
-    /// （优先同位、否则末张）；全部撤完即关闭灯箱；本地图模式不走 key，不动。
-    /// 在途加载凭 loadCurrent 的代次守门丢弃，不会把已撤的图盖回来。
-    /// 审计 15 项第 1 项：当前屏上这张被撤时立即清图——旧图已失效，
-    /// 不能像普通切图（P2-25）那样留到新图到达；替代图加载失败时
-    /// 失效照片也不得继续留在屏上。当前图未被撤时保持旧行为。
-    func pruneImageKeys(_ invalidKeys: Set<String>) {
-        guard localImages.isEmpty else { return }
-        guard !invalidKeys.isEmpty else { return }
-        let currentKey = (currentIndex >= 0 && currentIndex < imageKeys.count) ? imageKeys[currentIndex] : nil
-        let keptIndices = imageKeys.indices.filter { !invalidKeys.contains(imageKeys[$0]) }
-        let keptKeys = keptIndices.map { imageKeys[$0] }
-        let keptEntryIds = keptIndices.map { $0 < imageEntryIds.count ? imageEntryIds[$0] : nil }
-        guard keptKeys != imageKeys else { return }
-        guard !keptKeys.isEmpty else {
-            dismiss(animated: BearyMotion.animated(true), completion: nil)
+    /// Keep pages in the exact presentation order. During a gesture only a true suffix is safe.
+    func syncProfilePages(_ pages: BearyProfilePhotoPages, hasMorePages: Bool) {
+        guard let old = profilePages else { return }
+        guard profileIsCurrent, old.ids.indices.contains(currentIndex),
+              let index = pages.index(of: old.ids[currentIndex]) else {
+            retireProfilePages()
             return
         }
-        imageKeys = keptKeys
-        imageEntryIds = keptEntryIds
-        // 审计 15 项第 1 项：屏上图／当前图被撤时立即清掉（见函数头注释）。
-        let displayedPhotoPruned = displayedImageKey.map { invalidKeys.contains($0) } ?? false
-        let currentPhotoPruned = currentKey.map { invalidKeys.contains($0) } ?? false
-        if let currentKey = currentKey, let keptIndex = keptKeys.firstIndex(of: currentKey) {
-            currentIndex = keptIndex
-        } else {
-            currentIndex = min(currentIndex, keptKeys.count - 1)
-            showingInitialThumbnail = false
-        }
-        initialIndex = min(initialIndex, keptKeys.count - 1)
-        // 审计 8 第 4 项：当前图仍有效时只更新下标／计数／相邻项——缩放、
-        // 平移与屏上图一字不动；当前图确实被撤时才清图、清缩放并切到新图。
-        if displayedPhotoPruned || currentPhotoPruned {
-            zoomHiResKey = nil
-            zoomHiResWidth = 0
-            resetZoom(animated: false)
-            imageView.image = nil
-            displayedImageKey = nil
-            showingInitialThumbnail = false
+        let tail = pages.extends(old)
+        let from = pendingAdvanceFromIndex
+        pendingAdvanceFromIndex = nil
+        if !tail {
+            // A revoked page may still be in the neighbor layer or transition. Never
+            // animate from that layer or match a different diary with the same bytes.
+            guard !isNavigating, panGesture?.state != .began, panGesture?.state != .changed,
+                  Set(old.ids).isSubset(of: Set(pages.ids)),
+                  pages.liveKeys[index] == old.liveKeys[currentIndex] else {
+                retireProfilePages()
+                return
+            }
+            profileTransitionImage?.isHidden = true
+            hideNeighbor()
+            neighborImageView.image = nil
             initialThumbnail = nil
-            isFailed = false
-            retryButton.isHidden = true
-            updateViewEntryAvailability()
-            rebuildDots()
-            updateCounter()
-            loadCurrent()
-        } else {
-            rebuildDots()
-            updateCounter()
-            prefetchAdjacent()
+            showingInitialThumbnail = false
+            initialIndex = index
         }
-    }
-
-    /// C1：网格和灯箱订阅同一个分页结果——网格续拉的新页按照片 key
-    /// 追加到灯箱末尾（去重：已在灯箱里的 key 不重复加）。调用方在
-    /// 主线程调；新页到了且用户仍停在越过末尾那张时，自动往前翻一页。
-    func appendImageKeys(_ keys: [String], liveVideos newLiveVideos: [String: String]?, hasMorePages: Bool, entryIds: [String?]? = nil) {
+        profilePages = pages
+        imageKeys = pages.imageKeys
+        imageEntryIds = pages.entryIds
+        currentIndex = index
         self.hasMorePages = hasMorePages
         isRequestingMorePages = false
         loadMoreFailed = false
-        let oldCount = imageKeys.count
-        var seen = Set(imageKeys)
-        var added = 0
-        // entryIds 与 keys 等长时随 key 同步追加，否则补 nil，保持与 imageKeys 等长。
-        let newEntryIds: [String?] = (entryIds?.count == keys.count) ? entryIds! : Array(repeating: nil, count: keys.count)
-        for (offset, key) in keys.enumerated() {
-            guard !seen.contains(key) else { continue }
-            seen.insert(key)
-            imageKeys.append(key)
-            imageEntryIds.append(newEntryIds[offset])
-            added += 1
-        }
-        if let newLiveVideos = newLiveVideos, !newLiveVideos.isEmpty {
-            if liveVideos == nil {
-                liveVideos = newLiveVideos
-            } else {
-                for (key, value) in newLiveVideos {
-                    liveVideos?[key] = value
-                }
-            }
-        }
         rebuildDots()
         updateCounter()
         updateLoadMoreHint()
-        if added > 0 {
-            prefetchAdjacent()
-        }
-        guard let from = pendingAdvanceFromIndex else { return }
-        pendingAdvanceFromIndex = nil
-        // 仍停在越过末尾那张、手指已离开、且新页确实到了，才自动往前翻；
-        // 用户已翻走或手指还在拖动时不抢方向，留给下次滑动。
-        guard from == currentIndex, from == oldCount - 1,
-              imageKeys.count > oldCount,
+        prefetchAdjacent()
+        guard tail, from == currentIndex, currentIndex == old.ids.count - 1,
+              pages.ids.count > old.ids.count, !isNavigating,
               panGesture?.state != .began, panGesture?.state != .changed else { return }
         navigate(direction: 1)
     }
 
-    /// 审计 8 第 1 项：后台回包非纯追加时，按网格的有序照片列表整体同步
-    /// 灯箱（不再把新图追加到末尾）。当前图凭 (entryId, imageKey) 保住：
-    /// 仍在列表里时只更新下标／计数／相邻项，缩放、平移与屏上图一字不动；
-    /// 已不在列表里（调用方应先 prune）时按下标就近落位并重载。
-    func syncImageKeys(_ keys: [String], liveVideos newLiveVideos: [String: String]?, hasMorePages: Bool, entryIds: [String?]? = nil) {
-        guard localImages.isEmpty else { return }
-        self.hasMorePages = hasMorePages
+    func retireProfilePages() {
+        guard profilePages != nil else { return }
+        profileSourceIsCurrent = { false }
+        profilePages = nil
+        viewIfLoaded?.isHidden = true
+        profileTransitionImage?.image = nil
+        profileTransitionImage?.isHidden = true
+        onRequestMorePages = nil
+        pendingAdvanceFromIndex = nil
+        isNavigating = false
+        hasMorePages = false
         isRequestingMorePages = false
-        loadMoreFailed = false
-        let currentIdentity = currentPhotoIdentity
-        imageKeys = keys
-        imageEntryIds = (entryIds?.count == keys.count) ? entryIds! : Array(repeating: nil, count: keys.count)
-        if let newLiveVideos = newLiveVideos, !newLiveVideos.isEmpty {
-            liveVideos = newLiveVideos
-        }
-        if let identity = currentIdentity,
-           let keptIndex = keys.indices.first(where: {
-               keys[$0] == identity.imageKey && imageEntryIds[$0] == identity.entryId
-           }) ?? keys.firstIndex(of: identity.imageKey) {
-            currentIndex = keptIndex
-            initialIndex = min(initialIndex, max(keys.count - 1, 0))
-            rebuildDots()
-            updateCounter()
-            updateLoadMoreHint()
-            prefetchAdjacent()
-        } else if keys.isEmpty {
-            dismiss(animated: BearyMotion.animated(true), completion: nil)
-        } else {
-            currentIndex = min(currentIndex, keys.count - 1)
-            initialIndex = min(initialIndex, keys.count - 1)
-            zoomHiResKey = nil
-            zoomHiResWidth = 0
-            resetZoom(animated: false)
-            imageView.image = nil
-            displayedImageKey = nil
-            showingInitialThumbnail = false
-            initialThumbnail = nil
-            isFailed = false
-            retryButton.isHidden = true
-            updateViewEntryAvailability()
-            rebuildDots()
-            updateCounter()
-            updateLoadMoreHint()
-            loadCurrent()
-        }
+        onViewEntryAtKey = nil
+        originFrameInWindow = nil
+        initialThumbnail = nil
+        imageLoadGeneration += 1
+        pageTurnGeneration += 1
+        pendingPageTurnFinish = nil
+        loadingKey = nil
+        displayedImageKey = nil
+        imageKeys = []
+        imageEntryIds = []
+        clearTiledZoom()
+        liveOverlay?.clear()
+        hideNeighbor()
+        neighborImageView.image = nil
+        imageView.image = nil
+        if !isBeingDismissed { dismiss(animated: false) }
     }
 
-    /// C1：续拉失败时由网格通知——提示切到失败文案，下次越过末尾再请求一次。
     func notifyMorePagesFailed() {
         isRequestingMorePages = false
         loadMoreFailed = true
@@ -223,7 +151,7 @@ extension BearyEntryImageViewerViewController {
 
     /// 审计三轮 #26／#27：越过已加载末尾向网格要下一页（多张回绕拦住时与
     /// 单张向前滑时共用）——只发一次，回包／失败前不再重复要；新页到了且
-    /// 仍停在越过末尾那张时由 appendImageKeys 自动往前翻。单张时只请求、
+    /// 仍停在越过末尾那张时由 syncProfilePages 自动往前翻。单张时只请求、
     /// 不翻页；手指已离开，直接弹回当前图。
     func requestMorePagesBeyondEnd() {
         pendingAdvanceFromIndex = currentIndex
@@ -291,6 +219,7 @@ extension BearyEntryImageViewerViewController {
     }
 
     func navigate(direction: Int, velocityX: CGFloat = 0) {
+        guard profileIsCurrent else { retireProfilePages(); return }
         // 上一页滑入未完又翻：先定格交接再起新页，不吞手势。
         finalizePendingPageTurn()
         if imageKeys.count <= 1 {
@@ -306,6 +235,7 @@ extension BearyEntryImageViewerViewController {
         let next = currentIndex + direction
         let wrapped = (next + imageKeys.count) % imageKeys.count
         let targetKey = imageKeys[wrapped]
+        let targetID = profilePages?.ids[wrapped]
         let isWrap = next < 0 || next >= imageKeys.count
         if isWrap, direction == 1 {
             // C1：还有后续页时不回绕——先请网格续拉，等新页到了再往前翻；
@@ -351,7 +281,8 @@ extension BearyEntryImageViewerViewController {
             updateViewEntryAvailability()
             let finish: () -> Void = { [weak self] in
                 guard let self = self else { return }
-                guard self.imageKeys.indices.contains(self.currentIndex),
+                guard self.profileIsCurrent, self.imageKeys.indices.contains(self.currentIndex),
+                      self.profilePages?.ids[self.currentIndex] == targetID,
                       self.imageKeys[self.currentIndex] == targetKey else {
                     self.abortStalePageTurn()
                     return
@@ -397,7 +328,8 @@ extension BearyEntryImageViewerViewController {
             neighborImageView.transform = CGAffineTransform(translationX: CGFloat(direction) * width, y: 0)
             if let url = viewerImageURL(key: imageKeys[wrapped]) {
                 BearyImageLoader.shared.load(url: url, downsampleToWidth: width * UIScreen.main.scale) { [weak self] img in
-                    guard let self = self, self.neighborIndex == wrapped else { return }
+                    guard let self = self, self.profileIsCurrent, self.neighborIndex == wrapped,
+                          self.imageKeys.indices.contains(wrapped), self.profilePages?.ids[wrapped] == targetID else { return }
                     self.neighborImageView.image = img
                 }
             }
@@ -408,7 +340,8 @@ extension BearyEntryImageViewerViewController {
         updateViewEntryAvailability()
         let finishFallback: () -> Void = { [weak self] in
             guard let self = self else { return }
-            guard self.imageKeys.indices.contains(self.currentIndex),
+            guard self.profileIsCurrent, self.imageKeys.indices.contains(self.currentIndex),
+                  self.profilePages?.ids[self.currentIndex] == targetID,
                   self.imageKeys[self.currentIndex] == targetKey else {
                 self.abortStalePageTurn()
                 return
@@ -455,6 +388,7 @@ extension BearyEntryImageViewerViewController {
     /// 重新加载当前下标（prune 若换了当前图，loadCurrent 会跟进新下标；
     /// 全部撤完时 prune 已关灯箱，loadCurrent 的空表守卫直接返回）。
     func abortStalePageTurn() {
+        guard profileIsCurrent else { retireProfilePages(); return }
         pendingPageTurnFinish = nil
         scale = 1
         tx = 0

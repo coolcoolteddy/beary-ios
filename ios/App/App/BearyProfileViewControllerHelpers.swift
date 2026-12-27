@@ -44,17 +44,12 @@ extension BearyProfileViewController {
     /// 照片项：按所属日记时间倒序，同日记多图按原顺序；无图日记跳过。
     /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤。
     /// 日记筛选（isProfileDiaryDisplayable）一字不动。
-    static func profilePhotoItems(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
-        var items: [BearyProfilePhotoItem] = []
-        for entryValue in sortedDisplayableDiaryEntries(from: entries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend) {
-            if !isOwnProfile, entryValue.isPublic != true { continue }
-            for imageKey in entryValue.images ?? [] {
-                if imageKey.isEmpty == false {
-                    items.append(BearyProfilePhotoItem(entry: entryValue, imageKey: imageKey))
-                }
-            }
-        }
-        return items
+    static func profilePhotoItems(from entries: [Entry], proof: BearyProfilePhotoProof?,
+                                  isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
+        guard let proof else { return [] }
+        let visible = sortedDisplayableDiaryEntries(from: entries.compactMap(proof.entry),
+                                                    isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend)
+        return BearyProfilePhotoItem.items(in: visible, checking: entries)
     }
 
     /// 批 C 回页钩子：容器切页只改 isHidden、不触发 appearance 回调时，

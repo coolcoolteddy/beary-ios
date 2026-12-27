@@ -150,10 +150,12 @@ extension BearyChromeViewController {
                 onRestoreSnapshotToEditor: nil
             )
         case .profilephotos:
+            let photoSeed = BearyScreenshotSeed.makeEntries()
             presentScreenshotSubpage(BearyProfilePhotosViewController(
                 authorIdValue: BearyScreenshotSeed.seedUserId,
                 isOwnProfileValue: true,
-                initialEntries: BearyScreenshotSeed.makeEntries(),
+                source: .screenshot(photoSeed),
+                initialEntries: photoSeed,
                 diaryHasMoreValue: false,
                 onOpenEntryValue: { _ in },
                 isMutualFriendValue: false,

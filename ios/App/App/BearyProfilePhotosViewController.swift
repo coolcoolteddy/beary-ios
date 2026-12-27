@@ -11,20 +11,22 @@ import UIKit
 final class BearyProfilePhotosViewController: UIViewController {
 
     let authorIdValue: Int?
-    /// 第七轮审计 08：权限值不再是创建时冻结的 let——互关撤销／切号／切后台
-    /// 回来后旧值会过期，已加载的仅好友照片会继续留在页上。两值由
-    /// revalidatePermissions() 在回前台／账号变化时重算，
-    /// 续拉页（fetchNextPageIfNeeded）直接用最新值重滤。
-    var ownProfileValue: Bool
-    var mutualFriendValue: Bool
+    // A controller belongs to its opening owner. Account changes retire it.
+    let ownProfileValue: Bool
+    let mutualFriendValue: Bool
     /// 第 22 轮 B5：互关实时来源——调用方按当前 followState 回传；未传时
     /// 回落进页时固定的 mutualFriendValue。续拉与重滤一律走实时值。
     let mutualFriendProvider: (() -> Bool)?
     /// 本次过滤用的互关态：优先实时值，绝不沿用进页旧值。
     var currentMutualFriend: Bool { mutualFriendProvider?() ?? mutualFriendValue }
-    /// r24-#2：打开本页时的 viewer 身份（Map 页 viewerIdAtOpen 同款口径）；
-    /// viewWillAppear 凭它核对当前登录用户，切号即清旧照重拉。
-    var viewerIdAtOpen: Int?
+    let openingSource: BearyProfilePhotoSource
+    var photoSource: BearyProfilePhotoSource?
+    var photoSourceIsCurrent: Bool {
+        openingSource.ownerIsCurrent && photoSource?.isCurrent == true && photoSource?.proof != nil
+            && (!ownProfileValue || authorIdValue == nil || authorIdValue == openingSource.owner.accountId)
+    }
+    var detailPhotoID: BearyProfilePhotoID?
+    var parentEntryIDs = Set<String>()
     /// r24-#2：照片拉取代次——切号即换代，在途旧身份分页／首拉回包一律丢弃，
     /// 不得写回新身份的页面。
     var photosGeneration = 0
@@ -33,7 +35,11 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 而非“还没有照片”。
     var isReloadingPhotos = false
     var diaryEntriesValue: [Entry]
-    var photosValue: [BearyProfilePhotoItem]
+    // Keep the original order for the existing disk cache only.
+    var photosValue: [BearyProfilePhotoItem] {
+        didSet { presentation = Self.snapshot(photosValue) }
+    }
+    private(set) var presentation: BearyProfilePhotoSnapshot
     var photosHasMore: Bool
     var photosFetching = false
     /// 翻页失败持续态：true 时尾部多一节重试入口；只由显式点按清掉，
@@ -41,7 +47,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     var photosPageLoadFailed = false
     /// 翻页加载中脚部已插节：true 时尾部一节显示共享脚部的三个跳动点。
     /// 只与实际插节／删节同步改（见 insertPhotosLoadingFooterIfNeeded 与
-    /// 回包各分支），数据源节数以本旗＋失败旗为准；首拉（reloadPhotosFirstPage）
+    /// 回包各分支），数据源节数以本旗＋失败旗为准；首拉
     /// 与空相册续拉不插本节（空态另有骨架占位／重试按钮）。
     var photosFooterLoadingShown = false
     /// 失败静默自动重试一次（2026-11-22 Li 定，盲盒 poolSilentRetried 同款口径）：
@@ -58,9 +64,8 @@ final class BearyProfilePhotosViewController: UIViewController {
     weak var presentedViewer: BearyEntryImageViewerViewController?
     var onOpenEntry: ((Entry) -> Void)?
     /// r17-C6：容器提供的最新日记（返回时按日记 ID 重算照片索引用）——
-    /// 个人页点“更多照片”时接线，返回当前 photoWallSourceEntries 排序后
-    /// 的展示日记与 hasMore；未接线时返回不刷新（旧行为）。
-    var onRefreshEntries: (() -> (entries: [Entry], hasMore: Bool))?
+    /// 父页返回当前完整语料（包括已不可见项）、分页状态与来源。
+    var onRefreshEntries: (() -> (entries: [Entry], hasMore: Bool, source: BearyProfilePhotoSource)?)?
     /// r17-C6：当前照片是否来自磁盘快照（未被新回包确认前）、是否已有
     /// 新回包确认、刷新失败时是否只拉到一部分。
     var photosFromCache = false
@@ -68,20 +73,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// r17-C6：正显快照时后台刷新失败——此时才标“显示的是上次的数据”，
     /// 刷新尚未失败前不标（快照只是先恢复，不等于已失败）。
     var photosRefreshFailed = false
-    /// r26-#2：快照里游标尚未覆盖的照片——从磁盘快照恢复、其日记还不
-    /// 在已拉范围内的照片。续拉／重滤重建只认已拉日记，这些照片保留
-    /// 在末尾，游标到达其范围后按日记 ID 替换或移除；翻到底仍未出现
-    /// 即丢弃。只缓存本人页（与快照同口径）。
-    var pendingCachedPhotos: [BearyProfilePhotoItem] = []
-
-    /// 体验检查第 11 项：照片按月份分节——扁平 photosValue 仍是唯一事实
-    /// 来源（灯箱／快照／签名全走它），月份节只由它派生，不另存一份
-    /// 列表；createdAt 缺失（nil 或 ≤0）的照片收进尾节“日期未知”。
-    struct PhotoMonthSection {
-        var key: String
-        var title: String
-        var items: [BearyProfilePhotoItem]
-    }
+    var photoSections: [BearyProfilePhotoSnapshot.Section] { presentation.sections }
 
     /// 月份标题格式（“yyyy年M月”口径，
     /// 只取年月）；主线程使用，与 BearyAPI timeFormatter 同款做法。
@@ -93,35 +85,13 @@ final class BearyProfilePhotosViewController: UIViewController {
         return formatter
     }
 
-    var photoSections: [PhotoMonthSection] {
-        var byMonth: [String: [BearyProfilePhotoItem]] = [:]
-        var titles: [String: String] = [:]
-        var order: [String] = []
-        var unknown: [BearyProfilePhotoItem] = []
-        for photo in photosValue {
-            guard let ms = photo.entry.createdAt, ms > 0 else {
-                unknown.append(photo)
-                continue
+    static func snapshot(_ photos: [BearyProfilePhotoItem]) -> BearyProfilePhotoSnapshot {
+        BearyProfilePhotoSnapshot(photos) { entry in
+            guard let ms = entry.createdAt, ms > 0 else {
+                return NSLocalizedString("profile.photos.unknown_date", comment: "")
             }
-            let date = Date(millisecondsSince1970: ms)
-            let components = photo.entry.diaryCalendar.dateComponents([.year, .month], from: date)
-            let key = String(format: "%04d-%02d", components.year ?? 0, components.month ?? 0)
-            if byMonth[key] == nil {
-                order.append(key)
-                titles[key] = Self.photoMonthFormatter(timeZone: photo.entry.diaryTimeZone).string(from: date)
-            }
-            byMonth[key, default: []].append(photo)
+            return photoMonthFormatter(timeZone: entry.diaryTimeZone).string(from: Date(millisecondsSince1970: ms))
         }
-        // photosValue 已按 createdAt 倒序，order 首次出现即倒序；仍按 key
-        // 倒序排一次，防乱序输入冲掉月份顺序；节内顺序沿用 photosValue。
-        var sections: [PhotoMonthSection] = order.sorted(by: >).compactMap { key in
-            guard let items = byMonth[key], !items.isEmpty else { return nil }
-            return PhotoMonthSection(key: key, title: titles[key] ?? key, items: items)
-        }
-        if !unknown.isEmpty {
-            sections.append(PhotoMonthSection(key: "unknown", title: NSLocalizedString("profile.photos.unknown_date", comment: ""), items: unknown))
-        }
-        return sections
     }
 
     /// 翻页尾部节的下标（失败重试格／加载中三点共用一节，互斥出现，
@@ -133,14 +103,21 @@ final class BearyProfilePhotosViewController: UIViewController {
     /// 审计-个人页设置：全量照片页同样走互关过滤（调用方按实时 followState 传；
     /// 默认 false，与旧行为一致——旧行为下初始 entries 已由调用方过滤，
     /// 续拉页此前漏传互关态，本处补上）。
-    init(authorIdValue: Int?, isOwnProfileValue: Bool, initialEntries: [Entry], diaryHasMoreValue: Bool, onOpenEntryValue: ((Entry) -> Void)?, isMutualFriendValue: Bool = false, isMutualFriendProvider: (() -> Bool)? = nil) {
+    init(authorIdValue: Int?, isOwnProfileValue: Bool, source: BearyProfilePhotoSource,
+         initialEntries: [Entry], diaryHasMoreValue: Bool, onOpenEntryValue: ((Entry) -> Void)?,
+         isMutualFriendValue: Bool = false, isMutualFriendProvider: (() -> Bool)? = nil) {
         self.authorIdValue = authorIdValue
         self.ownProfileValue = isOwnProfileValue
         self.mutualFriendValue = isMutualFriendValue
         self.mutualFriendProvider = isMutualFriendProvider
-        self.viewerIdAtOpen = SessionManager.shared.currentUser?.id
+        self.openingSource = source.ticketOnly
+        self.photoSource = source
+        self.parentEntryIDs = Set(initialEntries.compactMap { $0.id })
         self.diaryEntriesValue = initialEntries
-        self.photosValue = BearyProfileViewController.profilePhotoItems(from: initialEntries, isOwnProfile: isOwnProfileValue, isMutualFriend: isMutualFriendProvider?() ?? isMutualFriendValue)
+        self.photosValue = BearyProfileViewController.profilePhotoItems(
+            from: initialEntries, proof: source.isCurrent ? source.proof : nil,
+            isOwnProfile: isOwnProfileValue, isMutualFriend: isMutualFriendProvider?() ?? isMutualFriendValue)
+        self.presentation = Self.snapshot(self.photosValue)
         self.photosHasMore = diaryHasMoreValue && authorIdValue != nil
         self.onOpenEntry = onOpenEntryValue
         // r17-C6：首屏照片来自调用方新拉的日记，已是新回包确认态。
@@ -153,8 +130,7 @@ final class BearyProfilePhotosViewController: UIViewController {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self, name: .bearyUserDidChange, object: nil)
-        NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
+        NotificationCenter.default.removeObserver(self)
     }
 
     /// 共用件 BearyTopBar：返回＋标题走共享件；标题是动态计数
@@ -362,10 +338,10 @@ final class BearyProfilePhotosViewController: UIViewController {
         updateTitleAndEmpty()
         // 第七轮审计 08：权限重验订阅——回前台、账号变化时都重算 own／mutual；值在打开时是新的，
         // 过期窗口只限一次打开会话内，触发频率低，不另加节流。
-        NotificationCenter.default.addObserver(self, selector: #selector(handlePermissionsMayHaveChanged), name: .bearyUserDidChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(handlePermissionsMayHaveChanged), name: UIApplication.willEnterForegroundNotification, object: nil)
-        // 空相册自动续拉：首批无可见照片但仍有下一页时，零格使 willDisplay
-        // 永不触发，必须在此主动拉起首轮续拉（见 fetchMoreWhileEmptyIfNeeded）。
+        for name in BearyProfilePhotoSource.invalidations + [UIApplication.willEnterForegroundNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(handlePermissionsMayHaveChanged), name: name, object: nil)
+        }
+        guard photoSourceIsCurrent else { withdrawPhotos(); return }
         fetchMoreWhileEmptyIfNeeded()
         // r17-C6：首屏照片是新回包确认的即落快照；首屏无照片时先恢复上次
         // 已确认的照片列表（前几篇没图时不再空白等续拉），后台续拉回包后替换。
@@ -374,88 +350,11 @@ final class BearyProfilePhotosViewController: UIViewController {
         }
         restoreCachedPhotosIfNeeded()
         // 第 22 轮 B5：回前台重滤（后台期间关系可能已变）。
-        NotificationCenter.default.addObserver(self, selector: #selector(handleForegroundRefilter), name: UIApplication.willEnterForegroundNotification, object: nil)
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // r24-#2：切号核对先行——身份变了清旧照重拉并直接返回；互关重滤
-        // 只对同身份的已拉数据重算，两者不可颠倒（见 refreshPhotosForViewerChange）。
-        let currentViewerId = SessionManager.shared.currentUser?.id
-        guard currentViewerId == viewerIdAtOpen else {
-            refreshPhotosForViewerChange(currentViewerId: currentViewerId)
-            return
-        }
-        // r17-C6：删图/换图后返回本页——向容器取最新日记，按日记 ID 重算
-        // 照片索引（删掉的图不再显示、换图后新 key 生效）；索引无变化时
-        // 不 reload、不闪。旧行为无 viewWillAppear，删图后本页一直残留旧图。
-        // 第 22 轮 B5：重算走实时互关态（currentMutualFriend），不沿用进页旧值；
-        // 无容器刷新时也不直接返回，仍走下面的实时重滤。
-        if let fresh = onRefreshEntries?() {
-            // 第 12 轮审计 5：父页只给第一页，整批覆盖会丢掉照片页自己续拉的
-            // 后续页。按日记 ID 合并：父页范围内的条目以父页新版为准（删图/
-            // 换图生效），超出父页尾游标的旧条目保留；父页已确认无更多页时
-            // 才整批替换。日记按 createdAt 倒序、id 倒序排列（与续拉游标同口径）。
-            let mergedEntries: [Entry]?
-            if fresh.hasMore, let tail = fresh.entries.last,
-               let tailCreated = tail.createdAt, let tailId = tail.id {
-                let freshIds = Set(fresh.entries.compactMap { $0.id })
-                let kept = diaryEntriesValue.filter { entry in
-                    guard let id = entry.id, !freshIds.contains(id) else { return false }
-                    let created = entry.createdAt ?? 0
-                    return created < tailCreated || (created == tailCreated && id < tailId)
-                }
-                mergedEntries = fresh.entries + kept
-            } else if fresh.hasMore {
-                // 有更多页却无尾游标，父页数据异常，不动本页列表。
-                mergedEntries = nil
-            } else {
-                mergedEntries = fresh.entries
-            }
-            if let mergedEntries {
-                // r26-#2：合并后的新索引再按已拉范围核对快照——父页范围
-                // 之外的快照照片保留，不因返回一次就闪回加载占位。
-                let newPhotos = mergeUncoveredCachedPhotos(
-                    BearyProfileViewController.profilePhotoItems(from: mergedEntries, isOwnProfile: ownProfileValue, isMutualFriend: currentMutualFriend),
-                    fetchedEntries: mergedEntries,
-                    hasMore: fresh.hasMore ? photosHasMore : false
-                )
-                // 签名须在提交新模型前算——先提交再比会恒等、永不 reload。
-                let signatureChanged = photosSignature(newPhotos) != photosSignature(photosValue)
-                // 第 26 轮审计 #22：签名（ID＋图片 key）不变时也要提交新模型——
-                // 纯文字编辑、liveVideos 关联变化、父页 hasMore 由真变假都不
-                // 改签名，旧模型会让灯箱（liveVideos／查看日记）与「还有更多」
-                // 一直读旧值；reloadData 只在签名变时，滚动位置不动；快照签名不变时也跟新 Entry 落盘（第 18 轮 #4）。
-                diaryEntriesValue = mergedEntries
-                // 父页“无更多页”才可信——本页此前已翻到尾时父页的 hasMore
-                // 仍为 true，不得把已确认的翻到尾翻回有更多页。
-                if !fresh.hasMore { photosHasMore = false }
-                photosValue = newPhotos
-                if signatureChanged {
-                    // r26-#2：仍有未覆盖的快照照片时仍是缓存态，未确认前
-                    // 不标“新回包确认”。
-                    photosFromCache = !pendingCachedPhotos.isEmpty
-                    photosFreshConfirmed = pendingCachedPhotos.isEmpty
-                    photosRefreshFailed = false
-                    photosPageLoadFailed = false
-                    collectionView.reloadData()
-                    updateTitleAndEmpty()
-                    updatePhotosStatusLabel()
-                    if ownProfileValue, !newPhotos.isEmpty {
-                        savePhotosSnapshotIfNeeded()
-                    }
-                } else {
-                    // 第 18 轮 #4：签名不变也跟新 Entry 落盘，否则快照里的
-                    // 旧 Entry 会让冷启动恢复后的灯箱读到旧 liveVideos。
-                    if ownProfileValue, !newPhotos.isEmpty {
-                        savePhotosSnapshotIfNeeded()
-                    }
-                }
-            }
-        }
-        // 第 22 轮 B5：从详情／灯箱回来时关系可能已变（个人页关注态翻转），
-        // 按实时互关态与有效公开态重滤一次；无变化时不 reload、不动滚动位置。
-        refilterPhotosForCurrentVisibility()
+        refreshFromPhotoSource()
     }
 
     override func viewDidLayoutSubviews() {

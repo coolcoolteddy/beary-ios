@@ -15,7 +15,7 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
             return 1
         }
         guard section < photoSections.count else { return 0 }
-        return photoSections[section].items.count
+        return photoSections[section].count
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -30,8 +30,14 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
         guard let cellValue = collectionView.dequeueReusableCell(withReuseIdentifier: "BearyProfilePhotoCell", for: indexPath) as? BearyProfilePhotoCell else {
             return UICollectionViewCell()
         }
-        let item = photoSections[indexPath.section].items[indexPath.item]
-        cellValue.configure(imageKey: item.imageKey, index: flatIndex(for: indexPath) + 1)
+        guard photoSourceIsCurrent, let index = flatIndex(for: indexPath) else {
+            cellValue.discardPhoto()
+            return cellValue
+        }
+        let item = presentation.items[index]
+        cellValue.configure(imageKey: item.imageKey, index: index + 1, photoID: item.id) { [weak self] in
+            self?.photoSourceIsCurrent == true
+        }
         return cellValue
     }
 
@@ -88,7 +94,7 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
         // 只看最后一月节末项；尾部重试节的出现不触发自动翻页。
         guard !photoSections.isEmpty else { return }
         let lastSection = photoSections.count - 1
-        if indexPath.section == lastSection, indexPath.item == photoSections[lastSection].items.count - 1 {
+        if indexPath.section == lastSection, indexPath.item == photoSections[lastSection].count - 1 {
             fetchNextPageIfNeeded()
         }
     }
@@ -102,13 +108,15 @@ extension BearyProfilePhotosViewController: UICollectionViewDataSource, UICollec
             return
         }
         // 失败格点按只重试本格图片，不进灯箱（灯箱是成功图的另一条路）。
-        if let photoCell = collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell, photoCell.isFailed {
-            photoCell.retryLoading()
+        guard photoSourceIsCurrent,
+              let cell = collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell,
+              let id = cell.configuredPhotoID, cell.configuredImageKey == id.imageKey,
+              let index = flatIndex(for: indexPath), presentation.pages.matches(id, at: index),
+              currentPhotoEntry(id) != nil else { return }
+        if cell.isFailed {
+            cell.retryLoading()
             return
         }
-        let originFrame = collectionView.cellForItem(at: indexPath).map { $0.convert($0.bounds, to: nil) }
-        let thumbnail = (collectionView.cellForItem(at: indexPath) as? BearyProfilePhotoCell)?.displayedThumbnail
-        presentLightbox(startIndex: flatIndex(for: indexPath), originFrame: originFrame, thumbnail: thumbnail)
+        presentLightbox(id: id, originFrame: cell.convert(cell.bounds, to: nil), thumbnail: cell.displayedThumbnail)
     }
-
 }

@@ -39,6 +39,7 @@ extension BearyEntryImageViewerViewController {
     }
 
     func loadCurrent() {
+        guard profileIsCurrent else { retireProfilePages(); return }
         // 2026-10-29 第 15 项：本地图模式——UIImage 直显，不走网络、不预取、
         // 不置失败态（本地图恒有图，失败重试入口不适用）。
         if !localImages.isEmpty {
@@ -117,7 +118,7 @@ extension BearyEntryImageViewerViewController {
         imageView.bearyHideUnsyncedBlurPlaceholder()
         BearyImageLoader.shared.load(url: url, downsampleToWidth: pageWidth * UIScreen.main.scale) { [weak self] img in
             guard let self = self else { return }
-            if self.loadingKey != key || generation != self.imageLoadGeneration {
+            if !self.profileIsCurrent || self.loadingKey != key || generation != self.imageLoadGeneration {
                 return
             }
             // 第 4 项·高清优先：同图已显示更高清升级版时，迟到的基础回包
@@ -224,7 +225,7 @@ extension BearyEntryImageViewerViewController {
         BearyImageLoader.shared.loadImageData(url: url) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                guard self.currentIndex >= 0, self.currentIndex < self.imageKeys.count,
+                guard self.profileIsCurrent, self.currentIndex >= 0, self.currentIndex < self.imageKeys.count,
                       self.imageKeys[self.currentIndex] == key, self.scale > 1,
                       generation == self.imageLoadGeneration else { return }
                 if self.zoomHiResKey == key && targetWidth <= self.zoomHiResWidth { return }
@@ -268,7 +269,7 @@ extension BearyEntryImageViewerViewController {
     private func loadZoomTier(url: URL, key: String, targetWidth: CGFloat, generation: Int) {
         BearyImageLoader.shared.load(url: url, downsampleToWidth: targetWidth) { [weak self] img in
             guard let self = self, let img = img else { return }
-            guard self.currentIndex >= 0, self.currentIndex < self.imageKeys.count,
+            guard self.profileIsCurrent, self.currentIndex >= 0, self.currentIndex < self.imageKeys.count,
                   self.imageKeys[self.currentIndex] == key, self.scale > 1,
                   generation == self.imageLoadGeneration else { return }
             if self.zoomHiResKey == key && targetWidth <= self.zoomHiResWidth { return }
@@ -331,8 +332,10 @@ extension BearyEntryImageViewerViewController {
             neighborImageView.isHidden = false
             if let url = viewerImageURL(key: imageKeys[target]) {
                 let w = pageWidthValue()
+                let targetID = profilePages?.ids[target]
                 BearyImageLoader.shared.load(url: url, downsampleToWidth: w * UIScreen.main.scale) { [weak self] img in
-                    guard let self = self, self.neighborIndex == target else { return }
+                    guard let self = self, self.profileIsCurrent, self.neighborIndex == target,
+                          self.imageKeys.indices.contains(target), self.profilePages?.ids[target] == targetID else { return }
                     self.neighborImageView.image = img
                 }
             }

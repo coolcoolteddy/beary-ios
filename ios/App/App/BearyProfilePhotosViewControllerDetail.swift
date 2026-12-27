@@ -6,23 +6,23 @@ extension BearyProfilePhotosViewController {
 
     // MARK: - 详情返回锚点与定向同步（第三批第 7 项）
 
-    /// 详情打开时记下该篇首张照片相对视口的位置（格顶相对可见区顶）；
-    /// 该篇不在墙里时返回 nil（关闭时不恢复）。与广场/时间线同口径，
-    /// 只是本页是 collectionView、按篇 id 找首张照片（同篇多图只锚首张）。
+    /// 锚定实际查看的那一格。同篇同图重复时也保留原次序。
     func detailReturnAnchor(for entryId: String) -> CGFloat? {
-        guard let index = photosValue.firstIndex(where: { $0.entry.id == entryId }),
+        guard let id = detailPhotoID, id.entryId == entryId, currentPhotoEntry(id) != nil,
+              let index = presentation.pages.index(of: id),
               let path = indexPath(forFlatIndex: index) else { return nil }
         collectionView.layoutIfNeeded()
         guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return nil }
         return frame.minY - collectionView.contentOffset.y
     }
 
-    /// 详情关闭时把该篇首张照片放回打开时的视口位置；该篇已不在墙里
+    /// 详情关闭时把原图放回打开时的视口位置；原图已不在墙里
     /// （删图/翻私密滤掉）、或已在原位（±1pt）时不动。viewWillAppear
     /// 的重算 reload 先于本调用（详情 dismiss 时 appear 在先、onDismissed
     /// 在后），故此处读到的已是重算后的新位置。
     func restoreDetailReturnAnchor(entryId: String, viewportOffset: CGFloat) {
-        guard let index = photosValue.firstIndex(where: { $0.entry.id == entryId }),
+        guard let id = detailPhotoID, id.entryId == entryId, currentPhotoEntry(id) != nil,
+              let index = presentation.pages.index(of: id),
               let path = indexPath(forFlatIndex: index) else { return }
         collectionView.layoutIfNeeded()
         guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
@@ -33,12 +33,18 @@ extension BearyProfilePhotosViewController {
     /// 照片不变（只改文字）时不 reload；删图/换图/翻可见性才 reload，
     /// 滚动位置不动（回位由详情关闭的锚点恢复管）。
     func applyEditedEntry(_ entry: Entry) {
-        guard let entryId = entry.id,
-              let index = diaryEntriesValue.firstIndex(where: { $0.id == entryId }) else { return }
+        guard photoSourceIsCurrent, let entryId = entry.id else { return }
+        invalidatePhotoRequests()
+        guard let index = diaryEntriesValue.firstIndex(where: { $0.id == entryId }) else { return }
         var patched = diaryEntriesValue[index]
         patched.title = entry.title
         patched.content = entry.content
         patched.images = entry.images
+        patched.liveVideos = entry.liveVideos
+        if let v = entry.faceLocked { patched.faceLocked = v }
+        if let v = entry.archived { patched.archived = v }
+        if let v = entry.tzName { patched.tzName = v }
+        if let v = entry.createdAt { patched.createdAt = v }
         patched.weather = entry.weather
         patched.locationName = entry.locationName
         patched.locationDistrict = entry.locationDistrict
@@ -66,7 +72,11 @@ extension BearyProfilePhotosViewController {
     /// 乐观删除（本批 ①）：返回摘行前的原位供失败回滚；调用方忽略返回值时行为不变。
     @discardableResult
     func removeDeletedEntry(entryId: String) -> PhotosDeleteRemoval {
-        guard let index = diaryEntriesValue.firstIndex(where: { $0.id == entryId }) else { return PhotosDeleteRemoval(index: nil) }
+        invalidatePhotoRequests()
+        guard let index = diaryEntriesValue.firstIndex(where: { $0.id == entryId }) else {
+            refreshPhotosFromDiaryEntriesIfChanged()
+            return PhotosDeleteRemoval(index: nil)
+        }
         diaryEntriesValue.removeAll { $0.id == entryId }
         refreshPhotosFromDiaryEntriesIfChanged()
         return PhotosDeleteRemoval(index: index)
@@ -74,7 +84,7 @@ extension BearyProfilePhotosViewController {
 
     /// 乐观删除失败回滚（本批 ①）：按原位插回（已在时不动，防重复恢复），再重算照片索引。
     func restoreDeletedEntry(_ entry: Entry, removal: PhotosDeleteRemoval) {
-        guard let entryId = entry.id, let index = removal.index,
+        guard photoSourceIsCurrent, let entryId = entry.id, let index = removal.index,
               !diaryEntriesValue.contains(where: { $0.id == entryId }) else { return }
         diaryEntriesValue.insert(entry, at: min(index, diaryEntriesValue.count))
         refreshPhotosFromDiaryEntriesIfChanged()
