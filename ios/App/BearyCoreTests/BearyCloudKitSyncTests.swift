@@ -963,6 +963,93 @@ final class BearyCloudKitSyncTests: XCTestCase {
 
     // MARK: - sendPending 串行化 + 剩余 save 处置（2026-12-19 假成功修复）
 
+    func testDiaryHandoffSupportsResolvedLocalSessionAndRejectsOldOwner() {
+        let local = SessionManager.localAccountId
+        let original = BearyTransportCommitIdentity(accountId: local, kind: .iCloud,
+                                                     routeEpoch: 4, authEpoch: 3, purgeGeneration: 1)
+        func accepts(_ account: Int?, auth: Int?, epoch: Int = 3, route: Int = 4, purge: Int = 1) -> Bool {
+            original.matches(accountId: account, kind: .iCloud, routeEpoch: route,
+                             authEpoch: epoch, purgeGeneration: purge, transportActive: true)
+                && BearyCloudBatchBoundary.matchesDiaryAccount(original.accountId, auth: auth)
+        }
+        XCTAssertTrue(accepts(local, auth: nil))
+        XCTAssertFalse(accepts(nil, auth: nil))
+        XCTAssertFalse(accepts(local, auth: 42))
+        XCTAssertFalse(accepts(42, auth: 42))
+        XCTAssertFalse(accepts(local, auth: nil, epoch: 5))
+        XCTAssertFalse(accepts(local, auth: nil, route: 5))
+        XCTAssertFalse(accepts(local, auth: nil, purge: 2))
+        XCTAssertTrue(BearyCloudBatchBoundary.matchesDiaryAccount(42, auth: 42))
+        XCTAssertFalse(BearyCloudBatchBoundary.matchesDiaryAccount(42, auth: nil))
+    }
+
+    func testDiaryBuildRejectsSameRecordABAWithoutBlockingAnotherBuild() async {
+        var builds = BearyCloudBatchBoundary.DiaryBuilds<String>()
+        let a = "entry-synthetic-a"
+        let b = "entry-synthetic-b"
+        let original = a
+        let healthy = b
+        let empty = [String: String]()
+        let first = UUID(), other = UUID()
+        builds.begin(first)
+        builds.begin(other)
+        let stale: String? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            builds.replaced(a) // save -> delete
+            builds.replaced(a) // delete -> same save, even the same identity
+            return original
+        }, validateAfterBuild: {
+            builds.accepts(first, saves: [a], deletes: [],
+                                          pendingSaves: [a: original], pendingDeletes: [], recordID: { $0 })
+        })
+        XCTAssertNil(stale)
+        XCTAssertFalse(builds.unchanged(first, ids: [a]))
+        XCTAssertTrue(builds.accepts(other, saves: [b], deletes: [],
+                                          pendingSaves: [b: healthy], pendingDeletes: [], recordID: { $0 }))
+        builds.end(first)
+        builds.end(other)
+        XCTAssertFalse(builds.unchanged(other, ids: [b]))
+        let retry = UUID()
+        builds.begin(retry)
+        XCTAssertFalse(builds.accepts(retry, saves: [a], deletes: [],
+                                          pendingSaves: [a: healthy], pendingDeletes: [], recordID: { $0 }))
+        XCTAssertTrue(builds.accepts(retry, saves: [a], deletes: [],
+                                          pendingSaves: [a: original], pendingDeletes: [], recordID: { $0 }))
+        XCTAssertFalse(builds.accepts(retry, saves: [a], deletes: [],
+                                          pendingSaves: empty, pendingDeletes: [a], recordID: { $0 }))
+    }
+
+    func testDiaryBuildRevokedAfterInnerValidationAndOnEngineReset() async {
+        var builds = BearyCloudBatchBoundary.DiaryBuilds<String>()
+        let id = "entry-synthetic-delete"
+        let record = id
+        let empty = [String: String]()
+        let batch = UUID()
+        builds.begin(batch)
+        let result: String? = await BearyCloudBatchBoundary.build(make: {
+            await Task.yield()
+            return id
+        }, validateAfterBuild: {
+            builds.accepts(batch, saves: [], deletes: [id],
+                                          pendingSaves: empty, pendingDeletes: [id], recordID: { $0 })
+        })
+        XCTAssertEqual(result, id)
+        XCTAssertFalse(builds.accepts(batch, saves: [], deletes: [id],
+                                          pendingSaves: empty, pendingDeletes: [], recordID: { $0 }))
+        XCTAssertFalse(builds.accepts(batch, saves: [], deletes: [id],
+                                          pendingSaves: [id: record], pendingDeletes: [id], recordID: { $0 }))
+        builds.replaced(id)
+        XCTAssertFalse(builds.accepts(batch, saves: [], deletes: [id],
+                                          pendingSaves: empty, pendingDeletes: [id], recordID: { $0 }))
+        let fresh = UUID()
+        builds.begin(fresh)
+        XCTAssertTrue(builds.accepts(fresh, saves: [], deletes: [id],
+                                          pendingSaves: empty, pendingDeletes: [id], recordID: { $0 }))
+        builds = .init()
+        XCTAssertFalse(builds.accepts(fresh, saves: [], deletes: [id],
+                                          pendingSaves: empty, pendingDeletes: [id], recordID: { $0 }))
+    }
+
     func testBatchDeletionProofIsFreshAfterSuspendingConstruction() async {
         let requested: Set<String> = ["private", "ordinary-purge"]
         var pending = requested
