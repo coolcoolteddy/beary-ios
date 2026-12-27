@@ -13,15 +13,6 @@ import UIKit
 // 回填都走编辑器记号口径，绝不传 textView.text 的 U+FFFC 占位）。
 // 最多 2 台：已有对端时新连接直接拒绝。
 
-/// 逐字节点：插入指向左邻，删除用墓碑。种子节点 id 按下标确定，
-/// 两边正文一致时种子完全重合、合并去重。
-struct BearyRealtimeNode: Codable, Equatable {
-    var id: String
-    var left: String?
-    var char: String
-    var deleted: Bool
-}
-
 struct BearyRealtimeMessage: Codable {
     var kind: String // hello / ready / ops / cursor / bye
     var peerId: String?
@@ -31,117 +22,6 @@ struct BearyRealtimeMessage: Codable {
     var textHash: String?
     var nodes: [BearyRealtimeNode]?
     var cursorAnchor: String?
-}
-
-/// 会话内文档：节点集合并集即合并，同位置并发插入按 id 排序，
-/// 两边结果一致、不丢字。
-final class BearyRealtimeDocument {
-    private(set) var nodes: [String: BearyRealtimeNode] = [:]
-    private var seq = 0
-    let deviceTag: String
-
-    init(text: String, deviceTag: String) {
-        self.deviceTag = deviceTag
-        var left: String? = nil
-        for (index, char) in text.enumerated() {
-            let id = "seed:\(index)"
-            nodes[id] = BearyRealtimeNode(id: id, left: left, char: String(char), deleted: false)
-            left = id
-        }
-    }
-
-    /// 可见节点顺序：从根出发深度优先，子节点按 id 降序
-    /// （新插入的排在左邻之后、旧兄弟之前，RGA 常规序）。
-    var visibleNodes: [BearyRealtimeNode] {
-        var children: [String: [BearyRealtimeNode]] = [:]
-        for node in nodes.values {
-            children[node.left ?? "", default: []].append(node)
-        }
-        for key in children.keys {
-            children[key]?.sort { $0.id > $1.id }
-        }
-        var result: [BearyRealtimeNode] = []
-        func walk(_ parent: String) {
-            for node in children[parent] ?? [] {
-                if !node.deleted { result.append(node) }
-                walk(node.id)
-            }
-        }
-        walk("")
-        return result
-    }
-
-    var text: String { visibleNodes.map(\.char).joined() }
-
-    /// 本地文本变化 → 逐字操作（公共前缀/后缀差分）。
-    /// 拼音组词由调用方守卫：markedTextRange 非空时不调用，
-    /// 提交后整词一次性进来。
-    func applyLocalChange(newText: String) -> [BearyRealtimeNode] {
-        let old = visibleNodes
-        let oldChars = old.map(\.char)
-        let newChars = newText.map { String($0) }
-        var prefix = 0
-        while prefix < oldChars.count, prefix < newChars.count,
-              oldChars[prefix] == newChars[prefix] { prefix += 1 }
-        var suffix = 0
-        while suffix < oldChars.count - prefix, suffix < newChars.count - prefix,
-              oldChars[oldChars.count - 1 - suffix] == newChars[newChars.count - 1 - suffix] {
-            suffix += 1
-        }
-        var ops: [BearyRealtimeNode] = []
-        for index in prefix..<(oldChars.count - suffix) {
-            var node = old[index]
-            node.deleted = true
-            nodes[node.id] = node
-            ops.append(node)
-        }
-        var left: String? = prefix > 0 ? old[prefix - 1].id : nil
-        for index in prefix..<(newChars.count - suffix) {
-            seq += 1
-            let id = "\(deviceTag):\(seq)"
-            let node = BearyRealtimeNode(id: id, left: left, char: newChars[index], deleted: false)
-            nodes[id] = node
-            ops.append(node)
-            left = id
-        }
-        return ops
-    }
-
-    /// 远端操作合并：集合并集，墓碑优先。
-    func merge(_ incoming: [BearyRealtimeNode]) {
-        for node in incoming {
-            if let existing = nodes[node.id] {
-                if node.deleted, !existing.deleted {
-                    nodes[node.id] = node
-                }
-            } else {
-                nodes[node.id] = node
-            }
-        }
-    }
-
-    /// 光标锚点：光标前一个可见节点 id（文首为 nil）。
-    func anchor(beforeUTF16Offset offset: Int) -> String? {
-        var count = 0
-        var anchor: String? = nil
-        for node in visibleNodes {
-            if count >= offset { break }
-            count += node.char.utf16.count
-            anchor = node.id
-        }
-        return anchor
-    }
-
-    /// 锚点 → UTF-16 偏移（对方光标定位，锚点被删也停在原位附近）。
-    func utf16Offset(afterAnchor anchor: String?) -> Int {
-        guard let anchor else { return 0 }
-        var count = 0
-        for node in visibleNodes {
-            count += node.char.utf16.count
-            if node.id == anchor { return count }
-        }
-        return count
-    }
 }
 
 enum BearyRealtimeState {
@@ -159,7 +39,8 @@ final class BearyRealtimeEditorSession {
     static let serviceType = "_beary-edit._tcp"
 
     private let diaryKey: String
-    private let document: BearyRealtimeDocument
+    private var replica: BearyRealtimeReplica
+    private var initiating = false
     private let queue = DispatchQueue(label: "com.teddyhn.beary.realtime-editor")
     private var listener: NWListener?
     private var browser: NWBrowser?
@@ -168,37 +49,72 @@ final class BearyRealtimeEditorSession {
     private var sendSeq: UInt64 = 0
     private var receiveBuffer = Data()
     private(set) var peerName: String?
-    private var stopped = false
+    typealias Scope = BearyRealtimeScope<BearyHandoffDraftTarget>
+    let scope: Scope
+    private let lifetime: BearyRealtimeLifetime
+    var subscription: UUID { lifetime.subscription }
+    var delivery: BearyRealtimeDelivery? {
+        guard !stopped, let revision = lifetime.current else { return nil }
+        return .init(subscription: subscription, revision: revision)
+    }
+
+    private var pendingNodes: [BearyRealtimeNode] = []
+    private var pendingBytes = 0
+    private var readyForOperations = false
+    private var stopped: Bool {
+        let origin = scope.owner
+        return lifetime.current == nil || !origin.isRevisionCurrent
+            || BearySyncRouter.lanEpoch != scope.lanEpoch || !BearyLANSyncEnabled.isEnabled
+    }
+
+    func accepts(_ revision: UUID) -> Bool {
+        !stopped && lifetime.current == revision
+    }
     private var lastResults: Set<NWBrowser.Result> = []
     private var retryDelay: TimeInterval = 2
 
     var onStateChange: ((BearyRealtimeState) -> Void)?
-    var onRemoteText: ((String) -> Void)?
+    var onRemoteOperations: ((UUID) -> Void)?
     var onRemoteCursor: ((Int) -> Void)?
 
     private var diaryHash: String {
         SHA256.hash(data: Data(diaryKey.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    init(diaryKey: String, initialText: String) {
-        self.diaryKey = diaryKey
-        self.document = BearyRealtimeDocument(
-            text: initialText,
-            deviceTag: String(BearyLANPairingManager.shared.localPeerID.prefix(8)))
+    init(scope: Scope, initialText: String) {
+        self.scope = scope
+        self.diaryKey = scope.subject.key
+        let tag = String(BearyLANPairingManager.shared.localPeerID.prefix(8))
+        let lifetime = BearyRealtimeLifetime()
+        self.lifetime = lifetime
+        let version = lifetime.localVersion
+        self.replica = BearyRealtimeReplica(text: "", tag: tag, version: version)
+        queue.async { [weak self] in
+            self?.replica = BearyRealtimeReplica(text: initialText, tag: tag, version: version)
+        }
     }
 
-    var currentText: String { document.text }
+    // All callbacks, including the banner, use the originating connection.
+    private func deliver(_ action: @escaping (BearyRealtimeEditorSession, UUID) -> Void) {
+        guard let revision = lifetime.current else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.accepts(revision) else { return }
+            action(self, revision)
+        }
+    }
+
+    private func report(_ state: BearyRealtimeState) {
+        deliver { session, _ in session.onStateChange?(state) }
+    }
 
     func start() {
         queue.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.stopped else { return }
             // 没配对过任何设备时发现永远连不上，明确告诉用户，
             // 不再静默无反应（2026-12-23 真机未触发）。
             if BearyLANPairingManager.shared.pairedDevices(accountId: 0).isEmpty {
                 BearyLog.debug(tag: "Realtime", message: "start-no-paired-device")
-                DispatchQueue.main.async { [weak self] in
-                    self?.onStateChange?(.unpaired)
-                }
+                self.report(.unpaired)
             }
             self.startListener()
             self.startBrowser()
@@ -206,45 +122,114 @@ final class BearyRealtimeEditorSession {
     }
 
     func stop() {
+        // Revoke synchronously. The queued shutdown must outlive the VC's reference.
+        guard lifetime.stop() else { return }
+        onRemoteOperations = nil
+        onStateChange = nil
+        onRemoteCursor = nil
+        queue.async { [self] in
+            connection?.cancel()
+            listener?.cancel()
+            browser?.cancel()
+            connection = nil
+            sessionKey = nil
+            pendingNodes.removeAll()
+        }
+    }
+
+    func localTextChanged(_ newText: String, cursorUTF16: Int) {
+        guard let version = lifetime.noteInput() else { return }
+        let input = BearyRealtimeReplica.Input(version: version, text: newText, cursor: cursorUTF16)
         queue.async { [weak self] in
             guard let self, !self.stopped else { return }
-            self.stopped = true
-            self.send(BearyRealtimeMessage(kind: "bye"))
-            self.connection?.cancel()
-            self.listener?.cancel()
-            self.browser?.cancel()
-            self.connection = nil
-            self.sessionKey = nil
+            self.applyLocalChangeOnQueue(input)
         }
     }
 
-    /// 本地正文变化（组词提交后调用方才进来）。newText 与 cursorUTF16
-    /// 都是记号形态口径（记号按原文长度计），与种子/远端回填一致。
-    func localTextChanged(_ newText: String, cursorUTF16: Int) {
+    private func notifyPending() {
+        guard !replica.isFrozen, !replica.awaitingEditor, !pendingNodes.isEmpty else { return }
+        deliver { session, revision in session.onRemoteOperations?(revision) }
+    }
+
+    // The editor must acknowledge the exact projection before it becomes
+    // a diff baseline. Neither the merge nor the reply waits on another queue.
+    func consumeRemoteOperations(_ revision: UUID, local: String, cursorUTF16: Int,
+                                 apply: @escaping (String) -> BearyRealtimeReplica.Decision) {
+        let version = lifetime.localVersion
         queue.async { [weak self] in
-            self?.applyLocalChangeOnQueue(newText: newText, cursorUTF16: cursorUTF16)
+            guard let self, self.accepts(revision), !self.replica.isFrozen, !self.replica.awaitingEditor,
+                  !self.pendingNodes.isEmpty, let delivery = self.delivery else { return }
+            guard self.lifetime.localVersion == version else {
+                self.notifyPending()
+                return
+            }
+            if !self.replica.document.text.utf8.elementsEqual(local.utf8) {
+                self.applyLocalChangeOnQueue(.init(version: version, text: local, cursor: cursorUTF16))
+            }
+            guard self.accepts(revision), !self.replica.isFrozen,
+                  self.replica.document.text.utf8.elementsEqual(local.utf8),
+                  let projection = self.replica.project(self.pendingNodes, for: delivery) else { return }
+            let count = self.pendingNodes.count
+            let bytes = self.pendingBytes
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.stopped else { return }
+                let decision: BearyRealtimeReplica.Decision
+                if !self.accepts(revision) || self.lifetime.localVersion != version {
+                    decision = .notApplied
+                } else {
+                    decision = apply(projection.text)
+                }
+                self.queue.async { [weak self] in
+                    guard let self, !self.stopped else { return }
+                    let active = self.delivery
+                    switch self.replica.acknowledge(projection.id, decision: decision, active: active) {
+                    case .committed:
+                        // Later arrivals are a different batch.
+                        self.pendingNodes.removeFirst(count)
+                        self.pendingBytes -= bytes
+                    case .retry, .retired:
+                        break
+                    case .freeze:
+                        self.freezeRealtime()
+                        return
+                    case .obsolete:
+                        return
+                    }
+                    // Apply coalesced input against the visible graph before
+                    // another projection or a replacement connection.
+                    if let latest = self.replica.deferred { self.applyLocalChangeOnQueue(latest) }
+                    self.notifyPending()
+                    if self.connection == nil { self.tryConnect() }
+                }
+            }
         }
     }
 
-    /// 同步合并版：延后应用的远端正文在 Writing Tools／组词会话结束
-    /// 后回填前，先把会话期间的本地改动差分进文档，再取合并后的
-    /// 全文回填——直接拿延后期间收到的远端快照整篇替换会抹掉本地
-    /// 会话改动。只许主线程调用（内部 queue.sync 等文档队列）。
-    func mergedTextAfterLocalChange(_ newText: String, cursorUTF16: Int) -> String {
-        queue.sync {
-            applyLocalChangeOnQueue(newText: newText, cursorUTF16: cursorUTF16)
-            return document.text
-        }
+    private func freezeRealtime() {
+        // Keep this subscription installed until a normal scope change.
+        // Local editing and saves remain independent.
+        teardownConnection()
+        listener?.cancel()
+        browser?.cancel()
+        report(.disconnected)
     }
 
-    private func applyLocalChangeOnQueue(newText: String, cursorUTF16: Int) {
-        let ops = document.applyLocalChange(newText: newText)
+    private func applyLocalChangeOnQueue(_ input: BearyRealtimeReplica.Input) {
+        guard !replica.isFrozen, !stopped else { return }
+        guard let ops = replica.record(input, live: readyForOperations) else {
+            // An inexact offline edit must not erase a previous peer graph.
+            // Keep the last confirmed version. Both handshake gates stay
+            // closed until a full editor snapshot round-trips exactly.
+            if replica.isFrozen { freezeRealtime() }
+            return
+        }
+        guard readyForOperations, !stopped else { return }
         if !ops.isEmpty {
             send(BearyRealtimeMessage(kind: "ops", nodes: ops))
         }
         send(BearyRealtimeMessage(
             kind: "cursor",
-            cursorAnchor: document.anchor(beforeUTF16Offset: cursorUTF16)))
+            cursorAnchor: replica.document.anchor(beforeUTF16Offset: input.cursor)))
     }
 
     // MARK: - 发现与连接
@@ -259,7 +244,7 @@ final class BearyRealtimeEditorSession {
             name: BearyLANPairingManager.shared.localPeerID,
             type: Self.serviceType, txtRecord: txt)
         listener.newConnectionHandler = { [weak self] conn in
-            guard let self else { conn.cancel(); return }
+            guard let self, !self.stopped else { conn.cancel(); return }
             // 最多 2 台：已有对端直接拒绝第三台。
             if self.connection != nil {
                 conn.cancel()
@@ -290,7 +275,7 @@ final class BearyRealtimeEditorSession {
     /// 浏览结果不会重发，必须靠缓存结果重试，否则会话永久死亡、
     /// 只能关掉编辑器重开（2026-12-23 真机未触发根因之一）。
     private func tryConnect() {
-        guard connection == nil, !stopped else { return }
+        guard connection == nil, !stopped, !replica.isFrozen, !replica.awaitingEditor else { return }
         let params = NWParameters.tcp
         params.includePeerToPeer = true
         for result in lastResults {
@@ -313,10 +298,16 @@ final class BearyRealtimeEditorSession {
     }
 
     private func adopt(_ conn: NWConnection, initiator: Bool, peerId: String? = nil) { // local-first: allow same-account LAN realtime editor
+        guard !stopped, !replica.isFrozen, !replica.awaitingEditor else { conn.cancel(); return }
+        initiating = initiator
+        lifetime.rotate()
+        pendingNodes.removeAll()
+        pendingBytes = 0
+        readyForOperations = false
         connection = conn
         receiveBuffer = Data()
-        conn.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        conn.stateUpdateHandler = { [weak self, weak conn] state in
+            guard let self, let conn, self.connection === conn, !self.stopped else { return }
             switch state {
             case .ready:
                 if initiator, let peerId {
@@ -333,19 +324,24 @@ final class BearyRealtimeEditorSession {
     }
 
     private func teardownConnection() {
+        lifetime.rotate()
+        pendingNodes.removeAll()
+        pendingBytes = 0
+        readyForOperations = false
+        connection?.cancel()
         connection = nil
         sessionKey = nil
         peerName = nil
-        guard !stopped else { return }
-        DispatchQueue.main.async { [weak self] in
-            self?.onStateChange?(.disconnected)
-        }
+        guard !stopped, !replica.isFrozen else { return }
+        report(.disconnected)
+        guard let revision = lifetime.current else { return }
         // 退避重试：不同篇/正文未对齐被拒时不狂连，同步对齐或
         // 对方切到同一篇后下一轮重试自动连上。
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, 30)
         queue.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.tryConnect()
+            guard let self, self.accepts(revision) else { return }
+            self.tryConnect()
         }
     }
 
@@ -365,9 +361,7 @@ final class BearyRealtimeEditorSession {
         }
         let nonce = UUID().uuidString
         peerName = device.peerDeviceName ?? "iPhone"
-        DispatchQueue.main.async { [weak self] in
-            self?.onStateChange?(.connecting(peerName: self?.peerName ?? "iPhone"))
-        }
+        report(.connecting(peerName: peerName ?? "iPhone"))
         sendPlain(BearyRealtimeMessage(
             kind: "hello",
             peerId: BearyLANPairingManager.shared.localPeerID,
@@ -377,7 +371,9 @@ final class BearyRealtimeEditorSession {
     }
 
     private func handleHello(_ message: BearyRealtimeMessage) {
-        guard let peerId = message.peerId,
+        guard !initiating, !readyForOperations, !replica.awaitingEditor,
+              replica.localVersion == lifetime.localVersion,
+              let peerId = message.peerId,
               let device = pairedDevice(peerId: peerId),
               let psk = device.pskData,
               let nonce = message.nonce,
@@ -392,11 +388,11 @@ final class BearyRealtimeEditorSession {
         peerName = device.peerDeviceName ?? "iPhone"
         retryDelay = 2
         deriveKey(psk: psk, nonce: nonce)
-        send(BearyRealtimeMessage(
-            kind: "ready", textHash: textHash(document.text)))
-        DispatchQueue.main.async { [weak self] in
-            self?.onStateChange?(.live(peerName: self?.peerName ?? "iPhone"))
-        }
+        let bodyHash = textHash(replica.document.text)
+        guard replica.localVersion == lifetime.localVersion else { teardownConnection(); return }
+        send(BearyRealtimeMessage(kind: "ready", textHash: bodyHash))
+        readyForOperations = true
+        report(.live(peerName: peerName ?? "iPhone"))
     }
 
     private func deriveKey(psk: Data, nonce: String) {
@@ -433,16 +429,19 @@ final class BearyRealtimeEditorSession {
         withUnsafeBytes(of: &length) { frame.append(contentsOf: $0) }
         frame.append(encrypted ? 1 : 0)
         frame.append(payload)
+        guard !stopped, !replica.isFrozen else { return }
         connection?.send(content: frame, completion: .contentProcessed { _ in })
     }
 
     private func receiveLoop() {
-        connection?.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
-            [weak self] data, _, isComplete, error in
-            guard let self else { return }
+        guard let conn = connection, !stopped else { return }
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) {
+            [weak self, weak conn] data, _, isComplete, error in
+            guard let self, let conn, self.connection === conn, !self.stopped else { return }
             if let data, !data.isEmpty {
                 self.receiveBuffer.append(data)
                 self.drainFrames()
+                guard self.connection === conn else { return }
             }
             if isComplete || error != nil {
                 self.teardownConnection()
@@ -453,7 +452,7 @@ final class BearyRealtimeEditorSession {
     }
 
     private func drainFrames() {
-        while receiveBuffer.count >= 5 {
+        while connection != nil, !stopped, receiveBuffer.count >= 5 {
             let length = receiveBuffer.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
             guard length > 0, length < 4 * 1024 * 1024 else {
                 connection?.cancel()
@@ -485,27 +484,33 @@ final class BearyRealtimeEditorSession {
             handleHello(message)
         case "ready":
             // 正文不一致先走现有同步对齐，不进实时（不改存储兜底）。
-            if message.textHash == textHash(document.text) {
+            if encrypted, initiating, !readyForOperations, !replica.awaitingEditor,
+               replica.localVersion == lifetime.localVersion,
+               message.textHash == textHash(replica.document.text),
+               replica.localVersion == lifetime.localVersion {
+                readyForOperations = true
                 retryDelay = 2
-                DispatchQueue.main.async { [weak self] in
-                    self?.onStateChange?(.live(peerName: self?.peerName ?? "iPhone"))
-                }
+                report(.live(peerName: peerName ?? "iPhone"))
             } else {
                 BearyLog.debug(tag: "Realtime", message: "text-mismatch-wait-sync")
-                connection?.cancel()
+                teardownConnection()
             }
         case "ops":
-            guard let nodes = message.nodes else { return }
-            document.merge(nodes)
-            let text = document.text
-            DispatchQueue.main.async { [weak self] in
-                self?.onRemoteText?(text)
+            guard encrypted, !stopped, readyForOperations, !replica.isFrozen,
+                  let nodes = message.nodes, !nodes.isEmpty else { return }
+            // Bound deferred input by the existing frame budget. On overflow
+            // reconnect through the normal text-alignment path.
+            guard pendingBytes + plain.count < 4 * 1024 * 1024 else {
+                teardownConnection()
+                return
             }
+            pendingBytes += plain.count
+            let needsDelivery = pendingNodes.isEmpty
+            pendingNodes.append(contentsOf: nodes)
+            if needsDelivery { notifyPending() }
         case "cursor":
-            let offset = document.utf16Offset(afterAnchor: message.cursorAnchor)
-            DispatchQueue.main.async { [weak self] in
-                self?.onRemoteCursor?(offset)
-            }
+            let offset = replica.document.utf16Offset(afterAnchor: message.cursorAnchor)
+            deliver { session, _ in session.onRemoteCursor?(offset) }
         case "bye":
             teardownConnection()
         default:

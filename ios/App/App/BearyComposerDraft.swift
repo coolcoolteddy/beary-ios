@@ -1036,6 +1036,11 @@ extension BearyComposerViewController {
                 return
             }
             if self.presentedViewController != nil || self.isDraftBoxPresenting { return }
+            // A page sheet need not call viewWillDisappear. No remote
+            // edit may land between the exit save and the user's selection.
+            self.retireRealtimeEditor()
+            let boxID = UUID()
+            self.realtimeDraftBox = boxID
             self.isDraftBoxPresenting = true
             // 弹窗审计 E1-18：草稿箱内部已统一退场——新建/打开先退场、
             // dismiss 后再调回调，故编辑器侧不再另行 dismiss。
@@ -1082,9 +1087,18 @@ extension BearyComposerViewController {
                     self.loadDraftFromBox(draft)
                 }
             }
-            BearySystemSheet.present(box, from: self) { [weak self] in
-                self?.isDraftBoxPresenting = false
+            let resume: () -> Void = { [weak self] in
+                guard let self, self.realtimeDraftBox == boxID else { return }
+                self.realtimeDraftBox = nil
+                self.isDraftBoxPresenting = false
+                self.startRealtimeEditorIfEligible()
             }
+            box.onBoxDismissed = resume
+            let presented = BearySystemSheet.present(box, from: self) { [weak self] in
+                guard let self, self.realtimeDraftBox == boxID else { return }
+                self.isDraftBoxPresenting = false
+            }
+            if !presented { resume() }
         }
         if hasEditorContent() {
             // 保存失败时不开箱：失败时当前内容只在内存，箱内切篇
@@ -1178,6 +1192,7 @@ extension BearyComposerViewController {
     /// 卸载上一文档的工作态；草稿记录/文件仍归上一文档，
     /// 保存/丢弃只由调用方决定，替换本身不删保留的媒体。
     private func beginDraftDocumentReplacement() {
+        retireRealtimeEditor()
         invalidateHandoffDonation(clearProof: true)
         draftDocumentIdentity.replace()
         editorEditVersion += 1
@@ -1311,6 +1326,7 @@ extension BearyComposerViewController {
         verifyRestoredQuote()
         if let draft { proveHandoffDraft(draft, accountId: accountId) }
         if draft == nil { autoFillWeatherIfNeeded() }
+        startRealtimeEditorIfEligible()
     }
 
 

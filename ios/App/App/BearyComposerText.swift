@@ -147,6 +147,7 @@ extension BearyComposerViewController {
     }
 
     func textViewDidChange(_ textView: UITextView) {
+        if deferredRealtimeStart == realtimePresentation { startRealtimeEditorIfEligible() }
         // 审计二轮 08：组词落字后补执行被跳过的主题换色（两处 marked 都空才补；
         // refresh 内已清标记，程序化重建不触发本回调，不会重入）。
         if inlineMoodRefreshPending, textView.markedTextRange == nil, headlineField.markedTextRange == nil,
@@ -155,6 +156,7 @@ extension BearyComposerViewController {
         }
         if textView === headlineField {
             headlineDidChange()
+            if pendingRealtime != nil { flushRealtimeOperations() }
             return
         }
         // GIF 覆盖层先刷新：打字移位／删记号时附件位置与覆盖视图同步，
@@ -183,15 +185,15 @@ extension BearyComposerViewController {
         // 走记号口径——textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
         // 传过去记号即丢、远端回填还会把占位落进草稿。
         if !applyingRemoteText, textView.markedTextRange == nil {
-            let tokenText = committedContent()
-            realtimeSession?.localTextChanged(
-                tokenText,
-                cursorUTF16: BearyInlineToken.tokenUTF16Offset(
-                    forEditorUTF16Offset: textView.selectedRange.location,
-                    in: tokenText, collapses: tokenCollapsesToAttachment))
-            // 组词/Writing Tools 期间延后的远端正文：本地改动已上送，
-            // 现在合并回填（flush 内先差分本地再取合并全文）。
-            if pendingRemoteBodyText != nil, !writingToolsSessionActive {
+            if let session = realtimeSession, acceptsRealtime(session) {
+                let tokenText = committedContent()
+                session.localTextChanged(
+                    tokenText,
+                    cursorUTF16: BearyInlineToken.tokenUTF16Offset(
+                        forEditorUTF16Offset: textView.selectedRange.location,
+                        in: tokenText, collapses: tokenCollapsesToAttachment))
+            }
+            if pendingRealtime != nil, !writingToolsSessionActive {
                 flushDeferredProgrammaticBodyEdits()
             }
         }
@@ -257,28 +259,23 @@ extension BearyComposerViewController {
     /// 派到下一拍再跑，等 isWritingToolsActive 落定为 false。
     @available(iOS 18.0, *)
     func textViewWritingToolsDidEnd(_ textView: UITextView) {
+        let pending = pendingRealtime
+        let presentation = realtimePresentation
+        let document = draftDocumentIdentity.generation
         DispatchQueue.main.async { [weak self] in
-            self?.flushDeferredProgrammaticBodyEdits()
+            guard let self, self.draftDocumentIdentity.matches(document) else { return }
+            if self.deferredRealtimeStart == presentation { self.startRealtimeEditorIfEligible() }
+            self.flushDeferredProgrammaticBodyEdits(includeRealtime: self.realtimePresentation == presentation
+                && self.pendingRealtime == pending)
         }
     }
 
     /// 补做延后的程序化整篇改文（远端回填、删标签、深浅/字号/行高
     /// 重建）。组词或 Writing Tools 仍在进行时不动，待下次触发。
-    func flushDeferredProgrammaticBodyEdits() {
+    func flushDeferredProgrammaticBodyEdits(includeRealtime: Bool = true) {
         guard textView.markedTextRange == nil, headlineField.markedTextRange == nil,
               !writingToolsSessionActive else { return }
-        if let pending = pendingRemoteBodyText {
-            pendingRemoteBodyText = nil
-            // 先把延后期间的本地改动差分进实时文档，取合并全文回填，
-            // 不拿旧远端快照整篇替换抹掉本地改动。
-            let localTokenText = committedContent()
-            let merged = realtimeSession?.mergedTextAfterLocalChange(
-                localTokenText,
-                cursorUTF16: BearyInlineToken.tokenUTF16Offset(
-                    forEditorUTF16Offset: textView.selectedRange.location,
-                    in: localTokenText, collapses: tokenCollapsesToAttachment)) ?? pending
-            applyRemoteBodyText(merged)
-        }
+        if includeRealtime { flushRealtimeOperations() }
         if !pendingRemovedHashTags.isEmpty {
             let removed = pendingRemovedHashTags
             pendingRemovedHashTags = []
@@ -295,27 +292,49 @@ extension BearyComposerViewController {
         }
     }
 
-    /// 实时编辑远端回填：记号形态全文走 setBodyAttributedText 转回
-    /// 附件（与草稿回填同口径），光标按记号长度映射回编辑器格位；
-    /// 组词/Writing Tools 会话中只留最新一份延后合并应用。
-    func applyRemoteBodyText(_ text: String) {
-        guard textView.markedTextRange == nil, !writingToolsSessionActive else {
-            pendingRemoteBodyText = text
-            return
-        }
+    /// The queue holds operations, never a full-text fallback. Do not
+    /// consume them while either input has an active composition.
+    func flushRealtimeOperations() {
+        guard let pending = pendingRealtime,
+              textView.markedTextRange == nil, headlineField.markedTextRange == nil,
+              !writingToolsSessionActive else { return }
+        pendingRealtime = nil
+        guard let session = realtimeSession, session.subscription == pending.subscription,
+              acceptsRealtime(session), session.accepts(pending.revision) else { return }
+        let local = committedContent()
         let tokenCursor = BearyInlineToken.tokenUTF16Offset(
             forEditorUTF16Offset: textView.selectedRange.location,
-            in: committedContent(), collapses: tokenCollapsesToAttachment)
-        applyingRemoteText = true
-        setBodyAttributedText(text)
-        textView.selectedRange = NSRange(
-            location: BearyInlineToken.editorUTF16Offset(
-                forTokenUTF16Offset: tokenCursor, in: text,
-                collapses: tokenCollapsesToAttachment),
-            length: 0)
-        applyingRemoteText = false
-        editorEditVersion += 1
-        scheduleDraftSave()
+            in: local, collapses: tokenCollapsesToAttachment)
+        let edit = editorEditVersion
+        session.consumeRemoteOperations(pending.revision, local: local, cursorUTF16: tokenCursor) {
+            [weak self, weak session] text in
+            guard let self, let session, self.acceptsRealtime(session),
+                  session.accepts(pending.revision) else { return .notApplied }
+            guard self.textView.markedTextRange == nil, self.headlineField.markedTextRange == nil,
+                  !self.writingToolsSessionActive, self.editorEditVersion == edit,
+                  self.committedContent().utf8.elementsEqual(local.utf8) else { return .notApplied }
+            // A duplicate or invisible tombstone still needs a graph ack.
+            if text.utf8.elementsEqual(local.utf8) { return .acceptedExact }
+            let cursor = BearyInlineToken.tokenUTF16Offset(
+                forEditorUTF16Offset: self.textView.selectedRange.location,
+                in: local, collapses: self.tokenCollapsesToAttachment)
+            guard self.acceptsRealtime(session),
+                  pending.permitsReplacement(active: session.delivery, local: local,
+                                             current: self.committedContent(), merged: text),
+                  session.accepts(pending.revision) else { return .notApplied }
+            self.applyingRemoteText = true
+            self.setBodyAttributedText(text)
+            self.textView.selectedRange = NSRange(
+                location: BearyInlineToken.editorUTF16Offset(
+                    forTokenUTF16Offset: cursor, in: text,
+                    collapses: self.tokenCollapsesToAttachment),
+                length: 0)
+            self.applyingRemoteText = false
+            guard self.acceptsRealtime(session) else { return .unknown }
+            self.editorEditVersion += 1
+            self.scheduleDraftSave()
+            return self.committedContent().utf8.elementsEqual(text.utf8) ? .acceptedExact : .unknown
+        }
     }
 
     /// 已落字正文：全文去掉拼音组合串（marked range）后的部分。只作快照读取，

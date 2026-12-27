@@ -383,6 +383,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             close()
             return
         }
+        retireRealtimeEditor()
         closeAfterKeyboardScheduled = true
         view.endEditing(true)
         let delay = min(max(lastKeyboardAnimationDuration, 0.1), 0.5)
@@ -402,7 +403,14 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
 
     /// 非 nil 即编辑模式：回填正文/心情/天气/图片/@；引用可改可删。
-    var editingEntry: Entry?
+    var editingEntry: Entry? {
+        willSet {
+            if newValue?.id != editingEntry?.id || newValue?.isContentVisible != editingEntry?.isContentVisible
+                || newValue?.isDeviceOnly != editingEntry?.isDeviceOnly {
+                realtimeContextChanged()
+            }
+        }
+    }
     /// Captured when the editor is constructed, never renewed by a late save.
     let editDocumentClearTicket = BearyLocalClearDurableState.captureLocalMutation()
     var editDocumentRetiredByClear = false
@@ -417,6 +425,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     @objc func retireClearedEditDocument() {
         guard !editDocumentClearIsCurrent else { return }
         if !editDocumentRetiredByClear {
+            retireRealtimeEditor()
             editDocumentRetiredByClear = true
             editSaveGeneration += 1
             editVoiceMarkerReceipt = nil
@@ -446,8 +455,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
             invalidateMetadataRequests()
             isClosing = true
             isPublishing = false
-            realtimeSession?.stop()
-            realtimeSession = nil
         }
         // Dismissal itself does not submit or delete any user files.
         if viewIfLoaded?.window != nil, !editDocumentCloseRequested, !isBeingDismissed {
@@ -480,13 +487,17 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     var editQuoteClearedByUser = false
     var isEditMode: Bool { editingEntry != nil }
     /// 实时编辑会话（轻版，排 154 之后）：上锁/暗格不启动。
-    var realtimeSession: BearyRealtimeEditorSession?
+    private let realtimeOrigin = BearyHandoffDraftTarget.current(draftId: "")
+    private(set) var realtimePresentation = UUID()
+    private(set) var realtimeSession: BearyRealtimeEditorSession?
+    var realtimeDraftBox: UUID?
+    var pendingRealtime: BearyRealtimeDelivery?
+    private(set) var deferredRealtimeStart: UUID?
     var realtimeBanner: UILabel?
     var applyingRemoteText = false
     /// 程序化整篇改文的延后队列（Writing Tools 会话中／组词中不整篇
     /// 替换，见 BearyComposerText.flushDeferredProgrammaticBodyEdits）：
-    /// 远端正文只留最新一份，删标签累积，字号／行高刷新记待办。
-    var pendingRemoteBodyText: String?
+    /// 远端只留本连接的待合并通知，删标签累积，字号／行高刷新记待办。
     var pendingRemovedHashTags: [String] = []
     var bodyFontRefreshPending = false
     var bodyLineHeightRefreshPending = false
@@ -753,6 +764,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         item.uploadTask = nil
     }
     var draftClientReq: String? {
+        willSet { if newValue != draftClientReq { realtimeContextChanged() } }
         didSet { if oldValue != draftClientReq { invalidateHandoffDonation(clearProof: true) } }
     }
     /// 日记时区（2026-11-21 v21 §二，17:02 Li 改）：创建草稿时的设备时区 IANA 标识，
@@ -775,6 +787,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 当前正在写的草稿篇 id（v3 多槽键）：恢复/从箱打开时取该篇 draftId，
     /// 首次保存时生成；发布成功与丢弃只删这一篇，不碰其他篇。
     var currentDraftId: String? {
+        willSet { if newValue != currentDraftId { realtimeContextChanged() } }
         didSet {
             if oldValue != currentDraftId { invalidateHandoffDonation(clearProof: true) }
         }
@@ -845,6 +858,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 失败/留页分支须复位（见 performCloseSave），否则再点关闭会被挡住。
     var isClosing = false {
         didSet {
+            if oldValue != isClosing { realtimeContextChanged() }
             if isClosing && !oldValue { retireMetadataForBusyEditor() }
             if isClosing && !oldValue { retireCheckpointPrompt() }
             if isClosing { invalidateHandoffDonation(clearProof: false) }
@@ -852,6 +866,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
     var isPublishing = false {
         didSet {
+            if oldValue != isPublishing { realtimeContextChanged() }
             if isPublishing && !oldValue { retireMetadataForBusyEditor() }
             if isPublishing && !oldValue { retireCheckpointPrompt() }
             if isPublishing { invalidateHandoffDonation(clearProof: false) }
@@ -862,7 +877,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 只在切篇/重置为空白时清掉（新篇重新计）；用户输入不经过它清，
     /// 发布成功后编辑器即退场，残留输入本就不应再落盘。
     var publishedCurrentDraft = false {
-        didSet { if publishedCurrentDraft { invalidateHandoffDonation(clearProof: true) } }
+        didSet {
+            if publishedCurrentDraft {
+                retireRealtimeEditor()
+                invalidateHandoffDonation(clearProof: true)
+            }
+        }
     }
     /// R14 P1-6：退出保存进行态（关闭／保留并新建两路共用）。写盘期间编辑器
     /// 未冻结时用户继续输入会使首拍快照过期（#1002 只修了关闭路径的版本
@@ -874,6 +894,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 版本复核的重存中途（重存期间冻结保持，见 saveDraftVersionedForExit）。
     var isDraftExitSaving = false {
         didSet {
+            if oldValue != isDraftExitSaving { realtimeContextChanged() }
             if isDraftExitSaving && !oldValue { retireMetadataForBusyEditor() }
             if isDraftExitSaving && !oldValue { retireCheckpointPrompt() }
             if isDraftExitSaving { invalidateHandoffDonation(clearProof: false) }
@@ -919,6 +940,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     /// 存量：编辑已是只留本机的篇、恢复旧草稿（BearyDraft.deviceOnly）
     /// 时仍为 true，照片/视频/原图不预上传服务端，发布只存本地。
     var composerDeviceOnly: Bool = false {
+        willSet { if newValue != composerDeviceOnly { realtimeContextChanged() } }
         didSet {
             if composerDeviceOnly && !oldValue { invalidateHandoffDonation(clearProof: true) }
         }
@@ -1714,6 +1736,12 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         }
         NotificationCenter.default.addObserver(self, selector: #selector(flushDraftBeforeBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(presentBackgroundFlushFailureIfNeeded), name: UIApplication.willEnterForegroundNotification, object: nil)
+        for name in [Notification.Name.bearyUserDidChange, BearyAPI.authEpochDidChange,
+                     BearyLANSyncEnabled.didChangeNotification, UIApplication.didBecomeActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(refreshRealtimeEligibility), name: name, object: nil)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(retireRealtimeEditor),
+            name: UIApplication.willResignActiveNotification, object: nil)
         // 第三轮审计第 5 项：编辑中切号立即冻结（见 handleEditOriginAccountChanged）。
         NotificationCenter.default.addObserver(self, selector: #selector(handleEditOriginAccountChanged), name: .bearyUserDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(retireClearedEditDocument), name: BearyLocalClearDurableState.didBeginNotification, object: nil)
@@ -1853,6 +1881,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        retireRealtimeEditor()
         handoffVisible = false
         invalidateHandoffDonation(clearProof: false)
         weatherIntroVisible = false
@@ -1870,8 +1899,6 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
         if isBeingDismissed {
             metadataRetired = true
             invalidateMetadataRequests()
-            realtimeSession?.stop()
-            realtimeSession = nil
             reanchorToolbarForDismiss()
             // GIF 覆盖层：页面真走时停播（被 modal 盖住时不停）。
             bodyGIFOverlay.setVisible(false)
@@ -1919,27 +1946,79 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
 
     // MARK: - 实时编辑（轻版）
+    @objc func retireRealtimeEditor() {
+        realtimePresentation = UUID()
+        let previous = realtimeSession
+        realtimeSession = nil
+        pendingRealtime = nil
+        deferredRealtimeStart = nil
+        previous?.stop()
+        realtimeBanner?.isHidden = true
+    }
+
+    // Save may assign both id and clientReq, or synchronously begin an
+    // exit/switch. Only the final context may start on the next main turn.
+    private func realtimeContextChanged() {
+        retireRealtimeEditor()
+        let presentation = realtimePresentation
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.realtimePresentation == presentation else { return }
+            self.startRealtimeEditorIfEligible()
+        }
+    }
+
+    private var realtimeScope: BearyRealtimeEditorSession.Scope? {
+        guard handoffVisible, viewIfLoaded?.window != nil, viewIfLoaded?.isHidden == false,
+              UIApplication.shared.applicationState == .active,
+              !isBeingDismissed, !closeAfterKeyboardScheduled, !isClosing, !isPublishing,
+              !isDraftExitSaving, !publishedCurrentDraft, !initialHandoffRejected,
+              realtimeDraftBox == nil, !composerDeviceOnly, editDocumentClearIsCurrent,
+              let origin = realtimeOrigin, origin.isCurrent,
+              // Blank reset has no stored owner. Its original editor authority
+              // still has to match, including generation, even after A→B→A.
+              composerOriginAccountId == nil || composerOriginAccountId == origin.accountId,
+              currentAccountIdForPublish() == origin.accountId,
+              BearyLANSyncEnabled.isEnabled else { return nil }
+        let subject: BearyRealtimeEditorSession.Scope.Subject
+        if let entry = editingEntry {
+            guard entry.isContentVisible, !entry.isDeviceOnly, let id = entry.id, !id.isEmpty else { return nil }
+            subject = .entry(id)
+        } else {
+            guard let id = currentDraftId, !id.isEmpty else { return nil }
+            subject = .draft(id, clientReq: draftClientReq)
+        }
+        return .init(subject: subject, document: draftDocumentIdentity.generation,
+                     presentation: realtimePresentation, owner: origin, lanEpoch: BearySyncRouter.lanEpoch)
+    }
+
+    func acceptsRealtime(_ session: BearyRealtimeEditorSession) -> Bool {
+        realtimeSession === session && session.scope.accepts(realtimeScope,
+            subscription: session.subscription, active: realtimeSession?.subscription)
+    }
+
+    @objc private func refreshRealtimeEligibility() {
+        if let session = realtimeSession, !acceptsRealtime(session) { retireRealtimeEditor() }
+        startRealtimeEditorIfEligible()
+    }
+
     func startRealtimeEditorIfEligible() {
-        guard realtimeSession == nil else { return }
-        // 上锁/暗格不参与，连发现流量都没有。
-        if let entry = editingEntry, !entry.isContentVisible { return }
-        guard let diaryKey = editingEntry?.id ?? currentDraftId, !diaryKey.isEmpty else { return }
-        // 种子走记号口径：textView.text 里内嵌心情/GIF 只是 U+FFFC 占位，
-        // 记号在此丢失后远端回填再也补不回来（committedContent 还原记号）。
-        let session = BearyRealtimeEditorSession(diaryKey: diaryKey, initialText: committedContent())
+        guard realtimeSession == nil, let scope = realtimeScope else { return }
+        guard textView.markedTextRange == nil, headlineField.markedTextRange == nil,
+              !writingToolsSessionActive else {
+            deferredRealtimeStart = realtimePresentation
+            return
+        }
+        deferredRealtimeStart = nil
+        let session = BearyRealtimeEditorSession(scope: scope, initialText: committedContent())
         realtimeSession = session
-        session.onStateChange = { [weak self] state in
-            self?.updateRealtimeBanner(state)
+        session.onStateChange = { [weak self, weak session] state in
+            guard let self, let session, self.acceptsRealtime(session) else { return }
+            self.updateRealtimeBanner(state)
         }
-        session.onRemoteText = { [weak self] text in
-            // 回填走记号口径（applyRemoteBodyText 内 setBodyAttributedText
-            // 把 [mood:]/[gif:] 转回附件）；组词／Writing Tools 会话中
-            // 延后到会话结束再合并应用，不整篇替换打断会话。
-            self?.applyRemoteBodyText(text)
-        }
-        session.onRemoteCursor = { [weak self] _ in
-            // 对方光标锚点已定位，v1 只收状态不画光标旗。
-            _ = self
+        session.onRemoteOperations = { [weak self, weak session] revision in
+            guard let self, let session, self.acceptsRealtime(session), session.accepts(revision) else { return }
+            self.pendingRealtime = .init(subscription: session.subscription, revision: revision)
+            self.flushRealtimeOperations()
         }
         session.start()
     }
@@ -2022,8 +2101,10 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     func setHandoffPaneParked(_ parked: Bool) {
         handoffVisible = !parked
         if parked {
+            retireRealtimeEditor()
             invalidateHandoffDonation(clearProof: false)
         } else {
+            startRealtimeEditorIfEligible()
             refreshHandoffDonation()
         }
     }
@@ -2322,6 +2403,7 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
     }
 
     deinit {
+        realtimeSession?.stop()
         videoPreviewStatusObservation?.invalidate()
         videoPreviewPlayer?.player?.pause()
         videoPreviewPlayer?.player = nil

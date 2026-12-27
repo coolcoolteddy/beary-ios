@@ -1261,6 +1261,346 @@ final class BearyDraftRepairBoundaryTests: XCTestCase {
 }
 
 
+/// Pure synthetic fixtures only. No SessionManager, store, keychain or sockets.
+final class BearyRealtimeDraftIsolationTests: XCTestCase {
+    private struct Owner: Equatable {
+        var id = 1
+        var session = 1
+        var auth = 1
+        var clear = 1
+    }
+    private typealias Scope = BearyRealtimeScope<Owner>
+    private let presentation = UUID()
+
+    private func scope(_ subject: Scope.Subject = .draft("A", clientReq: "a"),
+                       document: Int = 0, owner: Owner = Owner(),
+                       appearance: UUID? = nil, lan: Int = 1) -> Scope {
+        Scope(subject: subject, document: document, presentation: appearance ?? presentation,
+              owner: owner, lanEpoch: lan)
+    }
+
+    func testSwitchSameNumberReopenAndOwnerABA() {
+        let original = scope()
+        let id = UUID()
+        var document = BearyDraftDocumentIdentity()
+        document.replace()
+        document.replace()
+        let stale: [Scope?] = [
+            nil, scope(.entry("A")), scope(.draft("B", clientReq: "a")),
+            scope(.draft("A", clientReq: "new")), scope(document: document.generation),
+            scope(owner: Owner(id: 2)), scope(owner: Owner(session: 3)),
+            scope(owner: Owner(auth: 3)), scope(owner: Owner(clear: 2)),
+            scope(appearance: UUID()), scope(lan: 3)
+        ]
+        for candidate in stale {
+            XCTAssertFalse(original.accepts(candidate, subscription: id, active: id))
+        }
+        XCTAssertFalse(original.accepts(original, subscription: id, active: nil))
+        XCTAssertFalse(original.accepts(original, subscription: id, active: UUID()))
+        XCTAssertTrue(original.accepts(original, subscription: id, active: id))
+    }
+
+    func testStopIsImmediateAndOldCallbacksCannotRetireNewSubscription() throws {
+        let old = BearyRealtimeLifetime()
+        let first = try XCTUnwrap(old.current)
+        old.rotate()
+        XCTAssertNotEqual(old.current, first)
+        XCTAssertTrue(old.stop())
+        let fresh = BearyRealtimeLifetime()
+        let replacement = try XCTUnwrap(fresh.current)
+        XCTAssertFalse(old.stop())
+        old.rotate()
+        XCTAssertNil(old.current)
+        XCTAssertFalse(scope().accepts(scope(), subscription: old.subscription, active: fresh.subscription))
+        XCTAssertEqual(fresh.current, replacement)
+    }
+
+    func testDeferredDeliveryHonorsLocalEditsReconnectionAndDuplicates() {
+        let pending = BearyRealtimeDelivery(subscription: UUID(), revision: UUID())
+        let local = "\u{5408}\u{6210}[mood:demo]👋"
+        let merged = local + "!"
+        XCTAssertTrue(pending.permitsReplacement(active: pending, local: local, current: local, merged: merged))
+        for active in [nil, BearyRealtimeDelivery(subscription: UUID(), revision: pending.revision),
+                       BearyRealtimeDelivery(subscription: pending.subscription, revision: UUID())] {
+            XCTAssertFalse(pending.permitsReplacement(active: active, local: local, current: local, merged: merged))
+        }
+        for n in 0..<100 {
+            XCTAssertFalse(pending.permitsReplacement(active: pending, local: local,
+                                                        current: local + String(n), merged: merged))
+        }
+        XCTAssertFalse(pending.permitsReplacement(active: pending, local: merged, current: merged, merged: merged))
+        XCTAssertFalse(pending.permitsReplacement(active: pending, local: "\u{e9}", current: "e\u{301}", merged: merged))
+    }
+
+    private final class Worker {
+        let queue = DispatchQueue(label: "B007.synthetic")
+        let lifetime = BearyRealtimeLifetime()
+        var replica = BearyRealtimeReplica(text: "A", tag: "local", version: UUID())
+        let remote = BearyRealtimeNode(id: "peer:1", left: "seed:0", char: "!", deleted: false)
+        var delivery: BearyRealtimeDelivery? {
+            guard let revision = lifetime.current else { return nil }
+            return .init(subscription: lifetime.subscription, revision: revision)
+        }
+    }
+
+    func testDisconnectBetweenProjectionAndUIRejectsUnseenNodes() {
+        let worker = Worker()
+        let done = expectation(description: "no unseen remote baseline")
+        worker.queue.async {
+            guard let original = worker.delivery,
+                  let projected = worker.replica.project([worker.remote], for: original) else {
+                XCTFail("expected projection")
+                done.fulfill()
+                return
+            }
+            XCTAssertEqual(projected.text, "A!")
+            XCTAssertEqual(worker.replica.document.text, "A")
+            worker.lifetime.rotate()
+            DispatchQueue.main.async {
+                XCTAssertNotEqual(original, worker.delivery)
+                worker.queue.async {
+                    let current = worker.delivery
+                    XCTAssertEqual(worker.replica.acknowledge(projected.id, decision: .notApplied, active: current), .retired)
+                    XCTAssertEqual(worker.replica.document.text, "A")
+                    XCTAssertNil(worker.replica.document.nodes[worker.remote.id])
+                    XCTAssertEqual(worker.replica.acknowledge(projected.id, decision: .acceptedExact, active: original), .obsolete)
+                    let ops = worker.replica.record(.init(version: UUID(), text: "Ax", cursor: 2), live: true)
+                    XCTAssertEqual(ops?.map(\.char), ["x"])
+                    XCTAssertFalse(ops?.contains(where: \.deleted) ?? true)
+                    done.fulfill()
+                }
+            }
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testQueuedInputSurvivesTeardownAndAdoptWithoutAnotherKeystroke() throws {
+        let worker = Worker()
+        let done = expectation(description: "edit is independent of transport")
+        let old = worker.delivery
+        let version = try XCTUnwrap(worker.lifetime.noteInput())
+        let text = "A\u{5408}\u{6210}👋[mood:demo]"
+        worker.queue.async { worker.lifetime.rotate() }
+        worker.queue.async { worker.lifetime.rotate() }
+        worker.queue.async {
+            XCTAssertNotEqual(old, worker.delivery)
+            XCTAssertEqual(worker.lifetime.localVersion, version)
+            let ops = worker.replica.record(.init(version: version, text: text, cursor: text.utf16.count), live: false)
+            XCTAssertEqual(ops, [])
+            XCTAssertEqual(worker.replica.localVersion, version)
+            XCTAssertEqual(worker.replica.document.nodes["local:1"]?.left, "seed:0")
+            XCTAssertNil(worker.replica.document.nodes["seed:1"])
+            XCTAssertEqual(worker.replica.document.text, text)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 5)
+    }
+
+    func testIMEAndRapidEditsRetryOnVisibleBaselineAndCloseRejectsOldAck() throws {
+        let worker = Worker()
+        try worker.queue.sync {
+            let delivery = try XCTUnwrap(worker.delivery)
+            let p = try XCTUnwrap(worker.replica.project([worker.remote], for: delivery))
+            for i in 0..<100 {
+                XCTAssertNil(worker.replica.record(.init(version: UUID(), text: "Ax\(i)", cursor: 4), live: true))
+            }
+            XCTAssertEqual(worker.replica.document.text, "A")
+            XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .notApplied, active: delivery), .retry)
+            let latest = try XCTUnwrap(worker.replica.deferred)
+            XCTAssertEqual(latest.text, "Ax99")
+            let edits = try XCTUnwrap(worker.replica.record(latest, live: true))
+            XCTAssertFalse(edits.contains(where: \.deleted))
+            let restaged = try XCTUnwrap(worker.replica.project([worker.remote], for: delivery))
+            XCTAssertTrue(restaged.text.contains("x99"))
+            XCTAssertTrue(restaged.text.contains("!"))
+            XCTAssertEqual(worker.replica.acknowledge(restaged.id, decision: .acceptedExact, active: delivery), .committed)
+            XCTAssertEqual(worker.replica.document.text, restaged.text)
+            let duplicate = try XCTUnwrap(worker.replica.project([worker.remote], for: delivery))
+            XCTAssertEqual(duplicate.text, restaged.text)
+            worker.lifetime.stop()
+            let reopened = Worker()
+            XCTAssertEqual(worker.replica.acknowledge(duplicate.id, decision: .acceptedExact, active: reopened.delivery), .obsolete)
+            XCTAssertEqual(reopened.replica.document.text, "A")
+        }
+    }
+
+    func testEqualTextIsNotAnIdentityProofAndNormalPeersKeepTheirAnchors() throws {
+        var a = BearyRealtimeReplica(text: "A", tag: "a", version: UUID())
+        var b = BearyRealtimeReplica(text: "A", tag: "b", version: UUID())
+        let ops = try XCTUnwrap(a.record(.init(version: UUID(), text: "AB", cursor: 2), live: true))
+        let delivery = BearyRealtimeDelivery(subscription: UUID(), revision: UUID())
+        let p = try XCTUnwrap(b.project(ops, for: delivery))
+        XCTAssertEqual(b.document.text, "A")
+        XCTAssertEqual(p.text, "AB")
+        XCTAssertEqual(b.acknowledge(p.id, decision: .acceptedExact, active: delivery), .committed)
+        XCTAssertEqual(a.document.nodes, b.document.nodes)
+        let other = BearyRealtimeDocument(text: "AB", deviceTag: "c")
+        XCTAssertEqual(other.text, a.document.text)
+        XCTAssertNotEqual(other.nodes, a.document.nodes)
+        let reply = try XCTUnwrap(b.record(.init(version: UUID(), text: "ABC", cursor: 3), live: true))
+        XCTAssertEqual(reply.first?.left, "a:1")
+        let incoming = try XCTUnwrap(a.project(reply, for: delivery))
+        XCTAssertEqual(incoming.text, "ABC")
+        XCTAssertEqual(a.acknowledge(incoming.id, decision: .acceptedExact, active: delivery), .committed)
+        XCTAssertEqual(a.document.nodes, b.document.nodes)
+    }
+
+    func testOfflineQueueKeepsPeerIDsTombstonesAndSequenceAcrossAdopt() throws {
+        let worker = Worker()
+        let ready = expectation(description: "same graph across transport changes")
+        try worker.queue.sync {
+            let d = try XCTUnwrap(worker.delivery)
+            let p = try XCTUnwrap(worker.replica.project([worker.remote], for: d))
+            XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .acceptedExact, active: d), .committed)
+            _ = try XCTUnwrap(worker.replica.record(.init(version: UUID(), text: "A!x", cursor: 3), live: true))
+        }
+        let version = try XCTUnwrap(worker.lifetime.noteInput())
+        worker.queue.async { worker.lifetime.rotate() }
+        worker.queue.async { worker.lifetime.rotate() }
+        worker.queue.async {
+            let offline = worker.replica.record(.init(version: version, text: "A!y", cursor: 3), live: false)
+            XCTAssertEqual(offline, [])
+            XCTAssertEqual(worker.replica.document.text, "A!y")
+            XCTAssertEqual(worker.replica.localVersion, worker.lifetime.localVersion)
+            XCTAssertEqual(worker.replica.document.nodes["peer:1"], worker.remote)
+            XCTAssertEqual(worker.replica.document.nodes["local:1"]?.deleted, true)
+            XCTAssertEqual(worker.replica.document.nodes["local:2"]?.left, "peer:1")
+            XCTAssertNil(worker.replica.document.nodes["seed:1"])
+            let live = worker.replica.record(.init(version: UUID(), text: "A!yz", cursor: 4), live: true)
+            XCTAssertEqual(live?.map(\.id), ["local:3"])
+            XCTAssertEqual(live?.first?.left, "local:2")
+            ready.fulfill()
+        }
+        wait(for: [ready], timeout: 5)
+    }
+
+    func testAcceptedBeforeDisconnectPreservesLegacyPeerDeletionAfterReconnect() {
+        for append in [false, true] {
+            let worker = Worker()
+            let done = expectation(description: "old peer tombstone after UI and teardown")
+            worker.queue.async {
+                // Use the legacy graph's actual operations in both directions.
+                var peer = BearyRealtimeDocument(text: "A", deviceTag: "peer")
+                let insertion = peer.applyLocalChange(newText: "A!")
+                let deletion = peer.applyLocalChange(newText: "A")
+                XCTAssertEqual(insertion, [worker.remote])
+                XCTAssertEqual(deletion.first?.id, "peer:1")
+                XCTAssertEqual(deletion.first?.deleted, true)
+                guard let original = worker.delivery,
+                      let p = worker.replica.project(insertion, for: original) else {
+                    XCTFail("missing stage")
+                    done.fulfill()
+                    return
+                }
+                DispatchQueue.main.async {
+                    XCTAssertEqual(worker.delivery, original)
+                    let visible = p.text
+                    XCTAssertEqual(visible, "A!")
+                    let version = append ? worker.lifetime.noteInput() : nil
+                    worker.queue.async { worker.lifetime.rotate() }
+                    if let version {
+                        worker.queue.async {
+                            let input = BearyRealtimeReplica.Input(version: version, text: visible + "x", cursor: 3)
+                            XCTAssertNil(worker.replica.record(input, live: false))
+                        }
+                    }
+                    worker.queue.async {
+                        defer { done.fulfill() }
+                        XCTAssertTrue(worker.replica.awaitingEditor)
+                        let retired = worker.delivery
+                        XCTAssertNotEqual(original, retired)
+                        XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .acceptedExact, active: retired), .retired)
+                        XCTAssertEqual(worker.replica.document.nodes["peer:1"], worker.remote)
+                        XCTAssertNil(worker.replica.document.nodes["seed:1"])
+                        if let version {
+                            guard let input = worker.replica.deferred else { return XCTFail("lost local input") }
+                            XCTAssertEqual(worker.replica.record(input, live: false), [])
+                            XCTAssertEqual(worker.replica.localVersion, version)
+                            XCTAssertEqual(worker.replica.document.nodes["local:1"]?.left, "peer:1")
+                        }
+                        XCTAssertEqual(worker.replica.document.text, append ? "A!x" : "A!")
+                        XCTAssertFalse(worker.replica.awaitingEditor)
+                        XCTAssertFalse(worker.replica.isFrozen)
+                        worker.lifetime.rotate()
+                        guard let fresh = worker.delivery,
+                              let reply = worker.replica.project(deletion, for: fresh) else {
+                            return XCTFail("reconnection failed")
+                        }
+                        XCTAssertEqual(reply.text, append ? "Ax" : "A")
+                        XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .unknown, active: fresh), .obsolete)
+                        XCTAssertEqual(worker.replica.acknowledge(reply.id, decision: .acceptedExact, active: fresh), .committed)
+                        XCTAssertEqual(worker.replica.document.nodes["peer:1"]?.deleted, true)
+                        // Negative control: identical visible text, different node IDs.
+                        var reseeded = BearyRealtimeDocument(text: visible, deviceTag: "local")
+                        reseeded.merge(deletion)
+                        XCTAssertEqual(reseeded.text, "A!")
+                    }
+                }
+            }
+            wait(for: [done], timeout: 5)
+        }
+    }
+
+    func testAcceptedWithDeferredLiveInputUsesPeerAnchorOnce() throws {
+        let worker = Worker()
+        let active = try XCTUnwrap(worker.delivery)
+        let p = try XCTUnwrap(worker.replica.project([worker.remote], for: active))
+        for text in ["A!x", "A!xy"] {
+            XCTAssertNil(worker.replica.record(.init(version: UUID(), text: text, cursor: text.utf16.count), live: true))
+        }
+        XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .acceptedExact, active: active), .committed)
+        let latest = try XCTUnwrap(worker.replica.deferred)
+        let batch = try XCTUnwrap(worker.replica.record(latest, live: true))
+        XCTAssertEqual(batch.map(\.char), ["x", "y"])
+        XCTAssertEqual(batch.first?.left, "peer:1")
+        XCTAssertFalse(batch.contains(where: \.deleted))
+        XCTAssertNil(worker.replica.deferred)
+        XCTAssertEqual(worker.replica.document.text, "A!xy")
+    }
+
+    func testUnknownRenderAndInexactDeferredDiffFreezeOnlyThatReplica() throws {
+        for unknown in [false, true] {
+            let worker = Worker()
+            let active = try XCTUnwrap(worker.delivery)
+            let p = try XCTUnwrap(worker.replica.project([worker.remote], for: active))
+            // local:1 sorts behind peer:1 so the interior edit cannot round-trip.
+            let input = BearyRealtimeReplica.Input(version: UUID(), text: "Ax!", cursor: 2)
+            XCTAssertNil(worker.replica.record(input, live: true))
+            worker.lifetime.rotate()
+            let rotated = try XCTUnwrap(worker.delivery)
+            if unknown {
+                XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .unknown, active: rotated), .freeze)
+                XCTAssertEqual(worker.replica.document.text, "A")
+            } else {
+                XCTAssertEqual(worker.replica.acknowledge(p.id, decision: .acceptedExact, active: rotated), .retired)
+                XCTAssertNil(worker.replica.record(input, live: false))
+                XCTAssertEqual(worker.replica.document.text, "A!")
+                XCTAssertEqual(worker.replica.document.nodes["peer:1"], worker.remote)
+            }
+            XCTAssertTrue(worker.replica.isFrozen)
+            XCTAssertNil(worker.replica.project([worker.remote], for: rotated))
+            XCTAssertNil(worker.replica.record(input, live: true))
+            XCTAssertNotEqual(worker.replica.localVersion, input.version)
+            XCTAssertFalse(Worker().replica.isFrozen)
+        }
+    }
+
+    func testInexactOfflineChangeCannotReseedOrAdvertiseTheWrongVersion() throws {
+        let version = UUID()
+        var replica = BearyRealtimeReplica(text: "AB", tag: "a", version: version)
+        let original = replica.document.nodes
+        // With legacy ordering seed:1 sorts before a:1, so this insertion
+        // cannot be represented by the existing single difference.
+        XCTAssertNil(replica.record(.init(version: UUID(), text: "AxB", cursor: 2), live: false))
+        XCTAssertEqual(replica.document.nodes, original)
+        XCTAssertEqual(replica.localVersion, version)
+        let recovered = UUID()
+        XCTAssertEqual(replica.record(.init(version: recovered, text: "ABx", cursor: 3), live: false), [])
+        XCTAssertEqual(replica.localVersion, recovered)
+        XCTAssertEqual(replica.document.nodes["a:1"]?.left, "seed:1")
+    }
+}
+
 final class BearyDraftSendCycleTests: XCTestCase {
     func testOldEngineCannotFinishOrOwnNewCycleAfterReset() {
         final class EngineFixture {}
