@@ -1268,6 +1268,7 @@
 		6F500E21655B7B42A6B2F8F0 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
 		FE949E15241B43C4446D5782 /* BearyColors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 480F2905FC850A20929C2317 /* BearyColors.swift */; };
 		A7C616D334ADF66F1A8EE3B9 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
+		B011BEA91D62ACA2BF7C5140 /* BearyWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4370449B241ABEEB7453E4B4 /* BearyWidgetShared.swift */; };
 		480399D8474BC82C1631441A /* BearyWidgetSnapshotWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4E33919DCC36DF17B7E92CD /* BearyWidgetSnapshotWriter.swift */; };
 		E5EFF4398F06520C236D172A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 5A4E69B83441E8B29B21503B /* Assets.xcassets */; };
 		CCECB1355AF6AB84F9668483 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 1EF45D440C8749F7F7DB1ABD /* Localizable.xcstrings */; };
@@ -5318,6 +5319,7 @@
 				93A2A3043F88CA615375CB04 /* BearyBackupPackageTests.swift in Sources */,
 				C5D2358365954C24A2093AC2 /* BearyAccountingParserTests.swift in Sources */,
 				8B132872700D423198568B7C /* BearyWidgetPrivacyTests.swift in Sources */,
+				B011BEA91D62ACA2BF7C5140 /* BearyWidgetShared.swift in Sources */,
 				B3A2AF322C0A412CB7CAAB03 /* BearySealArtworkTests.swift in Sources */,
 				B3A2AF322C0A412CB7CAAB05 /* BearySealArtwork.swift in Sources */,
 				B3A2AF322C0A412CB7CAAC05 /* BearySealRows.swift in Sources */,
