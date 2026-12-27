@@ -6,6 +6,30 @@ import XCTest
 
 final class BearyProfileAssetsSyncTests: XCTestCase {
 
+    func testGuestAdoptionSkipsSharedBucketBeforeRecovery() throws {
+        // Run only in the isolated test host. Preserve any existing fixture.
+        let defaults = UserDefaults.standard
+        let key = BearyProfileAssetsStore.key(accountId: -1)
+        XCTAssertEqual(key, BearyProfileAssetsStore.key(accountId: 72003))
+        let lastGood = BearyAuxStoreGuard.lastGoodKey(forKey: key)
+        let saved = defaults.object(forKey: key)
+        let backup = defaults.object(forKey: lastGood)
+        defer {
+            defaults.set(saved, forKey: key)
+            defaults.set(backup, forKey: lastGood)
+        }
+        let valid = try JSONEncoder().encode(BearyProfileAssetsSet.empty)
+        defaults.set(valid, forKey: lastGood)
+        for primary in [nil, Data([0xff]), valid] as [Data?] {
+            defaults.set(primary, forKey: key)
+            for account in [-1, 72003] {
+                XCTAssertFalse(BearyProfileAssetsStore.adoptGuestCommentsIfNeeded(accountId: account))
+                XCTAssertEqual(defaults.data(forKey: key), primary)
+                XCTAssertEqual(defaults.data(forKey: lastGood), valid)
+            }
+        }
+    }
+
     private func avatar(_ hash: String?, _ updatedAt: Int64, _ deviceId: String) -> BearyAvatarSyncRecord {
         BearyAvatarSyncRecord(hash: hash, updatedAt: updatedAt, deviceId: deviceId)
     }
