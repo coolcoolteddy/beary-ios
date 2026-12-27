@@ -493,6 +493,7 @@ extension BearyTimelineViewController {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard scrollView === tableView else { return }
+        BearySealedMotion.shared.scrolled(tableView)
         // 节日飘落：用户一滑动就整体淡出（程序滚动不算）。
         if scrollView.isDragging {
             festivalFallOverlay?.dismiss()

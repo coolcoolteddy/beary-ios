@@ -73,11 +73,59 @@ class SealedRows(unittest.TestCase):
 
     def test_bounded_compositor(self):
         art = source('SealArtwork')
-        for token in ('CADisplayLink', 'Timer(', 'repeatCount', 'Entry', 'BearyImageLoader', 'CIImage', 'URLSession'):
+        for token in ('CADisplayLink', 'Timer(', 'Entry', 'BearyImageLoader', 'CIImage', 'URLSession'):
             self.assertNotIn(token, art)
         for token in ('(0..<3)', 'maximum: 30', 'CABasicAnimation(keyPath: "opacity")',
                       'reduced ? [layer]', 'transition == ticket', 'transient?.removeFromSuperview()'):
             self.assertIn(token, art)
+
+    def test_approved_breath_is_single_bounded_visual(self):
+        art = source('SealArtwork')
+        self.assertEqual(art.count('repeatCount'), 1)
+        self.assertEqual(art.count('breathe.repeatCount = .infinity'), 1)
+        for token in ('let plane = ink[2].layer', 'baseline * 0.97', 'baseline * 1.03',
+                      'breathe.duration = 14', 'maximum: 15', 'group.duration = 0.18',
+                      'touchInk.opacity = 0', 'touchInk.removeAnimation(forKey: Self.touchKey)'):
+            self.assertIn(token, art)
+        self.assertIn('guard enabled != breathing else { return }', art)
+        self.assertIn('func reset() {\n        stopAmbient()', art)
+        self.assertIn('func beginDissolve(reduced: Bool) {\n        stopAmbient()', art)
+
+    def test_renderer_uses_caller_gate_not_app_only_dependency(self):
+        art = source('SealArtwork')
+        lock = source('DiaryLock')
+        self.assertNotIn('BearyMotion', art)
+        self.assertIn('func acknowledgeTouch(allowed: Bool)', art)
+        self.assertIn('guard allowed, bounds.width > 0 else { return }', art)
+        self.assertIn('slot.artwork.acknowledgeTouch(allowed: BearyMotion.allowsPersistentAnimation)', lock)
+        project = (APP.parent / 'App.xcodeproj/project.pbxproj').read_text(encoding='utf8')
+        core_sources = project.split('086862ECCB8678A68C4B37AB /* Sources */ = {', 1)[1].split('runOnlyForDeploymentPostprocessing', 1)[0]
+        self.assertIn('BearySealArtwork.swift in Sources', core_sources)
+        self.assertIn('BearySealArtworkTests.swift in Sources', core_sources)
+        self.assertNotIn('BearyNativeDesign.swift in Sources', core_sources)
+
+    def test_shared_motion_lifecycle_not_authority(self):
+        lock = source('DiaryLock')
+        coordinator = lock.split('final class BearySealedMotion:', 1)[1].split('extension Entry', 1)[0]
+        self.assertEqual(coordinator.count('Timer(timeInterval:'), 1)
+        for token in ('weakObjects()', 'keyOptions: .weakMemory', 'timer?.invalidate()',
+                      'guard allowed, timer == nil', 'views.allObjects.isEmpty',
+                      'UIApplication.willResignActiveNotification', 'inactive = true',
+                      'UIApplication.didEnterBackgroundNotification', 'BearyMotion.allowsPersistentAnimation',
+                      'queue: .main',
+                      '!table.isTracking, !table.isDragging, !table.isDecelerating',
+                      'now - previous >= settle', 'CACurrentMediaTime() - $0.time >= settle',
+                      'view.updateSealedMotion(allowed: false)'):
+            self.assertIn(token, coordinator)
+        for token in ('lockedState == true, !committing, dissolveCompletion == nil',
+                      'visible, visibleRow != nil', 'activationState == .foregroundActive',
+                      'BearySealedMotion.shared.remove(self)'):
+            self.assertIn(token, lock)
+        for name in ('TimelineHeader', 'DiaryBookEntriesViewController', 'TagEntriesViewController'):
+            self.assertIn('BearySealedMotion.shared.scrolled(tableView)', source(name))
+        self.assertIn('(sourceView ?? tappedFoam)?.acknowledgeSealedTouch()\n        requestAccessIfLocked', lock)
+        for token in ('markRevealed', 'requestAccessIfLocked', 'Entry', 'SessionManager', 'LocalClear'):
+            self.assertNotIn(token, coordinator)
 
     def test_one_ordered_batch_and_current_source(self):
         rows = source('SealRows')

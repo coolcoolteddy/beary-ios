@@ -46,6 +46,30 @@ final class BearySealArtworkTests: XCTestCase {
         XCTAssertTrue((0.18...0.26).contains(BearySealArtwork.lead + BearySealArtwork.tail))
     }
 
+    @MainActor func testTouchUsesCallerMotionGateAndResetsSyntheticLayer() {
+        let artwork = BearySealArtwork(frame: CGRect(x: 0, y: 0, width: 360, height: 68))
+        artwork.configure(hasMedia: false)
+        artwork.layoutIfNeeded()
+        let layers = artwork.layer.sublayers ?? []
+        func touchLayers() -> [CALayer] {
+            layers.filter { layer in
+                (layer.animationKeys() ?? []).contains { layer.animation(forKey: $0) is CAAnimationGroup }
+            }
+        }
+        artwork.acknowledgeTouch(allowed: false)
+        XCTAssertTrue(touchLayers().isEmpty)
+        artwork.acknowledgeTouch(allowed: true)
+        XCTAssertEqual(touchLayers().count, 1)
+        let group = touchLayers().first.flatMap { layer in
+            (layer.animationKeys() ?? []).compactMap { layer.animation(forKey: $0) as? CAAnimationGroup }.first
+        }
+        XCTAssertEqual(group?.duration ?? 0, 0.18, accuracy: 0.001)
+        XCTAssertEqual(touchLayers().first?.opacity, 0)
+        artwork.reset()
+        XCTAssertTrue(touchLayers().isEmpty)
+        XCTAssertTrue(artwork.accessibilityElementsHidden)
+    }
+
     @MainActor func testAppearanceNeverChangesMediaGeometry() {
         let view = BearySealArtwork(frame: CGRect(x: 0, y: 0, width: 360, height: 354))
         for style in [UIUserInterfaceStyle.light, .dark, .light] {
