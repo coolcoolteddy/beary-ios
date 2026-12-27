@@ -460,6 +460,7 @@ class BearyTimelineViewController: UIViewController {
     /// 不重建，故必须显式清，否则新账号当日面板会先闪出旧账号的日缓存。
     func clearDayCacheForAccountChange() {
         timelineCacheLoad &+= 1
+        timelineSyncRefresh.retire()
         dayEntriesCache.removeAll()
         dayCacheVersions.removeAll()
         dayPrefetchInFlight.removeAll()
@@ -803,7 +804,9 @@ class BearyTimelineViewController: UIViewController {
     var guestBackupCardView: BearyGuestBackupCardView?
     var guestBackupEntryCount = 0
     /// 同步完成时正在滚动：挂起自动刷新，停稳后消费一次。
-    var pendingSyncRefresh = false
+    var timelineSyncRefresh = BearyEntrySyncStore.TimelineSyncRefreshGate()
+    var syncRefreshAppearanceSuspended = true
+    var syncRefreshPageVisible = false
     /// 置顶区分区标识：dayKey 哨兵（"__pinned__"），不与任何真实日期键
     /// "YYYY-MM-DD" 重叠。置顶区不另起 struct、不改 DaySection，沿现有分区
     /// 结构走；当日面板改按 dayKey 认（== selectedDayKey），不再按 section 0
@@ -960,15 +963,12 @@ class BearyTimelineViewController: UIViewController {
             updateStickyHeader()
             return
         }
-        // 表头拟合高度只在布局后才最终落定（随宽度走）。若拟合高度与当前
-        // 表头高度不一致则刷新；若一致，只恢复 fittingHeaderHeight 临时
-        // 清零的高度（不重赋值，不会循环：刷新后高度已一致）。
+        // Fitting no longer mutates the installed header; equal geometry
+        // needs neither frame restoration nor a tableHeaderView assignment.
         let oldHeight = headerContainer.frame.height
         let fitting = fittingHeaderHeight()
         if abs(fitting - oldHeight) > 0.5 {
             refreshHeaderHeight()
-        } else {
-            headerContainer.frame = CGRect(x: 0, y: 0, width: tableView.bounds.width, height: oldHeight)
         }
         // 追加项二：布局落定后重算悬浮头（旋转/安全区变化/重载后跟随）。
         updateStickyHeader()
@@ -1032,6 +1032,8 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        syncRefreshAppearanceSuspended = false
+        consumePendingSyncRefreshIfNeeded()
         consumeDeferredWelcomeBack()
     }
 
@@ -1042,6 +1044,8 @@ class BearyTimelineViewController: UIViewController {
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        syncRefreshAppearanceSuspended = true
+        timelineSyncRefresh.cancelIdleRetry()
         responsePicker.presenterWillDisappear()
         lockMenu.leave()
     }
@@ -1130,6 +1134,7 @@ class BearyTimelineViewController: UIViewController {
     }
 
     func pageDidEnter() {
+        setSyncRefreshPageVisible(true)
         refreshVisibleBookmarkProjection(BearyBookmarkStore.currentProjection())
         refreshWelcomeBackCard()
         consumeDeferredWelcomeBack()
@@ -1150,6 +1155,7 @@ class BearyTimelineViewController: UIViewController {
 
 
     func pageDidLeave() {
+        setSyncRefreshPageVisible(false)
         BearyShareImageOptionsViewController.retireHost(self)
         responsePicker.leave()
         lockMenu.leave()

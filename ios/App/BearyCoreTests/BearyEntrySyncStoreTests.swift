@@ -3497,6 +3497,104 @@ final class BearySampleInstallTests: XCTestCase {
         XCTAssertNotNil(try runSeed(force: true, records: ["B": .purge]))
     }
 
+    func testTimelineSyncRefreshSerializesBurstsAndRetiredTokensCannotReleaseNewRead() throws {
+        var gate = Store.TimelineSyncRefreshGate()
+        gate.noteSyncCompletion()
+        XCTAssertNil(gate.request(blocked: true))
+        XCTAssertTrue(gate.pending)
+        let first = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertFalse(gate.pending)
+        for _ in 0..<5 {
+            gate.noteSyncCompletion()
+            XCTAssertNil(gate.request(blocked: false))
+        }
+        XCTAssertTrue(gate.pending)
+        XCTAssertEqual(gate.active, first)
+        XCTAssertTrue(gate.finish(first))
+        let trailing = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertNotEqual(trailing, first)
+        XCTAssertFalse(gate.finish(first))
+        XCTAssertEqual(gate.active, trailing)
+        gate.retire()
+        let fresh = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertFalse(gate.finish(trailing))
+        XCTAssertEqual(gate.active, fresh)
+        XCTAssertFalse(gate.pending)
+    }
+
+    func testTimelineSyncSettleProbeBacksOffAndCannotStrandOrReviveRetiredWork() throws {
+        var gate = Store.TimelineSyncRefreshGate()
+        XCTAssertNil(gate.scheduleIdleRetry())
+        XCTAssertNil(gate.request(blocked: true))
+        for expected in [0.5, 1, 2, 2] {
+            let probe = try XCTUnwrap(gate.scheduleIdleRetry())
+            XCTAssertEqual(probe.delay, expected)
+            XCTAssertNil(gate.scheduleIdleRetry())
+            XCTAssertTrue(gate.fireIdleRetry(probe.token))
+            XCTAssertFalse(gate.fireIdleRetry(probe.token))
+            // A long press / internal batch outlives this check.
+            XCTAssertNil(gate.request(blocked: true))
+        }
+        let beforeLeave = try XCTUnwrap(gate.scheduleIdleRetry())
+        gate.cancelIdleRetry()
+        XCTAssertTrue(gate.pending)
+        let afterReturn = try XCTUnwrap(gate.scheduleIdleRetry())
+        XCTAssertEqual(afterReturn.delay, 0.5)
+        XCTAssertFalse(gate.fireIdleRetry(beforeLeave.token))
+        let accepted = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertFalse(gate.fireIdleRetry(afterReturn.token))
+        XCTAssertNil(gate.scheduleIdleRetry())
+        XCTAssertTrue(gate.finish(accepted))
+        XCTAssertFalse(gate.pending)
+
+        XCTAssertNil(gate.request(blocked: true))
+        let oldOwner = try XCTUnwrap(gate.scheduleIdleRetry())
+        gate.retire()
+        XCTAssertFalse(gate.fireIdleRetry(oldOwner.token))
+        XCTAssertFalse(gate.pending)
+    }
+
+    func testTimelineSyncUnstableArchiveResamplesAtMostOncePerNotification() throws {
+        var gate = Store.TimelineSyncRefreshGate()
+        gate.noteSyncCompletion()
+        let first = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertTrue(gate.finish(first))
+        gate.deferUnstableReadOnce()
+        XCTAssertTrue(gate.pending)
+        let retry = try XCTUnwrap(gate.request(blocked: false))
+        XCTAssertTrue(gate.finish(retry))
+        gate.deferUnstableReadOnce()
+        XCTAssertFalse(gate.pending)
+        gate.noteSyncCompletion()
+        gate.deferUnstableReadOnce()
+        XCTAssertTrue(gate.pending)
+        gate.retire()
+        XCTAssertFalse(gate.pending)
+        gate.deferUnstableReadOnce()
+        XCTAssertFalse(gate.pending)
+    }
+
+    func testTimelineSyncViewportOccurrenceSurvivesInsertionsButRejectsAmbiguousCopies() throws {
+        typealias Anchor = Store.TimelineSyncOccurrence
+        typealias Section = Anchor.Section
+        let old = [Section(dayKey: "pinned", ids: ["A"]),
+                   Section(dayKey: "day", ids: ["A", "B"]),
+                   Section(dayKey: "day", ids: ["A", "C"])]
+        let anchor = try XCTUnwrap(Anchor.capture(section: 2, row: 0, in: old))
+        let inserted = [Section(dayKey: "new", ids: ["D"]),
+                        Section(dayKey: "pinned", ids: ["A"]),
+                        Section(dayKey: "day", ids: ["A", "B"]),
+                        Section(dayKey: "day", ids: ["E", "A", "C"])]
+        let resolved = try XCTUnwrap(anchor.resolve(in: inserted))
+        XCTAssertEqual(resolved.section, 3)
+        XCTAssertEqual(resolved.row, 1)
+        XCTAssertNil(anchor.resolve(in: [Section(dayKey: "day", ids: ["A", "C"])]))
+        XCTAssertNil(anchor.resolve(in: [Section(dayKey: "day", ids: ["A"]),
+                                         Section(dayKey: "day", ids: ["C"])]))
+        XCTAssertNil(anchor.resolve(in: [Section(dayKey: "day", ids: ["A"]),
+                                         Section(dayKey: "day", ids: ["A", "A"])]))
+    }
+
     func testTimelineReadRetiresBothHandoffsAcrossSameIDClearOrSessionABA() throws {
         let key = BearyLocalClearDurableState.inflightKey
         let previous = UserDefaults.standard.object(forKey: key)

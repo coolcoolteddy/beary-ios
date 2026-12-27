@@ -1479,6 +1479,108 @@ enum BearyEntrySyncStore {
         }
     }
 
+    /// One in-flight disk-to-timeline refresh; busy notifications coalesce
+    /// into one trailing refresh. A retired owner/clear cannot release a
+    /// newer request's token.
+    struct TimelineSyncRefreshGate {
+        private(set) var active: UUID?
+        private(set) var pending = false
+        private var mayResample = false
+        private var idleRetry: UUID?
+        private var idleRetryDelay: TimeInterval = 0.5
+
+        /// Only one cheap settle probe, with capped backoff while the page is
+        /// active. No archive work occurs until the caller observes idle UI.
+        mutating func scheduleIdleRetry() -> (token: UUID, delay: TimeInterval)? {
+            guard pending, active == nil, idleRetry == nil else { return nil }
+            let token = UUID()
+            idleRetry = token
+            let delay = idleRetryDelay
+            idleRetryDelay = min(delay * 2, 2)
+            return (token, delay)
+        }
+
+        mutating func fireIdleRetry(_ token: UUID) -> Bool {
+            guard idleRetry == token else { return false }
+            idleRetry = nil
+            return true
+        }
+
+        mutating func cancelIdleRetry() {
+            idleRetry = nil
+            idleRetryDelay = 0.5
+        }
+
+        mutating func noteSyncCompletion() { mayResample = true }
+
+        mutating func request(blocked: Bool) -> UUID? {
+            guard !blocked, active == nil else {
+                pending = true
+                return nil
+            }
+            pending = false
+            cancelIdleRetry()
+            let token = UUID()
+            active = token
+            return token
+        }
+
+        mutating func finish(_ token: UUID) -> Bool {
+            guard active == token else { return false }
+            active = nil
+            return true
+        }
+
+        mutating func deferRefresh() { pending = true }
+
+        /// At most one resample per actual sync notification, not a loop
+        /// while an in-flight writer keeps changing the archive.
+        mutating func deferUnstableReadOnce() {
+            guard mayResample else { return }
+            mayResample = false
+            pending = true
+        }
+
+        mutating func retire() {
+            active = nil
+            pending = false
+            mayResample = false
+            cancelIdleRetry()
+        }
+    }
+
+    /// Identity of a rendered diary occurrence; duplicates in pinned/day
+    /// sections must not silently redirect the viewport to a different copy.
+    struct TimelineSyncOccurrence {
+        struct Section {
+            let dayKey: String
+            let ids: [String?]
+        }
+        let dayKey: String
+        let ordinal: Int
+        let count: Int
+        let entryID: String
+
+        static func capture(section: Int, row: Int, in sections: [Section]) -> Self? {
+            guard sections.indices.contains(section), sections[section].ids.indices.contains(row),
+                  let id = sections[section].ids[row], !id.isEmpty,
+                  sections[section].ids.filter({ $0 == id }).count == 1 else { return nil }
+            let day = sections[section].dayKey
+            let ordinal = sections.prefix(section).filter { $0.dayKey == day }.count
+            return Self(dayKey: day, ordinal: ordinal, count: sections.filter { $0.dayKey == day }.count,
+                        entryID: id)
+        }
+
+        func resolve(in sections: [Section]) -> (section: Int, row: Int)? {
+            let matches = sections.indices.filter { sections[$0].dayKey == dayKey }
+            guard matches.count == count, matches.indices.contains(ordinal) else { return nil }
+            let section = matches[ordinal]
+            let rows = sections[section].ids.indices.filter { sections[section].ids[$0] == entryID }
+            guard rows.count == 1, let row = rows.first else { return nil }
+            return (section, row)
+        }
+    }
+
     // An absent completion marker says nothing about existing rows. Read only
     // complete primaries and keep their exact digests, including non-samples.
     private struct SampleInventory {

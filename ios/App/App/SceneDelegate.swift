@@ -1693,6 +1693,12 @@ final class BearyChromeViewController: UIViewController {
                 column.trailing.isActive = true
             }
         }
+        // A live left column may remain visible after pageDidLeave, or
+        // disappear on rotation. Only actual column policy may resume the
+        // sync refresh; the interactive back preview does not call this.
+        let timelineColumnVisible = currentPage == .timeline
+            || (wantSplit && (currentPage == .search || currentPage == .me))
+        timelineVC?.setSyncRefreshPageVisible(timelineColumnVisible)
     }
 
     /// 登记一对 chrome 分栏约束并按当前 splitActive 立即定态
