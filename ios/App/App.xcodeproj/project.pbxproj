@@ -105,6 +105,7 @@
 		3F96C78CD02CA859D7ABD51A /* BearyReviewPrompt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 315934E7C6E3337CC6D5EEF5 /* BearyReviewPrompt.swift */; };
 		A8BEBC6E5F94AF59F6C14DDC /* BearyAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = AECBDBF45A4EEB200061613F /* BearyAPI.swift */; };
 		3FA3921CE208CC9015A2AC94 /* BearyAPIError.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBBE297C1EC284D3824647D3 /* BearyAPIError.swift */; };
+		F9FA5517FBB91F05CB50666A /* BearyProfilePhotoItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8AF7CBD1C49AC391D249259 /* BearyProfilePhotoItem.swift */; };
 		0B72A30EF0C5930A240B64A6 /* BearyAPIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1014F2AFE01BE1E756BF14F3 /* BearyAPIModels.swift */; };
 		0BD7D17DBCD1ABEE683758CE /* BearyAPIPasskeyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 197865717AE658426B417EB0 /* BearyAPIPasskeyModels.swift */; };
 		400420E87F2F1D523161EA49 /* BearyAPIData.swift in Sources */ = {isa = PBXBuildFile; fileRef = F034AE87445BC9400EC34B15 /* BearyAPIData.swift */; };
@@ -6187,6 +6188,7 @@
 				B7A9CA4664DC4C658EC38714 /* BearyJSON.swift in Sources */,
 				A8BEBC6E5F94AF59F6C14DDC /* BearyAPI.swift in Sources */,
 				3FA3921CE208CC9015A2AC94 /* BearyAPIError.swift in Sources */,
+				F9FA5517FBB91F05CB50666A /* BearyProfilePhotoItem.swift in Sources */,
 				0B72A30EF0C5930A240B64A6 /* BearyAPIModels.swift in Sources */,
 				0BD7D17DBCD1ABEE683758CE /* BearyAPIPasskeyModels.swift in Sources */,
 				400420E87F2F1D523161EA49 /* BearyAPIData.swift in Sources */,

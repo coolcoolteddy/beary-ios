@@ -543,6 +543,7 @@ extension BearyChromeViewController {
             // 日记上锁变化（2026-12-11）：时间线按新态重刷（上锁不离时间线，
             // 只换模糊＋小锁）、个人页重刷；详情不关页（开详情时已验过一次）。
             self?.timelineVC?.applyLockChanged(updated, original: original)
+            self?.profileVC?.withdrawProfilePhotos()
             self?.profileVC?.applyLockVaultToMap(updated)
             self?.profileVC?.reloadProfile()
         }
@@ -553,6 +554,7 @@ extension BearyChromeViewController {
             // （本篇已离时间线；隐私 sheet 随详情一起收掉）。打开 sheet 时
             // 已在暗格的只改同步范围／移出，不关详情与 sheet。
             self?.timelineVC?.applyVaultChanged(updated)
+            self?.profileVC?.withdrawProfilePhotos()
             self?.profileVC?.applyLockVaultToMap(updated)
             self?.profileVC?.reloadProfile()
             if updated.isArchived && detail?.vaultSheetOpenedArchived == false {

@@ -17,6 +17,321 @@ private func bearyDecoder() -> JSONDecoder {
     return d
 }
 
+final class BearyProfilePhotoIdentityTests: XCTestCase {
+    private let january = 1_704_067_200_000
+    private let march = 1_709_251_200_000
+
+    private func row(_ id: String?, _ time: Int?, keys: [String] = ["same"],
+                     zone: String = "UTC") throws -> Entry {
+        var entry = try bearyDecoder().decode(Entry.self, from: Data("{}".utf8))
+        entry.id = id
+        entry.createdAt = time
+        entry.images = keys
+        entry.tzName = zone
+        return entry
+    }
+
+    private func snapshot(_ entries: [Entry]) -> BearyProfilePhotoSnapshot {
+        BearyProfilePhotoSnapshot(BearyProfilePhotoItem.items(in: entries))
+    }
+
+    func testPinnedWallOrderAndSectionOrderAreIndependent() throws {
+        // Input order after the normal pinned-first sort.
+        let wall = try BearyProfilePhotoItem.items(in: [row("pinned", january), row("new", march)])
+        let grid = BearyProfilePhotoSnapshot(wall)
+        XCTAssertEqual(BearyProfilePhotoPages(wall).entryIds, ["pinned", "new"])
+        XCTAssertEqual(grid.pages.entryIds, ["new", "pinned"])
+        let index = try XCTUnwrap(grid.flatIndex(section: 0, item: 0))
+        XCTAssertEqual(grid.items[index].id, wall[1].id)
+        XCTAssertEqual(grid.pages.index(of: wall[0].id), 1)
+        XCTAssertEqual(grid.position(of: 1)?.section, 1)
+        XCTAssertNil(grid.flatIndex(section: 1, item: 1))
+        XCTAssertNil(grid.position(of: -1))
+    }
+
+    func testOriginalMonthBoundaryAndUnknownTail() throws {
+        let grid = try snapshot([row("missing", nil), row("west", march, zone: "Etc/GMT+12"),
+                                 row("east", march, zone: "Pacific/Kiritimati"), row("zero", 0)])
+        XCTAssertEqual(grid.sections.map(\.key), ["2024-03", "2024-02", ""])
+        XCTAssertEqual(grid.pages.entryIds, ["east", "west", "missing", "zero"])
+        for index in grid.items.indices {
+            let path = try XCTUnwrap(grid.position(of: index))
+            XCTAssertEqual(grid.flatIndex(section: path.section, item: path.item), index)
+        }
+    }
+
+    func testDistinctOwnersOfSameBytesAndRepeatedOccurrence() throws {
+        var a = try row("a", march, keys: ["same", "", "other", "same"])
+        var b = try row("b", march)
+        a.liveVideos = ["same": "movie-a"]
+        b.liveVideos = ["same": "movie-b"]
+        let old = snapshot([a, b]).pages
+        let repeated = old.ids[2]
+        XCTAssertEqual(repeated.occurrence, 1)
+        XCTAssertEqual(old.liveKeys, ["movie-a", nil, "movie-a", "movie-b"])
+        let moved = snapshot([b, a]).pages
+        XCTAssertEqual(moved.index(of: repeated), 3)
+        XCTAssertFalse(moved.matches(old.ids[3], at: 3))
+        XCTAssertTrue(moved.matches(old.ids[3], at: 0))
+        a.images = ["same"]
+        XCTAssertNil(snapshot([b, a]).pages.index(of: repeated))
+        XCTAssertNil(snapshot([a]).pages.index(of: old.ids[3]))
+        let items = BearyProfilePhotoItem.items(in: [b])
+        XCTAssertNil(BearyProfilePhotoPages(items + items).index(of: old.ids[3]))
+    }
+
+    func testOnlyStableSectionAndIdentityPrefixCanBatchInsert() throws {
+        let mar = try row("m", march)
+        let jan = try row("j", january)
+        let x = try row("x", january)
+        let old = snapshot([mar, jan])
+        XCTAssertTrue(snapshot([mar, jan, x]).canInsertTail(after: old))
+        XCTAssertFalse(snapshot([mar, x, jan]).canInsertTail(after: old))
+        XCTAssertFalse(try snapshot([mar, jan, row("z", nil)]).canInsertTail(after: old))
+        XCTAssertFalse(try snapshot([mar, jan, row("z", march)]).canInsertTail(after: old))
+        XCTAssertFalse(snapshot([mar, x]).canInsertTail(after: old))
+        var newMovie = jan
+        newMovie.liveVideos = ["same": "different-movie"]
+        XCTAssertFalse(snapshot([mar, newMovie]).canInsertTail(after: old))
+        var movedMonth = jan
+        movedMonth.createdAt = march
+        XCTAssertFalse(snapshot([mar, movedMonth]).canInsertTail(after: old))
+    }
+
+    func testDismissReadsOnlyTheCurrentPermittedOccurrence() throws {
+        var selected = try row("second", march, keys: ["same", "same"])
+        let other = try row("first", march, keys: ["same", "same"])
+        let id = snapshot([other, selected]).pages.ids[3]
+        selected.content = "fresh"
+        XCTAssertEqual(id.resolve(request: 2, current: 2, sourceIsCurrent: true) { selected }?.content, "fresh")
+        XCTAssertNil(id.resolve(request: 2, current: 2, sourceIsCurrent: true) { other })
+        XCTAssertNil(id.resolve(request: 2, current: 2, sourceIsCurrent: true) { nil })
+        for (current, permitted) in [(3, true), (2, false)] {
+            XCTAssertNil(id.resolve(request: 2, current: current, sourceIsCurrent: permitted) {
+                XCTFail("Retired source was consulted")
+                return selected
+            })
+        }
+        selected.faceLocked = 1
+        XCTAssertNil(id.resolve(request: 2, current: 2, sourceIsCurrent: true) { selected })
+        selected.faceLocked = 0
+        selected.images = ["same"]
+        XCTAssertNil(id.resolve(request: 2, current: 2, sourceIsCurrent: true) { selected })
+    }
+
+    func testNewerSnapshotCannotOverrideLocalPrivacyOrAmbiguity() throws {
+        let merged = try row("m", march)
+        var local = merged
+        func visible(_ rows: [Entry]) -> [String?] {
+            snapshot(BearyProfilePhotoItem.sourceRows([merged], local: rows)).pages.entryIds
+        }
+        XCTAssertEqual(visible([local]), ["m"])
+        XCTAssertTrue(visible([local, local]).isEmpty)
+        local.archived = 1
+        XCTAssertTrue(visible([local]).isEmpty)
+        local.archived = 0
+        local.faceLocked = 1
+        XCTAssertTrue(visible([local]).isEmpty)
+        local.faceLocked = 0
+        local.images = ["replaced"]
+        XCTAssertTrue(visible([local]).isEmpty)
+    }
+
+    func testPageOverlapCannotReintroduceAConflictingRow() throws {
+        let a = try row("a", march)
+        let b = try row("b", january)
+        var rows = [a]
+        BearyProfilePhotoItem.appendPage([a, b, b], to: &rows)
+        XCTAssertEqual(snapshot(rows).pages.entryIds, ["a", "b"])
+        var locked = b
+        locked.faceLocked = 1
+        BearyProfilePhotoItem.appendPage([locked, b], to: &rows)
+        XCTAssertEqual(snapshot(rows).pages.entryIds, ["a"])
+        BearyProfilePhotoItem.appendPage([try row("a", march, keys: ["new"])], to: &rows)
+        XCTAssertTrue(snapshot(rows).items.isEmpty)
+    }
+
+    // These fixtures run only in the unhosted BearyCoreTests application
+    // support directory. Use its existing single-bucket fixture cleanup.
+    private func photoStore(_ account: Int = 987_654_379) -> Int {
+        BearySyncTestHelpers.purgeSyncStores(accountId: account)
+        BearyTombstoneStore.clearAll(accountId: account)
+        addTeardownBlock {
+            BearyTombstoneStore.clearAll(accountId: account)
+            BearySyncTestHelpers.purgeSyncStores(accountId: account)
+        }
+        return account
+    }
+
+    private func proof(_ account: Int) throws -> BearyProfilePhotoProof? {
+        let rows = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        return BearyProfilePhotoProof.read(accountId: account, rows: rows)
+    }
+
+    func testUnreadablePrimaryAndReadableBackupCannotAuthorizePhotos() throws {
+        let account = photoStore()
+        let day = "2024-03-01"
+        var a = try row("a", march)
+        a.content = "synthetic previous body"
+        XCTAssertTrue(BearyEntrySyncStore.commitFullSync(accountId: account, grouped: [day: [a]]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: day))
+        let backup = try XCTUnwrap(BearyEntrySyncStore.backupDir(accountId: account))
+        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+        try Data(contentsOf: primary).write(to: backup.appendingPathComponent(day + ".json"), options: .atomic)
+        try Data("{".utf8).write(to: primary, options: .atomic)
+        let recovered = try XCTUnwrap(BearyEntrySyncStore.loadAllEntries(accountId: account)?.first)
+        XCTAssertEqual(recovered.content, a.content)
+        XCTAssertEqual(snapshot([recovered]).pages.entryIds, ["a"])
+        XCTAssertNil(try proof(account))
+        try FileManager.default.removeItem(at: primary)
+        XCTAssertNil(try proof(account)?.entry(recovered))
+    }
+
+    func testRawPrimaryDuplicateBothOrdersBeforeVisibilityAndAcrossDays() throws {
+        let account = photoStore()
+        let day = "2024-03-01"
+        var a = try row("a", march)
+        a.updatedAt = march
+        let b = try row("b", march)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: day, entries: [a, b]))
+        let primary = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: day))
+        func write(_ rows: [Entry], to file: URL) throws {
+            let data = try XCTUnwrap(BearyStoreSchema.encodeArray(rows, encoder: BearyJSON.encoder))
+            try data.write(to: file, options: .atomic)
+        }
+        var locked = a
+        locked.updatedAt = january
+        locked.faceLocked = 1
+        var hidden = a
+        hidden.archived = 1
+        hidden.images = nil
+        for other in [locked, hidden, a] {
+            for rows in [[a, other, b], [other, a, b], [a, other, a, b]] {
+                try write(rows, to: primary)
+                let current = try XCTUnwrap(proof(account))
+                XCTAssertNil(current.entry(a))
+                XCTAssertEqual(current.entry(b)?.id, "b")
+            }
+        }
+        try write([a, b], to: primary)
+        let second = try XCTUnwrap(BearyEntrySyncStore.dayFileURL(accountId: account, dayKey: "2024-01-01"))
+        locked.createdAt = january
+        try write([locked], to: second)
+        XCTAssertNil(try proof(account)?.entry(a))
+    }
+
+    func testStableNewSourceHonorsActualTrashDeletePurgeAndRestore() throws {
+        let account = photoStore()
+        let a = try row("a", march)
+        let b = try row("b", march)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: "2024-03-01", entries: [a, b]))
+        let original = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let before = try XCTUnwrap(BearyProfilePhotoProof.read(accountId: account, rows: original))
+        XCTAssertEqual(before.entry(a)?.id, "a")
+        let trash = BearySyncTestHelpers.makeTrashItem(id: "a", deletedAtMs: march)
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: [trash]))
+        XCTAssertFalse(original.current())
+        XCTAssertNil(BearyProfilePhotoProof.read(accountId: account, rows: original))
+        let trashed = try XCTUnwrap(proof(account))
+        XCTAssertNil(trashed.entry(a))
+        XCTAssertEqual(trashed.entry(b)?.id, "b")
+        XCTAssertTrue(BearyTrashSyncStore.saveAll(accountId: account, items: []))
+        let fresh = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        BearyTombstoneStore.record(.delete, entryId: "a", accountId: account)
+        XCTAssertFalse(fresh.current())
+        XCTAssertNil(try proof(account)?.entry(a))
+        BearyTombstoneStore.record(.restore, entryId: "a", accountId: account)
+        XCTAssertEqual(try proof(account)?.entry(a)?.id, "a")
+        BearyTombstoneStore.record(.purge, entryId: "a", accountId: account)
+        let purged = try XCTUnwrap(proof(account))
+        XCTAssertNil(purged.entry(a))
+        XCTAssertEqual(purged.entry(b)?.id, "b")
+        let file = try XCTUnwrap(BearyTrashSyncStore.fileURL(accountId: account))
+        try Data("bad".utf8).write(to: file, options: .atomic)
+        XCTAssertNil(try proof(account))
+    }
+
+    func testWithoutCompletionMarkerGuestOfflineAndNormalReadOnlyCurrentPrimary() throws {
+        let account = photoStore(-1)
+        var a = try row("a", march, keys: ["same", "same"])
+        a.deviceOnly = true
+        a.content = "current"
+        a.isMine = false
+        a.liveVideos = ["same": "local"]
+        var b = try row("b", march)
+        b.localOrigin = true
+        let c = try row("c", march)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: "2024-03-01", entries: [a, b, c]))
+        BearyEntrySyncStore.removeCompletion(accountId: account)
+        let current = try XCTUnwrap(proof(account))
+        var cached = a
+        cached.content = "snapshot"
+        let selected = snapshot([a]).pages.ids[1]
+        let opened = selected.resolve(request: 3, current: 3, sourceIsCurrent: true) { current.entry(cached) }
+        XCTAssertEqual(opened?.content, "current")
+        XCTAssertEqual(opened?.isMine, true)
+        XCTAssertEqual(snapshot([a, b, c].compactMap(current.entry)).pages.entryIds, ["a", "a", "b", "c"])
+        cached.liveVideos = nil
+        XCTAssertNil(current.entry(cached))
+        cached = a
+        cached.images = ["same"]
+        XCTAssertNil(current.entry(cached))
+        cached = a
+        cached.faceLocked = 1
+        XCTAssertNil(current.entry(cached))
+    }
+
+    func testDelayedDismissAndReloadAreRetiredByRealClearAndNewOwner() throws {
+        let account = photoStore()
+        let a = try row("a", march)
+        XCTAssertTrue(BearyEntrySyncStore.saveDay(accountId: account, dayKey: "2024-03-01", entries: [a]))
+        let rows = try XCTUnwrap(BearyEntrySyncStore.RowSnapshot.capture())
+        let clear = try XCTUnwrap(BearyLocalClearDurableState.captureLocalMutation())
+        let original = try XCTUnwrap(BearyProfilePhotoProof.read(accountId: account, rows: rows))
+        let owner = BearyBookmarkProjection.Owner(accountId: account, sessionGeneration: 9, authEpoch: 6)
+        let id = snapshot([a]).pages.ids[0]
+        var consulted = 0
+        func finish(_ current: BearyBookmarkProjection.Owner) -> Entry? {
+            let accepted = owner == current && !BearyLocalClearDurableState.hasUnresolved
+                && BearyLocalClearDurableState.acceptsLocalMutation(clear) && rows.current()
+            return id.resolve(request: 5, current: 5, sourceIsCurrent: accepted) {
+                consulted += 1
+                return original.entry(a)
+            }
+        }
+        XCTAssertNotNil(finish(owner))
+        XCTAssertNil(finish(.init(accountId: account + 1, sessionGeneration: 9, authEpoch: 6)))
+        XCTAssertNil(finish(.init(accountId: account, sessionGeneration: 11, authEpoch: 6)))
+        XCTAssertNil(finish(.init(accountId: account, sessionGeneration: 9, authEpoch: 7)))
+        BearyLocalClearDurableState.markUnresolved()
+        XCTAssertNil(finish(owner))
+        BearyEntrySyncStore.purgeAccount(accountId: account)
+        BearyLocalClearDurableState.markCompleted()
+        XCTAssertFalse(BearyLocalClearDurableState.acceptsLocalMutation(clear))
+        XCTAssertNil(finish(owner))
+        XCTAssertNil(BearyProfilePhotoProof.read(accountId: account, rows: rows))
+        XCTAssertNil(try proof(account)?.entry(a))
+        XCTAssertEqual(consulted, 1)
+    }
+
+    func testVisibilityIsRecheckedEvenWithIdenticalImageKeys() throws {
+        var a = try row("a", march)
+        let b = try row("b", march)
+        let selected = snapshot([a, b]).items[0].id
+        XCTAssertEqual(snapshot([a, b]).pages.index(of: selected), 0)
+        a.faceLocked = 1
+        XCTAssertNil(snapshot([a, b]).pages.index(of: selected))
+        a.faceLocked = 0
+        a.archived = 1
+        XCTAssertNil(snapshot([a, b]).pages.index(of: selected))
+        XCTAssertNil(snapshot([b]).pages.index(of: selected))
+        XCTAssertEqual(snapshot([a, b]).pages.entryIds, ["b"])
+        XCTAssertTrue(try snapshot([row(nil, march), row("", march), b, b]).items.isEmpty)
+        XCTAssertTrue(try BearyProfilePhotoItem.items(in: [row("a", march)],
+                                                     checking: [a, row("a", march)]).isEmpty)
+    }
+}
+
 final class BearyBatchRowBindingTests: XCTestCase {
     @MainActor
     func testPinnedAndDatedRowsOwnIndependentChecksDuringInterruptedExit() throws {

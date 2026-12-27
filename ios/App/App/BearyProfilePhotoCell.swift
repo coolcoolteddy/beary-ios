@@ -51,6 +51,8 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     var livePhotoOverlayHost: UIView { photoImageView }
 
     /// 本格当前配置的照片 key（关场回格时核对，复用串格不飞错格）。
+    private(set) var configuredPhotoID: BearyProfilePhotoID?
+    private var sourceIsCurrent: (() -> Bool)?
     var configuredImageKey: String? { loadingKey }
 
     /// 单张三态（加载中／成功／失败）：失败格不留淡色空白，见 configure。
@@ -131,6 +133,8 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     func discardPhoto() {
         loadGeneration += 1
         loadingKey = nil
+        configuredPhotoID = nil
+        sourceIsCurrent = nil
         isFailed = false
         photoIndex = 0
         photoTotal = 0
@@ -192,7 +196,10 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 同时 1.04→1 缩放＋ BearyMotion.normal 淡入；瞬时命中缓存时直设不闪。
     /// 小图失败不挡原图；小图只在完整图未到、未失败时才贴（防后到的小图
     /// 盖掉完整图、或盖在失败占位上）。代次守卫与原来一致。
-    func configure(imageKey: String, index: Int, total: Int = 0) {
+    func configure(imageKey: String, index: Int, total: Int = 0, photoID: BearyProfilePhotoID? = nil,
+                   sourceIsCurrent: (() -> Bool)? = nil) {
+        configuredPhotoID = photoID
+        self.sourceIsCurrent = sourceIsCurrent
         loadingKey = imageKey
         photoIndex = index
         photoTotal = total
@@ -235,12 +242,14 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
         let downsampleWidth = (bounds.width > 0 ? bounds.width : 120) * UIScreen.main.scale
         BearyImageLoader.shared.load(url: url, downsampleToWidth: 32) { [weak self] tinyImage in
             guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration,
+                  strongSelf.configuredPhotoID == photoID, strongSelf.sourceIsCurrent?() != false,
                   strongSelf.fullImageShownGeneration != requestGeneration, !strongSelf.isFailed, let tinyImage else { return }
             strongSelf.photoImageView.image = tinyImage
             strongSelf.updateAccessibility()
         }
         BearyImageLoader.shared.load(url: url, downsampleToWidth: downsampleWidth) { [weak self] imageValue in
-            guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration else { return }
+            guard let strongSelf = self, strongSelf.loadingKey == imageKey, requestGeneration == strongSelf.loadGeneration,
+                  strongSelf.configuredPhotoID == photoID, strongSelf.sourceIsCurrent?() != false else { return }
             if let imageValue {
                 strongSelf.fullImageShownGeneration = requestGeneration
                 strongSelf.isFailed = false
@@ -273,6 +282,6 @@ final class BearyProfilePhotoCell: UICollectionViewCell {
     /// 重新配置即递增请求代次（见 configure），序号沿用本格序号。
     func retryLoading() {
         guard isFailed, let key = loadingKey else { return }
-        configure(imageKey: key, index: photoIndex, total: photoTotal)
+        configure(imageKey: key, index: photoIndex, total: photoTotal, photoID: configuredPhotoID, sourceIsCurrent: sourceIsCurrent)
     }
 }

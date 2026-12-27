@@ -8,11 +8,24 @@ import ObjectiveC
 class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizerDelegate, UIViewControllerTransitioningDelegate {
 
     /// 第 22 轮 B5：灯箱持有的照片数组是打开时的快照；相册重滤撤下失效
-    /// 照片时经 pruneImageKeys 同步更新，故须为 var（旧 let 只读）。
+    /// 照片时经 syncProfilePages 同步更新，故须为 var（旧 let 只读）。
     var imageKeys: [String]
     /// 与 imageKeys 等长的所属日记 id（nil = 调用方未提供，按 key 单一定位）；
     /// 与 imageKeys 同步增删改序，回调凭 (entryId, imageKey) 双标识定位目标。
     var imageEntryIds: [String?]
+    // Set only by the two profile photo surfaces, before presentation.
+    var profilePages: BearyProfilePhotoPages?
+    var profileSourceIsCurrent: (() -> Bool)?
+    var profileIsCurrent: Bool { profileSourceIsCurrent?() ?? true }
+
+    func profileID(entryId: String?, imageKey: String) -> BearyProfilePhotoID? {
+        guard profileIsCurrent, !isNavigating, displayedImageKey == imageKey,
+              let pages = profilePages, pages.ids.indices.contains(currentIndex) else { return nil }
+        let id = pages.ids[currentIndex]
+        guard id.entryId == entryId, id.imageKey == imageKey,
+              pages.matches(id, at: currentIndex) else { return nil }
+        return id
+    }
     /// 当前照片的稳定标识（entryId, imageKey）；本地图模式 entryId 为 nil。
     var currentPhotoIdentity: (entryId: String?, imageKey: String)? {
         guard let key = currentPhotoKey else { return nil }
@@ -21,7 +34,17 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     }
     /// 实况映射（静态图 key → 视频 key；nil = 无实况，灯箱纯静态，与旧版一致）。
     /// 调用方在创建时传入本篇 entry.liveVideos（详情/卡片容器/照片墙均已接线）。
-    var liveVideos: [String: String]?
+    private var entryLiveVideos: [String: String]?
+    var liveVideos: [String: String]? {
+        get {
+            guard let pages = profilePages else { return entryLiveVideos }
+            guard profileIsCurrent, pages.liveKeys.indices.contains(currentIndex),
+                  let live = pages.liveKeys[currentIndex] else { return nil }
+            return [pages.ids[currentIndex].imageKey: live]
+        }
+        set { entryLiveVideos = newValue }
+    }
+    weak var profileTransitionImage: UIImageView?
     /// 实况覆盖层：盖在 imageView 之上，平时隐藏、实况就绪后显现，长按播实况；
     /// 自身不接手势，点按显隐上下栏/双击缩放/捏合/拖动翻页一律走原手势。
     var liveOverlay: BearyLivePhotoView?
@@ -141,7 +164,7 @@ class BearyEntryImageViewerViewController: UIViewController, UIGestureRecognizer
     }()
 
     var dotViews: [UIView] = []
-    /// C1 相册分页共享：网格续拉的新页追加到灯箱末尾（见 appendImageKeys）。
+    /// C1 相册分页共享：网格续拉的新页追加到灯箱末尾（见 syncProfilePages）。
     /// hasMorePages 由网格在打开时与每次续拉后同步；onRequestMorePages
     /// 由网格接 fetchNextPageIfNeeded。未接线的调用方（详情／时间线）
     /// 两值保持默认，翻页与回绕行为一字不动。

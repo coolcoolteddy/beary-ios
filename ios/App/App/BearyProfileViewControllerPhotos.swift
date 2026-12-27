@@ -3,7 +3,58 @@ import UIKit
 // O-2 拆分：照片墙脚部／灯箱／地图／登录（自 BearyProfileViewController.swift 纯搬移，零行为变化）
 // 2026-12-10：齿轮已撤（设置只从抽屉进），本文件不再有齿轮动作。
 
+private final class ProfilePhotoButton: UIButton {
+    var photoID: BearyProfilePhotoID?
+    var failed = false
+}
+
 extension BearyProfileViewController {
+    func withdrawProfilePhotos() {
+        photoSource = nil
+        hidePhotoSurfaces()
+    }
+
+    private func hidePhotoSurfaces() {
+        photoWallViewer?.retireProfilePages()
+        presentedPhotosVC?.withdrawPhotos(reloading: photoSource == nil)
+        cachedPhotosFooterView?.isHidden = true
+        cachedPhotosFooterView = nil
+        cachedPhotosFooterSignature = nil
+        cachedPhotoIDs = []
+    }
+
+    @objc func photoAuthorityChanged() {
+        guard !photoSourceIsCurrent else { return }
+        withdrawProfilePhotos()
+        // Wait out an in-progress local write. Its completion sends another invalidation.
+        guard !photoRefreshPending else { return }
+        photoRefreshPending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.photoRefreshPending = false
+            let ticket = BearyProfilePhotoSource()
+            guard ticket.isCurrent, let profileId = self.viewerUserIdValue,
+                  ticket.owner.accountId == profileId, !self.photoSourceIsCurrent, !self.modulesRetrying else { return }
+            // Reuse the local read only. Privacy notifications must never start a server request.
+            self.loadLocalModulesCorpus(generation: self.modulesGeneration, profileId: profileId, localRecovery: true)
+        }
+    }
+
+    func updatePhotoSurfaces() {
+        guard photoSourceIsCurrent else {
+            if let source = photoSource, !source.isCurrent {
+                photoAuthorityChanged()
+            } else {
+                hidePhotoSurfaces()
+            }
+            return
+        }
+        if let viewer = photoWallViewer {
+            let pages = BearyProfilePhotoPages(photoWallPhotosValue)
+            if pages != viewer.profilePages { viewer.syncProfilePages(pages, hasMorePages: false) }
+        }
+        presentedPhotosVC?.refreshFromPhotoSource()
+    }
 
     /// 日记是否滑到底（内容底 ≤ 视口底，留 8pt 容差）：到底时下箭头出现。
 
@@ -16,22 +67,30 @@ extension BearyProfileViewController {
     /// 无图时回 nil——整区不出现，不留空标题。墙点按直进大图灯箱（见
     /// presentPhotosLightbox），“更多照片”进全量照片页。
     func makePhotosFooterView() -> UIView? {
-        let wall = photosWallItems
-        guard !wall.isEmpty else {
+        let photos = photoWallPhotosValue
+        let wall = Array(photos.prefix(6))
+        let ids = wall.map(\.id)
+        if ids != cachedPhotoIDs {
+            cachedPhotosFooterView?.isHidden = true
+            cachedPhotosFooterView = nil
+            cachedPhotoIDs = ids
+        }
+        guard !wall.isEmpty, let source = photoSource?.ticketOnly else {
             cachedPhotosFooterView = nil
             cachedPhotosFooterSignature = nil
             return nil
         }
         let footerWidth = headerWidthValue > 0 ? headerWidthValue : moduleScrollView.bounds.width
         guard footerWidth > 0 else { return cachedPhotosFooterView }
-        let totalCount = photoWallPhotosValue.count
+        let totalCount = photos.count
         let columnInset = reviewSectionInset
         // 112：签名须含字号档，否则字号变化后 refreshFooter() 仍命中旧缓存、
         // 旧拟合高度原样返回；宽度保持在末尾，列宽后缀守卫（viewDidLayoutSubviews）口径不动。
-        let signature = wall.map { $0.imageKey }.joined(separator: ",") + "|n\(totalCount)|i\(Int(columnInset))|c\(traitCollection.preferredContentSizeCategory.rawValue)|w\(Int(footerWidth))"
+        let signature = wall.map(\.imageKey).joined(separator: "|") + "|n\(totalCount)|i\(Int(columnInset))|c\(traitCollection.preferredContentSizeCategory.rawValue)|w\(Int(footerWidth))"
         if let cachedView = cachedPhotosFooterView, cachedPhotosFooterSignature == signature {
             return cachedView
         }
+        cachedPhotosFooterView?.isHidden = true
         let container = UIView()
         container.backgroundColor = BearyColors.bg
         let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.titleBoldFont(), color: BearyColors.ink, alignment: .natural, lineBreakMode: .byTruncatingTail)
@@ -66,7 +125,7 @@ extension BearyProfileViewController {
             rowStack.distribution = .fill
             for colIndex in 0..<3 {
                 let photoIndex = rowIndex * 3 + colIndex
-                let photoButton = UIButton(type: .custom)
+                let photoButton = ProfilePhotoButton(type: .custom)
                 photoButton.translatesAutoresizingMaskIntoConstraints = false
                 photoButton.backgroundColor = BearyColors.surface2
                 photoButton.layer.cornerRadius = BearyCorners.single
@@ -90,26 +149,30 @@ extension BearyProfileViewController {
                     photoButton.accessibilityLabel = String(
                         format: NSLocalizedString("profile.photo_indexed_accessibility", comment: ""), photoIndex + 1)
                     photoButton.accessibilityHint = NSLocalizedString("diary.image.accessibility_hint_view", comment: "")
-                    let imageKey = wall[photoIndex].imageKey
+                    let id = wall[photoIndex].id
+                    photoButton.photoID = id
+                    let imageKey = id.imageKey
                     if let localImage = BearySampleDiaries.bundledImage(forKey: imageKey) {
                         photoButton.setImage(localImage, for: .normal)
                         photoButton.setTitle(nil, for: .normal)
-                        photosWallFailedKeys.remove(imageKey)
+                        photoButton.failed = false
                     } else if let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
                         // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
                         // 仍走下面异步加载做后台刷新。
                         if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) {
                             photoButton.setImage(cached, for: .normal)
                             photoButton.setTitle(nil, for: .normal)
-                            photosWallFailedKeys.remove(imageKey)
+                            photoButton.failed = false
                         }
                         // 第三轮第 7 项：加载失败不再只剩底色——格内显“重试”文案，
                         // 点按只重拉该格（见 photosWallButtonTapped 失败分支）。
-                        BearyImageLoader.shared.load(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) { [weak self, weak photoButton] imageValue in
+                        BearyImageLoader.shared.load(url: url, downsampleToWidth: cellSide * UIScreen.main.scale) { [weak self, weak photoButton, weak container] imageValue in
+                            guard container?.isHidden == false, source.isCurrent, self?.photoSourceIsCurrent == true,
+                                  photoButton?.photoID == id, self?.cachedPhotoIDs == ids else { return }
                             if let imageValue = imageValue {
                                 photoButton?.setImage(imageValue, for: .normal)
                                 photoButton?.setTitle(nil, for: .normal)
-                                self?.photosWallFailedKeys.remove(imageKey)
+                                photoButton?.failed = false
                             } else if photoButton?.image(for: .normal) == nil {
                                 // 刷新失败只在无图时亮重试：已画出缓存图的不再
                                 // 被一次刷新失败打回重试态（取消不回调，见 load）。
@@ -117,7 +180,7 @@ extension BearyProfileViewController {
                                     format: NSLocalizedString("profile.photo_indexed_load_failed_accessibility", comment: ""), photoIndex + 1)
                                 photoButton?.accessibilityHint = NSLocalizedString("common.retry", comment: "")
                                 photoButton?.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-                                self?.photosWallFailedKeys.insert(imageKey)
+                                photoButton?.failed = true
                             }
                         }
                     }
@@ -176,11 +239,12 @@ extension BearyProfileViewController {
 
 
     @objc func morePhotosButtonTapped() {
-        guard presentedViewController == nil else { return }
+        guard presentedViewController == nil, photoSourceIsCurrent, let source = photoSource else { return }
         let photosVC = BearyProfilePhotosViewController(
             authorIdValue: isGuestProfile ? nil : viewerUserIdValue,
             isOwnProfileValue: isOwnProfile,
-            initialEntries: BearyProfileViewController.sortedDisplayableDiaryEntries(from: photoWallSourceEntries, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend),
+            source: source,
+            initialEntries: profilePhotoEntries,
             diaryHasMoreValue: !modulesCorpusComplete,
             onOpenEntryValue: { [weak self] entryValue in
                 if let openFromPhotos = self?.onOpenEntryFromPhotos {
@@ -195,95 +259,80 @@ extension BearyProfileViewController {
         presentedPhotosVC = photosVC
         // r17-C6：返回本页时按日记 ID 重算照片索引（删图/换图后不再显示已删的图）。
         photosVC.onRefreshEntries = { [weak self] in
-            guard let self = self else { return (entries: [], hasMore: false) }
-            return (
-                entries: BearyProfileViewController.sortedDisplayableDiaryEntries(from: self.photoWallSourceEntries, isOwnProfile: self.isOwnProfile, isMutualFriend: self.isMutualFriend),
-                hasMore: !self.modulesCorpusComplete
-            )
+            guard let self, self.photoSourceIsCurrent, let source = self.photoSource else { return nil }
+            return (entries: self.profilePhotoEntries, hasMore: !self.modulesCorpusComplete, source: source)
         }
-        // 全站返回手势补齐：照片页此前只有返回钮、没有左边缘右滑；改走 EdgeDismiss。
         self.profileSubpageEdgeDismiss = bearyAttachFullscreenEdgeDismiss(to: photosVC)
         present(photosVC, animated: BearyMotion.animated(true), completion: nil)
     }
 
     @objc func photosWallButtonTapped(_ sender: UIButton) {
-        // 第三轮第 7 项：失败格点按 = 只重拉该格，不进灯箱；在途格（未失败）
-        // 仍走灯箱（灯箱用条目源，不依赖缩略图是否到）。
-        let wall = photosWallItems
-        if sender.tag < wall.count {
-            let imageKey = wall[sender.tag].imageKey
-            if photosWallFailedKeys.contains(imageKey),
-               let url = BearyImageURLs.imageURL(key: imageKey, thumb: true) {
-                let side = sender.bounds.width > 0 ? sender.bounds.width : 100
-                // 缓存优先：同桶内存／磁盘里已有最新缩略图时先同步画出，
-                // 仍走下面异步加载做后台刷新。
-                if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: side * UIScreen.main.scale) {
-                    sender.setImage(cached, for: .normal)
-                    sender.setTitle(nil, for: .normal)
-                    photosWallFailedKeys.remove(imageKey)
-                }
-                BearyImageLoader.shared.load(url: url, downsampleToWidth: side * UIScreen.main.scale) { [weak self, weak sender] imageValue in
-                    if let imageValue = imageValue {
-                        sender?.setImage(imageValue, for: .normal)
-                        sender?.setTitle(nil, for: .normal)
-                        self?.photosWallFailedKeys.remove(imageKey)
-                    } else if sender?.image(for: .normal) == nil {
-                        // 刷新失败只在无图时亮重试：已画出缓存图的不再
-                        // 被一次刷新失败打回重试态（取消不回调，见 load）。
-                        sender?.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
-                    }
-                }
-                return
+        guard let button = sender as? ProfilePhotoButton, let id = button.photoID,
+              let source = photoSource?.ticketOnly, photoSourceIsCurrent, let footer = cachedPhotosFooterView,
+              !footer.isHidden, !button.isHidden, button.isDescendant(of: footer),
+              cachedPhotoIDs.indices.contains(button.tag), cachedPhotoIDs[button.tag] == id else { return }
+        let pages = BearyProfilePhotoPages(photoWallPhotosValue)
+        guard pages.matches(id, at: button.tag) else { return }
+        if button.failed, let url = BearyImageURLs.imageURL(key: id.imageKey, thumb: true) {
+            let side = button.bounds.width > 0 ? button.bounds.width : 100
+            if let cached = BearyImageLoader.shared.cachedImageIncludingDisk(url: url, downsampleToWidth: side * UIScreen.main.scale) {
+                button.setImage(cached, for: .normal)
+                button.setTitle(nil, for: .normal)
+                button.failed = false
             }
+            BearyImageLoader.shared.load(url: url, downsampleToWidth: side * UIScreen.main.scale) { [weak self, weak button] image in
+                guard let self, let button, button.photoID == id, source.isCurrent, self.photoSourceIsCurrent,
+                      let current = self.cachedPhotosFooterView, button.isDescendant(of: current) else { return }
+                if let image {
+                    button.setImage(image, for: .normal)
+                    button.setTitle(nil, for: .normal)
+                    button.failed = false
+                } else if button.image(for: .normal) == nil {
+                    button.setTitle(NSLocalizedString("common.retry", comment: ""), for: .normal)
+                }
+            }
+            return
         }
-        presentPhotosLightbox(startIndex: sender.tag, originFrame: sender.convert(sender.bounds, to: nil), thumbnail: sender.currentImage)
-    }
-
-    /// 批 C：照片墙点按直进大图灯箱（全量照片、左右滑动；灯箱内“查看日记”进详情）。
-    func presentPhotosLightbox(startIndex: Int, originFrame: CGRect? = nil, thumbnail: UIImage? = nil) {
-        let allPhotos = photoWallPhotosValue
-        guard !allPhotos.isEmpty, startIndex >= 0, startIndex < allPhotos.count else { return }
         guard presentedViewController == nil else { return }
-
-        var wallLiveVideos: [String: String] = [:]
-        for photo in allPhotos {
-            if let liveKey = photo.entry.liveVideos?[photo.imageKey] {
-                wallLiveVideos[photo.imageKey] = liveKey
-            }
-        }
-        presentImageViewer(imageKeys: allPhotos.map { $0.imageKey }, liveVideos: wallLiveVideos.nilIfEmpty, startIndex: startIndex, thumbnail: thumbnail, originFrame: originFrame) { [weak self] viewer in
-            // 展示审计 G7-07：关场回当前照片——凭 imageKey 在实时墙里定位（后台回包重排后下标会串到别篇）；
-            // 只墙上前 6 张有格，格在缓存脚部里才给矩形与焦点视图，否则返回 nil、走淡出兜底。
-            // 「更多」钮是 BearyHit44Button、与照片格同级且默认 tag 0，须按类排除，免得撞上第 0 张。
-            viewer.dismissOriginKeyProvider = { [weak self] _, imageKey in
-                guard let self = self,
-                      let flatIndex = self.photoWallPhotosValue.firstIndex(where: { $0.imageKey == imageKey }),
-                      flatIndex < self.photosWallItems.count,
-                      let footer = self.cachedPhotosFooterView else { return nil }
+        presentImageViewer(imageKeys: pages.imageKeys, startIndex: button.tag, entryIds: pages.entryIds,
+                           thumbnail: button.currentImage, originFrame: button.convert(button.bounds, to: nil)) { [weak self] viewer in
+            self?.photoWallViewer = viewer
+            viewer.profilePages = pages
+            viewer.profileSourceIsCurrent = { [weak self] in source.isCurrent && self?.photoSourceIsCurrent == true }
+            viewer.dismissOriginKeyProvider = { [weak self, weak viewer] entryId, imageKey in
+                guard let self, let viewer, self.photoWallViewer === viewer,
+                      let id = viewer.profileID(entryId: entryId, imageKey: imageKey),
+                      let index = BearyProfilePhotoPages(self.photoWallPhotosValue).index(of: id),
+                      self.cachedPhotoIDs.indices.contains(index), self.cachedPhotoIDs[index] == id,
+                      let footer = self.cachedPhotosFooterView, !footer.isHidden else { return nil }
                 var stack: [UIView] = [footer]
-                var target: UIButton?
                 while let view = stack.popLast() {
-                    if let button = view as? UIButton, type(of: button) == UIButton.self,
-                       button.tag == flatIndex, !button.isHidden {
-                        target = button
-                        break
+                    if let button = view as? ProfilePhotoButton, button.photoID == id,
+                       button.tag == index, !button.isHidden {
+                        let frame = button.convert(button.bounds, to: nil)
+                        let visible = self.moduleScrollView.convert(self.moduleScrollView.bounds, to: nil)
+                        guard visible.insetBy(dx: -0.5, dy: -0.5).contains(frame) else { return nil }
+                        return (frame: frame, element: button)
                     }
                     stack.append(contentsOf: view.subviews)
                 }
-                guard let button = target else { return nil }
-                return (frame: button.convert(button.bounds, to: nil), element: button)
+                return nil
             }
-            viewer.onViewEntryAtIndex = { [weak self, weak viewer] tappedIndex in
-                guard let strongSelf = self, let viewerValue = viewer else { return }
-                guard tappedIndex >= 0, tappedIndex < allPhotos.count else { return }
-                // 灯箱按打开时的快照建图：跳转凭快照里该图的 key 在实时墙里定位日记，
-                // 不用下标读实时列表——打开期间墙重排/删图，下标会错位到别篇。
-                let tappedKey = allPhotos[tappedIndex].imageKey
-                let targetEntry = strongSelf.photoWallPhotosValue
-                    .first(where: { $0.imageKey == tappedKey })?.entry
-                    ?? allPhotos[tappedIndex].entry
-                viewerValue.dismiss(animated: BearyMotion.animated(true)) {
-                    strongSelf.onOpenEntry?(targetEntry)
+            viewer.onViewEntryAtKey = { [weak self, weak viewer] entryId, imageKey in
+                guard let self, let viewer, self.photoWallViewer === viewer,
+                      let id = viewer.profileID(entryId: entryId, imageKey: imageKey),
+                      BearyProfilePhotoPages(self.photoWallPhotosValue).index(of: id) != nil else { return }
+                let generation = self.modulesGeneration
+                viewer.dismiss(animated: BearyMotion.animated(true)) { [weak self] in
+                    guard let self, let entry = id.resolve(
+                        request: generation, current: self.modulesGeneration,
+                        sourceIsCurrent: source.isCurrent && self.photoSourceIsCurrent,
+                        lookup: {
+                            let now = self.photoWallPhotosValue
+                            guard let index = BearyProfilePhotoPages(now).index(of: id) else { return nil }
+                            return now[index].entry
+                        }) else { return }
+                    self.onOpenEntry?(entry)
                 }
             }
         }
