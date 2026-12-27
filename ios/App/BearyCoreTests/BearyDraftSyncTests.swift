@@ -1,4 +1,5 @@
 import XCTest
+import AVFoundation
 import Foundation
 import CloudKit
 
@@ -1290,5 +1291,144 @@ final class BearyDraftSendCycleTests: XCTestCase {
         let next = BearyDraftSendCycle(engine: engine)
         XCTAssertNotEqual(next.token, cycle.token)
         XCTAssertTrue(next.permits(engine: engine, token: next.token))
+    }
+}
+
+// The production worker runs on synthetic files, with its draft store redirected.
+final class BearyRecordingRecoveryTests: XCTestCase {
+    private var root: URL!
+    private var tmp: URL { root.appendingPathComponent("tmp") }
+    private var library: URL { root.appendingPathComponent("voice") }
+    private var store: URL { root.appendingPathComponent("drafts.json") }
+    private let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for url in [tmp, library] { try fm.createDirectory(at: url, withIntermediateDirectories: true) }
+        try write([])
+    }
+
+    override func tearDownWithError() throws { try fm.removeItem(at: root) }
+
+    private func write(_ drafts: [BearyDraft]) throws {
+        try XCTUnwrap(BearyStoreSchema.encodeArray(drafts, encoder: JSONEncoder())).writeAtomically(to: store)
+    }
+
+    private func read() -> [BearyDraft]? {
+        guard let bytes = try? Data(contentsOf: store) else { return nil }
+        return BearyStoreSchema.decodeArrayForCompleteExport(BearyDraft.self, from: bytes, decoder: JSONDecoder())
+    }
+
+    private func recovery() -> BearyRecordingRecovery {
+        var worker = BearyRecordingRecovery(tmp: tmp, directory: library,
+            ticket: BearyLocalClearDurableState.captureLocalMutation())
+        worker.readDrafts = { self.read() }
+        worker.writeDrafts = { rows in (try? self.write(rows)) != nil }
+        return worker
+    }
+
+    private func recording() throws -> URL {
+        let url = tmp.appendingPathComponent("beary-voice-record-" + UUID().uuidString + ".m4a")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let samples = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 132300))
+        samples.frameLength = 132300
+        let channel = try XCTUnwrap(samples.floatChannelData?[0])
+        for i in 0..<132300 { channel[i] = Float(sin(Double(i) * 0.03) * 0.05) }
+        let file = try AVAudioFile(forWriting: url, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 1
+        ])
+        try file.write(from: samples)
+        return url
+    }
+
+    func testLegacyCopySaveReadbackAndRestart() throws {
+        for failure in ["copy", "save", "readback", "metadata"] {
+            let source = try recording()
+            let bytes = try Data(contentsOf: source)
+            let previous = Set(try XCTUnwrap(read()).map { $0.draftId })
+            var first = recovery()
+            switch failure {
+            case "copy": first.copy = { _, _ in throw CocoaError(.fileWriteOutOfSpace) }
+            case "save": first.writeDrafts = { _ in false }
+            case "readback":
+                var written = false
+                first.writeDrafts = { rows in written = true; return (try? self.write(rows)) != nil }
+                first.readDrafts = { written ? nil : self.read() }
+            default: first.duration = { _ in nil }
+            }
+            first.recoverLegacy()
+            XCTAssertEqual(try Data(contentsOf: source), bytes)
+            XCTAssertEqual(read()?.count, previous.count + (failure == "readback" ? 1 : 0))
+            recovery().recoverLegacy()
+            recovery().recoverLegacy()
+            let rows = try XCTUnwrap(read()).filter { !previous.contains($0.draftId) }
+            XCTAssertEqual(rows.count, 1)
+            let row = try XCTUnwrap(rows.first)
+            let voice = try XCTUnwrap(row.voice)
+            XCTAssertEqual(voice.duration, 3)
+            XCTAssertTrue(row.deviceOnly)
+            XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent(voice.voiceId + ".m4a")), bytes)
+            XCTAssertFalse(fm.fileExists(atPath: source.path))
+        }
+    }
+
+    func testCompletedStageSurvivesInterruptedRenameAndTmpPurge() throws {
+        let source = try recording()
+        let original = try Data(contentsOf: source)
+        var first = recovery()
+        first.copy = { src, dst in
+            try self.fm.copyItem(at: src, to: dst)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        first.recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertEqual(try Data(contentsOf: source), original)
+        try fm.removeItem(at: source)
+        recovery().recoverLegacy()
+        let voice = try XCTUnwrap(read()?.first?.voice)
+        XCTAssertEqual(try Data(contentsOf: library.appendingPathComponent(voice.voiceId + ".m4a")), original)
+        XCTAssertEqual(read()?.count, 1)
+    }
+
+    func testIdenticalLegacyBytesAreTwoSourcesAndClearRetiresFailedTransfers() throws {
+        let original = try recording()
+        try fm.copyItem(at: original, to: tmp.appendingPathComponent("beary-voice-record-other.m4a"))
+        recovery().recoverLegacy()
+        XCTAssertEqual(Set(try XCTUnwrap(read()).compactMap { $0.voice?.voiceId }).count, 2)
+        let pending = try recording()
+        var first = recovery()
+        first.writeDrafts = { _ in false }
+        first.recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: pending.path))
+        let empty = tmp.appendingPathComponent("beary-voice-record-empty.m4a")
+        try Data().write(to: empty)
+        XCTAssertEqual(BearyRecordingRecovery.clearLegacy(in: tmp), 0)
+        XCTAssertFalse(fm.fileExists(atPath: empty.path))
+        try fm.removeItem(at: library)
+        try write([])
+        recovery().recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+    }
+
+    func testUncertainReceiptCannotRecreateDeletedDraftOrRemoveChangedBytes() throws {
+        let source = try recording()
+        var first = recovery()
+        var written = false
+        first.writeDrafts = { rows in written = true; return (try? self.write(rows)) != nil }
+        first.readDrafts = { written ? nil : self.read() }
+        first.recoverLegacy()
+        let row = try XCTUnwrap(read()?.first)
+        let audio = library.appendingPathComponent(try XCTUnwrap(row.voice).voiceId + ".m4a")
+        try write([])
+        recovery().recoverLegacy()
+        XCTAssertEqual(read()?.count, 0)
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
+        try write([row, row])
+        recovery().recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
+        try write([row])
+        try Data([1, 2, 3]).writeAtomically(to: audio)
+        recovery().recoverLegacy()
+        XCTAssertTrue(fm.fileExists(atPath: source.path))
     }
 }
