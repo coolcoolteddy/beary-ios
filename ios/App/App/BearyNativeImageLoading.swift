@@ -1047,6 +1047,10 @@ final class BearyImageLoader {
     /// 最长边 + 方向变换 + 立即缓存），不再直接返回懒解码的 UIImage(data:)——
     /// 否则回主线程首次渲染时仍会在主线程解压整图；属性读不到时回退旧行为。
     private static func decodedImage(data: Data, downsampleToWidth: CGFloat?) -> UIImage? {
+        // 图片解码量测：全部解码的唯一漏斗，缓存命中不进这里，
+        // 一次真解码一个区间；不带图标识与尺寸。
+        let interval = BearyPerf.begin(BearyPerf.Name.imageDecode)
+        defer { BearyPerf.end(interval) }
         // DNG 原图（2026-12-11 ProRAW/DNG 支持）：ImageIO 缩略图不保证解
         // DNG，走 CIRAWFilter 解 RAW 出预览（BearyRAWImage）；卡片走
         // _t 缩略图不进这里，详情/灯箱取 DNG 原图 key 时进这里。

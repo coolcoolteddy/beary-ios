@@ -95,6 +95,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
 
     func sceneDidDisconnect(_ scene: UIScene) {
         guard observedScene === scene else { return }
+        // 首屏还没显示场景就断开：冷启区间在此收尾，不悬空。
+        BearyPerf.endColdLaunch()
         removeSceneObservers()
     }
 
@@ -121,6 +123,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     private var iCloudGateRetryScheduled = false
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        // 冷启量测：willConnectTo 起、首屏首次显示收（见容器
+        // viewDidAppear），进程内只记一次。
+        BearyPerf.beginColdLaunch()
         // 前台通知横幅：未设 UNUserNotificationCenter delegate 时，iOS 对前台本地通知
         // 静默投递（无横幅、无声音），开发者模式的通知测试与 21:00 写日记提醒在用 App 时
         // 都看不到。SceneDelegate 随场景存活，直接作 delegate；只管展示方式，不动排程与权限。
@@ -147,7 +152,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyColdStartLaunch.prepareFilesystemInBackground()
         // 首屏启动静帧在后台预解码；主线程挂图时优先用已解码像素。
         BearyFirstScreenImagePredecode.start()
-        guard let windowScene = scene as? UIWindowScene else { return }
+        guard let windowScene = scene as? UIWindowScene else {
+            BearyPerf.endColdLaunch()
+            return
+        }
         let observationGeneration = beginSceneObservation(scene)
 
         window = UIWindow(windowScene: windowScene)
@@ -1230,6 +1238,9 @@ final class BearyChromeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 首屏装配量测：容器建页全程（单桶迁移在内另有子区间）。
+        let assemblyInterval = BearyPerf.begin(BearyPerf.Name.launchFirstScreenAssembly)
+        defer { BearyPerf.end(assemblyInterval) }
         // 植物引导判定：须在示例播种（showPage 建时间线时）与
         // 单桶迁移之前，先分清全新安装与老用户（老用户也弹一次，
         // 只是同步开关保持现状）。
@@ -1465,6 +1476,8 @@ final class BearyChromeViewController: UIViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // 冷启区间在首屏首次显示收尾（幂等，后续出现不再记）。
+        BearyPerf.endColdLaunch()
         // 首屏首次显示后再放行冷启动整轮同步；之后的登录／切号 kick 仍即时走同一入口。
         BearyColdStartSync.noteFirstScreenShown(
             currentUserId: SessionManager.shared.currentUser?.id,

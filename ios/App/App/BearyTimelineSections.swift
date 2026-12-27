@@ -43,6 +43,9 @@ extension BearyTimelineViewController {
     }
 
     func buildSections() -> [DaySection] {
+        // 首页分区装配量测（缓存命中不进这里，只量真装配）。
+        let interval = BearyPerf.begin(BearyPerf.Name.homeSectionsBuild)
+        defer { BearyPerf.end(interval) }
         // 标签筛选态（2026-12-13 v8）：从本机全量可见日记取带该标签的篇
         // 按日分组——不只过滤已加载分页（稀有标签会漏旧篇），篇数与抽屉
         // 标签行同口径（visibleLocalEntries：暗格／上锁不进）。置顶／

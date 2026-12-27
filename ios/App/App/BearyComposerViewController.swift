@@ -1652,6 +1652,9 @@ final class BearyComposerViewController: UIViewController, UITextViewDelegate, P
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // 编辑器打开量测：建页全程，早退 defer 收尾。
+        let openInterval = BearyPerf.begin(BearyPerf.Name.editorOpen)
+        defer { BearyPerf.end(openInterval) }
         BearyLog.debug(tag: "Diag", message: "composer-viewDidLoad-enter")
         // 大致位置权限下一次定位即提示一次（去设置开精确位置；每编辑器只弹
         // 一次，见 didShowReducedAccuracyNotice；deinit 摘掉）。

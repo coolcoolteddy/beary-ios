@@ -25,13 +25,43 @@ enum BearyLog {
     }
 }
 
-/// 性能测量尺子（专家审计第二轮第 2 组，18 主要 1）：同步/搜索/
-/// 导出热点区间的 signpost 唯一入口。只记固定区间名，不带账号/
-/// 条目/正文任何标识；Instruments 里按 subsystem 过滤即可分腿量
-/// 时。区间名登记在此处，新增热点先在此登记再埋点，防各写各的。
+/// 性能测量尺子（专家审计第二轮第 2 组，18 主要 1）：signpost
+/// 唯一入口。只记固定区间名，不带账号/条目/正文任何标识，规模
+/// 也不带；Instruments 里按 subsystem 过滤即可分腿量时。区间名
+/// 全部登记在 Name 表里，调用点只准用常量、不准写裸字符串，
+/// 新增热点先在此登记再埋点（契约脚本
+/// scripts/test-signpost-registry-contract.py 对账）。
 enum BearyPerf {
     private static let signposter = OSSignposter(
         subsystem: "com.teddyhn.beary", category: "performance")
+
+    /// 区间名登记表：拼写由编译器兜底，改名只改这一处。
+    enum Name {
+        // 同步 / 搜索 / 导出（既有 8 个，名字不变）
+        static let syncPull: StaticString = "sync.pull"
+        static let syncAttachmentExcluded: StaticString = "sync.attachment.excluded"
+        static let syncAttachmentApply: StaticString = "sync.attachment.apply"
+        static let syncAttachmentMissing: StaticString = "sync.attachment.missing"
+        static let syncLanFetchAttachmentLookup: StaticString = "sync.lan.fetchAttachment.lookup"
+        static let searchIndexRebuild: StaticString = "search.index.rebuild"
+        static let exportMarkdownCollect: StaticString = "export.markdown.collect"
+        static let exportMarkdownFinish: StaticString = "export.markdown.finish"
+        // 冷启 / 首屏
+        static let launchColdStart: StaticString = "launch.coldStart"
+        static let launchFirstScreenAssembly: StaticString = "launch.firstScreen.assembly"
+        static let launchSingleBucketMigration: StaticString = "launch.singleBucketMigration"
+        // 首页 / 回顾装配
+        static let homeSectionsBuild: StaticString = "home.sections.build"
+        static let reviewReload: StaticString = "review.reload"
+        // 编辑器
+        static let editorOpen: StaticString = "editor.open"
+        static let editorSave: StaticString = "editor.save"
+        // 图片解码 / 导入 / 备份 / 年度报告
+        static let imageDecode: StaticString = "image.decode"
+        static let importParse: StaticString = "import.parse"
+        static let backupExport: StaticString = "backup.export"
+        static let annualReportAggregate: StaticString = "annualReport.aggregate"
+    }
 
     /// 区间句柄：begin 后必须 end（defer 里调，失败/取消路径同样收尾）。
     struct Interval {
@@ -52,5 +82,28 @@ enum BearyPerf {
         let interval = begin(name)
         defer { end(interval) }
         return try body()
+    }
+
+    // 冷启区间跨对象（SceneDelegate 起、首屏显示收），句柄寄存在
+    // 这里；进程内只跑一次，暖重连/第二场景不重开，收尾幂等，
+    // 场景先断开时由 disconnect 路径收掉，不留悬空区间。
+    private static let coldLaunchLock = NSLock()
+    private static var coldLaunchInterval: Interval?
+    private static var coldLaunchFinished = false
+
+    static func beginColdLaunch() {
+        coldLaunchLock.lock()
+        defer { coldLaunchLock.unlock() }
+        guard !coldLaunchFinished, coldLaunchInterval == nil else { return }
+        coldLaunchInterval = begin(Name.launchColdStart)
+    }
+
+    static func endColdLaunch() {
+        coldLaunchLock.lock()
+        let interval = coldLaunchInterval
+        coldLaunchInterval = nil
+        coldLaunchFinished = true
+        coldLaunchLock.unlock()
+        if let interval { end(interval) }
     }
 }

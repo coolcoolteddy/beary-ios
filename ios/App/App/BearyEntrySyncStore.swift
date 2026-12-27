@@ -5243,6 +5243,10 @@ enum BearyEntrySyncStore {
     /// retirement. Resume exact plans first; never reimport a partial batch.
     @discardableResult
     static func migrateLegacyBucketsToSingleBucket() -> SingleBucketMigrationReport {
+        // 冷启单桶迁移扫描量测：含稳态无存量桶时的全量扫描成本，
+        // 早退路径 defer 同样收尾。
+        let interval = BearyPerf.begin(BearyPerf.Name.launchSingleBucketMigration)
+        defer { BearyPerf.end(interval) }
         var report = singleBucketMigrationReport() ?? SingleBucketMigrationReport()
         let oldDone = UserDefaults.standard.bool(forKey: singleBucketDoneKey)
         let reportedBefore = Set(report.sourceAccountIds).union(report.unverifiedHistoricalSources ?? [])

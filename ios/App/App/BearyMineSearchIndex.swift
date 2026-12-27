@@ -1241,7 +1241,7 @@ final class BearyMineSearchIndex {
                                  forceRebuild: Bool = false,
                                  isCancelled: @escaping () -> Bool = { false }) -> Bool {
         cursorReceipt = nil
-        let interval = BearyPerf.begin("search.index.rebuild")
+        let interval = BearyPerf.begin(BearyPerf.Name.searchIndexRebuild)
         defer { BearyPerf.end(interval) }
         var newFingerprints: [String: String] = [:]
         var rows: [String: IndexedRow] = [:]

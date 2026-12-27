@@ -461,6 +461,9 @@ struct AnnualReportData {
     let writtenFestivals: [AnnualReportFestival]
 
     init(entries: [Entry], year: Int) {
+        // 年度报告聚合量测：全量条目统计整段。
+        let interval = BearyPerf.begin(BearyPerf.Name.annualReportAggregate)
+        defer { BearyPerf.end(interval) }
         let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: entries)
         reviewCalendar = calendar
         let yearEntries = BearyProfilePersonalLogic.yearEntries(entries: entries, year: year, calendar: calendar)
