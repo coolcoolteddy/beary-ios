@@ -30,6 +30,9 @@
 		6D465B7E89BA7FD1E441D976 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AD4302D4F1A20F266DC3DCF2 /* InfoPlist.xcstrings */; };
 		E62E1D3165F7930CF044FD16 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 471835DB5BDE5F7ECC34A331 /* AppIcon.icon */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
+		B005A1000000000000000001 /* BearyAppLockScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000004 /* BearyAppLockScene.swift */; };
+		B005A1000000000000000002 /* BearyAppLockScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000004 /* BearyAppLockScene.swift */; };
+		B005A1000000000000000003 /* BearyAppLockSceneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B005A1000000000000000005 /* BearyAppLockSceneTests.swift */; };
 		147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */; };
 		66B149D858E4480C85A315B3 /* BearyBottomTabBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A16B783611442FB3808E9F /* BearyBottomTabBarTests.swift */; };
 		80108199C3E76D5E5EA12DB1 /* BearySheetSizingProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E2752FE7016278A42B14002 /* BearySheetSizingProbeTests.swift */; };
@@ -1742,6 +1745,8 @@
 		8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDiaryMapViewControllerPullRefresh.swift; sourceTree = "<group>"; };
 		8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDynamicBorder.swift; sourceTree = "<group>"; };
 
+		B005A1000000000000000004 /* BearyAppLockScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLockScene.swift; sourceTree = "<group>"; };
+		B005A1000000000000000005 /* BearyAppLockSceneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLockSceneTests.swift; sourceTree = "<group>"; };
 		21955294922741C28B91ED0E /* BearyAppLock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAppLock.swift; sourceTree = "<group>"; };
 		BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyDashedBorderView.swift; sourceTree = "<group>"; };
 		B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BearyAccountVault.swift; sourceTree = "<group>"; };
@@ -2972,6 +2977,7 @@
 				8C018568FD78CB44FDE14598 /* BearyDiaryMapViewControllerPullRefresh.swift */,
 				8F0056EF4785D1AB4F29064A /* BearyDynamicBorder.swift */,
 
+				B005A1000000000000000004 /* BearyAppLockScene.swift */,
 				21955294922741C28B91ED0E /* BearyAppLock.swift */,
 				BD3D299014174E13AA88A8C0 /* BearyDashedBorderView.swift */,
 				B1A2C3D4E5F64712A2B3C4D5 /* BearyAccountVault.swift */,
@@ -3799,6 +3805,7 @@
 		D05045A39C0D4EB2ADE47183 /* BearyCoreTests */ = {
 			isa = PBXGroup;
 			children = (
+				B005A1000000000000000005 /* BearyAppLockSceneTests.swift */,
 				5402B22C53F47BC0E5260A35 /* BearyCoreTests.swift */,
 				B26E1CEAD8EE4DA39080203A /* BearyVoiceWaveformTests.swift */,
 				E25B00000000000000000004 /* BearyEditorIndentationTests.swift */,
@@ -5071,6 +5078,7 @@
 				CC092CBDB07AD71C5D60B3B9 /* BearyDiaryMapViewControllerPullRefresh.swift in Sources */,
 				0784198F166F926746DBBD8F /* BearyDynamicBorder.swift in Sources */,
 
+				B005A1000000000000000001 /* BearyAppLockScene.swift in Sources */,
 				A293773BB5954D87B34F6907 /* BearyAppLock.swift in Sources */,
 				0953EBE59CDE4004A8245CA8 /* BearyDashedBorderView.swift in Sources */,
 				B1A2C3D4E5F64711A2B3C4D5 /* BearyAccountVault.swift in Sources */,
@@ -5282,6 +5290,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B005A1000000000000000002 /* BearyAppLockScene.swift in Sources */,
+				B005A1000000000000000003 /* BearyAppLockSceneTests.swift in Sources */,
 				147711CB4F24122B8270E75F /* BearyCoreTests.swift in Sources */,
 				90812472195B4E6FB7BB91B6 /* BearyVoiceWaveform.swift in Sources */,
 				F71534C8F24E412DB95AD7B2 /* BearyRecordingRecovery.swift in Sources */,

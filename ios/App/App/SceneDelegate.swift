@@ -45,7 +45,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     private static func releaseSceneConnection(_ connection: UUID) {
-        if currentSceneConnection == connection { currentSceneConnection = nil }
+        if currentSceneConnection == connection {
+            BearyAppLockManager.shared.disconnect(connection)
+            currentSceneConnection = nil
+        }
     }
 
     var ownsHandoffRoute: Bool { isCurrentSceneObservation(sceneObservationGeneration) }
@@ -162,7 +165,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyScreenshotSeed.prepareIfNeeded()
         #endif
         window?.rootViewController = BearyChromeViewController()
+        guard let connection = sceneConnection, let newWindow = window,
+              isCurrentSceneObservation(observationGeneration) else { return }
+        BearyAppLockManager.shared.connect(connection, to: newWindow) { [weak self, weak newWindow] in
+            guard let self, let newWindow else { return false }
+            return self.isCurrentSceneObservation(observationGeneration) &&
+                self.window === newWindow && self.observedScene === newWindow.windowScene
+        }
         window?.makeKeyAndVisible()
+        BearyAppLockManager.shared.restoreCover(on: newWindow)
         // D22 指纹门：换 Apple ID／删 iCloud 数据检出时弹确认
         // （现行确认底 sheet，不新设计）；冷启动探针在建窗后才
         // 回包，钩子先挂好不丢检出。
@@ -221,11 +232,11 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         // 预取器复用同一份，不再自起。离线横幅由容器订阅变化驱动，
         // 见 BearyChromeViewController.buildOfflineBanner）。
         BearyReachability.shared.start()
-        // 冷启动生物识别锁（2026-10-31）：开关开着时在建窗后立即挂窗口级锁屏，
-        // 同 runloop 内盖住首帧内容；解锁后补跑被推迟的 veil 起播（见容器）。
-        if let chrome = window?.rootViewController as? BearyChromeViewController, let window = window {
-            BearyAppLockManager.shared.onUnlocked = { [weak self, weak chrome] in
+        // 锁屏已在窗口可见前就位。解锁后补跑当前连接的 veil 和排队落点。
+        if isCurrentSceneObservation(observationGeneration) {
+            BearyAppLockManager.shared.onUnlocked = { [weak self] in
                 guard let self, self.isCurrentSceneObservation(observationGeneration) else { return }
+                let chrome = self.window?.rootViewController as? BearyChromeViewController
                 chrome?.startDeferredLaunchVeil()
                 chrome?.flushPendingDeepLink()
                 chrome?.flushPendingOpenedFile()
@@ -247,7 +258,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
                 // 角标与小组件随排空广播刷新。
                 self.drainCaptureQueue()
             }
-            BearyAppLockManager.shared.installColdLockIfNeeded(on: window)
         }
         // 语言切换（2026-11-19 七组版）：启动时装一次 Bundle 覆盖（上次切过
         // 简体中文后重开也要生效）；语言切档发广播后重建根界面，使走
@@ -271,6 +281,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
             BearyLocalNotifications.shared.refreshAll(force: true)
             window.rootViewController = BearyChromeViewController()
             window.makeKeyAndVisible()
+            BearyAppLockManager.shared.restoreCover(on: window)
             // 硬蹦补：语言切换整页替换，新根整级淡入一次（只 opacity，
             // 不走系统转场防快照残影；减动效直达终值）。
             if BearyMotion.animated(true), let rootView = window.rootViewController?.view {
@@ -424,6 +435,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     // 反馈日志：前后台切换只记固定事件名（不含任何用户内容）。
     func sceneDidBecomeActive(_ scene: UIScene) {
         guard observedScene === scene, isCurrentSceneObservation(sceneObservationGeneration) else { return }
+        if let window { BearyAppLockManager.shared.activate(on: window) }
         BearyAppLog.event("app foreground")
         // 天气预取（2026-12-23 Li 定）：启动／回前台后台取好进缓存，
         // 进编辑器立刻显示不等网络；开关与节流在 BearyWeatherPrefetch。
@@ -452,13 +464,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearySpotlightIndex.install()
         BearySpotlightIndex.refreshIfNeeded()
         // 门槛 4：首启不再问通知权限；写完第一篇日记后由 onPublished 接线问。
-        // 隐私遮罩卡住修法：只在 willEnterForeground 撤遮罩不够——下拉通知中心/
-        // 控制中心、系统权限弹框等只走 resignActive → becomeActive，根本不进后台，
-        // willEnterForeground 不触发，resignActive 时盖上的遮罩就永远撤不掉
-        // （遮罩拦截触摸，App 看似卡死在遮罩态）。回到 active 即撤遮罩：
-        // 真进后台再回来时 willEnterForeground 已先撤过，此处是幂等空操作；
-        // resignActive 时的盖遮罩不动，切换器快照保护不受影响。
-        BearyAppLockManager.shared.removeShield()
         // Plus 降档提示（2026-12-20 Li 定）：到期确认后首次回到前台
         // 弹一次（冷启动同走本路）；无候选时零网络，防叠弹与确认
         // 口径在 BearyPlusDowngradeNotice 内。
@@ -471,7 +476,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         BearyAppLog.event("app background")
         // 隐私遮罩（2026-10-31，独立于锁开关）：切后台的最早信号即盖遮罩，
         // 确保切换器快照拍到的是遮罩而不是上一屏内容。
-        if let window = window {
+        if observedScene === scene, let window, window.windowScene === scene {
+            if isCurrentSceneObservation(sceneObservationGeneration) {
+                BearyAppLockManager.shared.resign(on: window)
+            }
             BearyAppLockManager.shared.installShield(on: window)
         }
         // R14 P1-7：切后台的最早信号即补存草稿——400ms 防抖窗口内刚打的字
@@ -536,10 +544,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        // App 锁免验计时：真进后台才记时刻（下拉通知中心不进后台不记）。
-        BearyAppLockManager.shared.noteEnteredBackground()
-        // 遮罩幂等补位：若 resignActive 路径被系统打断未盖上，此处再盖一次。
-        if let window = window {
+        if observedScene === scene, let window, window.windowScene === scene {
+            if isCurrentSceneObservation(sceneObservationGeneration) {
+                BearyAppLockManager.shared.noteEnteredBackground(on: window)
+            }
             BearyAppLockManager.shared.installShield(on: window)
         }
         // R14 P1-7：进后台再补存一次（resignActive 已补过时无待保存内容，
@@ -602,12 +610,8 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate, UNUserNotificationCente
         } else {
             UIApplication.shared.applicationIconBadgeNumber = 0
         }
-        // 遮罩回前台无验证直接撤掉；随后按免验时长判定是否重锁
-        // （15 分钟默认／立即验证，2026-12-19 Li 定）。
-        BearyAppLockManager.shared.removeShield()
-        if let window = window {
-            BearyAppLockManager.shared.relockIfNeeded(on: window)
-        }
+        // 先确认本窗锁屏或免验，再撤本窗遮罩。仅失活的路径由 active 补位。
+        if let window { BearyAppLockManager.shared.enterForeground(on: window) }
         BearySyncPreferences.cancelLegacyStaleReminder()
         // 回前台不自动同步（2026-12-21 Li 定）：从别的 App 切回来
         // 不再整轮重跑，待同步篇数留在同步条上，用户下拉手动同步

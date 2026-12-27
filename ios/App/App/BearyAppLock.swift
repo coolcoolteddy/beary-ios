@@ -161,115 +161,63 @@ enum BearyAppLockSettings {
     }
 }
 
-final class BearyAppLockManager {
-    static let shared = BearyAppLockManager()
+extension BearyAppLockManager {
+    static let shared = BearyAppLockManager(effects: BearyAppLockUI())
 
-    /// 本次进程是否正处冷启动锁中（解锁成功后即 false；回前台重锁不置此位，
-    /// veil 起播只认冷启动）。
-    private(set) var isColdLocked = false
-    /// 最近一次真进后台的时刻（sceneDidEnterBackground 记；下拉通知中心等
-    /// 只 resignActive 不进后台不记，免验计时不被打断误触发）。单调时钟
-    /// （ContinuousClock 含休眠时长）：改系统时间回拨绕不过免验计时。
-    private var backgroundedAt: ContinuousClock.Instant?
-    /// 进后台的墙钟时刻（与 backgroundedAt 同点记录）：小组件遮蔽
-    /// 时刻＝此值＋免验时长，写进快照供时间线到点切换占位。
-    private var backgroundedAtDate: Date?
-    /// 冷启动解锁完成后的回调（容器接：补跑被推迟的 veil 起播）。
-    var onUnlocked: (() -> Void)?
-    /// 每次解锁（冷启动＋暖重锁）都跑的回调（容器接：补跑排队的
-    /// 深链落点）。onUnlocked 跑完即置 nil，暖重锁解锁靠这一条，
-    /// 否则锁定时排队的快速记录落点永远等不到执行。
-    var onEveryUnlock: (() -> Void)?
+    // MARK: - 隐私遮罩（独立于锁开关）
 
-    /// 隐私 b：锁屏是否正挂着（冷启动／回前台重锁未解）。
-    var isLocked: Bool { lockOverlay != nil }
+    /// 切后台时立即显示：只放官方 logo 与纯色底，不含任何用户内容。
+    /// 触发点在 sceneWillResignActive（快照拍下之前的最早信号），
+    /// sceneDidEnterBackground 再补一次（幂等），确保切换器快照里是遮罩。
+    @MainActor
+    func installShield(on window: UIWindow) {
+        // 2026-11-04 隐私遮罩开关：关了不显示遮罩（默认开，保持现行行为）。
+        guard BearyAppLockSettings.isMaskEnabled else { return }
+        // 隐私遮罩是 Plus 权益（2026-12-11 Li 定）：免费（含已开遮罩的存量
+        // 用户、游客）停遮罩；开关值保留，开通后自动恢复（存量保留口径，
+        // 设置隐私页同口径：进页/撞门都不清存储值，显示态为开关值 && Plus）。
+        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else { return }
+        BearyAppLockScene.shield(on: window, configure: BearyAppLockUI.configureShield)
+    }
+}
 
-    /// 隐私 b：小组件遮蔽时刻（毫秒）。未开锁或前台已解锁为 nil；
-    /// 锁屏挂着为 0（立即遮蔽）；后台免验期内为后台时刻＋免验时长
-    /// （与 App 回前台重锁同一口径，宽限内小组件照常、到点占位）。
-    var widgetRedactAfterMs: Int? {
-        guard BearyAppLockSettings.isEnabled else { return nil }
-        if lockOverlay != nil { return 0 }
-        guard let backgroundedAtDate = backgroundedAtDate else { return nil }
-        let redactAt = backgroundedAtDate.addingTimeInterval(
-            TimeInterval(BearyAppLockSettings.grace.rawValue))
-        return Int(redactAt.timeIntervalSince1970 * 1000)
+private final class BearyAppLockUI: BearyAppLockEffects {
+    var enabled: Bool { BearyAppLockSettings.isEnabled }
+    var graceSeconds: Int { BearyAppLockSettings.grace.rawValue }
+
+    @MainActor var owner: BearyAppLockOwner {
+        let session = SessionManager.shared
+        return BearyAppLockOwner(id: session.handoffLocalOwner(), generation: session.currentSessionGeneration)
     }
 
-    private var lockOverlay: UIView?
+    @MainActor func isActive(_ window: UIWindow) -> Bool {
+        window.windowScene?.activationState == .foregroundActive
+    }
+
     private var lockStatusLabel: UILabel?
     private var lockUnlockButton: UIButton?
     /// 锁屏出现前 VoiceOver 的焦点元素（通常为冷启动前最后聚焦处；冷启动时常为 nil）。
     /// weak 持有：原元素失效即放弃返回，不强留。取焦点 API 与通知弹层同款 iOS 17 守门。
     private weak var lockPreviousFocusedElement: AnyObject?
-    private var lockEvaluating = false
-    private var shieldOverlay: UIView?
 
-    private init() {}
-
-    // MARK: - 冷启动锁
-
-    /// 冷启动时调用（SceneDelegate willConnect，建窗后立即调）：开关开着才挂锁屏，
-    /// 锁屏在同 runloop 内盖上窗口，首帧渲染前已盖住内容；随后立即发起验证。
-    func installColdLockIfNeeded(on window: UIWindow) {
-        installLockIfNeeded(on: window, isColdStart: true)
+    @MainActor
+    func makeOverlay(for window: UIWindow) -> UIView {
+        let focus = UIAccessibility.focusedElement(using: nil) as AnyObject?
+        let owner = (focus as? UIView) ?? ((focus as? UIAccessibilityElement)?.accessibilityContainer as? UIView)
+        lockPreviousFocusedElement = owner?.window === window ? focus : nil
+        return makeLockOverlay()
     }
 
-    /// 真进后台时记时刻（SceneDelegate sceneDidEnterBackground 调）。
-    /// 已在锁屏中不记：锁屏下切后台回来仍是同一把锁，不叠加计时。
-    func noteEnteredBackground() {
-        guard BearyAppLockSettings.isEnabled, lockOverlay == nil else { return }
-        backgroundedAt = ContinuousClock().now
-        backgroundedAtDate = Date()
-        // 隐私 b：进后台即把遮蔽时刻写进小组件快照，时间线预生成
-        // 到点占位条目；立即验证档遮蔽时刻即当下，后台即占位。
-        // 同步补丁不等后台队列，防进程挂起前写不落盘。
+    @MainActor
+    func installed(_ overlay: UIView, in window: UIWindow) {
+        guard let button = lockUnlockButton, button.isDescendant(of: overlay), button.window === window else { return }
+        UIAccessibility.post(notification: .screenChanged, argument: button)
+    }
+
+    @MainActor
+    func redact() {
         BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
-        // 立即验证档进后台即遮蔽手表快照；15 分钟档此刻未到点，
-        // 快照带宽限截止（与小组件宽限同口径），手表到点自行遮蔽。
         BearyWatchBridge.shared.refresh(immediate: true)
-    }
-
-    /// 回前台重锁判定（SceneDelegate sceneWillEnterForeground 调）：
-    /// 后台停留达到免验时长即挂锁屏验证；立即验证档停留任意时长都验；
-    /// 15 分钟档未超时免验。进程被杀走冷启动锁，不经此处。
-    func relockIfNeeded(on window: UIWindow) {
-        guard BearyAppLockSettings.isEnabled, lockOverlay == nil,
-              let backgroundedAt = backgroundedAt else { return }
-        self.backgroundedAt = nil
-        backgroundedAtDate = nil
-        let elapsed = backgroundedAt.duration(to: ContinuousClock().now)
-        guard elapsed >= .seconds(BearyAppLockSettings.grace.rawValue) else { return }
-        installLockIfNeeded(on: window, isColdStart: false)
-    }
-
-    private func installLockIfNeeded(on window: UIWindow, isColdStart: Bool) {
-        guard BearyAppLockSettings.isEnabled, lockOverlay == nil else { return }
-        // 锁屏出现前先记焦点：覆盖层加进层级后当前焦点即被锁屏夺走，此时再记就晚了
-        //（与通知弹层 show 时记 previousFocusedElement 同款做法）。
-        if #available(iOS 17.0, *) {
-            lockPreviousFocusedElement = UIAccessibility.focusedElement(using: nil) as? AnyObject
-        }
-        isColdLocked = isColdStart
-        let overlay = makeLockOverlay()
-        overlay.frame = window.bounds
-        overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        window.addSubview(overlay)
-        window.bringSubviewToFront(overlay)
-        lockOverlay = overlay
-        // 隐私 b：锁屏挂上即同步剥离小组件快照（内容剥离＋遮蔽
-        // 时刻为过去时刻＋清缩略图＋reload），桌面不残留解锁前渲染。
-        BearyWidgetSnapshotWriter.applyAppLockStateImmediately()
-        // 手表 20 篇摘要同刻遮蔽，不等下一次同步／启动刷新。
-        BearyWatchBridge.shared.refresh(immediate: true)
-        // VoiceOver：锁屏出现即聚焦“解锁”。下一 runloop 再发，等布局落位；
-        // 若期间已解锁（lockOverlay 已置 nil）则不发。未开 VoiceOver 时 post 为空操作。
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.lockOverlay?.superview != nil,
-                  let button = self.lockUnlockButton else { return }
-            UIAccessibility.post(notification: .screenChanged, argument: button)
-        }
-        evaluateForUnlock()
     }
 
     /// N24：logo 定框高按当前资产宽高比（普通 620×220→28，
@@ -279,6 +227,7 @@ final class BearyAppLockManager {
         return width * image.size.height / image.size.width
     }
 
+    @MainActor
     private func makeLockOverlay() -> UIView {
         let overlay = UIView()
         overlay.backgroundColor = BearyColors.bg
@@ -320,7 +269,7 @@ final class BearyAppLockManager {
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setTitle(NSLocalizedString("app_lock.unlock", comment: ""), for: .normal)
         button.accessibilityLabel = NSLocalizedString("app_lock.unlock", comment: "")
-        button.addTarget(self, action: #selector(lockUnlockButtonTapped), for: .touchUpInside)
+        button.addTarget(self, action: #selector(lockUnlockButtonTapped(_:)), for: .touchUpInside)
         lockUnlockButton = button
 
         let stack = UIStackView(arrangedSubviews: [logo, title, status, button])
@@ -375,44 +324,30 @@ final class BearyAppLockManager {
         return overlay
     }
 
-    @objc private func lockUnlockButtonTapped() {
-        evaluateForUnlock()
+    @MainActor @objc private func lockUnlockButtonTapped(_ sender: UIButton) {
+        guard sender === lockUnlockButton else { return }
+        BearyAppLockManager.shared.retry()
     }
 
-    private func evaluateForUnlock() {
-        guard !lockEvaluating else { return }
-        lockEvaluating = true
+    @MainActor
+    func requestUnlock(_ attempt: LAContext, reply: @escaping @MainActor (Bool) -> Void) {
         let name = BearyAppLockSettings.biometryName
-        BearyAppLockSettings.evaluate(reason: String(format: NSLocalizedString("app_lock.unlock_beary_with_biometry", comment: ""), name)) { [weak self] success in
-            guard let self = self else { return }
-            self.lockEvaluating = false
-            if success {
-                // 解锁成功 selection 最轻（2026-12-20 Li 批准）；取消/失败不震。
-                // 只挂应用锁解锁，通用 evaluate 的设置/导出等验证不震。
-                BearyHaptics.selection()
-                self.unlock()
-            } else {
-                // 取消/失败都停在锁屏：不撤覆盖层、不放内容；只把提示换成可重试的文案。
-                // （系统密码兜底已在 evaluatePolicy 内：生物识别失败后用户可选设备密码，
-                // 只有最终仍未通过才走到这里。）
-                // 审计-个人页设置：失败文案补设备密码入口（旧文案只说再试一次，
-                // 未提示点“解锁”可改走设备密码）。
-                self.lockStatusLabel?.text = NSLocalizedString("app_lock.verification_failed", comment: "")
-                UIAccessibility.post(notification: .announcement,
-                                     argument: NSLocalizedString("app_lock.verification_failed", comment: ""))
-            }
+        let reason = String(format: NSLocalizedString("app_lock.unlock_beary_with_biometry", comment: ""), name)
+        attempt.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) { success, _ in
+            DispatchQueue.main.async { reply(success) }
         }
     }
 
-    private func unlock() {
-        guard let overlay = lockOverlay else {
-            isColdLocked = false
-            return
-        }
-        isColdLocked = false
-        lockOverlay = nil
-        backgroundedAt = nil
-        backgroundedAtDate = nil
+    @MainActor
+    func failed() {
+        lockStatusLabel?.text = NSLocalizedString("app_lock.verification_failed", comment: "")
+        UIAccessibility.post(notification: .announcement,
+                             argument: NSLocalizedString("app_lock.verification_failed", comment: ""))
+    }
+
+    @MainActor
+    func unlocked(_ overlay: UIView, stillCurrent: @escaping @MainActor () -> Bool) {
+        BearyHaptics.selection()
         // 隐私 b：解锁即重算小组件快照恢复内容（遮蔽时刻清 nil）。
         BearyWidgetSnapshotWriter.refresh()
         BearyWatchBridge.shared.refresh(immediate: true)
@@ -424,6 +359,7 @@ final class BearyAppLockManager {
         // 冷启动时无原焦点（记下的是 nil）则发 screenChanged、由系统落到新页首个元素。
         // 未开 VoiceOver 时 post 为空操作。恢复挂在移除完成点，不在淡出动画中途抢焦点。
         let restoreVoiceOverFocus = {
+            guard stillCurrent() else { return }
             if let element = previousFocusedElement {
                 UIAccessibility.post(notification: .layoutChanged, argument: element)
             } else {
@@ -443,38 +379,10 @@ final class BearyAppLockManager {
                 restoreVoiceOverFocus()
             }
         }
-        // 审计-个人页设置：onUnlocked 调完置 nil。复核结论：容器接线确为
-        // [weak chrome] 捕获（SceneDelegate），本处置 nil 属纵深防御——
-        // 防 unlock 被重复触发时回调重跑（veil 起播只应跑一次）。
-        let callback = onUnlocked
-        onUnlocked = nil
-        callback?()
-        onEveryUnlock?()
     }
 
-    // MARK: - 隐私遮罩（独立于锁开关）
-
-    /// 切后台时立即显示：只放官方 logo 与纯色底，不含任何用户内容。
-    /// 触发点在 sceneWillResignActive（快照拍下之前的最早信号），
-    /// sceneDidEnterBackground 再补一次（幂等），确保切换器快照里是遮罩。
-    func installShield(on window: UIWindow) {
-        // 2026-11-04 隐私遮罩开关：关了不显示遮罩（默认开，保持现行行为）。
-        guard BearyAppLockSettings.isMaskEnabled else { return }
-        // 隐私遮罩是 Plus 权益（2026-12-11 Li 定）：免费（含已开遮罩的存量
-        // 用户、游客）停遮罩；开关值保留，开通后自动恢复（存量保留口径，
-        // 设置隐私页同口径：进页/撞门都不清存储值，显示态为开关值 && Plus）。
-        guard BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser) else { return }
-        if let existing = shieldOverlay {
-            if existing.window === window {
-                window.bringSubviewToFront(existing)
-                return
-            }
-            // 残留引用：旧遮罩已不在本窗口层级里（层级重建等）——丢掉重建，
-            // 避免“引用非空、屏上无遮罩、新遮罩又建不出来”的 stale 态。
-            existing.removeFromSuperview()
-            shieldOverlay = nil
-        }
-        let shield = UIView()
+    @MainActor
+    fileprivate static func configureShield(_ shield: UIView) {
         shield.backgroundColor = BearyColors.bg
         shield.isUserInteractionEnabled = true
         let logo = UIImageView(image: UIImage(named: BearyAssets.logoHorizontal))
@@ -488,19 +396,5 @@ final class BearyAppLockManager {
             logo.centerXAnchor.constraint(equalTo: shield.centerXAnchor),
             logo.centerYAnchor.constraint(equalTo: shield.centerYAnchor),
         ])
-        shield.frame = window.bounds
-        shield.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        window.addSubview(shield)
-        window.bringSubviewToFront(shield)
-        shieldOverlay = shield
-    }
-
-    /// 回前台时无验证直接撤掉（遮罩只防切换器偷看；重锁判定走 relockIfNeeded）。
-    /// 撤掉挂在两个点：sceneWillEnterForeground（真进后台再回来）与
-    /// sceneDidBecomeActive（下拉通知中心/控制中心、切换器点回本卡等只走
-    /// resignActive → becomeActive、根本不进后台的路）；后者缺了就会卡遮罩。
-    func removeShield() {
-        shieldOverlay?.removeFromSuperview()
-        shieldOverlay = nil
     }
 }
