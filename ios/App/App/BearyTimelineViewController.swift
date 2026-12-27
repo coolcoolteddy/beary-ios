@@ -94,6 +94,25 @@ class BearyTimelineViewController: UIViewController {
     /// 故任何一次读取都不可能读到过期快照。
     var cachedSections: [DaySection]?
 
+    /// 标签筛选命中快照（专家 E 组 07-1）：整桶扫描移后台预计算，
+    /// buildSections 只读快照。快照身份＝标签＋当前本＋账号，失效
+    /// 条件＝归档修订号（活盘日内容变化）或日记本状态文件戳（指派
+    /// 变化）任一不同；失效时旧快照先显、后台重算后 diff 落表，
+    /// 无快照时分区为空且 tagFilterSnapshotPending 为真，空态不得
+    /// 在未就绪时宣称无命中。读写只在主线程，后台只算命中集。
+    struct TagFilterSnapshot {
+        let tag: String
+        let bookId: String?
+        let accountId: Int
+        let revision: Int
+        let bookStamp: String
+        let entries: [Entry]
+    }
+    var tagFilterSnapshot: TagFilterSnapshot?
+    var tagFilterSnapshotPending = false
+    var tagFilterLoadSeq = 0
+    var tagFilterLoadKey: String?
+
     /// 审计 r18 第 37 项：dayKey／组标题缓存——dayKey 只由 createdAt 决定
     /// (创建后不变)，按 entry id／dayKey 缓存后 buildSections 重建时
     /// 不再逐条跑 Date＋Calendar 换算；无 id 的条目仍现算。
@@ -110,9 +129,14 @@ class BearyTimelineViewController: UIViewController {
         }
     }
 
+    /// timelineEntries 代际：后台合并（mergeLocalOnlyIntoTimeline）
+    /// 以入参快照算 overlay＋签名，回主线程凭代际未变才落模型，
+    /// 期间模型被分页／刷新改过则重算，不拿旧快照盖新模型。
+    var timelineEntriesVersion = 0
     var timelineEntries: [Entry] = [] {
         didSet {
             cachedSections = nil
+            timelineEntriesVersion += 1
             revalidateLockMenu()
         }
     }
@@ -432,6 +456,10 @@ class BearyTimelineViewController: UIViewController {
         calendarFailed.removeAll()
         calendarSnapshotRestoreTried.removeAll()
         // 切号清当前本与标签筛选：旧号的本与标签不得筛新号日记。
+        tagFilterSnapshot = nil
+        tagFilterSnapshotPending = false
+        tagFilterLoadSeq += 1
+        tagFilterLoadKey = nil
         selectedBookId = nil
         if selectedTagFilter != nil {
             selectedTagFilter = nil
