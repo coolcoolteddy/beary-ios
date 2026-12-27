@@ -3632,52 +3632,75 @@ final class BearyDraftVideoLiveLeaseTests: XCTestCase {
         }
         let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.8))
         try jpeg.write(to: poster)
-        let writer = try AVAssetWriter(outputURL: video, fileType: .mp4)
-        let input = AVAssetWriterInput(mediaType: .video,
-            outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 32, AVVideoHeightKey: 32])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input,
-            sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: 32, kCVPixelBufferHeightKey as String: 32])
-        XCTAssertTrue(writer.canAdd(input))
-        writer.add(input)
-        guard writer.startWriting() else { XCTFail("fixture writer failed"); return }
-        writer.startSession(atSourceTime: .zero)
-        let done = expectation(description: "two synthetic frames written")
-        let queue = DispatchQueue(label: "beary.video.fixture")
-        var frame = 0
-        var finished = false
-        input.requestMediaDataWhenReady(on: queue) {
-            guard !finished else { return }
-            while input.isReadyForMoreMediaData && frame < 2 {
-                var optionalBuffer: CVPixelBuffer?
-                guard CVPixelBufferCreate(kCFAllocatorDefault, 32, 32, kCVPixelFormatType_32BGRA,
-                                          nil, &optionalBuffer) == kCVReturnSuccess,
-                      let buffer = optionalBuffer else {
-                    finished = true; writer.cancelWriting(); done.fulfill(); return
-                }
-                CVPixelBufferLockBaseAddress(buffer, [])
-                if let base = CVPixelBufferGetBaseAddress(buffer) {
-                    memset(base, 0, CVPixelBufferGetDataSize(buffer))
-                }
-                CVPixelBufferUnlockBaseAddress(buffer, [])
-                guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 30)) else {
-                    finished = true; writer.cancelWriting(); done.fulfill(); return
-                }
-                frame += 1
+        // Fixed local synthetic fixture: two 32x32 RGB planes (red then blue),
+        // 30 fps, H.264 constrained baseline, intra-only, no audio or external media.
+        // Generated offline with libx264 from exact RGB24 byte planes; do not
+        // depend on an available runtime encoder/finishWriting callback on CI.
+        let encoded = """
+        AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMEbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAEMAAQAA
+        AQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+        AAAAAgAAAi90cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAEMAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAA
+        AAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAABDAAAAAAABAAAAAAGn
+        bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAA8AAAABABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRl
+        b0hhbmRsZXIAAAABUm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAA
+        AQAAARJzdGJsAAAApnN0c2QAAAAAAAAAAQAAAJZhdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAA
+        AAABFUxhdmM2MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAALGF2Y0MBQsAK/+EAFGdCwArcloQAAAMABAAAAwDw
+        PEieAQAFaM4PLIAAAAAUYnRydAAAAAAAATZQAAAAAAAAABhzdHRzAAAAAAAAAAEAAAACAAACAAAAABxzdHNjAAAAAAAAAAEA
+        AAABAAAAAgAAAAEAAAAcc3RzegAAAAAAAAAAAAAAAgAAAnwAAAAaAAAAFHN0Y28AAAAAAAAAAQAAAzQAAABhdWR0YQAAAFlt
+        ZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAA
+        TGF2ZjYxLjcuMTAzAAAACGZyZWUAAAKebWRhdAAAAl4GBf//WtxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29yZSAxNjQgcjMx
+        MDggMzFlMTlmOSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAyMDAzLTIwMjMgLSBodHRwOi8vd3d3LnZp
+        ZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBjYWJhYz0wIHJlZj0xIGRlYmxvY2s9MTowOjAgYW5hbHlzZT0weDE6
+        MHgxMTEgbWU9aGV4IHN1Ym1lPTcgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MCBtZV9yYW5nZT0xNiBjaHJv
+        bWFfbWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTAgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0xIGNocm9tYV9xcF9v
+        ZmZzZXQ9LTIgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2VkX3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEg
+        aW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBjb25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MCB3ZWlnaHRwPTAga2V5
+        aW50PTEga2V5aW50X21pbj0xIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByYz1jcmYgbWJ0cmVlPTAgY3JmPTIzLjAg
+        cWNvbXA9MC42MCBxcG1pbj0wIHFwbWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAWZYiEBLxG
+        KAAKi8cAASjY4AAvrSddeAAAABZliIIBDxGKAAL48cAAWEI4AAhsydde
+        """
+        let movie = try XCTUnwrap(Data(base64Encoded: encoded, options: .ignoreUnknownCharacters))
+        XCTAssertEqual(movie.count, 1482)
+        XCTAssertEqual(BearyCrypto.sha256Hex(movie), "0cc00f0064be4ff52c3fdc6162eac7867dd99f65f985918389b109c1ab0751c3")
+        try movie.write(to: video)
+
+        // Keep a genuine positive movie, not merely a container recognizable
+        // by validVideoPair: actually decode both distinct frames using AVFoundation.
+        let asset = AVURLAsset(url: video)
+        let track = try XCTUnwrap(asset.tracks(withMediaType: .video).first)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ])
+        guard reader.canAdd(output) else { XCTFail("fixture video output unavailable"); return }
+        reader.add(output)
+        guard reader.startReading() else { XCTFail("fixture decode failed: " + String(describing: reader.error)); return }
+        func readFrame() throws -> (time: Double, red: UInt8, blue: UInt8) {
+            let sample = try XCTUnwrap(output.copyNextSampleBuffer())
+            let pixel = try XCTUnwrap(CMSampleBufferGetImageBuffer(sample))
+            guard CVPixelBufferGetWidth(pixel) == 32, CVPixelBufferGetHeight(pixel) == 32,
+                  CVPixelBufferGetPixelFormatType(pixel) == kCVPixelFormatType_32BGRA,
+                  CVPixelBufferGetBytesPerRow(pixel) >= 32 * 4 else {
+                throw NSError(domain: "fixture.pixelFormat", code: 2)
             }
-            if frame == 2 {
-                finished = true
-                input.markAsFinished()
-                writer.finishWriting { done.fulfill() }
+            guard CVPixelBufferLockBaseAddress(pixel, .readOnly) == kCVReturnSuccess else {
+                throw NSError(domain: "fixture.pixelLock", code: 1)
             }
+            defer { CVPixelBufferUnlockBaseAddress(pixel, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pixel))
+                .assumingMemoryBound(to: UInt8.self)
+            let center = 16 * CVPixelBufferGetBytesPerRow(pixel) + 16 * 4
+            return (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample)),
+                    base[center + 2], base[center])
         }
-        guard XCTWaiter.wait(for: [done], timeout: 30) == .completed else {
-            writer.cancelWriting()
-            XCTFail("fixture writer timed out")
-            return
-        }
-        XCTAssertEqual(writer.status, .completed)
+        let red = try readFrame()
+        let blue = try readFrame()
+        XCTAssertEqual(red.time, 0, accuracy: 0.001)
+        XCTAssertEqual(blue.time, 1.0 / 30.0, accuracy: 0.001)
+        XCTAssertGreaterThan(Int(red.red), Int(red.blue) + 100)
+        XCTAssertGreaterThan(Int(blue.blue), Int(blue.red) + 100)
+        XCTAssertNil(output.copyNextSampleBuffer())
+        XCTAssertEqual(reader.status, .completed)
         XCTAssertTrue(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster))
         XCTAssertTrue(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster, expectedDuration: 0))
         XCTAssertFalse(BearyDraftImageStore.validVideoPair(videoURL: video, posterURL: poster, expectedDuration: 5))
