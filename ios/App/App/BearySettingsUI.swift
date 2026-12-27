@@ -114,8 +114,15 @@ enum BearySettingsUI {
         return card
     }
 
+    /// Settings row-group surfaces alone use the shared continuous corner style.
+    static func makeGroupedCardView() -> UIView {
+        let card = makeCardView(cornerRadius: BearyCorners.groupedCard)
+        card.layer.cornerCurve = .continuous
+        return card
+    }
+
     /// F4：页面分组卡（网页 .group 口径）：标题在卡内、surface1 底、无边框、
-    /// 圆角 single 12（2026-12-16 Li 定以设置页为准）、行间 0.5pt 分隔线（分隔线左缩 49 与选项弹窗统一，行内容左右 16、上下 14）。
+    /// 圆角 groupedCard 16，连续曲线（2026-12-28 Li 定）、行间 0.5pt 分隔线（分隔线左缩 49 与选项弹窗统一，行内容左右 16、上下 14）。
     /// 返回卡片与每行的包容器（包容器用于显隐整行：隐藏行本身仍会留 28pt 内边距，
     /// 故 Plus「内测限免」行须改藏包容器，见 fillPlusDetail）。
     /// 一并返回行间分隔线：separators[i] 位于 wrappers[i] 与 wrappers[i + 1] 之间；
@@ -124,7 +131,7 @@ enum BearySettingsUI {
     /// - Parameter repinCoverButtons: 默认 true：可点行的覆盖按钮改钉外层
     ///   wrap 四边（含留白）；传 false 的调用方（如导入映射行自挂手势）保持原样。
     static func makeGroupCard(title: String?, rows: [UIView], repinCoverButtons: Bool = true) -> (card: UIView, wrappers: [UIView], separators: [UIView]) {
-        let card = makeCardView()
+        let card = makeGroupedCardView()
         let stack = UIStackView()
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical
