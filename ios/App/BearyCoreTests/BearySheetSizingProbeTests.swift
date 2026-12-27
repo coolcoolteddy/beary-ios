@@ -12,6 +12,122 @@ final class BearySheetSizingProbeTests: XCTestCase {
     /// 标准底空白：contentBottomPadding 8＋有效安全区 16。
     private let bottomBlank: CGFloat = 24
 
+    /// Mirrors the production scope row's explicit child-owned constraints.
+    /// The production settings VC itself is app-target only.
+    func testDeletionScopeTextAndRadioDoNotCollapseAtLargeFontsOrNarrowWidths() {
+        func makeRow(font: UIFont, detail: String) -> (UIControl, UIStackView, UILabel, UILabel, UIView) {
+            let row = UIControl()
+            row.translatesAutoresizingMaskIntoConstraints = false
+            let radio = UIView()
+            radio.translatesAutoresizingMaskIntoConstraints = false
+            let title = UILabel()
+            let fixtureTitle = "This device and cloud"
+            title.text = fixtureTitle
+            title.font = font
+            title.numberOfLines = 0
+            title.setContentCompressionResistancePriority(.required, for: .vertical)
+            let explanation = UILabel()
+            explanation.text = detail
+            explanation.font = font
+            explanation.numberOfLines = 0
+            explanation.setContentCompressionResistancePriority(.required, for: .vertical)
+            let stack = UIStackView(arrangedSubviews: [title, explanation])
+            stack.translatesAutoresizingMaskIntoConstraints = false
+            stack.axis = .vertical
+            stack.spacing = 4 // beary-lint: allow （synthetic constraint probe mirrors production xs; app design tokens are not linked into this test target）
+            row.addSubview(radio)
+            row.addSubview(stack)
+            NSLayoutConstraint.activate([
+                radio.widthAnchor.constraint(equalToConstant: 22),
+                radio.heightAnchor.constraint(equalToConstant: 22),
+                radio.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 16),
+                radio.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
+                radio.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -16),
+                stack.leadingAnchor.constraint(equalTo: radio.trailingAnchor, constant: 12),
+                stack.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -16),
+                stack.topAnchor.constraint(equalTo: row.topAnchor, constant: 16),
+                stack.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -16),
+                row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+            ])
+            return (row, stack, title, explanation, radio)
+        }
+        let detail = "This is a long synthetic explanation. The selected scope must remain fully visible and readable before any destructive action can be chosen."
+        for width in [CGFloat(320), CGFloat(390), CGFloat(600)] {
+            for category in [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge] {
+                let traits = UITraitCollection(preferredContentSizeCategory: category)
+                let font = UIFontMetrics(forTextStyle: .body).scaledFont(
+                    for: UIFont.systemFont(ofSize: 15), compatibleWith: traits) // beary-lint: allow （synthetic base font in probe; app DynamicType is not linked into test target）
+                let (row, stack, title, explanation, radio) = makeRow(font: font, detail: detail)
+                let height = fittingHeight(row, width: width - 32)
+                XCTAssertGreaterThan(height, 54)
+                let host = UIView(frame: CGRect(x: 0, y: 0, width: width - 32, height: ceil(height)))
+                host.addSubview(row)
+                NSLayoutConstraint.activate([
+                    row.topAnchor.constraint(equalTo: host.topAnchor),
+                    row.bottomAnchor.constraint(equalTo: host.bottomAnchor),
+                    row.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                    row.trailingAnchor.constraint(equalTo: host.trailingAnchor)
+                ])
+                host.layoutIfNeeded()
+                XCTAssertGreaterThan(stack.bounds.width, 0)
+                XCTAssertGreaterThanOrEqual(title.bounds.height + 1, font.lineHeight)
+                XCTAssertGreaterThanOrEqual(explanation.bounds.height + 1, font.lineHeight)
+                XCTAssertGreaterThanOrEqual(explanation.bounds.height + 1,
+                    explanation.sizeThatFits(CGSize(width: explanation.bounds.width, height: .greatestFiniteMagnitude)).height)
+                XCTAssertGreaterThanOrEqual(row.bounds.maxY + 0.5, radio.frame.maxY + 16)
+            }
+        }
+    }
+
+    /// Mirrors the fixed destructive footer plus scrollable scope viewport;
+    /// no deletion action is ever invoked in this synthetic constraint test.
+    func testDeletionScopeOverflowScrollsWhileDestructiveFooterStaysDisabledAndFixed() {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 300))
+        let scroll = UIScrollView()
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 12 // beary-lint: allow （synthetic probe mirrors production md; tokens absent from test target）
+        let footer = UIButton(type: .system)
+        footer.isEnabled = false
+        for subview in [scroll, stack, footer] as [UIView] { subview.translatesAutoresizingMaskIntoConstraints = false }
+        host.addSubview(scroll)
+        host.addSubview(footer)
+        scroll.addSubview(stack)
+        for _ in 0..<3 {
+            let option = UILabel()
+            option.numberOfLines = 0
+            option.font = .systemFont(ofSize: 32) // beary-lint: allow （synthetic accessibility-overflow stress font, not a production style value）
+            let fixtureExplanation = "Synthetic selectable scope, with a long consequence which must remain readable."
+            option.text = fixtureExplanation
+            option.setContentCompressionResistancePriority(.required, for: .vertical)
+            stack.addArrangedSubview(option)
+        }
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: host.topAnchor, constant: 16),
+            scroll.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: 16),
+            scroll.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: -16),
+            scroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -16),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+            footer.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: host.bottomAnchor, constant: -8),
+            footer.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        host.layoutIfNeeded()
+        XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height)
+        let footerFrame = footer.frame
+        scroll.contentOffset.y = scroll.contentSize.height - scroll.bounds.height
+        host.layoutIfNeeded()
+        XCTAssertEqual(footer.frame, footerFrame)
+        XCTAssertFalse(footer.isEnabled)
+        XCTAssertGreaterThanOrEqual(scroll.contentOffset.y + scroll.bounds.height + 1,
+            stack.arrangedSubviews.last?.frame.maxY ?? .infinity)
+    }
+
     /// Verify the exact constraint shape used by DiaryBookEntries on narrow/wide pane changes.
     func testBookEntriesColumnAndHeaderStayAlignedAcrossBreakpoints() {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 820, height: 600))
