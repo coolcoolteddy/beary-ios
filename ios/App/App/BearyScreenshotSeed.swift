@@ -119,6 +119,13 @@ enum BearyScreenshotSeed {
     /// storeAccountId、个人页快照同理）。本函数不碰 chrome、不导航。
     static func prepareIfNeeded() {
         guard requestedPage != nil else { return }
+        // This probe starts with an already-onboarded, synthetic diary.
+        // Prepare before Chrome captures launch eligibility; otherwise the
+        // full-screen first-run plant flow covers the timeline under test.
+        if requestedPage == .timeline, isSeedEnabled,
+           ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {
+            BearyImportOnboarding.markSeen()
+        }
         // 离线模拟：/me、列表、历史等全部请求直接失败、不发包；各页只读种子缓存。
         BearyDevPreviewState.networkSimulation = .offline
         // 矩阵空／失败态（53／54）：借开发者模式强制态，须在容器

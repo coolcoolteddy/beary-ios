@@ -46,6 +46,23 @@ class SheetModality(unittest.TestCase):
         # Centered modal and other independently-owned surfaces retain their original dim token.
         self.assertIn("BearyColors.sheetScrim", (APP / "BearyConfirmSheet.swift").read_text())
 
+    def test_probe_starts_with_completed_onboarding_before_root_eligibility(self):
+        seed = (APP / "BearyScreenshotSeed.swift").read_text()
+        prepare = seed.split("static func prepareIfNeeded()", 1)[1].split("static func applyIfNeeded", 1)[0]
+        self.assertIn('if requestedPage == .timeline, isSeedEnabled,', prepare)
+        self.assertIn('ProcessInfo.processInfo.arguments.contains("-BearySheetModalityProbe") {\n            BearyImportOnboarding.markSeen()', prepare)
+        self.assertLess(prepare.index("BearyImportOnboarding.markSeen()"), prepare.index("seedAll()"))
+        self.assertLess(seed.index("#if DEBUG"), seed.index("static func prepareIfNeeded()"))
+        scene = (APP / "SceneDelegate.swift").read_text()
+        self.assertLess(scene.index("BearyScreenshotSeed.prepareIfNeeded()"),
+                        scene.index("window?.rootViewController = BearyChromeViewController()"))
+        self.assertIn("BearyImportOnboarding.captureLaunchEligibility()", scene)
+        onboarding = (APP / "BearyImportOnboardingSheet.swift").read_text()
+        self.assertIn("guard !defaults.bool(forKey: seenKey)", onboarding)
+        mark = onboarding.split("static func markSeen()", 1)[1].split("static func devReplay", 1)[0]
+        self.assertIn("UserDefaults.standard.set(true, forKey: seenKey)", mark)
+        self.assertIn("UserDefaults.standard.removeObject(forKey: pendingKey)", mark)
+
     def test_actual_picker_ui_probe_uses_synthetic_seed_and_positive_control(self):
         picker = (APP / "BearyEmotePickerSheet.swift").read_text()
         seed = (APP / "BearyScreenshotSeed.swift").read_text()
