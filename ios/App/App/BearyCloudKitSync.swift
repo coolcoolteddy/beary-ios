@@ -1147,6 +1147,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     }
 
     private final class PhotoReadyStamp {
+        let token = UUID()
         let mediaGeneration: Int
         let authEpoch: Int
         let iCloudEpoch: Int
@@ -1167,11 +1168,17 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
     /// Only consumed by existing sync-complete UI refresh; not an access
     /// grant, fetch trigger or a guarantee that this slot still owns the hash.
     static func isRecoveredPhotoReady(key: String) -> Bool {
-        guard let stamp = photoReadyStamps.object(forKey: key as NSString), mediaFileLock.try() else { return false }
+        recoveredMediaInstallToken(key: key) != nil
+    }
+
+    /// An exact verified installation event, not a new scan or permission.
+    static func recoveredMediaInstallToken(key: String) -> UUID? {
+        guard let stamp = photoReadyStamps.object(forKey: key as NSString), mediaFileLock.try() else { return nil }
         let generation = mediaPurgeGeneration
         mediaFileLock.unlock()
-        return stamp.mediaGeneration == generation && stamp.authEpoch == BearyAPI.shared.authEpoch
-            && stamp.iCloudEpoch == BearySyncRouter.iCloudEpoch
+        guard stamp.mediaGeneration == generation && stamp.authEpoch == BearyAPI.shared.authEpoch
+            && stamp.iCloudEpoch == BearySyncRouter.iCloudEpoch else { return nil }
+        return stamp.token
     }
 
     /// No new sync trigger. Feed a missed hash only to already existing
@@ -3416,7 +3423,7 @@ final class BearyCloudKitSync: BearySyncTransport, @unchecked Sendable {
             let recovered = Self.recoverMediaAsset(key: key, logicalPath: logicalPath,
                 remoteURL: asset?.fileURL, generation: generation, authEpoch: authEpoch,
                 authorized: authorized, commitAuthorized: commitAuthorized, onInstalled: {
-                    if assetField.hasPrefix("image") {
+                    if assetField.hasPrefix("image") || assetField.hasPrefix("live") {
                         Self.recordPhotoReady(key: key, generation: generation, authEpoch: authEpoch, iCloudEpoch: iCloudEpoch)
                     }
                 })
