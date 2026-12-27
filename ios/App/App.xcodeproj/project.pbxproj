@@ -779,6 +779,10 @@
 		217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */; };
 		86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */ = {isa = PBXBuildFile; fileRef = DDC075B758BAC6D599D38699 /* christmaswreath.json */; };
 		EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */; };
+		136D316A7AD7CB27052AA437 /* starwishjar.json in Resources */ = {isa = PBXBuildFile; fileRef = 2E5FF04DAAB0E50CB166D276 /* starwishjar.json */; };
+		4F41A6653E2B34DD0075AEA8 /* starwishjar_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 952B04E90955A8EDB6269F6B /* starwishjar_dark.json */; };
+		3EB76422DB323544914A7EB7 /* stackedblocksfall.json in Resources */ = {isa = PBXBuildFile; fileRef = F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */; };
+		6CD9F4C91B91120C8FE981A3 /* stackedblocksfall_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = 0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */; };
 		301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */ = {isa = PBXBuildFile; fileRef = 2503DA200370B916C8115817 /* evecouplet.json */; };
 		E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */ = {isa = PBXBuildFile; fileRef = D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */; };
 		67567966AF790FD74F49A646 /* evepapercut.json in Resources */ = {isa = PBXBuildFile; fileRef = 83FF88EE45FC735352760A0E /* evepapercut.json */; };
@@ -2067,6 +2071,10 @@
 		2489D099F2F8832D0A50B2BE /* christmaspostbox_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmaspostbox_dark.json; sourceTree = "<group>"; };
 		67FEC5844850B430CF2A50E7 /* christmasstocking.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking.json; sourceTree = "<group>"; };
 		E8972C3A1C6D49C21E73130F /* christmasstocking_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/christmasstocking_dark.json; sourceTree = "<group>"; };
+		2E5FF04DAAB0E50CB166D276 /* starwishjar.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/starwishjar.json; sourceTree = "<group>"; };
+		952B04E90955A8EDB6269F6B /* starwishjar_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/starwishjar_dark.json; sourceTree = "<group>"; };
+		F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/stackedblocksfall.json; sourceTree = "<group>"; };
+		0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/stackedblocksfall_dark.json; sourceTree = "<group>"; };
 		2503DA200370B916C8115817 /* evecouplet.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet.json; sourceTree = "<group>"; };
 		D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evecouplet_dark.json; sourceTree = "<group>"; };
 		83FF88EE45FC735352760A0E /* evepapercut.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = LottieEmotes/evepapercut.json; sourceTree = "<group>"; };
@@ -3252,6 +3260,10 @@
 				9747BF168A6E0AFF4F6A53BA /* christmaswreath_dark.json */,
 				DDC075B758BAC6D599D38699 /* christmaswreath.json */,
 				E5E68B4A9EBC511E2C6ADBBE /* christmastree_dark.json */,
+				2E5FF04DAAB0E50CB166D276 /* starwishjar.json */,
+				952B04E90955A8EDB6269F6B /* starwishjar_dark.json */,
+				F9E5DF64D0D1F0238D60A53E /* stackedblocksfall.json */,
+				0662B8D7EAFE5411747CB53F /* stackedblocksfall_dark.json */,
 				2503DA200370B916C8115817 /* evecouplet.json */,
 				D34CFBACFF93DE9739E19426 /* evecouplet_dark.json */,
 				83FF88EE45FC735352760A0E /* evepapercut.json */,
@@ -4201,6 +4213,10 @@
 				217F8AF2FAF8BDE6946F08BB /* christmaswreath_dark.json in Resources */,
 				86F5543544C40B8F8DB5F6EF /* christmaswreath.json in Resources */,
 				EFE1C301816A0FDF4B7552D7 /* christmastree_dark.json in Resources */,
+				136D316A7AD7CB27052AA437 /* starwishjar.json in Resources */,
+				4F41A6653E2B34DD0075AEA8 /* starwishjar_dark.json in Resources */,
+				3EB76422DB323544914A7EB7 /* stackedblocksfall.json in Resources */,
+				6CD9F4C91B91120C8FE981A3 /* stackedblocksfall_dark.json in Resources */,
 				301AF7C6C49A5D0DEA4E9B45 /* evecouplet.json in Resources */,
 				E3A3914E89DFAD4F958B78AC /* evecouplet_dark.json in Resources */,
 				67567966AF790FD74F49A646 /* evepapercut.json in Resources */,
