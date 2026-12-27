@@ -772,6 +772,9 @@ enum BearyDiaryLock {
             return !needsSource || (view?.bindingGeneration == binding && view?.matches(entry) == true
                 && view?.visibleRow != nil)
         }
+        // Synthetic feedback is fire-and-forget: authentication starts in
+        // this same turn. It cannot authorize, delay or reveal anything.
+        (sourceView ?? tappedFoam)?.acknowledgeSealedTouch()
         requestAccessIfLocked(entry: entry, verifiedLockState: true, revealOnSuccess: false) { [weak visible] granted in
             guard pendingOpen === request else { return }
             guard granted else { pendingOpen = nil; return }
@@ -1048,7 +1051,7 @@ final class BearyDiaryLockBlurView: UIView {
             && auth == SessionManager.shared.currentAuthEpoch
     }
 
-    private var enclosingTable: UITableView? {
+    fileprivate var enclosingTable: UITableView? {
         var parent = superview
         while let view = parent {
             if let table = view as? UITableView { return table }
@@ -1082,6 +1085,20 @@ final class BearyDiaryLockBlurView: UIView {
             parent = view.superview
         }
         return false
+    }
+
+    fileprivate func updateSealedMotion(allowed: Bool) {
+        if allowed, lockedState == true, !committing, dissolveCompletion == nil,
+           visible, visibleRow != nil, window?.windowScene?.activationState == .foregroundActive {
+            slot.artwork.setBreathing(true)
+        } else {
+            slot.artwork.stopAmbient()
+        }
+    }
+
+    fileprivate func acknowledgeSealedTouch() {
+        guard lockedState == true, visible, visibleRow != nil else { return }
+        slot.artwork.acknowledgeTouch()
     }
 
     func playDissolve(completion: @escaping (Bool) -> Void) {
@@ -1143,6 +1160,7 @@ final class BearyDiaryLockBlurView: UIView {
     func finishReveal() {
         BearyDiaryLock.unregisterFoamView(self, entryId: lockedEntryId)
         lockedState = false
+        BearySealedMotion.shared.remove(self)
     }
 
     func bind(_ entry: Entry, sealedMedia: Bool = false, host: UIView? = nil, fading targets: [UIView] = []) {
@@ -1171,6 +1189,7 @@ final class BearyDiaryLockBlurView: UIView {
         self.revision = revision
         lockedState = locked
         guard locked else {
+            BearySealedMotion.shared.remove(self)
             let animate = committing && visible && BearyDiaryLock.isRevealed(entry: entry)
             committing = false
             onMedia = nil
@@ -1189,8 +1208,8 @@ final class BearyDiaryLockBlurView: UIView {
         BearyDiaryLock.registerFoamView(self, entryId: entryId)
         let media = sealedMedia
         mediaTarget.isHidden = !media
-        if sameLock && slot.artwork.hasMedia == media { return }
-        slot.seal(hasMedia: media)
+        if !sameLock || slot.artwork.hasMedia != media { slot.seal(hasMedia: media) }
+        if window != nil { BearySealedMotion.shared.add(self) }
     }
 
     override func layoutSubviews() {
@@ -1211,14 +1230,18 @@ final class BearyDiaryLockBlurView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            BearySealedMotion.shared.remove(self)
             bindingGeneration &+= 1
             BearyDiaryLock.cancelPendingOpen(from: self)
             committing = false
             cancelDissolve()
+        } else if lockedState == true {
+            BearySealedMotion.shared.add(self)
         }
     }
 
     func resetForReuse() {
+        BearySealedMotion.shared.remove(self)
         menuGeneration &+= 1
         BearyDiaryLock.cancelPendingOpen(from: self)
         committing = false
@@ -1233,6 +1256,110 @@ final class BearyDiaryLockBlurView: UIView {
         session = nil
         auth = nil
         isHidden = true
+    }
+}
+
+// One main-run-loop visibility sampler for the entire app, never one ticker
+// per row. The GPU owns the 14-second breath. A real scroll stops it on the
+// first callback; only after the table is still may the sampler resume it.
+// Weak references contain views alone, never diary content or identities.
+final class BearySealedMotion: NSObject {
+    static let shared = BearySealedMotion()
+    private let views = NSHashTable<BearyDiaryLockBlurView>.weakObjects()
+    private final class ScrollStamp: NSObject { var time: CFTimeInterval = 0 }
+    private let lastScroll = NSMapTable<UITableView, ScrollStamp>(keyOptions: .weakMemory, valueOptions: .strongMemory)
+    private var inactive = false
+    private var timer: Timer?
+    private var observers: [NSObjectProtocol] = []
+    private let settle: CFTimeInterval = 0.5
+
+    private override init() {
+        super.init()
+        let notifications = NotificationCenter.default
+        for name in BearyMotion.persistentAnimationGateNotifications
+            + [UIApplication.didBecomeActiveNotification, UIApplication.willResignActiveNotification,
+               UIApplication.didEnterBackgroundNotification] {
+            observers.append(notifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                self?.gateChanged(note)
+            })
+        }
+    }
+
+    private var allowed: Bool {
+        !inactive && UIApplication.shared.applicationState == .active && BearyMotion.allowsPersistentAnimation
+    }
+
+    func add(_ view: BearyDiaryLockBlurView) {
+        views.add(view)
+        update(view)
+        schedule()
+    }
+
+    func remove(_ view: BearyDiaryLockBlurView) {
+        views.remove(view)
+        view.updateSealedMotion(allowed: false)
+        if views.allObjects.isEmpty { stopTimer() }
+    }
+
+    func scrolled(_ table: UITableView) {
+        guard timer != nil else { return }
+        let now = CACurrentMediaTime()
+        let stamp = lastScroll.object(forKey: table) ?? ScrollStamp()
+        let previous = stamp.time
+        stamp.time = now
+        if previous == 0 { lastScroll.setObject(stamp, forKey: table) }
+        // Do not walk cells at frame rate: pause once per scrolling interval.
+        guard previous == 0 || now - previous >= settle else { return }
+        for view in views.allObjects where view.enclosingTable === table {
+            view.updateSealedMotion(allowed: false)
+        }
+    }
+
+    private func update(_ view: BearyDiaryLockBlurView) {
+        guard allowed, let table = view.enclosingTable,
+              !table.isTracking, !table.isDragging, !table.isDecelerating,
+              lastScroll.object(forKey: table).map({ CACurrentMediaTime() - $0.time >= settle }) ?? true
+        else { view.updateSealedMotion(allowed: false); return }
+        view.updateSealedMotion(allowed: true)
+    }
+
+    private func schedule() {
+        guard allowed, timer == nil, !views.allObjects.isEmpty else { return }
+        let tick = Timer(timeInterval: settle, repeats: true) { [weak self] _ in
+            self?.sample()
+        }
+        tick.tolerance = 0.1
+        timer = tick
+        RunLoop.main.add(tick, forMode: .common)
+    }
+
+    private func sample() {
+        let live = views.allObjects
+        guard allowed, !live.isEmpty else { stopAll(); return }
+        for view in live { update(view) }
+    }
+
+    private func stopTimer() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    private func stopAll() {
+        stopTimer()
+        for view in views.allObjects { view.updateSealedMotion(allowed: false) }
+    }
+
+    private func gateChanged(_ notification: Notification) {
+        // willResign can arrive before applicationState changes.
+        if notification.name == UIApplication.willResignActiveNotification
+            || notification.name == UIApplication.didEnterBackgroundNotification { inactive = true }
+        if notification.name == UIApplication.didBecomeActiveNotification { inactive = false }
+        if !allowed {
+            stopAll()
+        } else {
+            sample()
+            schedule()
+        }
     }
 }
 

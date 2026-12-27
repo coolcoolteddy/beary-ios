@@ -755,6 +755,11 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
 }
 
 extension BearyDiaryBookEntriesViewController: UITableViewDataSource, UITableViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        BearySealedMotion.shared.scrolled(tableView)
+    }
+
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         return entries.count

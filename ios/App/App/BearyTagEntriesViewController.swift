@@ -1447,6 +1447,11 @@ final class BearyTagEntriesViewController: UIViewController {
 }
 
 extension BearyTagEntriesViewController: UITableViewDataSource, UITableViewDelegate {
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === tableView else { return }
+        BearySealedMotion.shared.scrolled(tableView)
+    }
+
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         // 首拉未回包时先出 3 行骨架卡（与真实卡片同布局）。

@@ -9,6 +9,10 @@ final class BearySealArtwork: UIView {
     static let lead: TimeInterval = 0.09
     static let tail: TimeInterval = 0.15
     static let fadeKey = "beary.seal.opacity"
+    private static let breathKey = "beary.seal.breath"
+    private static let touchKey = "beary.seal.touch"
+    private let touchInk = CAShapeLayer()
+    private var breathing = false
 
     private let ink = (0..<3).map { _ in UIImageView() }
     private let frost = UIImageView()
@@ -26,6 +30,8 @@ final class BearySealArtwork: UIView {
         frost.alpha = 0.94
         frost.isHidden = true
         addSubview(frost)
+        touchInk.opacity = 0
+        layer.addSublayer(touchInk)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -57,6 +63,7 @@ final class BearySealArtwork: UIView {
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
         if loaded, traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+            stopAmbient()
             refreshAppearance()
         }
     }
@@ -68,11 +75,76 @@ final class BearySealArtwork: UIView {
         frost.frame = Self.mediaFrame(width: bounds.width)
     }
 
+    // Existing independent texture only. One compositor opacity animation,
+    // no per-frame drawing or input-derived shape. Its model opacity is unchanged.
+    func setBreathing(_ enabled: Bool) {
+        guard enabled != breathing else { return }
+        breathing = enabled
+        let plane = ink[2].layer
+        if !enabled {
+            plane.removeAnimation(forKey: Self.breathKey)
+            return
+        }
+        let baseline = plane.opacity
+        let breathe = CAKeyframeAnimation(keyPath: "opacity")
+        breathe.values = [baseline, baseline * 0.97, baseline, min(1, baseline * 1.03), baseline]
+        breathe.keyTimes = [0, 0.25, 0.5, 0.75, 1]
+        breathe.timingFunctions = (0..<4).map { _ in CAMediaTimingFunction(name: .easeInEaseOut) }
+        breathe.duration = 14
+        breathe.repeatCount = .infinity
+        breathe.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 15, preferred: 10)
+        plane.add(breathe, forKey: Self.breathKey)
+    }
+
+    // A single sparse synthetic overlay contracts towards the lock side.
+    // It never alters the underlying concealment or its layout.
+    func acknowledgeTouch() {
+        guard BearyMotion.allowsPersistentAnimation, bounds.width > 0 else { return }
+        setBreathing(false)
+        touchInk.removeAnimation(forKey: Self.touchKey)
+        let path = CGMutablePath()
+        let width = min(bounds.width, 144)
+        for index in 0..<18 {
+            let x = 6 + CGFloat((index * 37 + 11) % 131) / 131 * width
+            let y = 5 + CGFloat((index * 17 + 7) % 49)
+            let radius = CGFloat(index % 3 + 2) * 0.28
+            path.addEllipse(in: CGRect(x: x, y: y, width: radius * 2, height: radius * 2))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        touchInk.anchorPoint = .zero
+        touchInk.frame = bounds
+        touchInk.path = path
+        touchInk.fillColor = BearyColors.ink.resolvedColor(with: traitCollection).cgColor
+        touchInk.opacity = 0
+        CATransaction.commit()
+        let contraction = CABasicAnimation(keyPath: "transform.scale")
+        contraction.fromValue = 1
+        contraction.toValue = 0.15
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = [0, 0.28, 0]
+        fade.keyTimes = [0, 0.25, 1]
+        let group = CAAnimationGroup()
+        group.animations = [contraction, fade]
+        group.duration = 0.18
+        contraction.duration = group.duration
+        fade.duration = group.duration
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        group.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+        touchInk.add(group, forKey: Self.touchKey)
+    }
+
+    func stopAmbient() {
+        setBreathing(false)
+        touchInk.removeAnimation(forKey: Self.touchKey)
+    }
+
     /// At most four compositor animations. Model opacity stays intact on abort.
     private static let endOpacity: [Float] = [0.15, 0.52, 0.88, 0.65]
     private var planes: [CALayer] { ink.map { $0.layer } + (hasMedia ? [frost.layer] : []) }
 
     func beginDissolve(reduced: Bool) {
+        stopAmbient()
         let targets = reduced ? [layer] : planes
         for (index, target) in targets.enumerated() {
             let end: Float = reduced ? 0.55 : Self.endOpacity[index]
@@ -105,6 +177,7 @@ final class BearySealArtwork: UIView {
     }
 
     func reset() {
+        stopAmbient()
         layer.removeAnimation(forKey: Self.fadeKey)
         for plane in ink { plane.layer.removeAnimation(forKey: Self.fadeKey) }
         frost.layer.removeAnimation(forKey: Self.fadeKey)
