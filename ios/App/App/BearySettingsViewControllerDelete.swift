@@ -404,6 +404,7 @@ extension BearySettingsViewController {
         // 缓存，账号不在清除范围，注销时才失效，不在此清。
         for key in Array(defaults.dictionaryRepresentation().keys)
         where key.hasPrefix("beary.commentDraft.")
+            || key.hasPrefix("beary.commentInputReceipt.revision.")
             || key.hasPrefix("beary.mcp.executed.")
             || key.hasPrefix("bearyRecentSearches")
             || key.hasPrefix("beary.pastSelf.") {

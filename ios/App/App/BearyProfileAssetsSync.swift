@@ -1,5 +1,69 @@
 import Foundation
 
+/// Component revisions distinguish later input even when the user types
+/// back to the exact same string. A changed anchor keeps the new context.
+struct BearyCommentInputVersions: Equatable {
+    var text = UUID()
+    var image = UUID()
+    var anchor = UUID()
+
+    func clearsText(current: Self, sameText: Bool, markedText: Bool, sameDraft: Bool) -> Bool {
+        text == current.text && anchor == current.anchor && sameText && !markedText && sameDraft
+    }
+
+    func clearsImage(current: Self) -> Bool {
+        image == current.image && anchor == current.anchor
+    }
+}
+
+
+enum BearyCommentReceiptRetentionPolicy {
+    static func retains(ordinary: Bool, ownerUnchanged: Bool, writeAuthorized: Bool) -> Bool {
+        ownerUnchanged && (ordinary || writeAuthorized)
+    }
+}
+
+/// The durable text is independent of the current send. A different
+/// presentation may write even the same literal with a fresh revision.
+struct BearyCommentDraftStamp: Equatable {
+    let text: String?
+    let revision: String?
+
+    func stillOwns(_ current: Self, rawText: String, version: UUID) -> Bool {
+        self == current && (text ?? "") == rawText
+            && (revision == nil || revision == version.uuidString)
+    }
+
+    static func afterRetirement(_ current: Self, fresh: UUID = UUID()) -> (stamp: Self, version: UUID) {
+        if (current.text ?? "").isEmpty, let revision = current.revision,
+           let version = UUID(uuidString: revision) {
+            return (current, version)
+        }
+        // Never borrow a different presentation's nonempty B draft.
+        return (Self(text: nil, revision: fresh.uuidString), fresh)
+    }
+
+}
+
+/// A verified image hash is immutable for this UUID. It is retained only
+/// while the same page and input versions remain eligible for retry.
+struct BearyCommentRetryIdentity {
+    let page: UUID
+    let versions: BearyCommentInputVersions
+    let uuid: String
+    let createdAt: Int64
+    var preparedImageHash: String? = nil
+
+    func retainingPreparedHash(_ hash: String?, page currentPage: UUID,
+                               versions currentVersions: BearyCommentInputVersions) -> Self? {
+        guard page == currentPage, versions == currentVersions,
+              preparedImageHash == nil || hash == nil || preparedImageHash == hash else { return nil }
+        var result = self
+        if let hash { result.preparedImageHash = hash }
+        return result
+    }
+}
+
 // ===== 通用同步腿：profile-assets（头像／评论图本地化）=====
 //
 // 一条腿、三种独立集合（设计见 media-exceptions/DESIGN.md，Li 2026-12-13
@@ -1376,6 +1440,93 @@ enum BearyProfileAssetsStore {
         guard save(current, accountId: accountId, readTicket: readTicket) else { return nil }
         postChanged()
         return record
+    }
+
+    /// A UI send owns its original UUID, content and clear ticket until a
+    /// primary + last-good readback confirms the exact row. An ambiguous
+    /// write can be retried with the same identity without duplicating it.
+    static func commitConfirmedUIComment(
+        _ expected: BearyCommentSyncRecord, accountId: Int,
+        clearTicket: BearyLocalClearDurableState.LocalMutationTicket,
+        isAuthorized: () -> Bool
+    ) -> BearyCommentSyncRecord? {
+        BearyLocalClearDurableState.withLocalMutation(clearTicket) { () -> BearyCommentSyncRecord? in
+            mutationLock.lock()
+            defer { mutationLock.unlock() }
+            let storeKey = key(accountId: accountId)
+            let defaults = UserDefaults.standard
+            let backupKey = BearyAuxStoreGuard.lastGoodKey(forKey: storeKey)
+            // Missing primary with recovery evidence is not a fresh store.
+            // A present corrupt primary can still take the original strict,
+            // quarantined last-good recovery path under this exact ticket.
+            guard isAuthorized(),
+                  defaults.object(forKey: storeKey) != nil
+                    || !BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey),
+                  defaults.data(forKey: storeKey).map({ !BearyStoreSchema.isNewerThanSupported($0) }) ?? true,
+                  defaults.data(forKey: backupKey).map({ !BearyStoreSchema.isNewerThanSupported($0) }) ?? true,
+                  let current = setStrictUnderMutationLock(accountId: accountId, recoveryTicket: clearTicket),
+                  completeExportSet(accountId: accountId) == current,
+                  isAuthorized() else { return nil }
+            return applyConfirmedUIComment(expected, current: current, isAuthorized: isAuthorized,
+                write: { proposed in
+                    guard save(proposed, accountId: accountId, readTicket: clearTicket,
+                               mayCommit: isAuthorized) else { return false }
+                    postChanged()
+                    return true
+                }, confirms: { confirmsCommentMutationSave($0, accountId: accountId) },
+                canRepairReplica: { exact in
+                    guard isAuthorized(), let primary = defaults.data(forKey: storeKey),
+                          !BearyStoreSchema.isNewerThanSupported(primary),
+                          let primarySet = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: primary),
+                          primarySet == exact else { return false }
+                    // Only a genuinely absent replica or the exact previous
+                    // table is safe to repair. Never override unknown data
+                    // or a tombstone with an old retry.
+                    if defaults.object(forKey: backupKey) == nil {
+                        return !BearyAuxStoreGuard.hasExportRecoveryEvidence(forKey: storeKey)
+                    }
+                    guard let backup = defaults.data(forKey: backupKey),
+                          !BearyStoreSchema.isNewerThanSupported(backup),
+                          let prior = try? JSONDecoder().decode(BearyProfileAssetsSet.self, from: backup) else { return false }
+                    return prior == exact || isExactUICommentPredecessor(prior, of: exact, added: expected)
+                })
+        } ?? nil
+    }
+
+    static func isExactUICommentPredecessor(_ prior: BearyProfileAssetsSet,
+                                           of current: BearyProfileAssetsSet,
+                                           added: BearyCommentSyncRecord) -> Bool {
+        guard !added.deleted, prior.avatar == current.avatar,
+              current.comments.filter({ $0.uuid == added.uuid }) == [added],
+              !prior.comments.contains(where: { $0.uuid == added.uuid }) else { return false }
+        return prior.comments.sorted { $0.uuid < $1.uuid }
+            == current.comments.filter { $0.uuid != added.uuid }.sorted { $0.uuid < $1.uuid }
+    }
+
+    static func applyConfirmedUIComment(
+        _ expected: BearyCommentSyncRecord, current: BearyProfileAssetsSet,
+        isAuthorized: () -> Bool, write: (BearyProfileAssetsSet) -> Bool,
+        confirms: (BearyProfileAssetsSet) -> Bool,
+        canRepairReplica: (BearyProfileAssetsSet) -> Bool = { _ in false }
+    ) -> BearyCommentSyncRecord? {
+        guard !expected.deleted, !expected.entryId.isEmpty,
+              expected.content.count <= commentMaxContentCount,
+              !expected.content.isEmpty || expected.imageHash != nil,
+              isAuthorized() else { return nil }
+        let matches = current.comments.filter { $0.uuid == expected.uuid }
+        guard matches.count <= 1 else { return nil }
+        if let existing = matches.first {
+            guard existing == expected, isAuthorized() else { return nil }
+            if confirms(current) { return isAuthorized() ? existing : nil }
+            guard canRepairReplica(current), isAuthorized(), write(current),
+                  confirms(current), isAuthorized() else { return nil }
+            return existing
+        }
+        var proposed = current
+        proposed.comments.append(expected)
+        proposed.comments.sort { $0.uuid < $1.uuid }
+        guard isAuthorized(), write(proposed), confirms(proposed) else { return nil }
+        return expected
     }
 
     /// 删除评论：写墓碑本地立即生效，正文与图哈希剥离、字节不删
