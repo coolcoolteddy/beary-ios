@@ -60,6 +60,18 @@ enum BearyWishWallError: Error {
     /// 停发，不发请求；调用方显维护文案，不走普通失败重试口径。
     case disabled
 
+    /// 超时、回包缺失或无法解码都不能证明服务器没有收到发布。
+    var isUnconfirmed: Bool {
+        switch self {
+        case .network, .decoding:
+            return !isDisabled
+        case .server(let status):
+            return status == 0 || (200..<300).contains(status) || status == 408 || status >= 500
+        default:
+            return false
+        }
+    }
+
     /// perform 以 .network(.disabled) 透传时也能认出关停，
     /// 调用点不必逐个改映射（避 #4022 请求头 hunk）。
     var isDisabled: Bool {
@@ -81,6 +93,14 @@ private struct BearyWishListResponse: Decodable {
 private struct BearyWishCreateResponse: Decodable {
     var id: Int?
     var ok: Bool?
+    var error: String?
+
+    // 保留只回 ok 的成功格式。矛盾回包或无效行号不能作为清空输入的依据。
+    var confirmsCreation: Bool {
+        guard ok != false, (error ?? "").isEmpty else { return false }
+        if let id { return id > 0 }
+        return ok == true
+    }
 }
 
 /// 投票回包（公开给调用方：调用方以权威计数覆盖本地乐观值）。
@@ -200,7 +220,7 @@ enum BearyWishWallAPI {
                 return
             }
             guard let response = try? decoder.decode(BearyWishCreateResponse.self, from: data),
-                  response.id != nil || response.ok == true else {
+                  response.confirmsCreation else {
                 completion(.failure(.decoding))
                 return
             }
