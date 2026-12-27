@@ -86,7 +86,7 @@ extension BearyProfileViewController {
             resetRandomPersonMemoryPresentation()
             return
         }
-        let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        let pool = reviewLeafRows(BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend))
         guard let fresh = pool.first(where: { $0.id == entryId }) else {
             // 旧篇已不在池里（已删 / 翻回私密 / 语料已换目标）：不进详情，
             // 就地按现行口径重抽，池空则藏卡并明示，不静默无反应。
@@ -94,6 +94,7 @@ extension BearyProfileViewController {
                 currentWalkEntry = next
                 randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
                 lastWalkId = next.id
+                leafCursor.entryID = next.id
                 renderRandom(visible: pool)
                 // 随机卡内容换了高度：只重算表头脚部高度钉住旧值（与
                 // thisDay 展开同款），须一并重算脚部。
@@ -110,11 +111,16 @@ extension BearyProfileViewController {
         }
         currentWalkEntry = fresh
         randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
-        onOpenEntry?(fresh)
+        guard !randomCard.isHidden, let authorized = liveReviewEntry(fresh.id) else { return }
+        onOpenEntry?(authorized)
     }
 
     @objc func randomShuffleTapped() {
         let pool = BearyProfilePersonalLogic.visibleEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
+        shuffleVisibleMemories(reviewLeafRows(pool))
+    }
+
+    private func shuffleVisibleMemories(_ pool: [Entry]) {
         guard !pool.isEmpty else {
             // 池空：旧代码静默返回、无任何提示；明示并藏卡，不留旧篇空壳。
             BearyToast.show(in: view, message: NSLocalizedString("profile.random.no_entries", comment: ""))
@@ -128,10 +134,12 @@ extension BearyProfileViewController {
             BearyToast.show(in: view, message: NSLocalizedString("profile.random.only_one", comment: ""))
             return
         }
-        guard let next = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: currentWalkEntry?.id) else { return }
+        guard let candidate = BearyProfilePersonalLogic.memoryEntry(pool: pool, excludingId: currentWalkEntry?.id),
+              let next = liveReviewEntry(candidate.id) else { return }
         currentWalkEntry = next
         randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
         lastWalkId = next.id
+        leafCursor.entryID = next.id
         animateRandomSwap(to: next)
         if headerWidthValue > 0 { layoutHeaderForced(widthValue: headerWidthValue) }
     }
@@ -146,10 +154,13 @@ extension BearyProfileViewController {
             return
         }
         randomWalkSwapEntryId = entryId
+        reviewFragment.layer.removeAllAnimations()
+        randomTagsScrollView.layer.removeAllAnimations()
         guard !UIAccessibility.isReduceMotionEnabled, randomContentStack.window != nil else {
             applyRandomEntryContent(entry)
             randomContentStack.alpha = 1
-            randomThumbView.alpha = 1
+            reviewFragment.alpha = 1
+            randomTagsScrollView.alpha = 1
             refreshModulesLayoutPreservingInputFocus()
             randomWalkSwapEntryId = nil
             if !randomMemoryAXRevoked, let announcement = randomContentStack.accessibilityLabel {
@@ -158,12 +169,13 @@ extension BearyProfileViewController {
             return
         }
         applyRandomEntryContent(entry)
-        randomContentStack.alpha = 0
-        randomThumbView.alpha = 0
+        reviewFragment.alpha = 0.72
+        randomTagsScrollView.alpha = 0.72
         // 先量新高再弹簧落位：脚部高度重算与淡入同动画，高度变化不跳。
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.beginFromCurrentState], animations: { // beary-lint: allow —— 2026-12-14 Li 定换篇弹簧 0.25/damping 0.7
+        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.7, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: { // beary-lint: allow —— 2026-12-14 Li 定换篇弹簧 0.25/damping 0.7
             self.randomContentStack.alpha = 1
-            self.randomThumbView.alpha = 1
+            self.reviewFragment.alpha = 1
+            self.randomTagsScrollView.alpha = 1
             self.refreshModulesLayoutPreservingInputFocus()
             self.view.layoutIfNeeded()
         }, completion: { [weak self] _ in
@@ -396,42 +408,22 @@ extension BearyProfileViewController {
         } else {
             randomBodyGIFOverlay.attach(to: randomBodyLabel, gifKeys: entry.images ?? [])
         }
-        // 无卡片改版：正文下双图并排，取前两图；无图整行隐藏不占位。
-        // 换篇先拆掉上一篇的高度约束，再按占位高重装，避免旧高度叠在新图上。
-        let photoKeys = Array((entry.images ?? []).filter { !$0.isEmpty }.prefix(2))
-        randomPhotoKeys = photoKeys
-        resetMemoryPhotoHeight(randomThumbView, slot: 0)
-        resetMemoryPhotoHeight(randomThumbView2, slot: 1)
-        for (index, thumbView) in [randomThumbView, randomThumbView2].enumerated() {
-            guard index < photoKeys.count else {
-                thumbView.isHidden = true
-                thumbView.bearySetImage(url: nil)
-                continue
-            }
-            thumbView.isHidden = false
-            let key = photoKeys[index]
-            if let localImage = BearySampleDiaries.bundledImage(forKey: key) {
-                thumbView.bearySetImage(url: nil)
-                thumbView.image = localImage
-                applyMemoryPhotoHeight(thumbView, image: localImage, slot: index, key: key, attempt: 0)
-            } else {
-                thumbView.bearySetImage(
-                    url: BearyImageURLs.imageURL(key: key, thumb: true),
-                    placeholder: nil,
-                    downsampleToWidth: 200 * UIScreen.main.scale,
-                    onSuccess: { [weak self] image in
-                        self?.applyMemoryPhotoHeight(thumbView, image: image, slot: index, key: key, attempt: 0)
-                    })
-                // 同 URL 重配会直接返回、不再回调；已显示或缓存命中的图当场定高。
-                if let shown = thumbView.image {
-                    applyMemoryPhotoHeight(thumbView, image: shown, slot: index, key: key, attempt: 0)
-                }
-            }
-        }
+        updateReviewFragmentLayout()
+        resetMemoryPhotoHeight(randomThumbView)
+        bindReviewPrint(memoryPrint, entry: entry, onSuccess: { [weak self] image, id in
+            guard let self else { return }
+            self.applyMemoryPhotoHeight(self.randomThumbView, image: image, id: id, attempt: 0)
+        })
         refreshModuleTagsRow(scrollView: randomTagsScrollView, stack: randomTagsStack, heightConstraint: randomTagsHeightConstraint, tags: entry.tags)
     }
 
-    func renderRandom(visible: [Entry]) {
+    func renderRandom(visible candidates: [Entry]) {
+        let visible = reviewLeafRows(candidates)
+        randomShuffleButton.isHidden = visible.count <= 1
+        reviewFragment.layer.removeAllAnimations()
+        randomTagsScrollView.layer.removeAllAnimations()
+        reviewFragment.alpha = 1
+        randomTagsScrollView.alpha = 1
         guard !visible.isEmpty else {
             // 卡片隐藏时必须同步清空当前条目：旧代码只藏卡不清空，
             // 隐藏后的旧篇仍留在 currentWalkEntry 里，可被点按传进详情。
@@ -442,7 +434,8 @@ extension BearyProfileViewController {
             return
         }
         BearyMotion.setHidden(false, on: randomCard)
-        if let current = currentWalkEntry, let fresh = visible.first(where: { $0.id == current.id }) {
+        if let id = currentWalkEntry?.id { leafCursor.entryID = id }
+        if let fresh = leafCursor.resolve(in: visible, id: { $0.id }) {
             // 保留同篇，不保留旧模型：新语料到达后正文、人物和来源一起更新。
             currentWalkEntry = fresh
             randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
@@ -450,6 +443,7 @@ extension BearyProfileViewController {
             currentWalkEntry = next
             randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner
             lastWalkId = next.id
+            leafCursor.entryID = next.id
         } else {
             // 同上：隐藏分支必须清空当前条目，防旧篇残留后被点按。
             currentWalkEntry = nil
@@ -506,6 +500,7 @@ extension BearyProfileViewController {
             yearCard.accessibilityLabel = nil
             return
         }
+        yearCard.setReviewHeading(String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year))
         yearSummaryLabel.text = NSString.localizedStringWithFormat(NSLocalizedString("profile.year_summary", comment: "") as NSString, entrance.count) as String
         yearCard.accessibilityLabel = [String(format: NSLocalizedString("profile.year_review.accessibility_label", comment: ""), entrance.year), yearSummaryLabel.text ?? ""].joined(separator: "，")
     }
@@ -528,46 +523,27 @@ extension BearyProfileViewController {
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    func resetMemoryPhotoHeight(_ thumb: UIImageView, slot: Int) {
-        let existing = slot == 0 ? randomThumbHeightConstraint : randomThumb2HeightConstraint
-        let constraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
-            on: thumb, existing: existing, height: BearyMemoryPhotoLayout.placeholderHeight)
-        if slot == 0 {
-            randomThumbHeightConstraint = constraint
-        } else {
-            randomThumb2HeightConstraint = constraint
-        }
+    func resetMemoryPhotoHeight(_ thumb: UIImageView) {
+        randomThumbHeightConstraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
+            on: thumb, existing: randomThumbHeightConstraint, height: BearyMemoryPhotoLayout.placeholderHeight)
     }
 
-    func applyMemoryPhotoHeight(_ thumb: UIImageView, image: UIImage, slot: Int, key: String, attempt: Int) {
-        guard slot < randomPhotoKeys.count, randomPhotoKeys[slot] == key else { return }
+    func applyMemoryPhotoHeight(_ thumb: UIImageView, image: UIImage, id: BearyProfilePhotoID, attempt: Int) {
+        guard liveReviewPrint(memoryPrint, id: id), randomPhotoKeys.first == id.imageKey,
+              thumb.image === image else { return }
         view.layoutIfNeeded()
-        let width = memoryPhotoDisplayWidth(thumb)
+        let width = thumb.bounds.width
         if width <= 1 {
             guard attempt < 3 else { return }
             DispatchQueue.main.async { [weak self] in
-                self?.applyMemoryPhotoHeight(thumb, image: image, slot: slot, key: key, attempt: attempt + 1)
+                self?.applyMemoryPhotoHeight(thumb, image: image, id: id, attempt: attempt + 1)
             }
             return
         }
-        let height = BearyMemoryPhotoLayout.displayHeight(imageSize: image.size, displayWidth: width)
-        let existing = slot == 0 ? randomThumbHeightConstraint : randomThumb2HeightConstraint
-        if let existing, existing.isActive, abs(existing.constant - height) < 0.5 {
-            return
-        }
-        let constraint = BearyMemoryPhotoLayout.replaceHeightConstraint(on: thumb, existing: existing, height: height)
-        if slot == 0 {
-            randomThumbHeightConstraint = constraint
-        } else {
-            randomThumb2HeightConstraint = constraint
-        }
+        let height = max(44, BearyMemoryPhotoLayout.displayHeight(imageSize: image.size, displayWidth: width))
+        if let existing = randomThumbHeightConstraint, existing.isActive, abs(existing.constant - height) < 0.5 { return }
+        randomThumbHeightConstraint = BearyMemoryPhotoLayout.replaceHeightConstraint(
+            on: thumb, existing: randomThumbHeightConstraint, height: height)
         refreshModulesLayoutPreservingInputFocus()
-    }
-
-    func memoryPhotoDisplayWidth(_ thumb: UIImageView) -> CGFloat {
-        if thumb.bounds.width > 1 { return thumb.bounds.width }
-        let rowWidth = thumb.superview?.bounds.width ?? 0
-        if rowWidth > 1 { return max((rowWidth - BearySpace.sm) / 2, 1) }
-        return 0
     }
 }

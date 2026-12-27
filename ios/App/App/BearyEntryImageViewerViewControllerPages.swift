@@ -53,8 +53,12 @@ extension BearyEntryImageViewerViewController {
     func retireProfilePages() {
         guard profilePages != nil else { return }
         profileSourceIsCurrent = { false }
+        reviewPhotoRead = nil
+        reviewPhotoChrome?.clear()
         profilePages = nil
         viewIfLoaded?.isHidden = true
+        viewIfLoaded?.accessibilityElementsHidden = true
+        viewIfLoaded?.isUserInteractionEnabled = false
         profileTransitionImage?.image = nil
         profileTransitionImage?.isHidden = true
         onRequestMorePages = nil
@@ -107,6 +111,7 @@ extension BearyEntryImageViewerViewController {
             && currentIndex == imageKeys.count - 1
             && (isRequestingMorePages || loadMoreFailed)
         loadMoreStack.isHidden = !show
+        reviewPhotoChrome?.update()
         guard show else {
             loadMoreSpinner.stopAnimating()
             return

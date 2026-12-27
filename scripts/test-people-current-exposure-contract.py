@@ -26,8 +26,10 @@ class PeopleExposureContract(unittest.TestCase):
         self.assertIn("current.featureData = nil", MODEL)
 
     def test_all_display_paths_and_late_photo_callbacks_share_proof(self):
-        self.assertIn("BearyPeopleStore.visibleGroups(in: peopleExposure)", PROFILE)
-        self.assertIn("groups: peopleGroups", PROFILE)
+        self.assertNotIn("visibleGroups(in: peopleExposure)", PROFILE)
+        self.assertIn("BearyPeopleStore.PresentationStamp(exposure: $0)", PROFILE)
+        self.assertIn("scan.accepts(projection.generation, projection.revision)", PEOPLE)
+        self.assertIn("proof: peopleExposure, stamp: peopleStamp", PROFILE)
         self.assertIn("let portraits = BearyPeopleStore.detailGroupProjection(in: proof)?.portraits", PEOPLE)
         self.assertIn("let unnamed = visibleGroups.filter", PEOPLE)
         self.assertIn("let named = portraits?.named ?? []", PEOPLE)
@@ -38,7 +40,7 @@ class PeopleExposureContract(unittest.TestCase):
         self.assertIn("allowed: exposure.ownedPhotos", PEOPLE)
         self.assertIn("visible = BearyPeopleExposurePolicy.visibleGroups(raw, allowed: allowed)", MODEL)
         self.assertIn("proof.allows(ref), BearyPeopleStore.photoRecognitionOn", PEOPLE)
-        self.assertIn("self.photoRefs.contains(ref)", PEOPLE)
+        self.assertIn("self.cachedPresentation?.photoRefs[position] == ref", PEOPLE)
         self.assertIn("exposure?.scope.isCurrent() == true", PEOPLE)
 
     def test_merge_action_uses_same_current_whole_group_proof(self):

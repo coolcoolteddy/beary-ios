@@ -110,7 +110,11 @@ extension BearyEntryImageViewerViewController {
     /// 只留图片本身做回到原处的主角；淡出兜底路径不调它，旧图随 fromView 一起淡出。
     func setDismissChromeHidden(_ hidden: Bool) {
         counterLabel.isHidden = hidden ? true : imageKeys.count <= 1
-        dotsStack.isHidden = hidden ? true : (imageKeys.count <= 1 || imageKeys.count > 20)
+        dotsStack.isHidden = hidden || reviewPhotoChrome != nil || imageKeys.count <= 1 || imageKeys.count > 20
+        if let paper = reviewPhotoChrome {
+            paper.views.forEach { $0.isHidden = hidden }
+            if !hidden { paper.update() }
+        }
         closeButton.isHidden = hidden
         viewEntryButton.isHidden = hidden
         retryButton.isHidden = hidden ? true : !isFailed
@@ -127,6 +131,7 @@ extension BearyEntryImageViewerViewController {
     /// 日记」入口时不碰懒加载钮，免得为藏栏把它实例化出来。
     var chromeViews: [UIView] {
         var views: [UIView] = [counterLabel, closeButton, loadMoreStack, dotsStack]
+        if let paper = reviewPhotoChrome { views += paper.views }
         if hasViewEntry {
             views.append(viewEntryButton)
         }
@@ -174,7 +179,7 @@ extension BearyEntryImageViewerViewController {
         // ①-6：只改最底层遮罩的 opacity（0.92→0，与拖动进度同驱）；
         // view 背景已是透明，不再改 backgroundColor。遮罩全透后露出的
         // 即拖动开始时插好的后面界面（见 prepareUnderlyingViewForDismissDrag）。
-        dismissScrimView.alpha = 0.92 * (1 - p)
+        dismissScrimView.alpha = (reviewPhotoChrome == nil ? 0.92 : 1) * (1 - p)
         applyChromeAlpha()
     }
 
@@ -216,7 +221,7 @@ extension BearyEntryImageViewerViewController {
 
     func resetDismissDragAppearance() {
         // ①-6：复位同步改遮罩 alpha 回 0.92（与 applyDismissDragProgress 同口径）。
-        dismissScrimView.alpha = 0.92
+        dismissScrimView.alpha = reviewPhotoChrome == nil ? 0.92 : 1
         // 拖关进度清零，chrome 回到点按显隐态（藏栏时回弹后仍藏）。
         dismissDragProgress = 0
         applyChromeAlpha()

@@ -34,26 +34,39 @@ extension BearyDiaryMapViewController {
     func tableView(_ tableView: UITableView, viewForHeaderInSection section: Int) -> UIView? {
         guard mapSource.isCurrent, diaryMapSections.indices.contains(section), diaryMapSections[section] == .main, let selected = selectedGroup else { return nil }
         let container = UIView()
-        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.buttonSmallFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byTruncatingTail)
+        container.backgroundColor = BearyReviewPaper.page
+        let titleLabel = BearySettingsUI.makeLabel(font: BearyDynamicType.titleBoldFont(), color: BearyColors.ink, lines: 0, alignment: .natural, lineBreakMode: .byWordWrapping)
+        titleLabel.accessibilityTraits.insert(.header)
+        titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.text = String(format: NSLocalizedString("map.group_header_format", comment: ""), selected.key, selected.count)
         let backButton = UIButton(type: .system)
         backButton.translatesAutoresizingMaskIntoConstraints = false
+        backButton.setImage(BearyIconImages.image(named: "icon_back", pointSize: 16), for: .normal)
+        backButton.tintColor = BearyColors.ink
         backButton.setTitle(NSLocalizedString("map.all_places", comment: ""), for: .normal)
+        backButton.titleLabel?.numberOfLines = 0
+        backButton.bearyAddPressFeedback()
         backButton.setTitleColor(BearyColors.ink, for: .normal)
         backButton.titleLabel?.font = BearyDynamicType.secondaryFont()
         backButton.titleLabel?.adjustsFontForContentSizeCategory = true
         backButton.accessibilityLabel = NSLocalizedString("map.all_places", comment: "")
         backButton.addTarget(self, action: #selector(didTapShowAllLocations), for: .touchUpInside)
-        container.addSubview(titleLabel)
-        container.addSubview(backButton)
+        let row = UIStackView(arrangedSubviews: [titleLabel, backButton])
+        row.translatesAutoresizingMaskIntoConstraints = false
+        row.spacing = BearySpace.sm
+        let vertical = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+            || tableView.bounds.width < 350 || backButton.intrinsicContentSize.width > tableView.bounds.width * 0.4
+        row.axis = vertical ? .vertical : .horizontal
+        row.alignment = vertical ? .leading : .center
+        backButton.setContentCompressionResistancePriority(vertical ? .defaultHigh : .required, for: .horizontal)
+        container.addSubview(row)
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
-            titleLabel.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
-            titleLabel.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: backButton.leadingAnchor, constant: -8),
-            backButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
-            backButton.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            backButton.heightAnchor.constraint(equalToConstant: 44),
+            row.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: BearySpace.lg),
+            row.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -BearySpace.lg),
+            row.topAnchor.constraint(equalTo: container.topAnchor, constant: BearySpace.sm),
+            row.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -BearySpace.sm),
+            backButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            backButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         return container
     }
@@ -75,7 +88,7 @@ extension BearyDiaryMapViewController {
             let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapCell", for: indexPath)
             cell.selectionStyle = .none
             let entry = selected.entries[indexPath.row]
-            var config = cell.defaultContentConfiguration()
+            var config = reviewMapConfiguration(for: cell, group: false)
             cell.accessibilityLabel = nil
             let title = (entry.title ?? "").trimmed
             if !title.isEmpty {
@@ -118,8 +131,9 @@ extension BearyDiaryMapViewController {
             }
             config.secondaryText = secondary.nilIfEmpty
             cell.contentConfiguration = config
-            cell.accessoryView = nil
-            cell.accessoryType = .disclosureIndicator
+            if let printCell = cell as? BearyReviewMapCell {
+                bindReviewMapPrint(to: printCell, entry: entry)
+            }
             return cell
         }
         // 未选中：地点列表行——地点名＋篇数，点行与点地图标记进同一组日记。
@@ -129,7 +143,7 @@ extension BearyDiaryMapViewController {
         let cell = tableView.dequeueReusableCell(withIdentifier: "DiaryMapGroupCell", for: indexPath)
         cell.selectionStyle = .none
         let group = listedGroups[indexPath.row]
-        var config = cell.defaultContentConfiguration()
+        var config = reviewMapConfiguration(for: cell, group: true)
         // 2026-11-14 存经纬度：有坐标的组按当前语言重取过展示名时用它，否则用组键（存量文本）。
         config.text = groupDisplayNames[group.id] ?? group.key
         if transientFailedGroups.contains(where: { $0.id == group.id }) {
@@ -151,8 +165,8 @@ extension BearyDiaryMapViewController {
             retryIcon.isAccessibilityElement = false
             cell.accessoryView = retryIcon
         } else {
-            cell.accessoryView = nil
-            cell.accessoryType = .disclosureIndicator
+            cell.accessoryType = .none
+            cell.accessoryView = BearyReviewMapCell.arrow()
         }
         return cell
     }

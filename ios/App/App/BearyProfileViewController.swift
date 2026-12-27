@@ -121,16 +121,16 @@ class BearyProfileViewController: UIViewController {
     /// 随机上一次 id 全复位（scheduleModulesRefresh 内处理，不靠调用方记得清）。
     var modulesProfileId: Int?
     /// 语料代次：每次刷新 +1；在途旧代次回包直接丢弃，防切账号后旧页覆盖新语料。
-    var modulesGeneration = 0
+    var modulesGeneration = 0 { didSet { retireReviewProjection() } }
     /// 已拉到的作者条目（分页累积、按 id 去重）；未完成且无部分态时 renderModules
     /// 不画卡——半截语料的空白是假空白，会撒谎；部分态（缓存快照 / 游标缺失）
     /// 时照常画已有语料，但重试行明示未完整，不冒充全量聚合。
-    var modulesCorpus: [Entry] = []
+    var modulesCorpus: [Entry] = [] { didSet { retireReviewProjection() } }
     /// 语料两源：服务端 author 分页与本地桶（登录账号桶／游客 -1 桶）。
     /// modulesCorpus 恒为两源按 id 并集（mergeModulesCorpus），本地独有／
     /// 只留本机篇由此进全部模块；任一源更新即重并集。
     var modulesServerCorpus: [Entry] = []
-    var modulesLocalCorpus: [Entry] = []
+    var modulesLocalCorpus: [Entry] = [] { didSet { retireReviewProjection() } }
     var modulesCorpusComplete = false
     /// 新一轮 06：当前展示的语料是“未完整”的——本地缓存快照（未被网络核对）
     /// 或游标缺失截断的已加载部分。renderModules 遇此旗时照常画已有语料
@@ -194,6 +194,7 @@ class BearyProfileViewController: UIViewController {
         labelValue.translatesAutoresizingMaskIntoConstraints = false
         labelValue.text = NSLocalizedString("memory.tab.review", comment: "")
         labelValue.font = BearyDynamicType.largeTitleFont()
+        labelValue.numberOfLines = 0
         labelValue.adjustsFontForContentSizeCategory = true
         labelValue.textColor = BearyColors.ink
         labelValue.accessibilityTraits = .header
@@ -217,27 +218,97 @@ class BearyProfileViewController: UIViewController {
 
 // MARK: - 照片墙：数据源 = 模块语料（作者全量分页结果），不再单独立页拉取。
 
-    var photoSource: BearyProfilePhotoSource?
-    var serverPhotoSource: BearyProfilePhotoSource?
+    let reviewMoment = BearyReviewMomentView(frame: .zero)
+    var reviewWeek: BearyReviewWeek?
+    var reviewSlot = 0
+    var reviewWeekRequest = 0
+    var reviewRetainedDate: Date?
+    var reviewRetainedOwner: BearyBookmarkProjection.Owner?
+    weak var reviewDaySheet: BearyReviewDayViewController?
+
+    var photoSource: BearyProfilePhotoSource? { didSet { retireReviewProjection() } }
+    var serverPhotoSource: BearyProfilePhotoSource? { didSet { retireReviewProjection() } }
     var photoRefreshPending = false
     weak var photoWallViewer: BearyEntryImageViewerViewController?
+    let reviewPeopleMedia = BearyReviewMediaRetirement()
+    weak var reviewPeopleDetail: BearyPersonDetailViewController?
     var photoSourceIsCurrent: Bool {
         guard let source = photoSource, source.isCurrent, source.proof != nil,
               yearReviewCurrentSourceOwner() == source.owner else { return false }
         return modulesServerCorpus.isEmpty || serverPhotoSource?.isCurrent == true
     }
 
+    var annualReadRequest = 0
+    var reviewDayTimer: Timer?
+    var reviewPhotoRevision = 0
+    var reviewPhotoPending: Int?
+    var reviewIndex: ReviewPhotoIndex?
+    struct ReviewPhotoIndex {
+        let revision: Int
+        let rows: [Entry]
+        let items: [BearyProfilePhotoItem]
+        let pages: BearyProfilePhotoPages
+        let offsets: [BearyProfilePhotoID: Int]
+        let firstByEntry: [String: BearyProfilePhotoID]
+    }
+
+    func retireReviewProjection() {
+        reviewPeopleMedia.withdraw()
+        reviewPeopleDetail?.withdrawReviewPrints()
+        for map in mapSource.maps.allObjects { map.withdrawReviewMapPrints() }
+        reviewPhotoRevision &+= 1
+        reviewPhotoPending = nil
+        reviewIndex = nil
+        cachedPhotosFooterView?.isHidden = true
+        cachedPhotosFooterView = nil
+        cachedPhotosFooterSignature = nil
+        cachedPhotoIDs = []
+        cachedPreviewIDs = []
+        if reviewWeek != nil { withdrawReviewWeek() }
+    }
+
     var profilePhotoEntries: [Entry] {
         guard photoSourceIsCurrent else { return [] }
-        return BearyProfilePhotoItem.sourceRows(modulesCorpus, local: modulesLocalCorpus)
+        return reviewIndex?.rows ?? []
     }
 
     var photoWallPhotosValue: [BearyProfilePhotoItem] {
-        Self.profilePhotoItems(from: profilePhotoEntries, proof: photoSource?.proof,
-                               isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend)
+        guard photoSourceIsCurrent else { return [] }
+        return reviewIndex?.items ?? []
+    }
+
+    // One transient, proof-bound projection per accepted corpus, never a fallback.
+    func prepareReviewPhotos() {
+        guard reviewIndex == nil, reviewPhotoPending == nil, photoSourceIsCurrent,
+              let original = photoSource, let proof = original.proof else { return }
+        let revision = reviewPhotoRevision
+        reviewPhotoPending = revision
+        let merged = modulesCorpus, local = modulesLocalCorpus
+        let own = isOwnProfile, mutual = isMutualFriend
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let rows = BearyProfilePhotoItem.sourceRows(merged, local: local)
+            let items = Self.profilePhotoItems(from: rows, proof: proof, isOwnProfile: own, isMutualFriend: mutual)
+            let pages = BearyProfilePhotoPages(items)
+            let offsets = pages.offsets.filter { $0.value >= 0 }
+            let firstByEntry = Dictionary(pages.ids.map { ($0.entryId, $0) }, uniquingKeysWith: { first, _ in first })
+            let index = ReviewPhotoIndex(revision: revision, rows: rows, items: items, pages: pages,
+                                         offsets: offsets, firstByEntry: firstByEntry)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.reviewPhotoPending == revision else { return }
+                self.reviewPhotoPending = nil
+                guard self.reviewPhotoRevision == revision, self.photoSource === original,
+                      self.photoSourceIsCurrent else { return }
+                self.reviewIndex = index
+                self.reviewPeopleDetail?.reviewPhotosChanged()
+                self.updatePhotoSurfaces()
+                self.refreshReviewWeek()
+                self.reconcileReviewLeaves()
+            }
+        }
     }
 
     var cachedPhotoIDs: [BearyProfilePhotoID] = []
+    var cachedPreviewIDs: [BearyProfilePhotoID] = []
     /// 照片脚部缓存：签名 = 墙内 6 张 key + 全量张数 + 脚部宽度；
     /// 数据未变时复用旧视图，不重建、不重下图（防切 tab / 回填时墙闪一下）。
     var cachedPhotosFooterView: UIView?
@@ -383,14 +454,25 @@ class BearyProfileViewController: UIViewController {
     let thisDayBookmarkMarker = BearyBookmarkMarkerView(frame: .zero)
     let thisDayTitleLabel = BearyProfilePersonalModulesCard.entryTitleLabel()
     let thisDayBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
-    /// 那年今日右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
+    let reviewYears = BearyReviewYearTabs(frame: .zero)
+    var leafCursor = BearyReviewLeafCursor<BearyBookmarkProjection.Owner>()
+    var reviewPastYear: Int? {
+        get { leafCursor.year }
+        set { leafCursor.year = newValue }
+    }
+    var reviewLeafScope: BearyPeopleStore.ExposureScope?
+    let reviewSlip = UIStackView()
+    let reviewSlipDate = BearyReviewInkDate(frame: .zero)
+    let pastPrint = ProfilePhotoButton(type: .custom)
+    let memoryPrint = ProfilePhotoButton(type: .custom)
+    let reviewFragment = UIStackView()
+    /// The selected anniversary print and its handwritten diary date.
     let thisDayThumbView: UIImageView = {
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFill
         imageView.clipsToBounds = true
         imageView.backgroundColor = BearyColors.surface2
-        imageView.layer.cornerRadius = BearyCorners.single
         imageView.isHidden = true
         imageView.isAccessibilityElement = false
         return imageView
@@ -500,35 +582,20 @@ class BearyProfileViewController: UIViewController {
         return label
     }()
     let randomBodyLabel = BearyProfilePersonalModulesCard.bodyLabel()
-    /// 记忆回访右侧 72×72 缩略图（2026-12-14 加；无图整块隐藏不占位）。
+    /// First memory print. The full viewer still contains every occurrence.
     let randomThumbView: UIImageView = {
         let imageView = UIImageView()
         imageView.translatesAutoresizingMaskIntoConstraints = false
         imageView.contentMode = .scaleAspectFit
         imageView.clipsToBounds = true
         imageView.backgroundColor = BearyColors.surface2
-        imageView.layer.cornerRadius = BearyCorners.single
         imageView.isHidden = true
         imageView.isAccessibilityElement = false
         return imageView
     }()
     /// 记忆回访配图高度约束：换篇时先拆旧约束再装新约束。
     var randomThumbHeightConstraint: NSLayoutConstraint?
-    var randomThumb2HeightConstraint: NSLayoutConstraint?
-    /// 当前篇的配图 key：换篇后旧远程回调对不上就丢弃。
     var randomPhotoKeys: [String] = []
-    /// 记忆回访第二张照片（正文下双图并排）。
-    let randomThumbView2: UIImageView = {
-        let imageView = UIImageView()
-        imageView.translatesAutoresizingMaskIntoConstraints = false
-        imageView.contentMode = .scaleAspectFit
-        imageView.clipsToBounds = true
-        imageView.backgroundColor = BearyColors.surface2
-        imageView.layer.cornerRadius = BearyCorners.single
-        imageView.isHidden = true
-        imageView.isAccessibilityElement = false
-        return imageView
-    }()
     let randomContentStack: BearyAccessibleContentStackView = {
         let stackValue = BearyAccessibleContentStackView()
         stackValue.translatesAutoresizingMaskIntoConstraints = false
@@ -634,7 +701,7 @@ class BearyProfileViewController: UIViewController {
     /// tab 按钮/下划线/边线一律不动，header 底锚在 tab 区挪位后改为模块容器底）。
     /// 行内子视图与内部约束在 refreshFooter 里首次落位时一次接好（见
     /// mapEntryInternalConstraintsActivated），行本身逐次重设 frame 换进新脚部容器。
-    /// 图标一律官方包：icon_location + icon_chevron_right（铁律，不用 SF Symbol、不自绘）。
+    /// 回顾地图标题用折页图，地点标记和右箭头沿用原图标。
     let mapEntryRow: UIView = {
         let viewValue = UIView()
         viewValue.translatesAutoresizingMaskIntoConstraints = false
@@ -658,6 +725,7 @@ class BearyProfileViewController: UIViewController {
         return mapView
     }()
 
+    let mapEntryMark = BearyReviewPaper.glyph(.map)
     let mapEntryLabel: UILabel = {
         let lb = UILabel()
         lb.translatesAutoresizingMaskIntoConstraints = false
@@ -710,7 +778,12 @@ class BearyProfileViewController: UIViewController {
         // r17-C7：补注销跨日通知（与 viewDidLoad 注册配对）。
         NotificationCenter.default.removeObserver(self, name: UIApplication.willEnterForegroundNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIApplication.significantTimeChangeNotification, object: nil)
-        for name in BearyProfilePhotoSource.invalidations {
+        NotificationCenter.default.removeObserver(self, name: .bearyPeoplePrivacySourcesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .bearyLocalEntriesDidChange, object: nil)
+        NotificationCenter.default.removeObserver(self, name: BearyLocalClearDurableState.didBeginNotification, object: nil)
+        let removed: Set<Notification.Name> = [.bearyPeoplePrivacySourcesDidChange, .bearyLocalEntriesDidChange,
+                                               BearyLocalClearDurableState.didBeginNotification]
+        for name in BearyProfilePhotoSource.invalidations where !removed.contains(name) {
             NotificationCenter.default.removeObserver(self, name: name, object: nil)
         }
         NotificationCenter.default.removeObserver(self, name: .bearyPeopleExposureDidChange, object: nil)
@@ -723,9 +796,11 @@ class BearyProfileViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.bg
+        BearyReviewPaper.apply(to: self)
         view.bearyInstallTapToDismissKeyboard()
         buildModulesPage()
+        installReviewWeek()
+        installReviewLeaves()
         for name in BearyProfilePhotoSource.invalidations {
             NotificationCenter.default.addObserver(self, selector: #selector(photoAuthorityChanged), name: name, object: nil)
         }
@@ -777,6 +852,10 @@ class BearyProfileViewController: UIViewController {
         super.viewDidLayoutSubviews()
         updateColumnLayout()
         updateModuleScrollInsets()
+        if moduleContentView.frame.width > 0, headerWidthValue > 0,
+           abs(moduleContentView.frame.width - headerWidthValue) > 0.5 {
+            refreshFooter()
+        }
         // 批 E 挪位：入口行已落位、但宽度与当前列宽失配时（旋转 / iPad 分栏）
         // 重建模块层；尚未落位时不动（等数据既有 refreshFooter 落位，
         // 避免布局早期抢跑出空态模块层）。
@@ -806,6 +885,7 @@ class BearyProfileViewController: UIViewController {
 
     @objc private func handlePeopleExposureChanged() {
         guard isViewLoaded else { return }
+        refreshReviewWeek()
         refreshRandomPersonMemory()
         refreshFooter()
         startPeopleRecognitionIfNeeded()
@@ -926,6 +1006,8 @@ class BearyProfileViewController: UIViewController {
             // 超大字号单列：字号档变化时网格布局同步翻转（见 updateStatsGridLayout），
             // 再重算模块层高度。
             updateStatsGridLayout()
+            updateReviewFragmentLayout()
+            refreshReviewWeek()
             refreshFooter()
         }
     }
@@ -987,8 +1069,9 @@ class BearyProfileViewController: UIViewController {
     /// （模块组／照片区／地图行），由 layoutModuleLayer 装配。
     lazy var moduleScrollView: UIScrollView = {
         let scroll = BearyProfileModuleScrollView()
+        BearyReviewPaper.keepTopClear(scroll)
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.backgroundColor = BearyColors.bg
+        scroll.backgroundColor = BearyReviewPaper.page
         scroll.showsVerticalScrollIndicator = false
         scroll.showsHorizontalScrollIndicator = false
         scroll.contentInsetAdjustmentBehavior = .never

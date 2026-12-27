@@ -13,7 +13,7 @@ extension BearyProfileViewController {
     /// 服务端 scope 口径仍需抓包核对，App 侧不依赖服务端单点过滤。
     /// 暗格篇一律排除（2026-12-09 暗格）：照片墙与最新 3 篇不得再露暗格篇。
     /// 上锁篇一律排除（2026-12-11 日记上锁）：同上两处不得露锁住的内容。
-    static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
+    nonisolated static func isProfileDiaryDisplayable(entry: Entry, isOwnProfile: Bool, isMutualFriend: Bool = false) -> Bool {
         if !entry.isContentVisible { return false }
         if entry.isPlaceholder { return false }
         if entry.isSample { return false }
@@ -30,7 +30,7 @@ extension BearyProfileViewController {
     /// 置顶优先（2026-11-03 单槽位口径）：置顶篇（至多 1 篇）排最前、其余仍按
     /// createdAt 倒序——服务端已按置顶优先排，本处只防本地 createdAt 排序冲掉
     /// 置顶顺序，不做二次全量重排；置顶篇的 pinned 位由列表接口下发。
-    static func sortedDisplayableDiaryEntries(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [Entry] {
+    nonisolated static func sortedDisplayableDiaryEntries(from entries: [Entry], isOwnProfile: Bool, isMutualFriend: Bool = false) -> [Entry] {
         let filtered = entries.filter { isProfileDiaryDisplayable(entry: $0, isOwnProfile: isOwnProfile, isMutualFriend: isMutualFriend) }
         return filtered.enumerated().sorted(by: { left, right in
             if left.element.isPinned != right.element.isPinned { return left.element.isPinned }
@@ -44,7 +44,7 @@ extension BearyProfileViewController {
     /// 照片项：按所属日记时间倒序，同日记多图按原顺序；无图日记跳过。
     /// 他人相册按公开态过滤；本人相册按作者权限处理，不过滤。
     /// 日记筛选（isProfileDiaryDisplayable）一字不动。
-    static func profilePhotoItems(from entries: [Entry], proof: BearyProfilePhotoProof?,
+    nonisolated static func profilePhotoItems(from entries: [Entry], proof: BearyProfilePhotoProof?,
                                   isOwnProfile: Bool, isMutualFriend: Bool = false) -> [BearyProfilePhotoItem] {
         guard let proof else { return [] }
         let visible = sortedDisplayableDiaryEntries(from: entries.compactMap(proof.entry),

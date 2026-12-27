@@ -1597,6 +1597,14 @@ final class BearyProfilePersonalModulesCard: UIView {
         ])
     }
 
+    func setReviewHeading(_ text: String) {
+        titleLabel.text = text
+    }
+
+    func setReviewGlyph(_ glyph: BearyReviewPaper.TitleGlyph) {
+        headerStack.insertArrangedSubview(BearyReviewPaper.glyph(glyph), at: 0)
+    }
+
     func useQuietTitle() {
         titleLabel.font = BearyDynamicType.secondaryFont()
         titleLabel.textColor = BearyColors.gray

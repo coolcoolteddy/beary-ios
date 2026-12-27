@@ -123,9 +123,18 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 词汇指纹在途代次：每次 render / 切年即 +1；过期回调（旧年）到达时凭此丢弃。
     private var contentWidthCap: NSLayoutConstraint?
-    /// 标题右避让两态：胶囊在时避胶囊，胶囊藏时避顶栏边（不占位）。
-    private var titleTrailingToCapsule: NSLayoutConstraint?
-    private var titleTrailingToEdge: NSLayoutConstraint?
+    private var reviewSource: BearyReviewPresentation?
+    private var sourceCurrent: Bool { reviewSource?.current ?? true }
+
+    func bindReviewSource(_ source: BearyProfilePhotoSource) {
+        reviewSource = BearyReviewPresentation(self, source: source, annual: true)
+        reviewSource?.onRetire = { [weak self] in
+            self?.wordprintWatchdog?.cancel()
+            self?.wordprintRequest += 1
+            self?.onOpenEntry = nil
+            BearyReviewPresentation.clearOwnedContent(self?.viewIfLoaded)
+        }
+    }
     private var contentColumnIsWide = false
     private var wordprintRequest = 0
     /// 词汇指纹加载／失败占位（审查 G16 L13）：两节加载中先显「正在统计…」，不再直接
@@ -204,39 +213,28 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return button
     }()
 
-    /// 年度报告入口（Li 2026-12-13 定 v3）：回顾页不再单独一块，
-    /// 改本页右上角液态玻璃胶囊；只本人可见（与原入口卡同口径，
-    /// 无 Plus 门）。季节（2026-12-20 Li 定）：12 月 1 日至次年
-    /// 1 月 31 日可见，12 月进当年报告（算到今天）、1 月进上年
-    /// 全年；其余月份隐藏不占位。开发者模式强开时按当前选中年进。
-    private let annualReportButton: BearyGlassButton = {
-        let button = BearyGlassButton(type: .custom)
+    /// Season and developer preview rules remain in annualReportTargetYear.
+    private let annualReportButton: BearyHit44Button = {
+        let button = BearyHit44Button(type: .system)
         button.translatesAutoresizingMaskIntoConstraints = false
         button.setTitle(NSLocalizedString("annual_report.card_title", comment: ""), for: .normal)
         button.setTitleColor(BearyColors.ink, for: .normal)
-        button.tintColor = BearyColors.ink
-        button.glassInteractive = true
-        button.titleLabel?.font = BearyDynamicType.cappedFont(for: UIFont.systemFont(ofSize: 16, weight: .bold)) // beary-lint: allow
+        button.tintColor = BearyColors.orange
+        button.setImage(BearyIconImages.image(named: "icon_mail", pointSize: 23), for: .normal)
+        button.titleLabel?.font = BearyDynamicType.annualCappedButtonCompactFont()
+        button.titleLabel?.numberOfLines = 0
         button.titleLabel?.adjustsFontForContentSizeCategory = true
-        button.contentEdgeInsets = UIEdgeInsets(top: 0, left: BearySpace.md, bottom: 0, right: BearySpace.md)
+        button.contentHorizontalAlignment = .leading
         button.accessibilityLabel = NSLocalizedString("annual_report.card_title", comment: "")
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.bearyAddPressFeedback()
         return button
     }()
 
-    private let yearLabel: UILabel = {
-        let label = UILabel()
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = BearyDynamicType.annualCappedButtonCompactFont()
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = BearyColors.ink
-        label.textAlignment = .center
-        return label
-    }()
+    private let yearLabel = BearyReviewInkDate()
 
     private let contentScrollView: UIScrollView = {
         let scrollView = UIScrollView()
+        BearyReviewPaper.keepTopClear(scrollView)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         return scrollView
     }()
@@ -277,8 +275,15 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 上次渲染时的 Plus 门态；买完返回翻转才重渲（opt-B10）。
     private var lastRenderedPlusGate: Bool?
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        reviewSource?.check()
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        reviewSource?.check()
+        guard sourceCurrent else { return }
         updateAnnualReportEntry()
         let gate = BearyPlusGate.canUsePlusFeature(user: SessionManager.shared.currentUser)
         if let last = lastRenderedPlusGate, last != gate {
@@ -289,6 +294,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = FancyV12.paper
+        guard sourceCurrent else { return }
         setupTopBar()
         setupContentScrollView()
         render()
@@ -307,6 +313,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     // 审查 G16 L-06：顶栏不再自带返回钮——本页以 pageSheet 呈现，返回只剩
     // sheet 自身下滑关闭一个入口（此前页内返回钮与 sheet 返回重复）。
     private func setupTopBar() {
+        topBar.backgroundColor = view.backgroundColor
         topBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
         // 顶栏高只给下限时约束欠定：下方滚动区是弹性区，solver 会把
@@ -337,41 +344,37 @@ final class BearyYearReviewFancyViewController: UIViewController {
             titleLabel.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.tightGap),
         ])
 
+        let close = BearyHit44Button(type: .system)
+        close.translatesAutoresizingMaskIntoConstraints = false
+        close.tintColor = BearyColors.ink
+        close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
+        close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
+        close.addTarget(self, action: #selector(closeReview), for: .touchUpInside)
+        topBar.addSubview(close)
+        NSLayoutConstraint.activate([
+            close.widthAnchor.constraint(equalToConstant: 44),
+            close.heightAnchor.constraint(equalToConstant: 44),
+            close.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -BearySpace.md),
+            close.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: view.safeAreaLayoutGuide.leadingAnchor, constant: BearySpace.md),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -BearySpace.sm),
+        ])
+        for link in [prevYearButton, nextYearButton] {
+            link.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            link.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        }
+        annualReportButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998().isActive = true
         prevYearButton.addTarget(self, action: #selector(prevYearTapped), for: .touchUpInside)
         nextYearButton.addTarget(self, action: #selector(nextYearTapped), for: .touchUpInside)
-        let switcherStack = UIStackView(arrangedSubviews: [prevYearButton, yearLabel, nextYearButton])
-        switcherStack.translatesAutoresizingMaskIntoConstraints = false
-        switcherStack.axis = .horizontal
-        switcherStack.alignment = .center
-        switcherStack.spacing = BearySpace.sm
-        topBar.addSubview(switcherStack)
-        // 年份切换器挪左上角（Li 2026-12-13 定 v3）：右上角让给
-        // 年度报告玻璃胶囊。胶囊视觉高 36、热区由 BearyHit44Button
-        // 扩到 44；只本人且在季节内（或开发者强开）可见，
-        // 其余整钮隐藏不占位（显隐与标题避让见 updateAnnualReportEntry）。
         annualReportButton.addTarget(self, action: #selector(annualReportTapped), for: .touchUpInside)
-        topBar.addSubview(annualReportButton)
-        NSLayoutConstraint.activate([
-            switcherStack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 8),
-            switcherStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            prevYearButton.widthAnchor.constraint(equalToConstant: 32),
-            prevYearButton.heightAnchor.constraint(equalToConstant: 44),
-            nextYearButton.widthAnchor.constraint(equalToConstant: 32),
-            nextYearButton.heightAnchor.constraint(equalToConstant: 44),
-            annualReportButton.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
-            annualReportButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            annualReportButton.topAnchor.constraint(greaterThanOrEqualTo: topBar.topAnchor, constant: BearySpace.sm),
-            annualReportButton.bottomAnchor.constraint(lessThanOrEqualTo: topBar.bottomAnchor, constant: -BearySpace.sm),
-            annualReportButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: switcherStack.trailingAnchor, constant: BearySpace.sm),
-        ])
-        // 胶囊藏时标题右避让改对顶栏边，不被隐藏钮占位挤窄；
-        // 两态约束都建好，updateAnnualReportEntry 按显隐切换。
-        titleTrailingToCapsule = titleLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: annualReportButton.leadingAnchor, constant: -BearySpace.sm)
-        titleTrailingToEdge = titleLabel.trailingAnchor.constraint(
-            lessThanOrEqualTo: topBar.trailingAnchor, constant: -BearySpace.lg)
         updateAnnualReportEntry()
+    }
+
+    @objc private func closeReview() { dismiss(animated: BearyMotion.animated(true)) }
+
+    override func accessibilityPerformEscape() -> Bool {
+        closeReview()
+        return true
     }
 
     /// 年度报告入口指向的年份；nil = 入口隐藏。
@@ -405,14 +408,14 @@ final class BearyYearReviewFancyViewController: UIViewController {
         return hasEntry ? seasonYear : nil
     }
 
-    /// 按季节／强开刷新胶囊显隐与标题右避让（原位置不变，
-    /// 藏时不占位）。setupTopBar 与 viewWillAppear 各调一次，
-    /// 跨 12 月 1 日／2 月 1 日或改强开开关后回本页即对齐。
     private func updateAnnualReportEntry() {
-        let visible = annualReportTargetYear() != nil
-        annualReportButton.isHidden = !visible
-        titleTrailingToCapsule?.isActive = visible
-        titleTrailingToEdge?.isActive = !visible
+        let target = annualReportTargetYear()
+        annualReportButton.isHidden = target == nil
+        if let target {
+            let label = String(format: NSLocalizedString("annual_report.topbar_title", comment: ""), target)
+            annualReportButton.setTitle("  " + label, for: .normal)
+            annualReportButton.accessibilityLabel = label
+        }
     }
 
     /// 年度报告：按入口指向年进全屏故事式年度报告（只本人；免费前 4 页、
@@ -422,7 +425,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     /// 指向年无篇时不打开（入口已按此隐藏，仅兜底）。
     @objc private func annualReportTapped() {
         let now = Date()
-        guard presentedViewController == nil,
+        guard sourceCurrent, presentedViewController == nil,
               let targetYear = annualReportTargetYear(now: now) else { return }
         let devForced = BearyDeveloperMode.shared.isEnabled
             && BearyDevPreviewState.annualReportForcePreview
@@ -438,6 +441,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
         let data = AnnualReportData(entries: reportEntries, year: targetYear)
         let report = BearyAnnualReportViewController(data: data, entries: reportEntries, accountKey: accountKey)
         report.modalPresentationStyle = .fullScreen
+        report.reviewSource = reviewSource
+        reviewSource?.onReportRetire = { [weak report] in report?.withdrawAnnualReport() }
+        guard sourceCurrent else { return }
         present(report, animated: BearyMotion.animated(true), completion: nil)
     }
 
@@ -480,7 +486,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     private func selectYear(_ year: Int) {
-        guard year != selectedYear, availableYearValues.contains(year) else { return }
+        guard sourceCurrent, year != selectedYear, availableYearValues.contains(year) else { return }
         let direction: CGFloat = year > selectedYear ? 1 : -1
         selectedYear = year
         mainWordprint = nil
@@ -500,15 +506,17 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 self.contentStack.transform = .identity
             })
             BearyLabelFade.fadeIn(titleLabel, duration: BearyMotion.micro)
-            BearyLabelFade.fadeIn(yearLabel, duration: BearyMotion.micro)
         }
         requestWordprint()
     }
 
     private func render() {
         wordprintRequest += 1
-        titleLabel.text = String(format: NSLocalizedString("year_review.fancy.page_title", comment: ""), "\(selectedYear)")
-        yearLabel.text = String(format: NSLocalizedString("year_review.fancy.year_number", comment: ""), "\(selectedYear)")
+        titleLabel.text = NSLocalizedString("profile.year_review.title", comment: "")
+        yearLabel.text = String(selectedYear)
+        yearLabel.isAccessibilityElement = true
+        yearLabel.accessibilityLabel = String(format: NSLocalizedString("profile.year_label", comment: ""), selectedYear)
+        updateAnnualReportEntry()
         prevYearButton.isEnabled = availableYearValues.firstIndex(of: selectedYear).map { $0 + 1 < availableYearValues.count } ?? false
         nextYearButton.isEnabled = availableYearValues.firstIndex(of: selectedYear).map { $0 > 0 } ?? false
         prevYearButton.tintColor = prevYearButton.isEnabled ? BearyColors.ink : BearyColors.gray
@@ -565,10 +573,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
         addedSection = true
 
         // 分界线：基础段（上）与完整版新增十节（下）之间。
-        contentStack.addArrangedSubview(spacer(height: 48))
-        contentStack.addArrangedSubview(buildDivider())
-        contentStack.addArrangedSubview(spacer(height: 48))
-        addedSection = false
 
         // 年度回顾简版免费、完整版 Plus（2026-12-11 Li 定，覆盖
         // 2026-12-10 拆门）。免费档轻截断（2026-12-20 Li 批准预览）：
@@ -920,7 +924,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         // 看门狗：10 秒未到齐即判失败（见属性注释）。
         wordprintWatchdog?.cancel()
         let watchdog = DispatchWorkItem { [weak self] in
-            guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
+            guard let self = self, self.sourceCurrent, self.wordprintRequest == request, self.selectedYear == year else { return }
             guard self.mainWordprint == nil || self.seasonWordsArrived < Season.allCases.count else { return }
             self.showWordprintFailed()
         }
@@ -939,7 +943,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
             limit: 15,
             calendar: reviewCalendar
         ) { [weak self] wordprint in
-            guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
+            guard let self = self, self.sourceCurrent, self.wordprintRequest == request, self.selectedYear == year else { return }
             self.mainWordprint = wordprint
             self.updateWordSections(animated: true)
         }
@@ -957,7 +961,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 limit: 1,
                 calendar: reviewCalendar
             ) { [weak self] wordprint in
-                guard let self = self, self.wordprintRequest == request, self.selectedYear == year else { return }
+                guard let self = self, self.sourceCurrent, self.wordprintRequest == request, self.selectedYear == year else { return }
                 self.seasonWords[season] = wordprint.items.first?.word
                 self.seasonWordsArrived += 1
                 self.updateWordSections(animated: true)
@@ -993,12 +997,6 @@ final class BearyYearReviewFancyViewController: UIViewController {
     }
 
     private func sectionTitleView(text: String) -> UIView {
-        let dot = UIView()
-        dot.translatesAutoresizingMaskIntoConstraints = false
-        dot.backgroundColor = FancyV12.orange
-        dot.layer.cornerRadius = 3.5 // beary-lint: allow
-        dot.widthAnchor.constraint(equalToConstant: 7).isActive = true
-        dot.heightAnchor.constraint(equalToConstant: 7).isActive = true
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
         label.font = BearyDynamicType.annualCappedSectionTitleFont()
@@ -1006,12 +1004,8 @@ final class BearyYearReviewFancyViewController: UIViewController {
         label.textColor = BearyColors.ink
         label.numberOfLines = 0
         label.text = text
-        let row = UIStackView(arrangedSubviews: [dot, label])
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.axis = .horizontal
-        row.alignment = .center
-        row.spacing = BearySpace.sm
-        return row
+        label.accessibilityTraits.insert(.header)
+        return label
     }
 
     /// 注解数字橙色加粗（v12）：“最常写在 21 点”“比 2025 多写了 9 篇”里
@@ -1240,7 +1234,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
 
     /// 点词进详情（与最小版年报同款）。
     private func presentWordDetail(item: BearyProfilePersonalLogic.WordprintItem) {
-        guard presentedViewController == nil else { return }
+        guard sourceCurrent, presentedViewController == nil else { return }
         let detail = BearyWordprintDetailViewController(item: item, year: selectedYear)
         BearySystemSheet.presentPageSheet(detail, from: self)
     }
@@ -1806,7 +1800,7 @@ final class BearyYearReviewFancyViewController: UIViewController {
         monthLabel.textAlignment = .center
         monthLabel.text = monthName(month)
 
-        if let photo = photo, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
+        if sourceCurrent, let photo = photo, photo.entry.isContentExposable, let key = photo.imageKey, let url = BearyImageURLs.imageURL(key: key, thumb: BearyImageLoader.shared.shouldUseThumbnailOnly(forKey: key)) {
             let button = UIButton(type: .custom)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.backgroundColor = FancyV12.card
@@ -1838,7 +1832,9 @@ final class BearyYearReviewFancyViewController: UIViewController {
                 retry.widthAnchor.constraint(equalToConstant: 28),
                 retry.heightAnchor.constraint(equalToConstant: 28),
             ])
-            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360)
+            bearyFeedLoadImage(into: imageView, url: url, retryButton: retry, downsampleToWidth: 360) { [weak self, weak imageView] _ in
+                guard self?.sourceCurrent == true else { imageView?.bearySetImage(url: nil); return }
+            }
             cell.addArrangedSubview(button)
         } else {
             // v12：空月是卡片底＋虚线框（mockup 的 2 月格），不是实线描边。
@@ -1987,14 +1983,18 @@ final class BearyYearReviewFancyViewController: UIViewController {
     // MARK: - 点按
 
     @objc private func entryCardTapped(_ sender: UIButton) {
-        guard let entryId = sender.accessibilityIdentifier, !entryId.isEmpty,
+        guard sourceCurrent, let entryId = sender.accessibilityIdentifier, !entryId.isEmpty,
               let entry = filteredEntries.first(where: { $0.id == entryId && $0.isContentExposable }) else { return }
-        dismiss(animated: BearyMotion.animated(true)) { [weak self] in
-            self?.onOpenEntry?(entry)
+        let open = onOpenEntry
+        let proof = reviewSource
+        dismiss(animated: BearyMotion.animated(true)) {
+            guard proof?.current != false else { return }
+            open?(entry)
         }
     }
 
     @objc private func photoRetryTapped(_ sender: BearyFeedRetryButton) {
+        guard sourceCurrent, sender.isDescendant(of: view) else { return }
         bearyFeedPerformRetry(sender)
     }
 

@@ -20,6 +20,8 @@ struct BearyProfilePhotoID: Hashable {
 /// hidden copies and rows without photos. Keep only eligible photo entries.
 struct BearyProfilePhotoProof {
     private let permitted: [String: Entry]
+    // Constructed only for the annual presentation, never cached in the album.
+    private(set) var annualRows: [Entry]?
 
     init(primary: [Entry], blocked: Set<String>) {
         var seen = Set<String>()
@@ -39,7 +41,7 @@ struct BearyProfilePhotoProof {
         self.permitted = permitted
     }
 
-    static func read(accountId: Int, rows: BearyEntrySyncStore.RowSnapshot) -> Self? {
+    static func read(accountId: Int, rows: BearyEntrySyncStore.RowSnapshot, annual: Bool = false) -> Self? {
         guard rows.current(),
               let primary = BearyEntrySyncStore.strictPeopleProjectionEntries(
                 accountId: accountId, expectedPublication: rows.publication),
@@ -47,7 +49,37 @@ struct BearyProfilePhotoProof {
                 expectedSequence: rows.trash, expectedPublication: rows.publication),
               let blocked = BearyTombstoneStore.strictPeopleBlockedIds(accountId: accountId),
               rows.current() else { return nil }
-        return Self(primary: primary, blocked: blocked.union(trash))
+        var proof = Self(primary: primary, blocked: blocked.union(trash))
+        if annual {
+            guard let accepted = annualProjection(primary: primary, excluded: blocked.union(trash)),
+                  rows.current() else { return nil }
+            proof.annualRows = accepted
+        }
+        return proof
+    }
+
+    static func annualProjection(primary: [Entry], excluded: Set<String>) -> [Entry]? {
+        var accepted: [Entry] = []
+        var seen = Set<String>()
+        for var row in primary {
+            guard let id = row.id, !id.isEmpty, seen.insert(id).inserted else { return nil }
+            guard !excluded.contains(id), row.isCountable else { continue }
+            if row.isFaceLocked {
+                var metadata = Entry()
+                metadata.id = id
+                metadata.createdAt = row.createdAt
+                metadata.tzName = row.tzName
+                metadata.faceLocked = 1
+                accepted.append(metadata)
+            } else if row.isContentExposable {
+                row.isMine = true
+                accepted.append(row)
+            }
+        }
+        return accepted.sorted {
+            if $0.createdAt != $1.createdAt { return ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+            return ($0.id ?? "") > ($1.id ?? "")
+        }
     }
 
     /// Return the primary body, date and live-media references. Neither a cache
@@ -132,16 +164,19 @@ struct BearyProfilePhotoItem {
 struct BearyProfilePhotoPages: Equatable {
     let ids: [BearyProfilePhotoID]
     let liveKeys: [String?]
+    let offsets: [BearyProfilePhotoID: Int]
     var imageKeys: [String] { ids.map(\.imageKey) }
     var entryIds: [String?] { ids.map { $0.entryId } }
 
     init(_ items: [BearyProfilePhotoItem]) {
         ids = items.map(\.id)
+        // -1 is a permanent ambiguity marker, even with three identical candidates.
+        offsets = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { _, _ in -1 })
         liveKeys = items.map { $0.entry.liveVideos?[$0.imageKey] }
     }
 
     func index(of id: BearyProfilePhotoID) -> Int? {
-        guard let index = ids.firstIndex(of: id), index == ids.lastIndex(of: id) else { return nil }
+        guard let index = offsets[id], index >= 0, ids.indices.contains(index), ids[index] == id else { return nil }
         return index
     }
 

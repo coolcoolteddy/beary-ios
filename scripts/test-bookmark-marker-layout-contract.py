@@ -56,7 +56,9 @@ assert "bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil" in read("Bear
 random=read("BearyProfileViewControllerRandom.swift")
 assert "sourceOwner: randomBookmarkEntrySourceOwner" in random
 assert random.count("randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner") == 5
-retained=random.split("if let current = currentWalkEntry, let fresh",1)[1].split("} else if let next",1)[0]
+assert "let visible = reviewLeafRows(candidates)" in random
+assert "if let id = currentWalkEntry?.id { leafCursor.entryID = id }" in random
+retained=random.split("if let fresh = leafCursor.resolve(in: visible, id: { $0.id })",1)[1].split("} else if let next",1)[0]
 assert "currentWalkEntry = fresh" in retained
 assert "randomBookmarkEntrySourceOwner = reviewBookmarkCorpusOwner" in retained
 assert "searchBookmarkDataOwner" in search
@@ -65,7 +67,8 @@ actual_query=read("BearySearchViewControllerSearch.swift")
 assert "let bookmarkSourceOwner = BearyBookmarkStore.currentOwner()" in actual_query
 assert "self.searchBookmarkDataOwner = bookmarkSourceOwner == BearyBookmarkStore.currentOwner()" in actual_query
 assert "self.bindFreshSearchBookmarkMarkers(entries: mineResult.entries)" in actual_query
-assert "strongSelf.searchBookmarkDataOwner = nil" in actual_query
+assert "searchBookmarkDataOwner = nil" in actual_query.split("if trimmed.isEmpty {", 1)[1].split("showInitialState()", 1)[0]
+assert "searchBookmarkDataOwner = nil" in actual_query.split("retainedSearchDisplayOwner = nil", 1)[1].split("lastRenderedData = nil", 1)[0]
 assert "let bookmarkPageOwner = BearyBookmarkStore.currentOwner()" in read("BearySearchViewControllerSearchBox.swift")
 assert "BearyBookmarkStore.Observation" in read("BearyProfileViewController.swift")
 assert "bindReviewBookmarkMarker(thisDayBookmarkMarker, entryId: main.id" in read("BearyProfileViewControllerThisDay.swift")

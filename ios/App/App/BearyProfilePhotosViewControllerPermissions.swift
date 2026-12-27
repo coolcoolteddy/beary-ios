@@ -33,6 +33,14 @@ final class BearyProfilePhotoSource {
         return BearyProfilePhotoSource(ticket: self, proof: proof)
     }
 
+    func readingAnnual(for accountId: Int) -> BearyProfilePhotoSource? {
+        guard !Thread.isMainThread, accountId == owner.accountId, let rows,
+              BearyLocalClearDurableState.acceptsLocalMutation(clear),
+              let proof = BearyProfilePhotoProof.read(accountId: accountId, rows: rows, annual: true),
+              rows.current(), BearyLocalClearDurableState.acceptsLocalMutation(clear) else { return nil }
+        return BearyProfilePhotoSource(ticket: self, proof: proof)
+    }
+
     #if DEBUG
     static func screenshot(_ seed: [Entry]) -> BearyProfilePhotoSource {
         BearyProfilePhotoSource(ticket: BearyProfilePhotoSource(),
@@ -72,6 +80,7 @@ extension BearyProfilePhotosViewController {
 
     func invalidatePhotoRequests() {
         photosGeneration += 1
+        if photoSource != nil { renewPrintDates() }
         photosFetching = false
         isReloadingPhotos = false
         if photosFooterLoadingShown {

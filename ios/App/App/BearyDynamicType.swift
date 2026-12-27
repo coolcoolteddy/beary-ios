@@ -172,7 +172,7 @@ extension BearyDynamicType {
 
     /// 书页回顾的统计数字：使用原生衬线字，不改变全站统计 token。
     static func reviewMetricFont(primary: Bool) -> UIFont {
-        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: primary ? 56 : 36, weight: .semibold)), textStyle: .title1)
+        scaledFont(for: serifDesign(for: UIFont.systemFont(ofSize: primary ? 23 : 20, weight: .semibold)), textStyle: .title2)
     }
 
     /// 回访摘要的文章标题，独立于时间线卡片字号。

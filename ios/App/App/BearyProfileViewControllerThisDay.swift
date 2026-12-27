@@ -9,29 +9,67 @@ extension BearyProfileViewController {
     @discardableResult
     func openYearReview() -> Bool {
         guard yearReviewPageActive, isViewLoaded, !view.isHidden else { return false }
-        // The card counts locked diaries, but report content still excludes them.
-        // Match the card's metadata eligibility so a locked-only year opens too.
-        let countable = BearyProfilePersonalLogic.countableEntries(modulesCorpus, isOwn: isOwnProfile, isMutualFriend: isMutualFriend)
-        let entrance = BearyProfilePersonalLogic.yearReviewEntrance(countable: countable, isOwn: isOwnProfile)
-        // Do not open another year than the displayed one. Reconcile stale/cold
-        // presentation first; a current, loaded entrance is the only route.
-        guard !yearCard.isHidden, let entrance, renderedYearEntrance == entrance,
+        guard !yearCard.isHidden, let entrance = renderedYearEntrance,
               let owner = yearReviewCurrentSourceOwner(), renderedYearEntranceOwner == owner,
-              modulesCorpusComplete || modulesCorpusPartial || modulesLoadFailed,
-              presentedViewController == nil else {
+              isOwnProfile, let account = viewerUserIdValue, presentedViewController == nil else {
             refreshYearEntranceForCurrentDate()
             return false
         }
-        let sheet = BearyYearReviewFancyViewController(year: entrance.year, allEntries: countable, isOwn: isOwnProfile)
-        sheet.onOpenEntry = { [weak self] entry in self?.onOpenEntry?(entry) }
-        BearySystemSheet.presentPageSheet(sheet, from: self)
+        guard modulesCorpusComplete, !modulesCorpusPartial, !modulesLoadFailed,
+              let original = photoSource, photoSourceIsCurrent, original.owner == owner else {
+            annualSourceUnknown()
+            return false
+        }
+        let opening = original.ticketOnly
+        annualReadRequest &+= 1
+        let request = annualReadRequest
+        let generation = modulesGeneration
+        let expected = modulesCorpus
+        let localOnly = isGuestProfile || !BearySyncRouter.allowsBearyServerSync(accountId: account)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // A complete marker is required for synced accounts. Never use the recoverable
+            // or server payload as report content, including when it carries an equal ID.
+            let complete = localOnly || BearyEntrySyncStore.loadAllEntries(accountId: account, requireComplete: true) != nil
+            let strict = complete ? opening.readingAnnual(for: account) : nil
+            let expectedIDs = Set(expected.lazy.filter(\.isCountable).compactMap(\.id))
+            let verified = strict?.proof?.annualRows.map { Set($0.compactMap(\.id)) == expectedIDs } ?? false
+            DispatchQueue.main.async { [weak self] in
+                guard let self, request == self.annualReadRequest, self.yearReviewPageActive,
+                      self.presentedViewController == nil, self.viewIfLoaded?.isHidden == false,
+                      UIApplication.shared.applicationState == .active else { return }
+                guard verified, generation == self.modulesGeneration, self.photoSource === original,
+                      self.photoSourceIsCurrent, self.yearReviewCurrentSourceOwner() == owner,
+                      let ticket = strict, ticket.isCurrent, ticket.owner == owner,
+                      let countable = ticket.proof?.annualRows,
+                      self.renderedYearEntrance == entrance, self.renderedYearEntranceOwner == owner,
+                      BearyProfilePersonalLogic.yearReviewEntrance(countable: countable, isOwn: true) == entrance
+                else { self.annualSourceUnknown(); return }
+                let sheet = BearyYearReviewFancyViewController(year: entrance.year, allEntries: countable, isOwn: true)
+                sheet.bindReviewSource(ticket)
+                sheet.onOpenEntry = { [weak self] entry in
+                    guard let self, let id = entry.id, ticket.isCurrent,
+                          self.yearReviewCurrentSourceOwner() == owner, self.photoSourceIsCurrent,
+                          let current = ticket.proof?.annualRows?.first(where: { $0.id == id && $0.isContentExposable }),
+                          ticket.isCurrent else { return }
+                    self.onOpenEntry?(current)
+                }
+                guard ticket.isCurrent else { return }
+                BearySystemSheet.presentPageSheet(sheet, from: self)
+            }
+        }
         return true
+    }
+
+    private func annualSourceUnknown() {
+        refreshYearEntranceForCurrentDate()
+        BearyToast.show(in: view, message: NSLocalizedString("profile.modules.load_failed_retry", comment: ""))
+        if !photoSourceIsCurrent { photoAuthorityChanged() }
     }
 
     // MARK: 批 D —— 那年今日
 
     @objc func thisDayContentTapped() {
-        guard let entry = thisDayMainEntry else { return }
+        guard !thisDayCard.isHidden, let entry = liveReviewEntry(thisDayMainEntry?.id) else { return }
         onOpenEntry?(entry)
     }
 
@@ -48,10 +86,8 @@ extension BearyProfileViewController {
 
     @objc func thisDayEntryTapped(_ sender: UIButton) {
         guard let entryId = sender.accessibilityIdentifier, !entryId.isEmpty else { return }
-        // r17-C7：语料未到齐时展开行指向快照条目，回落快照里找。
-        guard let entry = modulesCorpus.first(where: { $0.id == entryId })
-            ?? cachedStatsSnapshot?.thisDayHistoryEntries?.first(where: { $0.id == entryId })
-            ?? cachedStatsSnapshot?.thisDayEntries.first(where: { $0.id == entryId }) else { return }
+        guard !thisDayCard.isHidden, !thisDayExpandStack.isHidden,
+              sender.isDescendant(of: thisDayExpandStack), let entry = liveReviewEntry(entryId) else { return }
         onOpenEntry?(entry)
     }
 
@@ -72,9 +108,10 @@ extension BearyProfileViewController {
     /// 那年今天渲染体：today/calendar 由调用方定——新语料与快照都走查看设备时区。
     /// allowsExpand=false 只用于旧快照子集降级（11-N2）：主显照常，
     /// 展开钮与展开栈不露，子集篇数不冒充全量计数。
-    func renderThisDayWithEntries(visible: [Entry], today: Date, calendar: Calendar, bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil, allowsExpand: Bool = true) {
+    func renderThisDayWithEntries(visible candidates: [Entry], today: Date, calendar: Calendar, bookmarkSourceOwner: BearyBookmarkProjection.Owner? = nil, allowsExpand: Bool = true) {
         // 语料为 0 时整卡隐藏；往年今天没写整卡隐藏（2026-12-17 定版），
         // 不编造、不拿别的日子顶替。
+        let visible = reviewLeafRows(candidates)
         guard !visible.isEmpty else {
             BearyMotion.setHidden(true, on: thisDayCard)
             thisDayMainEntry = nil
@@ -104,7 +141,9 @@ extension BearyProfileViewController {
             let fakeEntry = BearyDeveloperMode.shared.makeFakePastDayEntry(fakeYear: fakeYear, month: month, day: day)
             grouped = [BearyProfilePersonalLogic.ThisDayHistory(year: fakeYear, entries: [fakeEntry])]
         }
-        let history = grouped.first
+        let history = grouped.first(where: { $0.year == reviewPastYear }) ?? grouped.first
+        reviewPastYear = history?.year
+        reviewYears.set(years: allowsExpand ? grouped.map(\.year) : [], selected: history?.year)
         // 只列同月同日真有日记的年份（grouped 本身）：往年有任意日记
         // 但这一天没写的年份不出现入口、不占高度、无空文案（空模块
         // 直接隐藏）。语料未到齐时 grouped 只是已加载部分，展开入口
@@ -162,19 +201,13 @@ extension BearyProfileViewController {
         thisDayContentStack.accessibilityLabel = String(format: NSLocalizedString("profile.this_day.accessibility_label", comment: ""), [meta, thisDayTitle, body.string].filter { $0.isEmpty == false }.joined(separator: "，"))
         thisDayBodyLabel.isHidden = body.length == 0
         thisDayBodyGIFOverlay.attach(to: thisDayBodyLabel, gifKeys: main.images ?? [])
-        // 右侧 72×72 缩略图（与记忆回访同款）：首图，无图隐藏不占位。
-        if let firstKey = main.images?.first, !firstKey.isEmpty {
-            thisDayThumbView.isHidden = false
-            if let localImage = BearySampleDiaries.bundledImage(forKey: firstKey) {
-                thisDayThumbView.bearySetImage(url: nil)
-                thisDayThumbView.image = localImage
-            } else {
-                thisDayThumbView.bearySetImage(url: BearyImageURLs.imageURL(key: firstKey, thumb: true), placeholder: nil, downsampleToWidth: 72 * UIScreen.main.scale)
-            }
+        let parts = main.diaryCalendar.dateComponents([.month, .day], from: metaDate)
+        if let month = parts.month, let day = parts.day {
+            reviewSlipDate.text = String(format: "%02d.%02d", month, day)
         } else {
-            thisDayThumbView.isHidden = true
-            thisDayThumbView.bearySetImage(url: nil)
+            reviewSlipDate.text = ""
         }
+        bindReviewPrint(pastPrint, entry: main)
         refreshModuleTagsRow(scrollView: thisDayTagsScrollView, stack: thisDayTagsStack, heightConstraint: thisDayTagsHeightConstraint, tags: main.tags)
         // 展开态按年列出有记录的年份：先标年份、其下再列当年篇。
         // 总篇数不超过 1 时主显已是全部，不露展开钮。
@@ -188,10 +221,16 @@ extension BearyProfileViewController {
                 thisDayExpandStack.addArrangedSubview(thisDayYearRowLabel(year: group.year))
                 for entry in group.entries {
                     guard let entryId = entry.id else { continue }
-                    // Hit44：行高 ≥32、栈间距 8，上下各扩 6 不及间距，不抢邻行热区；视觉不动。
+                    // Independent reading targets, including image-only entries.
                     let rowButton = BearyHit44Button(type: .system)
                     rowButton.translatesAutoresizingMaskIntoConstraints = false
-                    rowButton.setAttributedTitle(personalTitleAttributed(entry: entry, font: BearyDynamicType.buttonRegularFont()), for: .normal)
+                    let label = personalTitleAttributed(entry: entry, font: BearyDynamicType.buttonRegularFont())
+                    if label.length > 0 {
+                        rowButton.setAttributedTitle(label, for: .normal)
+                    } else if let time = entry.createdAt {
+                        rowButton.setTitle(BearyLocalizedDate.timeStringPadded(
+                            from: Date(millisecondsSince1970: time), timeZone: entry.diaryCalendar.timeZone), for: .normal)
+                    }
                     rowButton.setTitleColor(BearyColors.ink, for: .normal)
                     rowButton.titleLabel?.font = BearyDynamicType.buttonRegularFont()
                     rowButton.titleLabel?.adjustsFontForContentSizeCategory = true
@@ -212,7 +251,7 @@ extension BearyProfileViewController {
                     }
                     thisDayExpandStack.addArrangedSubview(rowButton)
                     NSLayoutConstraint.activate([
-                        rowButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+                        rowButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
                     ])
                 }
             }

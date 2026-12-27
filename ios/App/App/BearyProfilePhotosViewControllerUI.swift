@@ -73,17 +73,23 @@ extension BearyProfilePhotosViewController {
     /// 数据写回后的公共出口，故跳转条在此处重算）。
     func updateMonthJumpStrip() {
         let sections = photoSections
+        for path in collectionView.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader)
+            where sections.indices.contains(path.section) {
+            let header = collectionView.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader,
+                                                         at: path) as? BearyProfilePhotosMonthHeaderView
+            header?.configure(title: printedMonth(path.section))
+        }
         let keys = sections.map { $0.key }.joined(separator: ",")
         guard sections.count > 1 else {
+            highlightedPrintMonth = nil
+            monthJumpStackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
             monthJumpScrollView.isHidden = true
             monthJumpHeightConstraint?.constant = 0
             lastMonthJumpKeys = keys
             return
         }
         monthJumpScrollView.isHidden = false
-        // 第 26 项：外层高 = chip 高 + 上下 tightGap，chip 高随字号算、最小 28
-        // （默认 28 + 12 = 40，与原固定值一致）。
-        let chipHeight = max(28, BearyDynamicType.buttonSmallFont().lineHeight.rounded(.up) + 8)
+        let chipHeight = max(44, BearyDynamicType.buttonSmallFont().lineHeight.rounded(.up) + BearySpace.sm)
         monthJumpHeightConstraint?.constant = chipHeight + BearySpace.tightGap * 2
         guard keys != lastMonthJumpKeys else { return }
         lastMonthJumpKeys = keys
@@ -92,22 +98,60 @@ extension BearyProfilePhotosViewController {
             let chip = BearyHit44Button(type: .custom)
             chip.translatesAutoresizingMaskIntoConstraints = false
             chip.setTitle(section.title, for: .normal)
-            chip.setTitleColor(BearyColors.ink, for: .normal)
+            chip.setTitleColor(BearyColors.gray, for: .normal)
+            chip.setTitleColor(BearyColors.ink, for: .selected)
             chip.titleLabel?.font = BearyDynamicType.buttonSmallFont()
             chip.titleLabel?.adjustsFontForContentSizeCategory = true
-            chip.backgroundColor = BearyColors.surface2
-            chip.layer.cornerRadius = 999
+            let underline = ReviewYearUnderline()
+            underline.backgroundColor = .clear
+            underline.isUserInteractionEnabled = false
+            underline.translatesAutoresizingMaskIntoConstraints = false
+            chip.addSubview(underline)
+            NSLayoutConstraint.activate([
+                underline.leadingAnchor.constraint(equalTo: chip.leadingAnchor, constant: BearySpace.sm),
+                underline.trailingAnchor.constraint(equalTo: chip.trailingAnchor, constant: -BearySpace.sm),
+                underline.bottomAnchor.constraint(equalTo: chip.bottomAnchor),
+                underline.heightAnchor.constraint(equalToConstant: BearySpace.sm),
+            ])
             chip.contentEdgeInsets = UIEdgeInsets(top: BearySpace.xs, left: BearySpace.pillHorizontalInset, bottom: BearySpace.xs, right: BearySpace.pillHorizontalInset)
-            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
+            chip.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            chip.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
             chip.tag = index
             chip.accessibilityLabel = String(format: NSLocalizedString("profile.photos.jump_to_accessibility", comment: ""), section.title)
             chip.addTarget(self, action: #selector(monthJumpChipTapped(_:)), for: .touchUpInside)
             chip.bearyAddPressFeedback()
             monthJumpStackView.addArrangedSubview(chip)
         }
+        highlightedPrintMonth = nil
+        markPrintMonth(collectionView.indexPathsForVisibleItems.map(\.section).min() ?? 0)
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === collectionView, !monthJumpScrollView.isHidden,
+              photoSourceIsCurrent, let first = collectionView.indexPathsForVisibleItems.map(\.section).min() else { return }
+        let atEnd = collectionView.contentSize.height > collectionView.bounds.height &&
+            collectionView.contentOffset.y + collectionView.bounds.height >= collectionView.contentSize.height - 1
+        markPrintMonth(atEnd ? photoSections.count - 1 : first)
+    }
+
+    private func markPrintMonth(_ index: Int) {
+        guard highlightedPrintMonth != index, photoSections.indices.contains(index),
+              monthJumpStackView.arrangedSubviews.indices.contains(index) else { return }
+        highlightedPrintMonth = index
+        for case let link as UIButton in monthJumpStackView.arrangedSubviews {
+            link.isSelected = link.tag == index
+            link.accessibilityTraits = link.isSelected ? [.button, .selected] : .button
+            link.subviews.first(where: { $0 is ReviewYearUnderline })?.isHidden = !link.isSelected
+        }
+        let link = monthJumpStackView.arrangedSubviews[index]
+        guard !monthJumpScrollView.isDragging, !monthJumpScrollView.isDecelerating, link.bounds.width > 0 else { return }
+        monthJumpScrollView.scrollRectToVisible(link.convert(link.bounds, to: monthJumpScrollView),
+                                                animated: BearyMotion.animated(true))
     }
 
     @objc func monthJumpChipTapped(_ sender: UIButton) {
+        guard photoSourceIsCurrent else { return }
+        markPrintMonth(sender.tag)
         scrollToMonthSection(sender.tag)
     }
 
@@ -120,7 +164,9 @@ extension BearyProfilePhotosViewController {
         let indexPath = IndexPath(item: 0, section: section)
         if let attributes = collectionView.layoutAttributesForSupplementaryElement(ofKind: UICollectionView.elementKindSectionHeader, at: indexPath) {
             let topInset = collectionView.adjustedContentInset.top
-            collectionView.setContentOffset(CGPoint(x: 0, y: max(attributes.frame.minY - topInset, -topInset)), animated: BearyMotion.animated(true))
+            let maximum = max(-topInset, collectionView.contentSize.height + collectionView.adjustedContentInset.bottom - collectionView.bounds.height)
+            let offset = min(maximum, max(attributes.frame.minY - topInset, -topInset))
+            collectionView.setContentOffset(CGPoint(x: 0, y: offset), animated: BearyMotion.animated(true))
         } else {
             collectionView.scrollToItem(at: indexPath, at: .top, animated: BearyMotion.animated(true))
         }

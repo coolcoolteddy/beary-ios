@@ -103,6 +103,7 @@ extension BearyEntryImageViewerViewController {
         guard hasViewEntry else { return }
         let ready = !isNavigating && displayedImageKey != nil && displayedImageKey == currentPhotoKey
         viewEntryButton.isEnabled = ready
+        reviewPhotoChrome?.update()
     }
 
     /// C1：圆点与总数同步（打开时与追加新页后都走这里）：≤20 张画圆点，
@@ -118,7 +119,7 @@ extension BearyEntryImageViewerViewController {
         // S2：计数取 max（本地图模式 imageKeys 为空时，计数／圆点不再按 0 张隐藏）。
         let totalCount = max(imageKeys.count, localImages.count)
         counterLabel.isHidden = totalCount <= 1
-        dotsStack.isHidden = totalCount <= 1 || totalCount > 20
+        dotsStack.isHidden = reviewPhotoChrome != nil || totalCount <= 1 || totalCount > 20
         // 超 20 张只留顶部计数：圆点容器已隐藏，不再逐张创建隐藏圆点
         // （每追加一页都会重建全部，隐藏视图的分配与布局纯属浪费）。
         if totalCount <= 20 {

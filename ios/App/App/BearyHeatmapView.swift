@@ -63,6 +63,50 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     private var configuredTimeZone = TimeZone.current
     /// V2 书页内的小热力图独立于全屏几何。
     private var isPaperEmbedded = false
+    var reviewRead: BearyProfilePhotoSource?
+    private var pendingRead: BearyProfilePhotoSource?
+    fileprivate private(set) var modelRead: BearyProfilePhotoSource?
+
+    /// A second, large-target representation of the same accessible days. No entry text or mood.
+    fileprivate var dayCount: Int { orderedAccessibilityDays.count }
+    fileprivate func reviewDay(at index: Int) -> (key: String, text: String)? {
+        guard orderedAccessibilityDays.indices.contains(index) else { return nil }
+        let day = orderedAccessibilityDays[dayCount - 1 - index]
+        guard let title = day.accessibilityLabel else { return nil }
+        return (day.dayKey, title)
+    }
+
+    fileprivate func selectReviewDay(_ key: String) {
+        guard accessibilityDaysByKey[key] != nil else { return }
+        _ = openWritingDay(key)
+    }
+
+    private var admission = BearyReviewHeatAdmission()
+
+    func retirePaperHeatmap() {
+        guard isPaperEmbedded else { return }
+        configureGeneration += 1
+        admission.retire()
+        pendingRead = nil
+        reviewRead = nil
+        modelRead = nil
+        concealExpiredModel()
+        isHidden = true
+    }
+
+    @objc private func hideExpiredRead() {
+        guard isPaperEmbedded, modelRead?.isCurrent != true else { return }
+        concealExpiredModel()
+        isHidden = true
+    }
+
+    private func concealExpiredModel() {
+        clearMoodTrail()
+        canvas.isHidden = true
+        summaryLabel.isHidden = true
+        accessibilityElementsHidden = true
+        isUserInteractionEnabled = false
+    }
 
     /// 自适应画布高（三方合版）：1 月月份名行 24＋实际行数×36；2–5 月每行
     /// 20、无日期轴不预留；6–12 月含日期轴，行距 19→17 平滑收。零篇
@@ -109,6 +153,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 全屏态：点格跳当天；卡片态点卡展开全屏。
     var isFullscreen = false
 
+    private let calendarMark = BearyReviewPaper.glyph("icon_calendar")
     private let titleLabel: UILabel = {
         let label = UILabel()
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -303,9 +348,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         summaryLabel.setContentHuggingPriority(.required, for: .horizontal)
         summaryLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(calendarMark)
         let insetConstraints = [
             titleLabel.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            calendarMark.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             scopeControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
@@ -316,6 +362,9 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         ]
         cardInsetConstraints = insetConstraints
         NSLayoutConstraint.activate(insetConstraints + [
+            calendarMark.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: calendarMark.trailingAnchor, constant: BearySpace.sm),
+            titleLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).bearyPriority998(),
             titleLabel.trailingAnchor.constraint(equalTo: scopeControl.leadingAnchor, constant: -8),
             scopeControl.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
             scopeControl.widthAnchor.constraint(equalToConstant: 104),
@@ -324,7 +373,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
             canvas.topAnchor.constraint(greaterThanOrEqualTo: summaryLabel.bottomAnchor, constant: BearySpace.sm),
             canvas.bottomAnchor.constraint(equalTo: legendStack.topAnchor, constant: -BearySpace.sm),
         ])
-        legendHeightConstraint = legendStack.heightAnchor.constraint(equalToConstant: 20).bearyPriority998()
+        legendHeightConstraint = legendStack.heightAnchor.constraint(greaterThanOrEqualToConstant: 20).bearyPriority998()
         legendHeightConstraint?.isActive = true
         canvasHeightConstraint = canvas.heightAnchor.constraint(
             equalToConstant: adaptiveCanvasHeight(monthCount: 0)).bearyPriority998()
@@ -336,6 +385,10 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 全屏副本是新实例，不受影响。
     func setEmbeddedInCard() {
         isPaperEmbedded = true
+        calendarMark.image = BearyReviewPaper.TitleGlyph.heat.image
+        for name in BearyProfilePhotoSource.invalidations {
+            NotificationCenter.default.addObserver(self, selector: #selector(hideExpiredRead), name: name, object: nil)
+        }
         titleLabel.font = BearyDynamicType.titleBoldFont()
         backgroundColor = .clear
         layer.cornerRadius = 0
@@ -427,7 +480,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     }
 
     func configure(entries: [Entry]) {
-        let generation = beginConfigure()
+        let generation = beginConfigure(visible: !entries.isEmpty)
         let captured = entries
         Self.heatmapModelQueue.async { [weak self] in
             let calendar = BearyProfilePersonalLogic.reviewCalendar(entries: captured)
@@ -448,7 +501,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     /// 逐月逐日建模在后台完成；建模期间保留上一份画面与文案，不先清空。
     func configure(dayCounts: [String: Int], earliestMs: Int?, timeZone: TimeZone = TimeZone.current,
                    dayEmoteKeys: [String: String] = [:]) {
-        let generation = beginConfigure()
+        let generation = beginConfigure(visible: !dayCounts.isEmpty)
         let counts = dayCounts
         let emotes = dayEmoteKeys
         Self.heatmapModelQueue.async { [weak self] in
@@ -462,14 +515,32 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    private func beginConfigure() -> Int {
+    private func beginConfigure(visible: Bool) -> Int {
+        pendingRead = reviewRead
         configureGeneration += 1
+        if isPaperEmbedded {
+            admission.begin(generation: configureGeneration, visible: visible)
+            if !visible || modelRead?.isCurrent != true {
+                concealExpiredModel()
+                isHidden = true
+            }
+        }
         return configureGeneration
     }
 
     /// 主线程只接收已建好的模型。代次不符则丢弃，旧内容继续显示。
     private func applyPreparedModel(_ model: BearyHeatmapPreparedModel, generation: Int, timeZone: TimeZone) {
         guard BearyHeatmapGridModel.accepts(resultGeneration: generation, currentGeneration: configureGeneration) else { return }
+        if isPaperEmbedded {
+            guard let pendingRead, pendingRead.isCurrent,
+                  admission.mayShow(generation: generation, current: reviewRead === pendingRead,
+                                    nonempty: !model.allMonths.isEmpty) else {
+                retirePaperHeatmap()
+                onPreparedModelApplied?()
+                return
+            }
+            modelRead = pendingRead
+        }
         preparedModel = model
         dayEmoteKeys = model.dayEmoteKeys
         configuredTimeZone = timeZone
@@ -485,6 +556,14 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         lineDisplayLink = nil
         lineProgress = 1
         canvas.setNeedsDisplay()
+        if isPaperEmbedded {
+            guard modelRead?.isCurrent == true else { hideExpiredRead(); return }
+            canvas.isHidden = false
+            summaryLabel.isHidden = false
+            accessibilityElementsHidden = false
+            isUserInteractionEnabled = true
+            isHidden = false
+        }
         onPreparedModelApplied?()
         if pendingEntranceAfterModel {
             pendingEntranceAfterModel = false
@@ -897,6 +976,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     // MARK: - 点按与读屏
 
     @objc private func scopeChanged() {
+        clearMoodTrail()
         scope = scopeControl.selectedSegmentIndex == 0 ? .month : .year
         guard todayYear > 0 else { notifyScopeChangeDeferred(); return }
         applyScopeState()
@@ -1061,7 +1141,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 
     @discardableResult
     private func presentFullscreen() -> Bool {
-        guard !presentingFullscreen else { return false }
+        guard !presentingFullscreen, !isPaperEmbedded || modelRead?.isCurrent == true else { return false }
         presentingFullscreen = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.presentingFullscreen = false
@@ -1070,7 +1150,7 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
         while let next = responder?.next {
             if let vc = next as? UIViewController {
                 let full = BearyHeatmapFullscreenViewController(source: self)
-                full.modalPresentationStyle = .fullScreen
+                full.modalPresentationStyle = isPaperEmbedded ? .overFullScreen : .fullScreen
                 vc.present(full, animated: false)
                 return true
             }
@@ -1083,8 +1163,12 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
     func makeFullscreenCopy(onSelect: @escaping (String) -> Void) -> BearyHeatmapView {
         let copy = BearyHeatmapView()
         copy.isFullscreen = true
+        copy.titleLabel.font = BearyDynamicType.titleBoldFont()
+        copy.titleLabel.accessibilityTraits = .header
+        copy.layer.cornerRadius = 0
         copy.setScope(scope)
-        copy.onScopeChange = { [weak self] newScope in
+        copy.onScopeChange = { [weak self, read = modelRead] newScope in
+            guard read?.isCurrent != false else { return }
             self?.setScope(newScope)
             self?.scopeChangedFromFullscreen()
             // 回顾页脚部高度是 frame 现算：全屏里切了范围，源卡高度已变，
@@ -1303,29 +1387,64 @@ final class BearyHeatmapView: UIView, UIGestureRecognizerDelegate {
 }
 
 
-/// 热力全屏：卡片快照共享元素展开（transform/opacity），Reduce Motion 直达；
-/// 内含同款热力视图，月/年切换、点格跳当天，关闭钮收回。
-final class BearyHeatmapFullscreenViewController: UIViewController {
+/// 原生全屏热力。画布和日期目录同一滚动面，按写作日打开原时间线。
+final class BearyHeatmapFullscreenViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private weak var source: BearyHeatmapView?
     private var heatmap: BearyHeatmapView?
-    private var snapshot: UIView?
-    private var sourceFrame: CGRect = .zero
+    private let table = UITableView(frame: .zero, style: .plain)
+    private let header = UIView()
+    private var read: BearyReviewPresentation?
+    private var ending = false
+    private var laidOutWidth: CGFloat = 0
+    private var started = false
+    private var canRead: Bool { read?.current ?? (source?.modelRead == nil && source != nil) }
 
     init(source: BearyHeatmapView) {
         self.source = source
         super.init(nibName: nil, bundle: nil)
+        if let ticket = source.modelRead {
+            read = BearyReviewPresentation(self, source: ticket)
+            read?.onRetire = { [weak self] in
+                self?.header.layer.removeAllAnimations()
+                self?.table.layer.removeAllAnimations()
+                self?.table.isHidden = true
+                self?.table.accessibilityElementsHidden = true
+                self?.table.tableHeaderView = nil
+                self?.heatmap?.removeFromSuperview()
+                self?.heatmap = nil
+                self?.table.reloadData()
+            }
+        }
     }
+
     required init?(coder: NSCoder) { return nil }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = BearyColors.surface1
-        guard let source else { return }
-        let heatmap = source.makeFullscreenCopy { [weak self] dayKey in
-            self?.dismiss(animated: false) { source.onSelectDay?(dayKey) }
-        }
+        view.backgroundColor = BearyReviewPaper.page
+        guard canRead, let source else { read?.check(); return }
+        let heatmap = source.makeFullscreenCopy { [weak self] key in self?.finish(day: key) }
         self.heatmap = heatmap
-        view.addSubview(heatmap)
+        let relay = heatmap.onScopeChange
+        heatmap.onScopeChange = { [weak self] scope in
+            guard let self, self.canRead else { return }
+            relay?(scope)
+            self.resize(force: true)
+        }
+        heatmap.onPreparedModelApplied = { [weak self] in self?.resize(force: true) }
+        heatmap.backgroundColor = .clear
+        header.addSubview(heatmap)
+        table.translatesAutoresizingMaskIntoConstraints = false
+        table.separatorStyle = .none
+        table.backgroundColor = BearyReviewPaper.page
+        table.estimatedRowHeight = 56
+        table.rowHeight = UITableView.automaticDimension
+        table.contentInsetAdjustmentBehavior = .never
+        table.dataSource = self
+        table.delegate = self
+        table.register(UITableViewCell.self, forCellReuseIdentifier: "writing-day")
+        BearyReviewPaper.keepTopClear(table)
+        view.addSubview(table)
         let close = BearyHit44Button(type: .system)
         close.translatesAutoresizingMaskIntoConstraints = false
         close.setImage(BearyIconImages.image(named: "icon_close", pointSize: 24), for: .normal)
@@ -1333,10 +1452,19 @@ final class BearyHeatmapFullscreenViewController: UIViewController {
         close.accessibilityLabel = NSLocalizedString("common.close", comment: "")
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
         view.addSubview(close)
+        let safe = view.safeAreaLayoutGuide
+        let width = table.widthAnchor.constraint(equalTo: safe.widthAnchor)
+        width.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            heatmap.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 44),
-            heatmap.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            heatmap.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            table.topAnchor.constraint(equalTo: close.bottomAnchor, constant: BearySpace.xs),
+            table.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor),
+            table.widthAnchor.constraint(lessThanOrEqualToConstant: BearyDesktop.columnWidth),
+            table.centerXAnchor.constraint(equalTo: safe.centerXAnchor), width,
+            table.bottomAnchor.constraint(equalTo: safe.bottomAnchor),
+            heatmap.topAnchor.constraint(equalTo: header.topAnchor),
+            heatmap.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            heatmap.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            heatmap.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -BearySpace.md),
             close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
             close.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             close.widthAnchor.constraint(equalToConstant: 44),
@@ -1344,52 +1472,113 @@ final class BearyHeatmapFullscreenViewController: UIViewController {
         ])
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard BearyMotion.animated(true), let source, let window = view.window,
-              let snap = source.snapshotView(afterScreenUpdates: false) else { return }
-        sourceFrame = source.convert(source.bounds, to: window)
-        snap.frame = sourceFrame
-        snap.layer.cornerRadius = BearyCorners.single
-        snap.clipsToBounds = true
-        view.addSubview(snap)
-        snapshot = snap
-        heatmap?.alpha = 0
-        let target = view.bounds.insetBy(dx: 16, dy: 60)
-        let scaleX = target.width / max(sourceFrame.width, 1)
-        let scaleY = target.height / max(sourceFrame.height, 1)
-        UIView.animate(withDuration: BearyMotion.screen, delay: 0,
-                       options: [.curveEaseOut], animations: {
-            snap.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
-                .translatedBy(x: (target.midX - self.sourceFrame.midX) / scaleX,
-                              y: (target.midY - self.sourceFrame.midY) / scaleY)
-            snap.alpha = 0
-            self.heatmap?.alpha = 1
-        }, completion: { _ in snap.removeFromSuperview(); self.snapshot = nil })
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        resize()
     }
 
-    @objc private func closeTapped() {
-        guard BearyMotion.animated(true), let source, let window = view.window,
-              let snap = source.snapshotView(afterScreenUpdates: false) else {
-            dismiss(animated: false)
-            return
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard previousTraitCollection?.preferredContentSizeCategory != traitCollection.preferredContentSizeCategory else { return }
+        laidOutWidth = 0
+        viewIfLoaded?.setNeedsLayout()
+    }
+
+    private func resize(force: Bool = false) {
+        let width = table.bounds.width
+        guard width > 0, (force || width != laidOutWidth), heatmap != nil, canRead else { return }
+        laidOutWidth = width
+        let fit = header.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+                                                 withHorizontalFittingPriority: .required,
+                                                 verticalFittingPriority: .fittingSizeLevel)
+        header.frame = CGRect(x: 0, y: 0, width: width, height: ceil(fit.height))
+        table.tableHeaderView = header
+        table.reloadData()
+        if force { table.setContentOffset(.zero, animated: false) }
+    }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        canRead ? heatmap?.dayCount ?? 0 : 0
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: "writing-day", for: indexPath)
+        cell.backgroundColor = .clear
+        cell.selectionStyle = .none
+        cell.accessibilityTraits = .button
+        var content = cell.defaultContentConfiguration()
+        content.textProperties.font = BearyDynamicType.secondaryFont()
+        content.textProperties.color = BearyColors.ink
+        content.textProperties.numberOfLines = 0
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: BearySpace.lg, leading: BearySpace.lg,
+                                                                  bottom: BearySpace.lg, trailing: BearySpace.lg)
+        if canRead, let row = heatmap?.reviewDay(at: indexPath.row) {
+            content.text = row.text
+            cell.accessibilityIdentifier = row.key
+            cell.accessibilityLabel = row.text
+            cell.accessoryType = .disclosureIndicator
+        } else {
+            cell.accessibilityIdentifier = nil
+            cell.accessibilityLabel = nil
+            cell.accessoryType = .none
         }
-        let target = view.bounds.insetBy(dx: 16, dy: 60)
-        snap.frame = source.convert(source.bounds, to: window)
-        snap.layer.cornerRadius = BearyCorners.single
-        snap.clipsToBounds = true
-        let scaleX = target.width / max(snap.frame.width, 1)
-        let scaleY = target.height / max(snap.frame.height, 1)
-        snap.transform = CGAffineTransform(scaleX: scaleX, y: scaleY)
-            .translatedBy(x: (target.midX - snap.frame.midX) / scaleX,
-                          y: (target.midY - snap.frame.midY) / scaleY)
-        snap.alpha = 0
-        view.addSubview(snap)
+        cell.contentConfiguration = content
+        return cell
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard canRead, let row = heatmap?.reviewDay(at: indexPath.row),
+              tableView.cellForRow(at: indexPath)?.accessibilityIdentifier == row.key else { return }
+        heatmap?.selectReviewDay(row.key)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        read?.check()
+        guard !started, canRead else { return }
+        started = true
+        guard BearyMotion.animated(true), let source else { return }
+        let target = header.convert(header.bounds, to: view)
+        let origin = source.convert(source.bounds, to: view)
+        guard target.width > 0, origin.width > 0, view.bounds.intersects(origin) else { return }
+        header.transform = CGAffineTransform(translationX: origin.midX - target.midX,
+                                              y: origin.midY - target.midY)
+            .scaledBy(x: origin.width / target.width, y: origin.width / target.width)
+        table.alpha = 0
         UIView.animate(withDuration: BearyMotion.screen, delay: 0,
-                       options: [.curveEaseInOut], animations: {
-            snap.transform = .identity
-            snap.alpha = 1
-            self.heatmap?.alpha = 0
-        }, completion: { _ in self.dismiss(animated: false) })
+                       options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+            self.header.transform = .identity
+            self.table.alpha = 1
+        }
+    }
+
+    override func accessibilityPerformEscape() -> Bool { closeTapped(); return true }
+    @objc private func closeTapped() { finish(day: nil) }
+
+    private func finish(day: String?) {
+        guard !ending else { return }
+        ending = true
+        let source = self.source
+        let read = self.read
+        let complete: () -> Void = { [weak self] in
+            guard let self, !self.isBeingDismissed, read?.current != false else { return }
+            self.dismiss(animated: false) {
+                guard let day, let source, read?.current != false, source.modelRead?.isCurrent != false else { return }
+                source.onSelectDay?(day)
+            }
+        }
+        guard canRead else { read?.check(); return }
+        guard day == nil, let source, !source.isHidden, source.window != nil, source.window === view.window,
+              let transform = BearyReviewHeatAdmission.reverse(
+                from: header.convert(header.bounds, to: view), to: source.convert(source.bounds, to: view),
+                viewport: view.bounds, current: source.modelRead?.isCurrent != false,
+                motion: BearyMotion.animated(true))
+        else { complete(); return }
+        table.isUserInteractionEnabled = false
+        UIView.animate(withDuration: BearyMotion.screen, delay: 0,
+                       options: [.beginFromCurrentState, .curveEaseInOut]) {
+            self.header.transform = transform
+            self.view.alpha = 0
+        } completion: { _ in complete() }
     }
 }

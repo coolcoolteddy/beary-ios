@@ -1117,6 +1117,7 @@ final class BearyChromeViewController: UIViewController {
     var timelineVC: BearyTimelineViewController?
     var memoryVC: BearyMemoryViewController?
     var profileVC: BearyProfileViewController?
+    private let reviewGutter = BearyReviewGutter()
     var searchVC: BearySearchViewController?
     /// 搜索页空闲预热只排一次（见 viewDidAppear）。
     var searchPrewarmScheduled = false
@@ -1665,6 +1666,9 @@ final class BearyChromeViewController: UIViewController {
     /// 分栏时时间线左栏 380，搜索/回顾 600 居中于右区
     /// （中心偏移左栏半宽，600 仍是内容上限）。
     func applyPageColumns(wantDesktop: Bool, wantSplit: Bool) {
+        reviewGutter.update(in: view, active: currentPage == .me && wantDesktop,
+                            leftWidth: wantSplit ? BearyDesktop.splitListWidth : 0,
+                            paper: BearyReviewPaper.page)
         // 分栏开关时左时间线显隐跟随：进分栏（搜索/回顾页
         // 变宽）亮出左栏，出分栏（变窄）藏回，免得压在整页下。
         if currentPage == .search || currentPage == .me {

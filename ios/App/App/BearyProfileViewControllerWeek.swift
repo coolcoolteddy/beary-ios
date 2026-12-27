@@ -1,0 +1,159 @@
+import UIKit
+
+extension BearyProfileViewController {
+    func installReviewWeek() {
+        reviewMoment.rail.onPick = { [weak self] in self?.pickReviewDay($0, animate: true) }
+        reviewMoment.read.addTarget(self, action: #selector(readReviewMoment), for: .touchUpInside)
+        reviewMoment.more.addTarget(self, action: #selector(showReviewDay), for: .touchUpInside)
+        reviewMoment.more.bearyAddPressFeedback()
+        reviewMoment.place.addTarget(self, action: #selector(openReviewPlace), for: .touchUpInside)
+        NotificationCenter.default.addObserver(self, selector: #selector(withdrawReviewWeek),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshReviewWeek),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Reuse the existing verified local projection. No second read, list of bodies or URL cache.
+    func reviewExposure() -> BearyPeopleStore.Exposure? {
+        guard UIApplication.shared.applicationState == .active, isOwnProfile, modulesCorpusComplete,
+              !modulesCorpusPartial, !modulesLoadFailed, photoSourceIsCurrent,
+              let exposure = BearyPeopleStore.currentExposure(), exposure.sourceVerified,
+              exposure.scope.accountId == photoSource?.owner.accountId else { return nil }
+        return exposure
+    }
+
+    func currentReviewExposure() -> BearyPeopleStore.Exposure? {
+        guard let week = reviewWeek, week.generation == modulesGeneration,
+              let exposure = reviewExposure(), exposure.scope == week.scope else { return nil }
+        return exposure
+    }
+
+    @objc func withdrawReviewWeek() {
+        reviewDayTimer?.invalidate()
+        reviewDayTimer = nil
+        reviewWeekRequest &+= 1
+        reviewWeek = nil
+        reviewMoment.clear()
+        reviewDaySheet?.withdraw()
+        if reviewRetainedOwner != BearyBookmarkStore.currentOwner() {
+            reviewRetainedOwner = nil
+            reviewRetainedDate = nil
+        }
+    }
+
+    @objc func refreshReviewWeek() {
+        guard reviewIndex != nil, let exposure = reviewExposure(), let source = photoSource, let proof = source.proof else {
+            withdrawReviewWeek()
+            return
+        }
+        if reviewWeek?.scope != exposure.scope || reviewWeek?.generation != modulesGeneration {
+            withdrawReviewWeek()
+        }
+        reviewWeekRequest &+= 1
+        let request = reviewWeekRequest
+        let generation = modulesGeneration
+        let rows = profilePhotoEntries
+        let ticket = source.ticketOnly
+        let now = Date()
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let result = BearyReviewWeek(exposure: exposure, generation: generation,
+                                         rows: rows, proof: proof, now: now)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.reviewWeekRequest == request else { return }
+                guard self.modulesGeneration == generation, ticket.isCurrent,
+                      self.reviewExposure()?.scope == exposure.scope, let result else {
+                    self.withdrawReviewWeek()
+                    self.refreshFooter()
+                    return
+                }
+                guard let end = result.days.last, !BearyReviewMidnight.changed(from: end.date, to: Date(), calendar: end.calendar)
+                else { self.refreshReviewWeek(); return }
+                self.reviewWeek = result
+                self.scheduleReviewMidnight()
+                let retained = self.reviewRetainedOwner == ticket.owner ? self.reviewRetainedDate : nil
+                self.pickReviewDay(result.selection(retaining: retained), animate: false)
+            }
+        }
+    }
+
+    func scheduleReviewMidnight() {
+        reviewDayTimer?.invalidate()
+        guard let day = reviewWeek?.days.last,
+              let end = BearyReviewMidnight.next(after: day.date, in: day.calendar) else { return }
+        let timer = Timer(fire: end, interval: 0, repeats: false) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in self?.checkBeijingDayRollover() }
+        }
+        reviewDayTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func reviewPrintDidChange() {
+        guard let projection = reviewIndex, photoSourceIsCurrent else { return }
+        let shown = reviewPresentedIDs
+        let wall = Array(projection.pages.ids.lazy.filter { !shown.contains($0) }.prefix(6))
+        if wall != cachedPreviewIDs { refreshFooter() }
+    }
+
+    private func pickReviewDay(_ index: Int, animate: Bool) {
+        guard let week = reviewWeek, week.days.indices.contains(index),
+              let exposure = currentReviewExposure() else {
+            withdrawReviewWeek()
+            return
+        }
+        let day = week.days[index]
+        let entry = day.ids.first.flatMap { week.resolve($0, in: exposure) }
+        guard entry != nil || day.ids.isEmpty else { withdrawReviewWeek(); return }
+        reviewSlot = index
+        reviewRetainedOwner = photoSource?.owner
+        reviewRetainedDate = day.date
+        reviewMoment.render(week, at: index, entry: entry, owner: self, animate: animate)
+        let shown = reviewPresentedIDs
+        if animate, let footer = cachedPhotosFooterView, !footer.isHidden,
+           let pages = reviewIndex?.pages,
+           cachedPreviewIDs.elementsEqual(pages.ids.lazy.filter { !shown.contains($0) }.prefix(6)) {
+            layoutModuleLayer(photosView: footer, footerWidth: footer.frame.width)
+        } else {
+            refreshFooter()
+        }
+    }
+
+    @objc private func readReviewMoment() {
+        guard presentedViewController == nil, !reviewMoment.isHidden, let week = reviewWeek,
+              week.days.indices.contains(reviewSlot), let id = week.days[reviewSlot].ids.first,
+              let proof = currentReviewExposure(), let entry = week.resolve(id, in: proof)
+        else { return }
+        onOpenEntry?(entry)
+    }
+
+    @objc private func showReviewDay() {
+        guard let week = reviewWeek, week.days.indices.contains(reviewSlot),
+              currentReviewExposure() != nil else { return }
+        let day = week.days[reviewSlot]
+        guard day.ids.count > 1 else { return }
+        presentReviewDay(day)
+    }
+
+    func presentReviewDay(_ day: BearyReviewWeek.Day) {
+        guard presentedViewController == nil, !day.ids.isEmpty, let scope = reviewExposure()?.scope,
+              let source = photoSource?.ticketOnly else { return }
+        let generation = modulesGeneration
+        let resolve: (String) -> Entry? = { [weak self] id in
+            guard let self, self.modulesGeneration == generation, source.isCurrent,
+                  let proof = self.reviewExposure(), proof.scope == scope else { return nil }
+            return proof.entries.first { $0.id == id && $0.isContentExposable }
+        }
+        let list = BearyReviewDayViewController(style: .plain)
+        list.title = day.label
+        list.ids = day.ids
+        list.resolve = resolve
+        list.place = { [weak self] entry in self?.reviewMapPlace(for: entry) }
+        list.open = { [weak self] id in
+            guard let self, let entry = resolve(id) else { return }
+            self.onOpenEntry?(entry)
+        }
+        let nav = UINavigationController(rootViewController: list)
+        nav.view.backgroundColor = BearyReviewPaper.page
+        reviewDaySheet = list
+        present(nav, animated: BearyMotion.animated(true))
+    }
+}

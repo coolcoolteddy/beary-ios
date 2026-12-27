@@ -22,15 +22,15 @@ extension BearyEntryImageViewerViewController {
             loadingSpinner.stopSpinning()
             placeholderView.isHidden = true
             // 审计 15 项第 15 项：图到/失败后恢复灯箱原有白色控件。
-            counterLabel.textColor = .white
-            loadingSpinner.setBright(true)
+            counterLabel.textColor = reviewPhotoChrome == nil ? .white : BearyColors.ink
+            loadingSpinner.setBright(BearyReviewViewerPolicy.bright(paper: reviewPhotoChrome != nil, fallback: true))
         } else {
             // 审计 15 项第 15 项：加载占位期间前景色与占位底匹配——
             // 占位底走 BearyColors.bg（浅白／深黑），浅色下不用纯白圈
             // 与白计数，深色下仍用原有 bright 白版。
             let dark = traitCollection.userInterfaceStyle == .dark
-            loadingSpinner.setBright(dark)
-            counterLabel.textColor = dark ? .white : BearyColors.ink
+            loadingSpinner.setBright(BearyReviewViewerPolicy.bright(paper: reviewPhotoChrome != nil, fallback: dark))
+            counterLabel.textColor = dark && reviewPhotoChrome == nil ? .white : BearyColors.ink
             loadingSpinner.startSpinning()
             // 111：与加载圈同条件显隐——目标未到时底色占位层先盖住
             // 全屏（页面底色），弱网切图不再是纯黑中场；图到即藏。
