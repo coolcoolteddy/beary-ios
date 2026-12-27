@@ -25,7 +25,12 @@ extension BearyTrashViewController {
                 guard let self = self else { done(false); return }
                 // 一键清空期间批量操作互斥，防快照后恢复被误删。
                 guard self.trashEmptying == false else { done(false); return }
-                let items = self.trashItems.filter { ids.contains($0.id) }
+                let requested = Set(ids)
+                let items = self.trashItems.filter { requested.contains($0.id) }
+                guard items.count == ids.count, Set(items.map { $0.id }) == requested else {
+                    done(false)
+                    return
+                }
                 if key == "restore" {
                     self.batchRestore(items: items, done: done)
                 } else {

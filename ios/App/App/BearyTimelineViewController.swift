@@ -93,7 +93,9 @@ class BearyTimelineViewController: UIViewController {
     /// （dayEntries/timelineEntries/selectedDayKey）任一变化都经 didSet
     /// 同步清掉快照，下一次读取时重建一次——失效与改写同一步完成，
     /// 故任何一次读取都不可能读到过期快照。
-    var cachedSections: [DaySection]?
+    var cachedSections: [DaySection]? {
+        didSet { if cachedSections == nil { batchSelect?.scheduleSourceChange() } }
+    }
 
     /// 标签筛选命中快照（专家 E 组 07-1）：整桶扫描移后台预计算，
     /// buildSections 只读快照。快照身份＝标签＋当前本＋账号，失效

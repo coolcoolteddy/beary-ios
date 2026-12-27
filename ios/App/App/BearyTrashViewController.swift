@@ -34,7 +34,9 @@ final class BearyTrashViewController: UIViewController, UIScrollViewDelegate, UI
 
     // MARK: - 状态
 
-    var trashItems: [TrashItem] = []
+    var trashItems: [TrashItem] = [] {
+        didSet { trashBatchSelect?.scheduleSourceChange() }
+    }
     var trashHasMore = false
     var trashLoading = false
     var trashLoadingMore = false

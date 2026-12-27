@@ -49,6 +49,7 @@ final class BearyDiaryBookEntriesViewController: UIViewController {
             lockMenu.revalidate { source in
                 entries.contains { $0.id == source.id && BearyEntrySyncStore.sameDisplayedRow($0, source) }
             }
+            batchSelect?.scheduleSourceChange()
         }
     }
     /// 置顶在途守卫（按篇记）。

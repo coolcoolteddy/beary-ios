@@ -782,6 +782,7 @@ extension BearyBatchOperations {
                     return (entryId, entry)
                 }, uniquingKeysWith: { first, _ in first })
                 let picked = ids.compactMap { byId[$0] }
+                guard picked.count == ids.count else { done(false); return }
                 perform(key: key, entries: picked, host: host,
                         contextTag: contextTag, presentation: presentation,
                         visibleRows: visibleRows, reload: reload, done: done)
