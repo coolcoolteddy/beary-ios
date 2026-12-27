@@ -59,6 +59,7 @@ enum BearyCrypto {
 let dir = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory:true)
 enum BearyPaths { static let caches: URL? = dir }
 enum BearyCloudKitSync {
+    static func recoveredMediaInstallToken(key: String) -> UUID? { nil }
 ''' + section(cloud,'    static func isContentHash(', '\n    }') + '\n    }\n' + section(cloud,'    static func firstVerifiedMediaData(', '\n    }') + r'''
     }
     static func localMediaCandidates(forKey key:String,createDirectories:Bool) -> [URL] {

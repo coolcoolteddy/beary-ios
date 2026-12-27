@@ -1652,6 +1652,7 @@ final class BearyTimelineCell: UITableViewCell {
         guard let entry = currentEntry, !entry.isFaceLocked, !entry.isArchived,
               !thumbsScrollView.isHidden, window != nil else { return false }
         return thumbImageViews.contains { $0.bearyHasVerifiedLocalPhotoWaiting }
+            || thumbLiveViews.contains { $0?.isWaitingForLocalPair == true }
     }
 
     /// Called only with the fresh ordinary local Entry from the existing
@@ -1687,6 +1688,56 @@ final class BearyTimelineCell: UITableViewCell {
                       slot.convert(slot.bounds, to: window).intersects(window.bounds) else { return false }
                 return true
             }
+        }
+    }
+
+    /// Retry only the existing visible, non-private, exact local still/MOV
+    /// pair from the newly read owner/revision. A completed sync isn't proof
+    /// of media bytes: the regular loader still verifies both hashes.
+    func retryRecoveredNormalLivePhotos(entry: Entry, owner: BearyBookmarkProjection.Owner, revision: Int) {
+        guard let id = entry.id, !entry.isFaceLocked, !entry.isArchived, !entry.isSample,
+              footerRenderedOwner == owner, BearyBookmarkStore.currentOwner() == owner,
+              BearyEntrySync.shared.displayAccountId == owner.accountId,
+              BearyEntrySyncStore.archiveRevision(accountId: owner.accountId) == revision,
+              let proof = BearyEntrySyncStore.RowSnapshot.capture(),
+              let ticket = BearyLocalClearDurableState.captureLocalMutation(),
+              !thumbsScrollView.isHidden, let window else { return }
+        let keys = (entry.images ?? []).filter {
+            $0.nonBlank != nil && !BearyGIF.isInlineImageKey($0, content: entry.content ?? "", title: entry.title ?? "")
+        }
+        for (index, overlay) in thumbLiveViews.enumerated() {
+            guard let overlay, overlay.isWaitingForLocalPair,
+                  keys.indices.contains(index), thumbImageViews.indices.contains(index),
+                  let movie = entry.liveVideos?[keys[index]], !movie.isEmpty else { continue }
+            let still = keys[index]
+            let slot = thumbImageViews[index]
+            guard !slot.isHidden,
+                  slot.convert(slot.bounds, to: thumbsScrollView).intersects(thumbsScrollView.bounds),
+                  slot.convert(slot.bounds, to: window).intersects(window.bounds) else { continue }
+            let ownerIsCurrent = { [weak self, weak slot, weak overlay] () -> Bool in
+                guard let self, let slot, let overlay,
+                      self.footerRenderedOwner == owner, BearyBookmarkStore.currentOwner() == owner,
+                      BearyEntrySync.shared.displayAccountId == owner.accountId,
+                      let current = self.currentEntry, current.id == id, current.updatedAt == entry.updatedAt,
+                      !current.isFaceLocked, !current.isArchived, !current.isSample,
+                      current.liveVideos?[still] == movie, current.images?.contains(still) == true,
+                      self.thumbImageViews.indices.contains(index), self.thumbImageViews[index] === slot,
+                      self.thumbLiveViews.indices.contains(index), self.thumbLiveViews[index] === overlay,
+                      let window = self.window, !self.thumbsScrollView.isHidden, !slot.isHidden,
+                      slot.convert(slot.bounds, to: self.thumbsScrollView).intersects(self.thumbsScrollView.bounds),
+                      slot.convert(slot.bounds, to: window).intersects(window.bounds),
+                      BearyLocalClearDurableState.acceptsLocalMutation(ticket),
+                      BearyEntrySyncStore.archiveRevision(accountId: owner.accountId) == revision
+                else { return false }
+                return proof.admitsCommentCallback { true }
+            }
+            overlay.retryRecoveredLocalPair(staticKey: still, liveKey: movie,
+                                            localAdmission: {
+                BearyLocalClearDurableState.acceptsLocalMutation(ticket) &&
+                BearyEntrySyncStore.matchesCommentSource(entry, accountId: owner.accountId, source: proof)
+            }, currentAdmission: {
+                BearyLocalClearDurableState.acceptsLocalMutation(ticket) && proof.current()
+            }, ownerIsCurrent: ownerIsCurrent)
         }
     }
 

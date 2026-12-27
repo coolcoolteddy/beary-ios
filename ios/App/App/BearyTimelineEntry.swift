@@ -1191,6 +1191,11 @@ extension BearyTimelineViewController {
                 for cell in waiting {
                     guard let id = cell.displayedEntryId, let owner = owners[id] else { continue }
                     cell.retryRecoveredNormalPhotos(entry: owner, accountId: photoRetryAccount, revision: revision)
+                    if let source = footerSourceOwner, source.accountId == photoRetryAccount,
+                       source == BearyBookmarkStore.currentOwner(), footerCorpusOwner(for: owner) == source {
+                        cell.bindFooterSourceIfUnproved(source)
+                        cell.retryRecoveredNormalLivePhotos(entry: owner, owner: source, revision: revision)
+                    }
                 }
             }
             return

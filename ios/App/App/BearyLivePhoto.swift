@@ -382,6 +382,9 @@ final class BearyLivePhotoLoader {
         let generation: UInt64
         let ticket: BearyLocalClearDurableState.LocalMutationTicket
         let token: BearyImageLoader.LocalPhotoRetryToken?
+        let replayID: UUID?
+        let localAdmission: (() -> Bool)?
+        let currentAdmission: (() -> Bool)?
         let account = BearyImageLoader.shared.currentAccountId
         let epoch = BearyAPI.shared.authEpoch // local-first: allow local auth epoch getter only, no network
 
@@ -391,7 +394,8 @@ final class BearyLivePhotoLoader {
 
         var key: NSString {
             let owner = account.map(String.init) ?? "guest"
-            return "\(owner)|\(epoch)|\(generation)|\(token?.generation ?? 0)|\(mode.rawValue)|\(still.utf8.count):\(still)\(movie)" as NSString
+            let replay = replayID?.uuidString ?? "normal"
+            return "\(replay)|\(owner)|\(epoch)|\(generation)|\(token?.generation ?? 0)|\(mode.rawValue)|\(still.utf8.count):\(still)\(movie)" as NSString
         }
 
         var movieCacheKey: String {
@@ -512,6 +516,7 @@ final class BearyLivePhotoLoader {
     }
 
     func load(staticKey: String, liveKey: String, contentMode: PHImageContentMode,
+              localAdmission: (() -> Bool)? = nil, currentAdmission: (() -> Bool)? = nil,
               completion: @escaping (Outcome) -> Void) {
         guard let ticket = BearyLocalClearDurableState.captureLocalMutation() else {
             completion(.cancelled)
@@ -522,7 +527,9 @@ final class BearyLivePhotoLoader {
         let token = BearyImageLoader.shared.localPhotoRetryToken(
             url: BearyImageURLs.imageURL(key: staticKey, thumb: false))
         let request = Request(still: staticKey, movie: liveKey, mode: contentMode,
-                              generation: stateLock.withLock { generation }, ticket: ticket, token: token)
+                              generation: stateLock.withLock { generation }, ticket: ticket, token: token,
+                              replayID: localAdmission == nil ? nil : UUID(), localAdmission: localAdmission,
+                              currentAdmission: currentAdmission)
         let key = request.key
         let box = InFlight()
         stateLock.lock()
@@ -553,7 +560,7 @@ final class BearyLivePhotoLoader {
                 guard self.loads[key] === box else { self.stateLock.unlock(); return }
                 self.loads.removeValue(forKey: key)
                 box.network = nil
-                if case .ready(let photo) = result, request.isLocalPair, request.authorized {
+                if case .ready(let photo) = result, request.isLocalPair, request.authorized, request.replayID == nil {
                     self.cache.setObject(photo, forKey: key)
                 }
                 self.stateLock.unlock()
@@ -563,7 +570,7 @@ final class BearyLivePhotoLoader {
             }
         }
         Self.diskQueue.async { [self] in
-            guard current(request) else { finish(.cancelled); return }
+            guard current(request), request.localAdmission?() ?? true else { finish(.cancelled); return }
             resolveMovie(request, box: box, finish: finish)
         }
     }
@@ -574,6 +581,7 @@ final class BearyLivePhotoLoader {
     }
 
     private func resolveMovie(_ request: Request, box: InFlight, finish: @escaping (Outcome) -> Void) {
+        guard request.currentAdmission?() ?? true else { finish(.cancelled); return }
         let key = request.movie
         let local = BearyCloudKitSync.isContentHash(key)
         if let file = cachedFile(key: request.movieCacheKey, ext: "mov"),
@@ -627,6 +635,7 @@ final class BearyLivePhotoLoader {
 
     private func resolveStill(_ request: Request, movie: URL, id: String, finish: @escaping (Outcome) -> Void) {
         guard current(request) else { finish(.cancelled); return }
+        guard request.currentAdmission?() ?? true else { finish(.cancelled); return }
         let key = request.still
         if BearyCloudKitSync.isContentHash(key) {
             // Old .jpg cache entries may already be stamped for a different
@@ -638,6 +647,7 @@ final class BearyLivePhotoLoader {
                 return
             }
         }
+        if request.replayID != nil { finish(.notSynced); return }
         // Reuse the original-size image loader for its registered own-media
         // and disk caches, hash miss reporting and authenticated legacy GET.
         guard let url = BearyImageURLs.imageURL(key: key, thumb: false),
@@ -992,6 +1002,40 @@ final class BearyLivePhotoView: UIView {
     /// staticKey/liveKey 任一为空即按无实况处理（旧静态图、非实况图走这里）。
     /// 同一资源对重复调用不重复加载；换 key 时旧加载回包凭 token 丢弃。
     /// 有 liveKey 即亮角标＋转圈（加载中/失败都亮角标，见类注释）。
+    private var lastReplayEvidence: UUID?
+    var isWaitingForLocalPair: Bool { waitingForSync && !isLoading }
+
+    /// A single newly installed original for this exact pair permits one
+    /// silent, local-only retry after strict source admission. Manual playback
+    /// and ordinary configure keep their existing behavior.
+    func retryRecoveredLocalPair(staticKey: String, liveKey: String,
+                                 localAdmission: @escaping () -> Bool,
+                                 currentAdmission: @escaping () -> Bool,
+                                 ownerIsCurrent: @escaping () -> Bool) {
+        guard isWaitingForLocalPair, pendingStaticKey == staticKey, pendingLiveKey == liveKey,
+              BearyCloudKitSync.isContentHash(staticKey), BearyCloudKitSync.isContentHash(liveKey),
+              let stillToken, BearyImageLoader.shared.isLocalPhotoRetryCurrent(stillToken),
+              let evidence = BearyCloudKitSync.recoveredMediaInstallToken(key: liveKey),
+              evidence != lastReplayEvidence, ownerIsCurrent() else { return }
+        lastReplayEvidence = evidence
+        isLoading = true
+        loadToken += 1
+        let token = loadToken
+        BearyLivePhotoLoader.shared.load(staticKey: staticKey, liveKey: liveKey,
+                                        contentMode: photoContentMode, localAdmission: localAdmission,
+                                        currentAdmission: currentAdmission) { [weak self] outcome in
+            guard let self, token == self.loadToken,
+                  self.pendingStaticKey == staticKey, self.pendingLiveKey == liveKey else { return }
+            self.isLoading = false
+            guard ownerIsCurrent(), case .ready(let photo) = outcome else { return }
+            self.liveView.livePhoto = photo
+            self.currentLiveKey = liveKey
+            self.waitingForSync = false
+            self.loadFailed = false
+            self.updateAccessibility()
+        }
+    }
+
     func configure(staticKey: String?, liveKey: String?) {
         guard let staticKey = staticKey, !staticKey.isEmpty,
               let liveKey = liveKey, !liveKey.isEmpty else {
@@ -1008,6 +1052,7 @@ final class BearyLivePhotoView: UIView {
         currentLiveKey = liveKey
         pendingStaticKey = staticKey
         pendingLiveKey = liveKey
+        lastReplayEvidence = BearyCloudKitSync.recoveredMediaInstallToken(key: liveKey)
         isLoading = true
         loadFailed = false
         isHidden = false
@@ -1072,6 +1117,7 @@ final class BearyLivePhotoView: UIView {
         isLoading = false
         loadFailed = false
         waitingForSync = false
+        lastReplayEvidence = nil
         stillToken = nil
         spinner.layer.removeAllAnimations()
         spinner.stopAnimating()
